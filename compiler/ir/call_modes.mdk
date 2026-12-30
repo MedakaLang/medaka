@@ -3,7 +3,10 @@
 -- and tail flag stamped on every application.
 
 import support.symbol_encoding.{encodePair}
-import ir.core_walk.{patBinders, spineOf}
+import ir.core_walk.{
+  mapArm, mapBindClauses, mapChildren, mapGuard, mapImplBody, mapImplClause,
+  mapProgram, mapStmt, patBinders, spineOf
+}
 import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
 import ir.constructor_facts.{planConstructors}
 import frontend.ast.{
@@ -11,9 +14,9 @@ import frontend.ast.{
 }
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), isGivenRooted, CArm(..), CGuard(..), CStmt(..),
-  CField(..), CBind(..), CClause(..), CImplEntry(..), CImplBody(..), entryKey,
-  CProgram(..), CallMode(..), CallSite(..), mkApp, leadingDictParams,
-  entryValueArity, entryArityKey
+  CBind(..), CClause(..), CImplEntry(..), CImplBody(..), entryKey, CProgram(..),
+  CallMode(..), CallSite(..), mkApp, leadingDictParams, entryValueArity,
+  entryArityKey
 }
 import list.{range}
 import support.ordmap.{
@@ -266,12 +269,8 @@ keepWholeGroup split (before, after) =
   if omHasKey (fst (entryArityRow before)) split then before else after
 
 mergeEntryLambda : CImplEntry -> CImplEntry
-mergeEntryLambda (CImplEntry m s declared (CImplTagged tag key iface sym pos pats body)) =
-  let (pats2, body2) = mergeTailLambda declared pats body
-  CImplEntry m s declared (CImplTagged tag key iface sym pos pats2 body2)
-mergeEntryLambda (CImplEntry m s declared (CImplDefault w tag key sym pos pats body)) =
-  let (pats2, body2) = mergeTailLambda declared pats body
-  CImplEntry m s declared (CImplDefault w tag key sym pos pats2 body2)
+mergeEntryLambda (ent@(CImplEntry _ _ declared _)) =
+  mapImplClause (mergeTailLambda declared) ent
 
 -- A clause whose body is a lambda literal takes the lambda's parameters as its
 -- own, up to [declared] value parameters.  Building a closure runs nothing, so
@@ -397,51 +396,20 @@ applyAtTail body args = mkApp body args
 -- in scope itself: a local named like a top-level function is not that function.
 export
 stampCallModes : CProgram -> CProgram
-stampCallModes (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
+stampCallModes prog =
   let env = programArities prog
-  CProgram
-    (map (callsBind env omEmpty) groups)
-    ctors
-    ctorTypes
-    (map (callsEntry env) impls)
-    mctx
-    facts
+  mapProgram (callsBind env omEmpty) (callsEntry env) prog
 
 callsBind : ArityEnv -> CallScope -> CBind -> CBind
-callsBind env scope (CBind name clauses site bid) =
-  CBind name (map (callsClause env scope) clauses) site bid
+callsBind env scope = mapBindClauses (callsClause env scope)
 
 callsClause : ArityEnv -> CallScope -> CClause -> CClause
 callsClause env scope (CClause pats body) =
   CClause pats (callsExpr env (bindPatsScope pats scope) body)
 
 callsEntry : ArityEnv -> CImplEntry -> CImplEntry
-callsEntry env (CImplEntry m s d (CImplTagged tag key iface sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplTagged
-      tag
-      key
-      iface
-      sym
-      pos
-      pats
-      (callsExpr env (bindPatsScope pats omEmpty) body))
-callsEntry env (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplDefault
-      w
-      tag
-      key
-      sym
-      pos
-      pats
-      (callsExpr env (bindPatsScope pats omEmpty) body))
+callsEntry env =
+  mapImplBody (pats body => callsExpr env (bindPatsScope pats omEmpty) body)
 
 -- Every constructor is listed, with no catch-all arm, so a new expression form
 -- must decide where its binders scope.
@@ -451,8 +419,6 @@ callsExpr env scope (CApp f args (CallSite _ tailPos loc)) =
   match callsExpr env scope f
     CApp hd inner _ => callsApp env scope hd (inner ++ args2) tailPos loc
     hd => callsApp env scope hd args2 tailPos loc
-callsExpr _ _ (CLit l) = CLit l
-callsExpr _ _ (CVar x addr) = CVar x addr
 callsExpr env scope (CLam pats body) =
   CLam pats (callsExpr env (bindPatsScope pats scope) body)
 callsExpr env scope (CLet recF pat rhs body) =
@@ -469,37 +435,9 @@ callsExpr env scope (CMatch scrut arms) =
   CMatch (callsExpr env scope scrut) (map (callsArm env scope) arms)
 callsExpr env scope (CDecision scrut arms tree) =
   CDecision (callsExpr env scope scrut) (map (callsArm env scope) arms) tree
-callsExpr env scope (CIf c t e) =
-  CIf (callsExpr env scope c) (callsExpr env scope t) (callsExpr env scope e)
-callsExpr env scope (CBinPrim op l r tag site) =
-  CBinPrim op (callsExpr env scope l) (callsExpr env scope r) tag site
-callsExpr env scope (CUnOp op x t loc) = CUnOp op (callsExpr env scope x) t loc
-callsExpr env scope (CTuple es) = CTuple (map (callsExpr env scope) es)
-callsExpr env scope (CList es) = CList (map (callsExpr env scope) es)
-callsExpr env scope (CRecord name fields) =
-  CRecord name (map (callsField env scope) fields)
-callsExpr env scope (CFieldAccess x label name ord) =
-  CFieldAccess (callsExpr env scope x) label name ord
-callsExpr env scope (CRecordUpdate name base fields) =
-  CRecordUpdate
-    name
-    (callsExpr env scope base)
-    (map (callsField env scope) fields)
-callsExpr env scope (CVariantUpdate con base fields) =
-  CVariantUpdate
-    con
-    (callsExpr env scope base)
-    (map (callsField env scope) fields)
-callsExpr env scope (CArray es) = CArray (map (callsExpr env scope) es)
-callsExpr env scope (CRangeList lo hi incl) =
-  CRangeList (callsExpr env scope lo) (callsExpr env scope hi) incl
-callsExpr env scope (CRangeArray lo hi incl) =
-  CRangeArray (callsExpr env scope lo) (callsExpr env scope hi) incl
 callsExpr env scope (CBlock stmts) = CBlock (callsStmts env scope stmts)
-callsExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
-  CMethod name (MethodEvidence iface arity r ir mr)
-callsExpr _ _ (CDict name rs) = CDict name rs
-callsExpr env scope (CStatic e) = CStatic (callsExpr env scope e)
+callsExpr env scope (e@(CLit _ | CVar _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _)) =
+  mapChildren (callsExpr env scope) e
 
 callsApp : ArityEnv -> CallScope -> CExpr -> List CExpr -> Bool -> Loc -> CExpr
 callsApp env scope hd args tailPos loc =
@@ -542,9 +480,6 @@ callsStmts env scope ((CSLet recF pat e) :: rest) =
 callsStmts env scope ((CSAssign x e) :: rest) =
   CSAssign x (callsExpr env scope e) :: callsStmts env scope rest
 
-callsField : ArityEnv -> CallScope -> CField -> CField
-callsField env scope (CField k o e) = CField k o (callsExpr env scope e)
-
 -- ── the tail flag ─────────────────────────────────────────────────────────────
 -- Sets every application's tail flag from its position.  A clause with a
 -- parameter and a lambda start a tail context; it passes through the branches
@@ -555,35 +490,15 @@ callsField env scope (CField k o e) = CField k o (callsExpr env scope e)
 -- arm: a new expression form must decide whether it passes tail position on.
 export
 markTailSites : CProgram -> CProgram
-markTailSites (CProgram groups ctors ctorTypes impls mctx facts) =
-  CProgram
-    (map tailBind groups)
-    ctors
-    ctorTypes
-    (map tailEntry impls)
-    mctx
-    facts
+markTailSites prog = mapProgram tailBind (mapImplBody tailBody) prog
 
 tailBind : CBind -> CBind
-tailBind (CBind name clauses site bid) =
-  CBind name (map tailClause clauses) site bid
+tailBind bind =
+  mapBindClauses ((CClause pats body) => CClause pats (tailBody pats body)) bind
 
-tailClause : CClause -> CClause
-tailClause (CClause pats body) = CClause pats (tailExpr (isNonEmptyL pats) body)
-
-tailEntry : CImplEntry -> CImplEntry
-tailEntry (CImplEntry m s d (CImplTagged tag key iface sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplTagged tag key iface sym pos pats (tailExpr (isNonEmptyL pats) body))
-tailEntry (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplDefault w tag key sym pos pats (tailExpr (isNonEmptyL pats) body))
+-- The body of a clause or an impl entry with parameters [pats].
+tailBody : List Pat -> CExpr -> CExpr
+tailBody pats body = tailExpr (isNonEmptyL pats) body
 
 tailExpr : Bool -> CExpr -> CExpr
 tailExpr tl (CApp f args (CallSite mode _ loc)) =
@@ -591,8 +506,6 @@ tailExpr tl (CApp f args (CallSite mode _ loc)) =
     (tailExpr False f)
     (map (tailExpr False) args)
     (CallSite mode (tl && not (isPartialMode mode)) loc)
-tailExpr _ (CLit l) = CLit l
-tailExpr _ (CVar x addr) = CVar x addr
 tailExpr _ (CLam pats body) = CLam pats (tailExpr True body)
 tailExpr tl (CLet recF pat rhs body) =
   CLet recF pat (tailExpr False rhs) (tailExpr tl body)
@@ -603,28 +516,10 @@ tailExpr tl (CMatch scrut arms) =
 tailExpr tl (CDecision scrut arms tree) =
   CDecision (tailExpr False scrut) (map (tailArm tl) arms) tree
 tailExpr tl (CIf c t e) = CIf (tailExpr False c) (tailExpr tl t) (tailExpr tl e)
-tailExpr _ (CBinPrim op l r tag site) =
-  CBinPrim op (tailExpr False l) (tailExpr False r) tag site
-tailExpr _ (CUnOp op x tag loc) = CUnOp op (tailExpr False x) tag loc
-tailExpr _ (CTuple es) = CTuple (map (tailExpr False) es)
-tailExpr _ (CList es) = CList (map (tailExpr False) es)
-tailExpr _ (CRecord name fields) = CRecord name (map tailField fields)
-tailExpr _ (CFieldAccess x label name ord) =
-  CFieldAccess (tailExpr False x) label name ord
-tailExpr _ (CRecordUpdate name base fields) =
-  CRecordUpdate name (tailExpr False base) (map tailField fields)
-tailExpr _ (CVariantUpdate con base fields) =
-  CVariantUpdate con (tailExpr False base) (map tailField fields)
-tailExpr _ (CArray es) = CArray (map (tailExpr False) es)
-tailExpr _ (CRangeList lo hi incl) =
-  CRangeList (tailExpr False lo) (tailExpr False hi) incl
-tailExpr _ (CRangeArray lo hi incl) =
-  CRangeArray (tailExpr False lo) (tailExpr False hi) incl
 tailExpr tl (CBlock stmts) = CBlock (tailStmts tl stmts)
-tailExpr _ (CMethod name (MethodEvidence iface arity r ir mr)) =
-  CMethod name (MethodEvidence iface arity r ir mr)
-tailExpr _ (CDict name rs) = CDict name rs
 tailExpr tl (CStatic e) = CStatic (tailExpr tl e)
+tailExpr _ (e@(CLit _ | CVar _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _)) =
+  mapChildren (tailExpr False) e
 
 -- A partial application builds a closure; it is never a call, so never a tail call.
 export
@@ -636,22 +531,10 @@ isPartialMode CallDynamic = False
 
 tailArm : Bool -> CArm -> CArm
 tailArm tl (CArm pat guards body) =
-  CArm pat (map tailGuard guards) (tailExpr tl body)
-tailArm _ (CArmAlt pat guards owner) = CArmAlt pat (map tailGuard guards) owner
-
-tailGuard : CGuard -> CGuard
-tailGuard (CGBool c) = CGBool (tailExpr False c)
-tailGuard (CGBind pat e) = CGBind pat (tailExpr False e)
+  CArm pat (map (mapGuard (tailExpr False)) guards) (tailExpr tl body)
+tailArm _ (arm@(CArmAlt _ _ _)) = mapArm (tailExpr False) arm
 
 tailStmts : Bool -> List CStmt -> List CStmt
 tailStmts _ [] = []
 tailStmts tl [CSExpr e] = [CSExpr (tailExpr tl e)]
-tailStmts tl (st :: rest) = tailStmt st :: tailStmts tl rest
-
-tailStmt : CStmt -> CStmt
-tailStmt (CSExpr e) = CSExpr (tailExpr False e)
-tailStmt (CSLet recF pat e) = CSLet recF pat (tailExpr False e)
-tailStmt (CSAssign x e) = CSAssign x (tailExpr False e)
-
-tailField : CField -> CField
-tailField (CField k o e) = CField k o (tailExpr False e)
+tailStmts tl (st :: rest) = mapStmt (tailExpr False) st :: tailStmts tl rest

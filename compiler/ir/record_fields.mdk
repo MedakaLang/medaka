@@ -4,9 +4,12 @@
 
 import ir.match_decision.{treeFailSite}
 import frontend.ast.{noBinderId, Loc(..), Pat(..), RecPatField(..), Addr(..)}
+import ir.core_walk.{
+  mapBindClauses, mapChildren, mapField, mapImplClause, mapProgram, mapStmt
+}
 import ir.core_ir.{
-  CExpr(..), MethodEvidence(..), CArm(..), CGuard(..), CStmt(..), CField(..),
-  CBind(..), CClause(..), CImplEntry(..), CImplBody(..), CProgram(..)
+  CExpr(..), CArm(..), CGuard(..), CStmt(..), CField(..), CClause(..),
+  CProgram(..)
 }
 import list.{sortBy, isSortedBy}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
@@ -58,75 +61,35 @@ rewriteRecPatField _ (RecPatField l fl bid None) = RecPatField l fl bid None
 -- arms compile to a proper constructor switch with no needs-guard fall-through).
 export
 rewriteProgramRecPats : List (String, List String) -> CProgram -> CProgram
-rewriteProgramRecPats fo0 (CProgram groups ctorArs ctorTypes implEntries mctx facts) =
-  let fo = recOrdersOf fo0
-  CProgram
-    (map (rewriteBindRP fo) groups)
-    ctorArs
-    ctorTypes
-    (map (rewriteImplRP fo) implEntries)
-    mctx
-    facts
-
-rewriteBindRP : RecOrders -> CBind -> CBind
-rewriteBindRP fo (CBind n clauses site bid) =
-  CBind n (map (rewriteClauseRP fo) clauses) site bid
+rewriteProgramRecPats orders prog =
+  let fo = recOrdersOf orders
+  mapProgram
+    (mapBindClauses (rewriteClauseRP fo))
+    (mapImplClause (rewriteClausePartsRP fo))
+    prog
 
 rewriteClauseRP : RecOrders -> CClause -> CClause
 rewriteClauseRP fo (CClause pats body) =
   CClause (map (rewritePat fo) pats) (rewriteExprRP fo body)
 
-rewriteImplRP : RecOrders -> CImplEntry -> CImplEntry
-rewriteImplRP fo (CImplEntry n s d (CImplTagged tag key iface sym ps pats body)) =
-  CImplEntry
-    n
-    s
-    d
-    (CImplTagged
-      tag
-      key
-      iface
-      sym
-      ps
-      (map (rewritePat fo) pats)
-      (rewriteExprRP fo body))
-rewriteImplRP fo (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body)) =
-  CImplEntry
-    n
-    s
-    d
-    (CImplDefault
-      ifaceId
-      tag
-      key
-      sym
-      ps
-      (map (rewritePat fo) pats)
-      (rewriteExprRP fo body))
+rewriteClausePartsRP : RecOrders -> List Pat -> CExpr -> (List Pat, CExpr)
+rewriteClausePartsRP fo pats body =
+  (map (rewritePat fo) pats, rewriteExprRP fo body)
 
 rewriteExprRP : RecOrders -> CExpr -> CExpr
-rewriteExprRP _ (CLit l) = CLit l
-rewriteExprRP _ (CVar x addr) = CVar x addr
-rewriteExprRP fo (CApp f xs site) =
-  CApp (rewriteExprRP fo f) (map (rewriteExprRP fo) xs) site
 rewriteExprRP fo (CLam pats body) =
   CLam (map (rewritePat fo) pats) (rewriteExprRP fo body)
 rewriteExprRP fo (CLet r pat e1 e2) =
   CLet r (rewritePat fo pat) (rewriteExprRP fo e1) (rewriteExprRP fo e2)
 rewriteExprRP fo (CLetGroup binds body) =
-  CLetGroup (map (rewriteBindRP fo) binds) (rewriteExprRP fo body)
+  CLetGroup
+    (map (mapBindClauses (rewriteClauseRP fo)) binds)
+    (rewriteExprRP fo body)
 rewriteExprRP fo (CMatch scrut arms) =
   CMatch (rewriteExprRP fo scrut) (map (rewriteArmRP fo) arms)
 rewriteExprRP fo (CDecision scrut arms tree) =
   let arms2 = map (rewriteArmRP fo) arms
   decisionOver (treeFailSite tree) (rewriteExprRP fo scrut) arms2
-rewriteExprRP fo (CIf c t e) =
-  CIf (rewriteExprRP fo c) (rewriteExprRP fo t) (rewriteExprRP fo e)
-rewriteExprRP fo (CBinPrim op l r tag site) =
-  CBinPrim op (rewriteExprRP fo l) (rewriteExprRP fo r) tag site
-rewriteExprRP fo (CUnOp op x tag loc) = CUnOp op (rewriteExprRP fo x) tag loc
-rewriteExprRP fo (CTuple es) = CTuple (map (rewriteExprRP fo) es)
-rewriteExprRP fo (CList es) = CList (map (rewriteExprRP fo) es)
 rewriteExprRP fo (CRecord name fields) =
   normalizeRecordOrder fo name (map (rewriteFieldRP fo) fields)
 rewriteExprRP fo (CFieldAccess ex f n _) =
@@ -143,16 +106,9 @@ rewriteExprRP fo (CVariantUpdate con base fields) =
     con
     (rewriteExprRP fo base)
     (map (rewriteFieldRP fo) fields)
-rewriteExprRP fo (CArray es) = CArray (map (rewriteExprRP fo) es)
-rewriteExprRP fo (CRangeList lo hi incl) =
-  CRangeList (rewriteExprRP fo lo) (rewriteExprRP fo hi) incl
-rewriteExprRP fo (CRangeArray lo hi incl) =
-  CRangeArray (rewriteExprRP fo lo) (rewriteExprRP fo hi) incl
 rewriteExprRP fo (CBlock stmts) = CBlock (map (rewriteStmtRP fo) stmts)
-rewriteExprRP _ (CMethod name (MethodEvidence iface arity r ir mr)) =
-  CMethod name (MethodEvidence iface arity r ir mr)
-rewriteExprRP _ (CDict name rs) = CDict name rs
-rewriteExprRP fo (CStatic e) = CStatic (rewriteExprRP fo e)
+rewriteExprRP fo (e@(CLit _ | CVar _ _ | CApp _ _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _ | CDict _ _ | CStatic _)) =
+  mapChildren (rewriteExprRP fo) e
 
 rewriteArmRP : RecOrders -> CArm -> CArm
 rewriteArmRP fo (CArm pat guards body) =
@@ -168,13 +124,13 @@ rewriteGuardRP fo (CGBool e) = CGBool (rewriteExprRP fo e)
 rewriteGuardRP fo (CGBind p e) = CGBind (rewritePat fo p) (rewriteExprRP fo e)
 
 rewriteStmtRP : RecOrders -> CStmt -> CStmt
-rewriteStmtRP fo (CSExpr e) = CSExpr (rewriteExprRP fo e)
 rewriteStmtRP fo (CSLet r pat e) =
   CSLet r (rewritePat fo pat) (rewriteExprRP fo e)
-rewriteStmtRP fo (CSAssign x e) = CSAssign x (rewriteExprRP fo e)
+rewriteStmtRP fo (stmt@(CSExpr _ | CSAssign _ _)) =
+  mapStmt (rewriteExprRP fo) stmt
 
 rewriteFieldRP : RecOrders -> CField -> CField
-rewriteFieldRP fo (CField k o e) = CField k o (rewriteExprRP fo e)
+rewriteFieldRP fo = mapField (rewriteExprRP fo)
 
 -- ── #1513, #1518: every record node carries each field's declared ordinal ────
 -- A record cell is stored POSITIONALLY in the DECLARED field order, and every

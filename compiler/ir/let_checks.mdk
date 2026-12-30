@@ -4,9 +4,11 @@
 import ir.match_decision.{treeFailSiteOpt}
 import ir.constructor_facts.{ConstructorFacts(..)}
 import frontend.ast.{Lit(..), Loc(..), Pat(..)}
+import ir.core_walk.{
+  mapBindBodies, mapChildren, mapImplBody, mapProgram, mapStmt
+}
 import ir.core_ir.{
-  CExpr(..), MethodEvidence(..), CArm(..), CGuard(..), CStmt(..), CField(..),
-  CBind(..), CClause(..), CImplEntry(..), CImplBody(..), CProgram(..),
+  CExpr(..), CArm(..), CStmt(..), CBind(..), CImplEntry(..), CProgram(..),
   CTree(..), FailSite(..)
 }
 import support.ordmap.{omLookup}
@@ -61,80 +63,22 @@ letDecisionSite t = match treeFailSiteOpt t
 
 export
 refoldProgram : (Pat -> Bool) -> CProgram -> CProgram
-refoldProgram keep (CProgram groups ctorArs ctorTypes implEntries mctx facts) =
-  CProgram
-    (map (refoldBind keep) groups)
-    ctorArs
-    ctorTypes
-    (map (refoldImpl keep) implEntries)
-    mctx
-    facts
+refoldProgram keep = mapProgram (refoldBind keep) (refoldImpl keep)
 
 export
 refoldBind : (Pat -> Bool) -> CBind -> CBind
-refoldBind keep (CBind n clauses site bid) =
-  CBind n (map (refoldClause keep) clauses) site bid
-
-refoldClause : (Pat -> Bool) -> CClause -> CClause
-refoldClause keep (CClause pats body) = CClause pats (refoldExpr keep body)
+refoldBind keep = mapBindBodies (refoldExpr keep)
 
 export
 refoldImpl : (Pat -> Bool) -> CImplEntry -> CImplEntry
-refoldImpl keep (CImplEntry n s d (CImplTagged tag key iface sym ps pats body)) =
-  CImplEntry
-    n
-    s
-    d
-    (CImplTagged tag key iface sym ps pats (refoldExpr keep body))
-refoldImpl keep (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body)) =
-  CImplEntry
-    n
-    s
-    d
-    (CImplDefault ifaceId tag key sym ps pats (refoldExpr keep body))
+refoldImpl keep = mapImplBody (_ body => refoldExpr keep body)
 
 refoldExpr : (Pat -> Bool) -> CExpr -> CExpr
 refoldExpr keep (CDecision scrut [CArm pat [] body] tree)
-  | isSomeLoc (letDecisionSite tree) && not (keep pat) =
+  | isSome (letDecisionSite tree) && not (keep pat) =
     CLet False pat (refoldExpr keep scrut) (refoldExpr keep body)
-refoldExpr keep (CDecision scrut arms tree) =
-  CDecision (refoldExpr keep scrut) (map (refoldArm keep) arms) tree
-refoldExpr _ (CLit l) = CLit l
-refoldExpr _ (CVar x addr) = CVar x addr
-refoldExpr keep (CApp f xs site) =
-  CApp (refoldExpr keep f) (map (refoldExpr keep) xs) site
-refoldExpr keep (CLam pats body) = CLam pats (refoldExpr keep body)
-refoldExpr keep (CLet r pat e1 e2) =
-  CLet r pat (refoldExpr keep e1) (refoldExpr keep e2)
-refoldExpr keep (CLetGroup binds body) =
-  CLetGroup (map (refoldBind keep) binds) (refoldExpr keep body)
-refoldExpr keep (CMatch scrut arms) =
-  CMatch (refoldExpr keep scrut) (map (refoldArm keep) arms)
-refoldExpr keep (CIf c t e) =
-  CIf (refoldExpr keep c) (refoldExpr keep t) (refoldExpr keep e)
-refoldExpr keep (CBinPrim op l r tag site) =
-  CBinPrim op (refoldExpr keep l) (refoldExpr keep r) tag site
-refoldExpr keep (CUnOp op x tag loc) = CUnOp op (refoldExpr keep x) tag loc
-refoldExpr keep (CTuple es) = CTuple (map (refoldExpr keep) es)
-refoldExpr keep (CList es) = CList (map (refoldExpr keep) es)
-refoldExpr keep (CRecord name fields) =
-  CRecord name (map (refoldField keep) fields)
-refoldExpr keep (CFieldAccess ex f n o) =
-  CFieldAccess (refoldExpr keep ex) f n o
-refoldExpr keep (CRecordUpdate name base fields) =
-  CRecordUpdate name (refoldExpr keep base) (map (refoldField keep) fields)
-refoldExpr keep (CVariantUpdate con base fields) =
-  CVariantUpdate con (refoldExpr keep base) (map (refoldField keep) fields)
-refoldExpr keep (CArray es) = CArray (map (refoldExpr keep) es)
-refoldExpr keep (CRangeList lo hi incl) =
-  CRangeList (refoldExpr keep lo) (refoldExpr keep hi) incl
-refoldExpr keep (CRangeArray lo hi incl) =
-  CRangeArray (refoldExpr keep lo) (refoldExpr keep hi) incl
 refoldExpr keep (CBlock stmts) = CBlock (refoldStmts keep stmts)
-refoldExpr _ (CMethod name (MethodEvidence iface arity r ir mr)) =
-  CMethod name (MethodEvidence iface arity r ir mr)
-refoldExpr _ (CDict name rs) = CDict name rs
-refoldExpr keep (CStatic e) = CStatic (refoldExpr keep e)
+refoldExpr keep e = mapChildren (refoldExpr keep) e
 
 -- A block that ends with a `lowerStmts` let decision gets its `let` statement
 -- back, followed by the statements the decision took as its body.  A kept decision
@@ -142,7 +86,7 @@ refoldExpr keep (CStatic e) = CStatic (refoldExpr keep e)
 refoldStmts : (Pat -> Bool) -> List CStmt -> List CStmt
 refoldStmts _ [] = []
 refoldStmts keep [CSExpr (CDecision scrut [CArm pat [] (CBlock rest)] tree)]
-  | isSomeLoc (letDecisionSite tree) =
+  | isSome (letDecisionSite tree) =
     let scrut2 = refoldExpr keep scrut
     if keep pat then
       let body =
@@ -150,26 +94,5 @@ refoldStmts keep [CSExpr (CDecision scrut [CArm pat [] (CBlock rest)] tree)]
       [CSExpr (CDecision scrut2 [CArm pat [] body] tree)]
     else
       CSLet False pat scrut2 :: refoldStmts keep rest
-refoldStmts keep (s :: rest) = refoldStmt keep s :: refoldStmts keep rest
-
-refoldStmt : (Pat -> Bool) -> CStmt -> CStmt
-refoldStmt keep (CSExpr e) = CSExpr (refoldExpr keep e)
-refoldStmt keep (CSLet r pat e) = CSLet r pat (refoldExpr keep e)
-refoldStmt keep (CSAssign x e) = CSAssign x (refoldExpr keep e)
-
-refoldArm : (Pat -> Bool) -> CArm -> CArm
-refoldArm keep (CArm pat guards body) =
-  CArm pat (map (refoldGuard keep) guards) (refoldExpr keep body)
-refoldArm keep (CArmAlt pat guards owner) =
-  CArmAlt pat (map (refoldGuard keep) guards) owner
-
-refoldGuard : (Pat -> Bool) -> CGuard -> CGuard
-refoldGuard keep (CGBool e) = CGBool (refoldExpr keep e)
-refoldGuard keep (CGBind p e) = CGBind p (refoldExpr keep e)
-
-refoldField : (Pat -> Bool) -> CField -> CField
-refoldField keep (CField k o e) = CField k o (refoldExpr keep e)
-
-isSomeLoc : Option Loc -> Bool
-isSomeLoc (Some _) = True
-isSomeLoc None = False
+refoldStmts keep (s :: rest) =
+  mapStmt (refoldExpr keep) s :: refoldStmts keep rest

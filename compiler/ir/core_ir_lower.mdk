@@ -35,6 +35,7 @@ import types.route_key.{
   implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, evSiteHeadIn,
   evSiteScalarIn
 }
+import ir.core_walk.{mapChildren}
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), ifaceWordOfKey, CArm(..), CGuard(..),
   CStmt(..), CField(..), CBind(..), CClause(..), CImplEntry(..), CImplBody(..),
@@ -595,29 +596,18 @@ lowerProgramWith facts dispositions pins linked prog =
       factSymbolOrigins = Some symbols,
     })
 
--- ── record-pattern → positional-constructor-pattern rewrite (native backend) ──
--- The LLVM emitter has no record-pattern path: records / named-field variants are
--- heap CELLS `[tag | field0 | field1 | …]` exactly like positional constructors,
--- so a `match` on one is destructured by the SAME cellTag-test + positional
--- field-extraction machinery `PCon` already drives (emitDecision / bindPattern).
--- A `PRec "T" recFields open` is therefore lowered to `PCon "T" [sub-pattern per
--- field IN DECLARED ORDER]`: each declared field of `T` contributes (a) the
--- matching `RecPatField`'s sub-pattern, (b) `PVar label` if it is a pun (`None`),
--- or (c) `PWild` if the field is unnamed in the pattern (covers both the open
--- `..` form and a fully-specified record naming a subset).  After the rewrite no
--- PRec reaches canonPat / bindPattern, so the emitter needs no record-specific code.
+-- ── the lowering the emitters read ────────────────────────────────────────
+-- Neither emitter has a case for a record pattern: a record is a cell laid out as a
+-- constructor's, so `rewriteProgramRecPats` turns `PRec "T" fields` into a `PCon`
+-- with one sub-pattern per declared field of `T`, in the order the cell stores them.
 --
--- This is an EMIT-ONLY transform: the tree-walking core_ir_eval builds a record
--- of a constructor `ctorFieldOrdersRef` does not hold as a by-name `VRecord`, and
--- a positional `PCon` cannot match a `VRecord` value at all, so it must NOT see the
--- rewrite; its `PRec` arm matches both value shapes.  Hence it lives
--- in `lowerProgramEmitWith` — which the LLVM emit drivers call — NOT in the shared
--- `lowerProgramWithFacts` that core_ir_main / core_ir_eval use.  The field-order map is
--- DECLARED order (DData named-field variants), the same order
--- the emitters' record cell layout uses (each `CField` carries its ordinal), so
--- the positional indices line up with the cell's stored field offsets (verified by the fixture byte-diff).
--- It lowers an entire program, so it sets `wholeProgram`; a caller that lowers
--- one half of a split build passes its own config to `lowerProgramEmitChecked`.
+-- `core_ir_eval` must not be given that program.  It holds a record as a by-name
+-- `VRecord` when `ctorFieldOrdersRef` has no row for the constructor, and a `PCon`
+-- never matches one; its own `PRec` case matches either value.  So the rewrite is in
+-- this lowering and not in `lowerProgramWithFacts`.
+--
+-- A whole program is lowered here (`wholeProgram`); a caller that lowers one half of
+-- a split build passes its own config to `lowerProgramEmitChecked`.
 export
 lowerProgramEmitWith : ProgramFacts -> List Decl -> CProgram
 lowerProgramEmitWith facts prog =
@@ -1203,65 +1193,7 @@ specializeRow row (CDict name routes) =
   CDict name (map (renameReceiver row) routes)
 specializeRow row (CVar x addr) =
   if x == row.drSelf then CVar row.drReceiver addr else CVar x addr
-specializeRow _ (CLit l) = CLit l
-specializeRow row (CApp f xs site) =
-  CApp (specializeRow row f) (map (specializeRow row) xs) site
-specializeRow row (CLam pats body) = CLam pats (specializeRow row body)
-specializeRow row (CLet r pat e1 e2) =
-  CLet r pat (specializeRow row e1) (specializeRow row e2)
-specializeRow row (CLetGroup binds body) =
-  CLetGroup (map (specializeBind row) binds) (specializeRow row body)
-specializeRow row (CMatch scrut arms) =
-  CMatch (specializeRow row scrut) (map (specializeArm row) arms)
-specializeRow row (CDecision scrut arms tree) =
-  CDecision (specializeRow row scrut) (map (specializeArm row) arms) tree
-specializeRow row (CIf c t e) =
-  CIf (specializeRow row c) (specializeRow row t) (specializeRow row e)
-specializeRow row (CBinPrim op l r tag site) =
-  CBinPrim op (specializeRow row l) (specializeRow row r) tag site
-specializeRow row (CUnOp op x tag loc) = CUnOp op (specializeRow row x) tag loc
-specializeRow row (CTuple es) = CTuple (map (specializeRow row) es)
-specializeRow row (CList es) = CList (map (specializeRow row) es)
-specializeRow row (CRecord name fields) =
-  CRecord name (map (specializeField row) fields)
-specializeRow row (CFieldAccess ex f n o) =
-  CFieldAccess (specializeRow row ex) f n o
-specializeRow row (CRecordUpdate name base fields) =
-  CRecordUpdate name (specializeRow row base) (map (specializeField row) fields)
-specializeRow row (CVariantUpdate con base fields) =
-  CVariantUpdate con (specializeRow row base) (map (specializeField row) fields)
-specializeRow row (CArray es) = CArray (map (specializeRow row) es)
-specializeRow row (CRangeList lo hi incl) =
-  CRangeList (specializeRow row lo) (specializeRow row hi) incl
-specializeRow row (CRangeArray lo hi incl) =
-  CRangeArray (specializeRow row lo) (specializeRow row hi) incl
-specializeRow row (CBlock stmts) = CBlock (map (specializeStmt row) stmts)
-specializeRow row (CStatic e) = CStatic (specializeRow row e)
-
-specializeBind : DefaultRow -> CBind -> CBind
-specializeBind row (CBind n clauses site bid) =
-  CBind n (map (specializeClause row) clauses) site bid
-
-specializeClause : DefaultRow -> CClause -> CClause
-specializeClause row (CClause pats body) = CClause pats (specializeRow row body)
-
-specializeArm : DefaultRow -> CArm -> CArm
-specializeArm row (CArm pat guards body) =
-  CArm pat (map (specializeGuard row) guards) (specializeRow row body)
-specializeArm row (CArmAlt pat guards owner) =
-  CArmAlt pat (map (specializeGuard row) guards) owner
-
-specializeGuard : DefaultRow -> CGuard -> CGuard
-specializeGuard row (CGBool e) = CGBool (specializeRow row e)
-specializeGuard row (CGBind p e) = CGBind p (specializeRow row e)
-
-specializeStmt : DefaultRow -> CStmt -> CStmt
-specializeStmt row (CSExpr e) = CSExpr (specializeRow row e)
-specializeStmt row (CSLet r pat e) = CSLet r pat (specializeRow row e)
-specializeStmt row (CSAssign x e) = CSAssign x (specializeRow row e)
-
-specializeField : DefaultRow -> CField -> CField
-specializeField row (CField k o e) = CField k o (specializeRow row e)
+specializeRow row e = mapChildren (specializeRow row) e
 
 -- the receiver itself, not a projection of it
 isReceiverRoute : DefaultRow -> Route -> Bool

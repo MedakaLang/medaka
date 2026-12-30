@@ -1,10 +1,8 @@
 import support.symbol_encoding.{encodePair}
-import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId, noDeclLoc}
-import ir.core_walk.{bindPats, patBinders, rewriteProgramScoped}
+import frontend.ast.{Addr(..), Pat(..), Loc(..), noBinderId, noDeclLoc, Decl}
+import ir.core_walk.{mapBodies, mapChildrenScoped, rewriteProgramScoped}
 import ir.core_ir.{
-  CProgram(..), CBind(..), CClause(..), CExpr(..), CImplEntry(..), CallSite(..),
-  CallMode(..), CImplBody(..), CArm(..), CGuard(..), CStmt(..), CField(..),
-  MethodEvidence(..), DeclFacts(..), undecidedCall
+  CProgram(..), CBind(..), CExpr(..), CallSite(..), CallMode(..), undecidedCall
 }
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{
@@ -13,16 +11,11 @@ import types.extern_source.{
 }
 import types.runtime_abi_data.{runtimeAbiRows}
 import types.program_facts.{ProgramFacts(..)}
-import frontend.ast.{Decl}
 import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omFromNames, omHasKey, omInsert, omLookup,
   omKeys
 }
-import support.util.{
-  listLen,
-  fallthroughName,
-  isEmptyL,
-}
+import support.util.{listLen, fallthroughName, isEmptyL}
 import list.{drop, range, reverse, take, zip}
 
 export type ExternVisitor = OrdMap Unit -> Int -> String -> Addr -> CExpr
@@ -130,24 +123,7 @@ isConstant fact = match fact.callableShape
 
 export
 walkExternVars : ExternVisitor -> CProgram -> CProgram
-walkExternVars f (CProgram groups ca ct impls mc facts) =
-  CProgram
-    (map (walkBind f omEmpty) groups)
-    ca
-    ct
-    (map (walkEntry f) impls)
-    mc
-    facts
-
-bindPatScope : Pat -> OrdMap Unit -> OrdMap Unit
-bindPatScope pat scope = omFromNames (patBinders pat) scope
-
-bindLetScope : Pat -> CExpr -> OrdMap Unit -> OrdMap Unit
-bindLetScope pat _ scope = bindPatScope pat scope
-
-bindGroupScope : List CBind -> OrdMap Unit -> OrdMap Unit
-bindGroupScope binds scope =
-  omFromNames (map ((CBind n _ _ _) => n) binds) scope
+walkExternVars visit = mapBodies (walkExpr visit)
 
 export
 externHeadRows : CProgram -> ExternHeadRows
@@ -173,136 +149,16 @@ externRuntimeKey inventory symbol = do
     RuntimeBinding key => Some key
     ForeignBinding => None
 
-walkBind : ExternVisitor -> OrdMap Unit -> CBind -> CBind
-walkBind env scope (CBind name clauses site bid) =
-  CBind name (map (walkClause env scope) clauses) site bid
-
-walkClause : ExternVisitor -> OrdMap Unit -> CClause -> CClause
-walkClause env scope (CClause pats body) =
-  CClause pats (walkExpr env (bindPats pats scope) body)
-
-walkEntry : ExternVisitor -> CImplEntry -> CImplEntry
-walkEntry env (CImplEntry m s d (CImplTagged tag key iface sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplTagged
-      tag
-      key
-      iface
-      sym
-      pos
-      pats
-      (walkExpr env (bindPats pats omEmpty) body))
-walkEntry env (CImplEntry m s d (CImplDefault w tag key sym pos pats body)) =
-  CImplEntry
-    m
-    s
-    d
-    (CImplDefault
-      w
-      tag
-      key
-      sym
-      pos
-      pats
-      (walkExpr env (bindPats pats omEmpty) body))
-
--- Every constructor is listed, with no catch-all arm, so a new expression form
--- must decide where its binders scope.
+-- An occurrence in head position is visited with the number of its arguments, any
+-- other with -1.
 walkExpr : ExternVisitor -> OrdMap Unit -> CExpr -> CExpr
-walkExpr env scope (CApp (CVar name addr) args site) =
-  CApp (env scope (listLen args) name addr) (map (walkExpr env scope) args) site
-walkExpr env scope (CApp f args site) =
-  CApp (walkExpr env scope f) (map (walkExpr env scope) args) site
-walkExpr _ _ (CLit l) = CLit l
-walkExpr env scope (CVar x addr) = env scope (0 - 1) x addr
-walkExpr env scope (CLam pats body) =
-  CLam pats (walkExpr env (bindPats pats scope) body)
-walkExpr env scope (CLet recF pat rhs body) =
-  let inner = bindLetScope pat rhs scope
-  CLet
-    recF
-    pat
-    (walkExpr env (if recF then inner else scope) rhs)
-    (walkExpr env inner body)
-walkExpr env scope (CLetGroup binds body) =
-  let inner = bindGroupScope binds scope
-  CLetGroup (map (walkBind env inner) binds) (walkExpr env inner body)
-walkExpr env scope (CMatch scrut arms) =
-  CMatch (walkExpr env scope scrut) (map (walkArm env scope) arms)
-walkExpr env scope (CDecision scrut arms tree) =
-  CDecision (walkExpr env scope scrut) (map (walkArm env scope) arms) tree
-walkExpr env scope (CIf c t e) =
-  CIf (walkExpr env scope c) (walkExpr env scope t) (walkExpr env scope e)
-walkExpr env scope (CBinPrim op l r tag site) =
-  CBinPrim op (walkExpr env scope l) (walkExpr env scope r) tag site
-walkExpr env scope (CUnOp op x tag loc) =
-  CUnOp op (walkExpr env scope x) tag loc
-walkExpr env scope (CTuple es) = CTuple (map (walkExpr env scope) es)
-walkExpr env scope (CList es) = CList (map (walkExpr env scope) es)
-walkExpr env scope (CRecord name fields) =
-  CRecord name (map (walkField env scope) fields)
-walkExpr env scope (CFieldAccess x label name ord) =
-  CFieldAccess (walkExpr env scope x) label name ord
-walkExpr env scope (CRecordUpdate name base fields) =
-  CRecordUpdate
-    name
-    (walkExpr env scope base)
-    (map (walkField env scope) fields)
-walkExpr env scope (CVariantUpdate con base fields) =
-  CVariantUpdate
-    con
-    (walkExpr env scope base)
-    (map (walkField env scope) fields)
-walkExpr env scope (CArray es) = CArray (map (walkExpr env scope) es)
-walkExpr env scope (CRangeList lo hi incl) =
-  CRangeList (walkExpr env scope lo) (walkExpr env scope hi) incl
-walkExpr env scope (CRangeArray lo hi incl) =
-  CRangeArray (walkExpr env scope lo) (walkExpr env scope hi) incl
-walkExpr env scope (CBlock stmts) = CBlock (walkStmts env scope stmts)
-walkExpr _ _ (CMethod name (MethodEvidence iface arity r ir mr)) =
-  CMethod name (MethodEvidence iface arity r ir mr)
-walkExpr _ _ (CDict name rs) = CDict name rs
-walkExpr env scope (CStatic e) = CStatic (walkExpr env scope e)
-
--- An arm's pattern scopes over its guards and body; a `Pat <- e` guard's
--- pattern scopes over the guards after it and the body.
-walkArm : ExternVisitor -> OrdMap Unit -> CArm -> CArm
-walkArm env scope (CArm pat guards body) =
-  let inner = bindPatScope pat scope
-  let (guards2, bodyScope) = walkGuards env inner guards
-  CArm pat guards2 (walkExpr env bodyScope body)
-walkArm env scope (CArmAlt pat guards owner) =
-  let (guards2, _) = walkGuards env (bindPatScope pat scope) guards
-  CArmAlt pat guards2 owner
-
-walkGuards : ExternVisitor ->
-  OrdMap Unit ->
-  List CGuard ->
-  (List CGuard, OrdMap Unit)
-walkGuards _ scope [] = ([], scope)
-walkGuards env scope ((CGBool c) :: rest) =
-  let (rest2, out) = walkGuards env scope rest
-  (CGBool (walkExpr env scope c) :: rest2, out)
-walkGuards env scope ((CGBind pat e) :: rest) =
-  let (rest2, out) = walkGuards env (bindPatScope pat scope) rest
-  (CGBind pat (walkExpr env scope e) :: rest2, out)
-
-walkStmts : ExternVisitor -> OrdMap Unit -> List CStmt -> List CStmt
-walkStmts _ _ [] = []
-walkStmts env scope ((CSExpr e) :: rest) =
-  CSExpr (walkExpr env scope e) :: walkStmts env scope rest
-walkStmts env scope ((CSLet recF pat e) :: rest) =
-  let inner = bindLetScope pat e scope
-  CSLet recF pat (walkExpr env (if recF then inner else scope) e)
-    :: walkStmts env inner rest
-walkStmts env scope ((CSAssign x e) :: rest) =
-  CSAssign x (walkExpr env scope e) :: walkStmts env scope rest
-
-walkField : ExternVisitor -> OrdMap Unit -> CField -> CField
-walkField env scope (CField k o e) = CField k o (walkExpr env scope e)
+walkExpr visit scope (CApp (CVar name addr) args site) =
+  CApp
+    (visit scope (listLen args) name addr)
+    (map (walkExpr visit scope) args)
+    site
+walkExpr visit scope (CVar x addr) = visit scope (0 - 1) x addr
+walkExpr visit scope e = mapChildrenScoped (walkExpr visit) scope e
 
 export
 externFactIndex : List ExternDeclFact -> OrdMap ExternDeclFact
