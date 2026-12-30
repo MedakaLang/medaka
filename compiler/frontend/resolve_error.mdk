@@ -243,15 +243,11 @@ public export data ResError =
   -- accepted, run was right, the native build CRASHED.  Fired at the USE site, so
   -- importing both but never using the ctor stays legal.
   | AmbiguousConstructor String (List String) (Option Loc)
-  -- TYPE name (in a signature, an annotation, a record pattern head, or a record
-  -- literal head) that ≥2 non-`core` imports bring into scope under one spelling
-  -- (#1110 Stage A-1).  The TYPE peer of AmbiguousOccurrence, with the identical
-  -- trigger: a SCOPE collision.  ⚠️ It therefore says NOTHING about two modules
-  -- that declare the same type name and are never imported together — those never
-  -- meet in one scope, so no use-site diagnostic can see them (that is A-2's
-  -- registry re-keying, not this).  Fired at the USE site, so importing both and
-  -- never naming the type stays legal, and a module's OWN declaration settles the
-  -- name rather than participating in the ambiguity.
+  -- A type name that two or more non-`core` imports bring into scope under one
+  -- spelling, in a signature, an annotation, or the head of a record pattern or
+  -- literal: `AmbiguousOccurrence` for types.  It is reported where the name is
+  -- used, so importing both and never naming the type is accepted, and a module's
+  -- own declaration settles the name.
   | AmbiguousType String (List String) (Option Loc)
   -- INTERFACE name (a `=>` predicate, a superinterface, an impl `requires`, or the
   -- interface an `impl` is of) that ≥2 non-`core` imports bring into scope under

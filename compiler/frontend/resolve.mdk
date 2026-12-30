@@ -344,29 +344,18 @@ singleFileImportErrors ((DUse _ path _) :: rest) =
     UnknownModule mid None :: singleFileImportErrors rest
 singleFileImportErrors (_ :: rest) = singleFileImportErrors rest
 
--- ── the prelude's half of a module's resolve scope ─────────────────────────
--- Every field is derived from the PRELUDE alone, and `buildEnvMM` rebuilt all of
--- it once per module: three prelude-sized membership maps grown from `omEmpty`,
--- five name lists walked out of the prelude's decls, and `coreExports`.  Derived
--- once per prelude instead, and each module's `Env` reads the shared maps as a
--- layer under its own (`hasValue`, `hasType`, `hasCtor`), so no module copies
--- the prelude's names.
+-- ── the prelude's half of a module's scope ─────────────────────────────────
+-- What an `Env` needs of the prelude alone, derived once per prelude and shared by
+-- every module: a module's own names are a layer over these sets (`hasValue`,
+-- `hasType`, `hasCtor`), so no module copies the prelude's.
 --
--- WHAT A HIT MAY CARRY: every field is a pure function of `runtimeDecls` and
--- `preludeDecls` — no `Decl`, no `Ref`, no `Scheme`, and no read of process-global
--- mutable state, however immutable the RESULT of such a read looks.  A value
--- derived through such a read would be a function of WHEN it was first taken, and
--- a hit pins that reading for the process lifetime.  (The stronger of the two
--- readings: "holds no `Ref`" alone is not enough.)
+-- The record is kept for the life of the process, so each field is a pure function of
+-- `runtimeDecls` and `preludeDecls`: a field read from mutable state would pin the
+-- value it had at the first use.
 --
--- The three are `NameSet` MEMBERSHIP sets, so testing two layers in turn
--- answers what one merged set would: a name is in the union exactly when it is
--- in either layer, and a duplicate key is unobservable when every value is `()`.
--- That argument covers membership sets ONLY and does not extend to a
--- value-carrying map.
---
--- `sugValuePool`/`sugTypePool` are NOT here: they derive from the MERGED map (the
--- prelude's names plus the module's plus its imports'), not from the prelude's.
+-- Testing two layers in turn answers what one merged set would only because the sets
+-- hold membership; a map with values could disagree on a name both layers hold.  The
+-- did-you-mean pools read the merged names, so they are fields of `Env`.
 data PreludeScope = PreludeScope {
   psValuesM : NameSet,
   psTypesM : NameSet,

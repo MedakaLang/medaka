@@ -777,7 +777,7 @@ pathBoundNames (UseAlias _ a) exp =
 -- exported value, type and interface, and each exported constructor but a
 -- `newtype`'s.  `expInterfaces` is load-bearing in all four interface
 -- occurrence positions, and its names also scope each import's interface
--- METHOD list (`importedIfaceMethods` in `frontend/resolve.mdk`), so dropping
+-- METHOD list (`importedIfaceMethods` in `frontend/resolve_imports.mdk`), so dropping
 -- it empties the interface methods a wildcard import brings.  A `newtype`'s constructor never leaves its module, and a
 -- wildcard names no member to refuse it at, so it is left out silently, as an
 -- abstract type's constructors are by never being exported.

@@ -578,40 +578,15 @@ namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
 namedLocs names decls =
   flatMap (d => map (n => (n, declNameLoc d)) (names [d])) decls
 
--- Q1 (Stage B / Phase 4b): a module whose OWN declarations include two
--- `interface`s declaring the same METHOD name is REJECTED, on the DECLARATION.
+-- Two `interface`s of one module that declare the same method name are refused at
+-- the declaration, though impls at disjoint receivers would run: implementation
+-- selection is keyed by interface identity, and a shared method name gives it a
+-- candidate set that depends on declaration order.
 --
--- ⚠️ THIS NARROWS ACCEPTANCE, deliberately and with an owner ruling behind it.
--- `interface E1 a where n : a -> Int` + `interface E2 a where n : a -> Int`, with
--- impls at DISJOINT receivers, is a program that compiled and ran correctly before
--- this check (it was test/iface_order_fixtures/control-shared-method-name-disjoint-
--- receivers/). It is rejected now anyway: the point is to make the ambiguity
--- UNREPRESENTABLE so a later unit can key impl selection by interface identity
--- without inheriting an order-dependent supply. Rejecting only at an ambiguous
--- OCCURRENCE would leave the deformed candidate set in the program and merely
--- decline to look at it.
---
--- ⚠️ SCOPE — THE PRELUDE IS OUT, AND THAT IS A SPEC RULING, NOT CAUTION.
--- `preludeDecls` is deliberately NOT consulted here (contrast the three checks
--- above, each of which seeds from it), so this fires on NEITHER prelude sub-case,
--- and the two are NOT the same case:
---   * against a prelude STANDALONE, docs/spec/SHADOW-SEMANTICS.md S1-PRELUDE rules
---     the collision observable but explicitly NOT an error, under the RESERVED
---     code `W-PRELUDE-METHOD-SHADOW` (compiler/DIAGNOSTIC-CODES-DESIGN.md §3),
---     owned by #1499. Rejecting it here would contradict a written ruling and
---     pre-empt that issue's deliverable.
---   * against a prelude INTERFACE METHOD (`eq`, `map`, `hash`, `minBound`) there
---     is no ruling of its own, so the behaviour is left exactly as it is — which
---     is measured NOT uniform: `minBound` shadows cleanly and the program runs at
---     exit 0, while `eq`/`map`/`hash` break the prelude's OWN bodies at exit 1
---     (`Could not deduce 'Same a' from the signature of 'neq'`). Untouched either
---     way; this check never looks at the prelude to find out which.
--- Pinned by test/iface_order_fixtures/control-prelude-method-name-shadow-accepted/.
---
--- SCOPE, the other two edges, achieved BY CONSTRUCTION of this site rather than by
--- a filter: imports never enter (`buildErrors` has no import table at all), and the
--- module's own set is exactly `prog`. So this says nothing about two interfaces in
--- DIFFERENT modules — the residual #1182/#1620 class — which stays live.
+-- Only the module's own declarations are read.  A prelude method of the same name is
+-- shadowed, not a collision (docs/spec/SHADOW-SEMANTICS.md S1-PRELUDE;
+-- `test/iface_order_fixtures/control-prelude-method-name-shadow-accepted/`), and two
+-- interfaces of different modules are the importer's to tell apart.
 ifaceMethodCollisions : List Decl -> List ResError
 ifaceMethodCollisions prog =
   ifaceMethodCollisionsGo omEmpty (ownInterfaceMethodSpans prog)

@@ -561,13 +561,9 @@ ppResError (InternalExternAccess n cls _) =
   "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
 ppResError (InternalExternWrapped n mid member _) =
   "`\{n}` is an internal-only primitive and cannot be used outside the standard library; the library's function for it is `\{member}` of `\{mid}`: add `import \{mid}.{\{member}}`"
--- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
--- program shape that compiled before (two interfaces sharing a method name at
--- DISJOINT receivers ran fine), so the message must not pretend the program was
--- always illegal — it says the rule is on the DECLARATION and names the two
--- interfaces plus the fix. The rule is bounded: a collision with a PRELUDE
--- method is a different case, ruled a warning-not-error by
--- docs/spec/SHADOW-SEMANTICS.md S1-PRELUDE (#1499), and is NOT what this fires on.
+-- The message puts the rule on the declaration: the two interfaces may have
+-- disjoint receivers, so no use of the method need be ambiguous.  A prelude method
+-- of the same name is not this error (docs/spec/SHADOW-SEMANTICS.md S1-PRELUDE).
 ppResError (DuplicateInterfaceMethod m a b _) =
   "method `\{m}` is declared by two interfaces in this module, `\{a}` and `\{b}`; rename it in one of them"
 ppResError (DuplicateMethodValue n i _) =

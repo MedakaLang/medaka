@@ -136,23 +136,14 @@ export
 constructorWanted : String
 constructorWanted = "expected a constructor, as in `data T = A | B`"
 
--- `D.Leaf` in constructor, `impl`-head and `requires` position: a module alias
--- qualifies a CONSTRUCTOR and an INTERFACE name too, not only a type (#1287).
--- The value-level peer of `tyConQualTail`, and deliberately the same two-token
--- rule: `TDot` followed by `TUpper` folds into ONE dotted name, the flat
--- spelling `qualifiedLocal` gives an alias-qualified value and the one the
--- import machinery enters an aliased module's ctors and interfaces under.
--- Resolve strips the prefix once it has a module identity to check it against
--- (the alias-ctor check, frontend/resolve.mdk), so nothing downstream of
--- resolve sees a dotted ctor or interface name.
+-- `head`, or the one dotted name `head.Upper` when the next two tokens are `.` and an
+-- upper-case name: a module alias before a type, a constructor or an interface.  The
+-- dotted spelling is the one the import machinery enters an aliased module's names
+-- under (`qualifiedLocal`), and resolve strips the alias once it knows the module.
 --
--- Only `Upper . Upper` folds.  A record FIELD is always lowercase (`TIdent`),
--- and `Upper . Upper` has no other reading in expression, pattern, `impl`-head
--- or `requires` position, so no existing spelling is taken away.
---
--- The caller re-reads the next token AFTER calling this, because `D.Node { … }`
--- is a record literal / record pattern on the folded name — not a plain
--- `EVar`/`PCon` followed by a brace.
+-- `Upper . Upper` has no other reading where a caller asks: a field is lower-case, and
+-- no type is followed by a dot.  A caller that asks what follows the name must read the
+-- token again after this, as in `D.Node { … }`.
 export
 upperQualTail : String -> Parser String
 upperQualTail head = defer

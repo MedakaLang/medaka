@@ -486,27 +486,13 @@ ownedFieldOwners : ModuleExports -> List (String, (String, String))
 ownedFieldOwners exp =
   filterList ((_, (owner, _)) => nsHas owner exp.ownerSet) exp.expFieldOwners
 
--- iface-method memberships for imported interfaces (so an `impl` of an imported
--- interface validates against its real method set — Phase 130).
+-- The methods of each imported interface, against which an `impl` of it is checked.
 --
--- Each import path contributes only the interface names that path itself binds
--- (`importNamesIn` over the interface set, the names the module's scope reads to
--- decide real ambiguity), never the program-wide `baseIfaces`: a bare interface
--- name has no module scope, so a whole-program membership test would splice in
--- another module's `Same` that this file does not import, and `ifaceMethodsOf`
--- (first match) would reject a complete `impl` with `R-METHOD-NOT-IN-INTERFACE`
--- (`test/analyze_project_fixtures/1269_ifacemethods_genuine_rejects/`).
--- `import gmod.{gdummy}` contributes nothing no matter what else gmod
--- exports; `import pmod.{Same, pmth}` contributes exactly pmod's `Same`.
--- No import statement's contribution depends on what any OTHER import
--- statement named — but the table underneath is still bare-name-keyed and
--- `ifaceMethodsOf` is still first-match, so when TWO import paths genuinely
--- bind the SAME interface name (an actually ambiguous import, not this
--- fix's target shape) the method-membership verdict is still
--- order-dependent. That residual is never SILENT: a genuine cross-module
--- name collision of that shape is always also flagged by
--- `ambiguousIfaceErrors` (`AmbiguousInterface`), which does not depend on
--- import order, so the order-dependent diagnostic never appears alone.
+-- An import path contributes only the interface names that path binds
+-- (`importNamesIn`), so another module's interface of the same name never supplies
+-- the method set (`test/analyze_project_fixtures/1269_ifacemethods_genuine_rejects/`).
+-- When two import paths bind one interface name, the first one's methods are read;
+-- `ambiguousIfaceErrors` reports that program whatever the import order.
 export
 importedIfaceMethods : OrdMap ModuleExports ->
   List Decl ->
