@@ -30,8 +30,8 @@ import backend.wasm_repr.{
 import backend.wasm_demand.{
   Env, JsImport(..), WasmDemand(..), WasmDemandPlan, WasmTypeContext, appHead,
   ctorFloatFieldIndex, envBindPat, envBindUnstamped, envEmpty, envHas,
-  envRestrict, exprHasFallthrough, hasWasmHelper, isCmpOp, isPlainParam,
-  isValBind, paramEnvOver, selectWasmBin, wasmTypeContext
+  envRestrict, exprHasFallthrough, hasWasmHelper, isCmpOp, isValBind,
+  paramEnvOver, selectWasmBin, wasmTypeContext
 }
 import backend.wasm_demand as WD
 import backend.wasm_closures as WC
@@ -120,6 +120,12 @@ import backend.wasm_emit_impl_entries.{
   ImplG(..), groupImplsBySiteW, implEntryAnswersW, implEntrySymW, implSiteKeyW,
   leadingDictsW, narrowByIfaceW, orEmptyEntriesW, ownValuesW,
   resolveImplGroupsW, staticEntryDictRoutesW
+}
+import backend.wasm_emit_params.{
+  WParam(..), allPlainParams, capLoadAt, closArgW, closWrapperLines,
+  codeFuncLines, codeHeadW, codeOperandsW, codeParamLoadsW, codeParamLocalsW,
+  codeShapeW, selfClosureW, sourceParams, synthParams, synthWParams,
+  syntheticEnv, wParamDecl, wParamId, zipPats
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -908,38 +914,6 @@ addLiftedNamed prog name shape def =
   else
     emit.liftedDefinitionNames := omInsert name () !emit.liftedDefinitionNames
     addLifted prog name shape def
-
--- A closure's code takes the closure itself, then its parameters: one operand each up
--- to `WC.directArityMax` of them, past that an argument array.
-codeTypeW : Int -> String
-codeTypeW arity = WC.codeTypeName arity
-
--- the operands a call of a closure's code of [arity] parameters supplies
-codeOperandsW : Int -> Int
-codeOperandsW arity = if WC.isDirectArity arity then arity + 1 else 2
-
-codeShapeW : Int -> WasmShape
-codeShapeW arity = FuncOfType (codeTypeW arity) (codeOperandsW arity)
-
--- the opening line of the code function [name] of [arity] parameters
-codeHeadW : String -> Int -> String
-codeHeadW name arity =
-  let params =
-    if WC.isDirectArity arity then
-      joinWith "" (map wParamDecl (synthWParams arity))
-    else
-      " (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr))"
-  "  (func \{name} (type $\{codeTypeW arity}) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq))\{params} (result (ref eq))"
-
--- What a code function of [arity] parameters declares and runs so that each
--- parameter is in its positional local: nothing where they arrive that way.
-codeParamLocalsW : Int -> List String
-codeParamLocalsW arity =
-  if WC.isDirectArity arity then [] else map wParamLocal (synthWParams arity)
-
-codeParamLoadsW : Int -> List String
-codeParamLoadsW arity =
-  if WC.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
 
 -- the instructions after a closure's arity and captures that make its cell
 closNewW : Prog -> String -> Int -> Int -> List String
@@ -2641,40 +2615,6 @@ emitOrdinaryFnW outer name params arity clauses =
     else
       [])
 
--- synthetic positional parameter names `$__wparg0 $__wparg1 …` (used for multi-clause
--- dispatch and as the uniform fn ABI param names).  The `__wparg` prefix is RESERVED:
--- a source pattern variable in a clause head (e.g. `unifyN (TFun a1 r1 b1) (TFun a2 r2
--- b2)` binds `a1`) must NOT collide with a sibling positional param's wasm local, or
--- its `local.set` clobbers a not-yet-read argument and a later field extract `ref.cast`
--- traps `illegal cast` (layer-11 bug: the second `TFun`'s value was destroyed by the
--- first clause head binding a var literally named `a1` into `$a1`).  Earlier these were
--- `$a0/$a1/…`, which a user var named `a1` aliased directly.  `gname` escapes any user
--- identifier spelled `__wparg<digits>` (mirrors the `self`/`args` reserved-name escape),
--- so the positional params are provably distinct from every clause-bound source var.
--- lint-disable-next-line rule-clone-type
-data WParam = WSource String | ParamPosition Int
-
-synthWParams : Int -> List WParam
-synthWParams n = map ParamPosition (range 0 n)
-
-wParamId : WParam -> String
-wParamId (WSource name) = gname name
-wParamId (ParamPosition i) = WN.wasmName (WN.WSyntheticLocal WN.WPosition i)
-
-sourceParams : List WParam -> List String
-sourceParams [] = []
-sourceParams ((WSource n) :: rest) = n :: sourceParams rest
-sourceParams (_ :: rest) = sourceParams rest
-
-wParamDecl : WParam -> String
-wParamDecl p = " (param $" ++ wParamId p ++ " (ref eq))"
-
-wParamLocal : WParam -> String
-wParamLocal p = "(local $" ++ wParamId p ++ " (ref eq))"
-
-synthParams : Int -> List String
-synthParams n = map (i => "__wparg" ++ intToString i) (range 0 n)
-
 -- wasm param names for a clause group.  A single clause whose params are all plain and
 -- whose body has no guard fallthrough takes the fast path (emitClausesRefEnv and the
 -- TRMC loop): a PVar param is named by its source variable, so the body reads the wasm
@@ -2752,13 +2692,6 @@ aliasOne _ (PVar x _ _, a) =
     ["local.get $" ++ wParamId a, "local.set $" ++ gname x]
 aliasOne _ (PWild, _) = []
 aliasOne prog _ = gapLP prog "ref-mode: non-plain param in fast-path alias"
-
-zipPats : List Pat -> List WParam -> List (Pat, WParam)
-zipPats (p :: ps) (a :: bs) = (p, a) :: zipPats ps bs
-zipPats _ _ = []
-
-allPlainParams : List Pat -> Bool
-allPlainParams pats = not (anyList (p => not (isPlainParam p)) pats)
 
 -- the fallthrough clause chain.  Each clause: a block `$cl<i>` that tests its
 -- non-PVar params (literal/ctor) against the synthetic positions, binds its PVar
@@ -3128,32 +3061,6 @@ defineClosureW prog fnSym arity =
     (codeShapeW arity)
     (closWrapperLines wrapper (callFnW prog CallTailW fnSym arity) arity)
   wConstClos prog wrapper arity
-
--- A `$codety` function [wrapper] that loads [arity] arguments out of its argument
--- array and makes the tail call [call] on them.
-closWrapperLines : String -> String -> Int -> List String
-closWrapperLines wrapper call arity =
-  codeFuncLines
-    wrapper
-    arity
-    (flatMap (closArgW arity) (range 0 arity) ++ [call])
-
--- the closure code function [name] of [arity] parameters with [body]
-codeFuncLines : String -> Int -> List String -> List String
-codeFuncLines name arity body = [codeHeadW name arity] ++ indent body ++ ["  )"]
-
--- argument [i] of a closure code function of [arity] parameters
-closArgW : Int -> Int -> List String
-closArgW arity i =
-  if WC.isDirectArity arity then
-    ["local.get $" ++ wParamId (ParamPosition i)]
-  else
-    [
-      "local.get \{syntheticLocalName WN.WAbiArgs 0}",
-      "i32.const " ++ intToString i,
-      "array.get $argarr",
-      "ref.as_non_null",
-    ]
 
 localDeclRef : String -> String
 localDeclRef l = "(local $" ++ gname l ++ " (ref eq))"
@@ -8500,46 +8407,6 @@ emitLamDefine outer lamName pats captured capEnv body =
     ++ map ("  " ++ _) (localLines ++ w7Decls)
     ++ indent (setup ++ capPrologue ++ codeParamLoadsW arity ++ paramsAndBody)
     ++ ["  )"]
-
--- A closure's own cell of [arity] parameters in its typed local, for a body that
--- [reads] it: the local's declaration and the instructions that set it.
-selfClosureW : Int -> Bool -> (List String, List String)
-selfClosureW _ False = ([], [])
-selfClosureW arity True =
-  let cell = "(ref $\{WC.closTypeName arity})"
-  (
-    ["(local \{syntheticLocalName WN.WSelfClosure 0} \{cell})"],
-    [
-      "local.get \{syntheticLocalName WN.WAbiSelf 0}",
-      "ref.cast \{cell}",
-      "local.set \{syntheticLocalName WN.WSelfClosure 0}",
-    ],
-  )
-
--- load captured var i: $s.selfclosure.0.$env[i] → its local.
-capLoadAt : Int -> (Int, String) -> List String
-capLoadAt arity (i, c) = [
-  "local.get \{syntheticLocalName WN.WSelfClosure 0}",
-  "struct.get $\{WC.closTypeName arity} $env",
-  "i32.const " ++ intToString i,
-  "array.get $argarr",
-  "ref.as_non_null",
-  "local.set $" ++ gname c,
-]
-
-syntheticEnv : List String -> Int -> Env -> Env
-syntheticEnv [] _ env = env
-syntheticEnv (name :: rest) i env =
-  syntheticEnv rest (i + 1) (omInsert name (WD.LocalSynthetic i) env)
-
-argLoadPosition : Int -> List String
-argLoadPosition i = [
-  "local.get \{syntheticLocalName WN.WAbiArgs 0}",
-  "i32.const " ++ intToString i,
-  "array.get $argarr",
-  "ref.as_non_null",
-  "local.set $" ++ wParamId (ParamPosition i),
-]
 
 -- ── W9: CLetGroup (where / local letrec functions) ───────────────────────────
 -- The LOCAL functions of a `where`/`let` group, lambda-lifted to top-level functions

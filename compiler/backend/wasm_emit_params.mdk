@@ -1,0 +1,170 @@
+-- The parameters of an emitted function, and the calling convention of a closure's
+-- code: its opening line, its operands, and where it finds its parameters and captures.
+
+import backend.wasm_symbol_names as WN
+import backend.wasm_demand.{Env, isPlainParam}
+import backend.wasm_demand as WD
+import backend.wasm_closures as WC
+import frontend.ast.{Pat(..)}
+import list.{range}
+import support.ordmap.{omInsert}
+import support.util.{anyList, joinWith}
+import backend.wasm_symbols.{WasmShape(..)}
+import backend.wasm_emit_lines.{gname, indent, syntheticLocalName}
+
+-- A closure's code takes the closure itself, then its parameters: one operand each up
+-- to `WC.directArityMax` of them, past that an argument array.
+codeTypeW : Int -> String
+codeTypeW arity = WC.codeTypeName arity
+
+-- the operands a call of a closure's code of [arity] parameters supplies
+export
+codeOperandsW : Int -> Int
+codeOperandsW arity = if WC.isDirectArity arity then arity + 1 else 2
+
+export
+codeShapeW : Int -> WasmShape
+codeShapeW arity = FuncOfType (codeTypeW arity) (codeOperandsW arity)
+
+-- the opening line of the code function [name] of [arity] parameters
+export
+codeHeadW : String -> Int -> String
+codeHeadW name arity =
+  let params =
+    if WC.isDirectArity arity then
+      joinWith "" (map wParamDecl (synthWParams arity))
+    else
+      " (param \{syntheticLocalName WN.WAbiArgs 0} (ref $argarr))"
+  "  (func \{name} (type $\{codeTypeW arity}) (param \{syntheticLocalName WN.WAbiSelf 0} (ref eq))\{params} (result (ref eq))"
+
+-- What a code function of [arity] parameters declares and runs so that each
+-- parameter is in its positional local: nothing where they arrive that way.
+export
+codeParamLocalsW : Int -> List String
+codeParamLocalsW arity =
+  if WC.isDirectArity arity then [] else map wParamLocal (synthWParams arity)
+
+export
+codeParamLoadsW : Int -> List String
+codeParamLoadsW arity =
+  if WC.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
+
+-- synthetic positional parameter names `$__wparg0 $__wparg1 …` (used for multi-clause
+-- dispatch and as the uniform fn ABI param names).  The `__wparg` prefix is RESERVED:
+-- a source pattern variable in a clause head (e.g. `unifyN (TFun a1 r1 b1) (TFun a2 r2
+-- b2)` binds `a1`) must NOT collide with a sibling positional param's wasm local, or
+-- its `local.set` clobbers a not-yet-read argument and a later field extract `ref.cast`
+-- traps `illegal cast` (layer-11 bug: the second `TFun`'s value was destroyed by the
+-- first clause head binding a var literally named `a1` into `$a1`).  Earlier these were
+-- `$a0/$a1/…`, which a user var named `a1` aliased directly.  `gname` escapes any user
+-- identifier spelled `__wparg<digits>` (mirrors the `self`/`args` reserved-name escape),
+-- so the positional params are provably distinct from every clause-bound source var.
+-- lint-disable-next-line rule-clone-type
+public export data WParam = WSource String | ParamPosition Int
+
+export
+synthWParams : Int -> List WParam
+synthWParams n = map ParamPosition (range 0 n)
+
+export
+wParamId : WParam -> String
+wParamId (WSource name) = gname name
+wParamId (ParamPosition i) = WN.wasmName (WN.WSyntheticLocal WN.WPosition i)
+
+export
+sourceParams : List WParam -> List String
+sourceParams [] = []
+sourceParams ((WSource n) :: rest) = n :: sourceParams rest
+sourceParams (_ :: rest) = sourceParams rest
+
+export
+wParamDecl : WParam -> String
+wParamDecl p = " (param $" ++ wParamId p ++ " (ref eq))"
+
+wParamLocal : WParam -> String
+wParamLocal p = "(local $" ++ wParamId p ++ " (ref eq))"
+
+export
+synthParams : Int -> List String
+synthParams n = map (i => "__wparg" ++ intToString i) (range 0 n)
+
+export
+zipPats : List Pat -> List WParam -> List (Pat, WParam)
+zipPats (p :: ps) (a :: bs) = (p, a) :: zipPats ps bs
+zipPats _ _ = []
+
+export
+allPlainParams : List Pat -> Bool
+allPlainParams pats = not (anyList (p => not (isPlainParam p)) pats)
+
+-- A `$codety` function [wrapper] that loads [arity] arguments out of its argument
+-- array and makes the tail call [call] on them.
+export
+closWrapperLines : String -> String -> Int -> List String
+closWrapperLines wrapper call arity =
+  codeFuncLines
+    wrapper
+    arity
+    (flatMap (closArgW arity) (range 0 arity) ++ [call])
+
+-- the closure code function [name] of [arity] parameters with [body]
+export
+codeFuncLines : String -> Int -> List String -> List String
+codeFuncLines name arity body = [codeHeadW name arity] ++ indent body ++ ["  )"]
+
+-- argument [i] of a closure code function of [arity] parameters
+export
+closArgW : Int -> Int -> List String
+closArgW arity i =
+  if WC.isDirectArity arity then
+    ["local.get $" ++ wParamId (ParamPosition i)]
+  else
+    [
+      "local.get \{syntheticLocalName WN.WAbiArgs 0}",
+      "i32.const " ++ intToString i,
+      "array.get $argarr",
+      "ref.as_non_null",
+    ]
+
+-- A closure's own cell of [arity] parameters in its typed local, for a body that
+-- [reads] it: the local's declaration and the instructions that set it.
+export
+selfClosureW : Int -> Bool -> (List String, List String)
+selfClosureW _ False = ([], [])
+selfClosureW arity True =
+  let cell = "(ref $\{WC.closTypeName arity})"
+  (
+    ["(local \{syntheticLocalName WN.WSelfClosure 0} \{cell})"],
+    [
+      "local.get \{syntheticLocalName WN.WAbiSelf 0}",
+      "ref.cast \{cell}",
+      "local.set \{syntheticLocalName WN.WSelfClosure 0}",
+    ],
+  )
+
+-- load captured var i: $s.selfclosure.0.$env[i] → its local.
+export
+capLoadAt : Int -> (Int, String) -> List String
+capLoadAt arity (i, c) = [
+  "local.get \{syntheticLocalName WN.WSelfClosure 0}",
+  "struct.get $\{WC.closTypeName arity} $env",
+  "i32.const " ++ intToString i,
+  "array.get $argarr",
+  "ref.as_non_null",
+  "local.set $" ++ gname c,
+]
+
+export
+syntheticEnv : List String -> Int -> Env -> Env
+syntheticEnv [] _ env = env
+syntheticEnv (name :: rest) i env =
+  syntheticEnv rest (i + 1) (omInsert name (WD.LocalSynthetic i) env)
+
+argLoadPosition : Int -> List String
+argLoadPosition i = [
+  "local.get \{syntheticLocalName WN.WAbiArgs 0}",
+  "i32.const " ++ intToString i,
+  "array.get $argarr",
+  "ref.as_non_null",
+  "local.set $" ++ wParamId (ParamPosition i),
+]
