@@ -10,6 +10,11 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  qualConstraintDecl, qualPredicateSlots, qualConstraintKey, instantiateTracked,
+  instantiateMethodTracked, forceInstantiation, instantiateValueTracked,
+  zipSlotVecs, instantiateLegacyVarTracked
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
@@ -90,21 +95,7 @@ import types.tc_scope.{
   reportAmbiguousAliasUse,
 }
 import types.tc_unify.{
-  captureScope,
-  forceInstantiation,
-  freshVar,
-  instantiateLegacyVarTracked,
-  instantiateMethodTracked,
-  instantiateTracked,
-  instantiateValueTracked,
-  openRow,
-  qualConstraintDecl,
-  qualConstraintKey,
-  qualPredicateSlots,
-  recordObl,
-  recordOblAt,
-  unifyIn,
-  zipSlotVecs,
+  captureScope, freshVar, openRow, recordObl, recordOblAt, unifyIn
 }
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
 import types.tc_solve_entail.{noteNumericPredicateTrace}

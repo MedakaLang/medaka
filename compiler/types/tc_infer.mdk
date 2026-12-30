@@ -13,6 +13,9 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  instantiateValueTracked, predicateSlotCSlots, predicateSlotArgs
+}
 import types.tc_decls_alias.{signatureSpine}
 import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
 import support.diag_codes.{DiagCode(..)}
@@ -131,40 +134,13 @@ import types.tc_diag.{
   pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf
 }
 import types.tc_unify.{
-  openScope,
-  applicationRowTyped,
-  bindFrom,
-  calleeArrow,
-  captureScope,
-  enterLevel,
-  exitLevel,
-  freshVar,
-  instantiateValueTracked,
-  joinValueTypes,
-  monoHasNonCovariantSlot,
-  noteNumlitCtx,
-  openRow,
-  operandSlot,
-  optionOrFresh,
-  performEffect,
-  poisonMismatchVars,
-  unknownAtSlot,
-  predicateSlotArgs,
-  predicateSlotCSlots,
-  recordFileValueFlow,
-  refStored,
-  settleFieldReads,
-  settlePatLitsSince,
-  settlePendingJoins,
-  unify,
-  unifyIn,
-  unifyIntoOrd,
-  unifySourceDomains,
-  valueJoinOps,
-  wantSlotAuthority,
-  closeScope,
-  lowerToCurrent,
-  monoUnboundVarLevels,
+  openScope, applicationRowTyped, bindFrom, calleeArrow, captureScope,
+  enterLevel, exitLevel, freshVar, joinValueTypes, monoHasNonCovariantSlot,
+  noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
+  poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
+  settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
+  unifyIntoOrd, unifySourceDomains, valueJoinOps, wantSlotAuthority, closeScope,
+  lowerToCurrent, monoUnboundVarLevels
 }
 import types.tc_decls.{
   astTypeFreshTbl,

@@ -42,6 +42,9 @@
 -- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_scheme.{
+  instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
+}
 import types.invocation_basis.{
   invocationViewOf,
   seatInvocationView,
@@ -359,17 +362,8 @@ import types.tc_scope.{
   seedFromBindings,
 }
 import types.tc_unify.{
-  openScope,
-  ambiguousImportTyvarId,
-  enterLevel,
-  exitLevel,
-  freshVar,
-  instantiateTracked,
-  lookupSchemeObls,
-  recordObl,
-  recordSchemeCallObligations,
-  unify,
-  closeScope,
+  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
+  unify, closeScope
 }
 import types.tc_decls_types.{
   populateEffectDomainsGraph,

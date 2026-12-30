@@ -38,7 +38,7 @@
 -- are process-global values this codec neither relocates nor interprets, and the
 -- header's high-water is returned for the caller to raise its counters with.  A
 -- quantified id is not counted: it is replaced by a fresh variable when a scheme is
--- instantiated (`tc_unify.mdk:instantiate`).
+-- instantiated (`tc_scheme.mdk:instantiate`).
 -- The scheme-level nodes are `types.interface_sexp`'s; the others are written here:
 --   (moddiags <id> (<binding> ...) (<tcdiag> ...) (<tcdiag> ...))
 --   (tcdiag <code> <severity> <loc-opt> <message> <opt> <fix-opt>)

@@ -19,6 +19,7 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{predicateSlotArgs}
 import frontend.route.{instanceRoute}
 import types.tc_types.{
   methodPredicateSlotsFor, MethodInstantiationSubst(..), siteFor,
@@ -90,19 +91,9 @@ import types.tc_env.{
 }
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
-  atDepthOf,
-  enterLevel,
-  equateIndices,
-  equateHead,
-  exitLevel,
-  freshVar,
-  monoUnboundVarLevels,
-  predicateSlotArgs,
-  resolveClosedJoins,
-  resolveShapedJoins,
-  settleFieldReads,
-  settleReadyReads,
-  unifyIn,
+  atDepthOf, enterLevel, equateIndices, equateHead, exitLevel, freshVar,
+  monoUnboundVarLevels, resolveClosedJoins, resolveShapedJoins,
+  settleFieldReads, settleReadyReads, unifyIn
 }
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{

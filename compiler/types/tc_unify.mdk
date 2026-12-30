@@ -1,21 +1,20 @@
 -- tc_unify: fresh variables and levels (including level lowering, `lowerToCurrent`,
 -- `lowerOwnedRoot`), unification over types, rows, joins, index rows and authority, the occurs
 -- check, the mismatch action (`typeMismatch`, `poisonMismatchVars`, the do-block report
--- `recordDoMonadError`), generalization (with the defaulting it performs: sourceless authorities,
--- deferred pattern literals) and instantiation, with the call obligations, effects and value flows
--- that instantiation and directional unification record (`recordObl`, `recordOblAt`,
--- `recordSchemeCallObligations`, `performEffect`, `recordEffectSites`, `recordFileValueFlow`,
--- `captureScope`, `openScope`, `closeScope`, `obligationSiteHere`); and the messages of these
--- failures that need checker context (`authorityFailureMsg`, `effectLeakMsg`,
--- `constrainedApplicationHelp`).
--- Context-free message text is `tc_diag_text`'s.
+-- `recordDoMonadError`), the defaulting of deferred pattern literals, and the obligations, effects
+-- and value flows that unification records (`recordObl`, `recordOblAt`, `performEffect`,
+-- `recordEffectSites`, `recordFileValueFlow`, `captureScope`, `openScope`, `closeScope`,
+-- `obligationSiteHere`); and the messages of these failures that need checker context
+-- (`authorityFailureMsg`, `effectLeakMsg`, `constrainedApplicationHelp`).
+-- Generalization and instantiation are `tc_scheme`'s; context-free message text is
+-- `tc_diag_text`'s.
 --
 -- Spec: HM-CORE section 3, section 4 (owed, #2555); EFFECTS section 2.4, section 5, section
 -- 6.6-6.8.
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
--- Closure rule: this module may not import `types.typecheck`, nor any of `tc_decls_variance`,
+-- Closure rule: this module may not import `types.typecheck`, nor any of `tc_scheme`, `tc_decls_variance`,
 -- `tc_decls_types`, `tc_decls`, `tc_foreign`, `tc_solve_givens`, `tc_solve_entail`, `tc_solve`,
 -- `tc_solve_check`, `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`,
 -- `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`,
@@ -23,9 +22,7 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  qualRowsAt,
   WholeLabelRead(..),
-  QualTable,
   AbsorptionEvent(..),
   CDeclared(..),
   CDeclaredPrefix(..),
@@ -52,7 +49,6 @@ import types.tc_types.{
   GraphCtx,
   PinWatch(..),
   ModuleCtx,
-  PredicateSlot,
 }
 import types.tc_mono.{
   monoClosed,
@@ -60,11 +56,8 @@ import types.tc_mono.{
   locSpanKey,
   authCellsIn,
   effectCells,
-  authRowCells,
   cellIdSet,
   containsI,
-  dedupI,
-  effectRoots,
   effvarLevel,
   hasHeadTycon,
   headTyconMono,
@@ -79,21 +72,15 @@ import types.tc_mono.{
   monoSpineDepth,
   monoUnboundIds,
   newEffvarId,
-  qualifierAuthIds,
   rowOfMembers,
   rootIdOf,
   sameRootId,
   spineHead,
   spineHeadsClash,
   substAuth,
-  substMono,
-  substMonos,
-  substOblArgs,
-  substRow,
   tconBuiltin,
   tyAppSpine,
   tyvarId,
-  xmodOblArgId,
 }
 import types.tc_state.{
   dynAtIfSome,
@@ -239,7 +226,6 @@ import support.util.{
   orElseOpt,
   reverseL,
   splitOnChar,
-  preludeModuleId,
 }
 import types.effect_param_decode.{atomOfLabel}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
@@ -282,6 +268,7 @@ freshEffvarAt gctx lvl = Ref (EUnbound (newEffvarId gctx ()) lvl)
 -- An inference-created row is a local existential choice. Publication retains
 -- it if it is still reachable from the inferred value; otherwise scope solving
 -- may close it. Declaration variables use freshEffvar directly, not this path.
+export
 freshInferenceEffvar : ModuleCtx -> Unit -> Ref Effvar
 freshInferenceEffvar mctx _ =
   let cell = freshEffvar mctx ()
@@ -1419,6 +1406,7 @@ lowerMembers mctx level members =
 
 -- free generalizable effect variables: a row tail effvar deeper than the current
 -- scope (deduped by the caller, mirroring freeGenVars)
+export
 freeEffvars : ModuleCtx -> Mono -> List Int
 freeEffvars mctx t = match normalize t
   TVar cell => match !cell
@@ -1433,6 +1421,7 @@ freeEffvars mctx t = match normalize t
   TQual a _ => freeEffvars mctx a
   TAuth _ => []
 
+export
 rowFreeEffvars : ModuleCtx -> EffRow -> List Int
 rowFreeEffvars mctx r = flatMap (generalizableEffvar mctx) (snd (rowFlat r))
 
@@ -1442,28 +1431,6 @@ generalizableEffvar mctx v = match !v
   ELink _ _ => []
   EJoin _ _ _ => []
   ESummary _ _ _ => []
-
--- The inverse function-slot projections.  A malformed carrier (non-singleton bound ids,
--- or a known vector after an unknown one) deliberately loses that field so the live
--- round-trip comparator below panics instead of silently normalising it.
-export
-predicateSlotCSlots : List PredicateSlot -> List CSlot
-predicateSlotCSlots slots = map predicateSlotCSlot slots
-
-predicateSlotCSlot : PredicateSlot -> CSlot
-predicateSlotCSlot slot = CSlot {
-  csIface = slot.psIface,
-  csId = match slot.psBoundIds
-    id :: _ => id
-    [] => 0,
-}
-
-export
-predicateSlotArgs : List PredicateSlot -> List (List Mono)
-predicateSlotArgs [] = []
-predicateSlotArgs (slot :: rest) = match slot.psArgs
-  PSArgsUnknown => []
-  PSArgsKnown args => args :: predicateSlotArgs rest
 
 -- The single recorder for the (now-ported) call channel: every producer becomes a
 -- thin caller stamping its own provenance.
@@ -1795,6 +1762,7 @@ wantAuthorityWith mctx exact lower upper =
 -- when it is one re-emitted at a use of that binding.
 -- Against a Product tuple that holds variables the obligation is one per axis
 -- (`authSplit`), so a variable on an axis is solved from its own axis.
+export
 wantAuthorityFrom : ModuleCtx ->
   Option String ->
   Bool ->
@@ -2684,50 +2652,6 @@ recordDoMonadError mctx doCtx =
       TcAlone)
 
 -- ── generalization & instantiation ────────────────────────────────────────
--- Quantify a mono for DISPLAY (the LSP hover fallback, `mapLocalSchemes`):
--- no defaulting, since the cells are shared with schemes already published
--- and a default written here would rewrite them after the fact.
-export
-generalize : ModuleCtx -> Mono -> Scheme
-generalize mctx t = quantifyFree mctx [] pureRow t
-
--- [declared] are the authority cells a written signature binds, rigid through
--- the body and published as written, and those a goal of the binding's context
--- names (`suppliedByContext`); neither is defaulted.  [residual] are the
--- obligations the binding's scope kept over its own quantified authorities.
-export
-generalizeBindingDeclared : DynCtx ->
-  Map Int Unit ->
-  List AuthResidual ->
-  EffRow ->
-  Mono ->
-  Scheme
-generalizeBindingDeclared dyn declared residual force t =
-  defaultDeferredPatLitsIn dyn dyn.dcModule.mcCells.currentLevel.value t
-  defaultSourcelessAuthorities dyn.dcModule declared force t
-  let scheme = quantifyFree dyn.dcModule residual force t
-  closeVariables dyn.dcModule force t
-  scheme
-
--- Whether generalizing [t] at the current level would quantify nothing: no type,
--- row or authority variable of it is the binding's own.
-export
-quantifiesNothing : ModuleCtx -> Mono -> Bool
-quantifiesNothing mctx t =
-  isEmptyL (freeGenVars mctx.mcCells.currentLevel.value t)
-    && isEmptyL (freeEffvars mctx t)
-    && isEmptyL (freeAuthvars mctx t)
-
-quantifyFree : ModuleCtx -> List AuthResidual -> EffRow -> Mono -> Scheme
-quantifyFree mctx residual force t =
-  Forall
-    (dedupI (freeGenVars mctx.mcCells.currentLevel.value t))
-    (dedupI (freeEffvars mctx t ++ rowFreeEffvars mctx force))
-    (dedupI (freeAuthvars mctx t ++ rowFreeAuthvars mctx force))
-    residual
-    force
-    t
-
 -- Lower every unbound var in [t] deeper than the current level down to the
 -- current level, so a value-restricted (non-generalized) binding's vars can't be
 -- picked up by an enclosing let's generalize.  Mirrors the lowering `unify`
@@ -2793,67 +2717,6 @@ freeGenVars lvl t0 = before t0 []
       TQual a _ => before a later
       TCon _ _ | TRigid _ | TEff _ | TAuth _ => later
 
-export
-instantiate : ModuleCtx -> Scheme -> Mono
-instantiate mctx (Forall ids evars avars residual _ t) =
-  substMono
-    mctx.mcGraph
-    (freshSubst mctx ids)
-    (freshEffSubst mctx evars)
-    (freshAuthSubstFor mctx avars residual t pureRow)
-    t
-
--- Like `freshAuthSubstFor`, returning the cells minted for the ids recorded
--- as existential; those are made rigid here.
-export
-freshAuthSubstOpening : ModuleCtx ->
-  List Int ->
-  Mono ->
-  (List (Int, Authority), List (Ref Authvar))
-freshAuthSubstOpening _mctx [] _ = ([], [])
-freshAuthSubstOpening mctx ids body =
-  freshAuthSubstOpeningIn mctx ids (authCellsIn body Map.empty)
-
--- The same, given the scheme's cells already collected (a record's binder
--- cells sit in its fields, not in its result).
-export
-freshAuthSubstOpeningIn : ModuleCtx ->
-  List Int ->
-  Map Int (Ref Authvar) ->
-  (List (Int, Authority), List (Ref Authvar))
-freshAuthSubstOpeningIn _mctx [] _ = ([], [])
-freshAuthSubstOpeningIn mctx ids cells =
-  let pairs =
-    map
-      (id =>
-        let cell = freshInferenceAuthvar mctx id (IdMap.get id cells)
-        (
-          id,
-          cell,
-          IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value,
-        ))
-      ids
-  let opened =
-    flatMap ((_, cell, isOpen) => if isOpen then [cell] else []) pairs
-  mctx.mcCells.rigidAuthvarsRef :=
-    fold
-      (m cell => IdMap.insert (authvarId cell) () m)
-      mctx.mcCells.rigidAuthvarsRef.value
-      opened
-  mctx.mcCells.openedAuthvarsRef :=
-    fold
-      (m cell => IdMap.insert (authvarId cell) () m)
-      mctx.mcCells.openedAuthvarsRef.value
-      opened
-  (map ((id, cell, _) => (id, AVar cell)) pairs, opened)
-
-export
-freshSubst : ModuleCtx -> List Int -> List (Int, Mono)
-freshSubst _mctx [] = []
-freshSubst mctx (id :: rest) =
-  let v = if isPoisoned mctx id then refusedVar mctx else freshVar mctx ()
-  (id, v) :: freshSubst mctx rest
-
 -- The quantified id of an error-recovery scheme for an ambiguous import.
 -- `newTyvarId` counts up from zero, so a negative id stands for what a reported
 -- error left unknown: each occurrence instantiates to a variable that is poisoned
@@ -2877,107 +2740,6 @@ refusedVar mctx =
   let v = TVar (Ref (Unbound id mctx.mcCells.currentLevel.value))
   poisonMismatchVars mctx v v
   v
-
-export
-freshEffSubst : ModuleCtx -> List Int -> List (Int, Ref Effvar)
-freshEffSubst _mctx [] = []
-freshEffSubst mctx (id :: rest) =
-  let cell = freshInferenceEffvar mctx ()
-  (id, cell) :: freshEffSubst mctx rest
-
--- A record's row parameters, freshened for one use.  Each is a slot of the
--- record's own type [result], so they are read off it.
-export
-freshRecordRows : ModuleCtx -> Mono -> List (Int, Ref Effvar)
-freshRecordRows mctx result =
-  freshEffSubst mctx (IdMap.keys (effectRoots result Map.empty))
-
--- A use freshens each quantified authority to a flexible variable of the
--- current scope.  The fresh cell copies the binder's domain and name from the
--- scheme's own cell, found by id in the scheme body, forcing row and relations.
-freshAuthSubstFor : ModuleCtx ->
-  List Int ->
-  List AuthResidual ->
-  Mono ->
-  EffRow ->
-  List (Int, Authority)
-freshAuthSubstFor _mctx [] _ _ _ = []
-freshAuthSubstFor mctx ids residual body force =
-  let related =
-    residual
-      |> flatMap (r => authVars r.arLower ++ authVars r.arUpper)
-      |> map (cell => (authvarId cell, cell))
-      |> Map.fromList
-  let cells = authCellsIn body (authRowCells force related)
-  map
-    (id => (id, AVar (freshInferenceAuthvar mctx id (IdMap.get id cells))))
-    ids
-
--- An instantiation's authority choice belongs to the current scope, at the
--- current level, like an instantiated row tail.  The fresh cell keeps the
--- binder's range: a pattern-ranging binder instantiates to a pattern-ranging
--- variable, or an exact element could reach it.  A quantified id with no
--- cell in the scheme is dead (nothing it would substitute remains), except
--- one minted pattern-ranging (`patternAuthIdsRef`): losing its source would
--- lose its range, so that is an internal error rather than a default.  A
--- constructor's existential binder is the one pattern-ranging id that may
--- have no cell: its cells are the fields', so one no field mentions is
--- phantom, and as dead as an ordinary phantom binder.
-export
-freshInferenceAuthvar : ModuleCtx -> Int -> Option (Ref Authvar) -> Ref Authvar
-freshInferenceAuthvar mctx _ (Some source) =
-  freshAuthvarRanged
-    mctx
-    (authvarDomain source)
-    (authvarIsPattern source)
-    (map withoutBound (authvarBinder source))
-freshInferenceAuthvar mctx id None =
-  if IdMap.has id mctx.mcGraph.graphRun.patternAuthIdsRef.value
-    && not (IdMap.has id mctx.mcGraph.graphRun.ctorExistentialsRef.value) then
-    panic
-      "internal error: the pattern-ranging authority variable #\{intToString id} has no cell in the scheme that quantifies it, so its range would be lost at instantiation"
-  else
-    freshAuthvar mctx PUnit None
-
--- free generalizable authority variables: deeper than the current scope
-freeAuthvars : ModuleCtx -> Mono -> List Int
-freeAuthvars mctx t =
-  generalizableAuthvars mctx (IdMap.values (authCellsIn t Map.empty))
-
-rowFreeAuthvars : ModuleCtx -> EffRow -> List Int
-rowFreeAuthvars mctx row =
-  generalizableAuthvars mctx (IdMap.values (authRowCells row Map.empty))
-
-generalizableAuthvars : ModuleCtx -> List (Ref Authvar) -> List Int
-generalizableAuthvars mctx cells =
-  flatMap
-    (cell =>
-      if authvarLevel cell > mctx.mcCells.currentLevel.value then
-        [authvarId cell]
-      else
-        [])
-    cells
-
--- An authority variable is quantified only where the published type gives a
--- caller a way to supply it: a qualified argument slot, or a goal the scheme
--- carries, whose instance supplies it ([declared]).  A variable that
--- occurs only in rows has no source, so publication takes the domain's top
--- for it rather than claiming an authority nothing determines.
-defaultSourcelessAuthorities : ModuleCtx ->
-  Map Int Unit ->
-  EffRow ->
-  Mono ->
-  Unit
-defaultSourcelessAuthorities mctx declared force t =
-  let sources = qualifierAuthIds t declared
-  let candidates = IdMap.values (authCellsIn t (authRowCells force Map.empty))
-  fold
-    (_ cell =>
-      if authvarLevel cell > mctx.mcCells.currentLevel.value
-        && not (IdMap.has (authvarId cell) sources) then
-        linkAuthvar cell (authTop (authvarDomain cell)))
-    ()
-    candidates
 
 export
 lowerAuthLevels : ModuleCtx -> Int -> Authority -> Unit
@@ -3127,6 +2889,7 @@ atomBindersIn readAtom (TyQual t _ _) = atomBindersIn readAtom t
 -- Called by `generalize` before it quantifies [t]: a deferred literal-pattern var
 -- that is about to become a scheme variable is `Int` instead, so a literal pattern
 -- never makes a binding polymorphic.
+export
 defaultDeferredPatLitsIn : DynCtx -> Int -> Mono -> Unit
 defaultDeferredPatLitsIn dyn lvl t = match openPatLits dyn.dcModule
   [] => ()
@@ -3281,178 +3044,6 @@ keepIndexDiscardsMonomorphic mctx =
       ((container, _, _) => lowerToCurrent mctx container)
       mctx.mcCells.indexDiscardsHeld.value
 
--- THE qual-entry resolution: a cross-module constrained callee's whole recorded
--- constraint fact — slots, declared prefix, and argument vectors — from ONE
--- `(definer module, exported name)` decision.  `None` ⇒ not an explicitly-imported name,
--- or that name owns no qual ids entry.
-export
-qualConstraintDecl : ModuleCtx -> String -> Option CDeclared
-qualConstraintDecl mctx name = do
-  (src, origin) <- qualConstraintKey mctx name
-  slots <- qualPredicateSlots mctx.mcGraph src origin
-  Some (qualDeclOf mctx.mcGraph src origin slots)
-
--- The predicate slots recorded for the function [origin] of module [src], a key
--- `qualConstraintKey` formed.  `None` means that function is unconstrained, and its
--- callers then pass no dictionary.  A prelude function whose signature has a context
--- must therefore have a row: its absence is a missing record, never an answer.
-export
-qualPredicateSlots : GraphCtx -> String -> String -> Option (List PredicateSlot)
-qualPredicateSlots gctx src origin =
-  match (lookupQualPayload
-    src
-    origin
-    gctx.crossRun.crossModuleFunPredicateSlotsQualRef.value)
-    Some slots => Some slots
-    None =>
-      if src == preludeModuleId && isPreludeDictName gctx origin then
-        panic
-          "internal error: the prelude function '\{origin}' has a constrained signature and no recorded constraint row, so a call to it would lose its dictionary"
-      else
-        None
-
-isPreludeDictName : GraphCtx -> String -> Bool
-isPreludeDictName gctx n = match gctx.markSetsRef.value
-  Some ms => omHasKey n ms.msPreludeDictNames
-  None => False
-
-qualDeclOf : GraphCtx -> String -> String -> List PredicateSlot -> CDeclared
-qualDeclOf gctx src origin stored =
-  let slots = predicateSlotCSlots stored
-  CDeclared {
-    cdSlots = slots,
-    cdPrefix =
-      clampPrefix
-        slots
-        (lookupQualPayload
-          src
-          origin
-          gctx.crossRun.crossModuleFunConstraintDeclaredQualRef.value),
-    -- S-xmod-vector-supply (#1868/#1867): the vectors of the SAME entry.  An ABSENT row
-    -- is `[]`, which `zipSlotVecs` reads as "no vector recoverable" for every slot —
-    -- byte-identically the pre-slice cross-module behaviour, so a callee registered with
-    -- ids but no args is unaffected.  S-inferred-vector-supply (#1869): an INFERRED callee
-    -- is no longer automatically in that class — `registerInferredFor` writes a real row
-    -- when it recovers one, and writes none (this arm) when it recovers nothing.
-    cdArgs = predicateSlotArgs stored,
-  }
-
--- the (import-source module, ORIGINAL exported name) key a cross-module callee's qual
--- entries live under; `None` ⇒ a name `importDefinersOf` gives no row.
---
--- #739 fix follow-up: an aliased import's surface name is resolved to its ORIGINAL
--- exported name before keying the qual tables (they are attributed under the defining
--- name).  A plain import / non-alias defaults to the name itself.  Without this,
--- `{set as hmSet}` of a constrained `hash_map.set` misses (qual has `(hash_map, set)`,
--- not `(hash_map, hmSet)`), the slot lookup comes back empty and `inferDictAtFound`
--- DROPS the Hash dict → `no matching impl for dispatch` at run/build.
---
--- Factored out by U1b (#1482) so `qualConstraintFor` (slots) and
--- `qualConstraintIds` (ids only) cannot drift on WHICH entry they resolve to.  Two
--- readers of one table that re-derive the key independently is the shape this seam
--- already pays for elsewhere; there is one derivation.
-export
-qualConstraintKey : ModuleCtx -> String -> Option (String, String)
-qualConstraintKey mctx name =
-  map
-    (src => (
-      src,
-      optionOr name (omLookup name mctx.mcCells.currentImportOriginsRef.value),
-    ))
-    (omLookup name mctx.mcCells.currentImportDefinersRef.value)
-
--- first-match lookup in a `(definer module, exported name)`-keyed qual table.
---
--- B-2.2-f (#1113): ONE polymorphic function where there were two byte-identical
--- monomorphic copies (the arity and interfaces lookups).  The declared-prefix
--- sidecar's payload is a SCALAR, so a third copy could not have shared their `List X`
--- shape anyway — and three identical bodies is where `rule-duplicate-body` starts
--- collecting disables.
-export
-lookupQualPayload : String -> String -> QualTable a -> Option a
-lookupQualPayload src name t = head (qualRowsAt src name t)
-
--- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
--- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not
--- "simplify" the absent arm to `CDPLen 0` — `CDPLen 0` is a recorded state a real entry
--- can hold, and collapsing the two erases the only signal that a write site is missing.
-export
-clampPrefix : List CSlot -> Option CDeclaredPrefix -> CDeclaredPrefix
-clampPrefix _ None = CDPUnknown
-clampPrefix _ (Some CDPUnknown) = CDPUnknown
-clampPrefix slots (Some (CDPLen k)) = CDPLen (minI k (listLen slots))
-
--- instantiate a scheme, returning both the mono and the instantiation's
--- substitution, so a caller can recover specific quantified variables and pose
--- the scheme's context at this instance
-export
-instantiateTracked : ModuleCtx -> Scheme -> (Mono, MethodInstantiationSubst)
-instantiateTracked mctx scheme =
-  let inst = instantiateMethodTracked mctx scheme
-  (inst.mtiBody, inst.mtiSubstitution)
-
-export
-instantiateMethodTracked : ModuleCtx -> Scheme -> MethodTrackedInstantiation
-instantiateMethodTracked mctx (Forall ids evars avars residual force body) =
-  let typeSubst = freshSubst mctx ids
-  let effectSubst = freshEffSubst mctx evars
-  let authSubst = freshAuthSubstFor mctx avars residual body force
-  MethodTrackedInstantiation {
-    mtiBody = substMono mctx.mcGraph typeSubst effectSubst authSubst body,
-    mtiForce = substRow mctx.mcGraph effectSubst authSubst force,
-    mtiResidual =
-      map
-        (r => AuthResidual {
-          arLower = substAuth authSubst r.arLower,
-          arUpper = substAuth authSubst r.arUpper,
-          arExact = r.arExact,
-        })
-        residual,
-    mtiSubstitution = MethodInstantiationSubst {
-      misTypeSubst = typeSubst,
-      misEffectSubst = effectSubst,
-      misAuthSubst = authSubst,
-    },
-  }
-
--- Only term occurrences incur the forcing row and the scheme's residual
--- obligations, which become obligations of the using scope. Type probes,
--- constructor patterns and dictionary elaboration use effect-neutral
--- instantiation.
-export
-forceInstantiation : ModuleCtx -> String -> MethodTrackedInstantiation -> Mono
-forceInstantiation mctx name inst =
-  performEffect mctx mctx.mcCells.curEffect inst.mtiForce
-  fold
-    (_ r => wantAuthorityFrom mctx (Some name) r.arExact r.arLower r.arUpper)
-    ()
-    inst.mtiResidual
-  inst.mtiBody
-
-export
-instantiateValueTracked : ModuleCtx ->
-  String ->
-  Scheme ->
-  MethodTrackedInstantiation
-instantiateValueTracked mctx name scheme =
-  let inst = instantiateMethodTracked mctx scheme
-  let _ = forceInstantiation mctx name inst
-  mctx.mcGraph.graphRun.grants.gsLastInst := Some (
-    scheme,
-    inst.mtiSubstitution.misAuthSubst,
-    inst.mtiSubstitution.misEffectSubst,
-  )
-  inst
-
--- pair each declared slot with the argument vector its signature recorded.  The vector
--- list is a PREFIX (the kept constraint args), so a slot past its end, or with an empty vector at its position, gets `[]`, which every consumer
--- reads as "no vector recoverable".
-export
-zipSlotVecs : List CSlot -> List (List Mono) -> List (CSlot, List Mono)
-zipSlotVecs [] _ = []
-zipSlotVecs (s :: rest) [] = (s, []) :: zipSlotVecs rest []
-zipSlotVecs (s :: rest) (v :: vs) = (s, v) :: zipSlotVecs rest vs
-
 -- Chunk D: if one of [a]/[b] is a still-unbound literal var and the other is
 -- concrete-headed, tag that literal's loc with [kind] so the reframe can use
 -- site-specific wording.  Pure state capture — never alters unification.
@@ -3505,222 +3096,6 @@ refStored dyn t = match normalize t
     let inner = freshVar dyn.dcModule ()
     unifyIn dyn t (TApp (tconBuiltin "Ref") inner)
     inner
-
-export
-instantiateLegacyVarTracked : ModuleCtx ->
-  String ->
-  Int ->
-  Scheme ->
-  MethodTrackedInstantiation
-instantiateLegacyVarTracked mctx x id s =
-  match lookupSchemeObls x id mctx.mcCells.schemeObligationsRef.value
-    Some obs =>
-      let inst = instantiateValueTracked mctx x s
-      recordSchemeCallObligations mctx id obs inst.mtiSubstitution
-      inst
-    -- #673: schemeObligationsRef is a PER-MODULE ref (reset per module), so a CROSS-MODULE
-    -- constrained binding used as a plain EVar has NO entry here.  For a PRELUDE binding
-    -- (`println : Display a => …`, the #673 repro) the plain-`instantiate` fallback silently
-    -- DROPPED its call obligation, so `check` false-greened on `println (Foo 1)` / a 6-tuple
-    -- with no Display while `run`/`build` (dict elaboration is a separate net) rejected.
-    None => match declaredCrossModuleObls mctx x
-      Some obs =>
-        let inst = instantiateValueTracked mctx x s
-        recordSchemeCallObligations mctx id obs inst.mtiSubstitution
-        inst
-      None => instantiateValueTracked mctx x s
-
--- #673: the declared call obligations of a CROSS-MODULE constrained binding [x] used as a
--- plain EVar, in schemeObligations shape (`(iface, quantified-var-id VECTOR)` list) so the
--- caller records them exactly like the same-module `Some obs` branch.  TWO source-EXACT
--- lookups, NEVER a name-only whole-table scan (both correctness- and perf-unsound, #673 rework):
---
---   (1) qualConstraintFor x — a USER import resolves through currentImportDefinersRef to the
---       ACTUAL owning module's (src, name) qual entry, so a same-named import from a DIFFERENT
---       module (foo's constrained `bar` vs baz's unconstrained `bar`, where `x` resolves to
---       baz) can never be misattributed.  It also gates on the cheap currentImportDefinersRef
---       membership, so only a genuine import pays a scan — not every unconstrained/local var.
---   (2) coreSchemeObligationsRef — core's OWN captured schemeObligationsRef (snapshotted right
---       after the core pass, before the first module's `freshModuleCtx`).  It answers a
---       prelude name (1) has no row for: `importDefinersOf` gives a row to each constrained
---       prelude function the module's scope binds, and to none where a graph has no mark sets.
---   (3) #1114/#845 — crossModuleSchemeOblsQualRef, the (module, name)-attributed
---       snapshot of every USER module's own schemeObligationsRef.  Lookups (1) and (2)
---       between them cover only DECLARED contexts (funConstraintsRef, whose inferred
---       half is `dictEligibleSetRef`-gated and empty on the check path) and CORE.  An
---       UNSIGNATURED constrained export of a user module — `export f x = go x where go
---       n = n + 1`, whose `Num a =>` is inferred, not written — is in NEITHER, so its
---       obligation was dropped at every importing call site and `check` false-greened
---       on `f "abc"` (`run` panicked `unknown op '+'`; `build` exited 0 and the binary
---       SEGFAULTED).  Per DICT-SEMANTICS §4.2 D6(a) a declared and an inferred context
---       defer identically — §4 `(gen)`/`(gen-sig)` put both on the SCHEME — so the
---       cross-module use site must read the store that holds the scheme context, which
---       is exactly what the same-module use site reads one branch up.
---
--- ORDER: (1) then (3) then (2).  (1) stays first, so every SIGNED callee resolves exactly
--- as it did.  (3) precedes (2) because (3) is IMPORT-SCOPED and (2) is a program-global
--- bare-NAME table.  The disjointness does not come from `currentImportDefinersRef`
--- (that is (1)'s gate; (3) reads `importedSchemeOblsRef`): (3)'s table is rebuilt per module
--- from THIS module's own `DUse` decls, and no module writes a `DUse` for the implicit
--- prelude, so no arm of `importedSchemeOblEntries` ever emits one.  The populations are therefore
--- disjoint by construction, and the one case where both could answer — a user module exporting a
--- name core also defines — is exactly the case where the import-scoped answer is the right one.
-export
-declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
-declaredCrossModuleObls mctx x = match qualConstraintDecl mctx x
-  -- S-xmod-vector-supply (#1868/#1867): lookup (1) reads the WHOLE qual entry, not just
-  -- its slots.  Reading the slots alone is what made this lookup the truncation point:
-  -- the slot lifter lifted each slot to a ONE-argument obligation, so an imported
-  -- `Ix a Bool =>` was re-checked as the unary goal `Ix Int` — which matched `impl Ix
-  -- Int Char` and ACCEPTED an unsatisfiable program (#1868), and matched two impls and
-  -- REJECTED a legal one (#1867).  The same-module branch one level up
-  -- (`schemeObligationsRef`) has carried the full vector since #1161; this is the
-  -- cross-module twin of that fact, and `substVecOblArgs` already knows how to
-  -- instantiate it.
-  Some d => Some (vecOblsOfSlotVecs (zipSlotVecs d.cdSlots d.cdArgs))
-  None => match qualSchemeOblsFor mctx x
-    Some obs => Some obs
-    None => omLookup x mctx.mcGraph.crossRun.coreSchemeObligationsRef.value
-
--- #1114 (#845): lookup (3) of declaredCrossModuleObls — the SCHEME context of a
--- cross-module callee, keyed by the LOCAL spelling this module writes.  The table is
--- `importedSchemeOblsRef`, rebuilt per module from THIS module's own `DUse` decls (see
--- `importedSchemeOblEntries`), so a hit is already source-exact: an entry exists only
--- because one of this module's imports names the module that defines it.
---
--- SPELLING-complete on purpose, and that is the whole reason this is a per-module
--- table rather than another `currentImportDefinersRef` gate.  `importDefinersOf` is
--- populated only from `UseGroup` (`importedBindings` answers `None` for `UseWild` and
--- `Some []` for `UseAlias`), so anything gated on it is a rule about ONE of the three
--- import spellings.  Measured on the pre-fix binary, all three cross-module spellings
--- dropped the obligation for an unsignatured constrained callee, and `import m.*` /
--- `import m as A` dropped it for a SIGNATURED one too — so gating this lookup the same
--- way would have drained exactly one cell of a 2x3 matrix and left the rule
--- spelling-matched, which is the shape #674/#1070 warn about.  Keying by the local
--- spelling covers all three arms with one rule and no per-spelling branch at the
--- READ site.
-qualSchemeOblsFor : ModuleCtx -> String -> Option (List VecObl)
-qualSchemeOblsFor mctx name =
-  omLookup name mctx.mcCells.importedSchemeOblsRef.value
-
--- lift each already-paired dict slot, WITH its recorded predicate argument vector, to a
--- vector obligation, skipping slots with no interface.
---
--- The pairing of interfaces with ids happens once, in the slot pairing, so this function
--- cannot be handed a mispaired input.
---
--- The vector is the point (#1868/#1867): emitting `voArgs = []` unconditionally — the
--- "shattered per-tyvar dict slots" reading of the function-constraints table — would make
--- `substVecOblArgs` instantiate through `substMonos o.voIds`, i.e. ONE argument per
--- slot.  For a binary predicate that is not a weaker obligation, it is a DIFFERENT one:
--- `Ix a Bool` re-checked as `Ix Int`.  An empty vector still means exactly what it meant
--- (`voArgs = []` ⇒ the historical ids-only path), so a slot past the args prefix — a
--- module with no args row — is byte-identically unchanged.
-vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
-vecOblsOfSlotVecs [] = []
-vecOblsOfSlotVecs ((s, v) :: rest)
-  | s.csIface.irName == "" = vecOblsOfSlotVecs rest
-  | otherwise = xmodVecObl s v :: vecOblsOfSlotVecs rest
-
--- ONE cross-module slot's obligation.  The admission rule is `declaredOblMixed`'S,
--- Deliberately and argument-FOR-ARGUMENT — this is the same fact for an IMPORTED callee
--- that that function records for a same-module one, and a channel that admitted a wider
--- argument class on one side of a module boundary than the other would be a new
--- divergence, not a fix.  Exactly two classes carry:
---   * a BARE tyvar — `substOblArgs` maps it through the call's instantiation subst, and
---     an id that subst does not carry skips the whole predicate (fails CLOSED, as the
---     ids-only path always did);
---   * a GROUND argument — no tyvars anywhere, so the signature's mono IS the call's mono.
--- #1937 adds a THIRD class, in lockstep with the same widening on the two same-module
--- channels (`declaredOblMixed`, `residualMixedPred`) — the header's own argument is why
--- it could not land on one side alone:
---   * a STRUCTURED argument mentioning a tyvar (`Ix a (List b)`) — `substOblArgs` now
---     recurses through `TApp`/`TFun` and substitutes at every tyvar LEAF, so the
---     importer's goal is the instantiated `Ix Int (List Bool)` rather than the defining
---     signature's cell carried across the boundary.  A leaf id the subst does not carry
---     still skips the whole predicate, exactly as the bare class does.
--- A slot past the args prefix still falls back to `voArgs = []`, today's per-tyvar goal.
--- [voIds] holds the deferred-on ids IN ORDER, per `VecObl`'s invariant — NOT `[s.csId]`,
--- which is only the LEAD one and would understate a `Ix a b =>` vector.
-xmodVecObl : CSlot -> List Mono -> VecObl
-xmodVecObl s v
-  | s.csId == 0 = VecObl { voIface = s.csIface, voIds = [], voArgs = v }
-  | isEmptyL v || isEmptyL (flatMap xmodOblArgId v) =
-    VecObl { voIface = s.csIface, voIds = [s.csId], voArgs = [] }
-  | otherwise =
-    VecObl { voIface = s.csIface, voIds = flatMap xmodOblArgId v, voArgs = v }
-
--- map each (iface, scheme-var-id VECTOR) through the instantiation subst to this
--- call's monos, pushing ONE joint obligation per predicate onto the call channel
--- (`Windowed UObligation`).  [originId] is the occurrence's own #837 binding
--- id (threaded from instantiateVarTrackedWithSubst's [id] — the binding this re-instantiation
--- was deferred by; 0 = anchorless), stored on the record so a later increment (I2) can
--- read it without a second migration.  If ANY id is absent from the subst (shouldn't
--- happen for a quantified var) the whole predicate is skipped — a partial vector would
--- be a different predicate (#607).  [subst] is the whole instantiation: the goal's
--- rows and authorities are this use's, as its types are.
-export
-recordSchemeCallObligations : ModuleCtx ->
-  Int ->
-  List VecObl ->
-  MethodInstantiationSubst ->
-  Unit
-recordSchemeCallObligations mctx originId xs0 subst = go xs0
-  where
-    go [] = ()
-    go (o :: rest) = match substVecOblArgs mctx.mcGraph o subst
-      Some monos =>
-        -- `schemeObligationsRef` and its cross-module mirrors
-        -- store `VecObl`, whose interface half is an identity-carrying `IfaceRef`, so this
-        -- site never records `OriginUnresolved`.
-        recordObl
-          mctx
-          Predicate {
-            iface = o.voIface,
-            args = monos,
-          }
-          originId
-          PSchemeReinst
-          mctx.mcLoc
-        go rest
-      None => go rest
-
--- #1161: this predicate's goal at THIS call's instantiation.  An ids-only entry
--- (`voArgs == []`) takes the historical `substMonos` path unchanged; a vector-carrying
--- entry maps its tyvar LEAVES through [subst] and keeps everything else as written.
--- `None` (an unmapped quantified id) still skips the whole predicate: a partial vector
--- is a different predicate (#607).
-substVecOblArgs : GraphCtx ->
-  VecObl ->
-  MethodInstantiationSubst ->
-  Option (List Mono)
-substVecOblArgs gctx o subst
-  | isEmptyL o.voArgs = substMonos o.voIds subst.misTypeSubst
-  | otherwise = substOblArgs gctx o.voIds o.voArgs subst
-
--- #837: (name, id)-keyed lookup over schemeObligationsRef.  id /= 0 keys the
--- occurrence's binding EXACTLY; id == 0 falls to the bare-name scan (today's path).
-export
-lookupSchemeObls : String ->
-  Int ->
-  List ((String, Int), List VecObl) ->
-  Option (List VecObl)
-lookupSchemeObls x 0 table = lookupSchemeOblsByName x table
-lookupSchemeObls x id table0 = go table0
-  where
-    go [] = None
-    go (((n2, i2), v) :: rest)
-      | i2 == id && n2 == x = Some v
-      | otherwise = go rest
-
--- name-only scan (first match) — the bare-name fallback.
-lookupSchemeOblsByName : String ->
-  List ((String, Int), List VecObl) ->
-  Option (List VecObl)
-lookupSchemeOblsByName _ [] = None
-lookupSchemeOblsByName x (((n2, _), v) :: rest)
-  | n2 == x = Some v
-  | otherwise = lookupSchemeOblsByName x rest
 
 -- [actual] flows INTO a slot of type [expected] — a call argument into the
 -- callee's domain, a signed body into its signature, a supplied field, an

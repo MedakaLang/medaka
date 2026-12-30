@@ -16,6 +16,7 @@
 -- tested in `tc_mark_test`, which reuses the fixtures here that build a marking and read its
 -- clauses.
 
+import types.tc_scheme.{instantiateMethodTracked}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import test.{
   expectAll,
@@ -111,7 +112,7 @@ import types.tc_state.{emptyMethodEnv, freshGraphRun}
 import types.tc_env.{
   declEnvModule, extendMethodRow, extendVar, methodEnvGo, methodSlotKey
 }
-import types.tc_unify.{instantiateMethodTracked, unify}
+import types.tc_unify.{unify}
 import types.tc_solve.{methodReturnArgs}
 import types.tc_env_test.{buildFlatImplEnv}
 import types.tc_solve_check.{checkCallObligationsU}

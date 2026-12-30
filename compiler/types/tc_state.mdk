@@ -429,7 +429,7 @@ interfaceHighWater _ =
 -- this process minted; those ids come from the effect-variable counter, and a file's
 -- [high] is the largest of them.  Raising the high-water to [high] starts every later
 -- serving drive above them.  One bound covers both counters.  A quantified id is not
--- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
+-- counted: `tc_scheme.mdk:instantiate` replaces it by a fresh variable.
 export
 raiseHighWaterTo : Int -> Unit
 raiseHighWaterTo high =

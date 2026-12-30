@@ -13,6 +13,7 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
+import types.tc_scheme.{generalize, qualConstraintKey, lookupSchemeObls}
 import types.tc_decls_kinds.{kindScopeOf, implHeadStands}
 import types.tc_mark.{
   beginModuleMarking, finishModuleMarking, markGroupClauses,
@@ -188,10 +189,9 @@ import types.tc_error_causes.{importedInt, reportsByCause}
 import types.tc_lambda_hint.{lambdaParamHelps}
 import types.tc_unify.{
   openScope, captureScope, closeScope, enterLevel, exitLevel, freshVar,
-  generalize, isPoisoned, lookupSchemeObls, qualConstraintKey,
-  resolvePendingJoins, rowInto, settleFieldReads, settlePatLitsDeclared, unify,
-  unifyIn, unifyInto, widenOpenedFor, bindRow, freshEffvar,
-  producedSlotCovariants, refusedVar
+  isPoisoned, resolvePendingJoins, rowInto, settleFieldReads,
+  settlePatLitsDeclared, unify, unifyIn, unifyInto, widenOpenedFor, bindRow,
+  freshEffvar, producedSlotCovariants, refusedVar
 }
 import types.tc_decls_types.{
   checkDeclaredKinds, checkDeclAuthorityUses, checkEffectParams,

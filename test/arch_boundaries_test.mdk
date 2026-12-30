@@ -800,6 +800,9 @@ test "arch_boundaries: types.tc_scope closure matches its golden" =
 test "arch_boundaries: types.tc_unify closure matches its golden" =
   closurePin "types.tc_unify"
 
+test "arch_boundaries: types.tc_scheme closure matches its golden" =
+  closurePin "types.tc_scheme"
+
 test "arch_boundaries: types.tc_decls_variance closure matches its golden" =
   closurePin "types.tc_decls_variance"
 
@@ -1666,6 +1669,7 @@ typecheckFamily = [
   "types.tc_diag",
   "types.tc_scope",
   "types.tc_unify",
+  "types.tc_scheme",
   "types.tc_decls_variance",
   "types.tc_decls_alias",
   "types.tc_decls_kinds",

@@ -59,6 +59,7 @@ types.tc_diag
 types.tc_diag_text
 types.tc_env
 types.tc_mono
+types.tc_scheme
 types.tc_scope
 types.tc_solve
 types.tc_solve_check

@@ -9,6 +9,10 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  qualConstraintDecl, clampPrefix, zipSlotVecs, predicateSlotCSlots,
+  predicateSlotArgs
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   funConstraintDeclaredFor,
@@ -42,13 +46,6 @@ import types.tc_scope.{
   methodAdmittedHere,
   methodEntryHere,
   methodVisibleHere,
-}
-import types.tc_unify.{
-  clampPrefix,
-  predicateSlotArgs,
-  predicateSlotCSlots,
-  qualConstraintDecl,
-  zipSlotVecs,
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}

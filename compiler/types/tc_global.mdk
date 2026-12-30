@@ -9,6 +9,7 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{instantiateMethodTracked}
 import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
 import types.tc_decls_kinds.{
   kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
@@ -155,20 +156,9 @@ import types.tc_diag.{
   writtenIfaceHere,
 }
 import types.tc_unify.{
-  openScope,
-  captureScope,
-  closeScope,
-  enterLevel,
-  closeDeclared,
-  escapedVariables,
-  exitLevel,
-  freshTvMap,
-  instantiateMethodTracked,
-  poisonVars,
-  resolvePendingJoins,
-  rowInto,
-  settlePatLitsDeclared,
-  unifyInto,
+  openScope, captureScope, closeScope, enterLevel, closeDeclared,
+  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
+  rowInto, settlePatLitsDeclared, unifyInto
 }
 import types.tc_decls_types.{
   bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,

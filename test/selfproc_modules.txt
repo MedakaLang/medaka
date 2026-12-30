@@ -23,6 +23,7 @@ types.tc_diag_text
 types.tc_diag
 types.tc_scope
 types.tc_unify
+types.tc_scheme
 types.tc_decls_variance
 types.tc_decls_alias
 types.tc_decls_kinds
