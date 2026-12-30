@@ -7,22 +7,24 @@
   comparison in it is taken as passed (`lax`).  So a signature can already lie
   where a body passes a value its callee's signature does not take: about three
   cases in ten whose signatures were left alone are refused by the model.  In
-  one case in two, one signature is also narrowed (a mutation).
+  nearly one case in two, one signature is also narrowed (a mutation).
 
   Each function gets two drivers: it applied to arguments that keep what its
   signature says, under the row that signature gives the call.  A driver whose
   run asks for something outside its row shows that a signature in the case
   lies.
 
-  The model's verdict on a function is `accepts`: whether `checkFun` passes
-  under some annotation of its lambdas, since the surface writes none.  The
-  annotations tried are a short list (`otherAnn`), so a refusal here can be the
-  search missing one; `test/formal_agreement.sh` has such a case read by hand.
+  The model's verdict on a function is `accepts`: whether `checkFun` passes its
+  body with the types inference finds for what the surface does not write, a
+  lambda's parameter and what a use of a function instantiates (`Solve.solve`).
+  A refusal can still be the inference finding types larger than they had to be;
+  `test/formal_agreement.sh` has a case the compiler accepts read by hand.
 
   Nothing here is proved, and nothing proved depends on it.
 -/
 import EffectCore.Surface
 import EffectCore.Examples
+import EffectCore.Solve
 namespace EffectCore.Gen
 open EffectCore
 
@@ -446,56 +448,11 @@ def genCase (bounded : Bool) : G Case := do
 
 -- Verdicts.
 
-/-- What else a lambda may say its parameter is within: the surface writes no
-    annotation there, so the compiler is free to find either. -/
-def otherAnn (binder : Bool) : Ty → List Ty
-  | .str q =>
-    (if q = ATm.top then [strT, .str (pat "cfg/")] else [.str q, strT]) ++
-      (if binder then [.str (.var 0)] else [])
-  | t => [t]
-
-def both (xs ys : List Tm) (f : Tm → Tm → Tm) : List Tm :=
-  (xs.flatMap fun x => ys.map fun y => f x y).take 64
-
-/-- A term under each choice of its lambdas' annotations, as written first. -/
-def variants (binder : Bool) : Tm → List Tm
-  | .lam t b => ((variants binder b).flatMap fun b' => (otherAnn binder t).map fun t' => Tm.lam t' b').take 64
-  | .cat a b => both (variants binder a) (variants binder b) .cat
-  | .app f a => both (variants binder f) (variants binder a) .app
-  | .letE a b => both (variants binder a) (variants binder b) .letE
-  | .ite c a b =>
-    let ca := ((variants binder c).flatMap fun c' => (variants binder a).map fun a' => (c', a')).take 64
-    (ca.flatMap fun (c', a') => (variants binder b).map fun b' => Tm.ite c' a' b').take 64
-  | .read a => (variants binder a).map .read
-  | .print a => (variants binder a).map .print
-  | t => [t]
-
-/-- A term with what each use of a function instantiates worked out again from the
-    type of its argument, which another annotation may have changed. -/
-def reinst (S : List FunDef) (B : List Auth) : List Ty → Tm → Tm
-  | Γ, .app (.fn g as rs) a =>
-    let a' := reinst S B Γ a
-    match S[g]? with
-    | some fd =>
-      let (as', rs') := instOf fd ((lax S B Γ a').map (·.1))
-      .app (.fn g as' rs') a'
-    | none => .app (.fn g as rs) a'
-  | Γ, .app f a => .app (reinst S B Γ f) (reinst S B Γ a)
-  | Γ, .lam t b => .lam t (reinst S B (t :: Γ) b)
-  | Γ, .letE a b =>
-    let a' := reinst S B Γ a
-    .letE a' (reinst S B (((lax S B Γ a').map (·.1)).getD .unit :: Γ) b)
-  | Γ, .cat a b => .cat (reinst S B Γ a) (reinst S B Γ b)
-  | Γ, .ite c a b => .ite (reinst S B Γ c) (reinst S B Γ a) (reinst S B Γ b)
-  | Γ, .read a => .read (reinst S B Γ a)
-  | Γ, .print a => .print (reinst S B Γ a)
-  | _, t => t
-
-/-- Whether the model accepts the function `i` under some annotation of its lambdas. -/
+/-- Whether the model accepts the function `i`, with the types inference finds for
+    what its body does not write. -/
 def accepts (P : List FunDef) (i : Nat) : Bool :=
-  let fd := P[i]!
   let S := P.take i
-  (variants (!fd.bounds.isEmpty) fd.body).any fun b => checkFun S { fd with body := reinst S fd.bounds [fd.param] b }
+  checkFun S (Solve.solve S P[i]!)
 
 def Pat.admits : Pat → Str → Bool
   | .exact t, p => t == p
@@ -506,21 +463,42 @@ def outside (r : Row) : Ev → Bool
   | .read p => !r.fr.lits.any (Pat.admits · p)
   | .print => !r.out
 
+/-- What a run came to, as far as two runs are compared. -/
+def outcome : Res → String
+  | .ok .unit => "unit"
+  | .ok (.str s) => "text " ++ String.ofList s
+  | .ok (.clo ..) => "function"
+  | .ok (.fclo _) => "function"
+  | .timeout => "timeout"
+  | .stuck => "stuck"
+
 structure Verdict where
   /-- The first of `P` the model refuses. -/
   refused : Option Nat
   /-- The first driver whose run asks for something outside its row. -/
   escapes : Option Nat
+  /-- Whether a read is among the requests outside a row, and whether a print is. -/
+  reads : Bool
+  prints : Bool
   stuck : Bool
+  /-- Whether a driver runs otherwise on the bodies the model judges, where a local
+      function is written once for each use (`Solve.dup`), than on the bodies printed. -/
+  copies : Bool
 
 def judge (c : Case) : Verdict :=
   let ds := (List.range c.P.length).drop c.n
   let run (i : Nat) := eval c.P 100000 [.unit] c.P[i]!.body
+  let out (p : Ev → Bool) := ds.any fun i => (run i).2.any fun ev => p ev && outside c.P[i]!.row ev
+  let P' := c.P.map fun fd => { fd with body := Solve.dup fd.body }
+  let run' (i : Nat) := eval P' 100000 [.unit] P'[i]!.body
   { refused := (List.range c.P.length).find? fun i => !accepts c.P i
     escapes := ds.find? fun i => (run i).2.any (outside c.P[i]!.row)
+    reads := out fun ev => ev matches .read _
+    prints := out fun ev => ev matches .print
     stuck := ds.any fun i => match (run i).1 with
       | .ok _ => false
-      | _ => true }
+      | _ => true
+    copies := ds.any fun i => outcome (run i).1 != outcome (run' i).1 || (run i).2 != (run' i).2 }
 
 def seeded (seed : Nat) : Rng :=
   ⟨(seed * 2654435761 + 88172645463325252).toUInt64⟩
@@ -535,8 +513,9 @@ def caseOf (seed : Nat) (bounded : Bool := true) : String × String :=
     | none => "-"
   let line := "\t".intercalate
     ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse", nameOf v.refused,
-     c.mutation, if v.escapes.isNone then "inside" else "escapes", nameOf v.escapes,
-     if v.stuck then "stuck" else "ran"]
+     c.mutation, if v.escapes.isNone then "inside" else "escapes",
+     nameOf v.escapes ++ (if v.reads then "/read" else "") ++ (if v.prints then "/print" else ""),
+     if v.stuck then "stuck" else if v.copies then "copies-differ" else "ran"]
   (Surface.programS (names.zip c.P), line)
 
 end EffectCore.Gen

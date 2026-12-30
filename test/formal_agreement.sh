@@ -13,7 +13,8 @@
 #   * the compiler accepts a case whose run leaves its declared row (a hole);
 #   * the compiler accepts a case the model refuses (either a hole on a path no
 #     run took, or the model is coarser than the compiler there: read the case);
-#   * a case went wrong in the tool itself: the model's run got stuck, the
+#   * a case went wrong in the tool itself: the model's run got stuck, or was
+#     another run on the bodies the model judges than on the ones printed; the
 #     compiler found a lexical or a syntax error in a generated file, it
 #     exited with neither 0 nor 1, or it exited 1 and named no diagnostic (a
 #     crash looks like that);
@@ -21,8 +22,8 @@
 #     with a diagnostic outside the effect rules (a code other than
 #     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
 #     cases the model accepts, fewer than 1 case in 10 has a run that leaves
-#     its row, or fewer than 1 in 4 has a narrowed signature. (These four are
-#     judged from 200 cases up.)
+#     its row by a read or fewer than 1 in 50 by a print, or fewer than 1 in
+#     4 has a narrowed signature. (These are judged from 200 cases up.)
 # Reports, and does not fail on, the cases the model accepts and the compiler
 # refuses: the compiler is coarser than the model where its spec says so.
 #
@@ -55,8 +56,8 @@ fi
 JOBS="${FORMAL_AGREEMENT_JOBS:-4}"
 for v in "$COUNT" "$FIRST" "$JOBS"; do
   case "$v" in
-    ''|*[!0-9]*)
-      echo "formal_agreement: FAIL: the count, the first seed and the jobs are whole numbers (got '$v')."
+    ''|*[!0-9]*|0?*|????????????????*)
+      echo "formal_agreement: FAIL: the count, the first seed and the jobs are whole numbers of at most 15 digits, written with no leading zero (got '$v')."
       exit 1
       ;;
   esac
@@ -109,7 +110,9 @@ stream() {
   k="$1"; first="$2"; n="$3"
   d="$WORK/s$k"
   rm -rf "$d"
-  "$GEN" "$first" "$n" "$d" || return 1
+  # The generator makes thousands of cases a second; one it does not come back
+  # from is a fault of the judge, and the stream is reported as unfinished.
+  run_t $((60 + n / 20)) "$GEN" "$first" "$n" "$d" || return 1
   : > "$d/joined.tsv"
   while IFS= read -r line; do
     name="${line%%"$TAB"*}"
@@ -144,7 +147,7 @@ wait
 i=0
 while [ "$i" -lt "$k" ]; do
   if [ ! -f "$WORK/s$i/done" ]; then
-    echo "formal_agreement: FAIL: stream $i of $k did not finish: the generator failed, or the stream was stopped."
+    echo "formal_agreement: FAIL: stream $i of $k did not finish: the generator failed or ran past its limit, or the stream was stopped."
     exit 1
   fi
   i=$((i + 1))
@@ -167,8 +170,8 @@ if [ "$total" -ne "$COUNT" ]; then
   exit 1
 fi
 
-# Columns: case, model, first refused, mutation, run, first escaping driver,
-# stuck, compiler, codes, own|other.
+# Columns: case, model, first refused, mutation, run, first escaping driver
+# with the kinds of request that escape, stuck, compiler, codes, own|other.
 count() { awk -F '\t' "$1 { n++ } END { print n + 0 }" "$WORK/joined.tsv"; }
 show() {
   awk -F '\t' "$1 { print \$1 }" "$WORK/joined.tsv" | head -n 3 | while IFS= read -r name; do
@@ -184,6 +187,8 @@ show() {
 both_accept="$(count '$2 == "accept" && $8 == "accept"')"
 both_refuse="$(count '$2 == "refuse" && $8 == "refuse"')"
 escaping="$(count '$5 == "escapes"')"
+esc_read="$(count '$6 ~ /\/read/')"
+esc_print="$(count '$6 ~ /\/print/')"
 narrowed="$(count '$4 != "-"')"
 holes="$(count '$5 == "escapes" && $8 == "accept"')"
 suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept"')"
@@ -226,7 +231,7 @@ if [ "$unsound_model" -gt 0 ]; then
   fail=1
 fi
 if [ "$stuck" -gt 0 ] || [ "$odd" -gt 0 ] || [ "$syntax" -gt 0 ]; then
-  echo "formal_agreement: FAIL: the tool went wrong: $stuck stuck run(s), $odd compiler exit(s) other than 0 and 1 or with no diagnostic named, $syntax generated file(s) with a lexical or a syntax error."
+  echo "formal_agreement: FAIL: the tool went wrong: $stuck run(s) of the model that got stuck or were not the run of the judged bodies, $odd compiler exit(s) other than 0 and 1 or with no diagnostic named, $syntax generated file(s) with a lexical or a syntax error."
   show '($7 != "ran" || ($8 != "accept" && $8 != "refuse") || $9 ~ /(^|,)[PL]-/)'
   fail=1
 fi
@@ -240,8 +245,8 @@ if [ "$COUNT" -ge 200 ]; then
     echo "formal_agreement: FAIL: the compiler accepts $both_accept of the $model_accepts cases the model accepts, fewer than half: a run with no hole in it shows little."
     fail=1
   fi
-  if [ $((escaping * 10)) -lt "$COUNT" ]; then
-    echo "formal_agreement: FAIL: $escaping of $COUNT cases have a run that leaves its row, fewer than 1 in 10: the drivers or the judge of a run no longer find a signature that lies."
+  if [ $((esc_read * 10)) -lt "$COUNT" ] || [ $((esc_print * 50)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $esc_read have a run that leaves its row by a read (fewer than 1 in 10 fails) and $esc_print by a print (fewer than 1 in 50 fails): the drivers or the judge of a run no longer find a signature that lies."
     fail=1
   fi
   if [ $((narrowed * 4)) -lt "$COUNT" ]; then

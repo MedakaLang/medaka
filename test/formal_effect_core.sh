@@ -46,14 +46,6 @@ if [ -z "$LAKE" ]; then
   exit 1
 fi
 
-# On a tree built before, a module the root no longer imports still has its
-# compiled file, and nothing would say that its checks had stopped running.
-for mod in EffectCore.Audit EffectCore.Corpus; do
-  if ! grep -qx "import $mod" "$DIR/EffectCore.lean"; then
-    echo "formal_effect_core: FAIL: formal/effect-core/EffectCore.lean does not import $mod, so the build would not run its checks."
-    exit 1
-  fi
-done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/formal_effect_core.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
@@ -90,5 +82,20 @@ if ! cmp -s "$WORK/entries" "$WORK/rows"; then
   fail=1
 fi
 [ "$fail" -eq 0 ] || exit 1
+
+# On a tree built before, a module the root no longer imports still has its
+# compiled file, and nothing would say that its checks had stopped running.
+# Lean lists the imports it reads, so one inside a comment does not count.
+if ! (cd "$DIR" && "$LAKE" env lean --deps EffectCore.lean) >"$WORK/deps" 2>"$WORK/deps.err"; then
+  cat "$WORK/deps.err"
+  echo "formal_effect_core: FAIL: could not list the imports of formal/effect-core/EffectCore.lean."
+  exit 1
+fi
+for mod in Audit Corpus; do
+  if ! grep -q "/EffectCore/$mod\\.olean\$" "$WORK/deps"; then
+    echo "formal_effect_core: FAIL: formal/effect-core/EffectCore.lean does not import EffectCore.$mod, so the build did not run its checks."
+    exit 1
+  fi
+done
 
 echo "formal_effect_core: ok ($(tail -n 1 "$WORK/build.log") $n corpus entries, as the index lists)"

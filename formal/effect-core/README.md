@@ -43,6 +43,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Corpus.lean` | The hole corpus, core side: each historical hole refused, its control accepted |
 | `EffectCore/Audit.lean` | The axioms each headline theorem may rest on |
 | `EffectCore/Surface.lean` | A core program written as Medaka source |
+| `EffectCore/Solve.lean` | The types a body does not write (a lambda's parameter, what a use of a function instantiates), found by inference |
 | `EffectCore/Gen.lean` | Generated programs, one signature of some narrowed; drivers that run each function; the model's verdict |
 | `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
@@ -67,10 +68,11 @@ seed (`EffectCore/Gen.lean`). Each body is generated to fit simple types, and it
 is the one the model infers for it when every comparison in the body is taken as passed.
 So a signature can lie with nothing done to it, where a body passes a value its callee's
 signature does not take: the model refuses about three in ten of the cases whose
-signatures were left alone. In one case in two, one signature is also narrowed: a label, a
-pattern, the binder or the row variable is dropped, a result is given a qualifier, or the
-rows of two arrows change places. Each function also gets two drivers, which apply it to
-arguments that keep what its signature says, and the model runs them.
+signatures were left alone. In nearly one case in two, one signature is also narrowed: a
+label, a pattern, the binder or the row variable is dropped, a pattern is narrowed or
+replaced by the binder, a result is given a qualifier, or the rows of two arrows change
+places. Each function also gets two drivers, which apply it to arguments that keep what
+its signature says, and the model runs them.
 `EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
 as a user label of the `Prefix` domain, where a pattern compares text as it does in the
 model.
@@ -85,13 +87,17 @@ the compiler's rules are coarser than the model's in places its spec names.
 It also fails when the run could not have found a hole: when the compiler exits with
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
 a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
-its row, fewer than 1 in 4 has a narrowed signature, more than 1 in 200 is refused for a
-reason outside the effect rules, or the compiler accepts fewer than half of what the model
-accepts.
+its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
+signature, more than 1 in 200 is refused for a reason outside the effect rules, or the
+compiler accepts fewer than half of what the model accepts.
 
-Neither `Surface.lean` nor `Gen.lean` is proved, and no theorem depends on them. The
-surface writes no annotation on a lambda's parameter, so the model's verdict on a function
-is whether it checks under some annotation (`accepts`).
+None of `Surface.lean`, `Gen.lean` and `Solve.lean` is proved, and no theorem depends on
+them. The surface writes no type on a lambda's parameter and none at a use of a function,
+and Medaka gives a local function a type at each use. So the model's verdict on a
+function (`accepts`) is whether the checker accepts its body with the types inference
+finds for it (`Solve.solve`), a local function written once for each use. A function
+accepted this way whose run leaves its row fails the script, and so does a driver that
+runs otherwise on the bodies with those copies than on the bodies printed.
 
 To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
 FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.

@@ -236,9 +236,11 @@ Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
 
 - **Generated programs.** The model's generator builds programs in the fragment it covers.
   A function declares what the model infers for its body with every comparison taken as
-  passed, so a signature already lies where a body passes a value its callee does not
-  take. For one program in two, one signature is also narrowed: a label, a pattern, the
-  binder or the row variable dropped, a result qualified, the rows of two arrows exchanged.
+  passed, and one time in two it writes the whole domain where the inferred result has a
+  qualifier. So a signature can already lie where a body passes a value its callee does
+  not take. For nearly one program in two (45% of those measured), one signature is also
+  narrowed: a label, a pattern, the binder or the row variable dropped, a pattern narrowed
+  or replaced by the binder, a result qualified, the rows of two arrows exchanged.
   Each function gets two drivers that apply it to arguments which keep what its signature
   says. The program is printed as Medaka source and given to the compiler.
   - Soundness: a driver whose run asks for something outside its declared row is evidence
@@ -318,40 +320,48 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    features, and the ones left are heavier.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
-   - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,107,
-     both refuse 12,514. 5,722 of the programs have a run that leaves its declared row,
+   - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,
+     both refuse 12,513. 5,727 of the programs have a run that leaves its declared row,
      and the compiler accepts none of them. It accepts none that the model refuses. The
-     same holds of 60,000 more (seeds 300000000 to 300059999): both accept 23,162, both
-     refuse 35,703, 16,170 with such a run.
+     same holds of 140,000 more from three other ranges of seeds: both accept 53,783, both
+     refuse 83,569, 37,961 with such a run.
    - Of the 21,000, 9,428 have a narrowed signature. The model refuses 9,040 of those,
      and 5,531 have a run that leaves its row. Of the 11,572 left alone it refuses
-     3,474, and 191 have such a run: a signature inferred with every comparison taken
+     3,473, and 196 have such a run: a signature inferred with every comparison taken
      as passed is not always one the model accepts.
    - The same generator against the compiler of 2026-09-28 (`911695cf65`, the commit before
      the fix of #3501), on 3,000 programs written without the December syntax
      (`effectgen 50000 3000 <dir> plain`): 874 have a run that leaves its row, and that
      compiler accepts 3 of them. Each reads `x0 ++ ...` under a row that names `x0`,
      which is #3501. Today's compiler refuses all 874.
-   - Every disagreement so far changed the model or the search, not the compiler. The
-     first runs gave 15 programs the compiler accepted and the model refused. In most the
-     model was coarser: its rule for `++` gave the whole domain for a bounded variable on
-     the left, where the bound's patterns opened are enough, and for a join of patterns.
-     `ATm.cat` now takes the bounds, and `ATm.cat_sound` is proved for it. The rest were
-     the generator's: the surface writes no annotation on a lambda's parameter, and the
-     search for one the model accepts did not try the binder's own authority or work out
-     an instantiation again. The first run on a CI runner gave one more: the spec leaves
-     the other operand's authority when one operand of `++` is exactly `""`, and the model
-     had no such rule (`ATm.onlyEmpty`). The 60,000 gave the last: the two branches of an
-     `if` were functions whose parameter types differ, one within the other, and the
-     model had no type for the `if`. `Ty.lub` now takes the narrower parameter
-     (`Ty.meet`), under the same theorem.
-   - The compiler refuses 379 of the 8,486 programs the model accepts (4.5%). The
+   - Every disagreement so far changed the model or its judge, not the compiler: 15
+     programs from the first runs, one from the first run on a CI runner, one from a run
+     of 60,000 and two from a second run on a runner, each accepted by the compiler and
+     refused by the model. Three rules of the model changed, each under the theorem it
+     had:
+     - `++`. The model gave the whole domain for a bounded variable. Now each pattern of
+       the left side is extended by each of the right, a variable standing for its bound;
+       a side that is exactly `""` leaves the other side as it is, which is the spec's
+       rule; and a side that admits no text gives none (`ATm.cat`, `ATm.cat_sound`).
+     - `if`. Its two branches may be functions whose parameter types differ, one within
+       the other. `Ty.lub` takes the narrower (`Ty.meet`); the model had no type for it.
+     - The rest were the judge's. The surface writes no type on a lambda's parameter and
+       none at a use of a function, and Medaka gives a local `let` of a function a type
+       at each use. The judge searched a short list of written types and missed some. It
+       now infers them (`EffectCore/Solve.lean`): each unwritten authority and row is an
+       unknown, the checker's comparisons are lower bounds on the unknowns, the least
+       solution is written into the term, a local function is written once for each
+       use, and the checker alone decides. On 126,000 programs the inference accepted
+       every function the search did. It is not proved; the gate fails on a function
+       accepted this way whose run leaves its row, and on a run that differs once the
+       local functions are copied.
+   - The compiler refuses 394 of the 8,487 programs the model accepts (4.6%). The
      causes read so far are in the spec or beside it: a qualifier is not carried through the
-     result of a lambda or of an application; an append to a bounded variable is the whole
-     domain, where the model takes the bound's patterns opened; `"a" ++ x` is `"a*"`
-     whatever is known of `x`; and a literal with a `..` is refused at a qualifier of a
-     label that compares text, while a row of the same label admits it.
-   - One of the 21,000 and 8 of the 60,000 are refused for a reason outside the
+     result of a lambda or of an application; an append to a variable is the whole
+     domain, or the left side opened (`"a" ++ x` is `"a*"`), where the model takes the
+     variable's bound; and a literal with a `..` is refused at a qualifier of a label that
+     compares text, while a row of the same label admits it.
+   - One of the 21,000 and 13 of the 140,000 are refused for a reason outside the
      effect rules: a lambda that is never applied uses `++` on its parameter, which Medaka
      reads at any `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
    - Not yet built: the check of what a run asked for, and the same comparison on each engine.

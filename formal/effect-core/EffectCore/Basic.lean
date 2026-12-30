@@ -58,16 +58,6 @@ theorem Auth.le_sound {a b : Auth} (h : a.le b = true) (t : Str) (ha : a.den t) 
   obtain ⟨q, hq, hc⟩ := List.any_eq_true.mp this
   exact ⟨q, hq, Pat.covers_sound hc t hd⟩
 
-/-- What a text within `p`, followed by a text nothing is known of, is within. -/
-def Pat.open : Pat → Pat
-  | .exact s => .pre s
-  | .pre s => .pre s
-
-theorem Pat.open_sound {p : Pat} {x : Str} (h : p.den x) (y : Str) : p.open.den (x ++ y) := by
-  cases p <;> simp [Pat.den, Pat.open] at h ⊢
-  · subst h; exact List.prefix_append _ _
-  · exact List.IsPrefix.trans h (List.prefix_append _ _)
-
 /-- A text within `p` followed by a text within `q`. -/
 def Pat.cat : Pat → Pat → Pat
   | .exact s, .exact t => .exact (s ++ t)
@@ -91,12 +81,6 @@ theorem Auth.cat_sound {a b : Auth} {x y : Str} (hx : a.den x) (hy : b.den y) :
   refine ⟨p.cat q, ?_, Pat.cat_sound hpx hqy⟩
   simp only [Auth.cat, List.mem_flatMap, List.mem_map]
   exact ⟨p, hp, q, hq, rfl⟩
-
-def Auth.open (a : Auth) : Auth := a.map Pat.open
-
-theorem Auth.open_sound {a : Auth} {x : Str} (hx : a.den x) (y : Str) : a.open.den (x ++ y) := by
-  obtain ⟨p, hp, hpx⟩ := hx
-  exact ⟨p.open, List.mem_map.mpr ⟨p, hp, rfl⟩, Pat.open_sound hpx y⟩
 
 /-- An authority as a type writes it: literals, variables (a binder's, by index) and joins. -/
 inductive ATm where
@@ -199,32 +183,50 @@ theorem ATm.lits_den {a : ATm} (h : a.vars = []) {δ : Nat → Auth} {x : Str}
   · exact h'
   · rw [h] at hk; cases hk
 
-/-- Whether every text within the term is the empty text. -/
+/-- Whether the term admits the empty text and no other. -/
 def ATm.onlyEmpty (a : ATm) : Bool :=
-  a.vars.isEmpty && a.lits.all (fun p => p == .exact [])
+  a.vars.isEmpty && !a.lits.isEmpty && a.lits.all (fun p => p == .exact [])
 
 theorem ATm.onlyEmpty_den {a : ATm} (h : a.onlyEmpty = true) {δ : Nat → Auth} {x : Str}
     (hx : (a.eval δ).den x) : x = [] := by
   simp only [ATm.onlyEmpty, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, beq_iff_eq] at h
-  obtain ⟨p, hp, hd⟩ := ATm.lits_den h.1 hx
+  obtain ⟨p, hp, hd⟩ := ATm.lits_den h.1.1 hx
   rw [h.2 p hp] at hd
   exact hd
 
-/-- The authority of `e₁ ++ e₂` from those of its parts.  A side that is only the
-    empty text leaves the other side as it is.  With no variable on either side,
-    each pattern of the left is extended by each of the right.  Otherwise the left
-    side's patterns, and the bounds of its variables, are opened: a variable is not
-    kept, since nothing says what it stands for is a pattern. -/
+/-- Whether the term admits no text. -/
+def ATm.none (a : ATm) : Bool :=
+  a.vars.isEmpty && a.lits.isEmpty
+
+theorem ATm.none_den {a : ATm} (h : a.none = true) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : False := by
+  simp only [ATm.none, Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨p, hp, _⟩ := ATm.lits_den h.1 hx
+  rw [h.2] at hp
+  cases hp
+
+/-- The authority of `e₁ ++ e₂` from those of its parts.  A side that admits no text
+    gives none.  A side that is only the empty text leaves the other side as it is.
+    Otherwise each pattern of the left is extended by each of the right, a variable
+    standing for its bound: a variable is not kept, since nothing says what it
+    stands for is a pattern.  The answer does not depend on how a side is written:
+    two terms that admit the same texts under the bounds give the same texts. -/
 def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
-  if a.onlyEmpty then b
+  if a.none || b.none then .lit []
+  else if a.onlyEmpty then b
   else if b.onlyEmpty then a
-  else if a.vars.isEmpty && b.vars.isEmpty then .lit (Auth.cat a.lits b.lits)
-  else .lit (ATm.hull B a).open
+  else .lit (Auth.cat (ATm.hull B a) (ATm.hull B b))
 
 theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
     (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
     ((ATm.cat B a b).eval δ).den (x ++ y) := by
   unfold ATm.cat
+  split
+  · rename_i h
+    simp only [Bool.or_eq_true] at h
+    rcases h with h | h
+    · exact (ATm.none_den h hx).elim
+    · exact (ATm.none_den h hy).elim
   split
   · rename_i h
     rw [ATm.onlyEmpty_den h hx]
@@ -233,12 +235,7 @@ theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {
   · rename_i h
     rw [ATm.onlyEmpty_den h hy, List.append_nil]
     exact hx
-  split
-  · rename_i h
-    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
-    simp only [ATm.eval]
-    exact Auth.cat_sound (ATm.lits_den h.1 hx) (ATm.lits_den h.2 hy)
   · simp only [ATm.eval]
-    exact Auth.open_sound (ATm.hull_sound hδ hx) y
+    exact Auth.cat_sound (ATm.hull_sound hδ hx) (ATm.hull_sound hδ hy)
 
 end EffectCore
