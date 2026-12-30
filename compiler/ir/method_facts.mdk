@@ -35,8 +35,14 @@ declaredMethodArities : List Decl -> OrdMap Int
 declaredMethodArities prog =
   omFromPairs (map declaredArityRow (methodIfaceTable prog)) omEmpty
 
-declaredArityRow : (String, (String, String, Int)) -> (String, Int)
-declaredArityRow (mname, (_, ifaceWord, arity)) =
+data MethodArity = MethodArity {
+  ifaceName : String,
+  ifaceWord : String,
+  arity : Int,
+}
+
+declaredArityRow : (String, MethodArity) -> (String, Int)
+declaredArityRow (mname, MethodArity { ifaceWord, arity, ... }) =
   (ifaceMethodArityKey ifaceWord mname, arity)
 
 -- The declared value arity of [mname] in the interface [ifaceWord] names, or the
@@ -150,22 +156,25 @@ methodArgTys (TyCon {} | TyVar _ | TyApp _ _ | TyTuple _ | TyNamed _ _ _ | TyQua
 -- same-spelled methods on unrelated interfaces collapse to ONE bare-name row, and
 -- whichever declaration lands last silently supplies BOTH impls' emitted arity.
 export
-methodIfaceTable : List Decl -> List (String, (String, String, Int))
+methodIfaceTable : List Decl -> List (String, MethodArity)
 methodIfaceTable prog = flatMap ifaceMethodArityEntries prog
 
-ifaceMethodArityEntries : Decl -> List (String, (String, String, Int))
+ifaceMethodArityEntries : Decl -> List (String, MethodArity)
 -- #1037
 ifaceMethodArityEntries (DAttrib _ d) = ifaceMethodArityEntries d
 ifaceMethodArityEntries (DInterface { name = ifaceName, ifaceOrigin = o, methods, ... }) =
   map (m => ifaceMethodArityEntry (ifaceWordOf o ifaceName) ifaceName m) methods
 ifaceMethodArityEntries _ = []
 
-ifaceMethodArityEntry : String ->
-  String ->
-  IfaceMethod ->
-  (String, (String, String, Int))
-ifaceMethodArityEntry ifaceWord ifaceName (IfaceMethod mname mty _ _) =
-  (mname, (ifaceName, ifaceWord, listLen (methodArgTys mty)))
+ifaceMethodArityEntry : String -> String -> IfaceMethod -> (String, MethodArity)
+ifaceMethodArityEntry ifaceWord ifaceName (IfaceMethod mname mty _ _) = (
+  mname,
+  MethodArity {
+    ifaceName = ifaceName,
+    ifaceWord = ifaceWord,
+    arity = listLen (methodArgTys mty),
+  },
+)
 
 -- The program's method-context table (`core_ir.CProgram`): each interface method
 -- whose declared `=>` context has a slot, with that slot count, keyed like the

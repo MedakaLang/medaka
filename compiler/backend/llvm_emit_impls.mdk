@@ -20,6 +20,7 @@ import support.ordmap.{
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{reverseL, filterList, anyList, startsWith, dedupBy}
+import ir.instance_symbols.{ImplHead(..)}
 
 -- The declared arity of a method named by a bare head (a `CVar` naming an interface
 -- method, which arg-tag dispatch serves): the declared arity its impl entries carry.
@@ -139,15 +140,12 @@ export
 -- PRELUDE instance -- the table lowered alone still lists the program's instances
 -- as inheritors of a prelude interface's default, and those entries are the
 -- program's to define.
-preludeImplSymbols : List (String, String, String, String) ->
+preludeImplSymbols : List ImplHead ->
   List CImplEntry ->
   List (String, String, String)
 preludeImplSymbols ownImpls entries =
-  let own = omFromNames (map (row => implHeadRowKey row) ownImpls) omEmpty
+  let own = omFromNames (map (row => row.headKey) ownImpls) omEmpty
   preludeImplSymbolsGo own entries omEmpty
-
-implHeadRowKey : (String, String, String, String) -> String
-implHeadRowKey (_, _, _, key) = key
 
 preludeImplSymbolsGo : OrdMap Unit ->
   List CImplEntry ->

@@ -200,13 +200,15 @@ keepNotIn pool xs = filterList (x => not (contains x pool)) xs
 -- a `contains` over a `List` — every quadratic found in this tree so far was a
 -- `List` used as a set.
 --
--- Yields (interfaceName, methodName, methodNameLoc) per collision, in
+-- Yields one `ShadowedMethod` per collision, in
 -- declaration order.  A module with no collision yields `[]`, so its output is
 -- byte-identical to before.
+-- an interface method named like a prelude function: its interface, its name and
+-- the name's location
+public export data ShadowedMethod = ShadowedMethod String String (Option Loc)
+
 export
-preludeStandaloneShadows : List Decl ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadows : List Decl -> List Decl -> List ShadowedMethod
 preludeStandaloneShadows prelude prog =
   preludeStandaloneShadowsWith (preludeStandaloneSet prelude) prog
 
@@ -222,9 +224,7 @@ preludeStandaloneSet prelude =
     omEmpty
 
 export
-preludeStandaloneShadowsWith : OrdMap Unit ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadowsWith : OrdMap Unit -> List Decl -> List ShadowedMethod
 preludeStandaloneShadowsWith _ [] = []
 preludeStandaloneShadowsWith pool ((DInterface { name, methods, ... }) :: rest) =
   shadowedMethodsOf pool name methods ++ preludeStandaloneShadowsWith pool rest
@@ -237,12 +237,12 @@ preludeStandaloneShadowsWith pool (_ :: rest) =
 shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
-  List (String, String, Option Loc)
+  List ShadowedMethod
 shadowedMethodsOf pool iface methods = go methods
   where
     go [] = []
     go ((IfaceMethod n _ _ mloc) :: rest)
-      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | omHasKey n pool = ShadowedMethod iface n mloc :: go rest
       | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it

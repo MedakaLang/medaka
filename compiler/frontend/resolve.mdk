@@ -533,7 +533,7 @@ resolveModule : List Decl ->
   List Decl ->
   (ModuleExports, List ResError)
 resolveModule runtimeDecls preludeDecls known modId prog =
-  let (exp, errs, _) =
+  let (ModuleResolution exp errs _) =
     resolveModuleG
       openGuard
       None
@@ -545,13 +545,16 @@ resolveModule runtimeDecls preludeDecls known modId prog =
       prog
   (exp, errs)
 
+-- a resolved module: its exports, its errors and the scope its imports are
+-- judged by
+data ModuleResolution = ModuleResolution ModuleExports (List ResError) NameScope
+
 -- Like resolveModule but with an explicit internal-extern guard list for this
 -- module (empty ⇒ trusted: a stdlib module, or `--allow-internal`) and the
 -- module's test subject, its id and decls, when the module is that subject's
 -- sibling (`importerSubject`).  The sibling's imports are judged against the
 -- subject's full view; its own exports are built from the exported views, so
--- they never carry a name the subject withholds.  Beside the exports and the
--- errors it returns the module's scope, which its imports are judged by.
+-- they never carry a name the subject withholds.
 export
 resolveModuleG : InternalGuard ->
   Option (String, List Decl) ->
@@ -561,7 +564,7 @@ resolveModuleG : InternalGuard ->
   OrdMap ModuleExports ->
   String ->
   List Decl ->
-  (ModuleExports, List ResError, NameScope)
+  ModuleResolution
 resolveModuleG = resolveModuleUnder False
 
 -- A name a module does not export may be one the prelude binds: the import was
@@ -585,7 +588,7 @@ resolveModuleUnder : Bool ->
   OrdMap ModuleExports ->
   String ->
   List Decl ->
-  (ModuleExports, List ResError, NameScope)
+  ModuleResolution
 resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls preludeDecls known modId prog =
   let body _ =
     stageBump "resolve"
@@ -618,7 +621,7 @@ resolveModuleUnder checked internalGuard subject preludeKey runtimeDecls prelude
         (map
           (hintPastSubject known subject << privateAmbiguity known subject)
           errors)
-    (buildExports ps.psCoreExports known modId prog, errs, scope)
+    ModuleResolution (buildExports ps.psCoreExports known modId prog) errs scope
   withRegion ResolveModule body
 
 -- An ambiguity that involves the sibling's subject holding the name privately
@@ -921,7 +924,7 @@ resolveModuleBodies bodies walk subject known mid written =
     ReadBodies => False
     LibraryFile => trusted
     StoredCheck => True
-  let (exp, errs, scope) =
+  let (ModuleResolution exp errs scope) =
     resolveModuleUnder
       (filed && isNone subject)
       (internalGuardFor trusted (moduleClass walk.rwClasses mid))

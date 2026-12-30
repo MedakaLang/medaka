@@ -1920,12 +1920,15 @@ whereIndentFor (t@(TNewline | TDedent)) =
     "\{unexpectedTokenMsg t} after `where`: the definitions of a `where` go on the lines after it, indented deeper than the `where`"
 whereIndentFor _ = expectTok TIndent
 
-parseWhereBindings : Parser (List (String, List Pat, Expr, Loc))
+-- one clause of a `where` or `let rec` binding, at its name token
+public export data BindClause = BindClause String (List Pat) Expr Loc
+
+parseWhereBindings : Parser (List BindClause)
 parseWhereBindings = defer
   skipNewlines
   whereBindingsLoop
 
-whereBindingsLoop : Parser (List (String, List Pat, Expr, Loc))
+whereBindingsLoop : Parser (List BindClause)
 whereBindingsLoop = ParserE (ctx pos =>
   runPWith
     ctx
@@ -1933,7 +1936,7 @@ whereBindingsLoop = ParserE (ctx pos =>
       parseOrElse whereBindingsCons (deferPure []))
     pos)
 
-whereBindingsCons : Parser (List (String, List Pat, Expr, Loc))
+whereBindingsCons : Parser (List BindClause)
 whereBindingsCons = ParserE (ctx pos =>
   runPWith
     ctx
@@ -1944,7 +1947,7 @@ whereBindingsCons = ParserE (ctx pos =>
       deferPure (b :: rest))
     pos)
 
-parseWhereBinding : Parser (String, List Pat, Expr, Loc)
+parseWhereBinding : Parser BindClause
 parseWhereBinding = defer
   ctx <- contextP
   p <- getPos
@@ -1955,8 +1958,8 @@ parseWhereBinding = defer
   recordUnitStart 3 p
   deferPure (withBindSite (locOfSpan ctx p (p + 1)) b)
 
-withBindSite : Loc -> (String, List Pat, Expr) -> (String, List Pat, Expr, Loc)
-withBindSite site (name, pats, body) = (name, pats, body, site)
+withBindSite : Loc -> (String, List Pat, Expr) -> BindClause
+withBindSite site (name, pats, body) = BindClause name pats body site
 
 whereBindRest : String -> List Pat -> Token -> Parser (String, List Pat, Expr)
 -- annotated binding `go : ty = body` (no params only, mirrors let-in / block-let)
@@ -1988,18 +1991,14 @@ whereBindRest _ _ t = noPatternHere "expected a body for the `where` binding" t
 -- coalesce_clauses), so `go … = …` over several lines becomes one entry,
 -- sited at its first clause
 export
-coalesceClauses : List (String, List Pat, Expr, Loc) -> List LetBind
+coalesceClauses : List BindClause -> List LetBind
 coalesceClauses [] = []
-coalesceClauses ((name, ps, b, site) :: rest) =
+coalesceClauses ((BindClause name ps b site) :: rest) =
   coalesceGo name site [FunClause ps b] rest
 
-coalesceGo : String ->
-  Loc ->
-  List FunClause ->
-  List (String, List Pat, Expr, Loc) ->
-  List LetBind
+coalesceGo : String -> Loc -> List FunClause -> List BindClause -> List LetBind
 coalesceGo name site acc [] = [LetBind name (reverseL acc) site noBinderId]
-coalesceGo name site acc ((n, ps, b, nsite) :: rest) =
+coalesceGo name site acc ((BindClause n ps b nsite) :: rest) =
   coalesceStep name site acc n ps b nsite rest
 
 coalesceStep : String ->
@@ -2009,7 +2008,7 @@ coalesceStep : String ->
   List Pat ->
   Expr ->
   Loc ->
-  List (String, List Pat, Expr, Loc) ->
+  List BindClause ->
   List LetBind
 coalesceStep name site acc n ps b nsite rest
   | n == name = coalesceGo name site (FunClause ps b :: acc) rest

@@ -20,6 +20,7 @@ import types.typecheck.{TcDiag(..)}
 import driver.loader.{OverrideNote(..), moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
 import frontend.exhaust.{ExhaustWarning(..)}
+import frontend.marker.{ShadowedMethod(..)}
 
 -- location, and an edit anchored there would overwrite the wrong text; it gets
 -- a fix only when its span is exactly the misspelled name.  An error placed on
@@ -145,8 +146,8 @@ guardWarnToDiag (ExhaustWarning code msg loc) =
 -- edit at every call too.  The help names only the recovery that works; the others
 -- are in docs/spec/SHADOW-SEMANTICS.md.
 export
-preludeShadowWarnToDiag : String -> (String, String, Option Loc) -> Diag
-preludeShadowWarnToDiag modName (_, mname, loc) =
+preludeShadowWarnToDiag : String -> ShadowedMethod -> Diag
+preludeShadowWarnToDiag modName (ShadowedMethod _ mname loc) =
   Diag
     SevWarning
     (Coded WPreludeMethodShadow)

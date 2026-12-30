@@ -15,6 +15,7 @@
 
 import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
 import frontend.exhaust.{ExhaustWarning(..)}
+import frontend.marker.{ShadowedMethod(..)}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
@@ -2554,7 +2555,9 @@ rawRows = [
       WUnreachableClause
       "Warning: unreachable clause of `f`"
       (Some (Loc "m.mdk" 8 1 8 2))),
-  preludeShadowWarnToDiag "m" ("", "length", Some (Loc "m.mdk" 9 3 9 9)),
+  preludeShadowWarnToDiag
+    "m"
+    (ShadowedMethod "" "length" (Some (Loc "m.mdk" 9 3 9 9))),
 ]
 
 -- A row as a text carrying everything a report renders from it.
