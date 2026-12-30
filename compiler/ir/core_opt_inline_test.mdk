@@ -25,9 +25,8 @@ import ir.core_ir.{
   CallMode(..), CallSite(..), FailSite(..), mkApp, noDeclFacts
 }
 import ir.core_walk.{foldExpr, readsFallthrough}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked, noInlineFnNames, wholeProgramConfig
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{asJitted}
 import ir.core_ir_sexp.{cexprSexp, defaultSexpMode}
 import ir.core_opt_inline.{

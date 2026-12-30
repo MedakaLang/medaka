@@ -1,0 +1,612 @@
+-- compiler/frontend/resolve_imports.mdk - what a module's import lines bind and
+-- which of them are wrong, judged against the export surfaces of the modules
+-- they name.
+
+import frontend.ast.{
+  Ns(..), Loc(..), TyConOrigin(..), UseMember(..), UsePath(..), useMemberLocal,
+  qualifiedLocal, Variant(..), Decl(..), SiblingPair
+}
+import support.name_index.{nsHas}
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames, omFromPairs,
+  omKeys, omSize
+}
+import support.util.{
+  contains, lookupAssoc, filterList, anyList, dedup, isNonEmptyL
+}
+import frontend.visibility.{
+  ModuleExports(..), ctorNames, useModId, findExports, isPubExp, typeCtorsOf,
+  TypeDeclKind(..), typeDeclOf, typeOfCtor, ctorHomesOn, hiddenCtors,
+  newtypeTypeOfCtor, isLabelOnly, isNewtypeExport, bindsNonCtorExport,
+  expandMemberNames, coreExports, nsValues, directUnder, ExportView(..),
+  nsIfaceMethods, buildExportsWith, withSubjectView, subjectOf, pathBoundNames,
+  singleImportName, useBaseName, filterNsInSetFor, boundIn, Spelling(..),
+  spBindsCtor
+}
+import frontend.resolve_error.{ResError(..), withResErrorLoc}
+import frontend.resolve_refs.{matchesExport}
+import frontend.resolve_suggest.{suggestExportName}
+
+export
+useStubNames : UsePath -> List String
+useStubNames (UseName ns) = [lastOf ns]
+useStubNames (UseGroup _ ms) = map useMemberLocal ms
+useStubNames (UseWild _) = []
+-- A module alias binds `A.name` per EXPORT, which this single-file stub path cannot
+-- enumerate (it has no ModuleExports).  Binding bare `A` here would be a lie — `A`
+-- alone is never a value.  A non-core import in a single file is already reported by
+-- `singleFileImportErrors`, so contributing nothing is right.
+useStubNames (UseAlias _ _) = []
+
+lastOf : List String -> String
+lastOf [] = ""
+lastOf [x] = x
+lastOf (_ :: rest) = lastOf rest
+
+-- ══════════════════════════════════════════════════════════════════════════
+-- Multi-module path.
+--
+-- Resolves one module against the EXPORTS of previously-resolved modules
+-- (dependency-first), so imports are validated against what a module actually
+-- makes public — the privacy / abstract-ctor / unknown-module checks the
+-- single-file path stubs out (PrivateNameAccess / NoExportedConstructors /
+-- UnknownModule).  `buildExports` then computes this module's own public
+-- interface, threaded into the next module's `known` set by the driver.
+-- ══════════════════════════════════════════════════════════════════════════
+
+-- The spelling THIS FILE knows an exported name by, `useBaseName`'s inverse.
+useLocalName : UsePath -> String -> String
+useLocalName (UseAlias _ a) n = qualifiedLocal a n
+useLocalName _ n = n
+
+-- ── usePaths / pubUsePaths ─────────────────────────────────────────────────
+export
+usePathsOf : List Decl -> List UsePath
+usePathsOf [] = []
+usePathsOf ((DUse _ path _) :: rest) = path :: usePathsOf rest
+usePathsOf (_ :: rest) = usePathsOf rest
+
+-- Like usePathsOf but keeps each import's own source Loc alongside its path —
+-- used only by the collectImports chain, which attaches the loc to any
+-- privacy/abstract-ctor error it raises (F3 Chunk B: real range instead of the
+-- dummy {0,0}/`<unknown location>`).
+usePathLocsOf : List Decl -> List (UsePath, Loc)
+usePathLocsOf [] = []
+usePathLocsOf ((DUse _ path loc) :: rest) = (path, loc) :: usePathLocsOf rest
+usePathLocsOf (_ :: rest) = usePathLocsOf rest
+
+-- ── imported_names + expand_member ─────────────────────────────────────────
+-- Names a use-path brings into scope (`pathBoundNames`), plus the privacy and
+-- abstract-constructor errors.  The namespaces of an alias-qualified name are
+-- told apart downstream by its spelling, which the grammar separates: a
+-- qualified value is a field access, whose field is lowercase; a qualified
+-- type, constructor or interface is `Upper.Upper`.  Every consumer that narrows
+-- the names to one export namespace (`realImport`'s `ia*` fields,
+-- `importNamesIn`) does it through `filterNsInSetFor`, so an alias-qualified
+-- name takes part in the use-time ambiguity checks under the spelling the
+-- author wrote.
+export
+importedNamesMM : (String -> Option ModuleExports) ->
+  UsePath ->
+  ModuleExports ->
+  (List Spelling, List ResError)
+importedNamesMM declarer path exp =
+  (pathBoundNames path exp, importNameErrors declarer path exp)
+
+-- A wildcard or an alias names no member, so only a dotted name and a member
+-- list can name a private or withheld export.  Privacy is checked against each
+-- member's ORIGIN name, at the member's own Loc.
+importNameErrors : (String -> Option ModuleExports) ->
+  UsePath ->
+  ModuleExports ->
+  List ResError
+importNameErrors _ (UseName ns) exp = match singleImportName ns
+  Some n => pubErr exp n
+  None => []
+importNameErrors declarer (UseGroup _ members) exp =
+  flatMap (expandMemberErrs declarer exp) members
+    ++ flatMap
+      (em => pubErrLoc exp (em.emOrigin, em.emLoc))
+      (flatMap (expandMemberNames exp) members)
+importNameErrors _ _ _ = []
+
+pubErr : ModuleExports -> String -> List ResError
+pubErr exp n = if isPubExp exp n then [] else [notExported exp n None]
+
+-- The refusal of [n], a name `exp` does not export: that the module declares
+-- it, when it does, and otherwise the nearest name it exports.
+notExported : ModuleExports -> String -> Option Loc -> ResError
+notExported exp n loc =
+  if contains n (exp.unexportedNames ()) then
+    UnexportedName n exp.modId loc
+  else
+    PrivateNameAccess n exp.modId loc (suggestExportName exp n)
+
+-- Like pubErr but carries the offending member's own source Loc (from a
+-- UseGroup member) so the diagnostic squiggles just that name, not the whole
+-- import statement (RESOLVER-DIAG-LOCATION-DESIGN.md F3 follow-up).
+pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
+pubErrLoc exp (n, loc) =
+  if isPubExp exp n then [] else [notExported exp n (Some loc)]
+
+expandMemberErrs : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  UseMember ->
+  List ResError
+expandMemberErrs declarer exp (UseMember name False loc _)
+  -- a type / interface / effect-label import; see expandMemberNames
+  | bindsNonCtorExport exp name = []
+  | nsHas name exp.ctorSet = [bareCtorImport declarer exp name (Some loc)]
+  | otherwise = match newtypeTypeOfCtor name exp
+    Some tyName => [NewtypeCtorNotExported tyName exp.modId (Some loc)]
+    None => match lookupAssoc name exp.expAbstractCtors
+      Some tyName => [AbstractCtorImport name tyName exp.modId (Some loc)]
+      None => []
+expandMemberErrs declarer exp (UseMember name True loc _)
+  | isNewtypeExport name exp =
+    [NewtypeCtorNotExported name exp.modId (Some loc)]
+  | isLabelOnly name exp = [EffectLabelNoMembers name exp.modId (Some loc)]
+  | otherwise = match typeCtorsOf name exp
+    None if contains name exp.expTypes => match typeDeclOf declarer exp name
+      Some (d, DeclNewtype) => [NewtypeCtorNotExported name d (Some loc)]
+      Some (d, DeclData) if isNonEmptyL (hiddenCtors declarer exp name) =>
+        [SettledConstructors name exp.modId d (Some loc)]
+      via => [NoExportedConstructors name exp.modId (Some loc) via]
+    _ => []
+
+-- The refusal of a member that names constructor [name] of [exp]: `T(..)` on the
+-- same module brings it, or, where the module gives the type's name to a
+-- declaration of its own, `T(..)` on the module that declares the type.
+bareCtorImport : (String -> Option ModuleExports) ->
+  ModuleExports ->
+  String ->
+  Option Loc ->
+  ResError
+bareCtorImport declarer exp name loc = match typeOfCtor name exp
+  Some t => BareCtorImport name t None loc
+  None => match ctorHomesOn declarer exp name
+    (d, t) :: _ => BareCtorImport name t (Some (exp.modId, d)) loc
+    [] => PrivateNameAccess name exp.modId loc None
+
+-- ── import contributions to the env ────────────────────────────────────────
+public export data ImportAdds = ImportAdds {
+  iaImported : List String,
+  iaValues : List String,
+  iaTypes : List String,
+  iaCtors : List String,
+  iaIfaces : List String,
+  iaFieldOwners : List (String, (String, String)),
+  iaErrors : List ResError,
+}
+
+emptyAdds : ImportAdds
+emptyAdds = ImportAdds {
+  iaImported = [],
+  iaValues = [],
+  iaTypes = [],
+  iaCtors = [],
+  iaIfaces = [],
+  iaFieldOwners = [],
+  iaErrors = [],
+}
+
+mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
+mergeAdds a b = ImportAdds {
+  iaImported = a.iaImported ++ b.iaImported,
+  iaValues = a.iaValues ++ b.iaValues,
+  iaTypes = a.iaTypes ++ b.iaTypes,
+  iaCtors = a.iaCtors ++ b.iaCtors,
+  iaIfaces = a.iaIfaces ++ b.iaIfaces,
+  iaFieldOwners = a.iaFieldOwners ++ b.iaFieldOwners,
+  iaErrors = a.iaErrors ++ b.iaErrors,
+}
+
+export
+collectImports : OrdMap ModuleExports -> List Decl -> ImportAdds
+collectImports known prog = foldImports known (usePathLocsOf prog)
+
+-- ── the constructor declarations a module can name (#1185) ─────────────────
+-- For a module of a dependency-first graph, the `data` and `newtype` decls
+-- declaring a constructor that module's imports bind, keyed by declaration
+-- through `expCtorOrigins` exactly as the module's scope keys them, so a
+-- re-exported constructor is found in the module that declares it.  `pool`
+-- holds the decls each module id contributes.  The clause-coverage oracle reads
+-- a pattern before resolve, by the spelling written, so it is built from these
+-- beside the module's own decls: over every module in the graph, an unrelated
+-- module's same-spelled constructor answers whenever its module comes first.
+--
+-- An alias import's decls spell their constructors as this module writes them,
+-- `A.C`, so a constructor two aliased modules declare has one row for each.  Every
+-- decl carries its declaring module, so two spellings of one constructor (`C` and
+-- `A.C`, from two imports of one module) are known for one.
+--
+-- `importedCtorDeclsLast` answers for the LAST of [mods]; the modules before it
+-- only contribute their exports.
+export
+importedCtorDeclsLast : List Decl ->
+  List SiblingPair ->
+  List (String, List Decl) ->
+  List (String, List Decl) ->
+  List Decl
+importedCtorDeclsLast preludeDecls sibling mods pool = go omEmpty mods
+  where
+    coreExp = coreExports preludeDecls
+    poolM = omFromPairs pool omEmpty
+    subjectOf = importerSubject sibling mods
+    go _ [] = []
+    go known [(mid, prog)] =
+      importedCtorDecls coreExp poolM (subjectOf mid) known prog
+    go known ((mid, prog) :: rest) =
+      go (omInsert mid (importedCtorExports coreExp known mid prog) known) rest
+
+-- One module of the walk: the decls declaring a constructor its imports
+-- bind, and its exports, which the modules after it read through [known].  A test
+-- sibling's imports bind through its [subject]'s full view (`resolveModuleG`).
+export
+importedCtorDeclsStep : Option ModuleExports ->
+  ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  (String, List Decl) ->
+  (List Decl, ModuleExports)
+importedCtorDeclsStep surface coreExp pool subject known (mid, prog) =
+  let exp = match surface
+    Some resolved => resolved
+    None => importedCtorExports coreExp known mid prog
+  (importedCtorDecls coreExp pool subject known prog, exp)
+
+-- A guard oracle reads the constructors bound here against the exports of
+-- earlier modules. A sibling sees its subject's private constructors too.
+importedCtorDecls : ModuleExports ->
+  OrdMap (List Decl) ->
+  Option (String, List Decl) ->
+  OrdMap ModuleExports ->
+  List Decl ->
+  List Decl
+importedCtorDecls coreExp pool subject known prog =
+  let seen = withSubjectView coreExp known subject
+  flatMap (ctorDeclsBoundBy pool seen) (usePathsOf prog)
+
+-- A module's exports as `importedCtorDeclsStep` hands them on: values are left
+-- without interface methods because constructor lookup only reads the constructor surface.
+importedCtorExports : ModuleExports ->
+  OrdMap ModuleExports ->
+  String ->
+  List Decl ->
+  ModuleExports
+importedCtorExports coreExp known mid prog =
+  buildExportsWith coreExp known mid prog []
+
+ctorDeclsBoundBy : OrdMap (List Decl) ->
+  OrdMap ModuleExports ->
+  UsePath ->
+  List Decl
+ctorDeclsBoundBy pool known path =
+  let byDeclarer = ctorNamesByDeclarer (importNameOrigins known path) omEmpty
+  let decls = flatMap (declsDeclaringCtorIn byDeclarer pool) (omKeys byDeclarer)
+  match path
+    UseAlias _ a => map (respelledCtors (qualifiedLocal a)) decls
+    _ => decls
+
+-- [d] with its constructors spelled by [spell].
+respelledCtors : (String -> String) -> Decl -> Decl
+respelledCtors spell (d@(DData { dataCtors = vs })) =
+  DData { d | dataCtors = map ((Variant n p) => Variant (spell n) p) vs }
+respelledCtors spell (d@(DNewtype { newtypeCtor = c })) =
+  DNewtype { d | newtypeCtor = spell c }
+respelledCtors spell (DAttrib attrs d) = DAttrib attrs (respelledCtors spell d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+respelledCtors _ d = d
+
+-- declaring module → the names it declares them under, for the constructors
+-- bound here
+ctorNamesByDeclarer : List (String, String, List String) ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+ctorNamesByDeclarer [] acc = acc
+ctorNamesByDeclarer ((_, base, mids) :: rest) acc =
+  ctorNamesByDeclarer rest (addCtorDeclarers base mids acc)
+
+addCtorDeclarers : String ->
+  List String ->
+  OrdMap (OrdMap Unit) ->
+  OrdMap (OrdMap Unit)
+addCtorDeclarers _ [] acc = acc
+addCtorDeclarers n (m :: ms) acc =
+  let names = optionOr omEmpty (omLookup m acc)
+  addCtorDeclarers n ms (omInsert m (omInsert n () names) acc)
+
+declsDeclaringCtorIn : OrdMap (OrdMap Unit) ->
+  OrdMap (List Decl) ->
+  String ->
+  List Decl
+declsDeclaringCtorIn byDeclarer pool m = match (
+  omLookup m byDeclarer,
+  omLookup m pool,
+)
+  (Some names, Some decls) =>
+    map (declaredIn m) (filterList (declDeclaresCtorIn names) decls)
+  _ => []
+
+-- [d], which declares a constructor, under the identity of its module [m].
+declaredIn : String -> Decl -> Decl
+declaredIn m (d@(DData { ... })) = DData { d | dataOrigin = OriginModule m }
+declaredIn m (d@(DNewtype { ... })) =
+  DNewtype { d | newtypeOrigin = OriginModule m }
+declaredIn m (DAttrib attrs d) = DAttrib attrs (declaredIn m d)
+-- No other declaration declares a constructor.
+-- lint-disable-next-line rule-walker-wildcard
+declaredIn _ d = d
+
+declDeclaresCtorIn : OrdMap Unit -> Decl -> Bool
+declDeclaresCtorIn names d = anyList (n => omHasKey n names) (ctorNames [d])
+
+-- The alias-qualified spelling's ABSTRACT-EXPORT peer (#3313): for every
+-- alias import in the program, the dotted spellings `Alias.T` that name a
+-- type the aliased module exports WITHOUT its constructors (`export data`,
+-- no `public`).  `unboundVarErrors` consults this before falling back to a
+-- bare "Unbound variable" — the alias and the type both resolve; only the
+-- constructor is hidden, and the generic fallback said neither.
+export
+aliasAbstractCtors : OrdMap ModuleExports -> List Decl -> List (String, String)
+aliasAbstractCtors known prog =
+  flatMap (aliasAbstractCtorsFrom known) (usePathsOf prog)
+
+aliasAbstractCtorsFrom : OrdMap ModuleExports ->
+  UsePath ->
+  List (String, String)
+aliasAbstractCtorsFrom known (path@(UseAlias _ a)) =
+  match findExports (useModId path) known
+    None => []
+    Some exp =>
+      map (t => (qualifiedLocal a t, exp.modId)) (abstractlyExportedTypes exp)
+aliasAbstractCtorsFrom _ _ = []
+
+-- Types this module exports whose constructors it withholds — `export data`
+-- without `public`.  Not "every exported type with no `expTypeCtors` entry":
+-- that also catches a `type` alias, which has no constructor family to
+-- withhold and for which the abstract-export remedy names nothing real.
+abstractlyExportedTypes : ModuleExports -> List String
+abstractlyExportedTypes exp = exp.expAbstractData
+
+-- ── the names an import binds, by declaration ──────────────────────────────
+-- What an import's interface methods and the clause-coverage oracle's
+-- declarations read: the names each non-`core` import binds in one export
+-- namespace, with the declarations they denote.  The bare and alias-qualified ambiguity of every
+-- namespace is the module's scope's (`frontend/name_scope.mdk`).
+
+-- The names one non-core import contributes to ONE export namespace (re-export
+-- safe), read through the namespace's member set.
+--
+-- Every form that binds a name contributes here, wildcard included, because
+-- this reads the same `importedNamesMM` names `realImport`'s `ia*` fields
+-- filter.  Reading the same source keeps the ambiguity set a subset of what is
+-- actually in scope, which is the property that matters: this must never flag
+-- a name resolve did not bind.
+--
+-- `filterInSet` (not a list scan) inside `filterNsInSetFor` — an `export
+-- import m.*` chain grows both lists with depth, and an O(n) membership test
+-- there is the #925 cubic.
+importNamesIn : Ns -> OrdMap ModuleExports -> UsePath -> List String
+importNamesIn ns known path =
+  if useModId path == "core" then
+    []
+  else match findExports (useModId path) known
+    None => []
+    Some exp => boundIn ns path exp (pathBoundNames path exp)
+
+-- (the constructor an import binds, the name its module declares it under, the
+-- modules that declare the constructors it denotes).
+importNameOrigins : OrdMap ModuleExports ->
+  UsePath ->
+  List (String, String, List String)
+importNameOrigins known path = match findExports (useModId path) known
+  Some exp if useModId path /= "core" =>
+    pathBoundNames path exp
+      |> filterList spBindsCtor
+      |> map (sp => (sp.spName, useBaseName path sp.spName, sp.spCtorHomes))
+  _ => []
+
+foldImports : OrdMap ModuleExports -> List (UsePath, Loc) -> ImportAdds
+foldImports _ [] = emptyAdds
+foldImports known ((p, loc) :: rest) =
+  mergeAdds (oneImport known p loc) (foldImports known rest)
+
+oneImport : OrdMap ModuleExports -> UsePath -> Loc -> ImportAdds
+oneImport known path loc =
+  let mid = useModId path
+  -- `core` binds NOTHING here: it is the implicit prelude, so every one of its names
+  -- is already in scope in every module (buildEnvMM seeds them from preludeDecls).  A
+  -- core use-path is a no-op for SCOPE — it documents intent, and (with `export`) widens
+  -- this module's export surface.  Its members are still VALIDATED, but in `buildErrors`
+  -- (see coreUseErrors), which is the one pass BOTH resolve paths run — validating here
+  -- would leave the single-file path, and therefore a lone `medaka check <exporter>.mdk`,
+  -- silent.
+  if mid == "core" then
+    emptyAdds
+  else match findExports mid known
+    None => stubOrUnknown known path mid loc
+    Some exp => realImport known exp path loc
+
+-- module not in `known`: in multi-module mode (known non-empty) this is an
+-- UnknownModule; the first module (known empty) keeps the single-file stub.
+stubOrUnknown : OrdMap ModuleExports -> UsePath -> String -> Loc -> ImportAdds
+stubOrUnknown known path mid loc =
+  -- #926: `known` is a Map, and "any prior module known" is `omSize known > 0`.
+  -- The first module resolves with an empty index (single-file stub), and
+  -- every later one has a non-empty index.
+  if omSize known > 0 then
+    ImportAdds {
+      iaImported = [],
+      iaValues = [],
+      iaTypes = [],
+      iaCtors = [],
+      iaIfaces = [],
+      iaFieldOwners = [],
+      iaErrors = [UnknownModule mid (Some loc)],
+    }
+  else
+    let names = useStubNames path
+    ImportAdds {
+      iaImported = names,
+      iaValues = names,
+      iaTypes = names,
+      iaCtors = [],
+      iaIfaces = [],
+      iaFieldOwners = [],
+      iaErrors = [],
+    }
+
+realImport : OrdMap ModuleExports ->
+  ModuleExports ->
+  UsePath ->
+  Loc ->
+  ImportAdds
+realImport known exp path loc =
+  let (bound, errs) = importedNamesMM (mid => findExports mid known) path exp
+  ImportAdds {
+    iaImported = map (sp => sp.spName) bound,
+    -- Over a wildcard `export import m.*` chain, `names` and every export set
+    -- grow with depth, so each set is indexed once and tested by `omHasKey`,
+    -- never scanned per name.
+    iaValues = filterNsInSetFor path exp.valueSet (map (sp => sp.spName) bound),
+    iaTypes = boundIn NsType path exp bound,
+    iaCtors = boundIn NsCtor path exp bound,
+    iaIfaces = boundIn NsIface path exp bound,
+    iaFieldOwners = ownedFieldOwners exp,
+    iaErrors = map (withResErrorLoc loc) errs,
+  }
+
+-- The field owners whose owner is an exported type or constructor of [exp], each
+-- with the module that declares the constructor, the identity a record head
+-- binds it by.
+ownedFieldOwners : ModuleExports -> List (String, (String, String))
+ownedFieldOwners exp =
+  filterList ((_, (owner, _)) => nsHas owner exp.ownerSet) exp.expFieldOwners
+
+-- The methods of each imported interface, against which an `impl` of it is checked.
+--
+-- An import path contributes only the interface names that path binds
+-- (`importNamesIn`), so another module's interface of the same name never supplies
+-- the method set (`test/analyze_project_fixtures/1269_ifacemethods_genuine_rejects/`).
+-- When two import paths bind one interface name, the first one's methods are read;
+-- `ambiguousIfaceErrors` reports that program whatever the import order.
+export
+importedIfaceMethods : OrdMap ModuleExports ->
+  List Decl ->
+  List (String, List String)
+importedIfaceMethods known prog =
+  flatMap (oneImportIfaceMethods known) (usePathsOf prog)
+
+oneImportIfaceMethods : OrdMap ModuleExports ->
+  UsePath ->
+  List (String, List String)
+oneImportIfaceMethods known path =
+  let mid = useModId path
+  if mid == "core" then
+    []
+  else match findExports mid known
+    None => []
+    Some exp =>
+      filterIfaceMethods
+        (omFromNames (importNamesIn NsIface known path) omEmpty)
+        (aliasIfaceMethods path exp.expIfaceMethods)
+
+-- Re-key an aliased module's method memberships under the spelling this file
+-- binds (`Speak` → `A.Speak`), so `checkImplIface` validates `impl A.Speak`
+-- against A's real method set instead of finding no membership row at all and
+-- rejecting every method the impl defines (#1287).
+aliasIfaceMethods : UsePath ->
+  List (String, List String) ->
+  List (String, List String)
+aliasIfaceMethods (path@(UseAlias _ _)) ms =
+  map (p => (useLocalName path (fst p), snd p)) ms
+aliasIfaceMethods _ ms = ms
+
+filterIfaceMethods : OrdMap Unit ->
+  List (String, List String) ->
+  List (String, List String)
+filterIfaceMethods _ [] = []
+filterIfaceMethods pathIfaces ((iface, ms) :: rest)
+  | omHasKey iface pathIfaces =
+    (iface, ms) :: filterIfaceMethods pathIfaces rest
+  | otherwise = filterIfaceMethods pathIfaces rest
+
+-- Install exported effect labels from all imported modules (Phase 146).
+export
+importedEffects : OrdMap ModuleExports -> List Decl -> List String
+importedEffects known prog = flatMap (oneImportEffects known) (usePathsOf prog)
+
+oneImportEffects : OrdMap ModuleExports -> UsePath -> List String
+oneImportEffects known path =
+  let mid = useModId path
+  if mid == "core" then
+    []
+  else match findExports mid known
+    None => []
+    Some exp => exp.expEffects
+
+-- (modId, expValues) pairs for every non-`core` import in the program,
+-- regardless of import form (bare `UseName`, selective `UseGroup`, wildcard) —
+-- used only to answer "is this unbound name exported by a module I already
+-- import?" (audit #5), not to bind any names into scope.
+export
+importedModuleValueSets : OrdMap ModuleExports ->
+  List Decl ->
+  List (String, List String)
+importedModuleValueSets known prog =
+  flatMap (oneImportedModuleValues known) (usePathsOf prog)
+
+oneImportedModuleValues : OrdMap ModuleExports ->
+  UsePath ->
+  List (String, List String)
+oneImportedModuleValues known path =
+  let mid = useModId path
+  if mid == "core" then
+    []
+  else match findExports mid known
+    None => []
+    Some exp => [(mid, exp.expValues)]
+
+-- The test subject of importer [mid] among [siblings]: the subject's id and its
+-- decls among [mods].
+export
+importerSubject : List SiblingPair ->
+  List (String, List Decl) ->
+  String ->
+  Option (String, List Decl)
+importerSubject siblings mods mid =
+  flatMap
+    (subj => map (prog => (subj, prog)) (lookupAssoc subj mods))
+    (subjectOf siblings mid)
+
+-- A sibling sees the names its subject imports, so the import hint for one of
+-- them would name the subject.  It names instead the modules the subject
+-- imports that export the name: one of them is where the subject has it from.
+export
+hintPastSubject : OrdMap ModuleExports ->
+  Option (String, List Decl) ->
+  ResError ->
+  ResError
+hintPastSubject known (Some (subj, prog)) (e@(UnboundVariableExported n mods loc))
+  | contains subj mods && not (contains n (ownValueNames prog)) =
+    let behind m = if m == subj then modulesBehind known prog n else [m]
+    match dedup (flatMap behind mods)
+      [] => UnboundVariable n loc None
+      sources => UnboundVariableExported n sources loc
+  | otherwise = e
+hintPastSubject _ _ e = e
+
+-- The modules [prog] imports that export the value [n].
+modulesBehind : OrdMap ModuleExports -> List Decl -> String -> List String
+modulesBehind known prog n =
+  flatMap (matchesExport n) (importedModuleValueSets known prog)
+
+-- Every value a module's own declarations bind, exported or not, interface
+-- methods included.
+ownValueNames : List Decl -> List String
+ownValueNames prog =
+  directUnder FullView nsValues prog
+    ++ flatMap snd (directUnder FullView nsIfaceMethods prog)

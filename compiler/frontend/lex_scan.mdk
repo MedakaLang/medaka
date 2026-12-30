@@ -10,6 +10,7 @@ import support.char.{
   isDigit, isLower, isUpper, isAlnum, isHexDigit
 }
 import support.util.{compareDecMag, listLen, anyList}
+import float.{isFinite}
 
 -- A `HoleFrame` holds the flavor of the literal the hole is in, the offset of
 -- that literal's opening quote, the depth of braces open inside the hole, and
@@ -679,12 +680,6 @@ floatTok ctx src len pos e1 depth id =
   let e2 = digitsEnd src len (e1 + 1)
   floatTokEnd ctx src pos (expEnd src len e2) depth id
 
--- A Float is finite iff `f * 0.0 == 0.0`: for ±inf, `inf * 0.0` is NaN and
--- `NaN == 0.0` is False; for NaN, `NaN == 0.0` is likewise False. There is no
--- `isFinite` extern, so this arithmetic identity is the detection.
-floatIsFinite : Float -> Bool
-floatIsFinite f = f * 0.0 == 0.0
-
 -- Emit a `TFloat` spanning [pos, endp). `substrNoUs` strips underscores across the
 -- whole mantissa+exponent, and `stringToFloat` (strtod) reads the exponent form.
 -- A literal whose magnitude overflows the IEEE-754 double range parses to `inf`,
@@ -699,7 +694,7 @@ floatTokEnd : ScanCursor ->
   RawTok
 floatTokEnd ctx src pos endp depth id =
   let f = optionOr 0.0 (stringToFloat (substrNoUs src pos endp))
-  if floatIsFinite f then
+  if isFinite f then
     emitOne ctx (RTok (TFloat f) pos endp) endp depth id
   else
     lexErrorTok ctx pos endp FloatOverflow

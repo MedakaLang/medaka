@@ -47,52 +47,29 @@ import frontend.parser.{
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarStamped, checkDerives}
 import frontend.resolve_repeats.{foldRepeats}
+import frontend.resolve_error.{
+  ResError(..), resErrorLoc, resErrorDidYouMean, resErrorAroundName,
+  resErrorIsPrivateName
+}
 import frontend.resolve.{
-  ResError(..),
-  ResolvedModule,
-  ResolvedProgram,
-  TrustClass(..),
-  TrustClasses,
-  assembleResolved,
-  moduleClass,
-  moduleTrusted,
-  noClasses,
-  ownClasses,
-  ppResError,
-  resErrorLoc,
-  resErrorCode,
-  resErrorDidYouMean,
-  resErrorAroundName,
-  otherPlaces,
-  repeatsOf,
-  resErrorHelp,
-  resErrorText,
-  resErrorIsPrivateName,
-  resolvedModuleErrors,
-  resolveFile,
-  resolveGraph,
-  resolveGraphWithCheckedLibraries,
-  resolveGraphModule,
-  resolvedCore,
-  resolvedErrorsByFile,
-  resolvedErrors,
-  resolvedErrorsByModule,
-  resolvedExports,
-  resolvedExportTable,
-  resolvedModules,
-  resolvedPreludeKey,
-  resolvedRuntime,
-  restrictResolved,
-  ResolveWalk(..),
-  keyedWalk,
-  fileDriveName,
-  importedCtorDeclsStep,
-  importerSubject,
-  spellImports,
-  withStdlibExports,
-  hintableUnboundNames,
-  exportedValueNames,
-  exportedTypeNames,
+  ResolvedModule, ResolvedProgram, assembleResolved, resolvedModuleErrors,
+  resolveFile, resolveGraph, resolveGraphWithCheckedLibraries,
+  resolveGraphModule, resolvedCore, resolvedErrorsByFile, resolvedErrors,
+  resolvedErrorsByModule, resolvedExports, resolvedExportTable, resolvedModules,
+  resolvedPreludeKey, resolvedRuntime, restrictResolved, ResolveWalk(..),
+  keyedWalk, fileDriveName
+}
+import frontend.resolve_trust.{
+  TrustClass(..), TrustClasses, moduleClass, moduleTrusted, noClasses,
+  ownClasses
+}
+import frontend.resolve_error_text.{
+  ppResError, resErrorCode, otherPlaces, repeatsOf, resErrorHelp, resErrorText,
+  spellImports
+}
+import frontend.resolve_imports.{importedCtorDeclsStep, importerSubject}
+import frontend.resolve_refs.{
+  withStdlibExports, hintableUnboundNames, exportedValueNames, exportedTypeNames
 }
 import frontend.ast.{SiblingPair(..), bareDecl}
 import frontend.import_qualifier.{moduleQualifier}

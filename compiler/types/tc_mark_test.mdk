@@ -49,14 +49,9 @@ import frontend.parser.{
   parse,
   parseLocated,
 }
-import frontend.resolve.{
-  openWalk,
-  resolveFile,
-  resolveGraph,
-  stampDeclWith,
-  stampGraphTyOrigins,
-  userModuleId,
-}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph, userModuleId}
+import frontend.resolve_stamp.{stampDeclWith}
+import frontend.resolve_origins.{stampGraphTyOrigins}
 import support.ordmap.{
   omFromNames,
   OrdMap,

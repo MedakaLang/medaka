@@ -6,11 +6,7 @@ import backend.package_interface.{decodeInterfaceWithDigest}
 import tools.stdlib_fingerprint.{stdlibFingerprint}
 import driver.front_gate.{frontGate}
 import frontend.resolve.{
-  openWalk,
-  resolveGraph,
-  resolvedCore,
-  resolvedModules,
-  resolvedRuntime,
+  openWalk, resolveGraph, resolvedCore, resolvedModules, resolvedRuntime
 }
 import types.target_profile.{selectedProfile}
 import driver.diagnostics.{
@@ -30,7 +26,8 @@ import backend.llvm_emit.{
   emitProgramForVmExports, makeEmitInput, withNoInlineFns
 }
 import ir.core_ir.{CProgram(..)}
-import ir.core_ir_lower.{ctorFieldTypeNames, noInlineFnNames}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{defaultPassConfig}
 import types.tc_types.{ElabResult}
 import frontend.ast.{externDecls}

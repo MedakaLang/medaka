@@ -12,6 +12,7 @@ import support.stage_count.{stageBump}
 import support.region.{RegionSite(..), withRegion}
 import frontend.import_qualifier.{bindUsedQualifiers}
 import frontend.ast.{
+  unplaced,
   variantFieldTys,
   OpPlace(..),
   unwrittenOp,
@@ -403,7 +404,7 @@ derC = genName "der" "c"
 -- A pattern variable naming a binder desugar generates, with no source
 -- location and no binder id yet.
 genPVar : String -> Pat
-genPVar name = PVar name (Loc "" 0 0 0 0) noBinderId
+genPVar name = PVar name unplaced noBinderId
 
 -- [p] without its annotations, the checks they leave in source order (each a
 -- Unit expression to evaluate ahead of the scope), and the next fresh-name
@@ -417,7 +418,7 @@ annotsOut (PAnn q t) n =
     _ =>
       let v = annotName n2
       (
-        PAs v (Loc "" 0 0 0 0) noBinderId q2,
+        PAs v unplaced noBinderId q2,
         checks ++ [annotCheck v noDeclLoc t],
         n2 + 1,
       )
@@ -478,7 +479,7 @@ orAnnotsOut ps n =
   let (arms, n2) = orCheckArms (filter patHasAnnot ps) (n + 1)
   let check = EMatch (EVar v) (arms ++ [Arm PWild [] (ELit LUnit)])
   (
-    PAs v (Loc "" 0 0 0 0) noBinderId (POr (flatMap orAlternatives ps)),
+    PAs v unplaced noBinderId (POr (flatMap orAlternatives ps)),
     [check],
     n2,
   )
@@ -1056,8 +1057,7 @@ recPatFields : List Field -> List String -> List RecPatField
 recPatFields [] _ = []
 recPatFields _ [] = []
 recPatFields ((Field n _) :: fs) (v :: vs) =
-  RecPatField n (Loc "" 0 0 0 0) noBinderId (Some (genPVar v))
-    :: recPatFields fs vs
+  RecPatField n unplaced noBinderId (Some (genPVar v)) :: recPatFields fs vs
 
 -- Debug and Display share the rendering ("Con " ++ <call> a0 ++ " " ++ …);
 -- only the interface + method-call name differ.

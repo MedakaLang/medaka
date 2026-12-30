@@ -18,7 +18,7 @@ import driver.module_store.{
   persistBodies, persistChecked, savedObserved, seedCheckStore
 }
 import frontend.ast.{Decl}
-import frontend.resolve.{TrustClasses}
+import frontend.resolve_trust.{TrustClasses}
 import frontend.visibility.{useModuleIds}
 import list.{last}
 import support.ordmap.{

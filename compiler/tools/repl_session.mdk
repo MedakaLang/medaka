@@ -6,9 +6,11 @@ import frontend.ast.{
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
 import frontend.resolve.{
-  ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
-  resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
+  ResolveWalk(..), ResolvedModule, ResolvedProgram, assembleResolved,
+  resolveModuleIn, resolvedModuleErrors, resolvedExports
 }
+import frontend.resolve_error.{ResError}
+import frontend.resolve_origins.{stampDeclOrigins}
 import frontend.visibility.{ModuleExports, singleImportName}
 import types.module_interface.{freshModuleSerial, moduleSourceKey}
 import string.{startsWith}

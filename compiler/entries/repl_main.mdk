@@ -10,7 +10,7 @@
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
-import frontend.resolve.{TrustClass(..)}
+import frontend.resolve_trust.{TrustClass(..)}
 import driver.loader.{EntryTrust(..)}
 import support.path.{dirOf}
 import tools.repl.{initSession, replLoop}

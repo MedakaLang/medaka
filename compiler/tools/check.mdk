@@ -29,15 +29,10 @@ import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugar, desugarPrelude}
 import support.util.{joinNl, joinNonEmpty, isNonEmptyL}
 import frontend.resolve.{
-  userModuleId,
-  resolveErrorsReport,
-  ResolvedProgram,
-  openWalk,
-  resolveFile,
-  resolvedErrors,
-  singleFileImportErrors,
-  resErrorText,
+  userModuleId, resolveErrorsReport, ResolvedProgram, openWalk, resolveFile,
+  resolvedErrors, singleFileImportErrors
 }
+import frontend.resolve_error_text.{resErrorText}
 import driver.diagnostics.{checkedGuardLines, internalFrontWalk}
 import frontend.desugar_cache.{desugaredPrelude}
 import types.typecheck.{

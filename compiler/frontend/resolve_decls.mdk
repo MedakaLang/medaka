@@ -1,0 +1,352 @@
+-- compiler/frontend/resolve_decls.mdk - the names one top-level declaration reads:
+-- `checkDecl`, and the parts of a data, interface, impl and `prop` declaration.
+
+import frontend.ast.{
+  variantFieldOrder, variantFieldTys, letBindName, propParamName, Loc(..),
+  orElseLoc, writtenLoc, Ty(..), KindAnn(..), firstTyLoc, firstTyLocList,
+  Constraint(..), Pat(..), FunClause(..), Expr(..), PropParam(..),
+  MethodDefault(..), IfaceMethod(..), Super(..), Require(..), ImplMethod(..),
+  Field(..), ConPayload(..), Variant(..), Decl(..), ExternDecl(..),
+  authTermNames, implIfaceLoc
+}
+import support.name_index.{nameTest}
+import support.ordmap.{omHasKey}
+import frontend.ast_walk.{firstExprLoc}
+import list.{replicate, zip}
+import support.util.{contains, filterList, dedup, dedupBy}
+import frontend.visibility.{ifaceMethodsOf}
+import frontend.resolve_definitions.{patsBindings, patGroupDupErrors, findDups}
+import frontend.resolve_env.{Env(..), emptyScope, mkScope}
+import frontend.resolve_error.{ResError(..), ContextPlace(..)}
+import frontend.resolve_exprs.{checkPat, checkExpr, checkLetBind}
+import frontend.resolve_refs.{ambiguousIfaceErrors}
+import frontend.resolve_types.{
+  checkType, checkTypeLost, checkTypeIn, authorityParams, checkKindLabels,
+  checkBinderLabels
+}
+
+-- ── check_decl ────────────────────────────────────────────────────────────
+-- Decl-level entry: `cur` starts at `None` (no enclosing expr span yet); the body's `ELoc`
+-- wrappers re-set it as the expr walk descends.
+export
+checkDecl : Env -> Decl -> List ResError
+checkDecl env (DFunDef _ _ pats body _ _) =
+  flatMap (checkPat (firstExprLoc body) env) pats
+    ++ patGroupDupErrors (firstExprLoc body) "parameter list" pats
+    ++ checkExpr None env (mkScope (patsBindings pats)) body
+checkDecl env (DLetGroup _ binds) =
+  -- top-level where-group: all group names are in scope for every clause body
+  -- (mutual recursion).
+  flatMap (checkLetBind None env (mkScope (map letBindName binds))) binds
+checkDecl env (DTypeSig _ _ t site) = checkType (writtenLoc site) env t
+checkDecl env (DExtern (ExternDecl { edTy = t, edLoc = site, ... })) =
+  checkType (writtenLoc site) env t
+checkDecl env (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataCtorBinders = bs, dataNameLoc = loc, dataCtorLocs = locs }) =
+  checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
+    ++ flatMap (duplicateFields loc) vs
+    ++ checkVariants env (authorityParams ps ks) vs (padBinders vs bs)
+    ++ unboundHeadVariables
+      "data"
+      n
+      ps
+      (variantFreeVars freeTyVars loc ps vs (padBinders vs bs) locs)
+    ++ unboundHeadRows
+      "data"
+      n
+      ps
+      (variantFreeVars freeRowTails loc ps vs (padBinders vs bs) locs)
+checkDecl env (DProp _ _ params _ body) = checkProp env params body
+checkDecl env (DTest _ _ _ body) = checkExpr None env emptyScope body
+checkDecl env (DInterface { name, typarams, supers, methods, ifaceNameLoc, ... }) =
+  duplicateTypeParams ifaceNameLoc typarams
+    ++ checkInterfaceDecl env name typarams supers methods
+checkDecl env (DImpl { iface, tys, reqs, methods, implSource, ... }) =
+  checkImplDecl env iface (implIfaceLoc implSource) tys reqs methods
+checkDecl env (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasNameLoc = loc }) =
+  checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
+    ++ checkTypeLost OnAlias (authorityParams ps ks) None env rhs
+    ++ unboundHeadVariables "type" n ps (freeNamesAt freeTyVars loc ps [rhs])
+    ++ unboundHeadRows "type" n ps (freeNamesAt freeRowTails loc ps [rhs])
+checkDecl env (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = fty, newtypeNameLoc = loc }) =
+  checkKindLabels env ks
+    ++ duplicateTypeParams loc ps
+    ++ checkBinderLabels env bs
+    ++ duplicateCtorBinders (authorityParams ps ks) bs (firstTyLoc fty)
+    ++ checkTypeLost OnField (map fst bs ++ authorityParams ps ks) None env fty
+    ++ unboundHeadVariables
+      "newtype"
+      n
+      ps
+      (freeNamesAt freeTyVars loc (map fst bs ++ ps) [fty])
+    ++ unboundHeadRows
+      "newtype"
+      n
+      ps
+      (freeNamesAt freeRowTails loc (map fst bs ++ ps) [fty])
+checkDecl env (DAttrib _ inner) = checkDecl env inner
+checkDecl _ _ = []
+
+-- One error per variable of [free], at its first occurrence.
+unboundHeadVariables : String ->
+  String ->
+  List String ->
+  List (String, Option Loc) ->
+  List ResError
+unboundHeadVariables keyword name params free =
+  map
+    ((v, loc) => UnboundHeadVariable keyword name params v loc)
+    (dedupBy fst free)
+
+-- One error per row variable of [free], at its first occurrence.
+unboundHeadRows : String ->
+  String ->
+  List String ->
+  List (String, Option Loc) ->
+  List ResError
+unboundHeadRows keyword name params free =
+  map ((v, loc) => UnboundHeadRow keyword name params v loc) (dedupBy fst free)
+
+-- The names [free] finds in each constructor's fields outside [params] and the
+-- constructor's own binders, at the constructor's name, else at [declLoc].
+variantFreeVars : (List String -> Ty -> List String) ->
+  Option Loc ->
+  List String ->
+  List Variant ->
+  List (List (String, KindAnn)) ->
+  List (Option Loc) ->
+  List (String, Option Loc)
+variantFreeVars free declLoc params vs binders locs =
+  let ats = map (l => orElseLoc l declLoc) locs ++ replicate (length vs) declLoc
+  flatMap
+    (((v, bs), at) =>
+      freeNamesAt free at (map fst bs ++ params) (variantFieldTys v))
+    (zip (zip vs binders) ats)
+
+freeNamesAt : (List String -> Ty -> List String) ->
+  Option Loc ->
+  List String ->
+  List Ty ->
+  List (String, Option Loc)
+freeNamesAt free loc bound tys = map (v => (v, loc)) (flatMap (free bound) tys)
+
+-- The variables [ty] ends a row with that [bound] does not hold.  An authority a
+-- label is indexed by is not one: `checkType` refuses that where it is unbound.
+freeRowTails : List String -> Ty -> List String
+freeRowTails bound ty = filterList (v => not (contains v bound)) (rowTails ty)
+
+rowTails : Ty -> List String
+rowTails (TyRow _ tails _) = tails
+rowTails (TyEffect _ tails t) = tails ++ rowTails t
+rowTails (TyApp f x) = rowTails f ++ rowTails x
+rowTails (TyFun a b) = rowTails a ++ rowTails b
+rowTails (TyTuple ts) = flatMap rowTails ts
+rowTails (TyConstrained _ t) = rowTails t
+rowTails (TyNamed _ t _) = rowTails t
+rowTails (TyQual t _ _) = rowTails t
+rowTails (TyVar _ | TyCon {} | TyAuth _ _) = []
+
+-- The type variables of [ty] that neither [bound] nor a named argument to their
+-- left binds.
+freeTyVars : List String -> Ty -> List String
+freeTyVars bound (TyVar v) = if contains v bound then [] else [v]
+freeTyVars bound (TyApp f x) = freeTyVars bound f ++ freeTyVars bound x
+freeTyVars bound (TyFun (TyNamed n a _) b) =
+  freeTyVars bound a ++ filterList (/= n) (freeTyVars bound b)
+freeTyVars bound (TyFun a b) = freeTyVars bound a ++ freeTyVars bound b
+freeTyVars bound (TyTuple ts) = flatMap (freeTyVars bound) ts
+freeTyVars bound (TyEffect _ _ t) = freeTyVars bound t
+freeTyVars bound (TyConstrained cs t) =
+  flatMap
+      ((Constraint { constraintArgs = args }) =>
+        flatMap (freeTyVars bound) args)
+      cs
+    ++ freeTyVars bound t
+freeTyVars bound (TyNamed _ t _) = freeTyVars bound t
+freeTyVars bound (TyQual t _ _) = freeTyVars bound t
+freeTyVars _ (TyCon {} | TyRow _ _ _ | TyAuth _ _) = []
+
+-- The binder list is positional with the variants; a short list (a decl
+-- synthesised without one) reads as "no binders" rather than truncating.
+padBinders : List Variant ->
+  List (List (String, KindAnn)) ->
+  List (List (String, KindAnn))
+padBinders [] _ = []
+padBinders (_ :: vs) (b :: bs) = b :: padBinders vs bs
+padBinders (_ :: vs) [] = [] :: padBinders vs []
+
+checkVariants : Env ->
+  List String ->
+  List Variant ->
+  List (List (String, KindAnn)) ->
+  List ResError
+checkVariants env bound xs0 xs1 = go xs0 xs1
+  where
+    go (v :: vs) (bs :: rest) =
+      checkBinderLabels env bs
+        ++ duplicateCtorBinders bound bs (firstTyLocList (variantFieldTys v))
+        ++ checkVariant env (map fst bs ++ bound) v
+        ++ go vs rest
+    go _ _ = []
+
+-- A constructor's binders are one binding group with the head's authority
+-- parameters: a binder spelled like a parameter would shadow the parameter
+-- every field's `@p` was written against, so it is a duplicate, as a binder
+-- repeated in the same list is.
+duplicateCtorBinders : List String ->
+  List (String, KindAnn) ->
+  Option Loc ->
+  List ResError
+duplicateCtorBinders bound binders loc =
+  map
+    (n => DuplicateBinder "constructor" n loc)
+    (findDups bound (map fst binders))
+
+-- A parameter named twice leaves every occurrence in the body ambiguous between
+-- the two positions.
+duplicateTypeParams : Option Loc -> List String -> List ResError
+duplicateTypeParams loc ps =
+  map (n => DuplicateBinder "type parameter list" n loc) (findDups [] ps)
+
+-- A field is read by its name, so one constructor declares a name once.
+duplicateFields : Option Loc -> Variant -> List ResError
+duplicateFields loc v =
+  map
+    (n => DuplicateBinder "constructor" n loc)
+    (findDups [] (flatMap snd (variantFieldOrder v)))
+
+checkVariant : Env -> List String -> Variant -> List ResError
+checkVariant env bound (Variant _ (ConPos tys)) =
+  flatMap (checkTypeLost OnField bound None env) tys
+checkVariant env bound (Variant _ (ConNamed fs _)) =
+  flatMap (checkFieldType env bound) fs
+
+checkFieldType : Env -> List String -> Field -> List ResError
+checkFieldType env bound (Field _ t) = checkTypeLost OnField bound None env t
+
+checkProp : Env -> List PropParam -> Expr -> List ResError
+checkProp env params body =
+  flatMap (checkPropParamTy env) params
+    ++ checkExpr None env (mkScope (map propParamName params)) body
+
+checkPropParamTy : Env -> PropParam -> List ResError
+checkPropParamTy env (PropParam _ site _ t) = checkType (writtenLoc site) env t
+
+checkInterfaceDecl : Env ->
+  String ->
+  List String ->
+  List Super ->
+  List IfaceMethod ->
+  List ResError
+checkInterfaceDecl env name typarams supers methods =
+  flatMap (checkSuper env name typarams) supers
+    ++ flatMap (checkIfaceMethod env) methods
+
+checkSuper : Env -> String -> List String -> Super -> List ResError
+checkSuper env name typarams (Super { superHead = iface, superParams = params, superLoc = loc, ... }) =
+  let unbound = filterList (p => not (contains p typarams)) (dedup params)
+  let headErrors =
+    if omHasKey iface env.interfaces then
+      ambiguousIfaceErrors env iface loc
+    else
+      [UnknownInterface iface loc]
+  headErrors ++ map (v => UnboundSuperVariable name v typarams loc) unbound
+
+checkIfaceMethod : Env -> IfaceMethod -> List ResError
+checkIfaceMethod env (IfaceMethod _ t None site) = checkType site env t
+checkIfaceMethod env (IfaceMethod _ t (Some (MethodDefault clauses)) site) =
+  checkType site env t ++ flatMap (checkDefaultClause env) clauses
+
+checkDefaultClause : Env -> FunClause -> List ResError
+checkDefaultClause env (FunClause pats body) = checkClauseBody env pats body
+
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
+checkClauseBody env pats body =
+  flatMap (checkPat (firstExprLoc body) env) pats
+    ++ patGroupDupErrors (firstExprLoc body) "parameter list" pats
+    ++ checkExpr None env (mkScope (patsBindings pats)) body
+
+-- [loc] is the span of the interface name in the head.
+--
+-- No `omHasKey iface env.interfaces` guard is needed to keep this from
+-- double-reporting alongside `UnknownInterface`: the scope's interface
+-- namespace and `env.interfaces`' `iaIfaces` both narrow one import's
+-- `pathBoundNames` to its module's exported interfaces through
+-- `filterNsInSetFor` (`frontend/visibility.mdk` holds the one definition of
+-- each), so an ambiguous interface is necessarily in scope and the two
+-- verdicts are mutually exclusive.
+--
+-- An ambiguous head names no single interface, so its methods are not checked
+-- for membership: `ifaceMethodsOf` would answer for whichever same-named
+-- interface was imported first, and report a member of the other as foreign.
+checkImplDecl : Env ->
+  String ->
+  Option Loc ->
+  List Ty ->
+  List Require ->
+  List ImplMethod ->
+  List ResError
+checkImplDecl env iface loc tyargs reqs methods =
+  let ambiguous = ambiguousIfaceErrors env iface loc
+  let membership = match ambiguous
+    [] => checkImplIface env iface loc methods
+    _ => []
+  let headVars = flatMap tyNames tyargs
+  -- A head's own qualifier stands: a qualified head is the type under the
+  -- qualifier (docs/spec/DICT-SEMANTICS.md §3).
+  flatMap (checkTypeIn [] loc env) tyargs
+    ++ flatMap (checkRequire env iface headVars) reqs
+    ++ flatMap (checkImplMethod env) methods
+    ++ membership
+    ++ ambiguous
+
+-- The variables an impl head type binds: its type variables, its row tails and
+-- the authorities it names.
+tyNames : Ty -> List String
+tyNames ty = freeTyVars [] ty ++ rowNames ty
+
+rowNames : Ty -> List String
+rowNames (TyRow _ tails _) = tails
+rowNames (TyAuth ps _) = authTermNames ps
+rowNames (TyApp f x) = rowNames f ++ rowNames x
+rowNames (TyFun a b) = rowNames a ++ rowNames b
+rowNames (TyTuple ts) = flatMap rowNames ts
+rowNames (TyEffect _ tails t) = tails ++ rowNames t
+rowNames (TyConstrained _ t) = rowNames t
+rowNames (TyNamed _ t _) = rowNames t
+rowNames (TyQual t ps _) = authTermNames ps ++ rowNames t
+rowNames (TyVar _ | TyCon {}) = []
+
+-- [implIface] and [headVars] are the interface and the variables of the impl's
+-- head.
+checkRequire : Env -> String -> List String -> Require -> List ResError
+checkRequire env implIface headVars (Require { requireHead = iface, requireArgs = tys, requireLoc = loc }) =
+  (if omHasKey iface env.interfaces then
+      ambiguousIfaceErrors env iface loc
+    else
+      [UnknownInterface iface loc])
+    ++ flatMap (checkTypeLost InsideType [] None env) tys
+    ++ map
+      (v => UnboundRequireVariable iface implIface v loc)
+      (dedup (flatMap (freeTyVars headVars) tys))
+
+checkImplMethod : Env -> ImplMethod -> List ResError
+checkImplMethod env (ImplMethod _ pats body) = checkClauseBody env pats body
+
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
+checkImplIface env iface loc methods
+  | not (omHasKey iface env.interfaces) = [UnknownInterface iface loc]
+  | otherwise =
+    flatMap
+      (checkMethodMember
+        iface
+        (nameTest (ifaceMethodsOf iface env.ifaceMethods)))
+      methods
+
+checkMethodMember : String -> (String -> Bool) -> ImplMethod -> List ResError
+checkMethodMember iface isKnown (ImplMethod mname _ body) =
+  if isKnown mname then
+    []
+  else
+    [MethodNotInInterface mname iface (firstExprLoc body)]

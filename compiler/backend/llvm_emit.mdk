@@ -202,15 +202,8 @@ import ir.core_codec.{
   rOpt,
   rEntry,
 }
-import ir.core_ir_lower.{
-  ArityEnv(..),
-  callModeFor,
-  compileTree,
-  canonPat,
-  definedArityOf,
-  patNeedsGuard,
-  programArities,
-}
+import ir.call_modes.{ArityEnv(..), callModeFor, definedArityOf, programArities}
+import ir.match_tree.{compileTree, canonPat, patNeedsGuard}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import map as BM
 import support.util.{

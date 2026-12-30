@@ -50,35 +50,15 @@ import frontend.observed_decls.{
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{directIn, nsValues, useModuleIds}
 import ir.core_ir.{
-  CArm(..),
-  CBind(..),
-  CClause(..),
-  CExpr(..),
-  CField(..),
-  CGuard(..),
-  CStmt(..),
-  CImplBody(..),
-  CImplEntry(..),
-  CProgram(..),
-  bindersAsked,
-  bodiesRead,
-  bodyReads,
-  entryArityKey,
-  entryKey,
-  entryMethod,
-  entryParts,
-  exposeBodies,
-  LinkedBinding(..),
-  LinkedRows(..),
-  LinkedUnfolding(..),
-  linkedRowsOf,
-  notingReads,
-  siteRef,
-  siteRefOf,
-  UnfoldTarget(..),
-  unitRows,
+  CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
+  CStmt(..), CImplBody(..), CImplEntry(..), CProgram(..), bindersAsked,
+  bodiesRead, bodyReads, entryArityKey, entryKey, entryMethod, entryParts,
+  exposeBodies, LinkedBinding(..), LinkedRows(..), LinkedUnfolding(..),
+  linkedRowsOf, notingReads, siteRef, siteRefOf, UnfoldTarget(..), unitRows
 }
-import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerUnit}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}

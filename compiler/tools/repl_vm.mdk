@@ -7,7 +7,9 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
 }
-import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
+import frontend.resolve.{ResolveWalk(..), keyedWalk}
+import frontend.resolve_error.{ResError}
+import frontend.resolve_trust.{ownClasses}
 import backend.package_identity.{PackageIdentity}
 import driver.diagnostics.{
   hintResErrors, preludeDriveInputs, resDiagText, stdlibExportsReader,

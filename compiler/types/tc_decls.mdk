@@ -275,7 +275,7 @@ import frontend.visibility.{
   ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
   directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
 }
-import frontend.resolve.{stampGraphTyOrigins}
+import frontend.resolve_origins.{stampGraphTyOrigins}
 import map.{Map}
 import map as IdMap
 

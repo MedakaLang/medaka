@@ -28,7 +28,7 @@ import driver.interface_files.{
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
 import support.ordmap.{omKeys}
-import frontend.resolve.{TrustClasses(..), TrustClass(..)}
+import frontend.resolve_trust.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
 import support.timer.{

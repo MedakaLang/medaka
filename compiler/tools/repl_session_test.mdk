@@ -14,7 +14,8 @@ import backend.extern_catalog.{RuntimeExternDomain(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parseLocated}
 import frontend.ast.{Decl(..)}
-import frontend.resolve.{keyedWalk, ppResError}
+import frontend.resolve.{keyedWalk}
+import frontend.resolve_error_text.{ppResError}
 import types.typecheck.{defaultDriveInputs, tcMsg}
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{withSymbolOrigins}

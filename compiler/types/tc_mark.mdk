@@ -119,14 +119,10 @@ import char.{isAlphaNumAscii}
 import string.{chars, fromChars}
 import map as IdMap
 import frontend.resolve.{
-  ResolvedProgram,
-  primitiveConstructors,
-  resolvedCore,
-  resolvedCoreScope,
-  resolvedPreludeScope,
-  resolvedRuntime,
-  resolvedScopes,
+  ResolvedProgram, resolvedCore, resolvedCoreScope, resolvedPreludeScope,
+  resolvedRuntime, resolvedScopes
 }
+import frontend.resolve_builtins.{primitiveConstructors}
 import frontend.name_scope.{
   NameBinding(..),
   NameScope,

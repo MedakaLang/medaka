@@ -1,0 +1,622 @@
+-- compiler/frontend/resolve_refs.mdk - the errors of one occurrence of a name: a
+-- variable, constructor, interface or effect label that is unbound, ambiguous,
+-- private or withheld by the module that declares it.
+
+import string as S
+import char as Char
+import support.foreign_names.{
+  foreignValueAliases, haskellValueAliases, libraryRenames
+}
+import frontend.ast.{
+  Ident(..), Ns(..), identModule, Loc(..), qualifiedLocal, Decl(..)
+}
+import support.name_index.{niLookup, nsHas}
+import support.ordmap.{omLookup}
+import list.{findMap}
+import support.util.{
+  contains, listLen, lookupAssoc, filterList, anyList, dedup, dedupBy,
+  splitOnChar, startsWith, sortUniqS
+}
+import frontend.visibility.{
+  ModuleExports(..), typeCtorsOf, TypeDeclKind(..), typeDeclOf, ctorHomesOn,
+  valueDeclsByName, newtypeTypeOfCtor, nsValues, nsTypes, directIn
+}
+import frontend.import_qualifier.{moduleQualifier}
+import frontend.name_scope.{
+  NameBinding(..), NameRung(..), bindingImporters, namespaceBinding, spellingNs,
+  ambiguousSpaceImporters, occurrenceBinding
+}
+import frontend.resolve_builtins.{builtInEffects}
+import frontend.resolve_env.{
+  Env(..), guardedPrimitive, ownersOf, Scope(..), emptyScope, scopeMem,
+  lookupValue, moduleBindsValue, hasValue, hasType, hasCtor, localBinding
+}
+import frontend.resolve_error.{
+  AmbigDecl(..), CtorPlace(..), ResError(..), homeKey
+}
+import frontend.resolve_error_text.{dottedBare, foreignKeywordNotes}
+import frontend.resolve_suggest.{
+  suggestName, aliasAmong, nearestAmong, suggestCtor, startsUpper
+}
+
+export
+checkEffect : Option Loc -> Env -> String -> List ResError
+checkEffect cur env e = match ambiguousSpaceImporters env.bareScope NsEffect e
+  Some mods => [AmbiguousEffect e mods cur]
+  None =>
+    if contains e builtInEffects || contains e env.effects then
+      []
+    else
+      [UnknownEffect e cur]
+
+-- The ambiguity verdict of a type occurrence (`checkType`'s `TyCon` arm).
+export
+ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
+ambiguousTypeErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsType n
+    Some mods => [AmbiguousType n mods loc]
+    None => []
+
+-- The ambiguity verdict of a constructor occurrence the scope binds, one for every
+-- position a constructor is written in (an expression, `checkVar`; a pattern or a
+-- record head, `ctorOccurrenceErrs`), so `MkT 1` and `MkT { fx = 1 }` cannot get
+-- different verdicts.  A pattern head or a record head
+-- is a position no local binder can take, so it gets no `scopeMem` guard.
+ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
+ambiguousCtorErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsCtor n
+    Some mods => [AmbiguousConstructor n mods loc]
+    None => []
+
+-- A constructor pattern `C ps`, a record pattern or construction `C { .. }` and a
+-- variant update `C { e | .. }` are constructor occurrences: bound exactly when the
+-- module's scope binds a constructor spelled [n], else one error.  A type the
+-- scope binds alone (a plain member, a dotted name, a hub that carries it without
+-- `(..)`) binds no constructor, so it admits none of these.
+export
+ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
+ctorOccurrenceErrs env n cur
+  | refusedCtorOccurrence env n = []
+  | otherwise = match unboundCtorErrs env n cur
+    [] =>
+      if isSome (namespaceBinding env.bareScope NsCtor n) then
+        ambiguousCtorErrors env n cur
+      else
+        unknownCtorErrors env n cur
+    errs => errs
+
+-- A constructor [n] that a `T(..)` import of an abstractly exported type was
+-- refused, which nothing else binds.  The import already carries the error;
+-- an occurrence of the name adds none (Rust reports a private item at its
+-- `use` once, E0603).
+refusedCtorOccurrence : Env -> String -> Bool
+refusedCtorOccurrence env n =
+  nsHas n env.refusedCtors
+    && not (hasValue env n || hasCtor env n)
+    && isNone (namespaceBinding env.bareScope NsCtor n)
+
+-- The error for a constructor spelling [n] in a pattern, which nothing binds:
+-- the import that would bind it, when a module the file imports has it.
+unknownCtorErrors : Env -> String -> Option Loc -> List ResError
+unknownCtorErrors env n cur = match ctorHomes env n
+  [] if importsNewtypeCtor env n => [NewtypeCtorUnbound n cur]
+  [] if (Some (q, member)) <- qualifiedParts n, readsTypeAsModule
+    env
+    emptyScope
+    q
+    member => [TypeAsQualifier q member True cur]
+  [] => match withheldCtorOf env n
+    Some (t, m) => [AbstractCtorImport n t m cur]
+    None => [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
+  homes => [CtorTypeNotImported n homes cur]
+
+-- The type and the module of a constructor [n] that a module the file imports
+-- declares and exports abstractly.
+withheldCtorOf : Env -> String -> Option (String, String)
+withheldCtorOf env n =
+  findMap
+    (row => do
+      exp <- env.exportsOf (fst row)
+      t <- lookupAssoc n exp.expAbstractCtors
+      pure (t, fst row))
+    env.importedModuleValues
+
+-- (declaring module, type) for each type with a constructor [n] that a module
+-- the file imports exports.  The import of the module was made for another of
+-- its names; the constructor comes with its type, as `T(..)`.
+ctorHomes : Env -> String -> List (String, String)
+ctorHomes env n =
+  dedupBy
+    homeKey
+    (flatMap (ctorHomeIn env n) (map fst env.importedModuleValues))
+
+ctorHomeIn : Env -> String -> String -> List (String, String)
+ctorHomeIn env n mid = match env.exportsOf mid
+  Some exp => ctorHomesOn env.exportsOf exp n
+  None => []
+
+-- Whether a module the file imports declares a `newtype` with constructor [n],
+-- which no import form binds.
+importsNewtypeCtor : Env -> String -> Bool
+importsNewtypeCtor env n =
+  any
+    (p => match env.exportsOf (fst p)
+      Some exp => isSome (newtypeTypeOfCtor n exp)
+      None => False)
+    env.importedModuleValues
+
+-- The interface peer, shared by all four interface-occurrence positions.  [loc]
+-- is the span of the interface name at the occurrence.
+export
+ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
+ambiguousIfaceErrors env n loc =
+  match ambiguousSpaceImporters env.bareScope NsIface n
+    Some mods => [AmbiguousInterface n mods loc]
+    None => []
+
+export
+checkVar : Option Loc -> Env -> Scope -> String -> List ResError
+checkVar cur env scope n
+  | scopeMem n scope = []
+  -- an internal-only extern, referenced from an untrusted module.
+  | (Some primitive) <- guardedPrimitive env n =
+    [internalAccessError env primitive cur]
+  | refusedCtorOccurrence env n = []
+  | errs@(_ :: _) <- unboundCtorErrs env n cur = errs
+  | not (moduleBindsValue env n) = unboundVarErrors cur env scope n
+  -- use-time ambiguity: resolves, not shadowed by a local, exported by ≥2
+  -- non-core modules (same-module top-levels already excluded from the set).
+  | (Some amb) <- ambiguousBinding env n = ambiguityErrors cur env n amb
+  | otherwise = ambiguousCtorErrors env n cur
+
+internalAccessError : Env -> String -> Option Loc -> ResError
+internalAccessError env n cur = match publicTwin env.importedModuleValues n
+  Some (mid, member) => InternalExternWrapped n mid member cur
+  None => InternalExternAccess n env.internalClass cur
+
+-- The module of [exports] that exports an internal primitive's operation under
+-- its own name, and that name.  A primitive is spelled `<module><Member>`
+-- (`u8ToInt`), and the module that wraps it exports `member` (`u8.toInt`); a
+-- primitive spelled otherwise, or one no module of [exports] wraps, has none.
+publicTwin : List (String, List String) -> String -> Option (String, String)
+publicTwin exports n = findMap (twinIn n) exports
+
+twinIn : String -> (String, List String) -> Option (String, String)
+twinIn n (mid, vals) = match memberAfter mid n
+  Some member if contains member vals => Some (mid, member)
+  _ => None
+
+-- `toInt` for the module `u8` and the primitive `u8ToInt`.
+memberAfter : String -> String -> Option String
+memberAfter mid n =
+  let k = stringLength mid
+  let rest = stringSlice k (stringLength n) n
+  if startsWith mid n && startsUpper rest then Some (lowerFirst rest) else None
+
+lowerFirst : String -> String
+lowerFirst s =
+  stringToLower (stringSlice 0 1 s) ++ stringSlice 1 (stringLength s) s
+
+-- Every member name a primitive's spelling could stand for: the tail from
+-- each capital on, its first letter lowered (`toInt` and `int` for `u8ToInt`).
+memberGuesses : String -> List String
+memberGuesses n = match S.chars n
+  [] => []
+  _ :: rest => tailGuesses rest
+
+tailGuesses : List Char -> List String
+tailGuesses [] = []
+tailGuesses (cs@(c :: rest))
+  | Char.isUpperAscii c = lowerFirst (S.fromChars cs) :: tailGuesses rest
+  | otherwise = tailGuesses rest
+
+-- The errors for a name that failed `lookupValue`: if it's exported by an
+-- already-imported module (audit #5 — the user needs a selective import, not
+-- a typo fix), report that specifically; otherwise fall back to the generic
+-- edit-distance/Haskell-alias UnboundVariable suggestion.
+-- An alias-qualified reference (`Alias.name`) has no unqualified spelling of
+-- its own — it only ever reaches `checkVar` as a joined "\{alias}.\{name}"
+-- string via `qualifiedLocal` (`pathBoundNames`' `UseAlias` arm) — so a SINGLE
+-- dot reliably marks one.  When the bare suffix resolves via the prelude or
+-- another module but the qualified form doesn't, the aliased module simply
+-- doesn't define/re-export that name itself (#1287); that is a more specific
+-- diagnosis than the generic UnboundVariable fallback below. But when the bare
+-- suffix instead resolves to a binding of THIS file — its own top-level
+-- definition, or a local scope binder of the same name — there is no
+-- "elsewhere" to point at: the diagnosis and its "call it unqualified" advice
+-- would both be false, so that case falls through to the generic path.
+unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unboundVarErrors cur env scope n = match splitOnChar '.' n
+  [q, bare] if readsTypeAsModule env scope q bare =>
+    [TypeAsQualifier q bare False cur]
+  [alias, bare] if lookupValue env scope bare
+    && not (localBinding env scope bare) =>
+    [UnboundQualifiedElsewhere n alias bare cur]
+  [alias, bare] =>
+    match andThen (lookupAssoc alias env.aliasModules) env.exportsOf
+      Some exp => [missingMember env scope exp n alias bare cur]
+      None => unboundBareErrors cur env scope n
+  _ => unboundBareErrors cur env scope n
+
+-- Whether `q.member` takes the type [q] for a module that holds [member], a name
+-- in scope as it is: `Result.mapErr`, `Color.Red`.
+export
+readsTypeAsModule : Env -> Scope -> String -> String -> Bool
+readsTypeAsModule env scope q member =
+  hasType env q
+    && not (lookupValue env scope q)
+    && isNone (lookupAssoc q env.aliasModules)
+    && lookupValue env scope member
+
+-- The error for `alias.bare`, a name the module `exp` aliased as [alias] does
+-- not export: that the module declares it, when it does, and otherwise what to
+-- write instead (`memberSuggestion`).
+missingMember : Env ->
+  Scope ->
+  ModuleExports ->
+  String ->
+  String ->
+  String ->
+  Option Loc ->
+  ResError
+missingMember env scope exp n alias bare cur =
+  if contains bare (exp.unexportedNames ()) then
+    UnexportedName bare exp.modId cur
+  else
+    UnboundQualifiedMember
+      n
+      exp.modId
+      bare
+      cur
+      (memberSuggestion env scope exp alias bare)
+
+-- What to write for `alias.bare`, a name the module `exp` does not export.  The
+-- module's own name for what another language calls [bare] comes first, under
+-- the alias.  Then the prelude's name for it, with no alias: `L.len` is
+-- `length`, which no module has to export.  Last the nearest value or
+-- constructor the module exports; the candidates are that module's alone, as a
+-- near name under another alias is another module's function.
+memberSuggestion : Env ->
+  Scope ->
+  ModuleExports ->
+  String ->
+  String ->
+  Option String
+memberSuggestion env scope exp alias bare =
+  let names = exp.expValues ++ exp.expCtors
+  match aliasAmong exp.modId names bare
+    Some sug => Some (qualifiedLocal alias sug)
+    None => match preludeAlias env scope bare
+      Some sug => Some sug
+      None => map (qualifiedLocal alias) (nearestAmong names bare)
+
+-- The prelude's name for [bare], a name another language has for one of its
+-- values, when the scope still binds that name to the prelude's value.
+preludeAlias : Env -> Scope -> String -> Option String
+preludeAlias env scope bare =
+  match lookupAssoc bare (haskellValueAliases ++ foreignValueAliases)
+    Some sug if lookupValue env scope sug && not (localBinding env scope sug) =>
+      Some sug
+    _ => None
+
+unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unboundBareErrors cur env scope n = match dedup (modulesExportingName env n)
+  mods@(_ :: _) => [UnboundVariableExported n mods cur]
+  [] => match ctorHomes env n
+    homes@(_ :: _) => [CtorTypeNotImported n homes cur]
+    [] if importsNewtypeCtor env n => [NewtypeCtorUnbound n cur]
+    [] => unexportedBareErrors cur env scope n
+
+-- The error for [n], a name that no module the file imports exports under
+-- that spelling, as a value or as a constructor.
+unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
+unexportedBareErrors cur env scope n = match renamedIn env n
+  Some (sug, mods) => [UnboundVariableRenamed n sug mods cur]
+  None =>
+    if isImportedModuleName env n then
+      [UnboundVariableIsModule n cur]
+    else if isSome (lookupAssoc n foreignKeywordNotes) then
+      [UnboundVariable n cur None]
+    else match (ownersOf n env.fieldOwnersIdx, withheldCtorOf env n)
+      ((owner, "") :: _, _) => [UnboundVariableIsField n owner cur]
+      (_, Some (t, m)) => [AbstractCtorImport n t m cur]
+      _ => [UnboundVariable n cur (suggestName env scope n)]
+
+-- The driver's post-pass over a module's resolve errors: an
+-- `UnboundVariable` or an `UnknownType` whose name a module of `exports`
+-- exports becomes the import hint, naming every such module, ahead of any
+-- edit-distance guess.  `exports` is (module id, exported value and type
+-- names) for modules this file does not import, so the import arm of
+-- `unboundVarErrors` or `unknownTypeErrors` cannot have fired for them.  Where
+-- it fired for a module the file does import, the others follow it: an import
+-- made for another name says nothing about which module this one was meant to
+-- come from.  A value is spelled lowercase and a type capitalized, so one list
+-- holds both; a constructor spelling in an expression is not a type's name to
+-- import, and is left as it is.
+export
+withStdlibExports : List (String, List String) -> List ResError -> List ResError
+withStdlibExports [] errs = errs
+withStdlibExports exports errs = map (hintFromExports exports) errs
+
+hintFromExports : List (String, List String) -> ResError -> ResError
+hintFromExports exports (UnboundVariable n l s)
+  | spellingNs n
+    == NsCtor = match filter (m => moduleQualifier m == n) (map fst exports)
+    [] => UnboundVariable n l s
+    mods => UnboundQualifier n (sortUniqS mods) (UnboundVariable n l None)
+  | any (row => fst row == n) exports =
+    UnboundVariableIsUnimportedModule
+      n
+      (sortUniqS (flatMap (matchesExport n) exports))
+      l
+  | otherwise = match sortUniqS (flatMap (matchesExport n) exports)
+    [] => renamedHint exports n l s
+    mods => UnboundVariableExported n mods l
+hintFromExports exports (UnboundVariableExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnboundVariableExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
+hintFromExports exports (UnknownType n l s) =
+  match sortUniqS (flatMap (matchesExport n) exports)
+    mods@(_ :: _) if spellingNs n == NsCtor => UnknownTypeExported n mods l
+    _ => match qualifiedParts n
+      Some (q, member) =>
+        let homes =
+          filter
+            (m => moduleQualifier m == q)
+            (flatMap (matchesExport member) exports)
+        if isEmpty homes then
+          UnknownType n l s
+        else
+          UnboundQualifier q (sortUniqS homes) (UnknownType n l None)
+      None => UnknownType n l s
+hintFromExports exports (UnknownTypeExported n imported l) =
+  let others = sortUniqS (flatMap (matchesExport n) exports)
+  UnknownTypeExported
+    n
+    (imported ++ filter (m => not (contains m imported)) others)
+    l
+hintFromExports exports (PrivateNameAccess n m l None) =
+  match filter (/= m) (sortUniqS (flatMap (matchesExport n) exports))
+    [] => PrivateNameAccess n m l None
+    mods => PrivateNameElsewhere n m mods l
+hintFromExports exports (InternalExternAccess n cls l) =
+  match publicTwin exports n
+    Some (mid, member) => InternalExternWrapped n mid member l
+    None => InternalExternAccess n cls l
+hintFromExports _ e = e
+
+-- `Q.name` as its qualifier and its name.
+qualifiedParts : String -> Option (String, String)
+qualifiedParts n = match splitOnChar '.' n
+  [q, member] => Some (q, member)
+  _ => None
+
+-- The hint for a name no module exports as written: the library's own spelling
+-- of it, when a module of `exports` exports that.
+renamedHint : List (String, List String) ->
+  String ->
+  Option Loc ->
+  Option String ->
+  ResError
+renamedHint exports n l s = match lookupAssoc n libraryRenames
+  None => UnboundVariable n l s
+  Some (sug, homes) =>
+    let exporters = sortUniqS (flatMap (matchesExport sug) exports)
+    match filter (m => contains m homes) exporters
+      [] => UnboundVariable n l s
+      mods => UnboundVariableRenamed n sug mods l
+
+-- The library's spelling of `n` and the imported modules that export it.
+renamedIn : Env -> String -> Option (String, List String)
+renamedIn env n = do
+  (sug, homes) <- lookupAssoc n libraryRenames
+  let exporters = dedup (modulesExportingName env sug)
+  match filter (m => contains m homes) exporters
+    [] => None
+    mods => Some (sug, mods)
+
+-- The names `withStdlibExports` could hint, deduplicated.  Empty means the
+-- driver has nothing to look up and reads no module.  An alias-qualified value
+-- (`A.x`) is never a module's export, so it is left out; a qualified type is
+-- looked up as its two parts.
+export
+hintableUnboundNames : List ResError -> List String
+hintableUnboundNames errs = dedup (flatMap hintableName errs)
+
+hintableName : ResError -> List String
+hintableName (UnboundVariable n _ _) = match splitOnChar '.' n
+  [_] => match lookupAssoc n libraryRenames
+    Some (sug, _) => [n, sug]
+    None => [n]
+  _ => []
+hintableName (UnboundVariableExported n _ _) = [n]
+hintableName (UnknownType n _ _) = match qualifiedParts n
+  Some (q, member) => [q, member]
+  None => [n]
+hintableName (UnknownTypeExported n _ _) = [n]
+hintableName (InternalExternAccess n _ _) = memberGuesses n
+hintableName (PrivateNameAccess n _ _ None) = [n]
+hintableName _ = []
+
+-- The value names a module's own declarations export: the direct half of
+-- `buildExports`' `expValues`, read from the parsed decls alone, with no `Env`.
+export
+exportedValueNames : List Decl -> List String
+exportedValueNames prog = directIn nsValues prog
+
+-- The type names a module's own declarations export, read the same way.
+export
+exportedTypeNames : List Decl -> List String
+exportedTypeNames prog = directIn nsTypes prog
+
+-- module ids (of modules this file already imports) that export `n` as a
+-- value — deliberately NOT scope/local-shadow aware, since `unboundVarErrors`
+-- only reaches this after `lookupValue` already failed (so `n` cannot be a
+-- shadowed local).
+modulesExportingName : Env -> String -> List String
+modulesExportingName env n = flatMap (matchesExport n) env.importedModuleValues
+
+export
+matchesExport : String -> (String, List String) -> List String
+matchesExport n (mid, vals) = if contains n vals then [mid] else []
+
+-- is `n` itself the module id of something this file `import`s (#514) —
+-- e.g. `import string` then a bare reference to `string`.  Checked only
+-- after `modulesExportingName` already failed, so `n` is not a value any
+-- imported module exports.
+isImportedModuleName : Env -> String -> Bool
+isImportedModuleName env n = anyList (isModId n) env.importedModuleValues
+
+isModId : String -> (String, List String) -> Bool
+isModId n (mid, _) = mid == n
+
+-- The two or more declarations [n] is bound to by its answering import rung,
+-- or, for a dotted spelling `A.n`, by the surfaces of the imports aliased `A`.
+-- Two at the module's own rung are a declaration error, reported where declared.
+ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
+ambiguousBinding env n = match occurrenceBinding env.bareScope n
+  Some (Ambiguous RungExplicit ts) => Some (RungExplicit, ts)
+  Some (Ambiguous RungWild ts) => Some (RungWild, ts)
+  Some (Ambiguous RungQualified ts) => Some (RungQualified, ts)
+  _ => None
+
+-- The error for an occurrence `ambiguousBinding` holds.
+ambiguityErrors : Option Loc ->
+  Env ->
+  String ->
+  (NameRung, List Ident) ->
+  List ResError
+ambiguityErrors cur env n (rung, ts) = match rung
+  RungQualified => [
+    AmbiguousQualifiedOccurrence
+      n
+      (ambigMods env n)
+      (map (ambigDecl env) ts)
+      cur,
+  ]
+  _ => [
+    AmbiguousOccurrence
+      n
+      (repeatShared env n (ambigMods env n))
+      (map (ambigDecl env) ts)
+      cur,
+  ]
+
+-- The importing modules [mods] of [n], a module whose own surface binds [n] to several
+-- declarations at least twice when there are others: importing [n] from it alone is
+-- ambiguous again.
+repeatShared : Env -> String -> List String -> List String
+repeatShared env n mods = match dedup mods
+  [_] => mods
+  distinct => mods ++ filterList (m => not (surfaceBindsAlone env m n)) distinct
+
+-- Whether [m]'s export surface binds the value name [n] to one declaration at most.
+surfaceBindsAlone : Env -> String -> String -> Bool
+surfaceBindsAlone env m n = match env.exportsOf m
+  Some exp => listLen (optionOr [] (omLookup n (valueDeclsByName exp))) <= 1
+  None => True
+
+ambigDecl : Env -> Ident -> AmbigDecl
+ambigDecl env t =
+  let m = identModule t
+  let (Ident _ _ name) = t
+  AmbigDecl {
+    adModule = m,
+    adName = name,
+    adAlone = surfaceBindsAlone env m name,
+  }
+
+ambigMods : Env -> String -> List String
+ambigMods env n = bindingImporters env.bareScope NsValue n
+
+-- The alias-qualified spelling's ABSTRACT-EXPORT peer: the aliased module,
+-- when the DOTTED spelling names a type that module exports abstractly
+-- (`export data`, no `public`) — an occurrence resolve otherwise reports as a
+-- bare `Unbound variable`, though the alias and the type both resolve; only
+-- the constructor is hidden.  Keyed by the dotted spelling, so it can only
+-- answer at an occurrence the author actually wrote.
+aliasAbstractCtorMod : Env -> String -> Option String
+aliasAbstractCtorMod env n = niLookup n env.aliasAbstractCtor
+
+-- A constructor [n] nothing binds as a value or a constructor, whose type an
+-- import names without `(..)`: the error naming the module that declares the
+-- type, else none.  Read before `env.imported`, which holds the type's spelling.
+typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
+typeOnlyCtorErrs env n cur = match niLookup n env.typeOnlyCtorTable
+  Some (m, t) if not (hasValue env n || hasCtor env n) =>
+    [TypeOnlyCtor n t (typeDeclarer env m t) cur]
+  _ => []
+
+-- The module that declares type [t] as the module [m] exports it; [m] when no
+-- surface says.
+typeDeclarer : Env -> String -> String -> String
+typeDeclarer env m t = match env.exportsOf m
+  Some exp => option m fst (typeDeclOf env.exportsOf exp t)
+  None => m
+
+-- `unboundCtorErrs`' answer for the peer above: the error the bare spelling
+-- gets, naming the module that declares the type.
+aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
+aliasAbstractCtorErrs env n cur = match aliasAbstractCtorMod env n
+  Some mid => [AbstractCtorUnbound n (typeDeclarer env mid (dottedBare n)) cur]
+  None => []
+
+-- The errors for a constructor occurrence [n] that nothing binds, when an
+-- import names the spelling: the import binds the type alone (a plain member,
+-- a dotted name, or a hub that carries the type without `(..)`) or, for a
+-- spelling no constructor of the type has, binds nothing a constructor could
+-- be.  The remedy is read from the type's declaration (`typeDeclOf`), not
+-- from the surface of the module the import names: a `newtype`'s constructor
+-- has no import form, an abstract type's is withheld by its declaring module,
+-- a public type's is brought by `(..)` on the declaring module.  No error when
+-- the spelling is not such an occurrence.
+-- `Alias.Ctor` where the aliased module exports `Ctor`'s type abstractly
+-- is answered first: `env.imported` binds the dotted spelling once a
+-- type of that name is exported (a type and a same-named abstract constructor
+-- share one string under an alias), so `lookupValue` reports it bound; the alias
+-- and the type both resolve, only the constructor is hidden.
+unboundCtorErrs : Env -> String -> Option Loc -> List ResError
+unboundCtorErrs env n cur
+  | isSome (aliasAbstractCtorMod env n) && not bound =
+    aliasAbstractCtorErrs env n cur
+  | otherwise = match typeOnlyCtorErrs env n cur
+    [] if spellingNs n == NsCtor
+      && nsHas n env.imported
+      && not (hasValue env n || hasCtor env n)
+      && not bound => typeSpelledCtorErrs env n cur
+    errs => errs
+  where
+    -- An abstract type's spelling may also be another type's constructor.
+    bound = isSome (namespaceBinding env.bareScope NsCtor n)
+
+typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
+typeSpelledCtorErrs env n cur
+  | anyList (d => snd d == DeclNewtype) decls = [NewtypeCtorUnbound n cur]
+  | (d, DeclAbstractData) :: _ <- withCtor = [AbstractCtorUnbound n d cur]
+  | (d, DeclData) :: _ <- withCtor = [TypeOnlyCtor n t d cur]
+  | otherwise = [UnknownConstructor n cur (suggestCtor env n) AtConstructor]
+  where
+    t = dottedBare n
+    decls =
+      flatMap
+        (m => match env.exportsOf m
+          Some exp => match typeDeclOf env.exportsOf exp t
+            Some d => [d]
+            None => []
+          None => [])
+        (bindingImporters env.bareScope NsType n)
+    withCtor = filterList (declaresCtor env t) decls
+
+-- Does the module [d] that declares type [t] as a [kind] give it a constructor
+-- spelled as the type?  A remedy that binds the declared constructors does not
+-- help an occurrence spelled otherwise.
+declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
+declaresCtor env t (d, kind) = match env.exportsOf d
+  Some dexp => match kind
+    DeclData => contains t (optionOr [] (typeCtorsOf t dexp))
+    DeclAbstractData => lookupAssoc t dexp.expAbstractCtors == Some t
+    _ => False
+  None => False

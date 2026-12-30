@@ -8,9 +8,9 @@ import string.{contains, join, split}
 import frontend.parser.{parse}
 import frontend.ast.{Decl}
 import frontend.desugar.{desugar, desugarPrelude}
-import frontend.resolve.{
-  TrustClass(..), openWalk, resolveFile, resolvedErrors, ppResError
-}
+import frontend.resolve_trust.{TrustClass(..)}
+import frontend.resolve.{openWalk, resolveFile, resolvedErrors}
+import frontend.resolve_error_text.{ppResError}
 import driver.loader.{EntryTrust(..)}
 import types.typecheck.{checkOneScheme, defaultDriveInputs}
 import types.publish.{PubScheme(..), ppPubScheme}

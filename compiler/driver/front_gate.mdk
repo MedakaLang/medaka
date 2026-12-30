@@ -18,13 +18,10 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
-  ResolvedProgram,
-  TrustClasses(..),
-  resolveFile,
-  resolveGraph,
-  resolvedErrorsByFile,
-  resolvedErrors,
+  ResolvedProgram, resolveFile, resolveGraph, resolvedErrorsByFile,
+  resolvedErrors
 }
+import frontend.resolve_trust.{TrustClasses(..)}
 import driver.diagnostics.{
   CheckJson(..),
   Diag,

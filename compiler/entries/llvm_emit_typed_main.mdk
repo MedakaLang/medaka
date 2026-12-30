@@ -34,11 +34,8 @@ import types.typecheck.{
 }
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir.{
   CProgram(..), CBind(..), CClause(..), CExpr(..), DeclFacts(..), noDeclFacts
 }

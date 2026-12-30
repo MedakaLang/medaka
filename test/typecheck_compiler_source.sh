@@ -232,7 +232,7 @@ echo "  ok: ratchet helper sees untracked files"
 # TWO checks, because the first alone is a hole: `tyConUnresolved` is only the
 # HELPER, and a direct `TyCon { …, tyConOrigin = OriginUnresolved }` record
 # literal bypasses it entirely. So the constructor itself is pinned too. Its
-# allowed set is SMALLER, and deliberately so — `frontend/{parser,desugar}.mdk`
+# allowed set is SMALLER, and deliberately so — `frontend/parse_types.mdk`, `frontend/desugar.mdk`
 # and the fuzz generator all go through the helper, so only the module that
 # DEFINES the type and the module that CONSUMES it in a pattern may name it.
 #
@@ -249,7 +249,7 @@ echo "checking #1110 OriginUnresolved producer set ..."
 tyconun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/desugar.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_types.mdk
 compiler/tools/lint_index.mdk
 compiler/tools/prop_runner_test.mdk"
 # `tools/lint_index.mdk` builds the result type of a constructor row (`T a b`)
@@ -297,7 +297,7 @@ compiler/tools/prop_runner_test.mdk"
 # `unresolved` and reads that atom back, so it reproduces an origin a frozen row
 # already held and acquires none. `frontend/ast_codec.mdk` and its sibling test do
 # the same for the elaborated tree: they name the constructor to write and read it.
-# `frontend/parser.mdk`, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
+# The `frontend/parse_*.mdk` grammar, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
 # four nodes that carry a constructor origin (`PCon`, `PRec`, `ERecordCreate`,
 # `EVariantUpdate`) BEFORE resolve, where the field has no answer yet, so they write the
 # sentinel directly; the `*_test.mdk` files listed build the same nodes as inputs. Two
@@ -329,8 +329,11 @@ compiler/frontend/desugar.mdk
 compiler/frontend/exhaust.mdk
 compiler/frontend/exhaust_search_test.mdk
 compiler/frontend/exhaust_test.mdk
-compiler/frontend/parser.mdk
-compiler/frontend/resolve.mdk
+compiler/frontend/parse_exprs.mdk
+compiler/frontend/parse_patterns.mdk
+compiler/frontend/parse_types.mdk
+compiler/frontend/resolve_origins.mdk
+compiler/frontend/resolve_stamp.mdk
 compiler/frontend/resolved_check.mdk
 compiler/frontend/resolved_check_test.mdk
 compiler/ir/core_codec.mdk
@@ -394,7 +397,7 @@ echo "  ok: $(printf '%s\n' "$tyconun_actual" | grep -c .) pre-resolve producer 
 # these declarations have never acquired a resolver identity.
 declun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_decls.mdk
 compiler/ir/dce_test.mdk
 compiler/tools/printer.mdk"
 declun_actual=$(ratchet_producer_files 'dDataUnresolved|dTypeAliasUnresolved|dNewtypeUnresolved|dInterfaceUnresolved')
@@ -445,7 +448,8 @@ echo "  ok: $(printf '%s\n' "$declun_actual" | grep -c .) decl-layer producer fi
 # ir/dce_test.mdk also constructs a fresh synthetic impl to test method roots.
 occun_allowed="compiler/frontend/ast.mdk
 compiler/frontend/desugar.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_decls.mdk
+compiler/frontend/parse_types.mdk
 compiler/ir/dce_test.mdk
 compiler/types/route_key.mdk"
 occun_actual=$(ratchet_producer_files 'constraintUnresolved|requireUnresolved|superUnresolved|dImplUnresolved')
@@ -980,7 +984,7 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # contemplates "a future prelude `data List`" -- an occurrence would carry
 # `OriginModule "core"` while `tconBuiltin "List"` still hands out `OriginBuiltin`,
 # and this gate would stay GREEN. Whoever relaxes it owes both sites.
-prim_block=$(sed -n '/^primitiveTypes : List String$/,/^$/p' "$ROOT/compiler/frontend/resolve.mdk")
+prim_block=$(sed -n '/^primitiveTypes : List String$/,/^$/p' "$ROOT/compiler/frontend/resolve_builtins.mdk")
 prim_names=$(grep -ohE 'tconBuiltin "[A-Za-z0-9_]+"' "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk \
              | sed 's/.*"\(.*\)"/\1/' | LC_ALL=C sort -u)
 # ⚠️ COUNTED, not just checked: an empty `prim_names` would walk zero iterations and
@@ -1003,7 +1007,7 @@ for n in $prim_names; do
 done
 if [ -n "$prim_bad" ]; then
   echo "FAIL: \`tconBuiltin\` is claiming §8 I6.2(a)'s program-global identity for"
-  echo "  head(s) that are NOT in compiler/frontend/resolve.mdk's \`primitiveTypes\`:"
+  echo "  head(s) that are NOT in compiler/frontend/resolve_builtins.mdk's \`primitiveTypes\`:"
   printf '    %s\n' $prim_bad
   echo "  A name outside that list CAN be declared by a module (it is the same list"
   echo "  duplicate-type rejection seeds from), so the Ty layer would attribute it to"

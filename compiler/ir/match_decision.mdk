@@ -3,7 +3,7 @@
 -- patterns as Core holds them.
 
 import frontend.ast.{
-  Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
+  unplaced, Addr(..), Arm(..), Expr(..), Guard(..), Lit(..), Loc(..), Pat(..),
   RecPatField(..), guardHasOr, noBinderId, noDeclLoc, orCandidates,
   patBoundNames
 }
@@ -303,7 +303,7 @@ overParts (e :: rest) i done use =
   let name = "$ms$\{intToString i}"
   CLet
     False
-    (PVar name (Loc "" 0 0 0 0) noBinderId)
+    (PVar name unplaced noBinderId)
     e
     (overParts rest (i + 1) (CVar name AGlobal :: done) use)
 

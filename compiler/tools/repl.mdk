@@ -34,9 +34,9 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResolveWalk(..), TrustClass(..), TrustClasses, ownClasses, openWalk,
-  resolveGraph, resolvedErrors
+  ResolveWalk(..), openWalk, resolveGraph, resolvedErrors
 }
+import frontend.resolve_trust.{TrustClass(..), TrustClasses, ownClasses}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}

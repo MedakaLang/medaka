@@ -36,7 +36,9 @@ import frontend.ast.{
 import frontend.import_qualifier.{moduleQualifier}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.parser.{parseWithPositionsOptPairs}
-import frontend.resolve.{builtInEffects, primitiveConstructors, primitiveTypes}
+import frontend.resolve_builtins.{
+  builtInEffects, primitiveConstructors, primitiveTypes
+}
 import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   keys as hmKeys, new as hmNew, deleteInPlace as hmRemove, values as hmValues

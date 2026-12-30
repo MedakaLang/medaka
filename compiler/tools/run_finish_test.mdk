@@ -1,6 +1,6 @@
 import test.{expectEqual, expectEach}
 import driver.diagnostics.{fileFront}
-import frontend.resolve.{TrustClass(..)}
+import frontend.resolve_trust.{TrustClass(..)}
 import frontend.parser.{parse}
 import types.capability_manifest.{EntryKey(..)}
 import tools.run_args.{RunEngine(..)}

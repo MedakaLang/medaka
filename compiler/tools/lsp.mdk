@@ -135,9 +135,8 @@ import frontend.parser.{
   declPosNameLoc,
 }
 import frontend.lexer.{Token(..), tokenizeWithOffsetPairs}
-import frontend.resolve.{
-  fileDriveName, internalExterns, resolveFile, TrustClass(..)
-}
+import frontend.resolve.{fileDriveName, resolveFile}
+import frontend.resolve_trust.{internalExterns, TrustClass(..)}
 import support.char.{isIdentChar}
 import support.display_text.{displayText}
 import support.util.{utf8Len, startsWith, allList, preludeModuleId}

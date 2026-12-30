@@ -48,28 +48,20 @@ import ir.core_pass.{
   lintSwitch,
   regionFunctionsSwitch,
 }
+import ir.lower_passes.{emitPassNames}
 import ir.core_ir_lower.{
-  emitPassNames,
-  lowerProgramEmitConfigured,
-  lowerProgramEmitReported,
-  lowerProgramWithFactsConfigured,
+  lowerProgramEmitConfigured, lowerProgramEmitReported,
+  lowerProgramWithFactsConfigured
 }
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
-  userModuleId,
-  ResolvedProgram,
-  noClasses,
-  openWalk,
-  ppResError,
-  resolveFile,
-  resolveGraph,
-  resolvedErrors,
-  resolvedCore,
-  resolvedPreludeKey,
-  resolvedModules,
-  resolvedRuntime,
+  userModuleId, ResolvedProgram, openWalk, resolveFile, resolveGraph,
+  resolvedErrors, resolvedCore, resolvedPreludeKey, resolvedModules,
+  resolvedRuntime
 }
+import frontend.resolve_trust.{noClasses}
+import frontend.resolve_error_text.{ppResError}
 import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,

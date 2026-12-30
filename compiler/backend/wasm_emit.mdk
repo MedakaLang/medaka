@@ -319,12 +319,8 @@ import support.util.{
   u64HalvesHex,
   isEmptyL,
 }
-import ir.core_ir_lower.{
-  ArityEnv,
-  callModeFor,
-  isPartialMode,
-  definedArityOf,
-  programArities,
+import ir.call_modes.{
+  ArityEnv, callModeFor, isPartialMode, definedArityOf, programArities
 }
 import backend.trmc_analysis.{
   SelfRef(..),

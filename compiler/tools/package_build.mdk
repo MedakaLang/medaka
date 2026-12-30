@@ -37,9 +37,9 @@ import backend.package_interface.{
   PackageInterface(..), interfaceDigest, encodeInterface
 }
 import backend.package_plan.{PackagePlan(..)}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import ir.core_opt_unfold.{unfoldingRows}
 import tools.stdlib_fingerprint.{

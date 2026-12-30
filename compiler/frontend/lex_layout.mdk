@@ -121,7 +121,7 @@ isTrailingContinuationOp _ = False
 -- (#1751): a Ref-deref argument (`!r`) is unambiguous in this position ever
 -- since `!=` became its own token (#1739 half B), so a continuation line
 -- opening with `!` continues the application exactly like the inline
--- `g "x" !r` case (`derefArg`, `compiler/frontend/parser.mdk`), rather than
+-- `g "x" !r` case (`derefArg`, `compiler/frontend/parse_exprs.mdk`), rather than
 -- opening a spurious nested block.  `-`/`TMinusTight` is deliberately NOT
 -- included: it is head-gated (Rule C, `negLitArg`/`appArg`) so that `5 -1`
 -- keeps parsing as subtraction, and folding it into this continuation

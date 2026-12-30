@@ -224,7 +224,7 @@ import types.tc_foreign.{
   ffiStampMode, nonGeneratedExternDecls
 }
 import frontend.ast_walk.{firstExprLoc}
-import frontend.resolve.{stampDeclWith, stampTopScope}
+import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.iface_spelling.{usePathsOf}
 import list.{findMap, head, last, partition, take, updateAt}
 import string.{splitOnce, stripPrefix}

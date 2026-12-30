@@ -26,9 +26,10 @@
 -- long-lived process. Two prelude files plus slack.
 
 import frontend.ast.{Decl}
-import frontend.parse_cache.{parsePrelude, takeFirstN}
+import frontend.parse_cache.{parsePrelude}
 import frontend.desugar.{desugarPrelude}
 import support.util.{lookupAssoc, dropAssoc}
+import list.{take}
 
 desugarCacheLimit : Int
 desugarCacheLimit = 4
@@ -57,7 +58,7 @@ noteDesugaredPrelude src decls =
   let gen = !desugarGenRef + 1
   desugarGenRef := gen
   desugarCacheRef :=
-    takeFirstN
+    take
       desugarCacheLimit
       ((src, Minted gen decls) :: dropAssoc src !desugarCacheRef)
   (gen, decls)
@@ -73,7 +74,7 @@ registerPreludeDecls src decode = match lookupAssoc src !desugarCacheRef
   Some _ => ()
   None =>
     desugarCacheRef :=
-      takeFirstN desugarCacheLimit ((src, Pending decode) :: !desugarCacheRef)
+      take desugarCacheLimit ((src, Pending decode) :: !desugarCacheRef)
 
 -- `desugarPrelude (parsePrelude src)`, memoized by source string.
 export

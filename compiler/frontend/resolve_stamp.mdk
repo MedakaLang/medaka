@@ -1,0 +1,324 @@
+-- compiler/frontend/resolve_stamp.mdk - the binding-reference stamp: each `EVar`
+-- becomes an `ERef` that names its binder, and each constructor and record head
+-- gets its origin.
+
+import support.stage_count.{stageBump}
+import frontend.ast.{
+  patBinders, NameRef(..), BinderId, Ident(..), Ns(..), identOriginFold,
+  mkIdent, letBindName, Loc(..), TyConOrigin(..), Pat(..), Guard(..), Arm(..),
+  DoStmt(..), InterpPart(..), GuardArm(..), Section(..), FunClause(..),
+  LetBind(..), Expr(..), PropParam(..), MethodDefault(..), IfaceMethod(..),
+  ImplMethod(..), Decl(..)
+}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import support.util.{reverseL}
+import frontend.let_order.{orderLetGroup}
+import frontend.name_scope.{fillPatHeads, fillRecordNode}
+
+-- ── binding-reference stamping (stampTopScope, stampExpr) ───────────────────
+-- Stamps every surviving plain `EVar x` occurrence with the binder it names
+-- (`ERef x ref`): `Local` the BinderId of a lambda/function parameter, `let`,
+-- `where`, pattern, guard-bind or do-bind binder, `Global` the identity of one of
+-- the module's own top-level value binders; a name neither holds is answered by
+-- the module's scope (`stampDeclWith`'s `reference`: an imported, prelude,
+-- `$core.n`, qualified `A.n` or own-method name, and a constructor, is `Global` its
+-- declaration, the spelling unchanged).  An alias-qualified constructor reaches
+-- this walk already stamped by the alias strip (`unqualCtorOcc`).  A name no
+-- binder holds and the scope binds to none or to two declarations (a reported
+-- resolve error), and a hint stay a plain `EVar`.
+--
+-- The same walk writes into every constructor and record head of a pattern, a
+-- record construction and a variant update the module that declares what the
+-- scope binds its spelling to (`fillPatHeads`, `fillRecordNode`).  An
+-- alias-qualified head reaches it already filled by the alias strip, which fills
+-- from the spelling written before it shortens `A.C` to `C`.
+--
+-- Typecheck reads the top-level case as the integer id its `schemeObligationsRef`
+-- keys by (name, id): a `Global` occurrence takes the id `schemeDefIdsRef` holds for
+-- its name, a `Local` one reads as id 0, the bare-name fallback.
+--
+-- Runs inside typecheck's module driver (`tc_module.mdk`, `checkBodyImpl`), once over
+-- the whole module and before it is marked.  The walk is a pure
+-- deterministic left-to-right traversal.  The stamped tree is stripped back to
+-- `EVar` by `private_mangle` before the emitter sees it.
+
+-- The scope env is a SINGLE threaded OrdMap (name -> NameRef), extended by
+-- shadow-INSERT (never a cons'd frame list): a local binder inserts its names
+-- over whatever a lookup would otherwise find, so an inner `g` hides a top-level
+-- `g`, and a lookup is O(log n) however deep the reference sits.  A frame-list
+-- scope makes N sequential lets an O(depth) walk per EVar, O(depth^2) over the
+-- body (the scoperefs shape, #1031).
+
+-- The scope: the module's top-level table, and the locals shadow-inserted over it.
+-- Keeping them apart keeps every local insert O(log locals) instead of
+-- O(log module size) allocation; a lookup tries the locals first, so a local still
+-- hides a top-level name, and the module's scope answers last, as a function: a
+-- table per module would copy every import's surface.  The scope answers twice:
+-- an occurrence's spelling in its namespace, and a constructor or record head,
+-- which is the namespace answer at `NsCtor`.
+data StampEnv =
+  StampEnv (String -> Option NameRef) (String -> Option NameRef) (OrdMap NameRef) (OrdMap NameRef)
+
+stampLookup : String -> StampEnv -> Option NameRef
+-- `orElse` is strict in its second argument, so the `top` and scope probes would run on
+-- every `EVar` even when a local answers it; the scope probe walks the whole ladder.
+-- lint-disable-next-line rule-orelse-staircase
+stampLookup n (StampEnv reference _ top locals) = match omLookup n locals
+  Some r => Some r
+  None => match omLookup n top
+    Some r => Some r
+    None => reference n
+
+-- shadow-insert every binder of [binders] as a `Local`.  Binders insert
+-- left-to-right so a later name in the same list wins a same-name collision.
+insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
+insertBinders [] env = env
+insertBinders ((n, b) :: rest) (StampEnv reference heads top locals) =
+  insertBinders
+    rest
+    (StampEnv reference heads top (omInsert n (Local b) locals))
+
+insertPat : Pat -> StampEnv -> StampEnv
+insertPat p env = insertBinders (patBinders p) env
+
+-- [p] with every constructor and record head carrying the declaration the
+-- module's scope binds its spelling to (`fillPatHeads`).
+stampPat : StampEnv -> Pat -> Pat
+stampPat (StampEnv _ heads _ _) = fillPatHeads (headOrigin heads)
+
+-- The origin of a head spelled [c]: the declaring module of what [answer] binds
+-- the spelling to, `OriginBuiltin` for a head or label the language provides.
+-- Only an `OriginUnresolved` head is written, so a tree that already carries an
+-- origin keeps it however often a walk runs.
+export
+headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
+headOrigin answer c OriginUnresolved = match answer c
+  Some (Global (Ident _ o _)) => identOriginFold OriginBuiltin OriginModule o
+  _ => OriginUnresolved
+headOrigin _ _ o = o
+
+-- [body] stamped under the binders of [pats], shadow-inserted in signature
+-- order — a LATER param's name wins a same-name collision.
+stampBody : StampEnv -> List Pat -> Expr -> Expr
+stampBody env [] body = stampExpr env body
+stampBody env (p :: rest) body = stampBody (insertPat p env) rest body
+
+letBinders : List LetBind -> List (String, BinderId)
+letBinders binds = map (b => (letBindName b, letBindBinderId b)) binds
+
+letBindBinderId : LetBind -> BinderId
+letBindBinderId (LetBind _ _ _ b) = b
+
+propParamBinder : PropParam -> (String, BinderId)
+propParamBinder (PropParam x _ b _) = (x, b)
+
+-- top-level value binder names, in decl order (DFunDef + DLetGroup members).
+topBinderNames : List Decl -> List String
+topBinderNames [] = []
+topBinderNames ((DFunDef _ n _ _ _ _) :: rest) = n :: topBinderNames rest
+topBinderNames ((DLetGroup _ binds) :: rest) =
+  map letBindName binds ++ topBinderNames rest
+topBinderNames ((DAttrib _ d) :: rest) = topBinderNames (d :: rest)
+topBinderNames (_ :: rest) = topBinderNames rest
+
+-- ── the walk ────────────────────────────────────────────────────────────────
+stampExpr : StampEnv -> Expr -> Expr
+stampExpr _ (e@(ELit _ | ENumLit _ _ _ | EWideLit _ _ _ _ | EMethodRef _ | EDictApp _ | EMethodAt _ _ _ | EDictAt _ _ _ | EVarAt _ _ | ERef _ _)) =
+  e
+stampExpr env (e@(EVar n)) = match stampLookup n env
+  Some r => ERef n r
+  None => e
+stampExpr env (EApp f x) = EApp (stampExpr env f) (stampExpr env x)
+stampExpr env (ELam pats body) =
+  ELam (map (stampPat env) pats) (stampBody env pats body)
+stampExpr env (ELet m isRec pat e1 e2) = stampLet env m isRec pat e1 e2
+stampExpr env (ELetGroup binds body) = stampLetGroup env binds body
+stampExpr env (EMatch e0 arms) =
+  EMatch (stampExpr env e0) (map (stampArm env) arms)
+stampExpr env (EIf c t el) =
+  EIf (stampExpr env c) (stampExpr env t) (stampExpr env el)
+stampExpr env (EBinOp op a b r) =
+  EBinOp op (stampExpr env a) (stampExpr env b) r
+stampExpr env (EUnOp op a r) = EUnOp op (stampExpr env a) r
+stampExpr env (EInfix op a b) = EInfix op (stampExpr env a) (stampExpr env b)
+stampExpr env (EFieldAccess e0 f r) = EFieldAccess (stampExpr env e0) f r
+stampExpr env (ETuple es) = ETuple (map (stampExpr env) es)
+stampExpr env (EListLit es) = EListLit (map (stampExpr env) es)
+stampExpr env (EArrayLit es) = EArrayLit (map (stampExpr env) es)
+stampExpr env (ERangeList lo hi incl) =
+  ERangeList (stampExpr env lo) (stampExpr env hi) incl
+stampExpr env (ERangeArray lo hi incl) =
+  ERangeArray (stampExpr env lo) (stampExpr env hi) incl
+stampExpr env (ESlice e0 lo hi incl) =
+  ESlice (stampExpr env e0) (stampExpr env lo) (stampExpr env hi) incl
+stampExpr env (EIndex e0 i) = EIndex (stampExpr env e0) (stampExpr env i)
+stampExpr env (EAnnot e0 t) = EAnnot (stampExpr env e0) t
+stampExpr env (EHeadAnnot e0 t) = EHeadAnnot (stampExpr env e0) t
+stampExpr env (EBlock stmts) = EBlock (stampStmts env stmts)
+stampExpr env (EDo d stmts) = EDo d (stampStmts env stmts)
+stampExpr env (EStringInterp parts) =
+  EStringInterp (map (stampInterp env) parts)
+stampExpr env (EGuards arms) = EGuards (map (stampGuardArm env) arms)
+stampExpr (env@(StampEnv _ heads _ _)) (e@(ERecordCreate _ _ _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _)) =
+  fillRecordNode (headOrigin heads) (stampExpr env) e
+stampExpr env (EMapLit n kvs) = EMapLit n (map (stampKv env) kvs)
+stampExpr env (ESetLit n es) = ESetLit n (map (stampExpr env) es)
+stampExpr env (EAsPat x e0) = EAsPat x (stampExpr env e0)
+stampExpr env (EOrPat es) = EOrPat (map (stampExpr env) es)
+stampExpr env (ESection s) = ESection (stampSection env s)
+stampExpr env (ELoc l e) = ELoc l (stampExpr env e)
+stampExpr env (EDoOrigin l e) = EDoOrigin l (stampExpr env e)
+
+stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
+stampLet env m True (PVar f fl bid) e1 e2 =
+  let inner = insertBinders [(f, bid)] env
+  ELet m True (PVar f fl bid) (stampExpr inner e1) (stampExpr inner e2)
+stampLet env m isRec pat e1 e2 =
+  ELet m isRec (stampPat env pat) (stampExpr env e1) (stampBody env [pat] e2)
+
+-- The members leave here in the order they run (`frontend/let_order.mdk`): every engine
+-- installs them in list order, and the order reads the stamps the members now carry.
+stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
+stampLetGroup env binds body =
+  let groupScope = insertBinders (letBinders binds) env
+  ELetGroup
+    (orderLetGroup (map (stampLetBind groupScope) binds))
+    (stampExpr groupScope body)
+
+stampLetBind : StampEnv -> LetBind -> LetBind
+stampLetBind groupScope (LetBind name clauses site bid) =
+  LetBind name (map (stampClause groupScope) clauses) site bid
+
+stampClause : StampEnv -> FunClause -> FunClause
+stampClause groupScope (FunClause pats body) =
+  FunClause (map (stampPat groupScope) pats) (stampBody groupScope pats body)
+
+stampArm : StampEnv -> Arm -> Arm
+stampArm env (Arm pat gs body) =
+  let scope0 = insertPat pat env
+  let (gs2, scope2) = stampGuards scope0 gs
+  Arm (stampPat env pat) gs2 (stampExpr scope2 body)
+
+stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
+stampGuards scope [] = ([], scope)
+stampGuards scope ((GBool e) :: rest) =
+  let (rest2, scope2) = stampGuards scope rest
+  (GBool (stampExpr scope e) :: rest2, scope2)
+stampGuards scope ((GBind p e) :: rest) =
+  let e2 = stampExpr scope e
+  let (rest2, scope2) = stampGuards (insertPat p scope) rest
+  (GBind (stampPat scope p) e2 :: rest2, scope2)
+
+stampGuardArm : StampEnv -> GuardArm -> GuardArm
+stampGuardArm env (GuardArm gs body) =
+  let (gs2, scope2) = stampGuards env gs
+  GuardArm gs2 (stampExpr scope2 body)
+
+stampStmts : StampEnv -> List DoStmt -> List DoStmt
+stampStmts _ [] = []
+stampStmts env ((DoExpr e) :: rest) =
+  DoExpr (stampExpr env e) :: stampStmts env rest
+stampStmts env ((DoLet m r p e site) :: rest) =
+  let inner = insertPat p env
+  DoLet m r (stampPat env p) (stampExpr (if r then inner else env) e) site
+    :: stampStmts inner rest
+stampStmts env ((DoBind p e) :: rest) =
+  DoBind (stampPat env p) (stampExpr env e) :: stampStmts (insertPat p env) rest
+stampStmts env ((DoAssign x e) :: rest) =
+  DoAssign x (stampExpr env e) :: stampStmts env rest
+
+stampInterp : StampEnv -> InterpPart -> InterpPart
+stampInterp _ (p@(InterpStr _)) = p
+stampInterp env (InterpExpr e) = InterpExpr (stampExpr env e)
+
+stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
+stampKv env (k, v) = (stampExpr env k, stampExpr env v)
+
+stampSection : StampEnv -> Section -> Section
+stampSection _ (sec@(SecBare _ _)) = sec
+stampSection env (SecRight op e at) = SecRight op (stampExpr env e) at
+stampSection env (SecLeft e op at) = SecLeft (stampExpr env e) op at
+
+-- ── decl-level walk ─────────────────────────────────────────────────────────
+-- Each top-level fn's params shadow-insert (id 0) over `top`; sibling top-level
+-- names resolve through `top` to their minted id.
+stampDecl : StampEnv -> Decl -> Decl
+stampDecl top (DFunDef p n pats body site bid) =
+  DFunDef p n (map (stampPat top) pats) (stampBody top pats body) site bid
+stampDecl top (DProp p n params loc body) =
+  DProp
+    p
+    n
+    params
+    loc
+    (stampExpr (insertBinders (map propParamBinder params) top) body)
+stampDecl top (DTest p n loc body) = DTest p n loc (stampExpr top body)
+stampDecl top (DLetGroup p binds) = DLetGroup p (map (stampLetBind top) binds)
+stampDecl top (d@(DInterface { methods, ... })) =
+  DInterface { d | methods = map (stampIfaceMethod top) methods }
+stampDecl top (d@(DImpl { methods, ... })) =
+  DImpl { d | methods = map (stampImplMethod top) methods }
+stampDecl top (DAttrib attrs inner) = DAttrib attrs (stampDecl top inner)
+stampDecl _ (d@(DTypeSig _ _ _ _ | DExtern _ | DData {} | DUse _ _ _ | DEffect _ _ _ _ _ _ | DTypeAlias {} | DNewtype {})) =
+  d
+
+stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
+stampIfaceMethod _ (IfaceMethod nm ty None mloc) = IfaceMethod nm ty None mloc
+stampIfaceMethod top (IfaceMethod nm ty (Some (MethodDefault clauses)) mloc) =
+  IfaceMethod nm ty (Some (MethodDefault (map (stampClause top) clauses))) mloc
+
+stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
+stampImplMethod top (ImplMethod nm pats body) =
+  ImplMethod nm (map (stampPat top) pats) (stampBody top pats body)
+
+-- Mints the top-level binder ids: the scope (name → `Global` identity) and the
+-- defIds pair list, which typecheck's `registerSchemeObligations` reads to key a
+-- top-level member's obligations.  The walk over that scope is `stampDecl`, called
+-- over the module by typecheck's module driver (`tc_module.mdk`).
+-- The whole scope env — top-level AND every local nesting depth — is ONE threaded
+-- OrdMap, so a lookup is O(log n) regardless of decl count OR local-scope depth;
+-- the second result is the deduped (name, id) pair list its typecheck consumers
+-- expect.
+export
+stampTopScope : String -> List Decl -> (OrdMap NameRef, List (String, Int))
+stampTopScope mid decls =
+  -- Counted as the typechecker's per-module entry: valid only while checkBodyImpl is the sole caller, once per module (user modules + prelude); a second caller must not bump.
+  stageBump "typecheck.module"
+  let (ids, scope) =
+    mintTop (OriginModule mid) 1 (topBinderNames decls) [] omEmpty
+  (scope, reverseL ids)
+
+-- Numbers the distinct names from `i` (ids are 1-based; 0 is sentinel) and mints
+-- each one's `Global` identity in one pass; a repeated name keeps its first id.
+-- `ids` accumulates reversed.
+mintTop : TyConOrigin ->
+  Int ->
+  List String ->
+  List (String, Int) ->
+  OrdMap NameRef ->
+  (List (String, Int), OrdMap NameRef)
+mintTop _ _ [] ids scope = (ids, scope)
+mintTop origin i (n :: rest) ids scope = match omLookup n scope
+  Some _ => mintTop origin i rest ids scope
+  None => match mkIdent NsValue origin n
+    Some ident =>
+      mintTop
+        origin
+        (i + 1)
+        rest
+        ((n, i) :: ids)
+        (omInsert n (Global ident) scope)
+    None => mintTop origin i rest ids scope
+
+-- Stamps one declaration: [reference] answers a spelling the module's scope binds
+-- (`ScopeAnswers.saReference` at the module's id), [heads] a constructor or record
+-- head (`ScopeAnswers.saNamespace` at `NsCtor`), [top] the module's own top-level
+-- binders (`stampTopScope`).
+export
+stampDeclWith : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  OrdMap NameRef ->
+  Decl ->
+  Decl
+stampDeclWith reference heads top d =
+  stampDecl (StampEnv reference heads top omEmpty) d
