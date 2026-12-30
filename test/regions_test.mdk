@@ -632,7 +632,7 @@ test "regions: under the check a depth out of addresses opens no more regions" =
 
 -- What `alloc_bytes.mdk` prints when both of its figures are in bounds.
 inBounds : String
-inBounds = "4000\nTrue\n256000\nTrue\n"
+inBounds = "4000\nTrue\nTrue\nTrue\n"
 
 allocBytesAlike : String -> List String -> <Exec, IO, FileRead> Expectation
 allocBytesAlike bin env = match boundedVerbSeconds 300 "env" (env ++ [bin])

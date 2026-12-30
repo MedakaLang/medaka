@@ -214,7 +214,12 @@ the collector's total before and after an exit, and the collector counts a block
 of 128 small cells when its first is taken: where that first was always a copy,
 2,000 turns of one cell copied out and 127 built outside read as 97 KB against
 8.2 MB. The third counts each copy as the place it went to counts it, and both
-probes now read the plain figure. The reviews also found a misspelt site name
+probes now read the plain figure. The first test written for it passed on the
+second fix as well, because its stretch did not begin where a copy takes a block's
+first cell; the one that stays runs the stretch from two places and is `False` on
+each earlier form. The figure with regions on still differs from the plain one
+where an arena and the collector size a cell differently: from 22% over, for
+arrays of one element, to 39% under, for arrays of 100. The reviews also found a misspelt site name
 accepted without a word, and sentences of the design that a probe contradicted.
 
 The runtime's exit path therefore changed after the rounds above: each copy adds

@@ -17,29 +17,37 @@ nested : Int -> List Int
 nested n =
   withRegionAt 1 (_ => withRegionAt 2 (_ => withRegionAt 3 (_ => grow n [])))
 
--- One cell copied out of a region, then 127 built outside any, time after
--- time.  The collector counts a block of 128 such cells when its first is
--- taken, and here that first is always the copy: a count of the copies read
--- off the collector's total would take away the whole block each time.
+-- One cell copied out of a region and one built outside any, turn after turn.
 mixed : Int -> Int -> Int
 mixed turns cells =
   if turns == 0 then
     cells
   else
-    let one = withRegionAt 4 (_ => [turns])
-    mixed (turns - 1) (cells + length (grow 127 one))
+    let token = regionEnter 4
+    let one = regionLeave token [turns]
+    mixed (turns - 1) (cells + length (grow 1 one))
 
 bounded : Float -> Int -> Bool
 bounded bytes cells =
   bytes >= intToFloat (24 * cells) && bytes <= intToFloat (44 * cells)
 
+-- `mixed` begun `pad` cells further into the collector's block.  The collector
+-- counts a block of 128 such cells when its first is taken.  With two cells a
+-- turn that first is the copy every time or never, by where the stretch
+-- begins: a count of the copies read off the collector's total takes whole
+-- blocks away from one of the two runs and nothing from the other.
+shifted : Int -> <IO> Bool
+shifted pad =
+  let padding = grow pad []
+  let before = allocBytes ()
+  let cells = mixed 20000 (length padding - pad)
+  bounded (allocBytes () - before) cells
+
 main =
   let start = allocBytes ()
   let deep = length (nested 4000)
-  let middle = allocBytes ()
-  let wide = mixed 2000 0
-  let finish = allocBytes ()
+  let after = allocBytes ()
   println deep
-  println (bounded (middle - start) deep)
-  println wide
-  println (bounded (finish - middle) wide)
+  println (bounded (after - start) deep)
+  println (shifted 0)
+  println (shifted 1)

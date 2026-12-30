@@ -1978,10 +1978,13 @@ static void mdk_rgn_stats_open(void) {
 /* What `allocBytes` reports: the collector's count and the bytes the arenas
  * have handed out, less what each copy an exit made added to either
  * (mdk_rgn_fwd), so a cell is counted where it was built and not again where
- * it was copied to.  An arena counts a cell's header where the collector counts
- * its rounding, so the figure with regions open is near the plain one, not
- * equal to it.  It never falls.  The open arenas are read by the thread that
- * owns them alone. */
+ * it was copied to.  An arena counts a cell as its bytes and a header of 8; the
+ * collector counts the size it rounds the cell to.  The two agree for a cell
+ * of 24 bytes; an arena counts more for one of 16, and less for one of some
+ * hundreds of bytes, which the collector rounds up by as much as a third.  So
+ * the figure with regions open follows the plain one without equalling it.
+ * It never falls.  The open arenas are read by the thread that owns them
+ * alone. */
 static double mdk_rgn_alloc_bytes(void) {
   static double most;
   unsigned long long arenas = mdk_rgn_stat.arena_bytes;

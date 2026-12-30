@@ -282,7 +282,8 @@ listed sites; the counters in a file, for a program that performs `<Stdout>`
 alone; and that a depth out of addresses under the check opens no more regions.
 `alloc_bytes.mdk` there bounds `allocBytes` from both sides, with regions off, on
 and checked, for a list that three exits copy and for copies that alternate with
-cells built outside any region.
+cells built outside any region, begun at two places in the collector's block. Each
+of its lines is `False` on one of the two earlier forms of the count.
 `compiler/ir/core_region_sites_test.mdk` tests the pass on Core IR.
 
 The nightly job `regions-soak` runs gates of the merge tier that put the compiler's
@@ -372,9 +373,12 @@ No run used a cell its region had freed. The sweep found one fault in the runtim
 It now counts a cell where it is built, in an arena or in the heap, and not again
 where an exit copies it: each copy takes away what the place it went to counts for
 it. The collector counts a block of small cells when the block is taken, not as each
-is handed out, so the copies cannot be read off its total. An arena counts a cell's
-header where the collector counts its rounding, so the figure with regions on is
-near the plain one and not always equal to it.
+is handed out, so the copies cannot be read off its total. An arena counts a cell as
+its bytes and a header of 8 bytes, and the collector counts the size it rounds the
+cell to. The two agree for a 24-byte cell; an arena counts more for a 16-byte cell,
+and less for a cell of some hundreds of bytes, which the collector rounds up by as
+much as a third. In the review's probes the figure with regions on ran from 22%
+over the plain one, for arrays of one element, to 39% under it, for arrays of 100.
 
 CPU seconds, the mean of interleaved rounds:
 
