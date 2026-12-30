@@ -1,10 +1,10 @@
 -- What a gate can be seen to read, compared with the `sources` and `corpus` of its row.
 
-import tools.gate_answer.{isEmptyStrs, nonBlank}
+import tools.gate_answer.{nonBlank}
 import tools.gate_grading.{relToRoot}
 import tools.gate_explain.{
   blastRadiusPrefixes, blastHit, sourceClaims, explainPathHits, pathHit,
-  hitReasons, isMappedBy, anyEqStr
+  hitReasons, isMappedBy
 }
 import tools.gate_reach.{isScopingPath}
 import support.path.{dirOf, joinPath}
@@ -22,6 +22,7 @@ import tools.gate_source.{
 }
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omInsert}
 import support.util.{
+  contains,
   endsWith,
   filterList,
   joinNl,
@@ -120,7 +121,7 @@ unnamedInputs files gates g ps =
 isUnnamed : List Gate -> Gate -> String -> Bool
 isUnnamed gates g p =
   not (runsWholeSuite p)
-    && isEmptyStrs (hitReasons (pathHit p g))
+    && isEmpty (hitReasons (pathHit p g))
     && not (endsWith ".sh" p && not (isMappedBy (explainPathHits p gates)))
 
 runsWholeSuite : String -> Bool
@@ -134,7 +135,7 @@ unnamedProbeViolations root gates =
   flatMap (unnamedProbe root) (filterList isProbeGate gates)
 
 isProbeGate : Gate -> Bool
-isProbeGate g = anyEqStr "merge" g.tiers && not (isEmptyStrs g.oracles)
+isProbeGate g = contains "merge" g.tiers && not (isEmpty g.oracles)
 
 unnamedProbe : String -> Gate -> <IO> List String
 unnamedProbe root g =

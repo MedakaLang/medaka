@@ -1,9 +1,10 @@
 -- `medaka gate ci`: writes the rows of the registry into the generated regions of ci.yml.
 
-import tools.gate_answer.{registryPath, registryReadError, emit, isEmptyStrs}
+import tools.gate_answer.{registryPath, readRegistry, saidBy, emit}
 import support.path.{hostTextAt, joinPath}
 import driver.install_root.{installedRoot}
 import support.replace_file.{rewriteSource}
+import list.{dropWhile, partition}
 import tools.gate_registry.{
   Gate,
   Shard,
@@ -14,69 +15,28 @@ import tools.gate_registry.{
 import support.util.{
   filterList,
   joinNl,
-  reverseL,
+  anyList,
   splitNl,
 }
 
+-- `make gen-ci` runs this over `.github/workflows/ci.yml`, whose `gates` and `gates-early` jobs
+-- each have a `matrix.include:` block between two marker lines.  A row of either is a function of
+-- the registry: its `[[shard]]` table and the gates whose `shard` names it, in the registry's
+-- order.
 --
--- `medaka gate ci` (via `make gen-ci`) rewrites the marked regions in
--- `.github/workflows/ci.yml`: the `matrix.include:` blocks of the `gates` job
--- and of the `gates-early` job.  Each of the eight rows is a pure function of
--- the registry — the `[[shard]]` row (its runner options and the path to its
--- placement prose) plus every `[[gate]]` whose `shard` names it — so the
--- matrix can no longer disagree with the data `medaka gate list` answers from.
+-- A row is in one of the two jobs.  `gates` waits for the `oracles` job and holds the rows with
+-- `oracle_job = true`; `gates-early` waits for the compiler alone and holds the rest.  A matrix key
+-- cannot vary what a job waits for, so there are two.
 --
--- A row is in exactly one of the two jobs.  `gates` needs the `oracles` job,
--- so it holds the rows with `oracle_job = true`; `gates-early` needs only the
--- compiler build and holds the rest.  Which job a row waits for is a `needs:`
--- line, which a matrix key cannot vary, and that is why there are two regions.
+-- A row's `pattern:` names each of its gates.  It is one YAML scalar in double quotes, with each
+-- name in single quotes for test/run_gates.sh.
 --
--- Marker convention, following `docs/README.md`'s (`test/gen_docs_index.sh`):
--- a GENERATED region is delimited by two YAML comment lines at the region's
--- own indent, the file is otherwise hand-written, and regeneration is
--- idempotent.  The drift check is `medaka gate ci --check`, which compares in
--- memory and writes nothing — NOT `make gen-ci && git diff --exit-code`, which
--- heals an uncommitted hand-edit inside the region before the diff can see it
--- and also fires on an edit outside the region.
---
--- ⚠️ PATTERN BYTE-ORDER IS NOT PRESERVED, ON PURPOSE.  ci.yml's rows were
--- hand-written as GLOBS (`'diff_compiler_lex*'`); the registry stores one
--- `shard` per gate and no globs, so the only thing derivable from it is the
--- resolved gate-NAME list.  The generated `pattern:` therefore names every
--- gate in the row literally, in registry declaration order.  What is preserved
--- is what run_gates.sh actually consumes: the SET of gates each row resolves
--- to (contract §7.2(b)).  Quoting is reproduced exactly and is load-bearing on
--- both layers — outer double quotes make one YAML scalar, inner single quotes
--- survive into `sh` unexpanded (run_gates.sh runs under dash).
---
--- ⚠️ THE NAMED-GATE STEPS ARE NOT GENERATED, AND THAT IS A MEASUREMENT, NOT AN
--- OMISSION.  `soundness`/`compiler-soundness`/`wasm` invoke gates by literal
--- name rather than through a shard pattern, and the registry cannot say which
--- job runs which: `shard = "other-job"` is one sentinel covering seven
--- different jobs (S-1's report §7).  The counterexample is exact —
--- check_fingerprint_parity and check_keyword_sync carry IDENTICAL values
--- in every scheduling field (`area = "types"`, `shard = "other-job"`,
--- `project = "compiler"`, `tiers = ["merge"]`, `cost = "cheap"`,
--- `kind = "exec"`), yet the first is a step of `compiler-soundness` under that
--- job's `needs.detect` guard and the second is a step of `soundness`, which
--- ci.yml documents as DELIBERATELY UNGUARDED ("guarding a doc gate on
--- docs_only would skip it on precisely the PRs it exists to police").
--- Generating those steps would mean hard-coding a job -> gate-name table HERE,
--- which relocates the authority from ci.yml into this file without making the
--- registry the source of truth — strictly worse than the hand-written steps it
--- would replace.  Their coverage is a reachability question
--- (`diff_compiler_ci_shard_coverage.sh` already counts a literal name in a
--- step as covering that gate), not a placement one, and it belongs to S-4.
---
--- Byte-determinism: every list below is a fold over FILE ORDER (the registry's
--- own `[[shard]]` and `[[gate]]` order) — no sort, no locale-sensitive
--- comparison, nothing read from the environment.  `make gen-ci` still exports
--- `LC_ALL=C` as `test/gen_docs_index.sh` does, so the two generators keep one
--- story about reproducibility even though this one has no `sort` to pin.
+-- The steps of the other jobs that run a gate by its name are written by hand.  The registry says
+-- of such a gate that it is in `other-job`, and not in which one.  That each of those gates has a
+-- step is checked by test/diff_compiler_ci_shard_coverage.sh.
 
--- The workflow file, and the region markers inside it.  Both markers are
--- matched as WHOLE LINES at the matrix's own indent, so a mention of either
--- string in prose elsewhere in the file cannot be mistaken for the region.
+-- The workflow, and the marker lines in it.  A marker is matched as a whole line, indent and
+-- all, so prose that mentions one is not taken for it.
 ciWorkflowRel : String
 ciWorkflowRel = ".github/workflows/ci.yml"
 
@@ -98,37 +58,25 @@ ciEarlyEnd : String
 ciEarlyEnd = "          # GENERATED:END early-gates-matrix"
 
 -- One line of a row's placement prose, as a YAML comment at the field indent.
--- A blank prose line becomes a bare `#`, never `# ` — a trailing space is
--- invisible in review and would make the output differ from a hand-edit.
 ciProseLine : String -> String
 ciProseLine "" = "            #"
 ciProseLine l = "            # \{l}"
 
--- Drop the single empty segment `splitNl` leaves for a file's trailing
--- newline.  A prose file with a genuine blank LAST line would lose it; that is
--- the same normalization every other consumer of these files applies, and a
--- trailing blank comment line carries nothing.
+-- Without the empty line `splitNl` leaves after a file's last newline.
 dropTrailBlank : List String -> List String
 dropTrailBlank [] = []
-dropTrailBlank (x :: [])
-  | x == "" = []
-  | otherwise = [x]
+dropTrailBlank [""] = []
 dropTrailBlank (x :: xs) = x :: dropTrailBlank xs
 
 -- `'a' 'b' 'c'` — the inner single-quoted token list of a row's pattern.
 ciQuotedNames : List Gate -> String
-ciQuotedNames [] = ""
-ciQuotedNames (g :: []) = "'\{g.name}'"
-ciQuotedNames (g :: gs) = "'\{g.name}' \{ciQuotedNames gs}"
+ciQuotedNames gs = joinSpace (map (g => "'\{g.name}'") gs)
 
 -- The gates of one row, in registry order.
 ciShardGates : String -> List Gate -> List Gate
 ciShardGates nm gs = filterList (g => (g : Gate).shard == nm) gs
 
--- A `"1"` matrix key is emitted ONLY when the option is on — ci.yml omits the
--- key entirely when off, and that asymmetry is the file's convention, not the
--- registry's (`shardBool` insists the boolean is present in the registry for
--- exactly this reason).
+-- A matrix key of an option that is on; ci.yml leaves the key out when it is off.
 ciOptLine : String -> Bool -> List String
 ciOptLine _ False = []
 ciOptLine key True = ["            \{key}: \"1\""]
@@ -142,10 +90,8 @@ ciRowLines rowGates prose sh =
     ++ ciOptLine "wasm_arm" sh.wasmArm
     ++ ciOptLine "oracle_job" sh.oracleJob
 
--- Build one row, reading its prose file.  A row with NO gates is a hard error:
--- ci.yml's own `plan` step fails such a shard with `::error::pattern matched NO
--- gates`, and emitting the empty pattern that produces it would be generating
--- a known-broken file.
+-- One row.  A row with no gate is an error here, since the job of a row with an empty pattern
+-- fails.
 ciOneRow : String -> List Gate -> Shard -> <IO> Result String (List String)
 ciOneRow root gates sh = match ciShardGates sh.name gates
   [] =>
@@ -157,43 +103,25 @@ ciOneRow root gates sh = match ciShardGates sh.name gates
         "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostTextAt (joinPath root sh.rationale) m}"
     Ok src => Ok (ciRowLines rowGates (dropTrailBlank (splitNl src)) sh)
 
-ciRowsLoop : String ->
-  List Gate ->
-  List Shard ->
-  List String ->
-  <IO> Result String (List String)
-ciRowsLoop root gates xs0 acc0 = go xs0 acc0
-  where
-    go [] acc = Ok (reverseL acc)
-    go (sh :: shs) acc = match ciOneRow root gates sh
-      Err m => Err m
-      Ok ls => go shs (reverseL ls ++ acc)
+ciRows : String -> List Gate -> List Shard -> <IO> Result String (List String)
+ciRows root gates shs =
+  map (flatMap identity) (traverse (ciOneRow root gates) shs)
 
--- Whether a row belongs to the `gates` job, which waits for the `oracles` job.
-ciWaits : Shard -> Bool
-ciWaits sh = sh.oracleJob
-
--- Is every gate's `shard` either a declared row or the `other-job` sentinel?
--- A typo'd shard name would otherwise drop that gate from the matrix SILENTLY
--- — the gate stays in the registry, answers `gate list`, and runs nowhere.
+-- Whether [nm] is a declared row or `other-job`.  A gate with any other `shard` would be in no
+-- matrix, and nothing would run it.
 ciKnownShard : List Shard -> String -> Bool
-ciKnownShard _ "other-job" = True
-ciKnownShard [] _ = False
-ciKnownShard (sh :: shs) nm = sh.name == nm || ciKnownShard shs nm
+ciKnownShard shs nm = nm == "other-job" || anyList (sh => sh.name == nm) shs
 
 ciUnknownShards : List Shard -> List Gate -> List String
-ciUnknownShards _ [] = []
-ciUnknownShards shs (g :: gs)
-  | ciKnownShard shs g.shard = ciUnknownShards shs gs
-  | otherwise = "\{g.name} (shard '\{g.shard}')" :: ciUnknownShards shs gs
+ciUnknownShards shs gs =
+  map
+    (g => "\{g.name} (shard '\{g.shard}')")
+    (filterList (g => not (ciKnownShard shs g.shard)) gs)
 
 -- ── Splicing the region ─────────────────────────────────────────────────────
 
 ciCountLine : String -> List String -> Int
-ciCountLine _ [] = 0
-ciCountLine want (l :: ls)
-  | l == want = 1 + ciCountLine want ls
-  | otherwise = ciCountLine want ls
+ciCountLine want ls = count (== want) ls
 
 ciIndexOf : String -> List String -> Int -> Int
 ciIndexOf _ [] _ = -1
@@ -201,12 +129,8 @@ ciIndexOf want (l :: ls) i
   | l == want = i
   | otherwise = ciIndexOf want ls (i + 1)
 
--- Copy from the END marker `end` onward, verbatim.
 ciAfterEnd : String -> List String -> List String
-ciAfterEnd _ [] = []
-ciAfterEnd end (l :: ls)
-  | l == end = l :: ls
-  | otherwise = ciAfterEnd end ls
+ciAfterEnd end ls = dropWhile (/= end) ls
 
 ciSpliceGo : String -> String -> List String -> List String -> List String
 ciSpliceGo begin end gen xs0 = go xs0
@@ -216,9 +140,8 @@ ciSpliceGo begin end gen xs0 = go xs0
       | l == begin = l :: gen ++ ciAfterEnd end ls
       | otherwise = l :: go ls
 
--- The markers `begin` and `end` must appear EXACTLY once each, in order.
--- Anything else is a malformed file, and splicing it would quietly drop or
--- duplicate the region.
+-- The lines [src] with those between the markers [begin] and [end] replaced by [gen].  Each
+-- marker must be there once, in that order.
 ciSpliceRegion : String ->
   String ->
   List String ->
@@ -248,12 +171,12 @@ ciSplice : List String ->
   List String ->
   Result String (List String)
 ciSplice late early src
-  | isEmptyStrs late =
+  | isEmpty late =
     Err
       "medaka gate ci: no [[shard]] row has oracle_job = true, so the `gates` job of \{ciWorkflowRel} would have an empty matrix"
-  | isEmptyStrs early && not (ciHasEarlyRegion src) =
+  | isEmpty early && not (ciHasEarlyRegion src) =
     ciSpliceRegion ciMatrixBegin ciMatrixEnd late src
-  | isEmptyStrs early =
+  | isEmpty early =
     Err
       "medaka gate ci: no [[shard]] row has oracle_job = false, so the `gates-early` job of \{ciWorkflowRel} would have an empty matrix"
   | otherwise = do
@@ -286,49 +209,37 @@ parseCiArgs ("--check" :: rest) acc =
   parseCiArgs rest CiArgs { acc | check = True }
 parseCiArgs (a :: _) _ = Err "medaka gate ci: unexpected argument: \{a}"
 
--- `<MEDAKA_ROOT>/.github/workflows/ci.yml` unless --workflow overrides it —
--- the same exe-relative resolution `registryPath` uses, for the same reason.
+-- The workflow of the installed tree, unless `--workflow` names another.
 ciWorkflowPath : Option String -> String -> String
 ciWorkflowPath (Some p) _ = p
 ciWorkflowPath None root = joinPath root ciWorkflowRel
 
--- Everything that can go wrong before a byte is written, as one `Result`, so
--- the command keeps `emit`'s single exit site.
+-- The text of the workflow with both regions made anew.
 ciNewText : String -> String -> String -> String -> <IO> Result String String
-ciNewText root regPath regSrc wfSrc = match parseRegistry regSrc
-  Err m => Err "medaka gate ci: \{m}"
-  Ok gates => match parseShards regSrc
-    Err m => Err "medaka gate ci: \{m}"
-    Ok shs => match ciUnknownShards shs gates
-      [] => do
-        late <- ciRowsLoop root gates (filterList ciWaits shs) []
-        early <- ciRowsLoop
-          root
-          gates
-          (filterList (sh => not (ciWaits sh)) shs)
-          []
-        map joinNl (ciSplice late early (splitNl wfSrc))
-      bad =>
-        Err
-          "medaka gate ci: \{regPath}: gate(s) name a shard with no [[shard]] row: \{joinSpace bad}"
+ciNewText root regPath regSrc wfSrc = do
+  gates <- saidBy "ci" (parseRegistry regSrc)
+  shs <- saidBy "ci" (parseShards regSrc)
+  match ciUnknownShards shs gates
+    [] => do
+      let (waiting, early) = partition (sh => sh.oracleJob) shs
+      lateRows <- ciRows root gates waiting
+      earlyRows <- ciRows root gates early
+      map joinNl (ciSplice lateRows earlyRows (splitNl wfSrc))
+    bad =>
+      Err
+        "medaka gate ci: \{regPath}: gate(s) name a shard with no [[shard]] row: \{joinSpace bad}"
 
--- Write only on a real change: an unconditional write would touch the file's
--- mtime on every no-op run, and `make gen-ci` is meant to be free to re-run.
-ciWrite : String -> String -> String -> <IO> Unit
+-- Writes [out], unless the file already holds it: a run that changes nothing leaves the file's
+-- time alone.
+ciWrite : String -> String -> String -> <IO> Result String String
 ciWrite wfPath wfSrc out
-  | out == wfSrc = putStr "medaka gate ci: \{wfPath} already up to date\n"
+  | out == wfSrc = Ok "medaka gate ci: \{wfPath} already up to date\n"
   | otherwise = match rewriteSource wfPath wfSrc out
     Err m =>
-      emit
-        (Err "medaka gate ci: cannot write \{wfPath}: \{hostTextAt wfPath m}")
-    Ok _ => putStr "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
+      Err "medaka gate ci: cannot write \{wfPath}: \{hostTextAt wfPath m}"
+    Ok _ => Ok "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
 
--- The first line at which the on-disk file and the regenerated text part
--- company, rendered for a human.  `ciNewText` copies everything before the
--- BEGIN marker and everything from the END marker onward VERBATIM
--- (`ciSpliceGo`/`ciAfterEnd`), so any line this reports is necessarily inside
--- the generated region: an edit outside it appears identically on both sides
--- and can never be the first difference.
+-- The first line at which the file and the generated text differ.
 export
 ciDiffAt : List String -> List String -> Int -> String
 ciDiffAt [] [] _ = "  (the two texts differ only in trailing newline)"
@@ -341,12 +252,8 @@ ciDiffAt (d :: ds) (g :: gs) n
   | otherwise =
     "  line \{intToString n}:\n    on disk:   \{d}\n    generated: \{g}"
 
--- `--check`: the SAME comparison `ciWrite` makes, with no write and no shell
--- out to `git diff`.  Two reasons it is not "regenerate, then `git diff`":
--- writing first HEALS an uncommitted hand-edit inside the region before the
--- diff can see it (the check then passes having destroyed the edit), and
--- `git diff` on the whole file also fires on an uncommitted edit OUTSIDE the
--- region, which this check by construction does not (see `ciDiffAt`).
+-- `--check`: whether `ciWrite` would write, without writing.  Writing and then asking `git diff`
+-- would undo an edit inside the region before it was seen, and would report one outside it.
 ciCheckResult : String -> String -> String -> Result String String
 ciCheckResult wfPath wfSrc out
   | out == wfSrc = Ok "medaka gate ci: \{wfPath} already up to date\n"
@@ -367,21 +274,16 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
   check = False,
 }
   Err m => emit (Err m)
-  Ok a =>
-    let root = installedRoot ()
-    let regPath = registryPath a.registry
-    let wfPath = ciWorkflowPath a.workflow root
-    match readFile regPath
-      Err m => emit (Err (registryReadError "ci" m))
-      Ok regSrc => match readFile wfPath
-        Err m =>
-          emit
-            (Err
-              "medaka gate ci: cannot read \{wfPath}: \{hostTextAt wfPath m}")
-        Ok wfSrc => match ciNewText root regPath regSrc wfSrc
-          Err m => emit (Err m)
-          Ok out =>
-            if a.check then
-              emit (ciCheckResult wfPath wfSrc out)
-            else
-              ciWrite wfPath wfSrc out
+  Ok a => emit (ciOutput a)
+
+ciOutput : CiArgs -> <IO> Result String String
+ciOutput a = do
+  let root = installedRoot ()
+  let regPath = registryPath a.registry
+  let wfPath = ciWorkflowPath a.workflow root
+  regSrc <- readRegistry "ci" regPath
+  wfSrc <- mapErr
+    (m => "medaka gate ci: cannot read \{wfPath}: \{hostTextAt wfPath m}")
+    (readFile wfPath)
+  out <- ciNewText root regPath regSrc wfSrc
+  if a.check then ciCheckResult wfPath wfSrc out else ciWrite wfPath wfSrc out

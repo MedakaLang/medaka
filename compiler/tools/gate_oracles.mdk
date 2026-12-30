@@ -1,164 +1,124 @@
 -- The oracle binaries gates read: which ones a gate names, which ones `test/build_oracles.sh`
 -- knows, and the refusal to run a gate whose oracle is older than the source.
 
-import tools.gate_answer.{isEmptyStrs, indentedNames, nonBlank}
-import tools.gate_registry.{
-  Gate,
-  parseRegistry,
-}
-import tools.gate_pack.{
-  balOtherJob,
-}
+import tools.gate_answer.{indentedNames, nonBlank}
+import tools.gate_registry.{Gate, parseRegistry}
+import tools.gate_pack.{balOtherJob}
 import support.util.{
-  envOr,
-  contains,
-  endsWith,
-  filterList,
-  joinNl,
-  listLen,
-  sortUniqS,
-  splitNl,
-  startsWith,
+  envOr, contains, endsWith, filterList, joinNl, listLen, sortUniqS, splitNl
 }
-import string.{
-  trimAscii,
-}
+import string.{stripPrefix}
 
---
--- A stale oracle does not fail — it LIES, and its ordinary-looking FAIL is
--- indistinguishable from a real regression (test/run_gates.sh:183-298 tells the
--- three incidents).  So: refuse, name the probes, print the NARROW per-probe
--- rebuild command.
---
--- ⚠️ DISABLED WHEN `CI` IS SET, ON PURPOSE — this reproduces run_gates.sh:215
--- (`[ -z "${CI:-}" ]`) rather than dropping it.  CI restores test/bin from a
--- cache keyed on a CONTENT HASH of compiler/stdlib/runtime, which is strictly
--- stronger than an mtime comparison, while `actions/checkout` stamps fresh
--- mtimes on the sources — so mtime says "stale" about oracles proven current
--- and would red-light every shard.  Keep the weak local heuristic for local
--- trees; defer to the strong signal where it exists.
---
--- Like run_gates.sh, this ALSO scrapes `test/bin/<name>` out of each selected
--- gate's own script text, unioned with the registry's `oracles` field (S-2).
--- The registry field alone is not enough: it is deliberately FILTERED to
--- names build_oracles.sh's ENTRIES can build (S-2's `oracles = scrape ∩
--- ENTRIES`) — correct for driving builds, but a `test/bin/<name>` the filter
--- dropped (the wasm probes, mostly) is still a real binary a gate's script
--- can open, and staleness is about "is this specific binary current", not
--- "who builds it".  That second question belongs to `verify`'s EXISTENCE
--- check (`knownOracles`/`foreignOracles`, S-4) — which stays filtered on
--- purpose; do not conflate the two.
+-- ── what the gates read ─────────────────────────────────────────────────────
+
+-- The names after `test/bin/` in one gate script's text, as test/run_gates.sh
+-- scrapes them.
+scrapedOraclesIn : String -> <IO> List String
+scrapedOraclesIn scriptPath =
+  match runCommand "grep" ["-ohE", "test/bin/[a-z_0-9]+", scriptPath]
+    Err _ => []
+    Ok (_, out, _) =>
+      map
+        (p => optionOr p (stripPrefix "test/bin/" p))
+        (filterList nonBlank (splitNl out))
+
+-- Every oracle binary the selected gates read.  A row's `oracles` holds only the
+-- names test/build_oracles.sh can build, so the scripts' own text is read too: a
+-- gate can open a binary another script builds.  Binaries no selected gate reads
+-- are left out, since the wasm probes are routinely older than the source.
+selectedOracles : String -> List Gate -> <IO> List String
+selectedOracles root gs =
+  sortUniqS
+    (flatMap (g => g.oracles) gs
+      ++ flatMap (g => scrapedOraclesIn "\{root}/\{g.run}") gs)
+
+-- What `gate balance` and `gate budget` price a row's oracle builds from: what
+-- each gate of a matrix row reads, by the gate's name.  A registry that does not
+-- parse yields nothing here; `balNewText` reports the parse error.
+export
+balGateOracles : String -> String -> <IO> List (String, List String)
+balGateOracles root regSrc = match parseRegistry regSrc
+  Err _ => []
+  Ok gates =>
+    map
+      (g => (g.name, sortUniqS (scrapedOraclesIn "\{root}/\{g.run}")))
+      (filterList (g => g.shard /= balOtherJob) gates)
+
+-- ── what test/build_oracles.sh builds ───────────────────────────────────────
+
+-- The oracle names the script can build.
+export
+knownOracles : String -> <IO> List String
+knownOracles root = listedOracles root "--list"
+
+-- The ones of them the multicall oracle serves: no CI row builds them, and one
+-- rebuild refreshes them all.
+export
+multicallOracles : String -> <IO> List String
+multicallOracles root = listedOracles root "--multicall-names"
+
+listedOracles : String -> String -> <IO> List String
+listedOracles root listFlag =
+  match runCommand "sh" ["\{root}/test/build_oracles.sh", listFlag]
+    Err _ => []
+    Ok (_, out, _) => filterList nonBlank (splitNl out)
+
+-- ── the refusal of a stale oracle ───────────────────────────────────────────
 
 hasSourceExt : String -> Bool
 hasSourceExt p = endsWith ".mdk" p || endsWith ".c" p || endsWith ".h" p
 
+-- The newest modification time of a source file at or under [path], or [acc].
 newestMtimeIn : String -> Float -> <IO> Float
 newestMtimeIn path acc = match statFile path
   Err _ => acc
   Ok (_, isDir, _, mt) =>
     if isDir then match listDir path
       Err _ => acc
-      Ok names => newestMtimeEntries path names acc
+      Ok names => fold (t n => newestMtimeIn "\{path}/\{n}" t) acc names
     else if hasSourceExt path && mt > acc then
       mt
     else
       acc
 
-newestMtimeEntries : String -> List String -> Float -> <IO> Float
-newestMtimeEntries _ [] acc = acc
-newestMtimeEntries dir (n :: rest) acc =
-  newestMtimeEntries dir rest (newestMtimeIn "\{dir}/\{n}" acc)
-
--- The same source set run_gates.sh scans: compiler/ and stdlib/ *.mdk, plus
--- runtime/ *.c and *.h.
 newestSourceMtime : String -> <IO> Float
 newestSourceMtime root =
-  let a = newestMtimeIn "\{root}/compiler" 0.0
-  let b = newestMtimeIn "\{root}/stdlib" a
-  newestMtimeIn "\{root}/runtime" b
+  fold
+    (t dir => newestMtimeIn "\{root}/\{dir}" t)
+    0.0
+    ["compiler", "stdlib", "runtime"]
 
--- Every oracle the SELECTED gates read, deduped — never all of test/bin.  The
--- wasm probes are built by a different script and are routinely older than
--- source; complaining about one a run never opens is how this check gets
--- switched off wholesale.
-selectedOracles : List Gate -> List String
-selectedOracles [] = []
-selectedOracles (g :: gs) = g.oracles ++ selectedOracles gs
-
--- The unfiltered scrape, mirroring run_gates.sh's own
--- `grep -ohE 'test/bin/[a-z_0-9]+' "$g" | sed 's|test/bin/||'` over one gate
--- script's text.
-binTokenPrefix : String
-binTokenPrefix = "test/bin/"
-
-stripBinPrefix : String -> String
-stripBinPrefix s =
-  if startsWith binTokenPrefix s then
-    stringSlice (stringLength binTokenPrefix) (stringLength s) s
-  else
-    s
-
-scrapedOraclesIn : String -> <IO> List String
-scrapedOraclesIn scriptPath =
-  match runCommand "grep" ["-ohE", "test/bin/[a-z_0-9]+", scriptPath]
-    Err _ => []
-    Ok (_, out, _) => map stripBinPrefix (filterList nonBlankLine (splitNl out))
-
-nonBlankLine : String -> Bool
-nonBlankLine s = trimAscii s /= ""
-
-scrapedOracles : String -> List Gate -> <IO> List String
-scrapedOracles _ [] = []
-scrapedOracles root (g :: gs) =
-  scrapedOraclesIn "\{root}/\{g.run}" ++ scrapedOracles root gs
-
--- What `gate balance` and `gate budget` price a row's oracle builds from:
--- each schedulable gate's scrape, by registry name — `build_oracles.sh --for`'s
--- own derivation, which `gate_pack` then keeps to `knownOracles`.  A registry
--- that does not parse yields nothing here; `balNewText` reports the parse error.
-export
-balGateOracles : String -> String -> <IO> List (String, List String)
-balGateOracles root regSrc = match parseRegistry regSrc
-  Err _ => []
-  Ok gates => balScrapeEach root gates
-
-balScrapeEach : String -> List Gate -> <IO> List (String, List String)
-balScrapeEach _ [] = []
-balScrapeEach root (g :: gs)
-  | g.shard == balOtherJob = balScrapeEach root gs
-  | otherwise =
-    (g.name, sortUniqS (scrapedOraclesIn "\{root}/\{g.run}"))
-      :: balScrapeEach root gs
-
--- MISSING is not stale — the gate's own "oracle not built" exit-2 owns that
--- case and says so in its own words.
+-- The oracles older than the source.  A stale oracle's failure looks like a
+-- regression of the compiler, so a run that would read one is refused.  One that
+-- was never built is not stale: its gate says so itself.
+--
+-- Not asked when `CI` is set: CI restores the oracles from a cache keyed by the
+-- content of the sources, and a checkout gives every source a fresh time.
 staleOf : String -> Float -> List String -> <IO> List String
-staleOf root newest oracles = go oracles
-  where
-    go [] = []
-    go (o :: os) =
-      let rest = go os
-      match statFile "\{root}/test/bin/\{o}"
-        Err _ => rest
-        Ok (_, _, _, mt) => if mt < newest then o :: rest else rest
+staleOf root newest oracles =
+  filter
+    (o => match statFile "\{root}/test/bin/\{o}"
+      Err _ => False
+      Ok (_, _, _, mt) => mt < newest)
+    oracles
 
+-- The rebuild commands for the stale names, [mc] being the names the multicall
+-- oracle serves: one rebuild refreshes all of those, and every other name is
+-- rebuilt alone.
 staleBannerLines : List String -> List String -> List String
 staleBannerLines mc stale =
   let served = filterList (o => contains o mc) stale
   let multi =
-    if isEmptyStrs served then
+    if isEmpty served then
       []
     else
       [
         "    FORCE=1 sh test/build_oracles.sh --build-multicall   # \{intToString (listLen served)} multicall-served name(s)",
       ]
-  multi ++ staleSingleLines (filterList (o => not (contains o mc)) stale)
-
-staleSingleLines : List String -> List String
-staleSingleLines [] = []
-staleSingleLines (o :: os) =
-  "    FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one \{o}"
-    :: staleSingleLines os
+  multi
+    ++ map
+      (o => "    FORCE=1 JOBS=1 sh test/build_oracles.sh --build-one \{o}")
+      (filterList (o => not (contains o mc)) stale)
 
 staleBanner : List String -> List String -> String
 staleBanner mc stale =
@@ -186,37 +146,16 @@ staleBanner mc stale =
         ""
       ])
 
--- run_gates.sh's `[ -z "${VAR:-}" ]`: SET-BUT-EMPTY counts as unset.
+-- Whether the environment variable [name] is set, and not to nothing.
 envSet : String -> <IO> Bool
 envSet name = envOr name "" /= ""
 
+-- What to print instead of running [gs], or none: [off] is `--no-stale-check`.
 export
 staleRefusal : Bool -> String -> List Gate -> <IO> Option String
-staleRefusal True _ _ = None
-staleRefusal False root gs =
-  if envSet "CI" || envSet "NO_STALE_CHECK" then
+staleRefusal off root gs =
+  if off || envSet "CI" || envSet "NO_STALE_CHECK" then
     None
-  else
-    let names = sortUniqS (selectedOracles gs ++ scrapedOracles root gs)
-    let newest = newestSourceMtime root
-    match staleOf root newest names
-      [] => None
-      stale => Some (staleBanner (multicallOracles root) stale)
-
--- Check 3: every non-empty oracle name is one of build_oracles.sh's own
--- ENTRIES (via its `--list` mode — no clang/libgc needed, builds nothing).
-export
-knownOracles : String -> <IO> List String
-knownOracles root =
-  match runCommand "sh" ["\{root}/test/build_oracles.sh", "--list"]
-    Err _ => []
-    Ok (_, out, _) => filterList nonBlank (splitNl out)
-
--- The ENTRIES names the multicall oracle serves (`--multicall-names`): no CI
--- row builds them, and one rebuild refreshes them all.
-export
-multicallOracles : String -> <IO> List String
-multicallOracles root =
-  match runCommand "sh" ["\{root}/test/build_oracles.sh", "--multicall-names"]
-    Err _ => []
-    Ok (_, out, _) => filterList nonBlank (splitNl out)
+  else match staleOf root (newestSourceMtime root) (selectedOracles root gs)
+    [] => None
+    stale => Some (staleBanner (multicallOracles root) stale)

@@ -1,34 +1,15 @@
-{- gate_cmd.mdk — `medaka gate`, the gate-registry driver (#2176, epic #2182).
+{- | `medaka gate`: its help text, `gate list`, and the choice of the subcommand.
 
-   Four commands: `medaka gate list [<selector>...] [--json]` (the read path —
-   the registry schema `test/gates.toml`, a reader for it, and the selector
-   language live in the sibling `gate_registry.mdk`), `medaka gate run
-   [<selector>...]`, which EXECUTES the selected gates, `medaka gate verify`
-   (the drift gate: TEXT-ONLY, no build — every gate candidate
-   enrolled-or-ledgered, every entry's `run`/`oracles`/`corpus` targets exist,
-   every entry reachable by a selector, every `name` unique and inside a
-   charset safe to interpolate into YAML and into a shell word) and `medaka gate
-   explain <path>` (the reverse lookup: which entries does a CHANGED PATH
-   select, via which `sources` glob or `corpus` directory, and what the
-   registry-level fail-open policy says about it —
-   `docs/ops/GATE-REGISTRY-DESIGN.md` §2/§3).
+   Each other subcommand is a module: gate_run, gate_verify, gate_explain, gate_reach, gate_ci
+   and gate_balance.  The registry's schema and the selector language are in gate_registry.
 
-   For a `kind = "exec"` entry, `gate run` is a NEW WAY TO INVOKE a gate
-   script, not a new way for a gate to behave: every assertion in the script
-   and the meaning of every exit code it returns are untouched, and
-   `sh test/run_gates.sh` remains authoritative.  A `kind = "native"` entry has
-   no script at all — `gate run` compiles and runs its `_test.mdk` module
-   directly (`medaka test --native --json`) and grades the JSON envelope, so
-   for THAT kind `gate run` is the gate's only way to run, not a wrapper around
-   one.  Either way, what `gate run` adds around the underlying execution is the
-   SAME set of SERVICES — scratch-dir lifecycle, the stale-oracle refusal (exec
-   only), a timeout, separated stdout/stderr capture, and a machine-readable
-   timing report — provided once, natively, instead of re-hand-rolled per gate.
-   See the `gate run` section below. -}
+   `gate run` is another way to start a gate script, and changes nothing the script asserts:
+   it gives each gate a scratch directory, a timeout, its two output streams apart and a
+   timing report.  For a gate of `kind = "native"`, which is a test module, it is the only
+   way (docs/ops/GATE-REGISTRY-DESIGN.md). -}
 
 import tools.gate_answer.{
-  missingValueOverride, parseSelectors, registryPath, registryReadError, emit,
-  isEmptyStrs
+  missingValueOverride, parseSelectors, registryPath, readRegistry, saidBy, emit
 }
 import tools.gate_run.{runRunCmdBody}
 import tools.gate_verify.{verifyCmdBody}
@@ -57,12 +38,6 @@ import tools.gate_registry.{
   renderNames,
   joinSpace,
 }
-
--- `withStrictDash` (`args`): every `ArgSpec` in this file wraps its spec with
--- it so an undeclared `-x`-shaped token is rejected as an unknown flag rather
--- than silently accepted as a positional argument.
-
--- ── CLI ─────────────────────────────────────────────────────────────────────
 
 export
 gateHelpText : String
@@ -187,7 +162,6 @@ gateHelpText = stringConcat [
   "                     `Gate-Budget-Override:` trailers. Omit for none.\n"
 ]
 
--- Parsed `gate list` argv.
 data ListArgs = ListArgs {
   json : Bool,
   shards : Bool,
@@ -195,7 +169,6 @@ data ListArgs = ListArgs {
   selectors : List String,
 }
 
--- withStrictDash: see the note near the imports above.
 listArgSpec : ArgSpec
 listArgSpec =
   withStrictDash
@@ -221,44 +194,35 @@ parseListArgs argv = match parse listArgSpec argv
 listOutput : List String -> <IO> Result String String
 listOutput argv = do
   a <- parseListArgs argv
-  match parseSelectors a.selectors []
-    Err m => Err "medaka gate list: \{m}"
-    Ok sels =>
-      let path = registryPath a.registry
-      match readFile path
-        Err m => Err (registryReadError "list" m)
-        Ok src =>
-          if a.shards then
-            shardsOutput a.json a.selectors src
-          else match parseRegistry src
-            Err m => Err "medaka gate list: \{m}"
-            Ok gates =>
-              selectionOutput a.json a.selectors (selectGates sels gates) path
+  sels <- saidBy "list" (parseSelectors a.selectors)
+  let path = registryPath a.registry
+  src <- readRegistry "list" path
+  if a.shards then
+    shardsOutput a.json a.selectors src
+  else do
+    gates <- saidBy "list" (parseRegistry src)
+    selectionOutput a.json a.selectors (selectGates sels gates) path
 
--- `--shards` lists the MATRIX ROWS, which selectors do not range over — a
--- selector is a per-gate predicate, and silently ignoring one here would let
--- `list --shards area:eval` look like it had filtered something.
+-- `--shards` lists the rows of the matrix.  A selector picks gates, so one given here is an
+-- error and not ignored.
 shardsOutput : Bool -> List String -> String -> Result String String
 shardsOutput isJson tokens src
-  | not (isEmptyStrs tokens) =
+  | not (isEmpty tokens) =
     Err
       "medaka gate list: --shards takes no selectors (got: \{joinSpace tokens})"
-  | otherwise = match parseShards src
-    Err m => Err "medaka gate list: \{m}"
-    Ok shs =>
-      if isJson then
-        Ok (renderShardsJson shs ++ "\n")
-      else
-        Ok (renderShards shs)
+  | otherwise =
+    map
+      (shs => if isJson then renderShardsJson shs ++ "\n" else renderShards shs)
+      (saidBy "list" (parseShards src))
 
--- A selector that selects nothing is a HARD ERROR (see the module header).
+-- A selector that picks no gate is an error, as in `gate run`.
 selectionOutput : Bool ->
   List String ->
   List Gate ->
   String ->
   Result String String
 selectionOutput _ tokens [] path
-  | isEmptyStrs tokens = Err "medaka gate list: \{path} contains no gates"
+  | isEmpty tokens = Err "medaka gate list: \{path} contains no gates"
   | otherwise = Err "medaka gate list: no gates match: \{joinSpace tokens}"
 selectionOutput isJson _ (g :: gs) _ =
   if isJson then

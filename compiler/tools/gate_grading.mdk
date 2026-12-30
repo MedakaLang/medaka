@@ -587,7 +587,7 @@ siteError name c =
    ungraded site. `Unresolvable` is an import that names no module file at
    all: the analysis cannot see what it does, and saying so is the difference
    between "nothing to grade" and "nothing was looked at". -}
-export data ImportTarget = Followed String String | Elsewhere | Unresolvable
+data ImportTarget = Followed String String | Elsewhere | Unresolvable
 
 {- | The chunks the grading clause judges for one gate module: its own, plus
    those of every project-local module it imports, together with a message for
@@ -716,7 +716,6 @@ nativeGradeErrors root g
    sources in place of the tree, so which imports get followed, what a cycle
    or an unresolvable import says, and whose file:line a violation names are
    all checkable without a gate on disk. -}
-export
 gradeViolations : (String -> <IO> ImportTarget) ->
   String ->
   String ->
