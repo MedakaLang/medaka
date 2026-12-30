@@ -1,0 +1,173 @@
+-- The define of each impl group: one function for the clauses of a method at one
+-- instance.
+
+import backend.llvm_emit_calls.{wordProto}
+import backend.llvm_emit_expr.{emitFnBody, emitTailClauseTree}
+import backend.llvm_emit_impls.{
+  foreignImplGroup, hiddenImplGroup, implGroupScope, implGroupOrigin
+}
+import backend.llvm_emit_params.{
+  selfFnParamNames, implParamDecls, implParamEnvByPos, patPosTys, paramEnvByPos
+}
+import backend.llvm_emit_shapes.{firstClausePats, allClausesPVar, allPVar}
+import backend.llvm_emit_slots.{defaultReceiverOf}
+import backend.llvm_emit_state.{
+  selfFnParamPositions, setCurImplSelfFns, clearCurImplSelfFns, gapU,
+  TailDefine(..), Emit, ImplGroup(..)
+}
+import backend.llvm_emit_text.{
+  setScope, beginDefine, emit, DefineSite(..), defineHeader, closeDefine,
+  emitAsDeclares
+}
+import backend.llvm_emit_trmc.{tmcMarker, emitTrmcHeader, emitTrmcLoopBody}
+import backend.llvm_emit_types.{RawKind(..)}
+import backend.trmc_analysis.{isTrmcImpl}
+import backend.trmc_analysis.{methodSelf}
+import frontend.ast.{Lit(..), Pat, noDeclLoc}
+import ir.core_ir.{CExpr(..), CImplEntry, ifaceWordOfKey}
+import support.ordmap.{omEmpty}
+import support.util.{listLen}
+
+export
+emitImpls : Emit -> List CImplEntry -> Unit
+emitImpls e _ = emitGroups e !e.implGroups
+
+emitGroups : Emit -> List ImplGroup -> Unit
+emitGroups _ [] = ()
+emitGroups e (g :: rest) =
+  -- #2726: an impl group gets its OWN scope, not a module's.  Its module is not
+  -- in the emitter's inputs at all — `DImpl.implOrigin` is the identity of the
+  -- INTERFACE the impl names, not of the module that wrote the impl — and a
+  -- per-group scope is in any case more local than any bucket it could share.
+  setScope e (implGroupScope g)
+  e.symOrigin := implGroupOrigin g
+  -- PROGRAM half (issue #118): same treatment as a prelude fn bind — see emitFns.
+  let _ =
+    if foreignImplGroup e g then
+      ()
+    else if hiddenImplGroup e g then
+      emitAsDeclares e (_ => emitGroup e g)
+    else
+      emitGroup e g
+  emitGroups e rest
+
+export
+emitGroup : Emit -> ImplGroup -> Unit
+emitGroup e g =
+  e.defaultReceiver := defaultReceiverOf e g
+  emitGroupDefine e g
+  e.defaultReceiver := None
+
+emitGroupDefine : Emit -> ImplGroup -> Unit
+emitGroupDefine e (ImplGroup method tag key _ positions arity clauses fname) =
+  let selfFnPos = selfFnParamPositions e (ifaceWordOfKey key) method
+  setCurImplSelfFns e tag (selfFnParamNames clauses selfFnPos)
+  if trmcImplTry e fname method tag key positions arity clauses then
+    clearCurImplSelfFns e
+    ()
+  else
+    let _ = beginDefine e
+    defineHeader e TopLevelDefine fname (wordProto (implParamDecls arity 0))
+    emit e "entry:"
+    emitGroupBody e fname tag positions arity clauses
+    clearCurImplSelfFns e
+    closeDefine e
+    emit e ""
+
+-- native backend: set the self-returning-fn-param context for this impl body so
+-- `emitIndirect` types `f x` (a callback returning the container) as the impl's
+-- own type.  The self-fn positions come from the method's signature (keyed by
+-- iface, looked up from the resolved impl entry); their names are the PVar names
+-- the clauses bind at those positions.  (Set BEFORE choosing the TRMC vs ordinary
+-- body so a cons-head callback `f x` — e.g. `map`'s `f x :: …` — types correctly.)
+
+-- Phase 2 B-dispatch (TRMC-DESIGN.md): a DISPATCHED self-recursive cons/ctor-tail
+-- impl method (`map`/`filterMap`/`ap` over List, recursing via a `CMethod method
+-- (RKey tag)` node) is emitted as an O(1)-stack destination-passing loop, just like
+-- a top-level builder.  Scope: uniform-leading-dict impls (`dictUniformPairs`); a
+-- point-free eta-reshaped impl (`filter p = filterMap …`) is a single dispatched
+-- call, NOT cons-tail-recursive, so `trmcEligible` rejects it (stays ordinary).
+
+-- Phase 2 B-dispatch: try to emit an impl group as a TRMC destination-passing loop.
+-- Returns True (and emits the whole define) when the plan's verdict
+-- (`EmitPlan.trmc`) holds the group: uniform leading-dict count (dicts are admitted
+-- as ordinary loop slots) and cons/ctor-tail self-recursive via its own `CMethod
+-- method (RKey tag)` dispatch (`trmcEligible (SelfByMethod …)`).  Otherwise returns False so
+-- emitGroup falls back to the ordinary `emitGroupBody`.  The loop body reuses
+-- emitTrmcLoopBody verbatim (the shared Axis-A machinery); the impl path supplies the
+-- `@mdk_impl_<tag>_<method>` define name, the receiver-typed `aK` scrutinee env
+-- (`patPosTys`), and the SelfByMethod self-ref for the cons/ctor leaf's self-call
+-- recognition + the safety-critical `mentionsSelfMethod` disqualification.
+trmcImplTry : Emit ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List Int ->
+  Int ->
+  List (List Pat, CExpr) ->
+  Bool
+-- [key] is the instance's canonical key, the word its own self-calls route on;
+-- [tag] is its head tag, which types the receiver slots.
+trmcImplTry e fname method tag key positions arity clauses =
+  let self = methodSelf method key (firstClausePats clauses)
+  if isTrmcImpl e.trmc method key then
+    let slotTys = patPosTys tag positions arity 0
+    let (spats, sbody) = match clauses
+      (ps, b) :: _ => (ps, b)
+      [] => ([], CLit LUnit)
+    let single = listLen clauses == 1 && allClausesPVar clauses
+    tmcMarker e fname "trmc"
+    emitTrmcHeader e fname arity ""
+    emitTrmcLoopBody e self arity slotTys clauses single spats sbody noDeclLoc
+    closeDefine e
+    emit e ""
+    True
+  else
+    False
+
+emitGroupBody : Emit ->
+  String ->
+  String ->
+  List Int ->
+  Int ->
+  List (List Pat, CExpr) ->
+  Unit
+emitGroupBody e fname _ _ 0 [([], body)] =
+  emitFnBody e omEmpty (TailDefine fname 0 False RawWord) body
+emitGroupBody e _fname _ _ 0 _ =
+  gapU e "nullary impl group with more than one clause"
+-- Fast path: single-clause all-PVar impl (e.g. `append xs ys = xs ++ ys`).
+-- Build a typed env directly from param names × receiver type so that `++`/`::`
+-- operands inherit the correct LTy (LTStr/LTCon) from the impl head tag.
+-- The decision-tree path (emitClauseTree) loses this type info through the
+-- tuple-scrutinee indirection, whose `aK` slots are typed LTInt → ++ gaps.
+--
+-- NOTE: this dispatch is written with `if`-EXPRESSIONS (not a guarded match arm)
+-- so the emitter itself is self-compilable — the gap-tolerant bootstrap driver
+-- cannot lower a guarded match arm (it inserts a `store 0` placeholder, see the
+-- CTGuard arm of emitTree), which would silently blank this body in the native
+-- emitter.  The IR produced is byte-identical to the guarded form; only the
+-- source shape changes.  (The other compiler stages contain NO guarded matches
+-- for the same reason.)
+emitGroupBody e fname tag positions arity (clauses@[(pats, body)]) =
+  if allPVar pats then
+    let tyList = patPosTys tag positions (listLen pats) 0
+    let env = paramEnvByPos pats tyList 0
+    emitFnBody e env (TailDefine fname arity False RawWord) body
+  else
+    emitTailClauseTree
+      e
+      (implParamEnvByPos tag positions arity 0)
+      (TailDefine fname arity False RawWord)
+      arity
+      clauses
+      noDeclLoc
+emitGroupBody e fname tag positions arity clauses =
+  emitTailClauseTree
+    e
+    (implParamEnvByPos tag positions arity 0)
+    (TailDefine fname arity False RawWord)
+    arity
+    clauses
+    noDeclLoc
