@@ -9,37 +9,12 @@ import frontend.parse_cache.{notePreludeParse}
 import driver.diagnostics.{parseErrDiag}
 import driver.diag_text.{ppDiagCliSrc}
 
--- Reads a stdlib prelude file (stdlib/runtime.mdk or stdlib/core.mdk) and, on
--- failure, wraps the bare strerror `readFile` returns (e.g. "No such file or
--- directory") in an ACTIONABLE message naming the resolved path and the fix —
--- same style as the MEDAKA_WASM_EMITTER hint below.  Without this, a relocated
--- `medaka` binary with no exe-relative stdlib/ sibling (and no MEDAKA_ROOT set)
--- fails every subcommand with a bare, contextless "No such file or directory"
--- (#132) — the structural exe-relative/MEDAKA_ROOT lookup (above) is correct,
--- but a MISS gave the user nothing to act on.  Prelude reads only — a missing
--- USER file should keep reporting its own bare "No such file or directory:
--- <path>", which is already unambiguous.
--- A parse error in the prelude (stdlib/core.mdk or stdlib/runtime.mdk) would
--- otherwise surface as a bare unlocated `runtime error [E-PANIC]: parse error`: every
--- caller here parses the returned source with the PANICKING `parse`, so a syntax
--- error anywhere in the implicit prelude makes EVERY command die identically with
--- no file, no line, no mention of the prelude — the compiler looks "globally,
--- inexplicably broken" to whoever is editing core.mdk (#510).  Since every
--- command reads the prelude through THIS one function and already renders the
--- `Err` and exits nonzero, validate the parse HERE (via the non-panicking
--- `parseResult`) and, on failure, return the SAME located `file:L:C:` diagnostic
--- `medaka check` prints for a user file — rendered through the shared
--- `parseErrDiag`/`ppDiagCliSrc` machinery — plus a context line naming it as the
--- prelude.  Same shape as the #892 fix for `medaka test`.
+-- The text of the prelude file [path], or an error that names the file and says how to point
+-- medaka at its stdlib.
 --
--- #2234: that validating parse is no longer EXTRA.  Discarding its decls
--- (`Ok _ => Ok src`) and re-parsing the source three more times
--- downstream costs 54.15% of a hello-world `medaka check`, parsing the two
--- prelude files four times each.  The `Ok` payload is published to the
--- prelude parse memo (`frontend/parse_cache.mdk`), so this validation IS the one
--- parse and every downstream `parsePrelude` hits it.  Keep the return type as the
--- SOURCE text: eleven call-site pairs and the whole `analyzeFrom` surface consume
--- it as a String, and the memo reaches them without re-signing any of them.
+-- The text is parsed here, so that a mistake in the prelude is a located diagnostic: its
+-- readers parse it with a parser that panics.  The declarations go to the prelude parse memo
+-- (frontend/parse_cache.mdk), which serves every later parse of the text.
 export
 readPreludeFile : String -> <IO> Result String String
 readPreludeFile path = do

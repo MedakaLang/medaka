@@ -1,6 +1,6 @@
 -- The packages and foreign libraries of a build, judged before its emitter runs.
 
-import driver.build_request.{BuildPaths(..)}
+import driver.build_request.{BuildPaths(..), BuildRun(..)}
 import driver.clang_flags.{probeClang, clangMissingError}
 import driver.build_output.{couldNotWrite}
 import support.diag_codes.{DiagCode(..)}
@@ -68,19 +68,18 @@ linkedLibraries stdlibDir input = do
 -- front gate that selects this route, not the absence of a graph: the `--json`
 -- route's `Ok None` leaves a fault of the packages to its child.
 export
-linkInputsOf : Option GateAsk ->
-  BuildPaths ->
-  String ->
-  EntryPlace ->
-  <IO> Result String (String, LinkPlan)
-linkInputsOf None _ _ place = do
-  g <- targetGraph place.epStdlibDir place.epInput
-  planOfGraph place.epHome g
-linkInputsOf frontGate paths tmpDir place = match judgedFirst frontGate place
-  Err status => Err status
-  -- The `--json` route leaves a fault of the packages to its child.
-  Ok None => Ok (place.epHome, emptyLinkPlan)
-  Ok (Some g) => judgedPlanOf (PlanSite paths.bpCc tmpDir place.epHome) g
+linkInputsOf : BuildRun -> EntryPlace -> <IO> Result String (String, LinkPlan)
+linkInputsOf run place
+  | isNone run.brGate = do
+    g <- targetGraph place.epStdlibDir place.epInput
+    planOfGraph place.epHome g
+  | otherwise = match judgedFirst run.brGate place
+    Err status => Err status
+    -- The `--json` route leaves a fault of the packages to its child.
+    Ok None => Ok (place.epHome, emptyLinkPlan)
+    Ok (Some g) =>
+      let site = PlanSite run.brPaths.bpCc run.brTmpDir place.epHome
+      judgedPlanOf site g
 
 -- The root package's directory and the libraries of the link of the packages
 -- [g]; [home] stands for a graph with no root.
@@ -109,7 +108,7 @@ judgedPlanOf site g = do
   let manifest = "\{root}/medaka.toml"
   if not (isEmpty plan.lpLibs) && isNone (probeClang site.psCc) then
     Err (clangMissingError site.psCc)
-  else match foreignLibErr site.psCc site.psTmpDir manifest plan.lpLibs
+  else match foreignLibErr site manifest plan.lpLibs
     Some why => Err why
     None => Ok (root, plan)
 
@@ -126,54 +125,32 @@ libLinkFlags (lib :: rest) =
       ["-L\{lib.flDir}", "-l\{lib.flName}"]
   here ++ libLinkFlags rest
 
--- Pre-link existence probe for each foreign library; `None` when all
--- resolve.  WHY A PROBE AND NOT STDERR-SCRAPING: `ld: library not found for
--- -lfoo` is one of several per-platform, per-linker spellings, and by the time
--- it appears it is mixed into whatever else the real link reported — matching
--- on it is a guess about someone else's wording.  WHY NOT AN fileExists SWEEP
--- of a guessed `lib<name>.{so,dylib,a}` under a guessed set of directories: the
--- linker's own search order (sysroot, -L, default dirs, per-distro multiarch
--- paths) is not reconstructible from Medaka, so such a check would report
--- "missing" for libraries that link fine.  Asking the ACTUAL linker to link an
--- empty `main` against exactly this one library answers the exact question the
--- real link will ask, deterministically, with no wording dependency — and the
--- diagnostic below is then ours, not clang's.
---
--- Cost: one trivial clang invocation per library.  A build whose packages
--- declare none pays nothing (the [] clause returns before the probe source is
--- even written).  [rootManifest] is the root package's manifest.
-foreignLibErr : String ->
-  String ->
-  String ->
-  List ForeignLib ->
-  <IO> Option String
-foreignLibErr _ _ _ [] = None
-foreignLibErr cc tmpDir rootManifest libs =
-  let probeC = joinPath tmpDir "ffi_lib_probe.c"
+-- The first library of [libs] the linker does not find, as the build's error, or `None`.
+-- Each is asked of the linker itself, with an empty `main` linked against that library
+-- alone.  A linker's own words for a missing library differ by platform and arrive mixed
+-- with whatever else the real link reports, and its search order (sysroot, `-L`, default
+-- directories, multiarch paths) cannot be worked out from here, so neither its error text nor
+-- a look at the file system answers this.  [rootManifest] is the root package's manifest.
+foreignLibErr : PlanSite -> String -> List ForeignLib -> <IO> Option String
+foreignLibErr _ _ [] = None
+foreignLibErr site rootManifest libs =
+  let probeC = joinPath site.psTmpDir "ffi_lib_probe.c"
   match writeFile probeC "int main(void) { return 0; }\n"
     Err e => Some (couldNotWrite "the foreign-library probe source" e)
-    Ok _ => foreignLibErrGo cc tmpDir rootManifest probeC libs
-
-foreignLibErrGo : String ->
-  String ->
-  String ->
-  String ->
-  List ForeignLib ->
-  <IO> Option String
-foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
+    Ok _ => go probeC libs
   where
-    go [] = None
-    go (lib :: rest) =
-      let probeOut = joinPath tmpDir "ffi_lib_probe.out"
-      match runCommand cc ([probeC, "-o", probeOut] ++ libLinkFlags [lib])
+    go _ [] = None
+    go probeC (lib :: rest) =
+      let probeOut = joinPath site.psTmpDir "ffi_lib_probe.out"
+      match (runCommand
+        site.psCc
+        ([probeC, "-o", probeOut] ++ libLinkFlags [lib]))
         Err e =>
           Some
-            "error: could not run \{cc} to check the foreign library `\{lib.flName}`: \{e}"
-        -- bucket-adjacent, not fail-open and not converted: a probe failure here
-        -- deliberately replaces the probe's own stderr with missingLibMsg, a
-        -- purpose-built diagnostic naming the library/manifest line/searched
-        -- dirs — intentional UX, not lost information.
-        Ok (0, _, _) => go rest
+            "error: could not run \{site.psCc} to check the foreign library `\{lib.flName}`: \{e}"
+        -- The probe's own error text gives way to `missingLibMsg`, which names the library, the
+        -- manifest line and the directory searched.
+        Ok (0, _, _) => go probeC rest
         Ok (_, _, _) => Some (missingLibMsg rootManifest lib)
 
 -- The missing-library diagnostic: names the library, where we looked, the

@@ -10,7 +10,9 @@ import driver.build_output.{finishedAt}
 import driver.link_inputs.{libLinkFlags}
 import driver.build_stamp.{provenanceObject}
 import driver.prelude_object.{preludeObjOf}
-import driver.runtime_object.{objCacheDir, cachedRtObj, rtObjNote}
+import driver.runtime_object.{
+  RuntimeCompile(..), runtimeFlags, objCacheDir, cachedRtObj, rtObjNote
+}
 import support.path.{hostTextAt, dirOf, joinPath}
 import support.util.{envOr, splitOnChar}
 import io.{runCommandOk}
@@ -35,14 +37,9 @@ public export data LinkJob = LinkJob {
   ljEmitAgain : Unit -> <IO> Bool,
 }
 
--- STEP 2: clang the IR + C runtime + Boehm GC into a native binary.
---
--- FOREIGN LIBRARIES (the link plan, `driver/link_libraries.mdk`).  The
--- libraries were probed before the emitter ran (`foreignLibErr`); here they are
--- threaded onto the link as `-L<dir>`/`-l<name>` immediately after the object
--- inputs (so they can resolve the objects' undefined symbols) and before the GC
--- libs.  With NO libraries the flag list is `[]`, so the clang argv is
--- byte-identical to the pre-FFI one.
+-- Links the program: its IR, the C runtime, Boehm GC and the foreign libraries.  The libraries
+-- were looked for before the emitter ran (`foreignLibErr`); their flags stand after the objects,
+-- whose symbols they resolve, and before libgc's.
 export
 clangLink : LinkJob ->
   String ->
@@ -50,14 +47,16 @@ clangLink : LinkJob ->
   Bool ->
   <IO> Result BuildReport BuildReport
 clangLink job projRoot libs stampBuild =
-  match provenanceObject stampBuild job.ljCc job.ljTmpDir projRoot
+  let stamp =
+    if stampBuild then
+      provenanceObject job.ljCc job.ljTmpDir projRoot
+    else
+      Ok ""
+  match stamp
     Err e => buildErr e
     Ok provObj => clangLinkGo job (libLinkFlags libs) provObj
 
--- Timing wrapper: opens the clang-half stopwatch (and reads MEDAKA_PERF once)
--- before `detectGC` runs, so the gc probe is inside the measured window rather
--- than falling into an unattributed gap between the CLI's rows.  Split out only
--- so the body below keeps its `= match detectGC …` head shape.
+-- Starts the clock before `detectGC`, so that its time is in the build's `[perf]` rows.
 clangLinkGo : LinkJob ->
   List String ->
   String ->
@@ -81,42 +80,26 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
   match detectGC cc (dirOf rtC) tmpDir
     None => buildErr (libgcMissingError ())
     Some (gcCflags, gcLibs) =>
-      -- `[perf] gc-probe` gets its OWN row rather than being folded into `rt-obj`:
-      -- detectGC shells out (pkg-config, then possibly brew, then a real clang
-      -- compile of a probe .c), so on a box where pkg-config misses it is not a
-      -- rounding error, and charging that to the object cache would misattribute
-      -- it to exactly the thing this slice is trying to measure.
+      -- `detectGC` starts other programs, so its time has a row of its own.
       let tGcProbe = now ()
       emitPhase perfOn "gc-probe" (tGcProbe - tLink0) cc
       let (optFlag, ltoAllowed) = resolveProfile job.ljProfile
       let lto = if ltoAllowed then detectLto cc else None
-      -- CI FAST PATH (MEDAKA_RT_OBJ).  Every `medaka build` otherwise recompiles the
-      -- identical runtime/medaka_rt.c from scratch (~0.6s of clang each).  A gate
-      -- that does hundreds of builds can precompile the runtime ONCE (via
-      -- `medaka build --emit-rt-obj <path>`, which compiles medaka_rt.c with EXACTLY
-      -- these same flags — see emitRtObj) and point MEDAKA_RT_OBJ at the object; we
-      -- then link that object instead of recompiling the .c.  The precompile path
-      -- reuses clangOptFlag + detectGC, so the object's flags can't drift from the
-      -- link's.  Purely additive: unset (or a missing file) → the exact original
-      -- behavior, byte-for-byte, so an ordinary user build is unaffected.  The
-      -- inline-vs-prebuilt binaries are proven byte-identical by
-      -- test/diff_compiler_rt_obj.sh.
-      --
-      -- This is not the only way to get the prebuilt object:
-      -- an explicit MEDAKA_RT_OBJ WINS outright (so every CI caller
-      -- keeps its exact behavior), but when it is unset we consult the
-      -- automatic, self-managed, fingerprint-keyed object cache above — which is
-      -- what makes the ~0.76 s saving the DEFAULT for ordinary users instead of a
-      -- CI-only trick.  `cachedRtObj` fails open to "" (⇒ rtC, the inline compile).
-      -- `--emit-rt-obj` writes ThinLTO bitcode wherever LTO is detected, which a
-      -- link with LTO switched off by its profile cannot read; that link takes
-      -- the cache instead of the explicit object.
+      -- The runtime is linked from an object: the one MEDAKA_RT_OBJ names (a gate that does hundreds
+      -- of builds makes it once with `--emit-rt-obj`), else the cache's (`cachedRtObj`), else compiled
+      -- here from its source.  The binary is the same bytes each way.  `--emit-rt-obj` writes ThinLTO
+      -- bitcode wherever LTO is detected, which a link whose profile switches LTO off cannot read;
+      -- that link takes the cache and not the named object.
       let rtObjEnv = if ltoAllowed then envOr "MEDAKA_RT_OBJ" "" else ""
       let rtCached =
         if rtObjEnv /= "" && fileExists rtObjEnv then
           rtObjEnv
         else
-          cachedRtObj cc rtC optFlag (gcCflags ++ ltoCflags lto)
+          cachedRtObj RuntimeCompile {
+            rcCc = cc,
+            rcSource = rtC,
+            rcFlags = runtimeFlags optFlag gcCflags lto,
+          }
       let rtInput = if rtCached == "" then rtC else rtCached
       let tRtObj = now ()
       emitPhase
@@ -124,21 +107,9 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
         "rt-obj"
         (tRtObj - tGcProbe)
         (rtObjNote rtObjEnv rtCached)
-      -- CI FAST PATH (MEDAKA_PRELUDE_OBJ, issue #118) — the LINK half.  Exactly the
-      -- MEDAKA_RT_OBJ trick one level up: the prelude is 88% of a small program's IR,
-      -- and clang -O2 re-optimises all of it on every build.  Precompile it ONCE
-      -- (`medaka build --emit-prelude-obj <path>`, emitPreludeObj — same clangOptFlag,
-      -- same detectGC cflags, so the object's flags cannot drift from the link's) and
-      -- link the object instead.  The emitter was told to emit the PROGRAM half above,
-      -- so the two are complementary halves of one module: prelude.o defines
-      -- `@mdk_core__*`/`@mdk_impl_*`, the program half defines its own code, the
-      -- per-program `@mdk_disp_*` dispatchers, and `@mdk_program_main`.
-      --
-      -- Purely additive: unset (or a missing file) → the exact original behavior,
-      -- byte-for-byte, so an ordinary user build is unaffected.  It is opt-in on
-      -- purpose and NOT the default for `--release`: separate objects cannot inline
-      -- prelude functions into user code without LTO.  Proven output-identical
-      -- inline-vs-prebuilt by test/diff_compiler_prelude_obj.sh.
+      -- The prelude from its own object when one is named (`preludeObjOf`): the emitter was then told
+      -- to emit the program alone.  The object defines `@mdk_core__*` and `@mdk_impl_*`, and the
+      -- program's IR its own code, the `@mdk_disp_*` dispatchers and `@mdk_program_main`.
       let preludeObj = preludeObjOf ()
       let unitFlags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags
       let cacheDir = objCacheDir ()
@@ -191,18 +162,14 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
           [llPath] ++ unitInputs ++ [rtInput] ++ runtimes
         else
           [llPath, preludeObj, rtInput] ++ runtimes
-      -- `--stamp-build`'s provenance object, LAST so it overrides the weak,
-      -- empty definitions medaka_rt.c contributes; "" (the default) leaves the
-      -- input list byte-identical to the unstamped one.
+      -- The stamp's object comes last, over the weak, empty definitions of medaka_rt.c.
       let linkInputs process =
         if provObj == "" then
           objInputs process
         else
           objInputs process ++ [provObj]
-      -- The runtime (runtime/medaka_rt.c) runs the compiled program on a 256 MB
-      -- worker thread via GC_pthread_create, so it self-provisions its stack: no
-      -- Mach-O-only `-Wl,-stack_size` link flag is needed on either platform.
-      -- `-pthread` (thread runtime) and `-lm` (math externs) go on every link.
+      -- The runtime runs the program on a thread whose stack it sizes itself, so no stack flag is
+      -- given; `-pthread` is for that thread, and `-lm` for the math externs.
       let sectionsLink = gcSectionsLinkFlag ()
       let plainLd = plainLinker lto cc
       let argsWith =
@@ -217,10 +184,6 @@ clangLinkTimed job libFlags provObj perfOn tLink0 =
             ++ libFlags
             ++ libs
             ++ [sectionsLink, "-lm", "-o", made]
-      -- Bound to a `let` (not matched directly) purely so the stopwatch can be read
-      -- ONCE, after the clang child exits, without duplicating the row across three
-      -- result arms.  Medaka is strict, so this runs clang exactly where the
-      -- `match` would.
       finishedAt tmpDir outPath (made =>
         let ccRes = do
           process <- runtimeInputs

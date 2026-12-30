@@ -5,19 +5,16 @@ import support.util.{joinWith}
 import driver.diagnostics.{Diag}
 import driver.diag_text.{ppDiag}
 
--- What a build reports back.  `status` is the one human line the CLI prints
--- ("built <in> -> <out>", or the error); everything else the build learned
--- along the way rides BESIDE it as data rather than concatenated onto it, so a
--- consumer that never renders `status` still sees it — `medaka build --json`
--- would otherwise drop a keep-IR failure on the floor for that reason (#2243).
+-- What a build reports back.  `status` is the one line the CLI prints; every other field is
+-- data beside it, so that a route which prints no status (`--json`) still carries it.
 --
---   keptIr        = where --keep-ir copied the IR, when the copy succeeded
+--   keptIr        = where the IR was kept, when it was
 --   keptIrScope   = what that file leaves out, when it is not the whole program
---   emitterStderr = the emitter subprocess's own stderr, verbatim ("" = none)
---   notes         = build-STAGE diagnostics (a failed keep-IR copy today)
---   diagEnvelope  = the `--json` route's (entry key, `check --json` envelope)
---                   the emitter child wrote, when it is the build's answer: a
---                   front-end refusal, or a build that went on to succeed
+--   emitterStderr = the emitter child's own stderr ("" = none)
+--   notes         = the build's own diagnostics
+--   diagEnvelope  = the `--json` route's (entry key, `check --json` envelope) the emitter child
+--                   wrote, when it is the build's answer: a front-end refusal, or a build that
+--                   went on to succeed
 public export data BuildReport = BuildReport {
   status : String,
   keptIr : Option String,
@@ -27,10 +24,7 @@ public export data BuildReport = BuildReport {
   diagEnvelope : Option (String, String),
 }
 
--- A build either succeeds (writing the binary) or fails; both arms report the
--- same shape, since a build-stage note is worth surfacing whichever way the
--- rest of the build went.  Spelled out at every use rather than hidden behind
--- a one-armed alias so the `Result` instances (map/andThen) stay reachable.
+-- Both arms carry a report: what a build learned is worth showing whether it succeeded or not.
 export
 buildOk : String -> Result BuildReport BuildReport
 buildOk status = Ok BuildReport {
@@ -107,11 +101,8 @@ refusedWith env status = Err BuildReport {
   diagEnvelope = env,
 }
 
--- The plain-CLI rendering of a report: byte-for-byte what `medaka build`
--- printed when these three facts were string-concatenated onto the status
--- line.  Deliberately NOT `ppDiagCliLines`: that renders an unlocated Diag as
--- "warning: <unknown location>: …", and a build note has never had
--- — nor wanted — a location to point at.
+-- The report as `medaka build` prints it.  A build note has no location, so it is not rendered
+-- as a located diagnostic (`ppDiagCliLines` would say `<unknown location>`).
 export
 ppBuildReport : BuildReport -> String
 ppBuildReport r =

@@ -6,7 +6,8 @@ import driver.build_report.{
 }
 import driver.scratch_dir.{withBuildScratch}
 import driver.build_request.{
-  BuildTarget(..), BuildPaths(..), BuildOptions(..), defaultBuildOptions
+  BuildTarget(..), BuildPaths(..), BuildRun(..), BuildOptions(..),
+  defaultBuildOptions
 }
 import driver.build_output.{finishedAt, couldNotWrite, firstWriteError}
 import driver.kept_ir.{effectiveKeepIr, keepIrOutcome, keptIrPath}
@@ -28,55 +29,35 @@ import backend.wasm_loader.{edgeLoader, edgeBytesLoader, isEdgeLoader}
 import driver.front_gate.{GateAsk}
 import driver.emit_child.{emitDiagExitCode}
 
--- ---- wasm (WasmGC + wasm-tools) target ----
--- Structurally identical to runBuildNative: run the emitter (here the WasmGC
--- modules entry) via a fresh subprocess, capture its WAT on stdout, then assemble
--- with `wasm-tools parse` (the clang analogue) and `wasm-tools validate` (GC
--- validation, on by default) instead of clang.
+-- The wasm target's steps are the native one's, with the WasmGC emitter for the LLVM one and
+-- `wasm-tools parse` and `validate` for clang.
 --
--- EMITTER BINARY.  Like the LLVM path, the emitter must be a COMPILED binary, not
--- `medaka run <entry>`: the entry's `main = match args ()` needs the `args` runtime
--- extern, which exists in the native runtime but NOT in the native interpreter's
--- run mode — so `medaka run <emitter>` fails at resolve (`unbound identifier:
--- args`) for the LLVM entry too.  The LLVM path sidesteps this via the compiled
--- MEDAKA_EMITTER binary, which defaults to `<exeDir>/medaka_emitter` (a self-
--- locating default — `make medaka` always builds it alongside `medaka`, so the
--- LLVM path needs no env var in the common case).  The wasm peer has NO such
--- self-locating default (there is no fixed post-build location for the wasm
--- emitter binary), so MEDAKA_WASM_EMITTER MUST be set — build one with
--- `test/wasm/build_wasm_oracle.sh` (produces test/bin/wasm_emit_modules_main).
---
--- An unset MEDAKA_WASM_EMITTER is an error naming the variable and the fix.
--- There is no fallback to `medaka run <entry>`: `medaka` is whatever `envOr
--- "MEDAKA" "medaka"` resolves to, a PATH-relative name by default and not this
--- process's own directory, so a failed fallback names neither.
--- Args mirror the LLVM root set: the COMPILED binary takes positional
--- <runtime> <core> <entry> <inputDir> <compiler> <stdlib> (the wasm entry takes
--- any number of roots after the entry).
+-- The emitter is a compiled program named by MEDAKA_WASM_EMITTER
+-- (`test/wasm/build_wasm_oracle.sh` makes one, test/bin/wasm_emit_modules_main), and an unset
+-- variable is an error that names it: no build puts that program beside `medaka`, and `medaka
+-- run` of the entry stands in for it no better, since `medaka` is then whatever the PATH has.
 export
 runBuildWasm : BuildPaths ->
   BuildOptions ->
   Option GateAsk ->
   <IO> Result BuildReport BuildReport
-runBuildWasm paths options frontGate =
-  withBuildScratch (tmpDir => runBuildWasmIn paths tmpDir options frontGate)
+runBuildWasm paths options frontGate = withBuildScratch
+  (tmpDir => runBuildWasmIn BuildRun {
+    brPaths = paths,
+    brTmpDir = tmpDir,
+    brOptions = options,
+    brGate = frontGate,
+  })
 
 -- The build verb's root set and options, as `runBuildNativeIn` gives the native
 -- verb: no extra roots and no sibling target.
-runBuildWasmIn : BuildPaths ->
-  String ->
-  BuildOptions ->
-  Option GateAsk ->
-  <IO> Result BuildReport BuildReport
-runBuildWasmIn paths tmpDir options frontGate =
-  runBuildWasmRootsGo
-    paths
-    tmpDir
-    { defaultBuildOptions |
-      boKeepIr = options.boKeepIr,
-      boQuietEmit = options.boQuietEmit,
-    }
-    frontGate
+runBuildWasmIn : BuildRun -> <IO> Result BuildReport BuildReport
+runBuildWasmIn run = runBuildWasmRootsGo { run |
+  brOptions = { defaultBuildOptions |
+    boKeepIr = run.brOptions.boKeepIr,
+    boQuietEmit = run.brOptions.boQuietEmit,
+  },
+}
 
 -- The wasm twin of `runBuildNativeRoots`, for `medaka test`'s wasm engine: its
 -- synthesized entry sits in a scratch dir, so `boExtraRoots` carries the real
@@ -88,18 +69,23 @@ runBuildWasmRoots : BuildPaths ->
   String ->
   BuildOptions ->
   <IO> Result BuildReport BuildReport
-runBuildWasmRoots paths tmpDir options =
-  underNoProfile (_ => runBuildWasmRootsGo paths tmpDir options None)
+runBuildWasmRoots paths tmpDir options = underNoProfile
+  (_ => runBuildWasmRootsGo BuildRun {
+    brPaths = paths,
+    brTmpDir = tmpDir,
+    brOptions = options,
+    brGate = None,
+  })
 
 -- The front-end gate runs in the wasm emitter child, so an unset or missing
 -- `MEDAKA_WASM_EMITTER`, or a missing `wasm-tools`, is reported before any
 -- diagnostic about the program: without the emitter there is no gate.
-runBuildWasmRootsGo : BuildPaths ->
-  String ->
-  BuildOptions ->
-  Option GateAsk ->
-  <IO> Result BuildReport BuildReport
-runBuildWasmRootsGo paths tmpDir options frontGate =
+runBuildWasmRootsGo : BuildRun -> <IO> Result BuildReport BuildReport
+runBuildWasmRootsGo run =
+  let paths = run.brPaths
+  let tmpDir = run.brTmpDir
+  let options = run.brOptions
+  let frontGate = run.brGate
   let root = paths.bpRoot
   let inputAbs = paths.bpInput
   let outPath = paths.bpOut
@@ -107,19 +93,12 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
   let preludeP = joinPath root "stdlib/core.mdk"
   let compilerDir = joinPath root "compiler"
   let stdlibDir = joinPath root "stdlib"
-  -- P0-13: see the comment on runBuildNative's inputRoots — same fix.
   let inputRoots = targetEntryRoots stdlibDir inputAbs ++ options.boExtraRoots
-  -- Same scratch-path invariant as the native path: the WAT is staged in THIS
-  -- invocation's private mktemp dir, not at a globally-shared
-  -- /tmp/medaka_build_<output basename>.wat that a concurrent build can clobber.
   let watPath = joinPath tmpDir "program.wat"
   let diagPath = joinPath tmpDir "diag.json"
   let emitArgsBase =
     [runtimeP, preludeP, inputAbs] ++ inputRoots ++ [compilerDir, stdlibDir]
   let wasmEmitter = envOr "MEDAKA_WASM_EMITTER" ""
-  -- Surface a missing/unset/mistyped MEDAKA_WASM_EMITTER as an actionable error
-  -- here; without this, runCommand fails with a bare "No such file or directory"
-  -- that names neither the variable nor the fix.
   let edgeOutErr = edgeOutPathError outPath
   let place = EntryPlace {
     epStdlibDir = stdlibDir,
@@ -145,7 +124,7 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
               withStrictEmit wasmEmitter emitArgsBase
             else
               (wasmEmitter, emitArgsBase)
-          match runEmitterFor frontGate options diagPath emitProg emitArgs
+          match runEmitterFor run diagPath emitProg emitArgs
             Err e =>
               buildErr
                 "error: could not run the wasm emitter `\{wasmEmitter}`: \{e}"
@@ -166,9 +145,7 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
                 else match writeFile watPath wat
                   Err e => buildErr (couldNotWrite "WAT" e)
                   Ok _ =>
-                    -- Same --keep-ir handling as the native path (.wat instead of
-                    -- .ll), including the AFTER-assemble ordering — see the comment
-                    -- on the native path's runBuildNativeIn for why.
+                    -- Copied after the assembly, as the native build copies its IR after the link.
                     let res =
                       flatMap
                         (r => match writeEdgeLoader root outPath
@@ -184,8 +161,7 @@ runBuildWasmRootsGo paths tmpDir options frontGate =
                       envelope
                       (withBuildNotes keptIr "" keepNotes res)
 
--- Probe `wasm-tools` up front (the wasm analogue of the implicit clang
--- requirement).  `wasm-tools --version` exits 0 iff the tool is reachable.
+-- Whether `wasm-tools` can be run.
 probeWasmTools : Unit -> <IO> Option Unit
 probeWasmTools _ = if toolReachable "wasm-tools" then Some () else None
 
@@ -215,15 +191,8 @@ export
 wasmToolsRemedy : String
 wasmToolsRemedy = "install it with `cargo install wasm-tools`"
 
--- STEP 2 (wasm): assemble the WAT to a .wasm with `wasm-tools parse`, then GC-
--- validate it with `wasm-tools validate`.  Surfaces each tool's own stderr on
--- failure.  `--features=all` matches the gate scripts' validate (GC + tail-call).
--- Once validated, strip the debug `name` custom section with `wasm-tools strip
--- --all` — it is pure debug info (31-42% of emitted bytes, #2377) and this is
--- the one place a user-facing `.wasm` gets produced (`runBuildWasmIn`, the only
--- caller). Validating BEFORE stripping keeps validate's error messages meaningful
--- against the artifact as assembled; gate-consumed WAT/`wasm-tools print` output
--- never goes through this function, so names stay intact there.
+-- Assembles the WAT with `wasm-tools parse`, validates the module, and strips its debug names,
+-- which are a third of its bytes.  Validation comes first so that its errors have the names.
 wasmAssemble : String -> String -> String -> <IO> Result BuildReport BuildReport
 wasmAssemble watPath outPath inputAbs = finishedAt (dirOf
   watPath) outPath (made => do

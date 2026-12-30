@@ -16,36 +16,19 @@ import support.stage_count.{forwardStageLines}
 import io.{runCommandOk}
 import support.path.{joinPath}
 
--- ---- the prelude object (issue #118) ---------------------------------------
--- MEDAKA_PRELUDE_OBJ, honoured only when it names a file that exists (same
--- discipline as MEDAKA_RT_OBJ: a stale/deleted path degrades to the ordinary
--- build, it does not fail it).  ONE reader, consulted by both the emit step (which
--- must then emit the program half) and the link step (which must then link the
--- object) — so the two can never disagree about whether the fast path is on, which
--- would be a half-linked binary.
+-- The prelude object that MEDAKA_PRELUDE_OBJ names, or "" when it names no file.  The emit step,
+-- which must then emit the program alone, and the link, which must then take the object, both
+-- ask here, so they cannot disagree.
 export
 preludeObjOf : Unit -> <IO> String
 preludeObjOf _ =
   let p = envOr "MEDAKA_PRELUDE_OBJ" ""
   if p /= "" && fileExists p then p else ""
 
--- `medaka build --emit-prelude-obj <path>`: emit stdlib/core.mdk ALONE as a
--- library (MEDAKA_EMIT_HALF=prelude) and compile it to a reusable object with
--- EXACTLY the flags clangLink would apply to the program half — the same
--- clangOptFlag opt level, the same `-pthread`, the same gcSectionsCflags, the same
--- detectGC cflags.  Having the COMPILER decide those (rather than a gate
--- hand-rolling a clang line with guessed flags) is the whole point: it removes the
--- drift surface, exactly as emitRtObj does for the C runtime.
---
--- The emitter needs an ENTRY, so we hand it a `main = ()` stub in the scratch dir.
--- The stub contributes nothing (mode 1 emits no `@mdk_program_main`, and a nullary
--- `main` is neither a fn bind nor a value bind) — it exists only to give the loader
--- a graph to walk.  DCE is off in this mode, so what lands in the object is the
--- WHOLE prelude, not what the stub happened to reach.
--- #2514 review F-3: same probeClang gap as emitRtObj above — this entry
--- point had libgcMissingError's dedup but not the clang probe, so it still
--- printed the raw "clang failed compiling the prelude object /
--- No such file or directory" pair when clang was absent.
+-- `medaka build --emit-prelude-obj <path>`: emits stdlib/core.mdk alone and compiles it to an
+-- object, under the flags a link compiles the program with.  The emitter takes an entry, so it
+-- is handed a stub `main = ()`, of which nothing is emitted.  Dead-code elimination is off for
+-- this emission: the object holds the whole prelude.
 export
 emitPreludeObj : String ->
   String ->

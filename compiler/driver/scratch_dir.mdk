@@ -7,26 +7,11 @@ import string.{split, startsWith, trimAscii}
 import io.{runCommandOk}
 import support.path.{joinPath, canonicalOrSelf}
 
--- ---- per-invocation scratch directory ----
--- SCRATCH-PATH INVARIANT.  Every temp file this driver stages — the emitted
--- .ll / .wat, and the bare-`-lgc` probe source + probe binary — lives inside ONE
--- directory created by `mktemp -d`, unique to this `medaka build` process, and
--- removed before the driver returns.
---
--- This is the only scheme that is actually collision-proof.  Two earlier ones
--- were not:
---   * keying the IR path on the OUTPUT BASENAME (`/tmp/medaka_build_<base>.ll`)
---     is only *basename*-safe.  /tmp is GLOBAL: two concurrent builds of
---     DIFFERENT inputs that both write `-o <somedir>/out` — different worktrees,
---     different sessions, different repos — collided on one
---     /tmp/medaka_build_out.ll and linked each other's IR.  The failure was not
---     a crash but a stable-looking WRONG binary.
---   * the gc probe paths (/tmp/medaka_build_gcprobe.{c,out}) were FIXED — not
---     uniquified at all.
--- Even keying on the ABSOLUTE output path would not suffice: a rebuild racing
--- itself writes the same output path.  mktemp -d allocates the directory
--- atomically, so uniqueness depends on nothing but the process.  The 6-X
--- template is accepted by both GNU and BSD mktemp (dual-platform).
+-- A new scratch directory for this process.  Every temporary file of a build lies in one,
+-- made by `mktemp -d` and removed before the driver returns.  No name derived from the build
+-- is safe instead: two builds may have the same output's base name in different directories,
+-- or the same output path, and each would then link the other's IR into a binary that runs.
+-- The six-X template is accepted by both GNU and BSD `mktemp`.
 export
 makeTempDir : Unit -> <IO> Result String String
 makeTempDir _ =
@@ -104,10 +89,8 @@ scratchCandidatesFrom : String -> String -> List String
 scratchCandidatesFrom tmpdir scratch =
   if isExplicitScratch tmpdir then [tmpdir] else [scratch, "/tmp"]
 
--- Runs `build` in a fresh scratch dir and tears it down after, whatever the
--- outcome.  `res` is bound (and so fully forced: Medaka is strict) BEFORE
--- cleanupTempDir runs, so the scratch files are still on disk while the
--- build's last child reads them.
+-- Runs [build] in a new scratch directory and removes the directory after, whatever the
+-- outcome.
 export
 withBuildScratch : (String -> <IO> Result BuildReport BuildReport) ->
   <IO> Result BuildReport BuildReport
@@ -154,34 +137,17 @@ cleanupTempDir dir = match listDir dir
       "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"
       (removeDir dir)
 
--- ---- startup sweep of leaked scratch dirs (issue #97) ----
--- A build stages scratch under makeTempDir's medaka_build_* dir in the scratch root and removes
--- it on the NORMAL exit path (cleanupTempDir).  A build KILLED before that runs —
--- `timeout`, Ctrl-C, OOM, SIGKILL — leaks its dir.  Over a long multi-agent
--- session these accumulated to 96% of a 16 GB RAM-backed tmpfs (1,041 dirs).  A
--- signal trap cannot cover SIGKILL, so instead every build, at startup, sweeps
--- dirs that are provably NOT in use BEFORE creating its own (issue #97 option 2).
+-- Removes the scratch directories that killed builds left: one that ends normally removes its
+-- own (`cleanupTempDir`), and no trap covers SIGKILL.  Every build calls this before it makes
+-- its own.
 --
--- CONCURRENCY SAFETY is the hard constraint: this is the exact file whose
--- per-process-dir design fixed a 19/20 silent-WRONG-binary race, and a sweep that
--- deletes a LIVE build's dir reintroduces it.  The guard is AGE: a dir is removed
--- only if its mtime is older than 6 HOURS — far beyond any real build (seconds to
--- minutes).  A just-created or in-progress dir has a recent mtime, so a
--- concurrently-starting build (parallel worktrees on the same box) is never
--- swept — the age gate IS the concurrency guard.  The predicate is evaluated by
--- `find -mmin +360`, atomic w.r.t. the filesystem and supported by BOTH GNU find
--- (Linux) and BSD find (macOS), so no "now" primitive is needed and the module
--- stays self-contained.  The root is listed in-process and `find` is handed
--- only the `medaka_build_*` entries, and is not run when there are none: a
--- scratch root other tools share can hold tens of thousands of entries, and
--- `find` stats every one of them (~155 ms of CPU per build at 58,000).
+-- A directory is removed only when nothing in the last six hours changed it, which no build
+-- outlasts, so a build under way beside this one never loses its files.  `find -mmin` is in
+-- both GNU and BSD find.  `find` is handed the `medaka_build_*` entries alone, and not run when
+-- there are none: it stats all it is given, and a scratch root other tools share can hold tens
+-- of thousands of entries.
 --
--- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
--- `find` absent, a foreign user's dir we cannot remove, a dir another process
--- removed mid-sweep — is swallowed (the Err arm is (), and cleanupTempDir already
--- discards every Result).  A leaked dir holds the files a build stages (program.ll,
--- the gc probe, a stub .mdk / obj) and a native probe's shim package directory, so
--- cleanupTempDir tears it down exactly as for a live build.
+-- A sweep that fails is ignored: it must not fail a build.
 export
 sweepStaleTempDirs : Unit -> <IO> Unit
 sweepStaleTempDirs _ =

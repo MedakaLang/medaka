@@ -3,15 +3,9 @@
 import support.util.{envOr}
 import support.path.{dirOf, joinPath, canonicalOrSelf}
 
--- ---- exe-relative install-layout defaults (D1, DISTRIBUTION-DESIGN.md §4) ----
--- A relocated `medaka` binary can't assume it's running inside this repo, so
--- when MEDAKA_ROOT/MEDAKA_EMITTER are unset we derive them from the running
--- executable's OWN location rather than defaulting to "." (cwd) / "" (broken
--- `medaka run <emitter>` fallback).  The layout `make medaka` already produces —
--- `./medaka`, `./medaka_emitter`, and `stdlib/` all siblings at the repo root —
--- IS this default layout, so the in-repo dev build keeps working with no env
--- vars set: `exeDir ()` is the repo root, exactly what MEDAKA_ROOT needs to be.  An
--- explicit env var always wins (envOr only falls back to these when unset).
+-- The running executable's directory.  `make medaka` puts `./medaka`, `./medaka_emitter` and
+-- `stdlib/` side by side, and an installed copy keeps that layout, so this directory stands for
+-- MEDAKA_ROOT, and holds the emitter, when the environment does not name them.
 export
 exeDir : Unit -> <IO> String
 exeDir () = dirOf (executablePath ())
@@ -26,9 +20,7 @@ export
 installedRoot : Unit -> <IO> String
 installedRoot () = envOr "MEDAKA_ROOT" (exeDir ())
 
--- The canonical stdlib directory of the medaka install.  `lintStdlibDir` and
--- the language server's stdlib directory spell it as given, and the lint and
--- LSP import graphs may not reach `build_cmd` for this.
+-- The canonical stdlib directory of the medaka install.
 export
 installedStdlib : Unit -> <IO> String
 installedStdlib () = joinPath (canonicalOrSelf (installedRoot ())) "stdlib"

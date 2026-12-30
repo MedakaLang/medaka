@@ -5,12 +5,11 @@ import support.util.{envOr}
 import string.{endsWith, trimAscii, words}
 import support.path.{dirOf, joinPath}
 
--- ---- Boehm GC flag detection (GC_PREFIX → vendored → pkg-config → brew → bare -lgc) ----
--- Returns Some (cflags, libs) or None.  GC_PREFIX, when set, names a Boehm GC
--- install prefix directly and skips every other probe.  Otherwise the vendored
--- libgc comes first: `bdwgc/prefix` under runtimeDir, the runtime this build
--- compiles, as runtime/bdwgc/build.sh installs it.  tmpDir is the caller's
--- per-invocation scratch dir (the bare-lgc probe is staged inside it).
+-- libgc's compile and link flags, or `None`.  GC_PREFIX, when set, names an install prefix and
+-- nothing else is tried.  Otherwise the first of: the vendored libgc (`bdwgc/prefix` under
+-- [runtimeDir], the runtime this build compiles, as runtime/bdwgc/build.sh installs it),
+-- pkg-config's, Homebrew's, and a bare `-lgc` that links.  [tmpDir] is the build's scratch
+-- directory, where that last probe is written.
 export
 detectGC : String -> String -> String -> <IO> Option (List String, List String)
 detectGC cc runtimeDir tmpDir =
@@ -71,12 +70,7 @@ gcPrefixLibs prefix =
   let archive = gcArchiveIn libDir
   if archive == "" then ["-L" ++ libDir, "-lgc"] else [archive]
 
--- GC_PREFIX override: same header check and flag shape as detectGCBrew's
--- discovered prefix, but skips the `brew --prefix` shell-out since the
--- caller already knows the path — the deterministic construction for
--- "libgc genuinely unfindable" (a nonexistent GC_PREFIX can never resolve,
--- unlike a bare -lgc probe whose failure is entangled with PATH/toolchain
--- state — see detectGCBare's caller-facing note).
+-- The flags of the libgc installed at [prefix], or `None` when it holds no header.
 detectGCPrefix : String -> <IO> Option (List String, List String)
 detectGCPrefix prefix =
   if fileExists (joinPath prefix "include/gc.h") then
@@ -102,9 +96,7 @@ detectGCBrew cc tmpDir = match runCommand "brew" ["--prefix", "bdw-gc"]
       detectGCBare cc tmpDir
   _ => detectGCBare cc tmpDir
 
--- Bare -lgc probe: compile a trivial gc.h program from a temp source.  Both the
--- probe source and its output binary go in the per-invocation scratch dir — they
--- must not be fixed /tmp paths, which two concurrent builds race on.
+-- Whether a bare `-lgc` links, by compiling a trivial program in the scratch directory.
 detectGCBare : String -> String -> <IO> Option (List String, List String)
 detectGCBare cc tmpDir =
   let probe = joinPath tmpDir "gcprobe.c"
@@ -117,10 +109,7 @@ detectGCBare cc tmpDir =
       Ok (0, _, _) => Some ([], ["-lgc"])
       _ => None
 
--- Single platform-aware message for every detectGC failure (issue #2514) —
--- called from all three `None => buildErr …` sites so the three copies —
--- otherwise identical, macOS-only-advice literal strings even on Linux —
--- can't drift again.
+-- The error for a libgc that `detectGC` did not find, with the platform's own install command.
 export
 libgcMissingError : Unit -> <IO> String
 libgcMissingError _ =

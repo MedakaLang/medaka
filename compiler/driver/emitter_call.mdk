@@ -1,6 +1,6 @@
 -- Runs the emitter child: the environment it is handed, and what its two streams hold.
 
-import driver.build_request.{BuildOptions(..)}
+import driver.build_request.{BuildOptions(..), BuildRun(..)}
 import driver.interface_files.{preludeCompilerEnv}
 import support.path.{dirOf, joinPath}
 import types.target_profile.{selectedProfile, profileName, targetProfileEnv}
@@ -18,10 +18,7 @@ askedEnvelope (Some ask) path =
   if ask.askDiagJson then readDiagJson path else None
 askedEnvelope None _ = None
 
--- ---- the trailing-Unit auto-print trim ----
--- The interpreter auto-prints main's Unit as a trailing "()\n"; the emitter's
--- IR is captured via subprocess stdout, so strip a trailing "()\n" if present
--- (mirrors strip_trailing_unit in build_cmd.ml).
+-- The emitter's IR without the `()` an interpreter prints for its `main`'s Unit.
 export
 stripTrailingUnit : String -> String
 stripTrailingUnit s =
@@ -44,14 +41,7 @@ underNoProfile build =
   selectedProfile := held
   res
 
--- The emitter child writes the build's diagnostics to its own stderr.  On a
--- clean emit that stream carries the WARNINGS `medaka build` prints, so it must
--- reach the user's stderr rather than ride into `ppBuildReport`'s stdout line —
--- routed, never suppressed (docs/ops/CLI-CONFORMANCE.md).  A failing emit keeps
--- carrying its text in the report's `status` instead, where the CLI's own error
--- path prints it.
--- The CLI's error path adds its own newline, and the child's stream already
--- ends in one; without this every build diagnostic gained a trailing blank line.
+-- [s] without the newline the child's stream ends in: the CLI's error path adds its own.
 export
 dropTrailingNewline : String -> String
 dropTrailingNewline s =
@@ -91,9 +81,8 @@ withUnitEmit dir prog args =
       ++ args,
   )
 
--- Same `env` idiom, for the emit subprocess's #2089 gate (see runBuildNativeRoots's
--- `boStrictEmit`).  Composes with withEmitHalf — nesting two `env` calls is a plain
--- POSIX exec chain, and keeping them separate keeps each wrapper single-purpose.
+-- The same idiom for a child that must refuse to run when its own binary is stale
+-- (`boStrictEmit`).
 export
 withStrictEmit : String -> List String -> (String, List String)
 withStrictEmit prog args = ("env", ["MEDAKA_STRICT=1", prog] ++ args)
@@ -115,13 +104,13 @@ withPreludeCompiler prog args = match buildFingerprint ()
 -- (`boHostProfile`), else the selected one; with neither the child checks
 -- nothing.
 export
-runEmitterFor : Option GateAsk ->
-  BuildOptions ->
+runEmitterFor : BuildRun ->
   String ->
   String ->
   List String ->
   <IO> Result String (Int, String, String)
-runEmitterFor frontGate options diagPath prog args =
+runEmitterFor run diagPath prog args =
+  let options = run.brOptions
   let profileSet = match orElse options.boHostProfile !selectedProfile
     Some p => ["\{targetProfileEnv}=\{profileName p}"]
     None => []
@@ -138,7 +127,7 @@ runEmitterFor frontGate options diagPath prog args =
   let confineSet =
     ["\{confineEmitEnv}=\{if options.boConfine then "1" else ""}"]
   let ackPath = joinPath (dirOf diagPath) "gate.ack"
-  let gateSet = match frontGate
+  let gateSet = match run.brGate
     Some ask => gateAssignments ask diagPath ackPath
     None => noGateAssignments
   let res = hearingEmitter (dirOf diagPath) (stampSet =>
@@ -151,7 +140,7 @@ runEmitterFor frontGate options diagPath prog args =
         ++ gateSet
         ++ [stampSet, prog]
         ++ args))
-  match (frontGate, res)
+  match (run.brGate, res)
     (Some _, Ok (0, _, _)) =>
       if fileExists ackPath then
         res

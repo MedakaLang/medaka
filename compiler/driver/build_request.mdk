@@ -2,6 +2,7 @@
 
 import driver.install_root.{installedRoot}
 import driver.clang_flags.{buildCc, BuildProfile(..)}
+import driver.front_gate.{GateAsk}
 import support.util.{envOr}
 import support.path.{joinPath}
 import types.target_profile.{TargetProfile}
@@ -10,17 +11,12 @@ import types.target_profile.{TargetProfile}
 -- WasmGC via the wasm_emit entry + wasm-tools assemble/validate.
 public export data BuildTarget = TNative | TWasm
 
--- ---- the build pipeline ----
--- A build request is two values.  `BuildPaths` names the files and programs a
--- build touches; none has a sensible default, so a caller always supplies all
--- five.  `BuildOptions` holds the switches, which all default off.
---
 -- BuildPaths:
---   bpRoot   = repo root (assets live under it)
---   bpMedaka = path to the medaka exe (for the emit shell-out)
---   bpCc     = C compiler
---   bpInput  = absolute path of the user .mdk entry
---   bpOut    = output binary path
+--   bpRoot   = the install root the assets lie under
+--   bpMedaka = the medaka executable, which runs the emitter when there is no emitter binary
+--   bpCc     = the C compiler
+--   bpInput  = the absolute path of the entry
+--   bpOut    = the output path
 public export data BuildPaths = BuildPaths {
   bpRoot : String,
   bpMedaka : String,
@@ -30,36 +26,26 @@ public export data BuildPaths = BuildPaths {
 }
 
 -- BuildOptions:
---   boKeepIr = True iff `--keep-ir` was passed on the command line (OR'd with
---              MEDAKA_KEEP_IR inside effectiveKeepIr)
---   boQuietEmit = True on the `--json` route only.  On that route the
---              child's verdict reaches stdout as the envelope it writes
---              (`diagEnvelope`), so its stderr is not forwarded:
---              docs/ops/CLI-CONFORMANCE.md exemplar X9 pins empty stderr for the
---              `--json` route.  A failing emit still carries the child's text,
---              through the report's `status` and into `cjBuildFailedJson`, so
---              nothing goes silent.
---   boStamp  = True iff `--stamp-build` was passed: link a provenance object so
---              the binary's own `buildCommit`/`buildFingerprint`/`buildDate` read
---              real strings instead of "" (see provenanceObject).  The wasm target
---              has no such object and ignores it.
---   boExtraRoots = additional search roots appended AFTER the P0-13 inputRoots
---              set; the engine entries only (`runBuildNativeRoots`,
---              `runBuildWasmRoots`).
---   boStrictEmit = arms `MEDAKA_STRICT=1` for the emit subprocess only; the
---              engine entries only.
+--   boKeepIr = `--keep-ir` was given (or MEDAKA_KEEP_IR: `effectiveKeepIr`)
+--   boQuietEmit = the `--json` route, whose stderr stays empty: the child's diagnostics reach
+--              stdout as the envelope it writes (`diagEnvelope`), and a failing emit's text
+--              through the report's `status`.
+--   boStamp  = `--stamp-build`: link an object that gives the binary's `buildCommit`,
+--              `buildFingerprint` and `buildDate` their strings (`provenanceObject`).  The
+--              wasm target has no such object and ignores it.
+--   boExtraRoots = search roots after the entry's own; the engine entries only
+--              (`runBuildNativeRoots`, `runBuildWasmRoots`).
+--   boStrictEmit = `MEDAKA_STRICT=1` for the emitter child; the engine entries only.
 --   boProfile = which clang flags the link takes; native only.
---   boRealTarget = the sibling target a synthesized test entry drives, handed to
---              the emitter child; the engine entries only, the build verb
---              always unsets it.
+--   boRealTarget = the sibling target a synthesized test entry drives, handed to the emitter
+--              child; the engine entries only.
 --   boStandIns = the file of stand-in rows of a group build
---              (`driver/diagnostics.standInText`), handed to the emitter child
---              the same way; every other build hands it none.
---   boConfine = the binary holds itself to the manifest of its `main` before
---              `main` runs (`driver.confine_profile`); the build verb alone
---              sets it, and `--no-confine` unsets it.  Native only.
---   boHostProfile = the profile the emitter child checks the program against,
---              when it is not the selected one: a test probe's own host.
+--              (`driver/emit_child.standInText`), handed to the emitter child the same way.
+--   boConfine = the binary holds itself to the manifest of its `main` before `main` runs
+--              (`driver.confine_profile`); the build verb alone sets it, and `--no-confine`
+--              unsets it.  Native only.
+--   boHostProfile = the profile the emitter child checks the program against, when it is not
+--              the selected one: a test probe's own host.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -71,6 +57,15 @@ public export data BuildOptions = BuildOptions {
   boStandIns : Option String,
   boConfine : Bool,
   boHostProfile : Option TargetProfile,
+}
+
+-- One build under way: what it was asked for, the scratch directory it works in, and what
+-- its emitter child gates (`driver/front_gate.frontGate`), `None` for an ungated child.
+public export data BuildRun = BuildRun {
+  brPaths : BuildPaths,
+  brTmpDir : String,
+  brOptions : BuildOptions,
+  brGate : Option GateAsk,
 }
 
 -- Every switch off; a caller overrides only what it needs.
