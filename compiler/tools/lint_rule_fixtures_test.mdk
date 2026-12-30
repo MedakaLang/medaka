@@ -84,11 +84,13 @@ import tools.lint.{
   allRuleNames,
   Applicability(..),
   FixRun(..),
+  fileSummaries,
   fixSource,
   FixPlace(..),
   siblingReadsOf,
   indexForRules,
   runParts,
+  runProjectRules,
   applySuppressions,
   emptyStdlibIndex,
   lintParseSource,
@@ -261,7 +263,8 @@ fixturePath src = match lines src
     None => "fixture.mdk"
   [] => "fixture.mdk"
 
--- The lines `rule` flags in `src` under `path` with `idx`, or the parse failure.
+-- The lines `rule` flags in `src` under `path` with `idx`, or the parse failure.  A
+-- project rule sees the fixture as its only file.
 lintLinesAt : StdlibIndex ->
   String ->
   String ->
@@ -271,11 +274,15 @@ lintLinesAt idx path rule src = match lintParseSource src
   Err _ => Err "the source does not parse"
   Ok (decls, pos) =>
     let facts = mkFileFacts src decls pos
-    Ok
-      (flaggedLines
-        (applySuppressions
-          facts
-          (lintProgramFacts idx (selectRules [rule] []) path facts pos decls)))
+    let perFile =
+      lintProgramFacts idx (selectRules [rule] []) path facts pos decls
+    let overFiles =
+      runProjectRules
+        [rule]
+        []
+        idx
+        [(path, fileSummaries [rule] [] path facts pos decls)]
+    Ok (flaggedLines (applySuppressions facts (perFile ++ overFiles)))
 
 readOr : String -> <FileRead> Result String String
 readOr path = match readFile path
