@@ -44,7 +44,6 @@ import async.{
   Wait,
   liftIO,
   onCancel,
-  spawn,
   sleep,
   awaitAny,
   attempt,
@@ -54,6 +53,7 @@ import async.{
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import bytes as B
 import bytes.{Bytes, adoptByteBlockUnsafe}
 import io_error.{IoError, Kind(..), fromHostText, new}
@@ -520,22 +520,39 @@ closeListener lis = liftIO (u => N.closeListener lis)
    too many files open to accept another connection, the loop waits a moment
    and tries again, while the running handlers close theirs. Any other failure
    in `accept`, including the listener being closed, ends the loop with the
-   error. -}
+   error.
+
+   The handlers belong to `serve`. It answers the error that ended the loop
+   once the handlers still running have finished, so closing the listener
+   stops new connections and lets the open ones end. That holds for every
+   error that ends the loop: after a failure of `accept` the server takes
+   no new connection, and says so only when the last open one has ended.
+   Cancelling the task that called `serve` cancels the handlers with it. -}
 export
 serve : Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Async <Clock, Net a | e> (Result IoError Unit)
-serve lis handle = deferThen (accept lis) (r => serveStep lis handle r)
+serve lis handle = scope (owner => acceptInto owner lis handle)
 
-serveStep : Listener a ->
+-- The accept loop of `serve`, whose handlers are tasks of `owner`.
+acceptInto : Scope ->
+  Listener a ->
+  (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
+  Async <Clock, Net a | e> (Result IoError Unit)
+acceptInto owner lis handle =
+  deferThen (accept lis) (r => serveStep owner lis handle r)
+
+serveStep : Scope ->
+  Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Result IoError (Connection a) ->
   Async <Clock, Net a | e> (Result IoError Unit)
-serveStep lis handle (Ok conn) =
-  deferThen (spawn (handleThenClose handle conn)) (_ => serve lis handle)
-serveStep lis handle (Err e) =
+serveStep owner lis handle (Ok conn) = defer
+  Scope.spawn owner (handleThenClose handle conn)
+  acceptInto owner lis handle
+serveStep owner lis handle (Err e) =
   if e.kind == TooManyOpenFiles then
-    deferThen (sleep (millis 20)) (_ => serve lis handle)
+    deferThen (sleep (millis 20)) (_ => acceptInto owner lis handle)
   else
     deferPure (Err e)
 

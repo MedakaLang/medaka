@@ -1,0 +1,26 @@
+#!/bin/sh
+# usage: measure2-tpl.sh <out.tsv> <rounds>
+# Interleaved rounds of scripts/agent/template.mdk over the checkout, from the
+# checkout's root: variant, round, user s, sys s, peak KB, exit code.
+#   plain    built with --no-regions
+#   new-off  built with the placement the verb writes now, regions off
+#   new-on   that binary under MEDAKA_REGIONS=1
+#   old-on   built with the placement of the verb's first rules, under MEDAKA_REGIONS=1
+V=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val3
+OUT=$1; ROUNDS=$2
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  systemd-run --user --quiet --scope -p MemoryMax=6G -p MemorySwapMax=0 \
+    env "$@" /usr/bin/time -o "$V/t.time" -f "%U\t%S\t%M" nice "$V/$bin" . > "$V/t.$variant.out" 2> /dev/null
+  rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(tail -1 "$V/t.time")" "$rc" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain tpl.plain X=1
+  one new-off tpl.new X=1
+  one new-on tpl.new MEDAKA_REGIONS=1
+  one old-on tpl.old MEDAKA_REGIONS=1
+  r=$((r + 1))
+done

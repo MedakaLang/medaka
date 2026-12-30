@@ -1,5 +1,5 @@
 # META
-source_lines=254
+source_lines=262
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -36,9 +36,10 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- only in a native program run under `MEDAKA_REGIONS=1`
 -- (runtime/medaka_rt.c, "regions").
 --
--- The pass is a tool for testing the runtime and for measuring where a region
--- pays, not a part of a normal build: `MEDAKA_REGION_FUNCTIONS` names the
--- functions (`entry_support.passConfigFor`).  It runs at two places.  A function
+-- The pass does nothing in a build given no function.
+-- `MEDAKA_REGION_FUNCTIONS` names them (`entry_support.passConfigFor`), set by
+-- hand or by `medaka build` from a placement (`driver.region_placement`).  It
+-- runs at two places.  A function
 -- chosen by its name, `m.f`, is wrapped before the optimising passes
 -- (`namedRegionSites`), as if the source held the region: a call the inliner
 -- takes carries its region with it.  A name after `*`, and `*` alone for every
@@ -78,6 +79,13 @@ regionBodyPrefix = "$region$"
 export
 regionBodyFamily : String
 regionBodyFamily = "region-site-body"
+
+-- The variable that names the functions to make region sites, which an
+-- emitter reads (`entry_support.passConfigFor`) and a build may set for its
+-- own (`driver.region_placement`).
+export
+regionFunctionsEnv : String
+regionFunctionsEnv = "MEDAKA_REGION_FUNCTIONS"
 
 -- What `MEDAKA_REGION_FUNCTIONS` asks for when it names every function, and
 -- what it writes before the name of one the optimiser left.
@@ -271,6 +279,8 @@ ownReads name body (CClause pats e) =
 (DFunDef false "regionBodyPrefix" () (ELit (LString "$region$")))
 (DTypeSig true "regionBodyFamily" (TyCon "String"))
 (DFunDef false "regionBodyFamily" () (ELit (LString "region-site-body")))
+(DTypeSig true "regionFunctionsEnv" (TyCon "String"))
+(DFunDef false "regionFunctionsEnv" () (ELit (LString "MEDAKA_REGION_FUNCTIONS")))
 (DTypeSig true "everyFunction" (TyCon "String"))
 (DFunDef false "everyFunction" () (ELit (LString "*")))
 (DTypeSig true "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))
@@ -307,6 +317,8 @@ ownReads name body (CClause pats e) =
 (DFunDef false "regionBodyPrefix" () (ELit (LString "$region$")))
 (DTypeSig true "regionBodyFamily" (TyCon "String"))
 (DFunDef false "regionBodyFamily" () (ELit (LString "region-site-body")))
+(DTypeSig true "regionFunctionsEnv" (TyCon "String"))
+(DFunDef false "regionFunctionsEnv" () (ELit (LString "MEDAKA_REGION_FUNCTIONS")))
 (DTypeSig true "everyFunction" (TyCon "String"))
 (DFunDef false "everyFunction" () (ELit (LString "*")))
 (DTypeSig true "siteName" (TyFun (TyApp (TyCon "OrdMap") (TyCon "SymbolOrigin")) (TyFun (TyCon "String") (TyCon "String"))))

@@ -30,6 +30,8 @@ import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
 import tools.fetch_cmd.{runFetch, fetchHelpText, fetchArgSpec}
 import tools.add_cmd.{runAdd, addHelpText, addArgSpec}
+import tools.regions_cmd.{regionsHelpText}
+import tools.regions_verb.{runRegionsCmd}
 import driver.install_root.{installedRoot}
 import driver.prelude_sources.{readPreludeSources}
 import driver.module_store.{checkMadeBy}
@@ -108,6 +110,7 @@ runCli sources = match args ()
   "fetch" :: rest => dispatchSub fetchHelpText runFetchCmd rest
   "add" :: rest => dispatchSub addHelpText runAddCmd rest
   "build" :: rest => runBuildCmd rest
+  "regions" :: rest => dispatchSub regionsHelpText runRegionsCmd rest
   "run" :: rest =>
     dispatchSub runHelpText (runRunCmd (sources == MatchingSources)) rest
   "test" :: "--vm-probe" :: rest =>
@@ -158,6 +161,7 @@ usage _ =
       "  medaka                    Show this message\n",
       "  medaka run [--json] [--allow-internal] [--release] [--engine eval|vm] <file.mdk | -> [args...]   Type-check and run a program\n",
       "  medaka build <file.mdk> [-o <out>] [--keep-ir]  Compile to a native binary (LLVM + clang)\n",
+      "  medaka regions <file.mdk> [-- <argument>...]  Choose a program's region sites from runs of it, for `build` to place\n",
       "  medaka check [--json] [--types] [--allow-internal] <file.mdk>    Type-check without running\n",
       "  medaka test [--native | --engines eval,native,wasm,vm] [--filter <substring>] [--seed <n>] [--cases <n>] [file.mdk]    Run doctests + prop tests (--native runs doctests through a compiled native binary INSTEAD of the interpreter; --engines runs the listed set, exit is the AND; wasm needs MEDAKA_WASM_EMITTER, wasm-tools and node)\n",
       "  medaka doc <file.mdk>     Generate Markdown documentation (one file; required)\n",

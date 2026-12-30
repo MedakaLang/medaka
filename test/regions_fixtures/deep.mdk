@@ -1,0 +1,28 @@
+-- Calls under more than 4,096 open ones (runtime/medaka_rt.c, the census).
+-- `down` enters itself 5,000 times through a function value.  Under the last
+-- of those, `step` enters itself 60 times the same way and calls `measure`
+-- once a turn.  With every function a site, the calls of `step` and of
+-- `measure` are each under over 5,000 calls not yet left.
+
+data Rec = Rec (Rec -> Int -> Int -> Int)
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+measure : Int -> Int -> Int
+measure k acc =
+  if k == 0 then acc else measure (k - 1) (acc + total (upto 100) 0)
+
+step : Rec -> Int -> Int -> Int
+step (r@(Rec f)) n acc = if n == 0 then acc else f r (n - 1) (acc + measure 4 0)
+
+down : Rec -> Int -> Int -> Int
+down (r@(Rec f)) n turns =
+  if n == 0 then step (Rec step) turns 0 else 1 + f r (n - 1) turns
+
+main = println (down (Rec down) 5000 60)

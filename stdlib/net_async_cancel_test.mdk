@@ -14,6 +14,7 @@ import async.{
   newEvent,
   run,
   setEventInPlace,
+  sleep,
   spawn,
   spawnTask,
   timeout,
@@ -25,7 +26,7 @@ import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, concat, decodeUtf8Lossy, encodeUtf8, isEmpty as bytesEmpty}
 import bytes as B
-import list.{replicate}
+import list.{replicate, reverse}
 import string.{repeat}
 import io_error.{IoError, Kind(..), toHostText}
 import net.{Connection, Listener, connect, listen, listenPort}
@@ -212,6 +213,50 @@ test "a serve loop cancelled while a handler waits closes that handler's connect
   expectEqual
     ("the server was cancelled", "closed by the server")
     (served, !seen)
+
+-- A handler that says it has its connection, waits to be let go, and says
+-- that it finished.
+holdUntil : Event ->
+  Event ->
+  Ref (List String) ->
+  Connection * ->
+  Async <Clock, Net | e> (Result IoError Unit)
+holdUntil held release log _ = defer
+  liftIO (_ => setEventInPlace held)
+  awaitAny [waitEvent release]
+  liftIO (_ => log := "the handler finished" :: !log)
+  deferPure (Ok ())
+
+-- Closes the listener of a server whose handler holds a connection, and lets
+-- the handler go 50 milliseconds later: time for a server that did not wait
+-- for its handler to answer first.  The order does not depend on the time
+-- when the server waits.
+closeWhileHeld : Listener * ->
+  Int ->
+  Ref String ->
+  Async <Clock, Net> (List String)
+closeWhileHeld lis port seen = defer
+  log <- liftIO (_ => Ref [])
+  held <- liftIO (_ => newEvent ())
+  release <- liftIO (_ => newEvent ())
+  spawn (client port seen)
+  server <- spawnTask
+    (deferThen (A.serve lis (holdUntil held release log)) (_ => liftIO (_ =>
+      log := "the server answered" :: !log)))
+  awaitAny [waitEvent held]
+  _ <- A.closeListener lis
+  sleep (millis 50)
+  liftIO (_ => setEventInPlace release)
+  await server
+  deferPure (reverse !log)
+
+test "a serve loop whose listener closes answers after the handler that is still running has finished" =
+  let seen = Ref "the client did not finish"
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual
+    (["the handler finished", "the server answered"], "closed by the server")
+    (run (closeWhileHeld lis port seen), !seen)
 
 -- # A look made after the cancellation
 

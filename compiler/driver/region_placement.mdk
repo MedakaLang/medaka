@@ -1,0 +1,338 @@
+-- A program's region placement: the functions a profile of the program chose
+-- as region sites (`medaka regions`, tools/regions_cmd.mdk), kept in a file
+-- beside the program's entry, `<entry>.regions.toml`, which `medaka build`
+-- reads.  The build hands the functions to its emitter as
+-- `MEDAKA_REGION_FUNCTIONS`, each after `*`: a profile counts a function as
+-- the optimising passes left it, and that is the function made a site
+-- (ir/core_region_sites.mdk).  A region opens at a site only when the built
+-- program runs under `MEDAKA_REGIONS=1` (runtime/medaka_rt.c, "regions"), so
+-- a placement changes no program's output.  It does change its stack: a site
+-- holds its function's frame until the call returns, regions on or off, and a
+-- function that a loop enters again through a function value or a method
+-- then holds one for each turn.  The profile places no function its runs saw
+-- entered again; a placement written by hand is its writer's to keep off
+-- such a loop.
+--
+-- The file is a build input written by a tool.  Its numbers are what the
+-- profile measured, kept for a reader and for a later profile to be compared
+-- with; the build reads the functions alone.  A site is named
+-- `module.function`, and a local function lifted out of one
+-- `module.function/symbol`.  A name whose module or function the program no
+-- longer has makes no site, and the build says so (`unknownSites`): the file
+-- is older than the program.  A function that is still there and that the
+-- optimising passes no longer leave as a function is not seen; only a new
+-- profile finds it.  A placement holds no site named by a generated symbol
+-- (`symbolNamed`).
+import frontend.ast.{Decl, declBinderNames}
+import ir.core_region_sites.{everyFunction, regionFunctionsEnv}
+import list.{drop, filterMap, indexed, take}
+import string.{
+  contains, endsWith, join, split, startsWith, stripPrefix, stripSuffix, trim
+}
+import support.manifest.{tomlQuoted}
+import support.ordmap.{
+  omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
+}
+import support.util.{envOr}
+import int.{parse as parseInt}
+import toml.{
+  Toml(..), getArray, getInt, getString, parse, tableEntries, tableNames
+}
+
+-- A site of a placement, with what the profile measured of it.
+public export data PlacedSite = PlacedSite {
+  psFunction : String,
+  -- its calls that were inside no other call of it
+  psCalls : Int,
+  -- the most one call allocated: a bound on what one region of it holds
+  psLargest : Int,
+  -- the bytes its regions' arenas held, and the bytes their exits copied out,
+  -- in a run with regions at the placement's sites
+  psHeld : Int,
+  psCopied : Int,
+} deriving (Eq, Debug)
+
+-- A placement and the profile it was read from.
+public export data Placement = Placement {
+  plProgram : String,
+  plArguments : List String,
+  -- the bytes the program allocated, and the most its collector's heap
+  -- held, in a run with no region
+  plAllocated : Int,
+  plHeap : Int,
+  -- the limits the sites were chosen under (tools/regions_cmd.mdk)
+  plBudget : Int,
+  plFloor : Int,
+  plSurvival : Int,
+  plShare : Int,
+  plSites : List PlacedSite,
+} deriving (Eq, Debug)
+
+-- The version of the file's layout this compiler writes and reads.
+placementVersion : Int
+placementVersion = 1
+
+-- Where the placement of the program with the entry [input] is kept.
+export
+placementPathFor : String -> String
+placementPathFor input =
+  "\{optionOr input (stripSuffix ".mdk" input)}.regions.toml"
+
+-- The text of the placement file.
+export
+renderPlacement : Placement -> String
+renderPlacement p =
+  let head = [
+    "# Region sites chosen by `medaka regions` from runs of the program below.",
+    "# `medaka build` makes each function below a region site; a region opens there",
+    "# when the built program runs under MEDAKA_REGIONS=1.  Profile the program again",
+    "# when what it allocates has changed.",
+    "version = \{intToString placementVersion}",
+    "program = \{tomlQuoted p.plProgram}",
+    "arguments = [\{join ", " (map tomlQuoted p.plArguments)}]",
+    "allocated = \{intToString p.plAllocated}",
+    "heap = \{intToString p.plHeap}",
+    "budget = \{intToString p.plBudget}",
+    "floor = \{intToString p.plFloor}",
+    "survival = \{intToString p.plSurvival}",
+    "share = \{intToString p.plShare}",
+  ]
+  join "\n" (head ++ flatMap siteLines p.plSites) ++ "\n"
+
+siteLines : PlacedSite -> List String
+siteLines s = [
+  "",
+  "[[site]]",
+  "function = \{tomlQuoted s.psFunction}",
+  "calls = \{intToString s.psCalls}",
+  "largest = \{intToString s.psLargest}",
+  "held = \{intToString s.psHeld}",
+  "copied = \{intToString s.psCopied}",
+]
+
+-- The keys of a placement outside its `[[site]]` tables, and those of one
+-- such table.
+fileKeys : List String
+fileKeys = [
+  "version",
+  "program",
+  "arguments",
+  "allocated",
+  "heap",
+  "budget",
+  "floor",
+  "survival",
+  "share",
+]
+
+siteKeys : List String
+siteKeys = ["function", "calls", "largest", "held", "copied"]
+
+keysOf : Toml -> List String
+keysOf (Toml pairs) = map fst pairs
+
+-- Whether [key], as `parse` qualifies it, is one a placement has: a key of
+-- the file, or `site.<n>.<key>`, the key of its `n`-th `[[site]]`.
+placementKey : String -> Bool
+placementKey key = match split "." key
+  [name] => elem name fileKeys
+  ["site", place, name] => isSome (parseInt place) && elem name siteKeys
+  _ => False
+
+-- The placement the text [text] of the file [path] holds.  The file needs
+-- its `version` and each site's `function`, and a number it lacks reads as
+-- 0, so a file written by hand may hold those alone.  A table that is no
+-- `[[site]]`, a `[[site]]` with no `function`, and a key that is none of a
+-- placement's are refused: a misspelt one would otherwise be a placement
+-- with a site fewer than its writer meant, and no word of it.
+export
+readPlacement : String -> String -> Result String Placement
+readPlacement path text = do
+  doc <- mapErr (why => "\{path}: not valid TOML: \{why}") (parse text)
+  _ <- match getInt "version" doc
+    Some v if v == placementVersion => Ok ()
+    Some v =>
+      Err
+        "\{path}: version \{intToString v} of the placement file is not one this medaka reads (it reads \{intToString placementVersion}); profile the program again with `medaka regions`"
+    None =>
+      Err
+        "\{path}: a placement says `version = \{intToString placementVersion}` before its sites, and this file has no such number"
+  tables <- mapErr (why => "\{path}: \{why}") (tableNames text)
+  _ <- match filter (name => not (siteTable name)) tables
+    [] => Ok ()
+    other :: _ =>
+      Err
+        "\{path}: the table `\{other}` is none of a placement's; a site is written `[[site]]`, with two brackets, once for each function"
+  _ <- match filter (key => not (placementKey key)) (keysOf doc)
+    [] => Ok ()
+    other :: _ =>
+      Err
+        "\{path}: `\{other}` is no key of a placement; a site is a `[[site]]` table with its `function`, and the file's other keys are \{join ", " fileKeys}"
+  entries <- mapErr (why => "\{path}: \{why}") (tableEntries "site" doc)
+  -- A `[[site]]` with no key after the last that has one is no entry.
+  _ <- if length tables > length entries then
+    Err
+      "\{path}: [[site]] #\{intToString (length entries + 1)} has no `function`, the name of the function to make a region site"
+  else
+    Ok ()
+  sites <- traverse (placedSite path) (indexed entries)
+  let number key = optionOr 0 (getInt key doc)
+  Ok Placement {
+    plProgram = optionOr "" (getString "program" doc),
+    plArguments = optionOr [] (getArray "arguments" doc),
+    plAllocated = number "allocated",
+    plHeap = number "heap",
+    plBudget = number "budget",
+    plFloor = number "floor",
+    plSurvival = number "survival",
+    plShare = number "share",
+    plSites = sites,
+  }
+
+-- Whether [name] is how `tableNames` names one `[[site]]` table.
+siteTable : String -> Bool
+siteTable name = match stripPrefix "site." name
+  Some place => isSome (parseInt place)
+  None => False
+
+-- Whether [name] can stand in `MEDAKA_REGION_FUNCTIONS`, and in the list a
+-- run is handed (`MEDAKA_REGIONS_SITES`), as one function's name: the names
+-- there are parted by commas, the build trims each, and `*` chooses every
+-- function.  A space inside a name stands, as a module's name has one whose
+-- file's has.
+export
+functionNamed : String -> Bool
+functionNamed name =
+  name /= ""
+    && trim name == name
+    && not (any (part => contains part name) [",", "*", "\t", "\n", "\r"])
+
+-- The site of the `[[site]]` table [entry], the one after [before] others.
+placedSite : String -> (Int, Toml) -> Result String PlacedSite
+placedSite path (before, entry) =
+  let place = "\{path}: [[site]] #\{intToString (before + 1)}"
+  match getString "function" entry
+    Some name if functionNamed name =>
+      let number key = optionOr 0 (getInt key entry)
+      Ok PlacedSite {
+        psFunction = name,
+        psCalls = number "calls",
+        psLargest = number "largest",
+        psHeld = number "held",
+        psCopied = number "copied",
+      }
+    Some name =>
+      Err
+        "\{place}: `function` is one function's name, as `module.function`, and \{debug name} is empty, holds a comma, a `*`, a tab or a line's end, or begins or ends with a space"
+    None =>
+      Err
+        "\{place} has no `function` that is a string, the name of the function to make a region site"
+
+-- What `MEDAKA_REGION_FUNCTIONS` is for a build with the placement [p]: its
+-- functions, each as the optimising passes left it.
+export
+regionFunctionsOf : Placement -> String
+regionFunctionsOf p =
+  join "," (map ((s : PlacedSite) => everyFunction ++ s.psFunction) p.plSites)
+
+-- What a build was asked about its region sites.
+public export data RegionAsk =
+  -- the placement beside the entry when there is one
+  | RegionsByDefault
+  -- the placement in this file
+  | RegionsFrom String
+  -- no site
+  | RegionsNone
+
+-- What a build of the entry [input] hands its emitter as
+-- `MEDAKA_REGION_FUNCTIONS`, or `None` to hand on what its own environment
+-- holds.  A value already in the environment stands before the file beside
+-- the entry: it is how a test and a profile's own build name their sites.
+export
+regionFunctionsFor : RegionAsk -> String -> <IO> Result String (Option String)
+regionFunctionsFor RegionsNone _ = Ok (Some "")
+regionFunctionsFor (RegionsFrom path) _ = match readFile path
+  Err why => Err "\{path}: \{why}"
+  Ok text => map (p => Some (regionFunctionsOf p)) (readPlacement path text)
+regionFunctionsFor RegionsByDefault input =
+  let path = placementPathFor input
+  if envOr regionFunctionsEnv "" /= "" || not (fileExists path) then
+    Ok None
+  else
+    regionFunctionsFor (RegionsFrom path) input
+
+-- The names of [asked], as `MEDAKA_REGION_FUNCTIONS` lists them, that name
+-- no function of the modules [mods], each a module's name and declarations.
+-- A function's name is `module.function`, and `module.function/symbol` for a
+-- local function lifted out of it (`ir.core_region_sites.siteName`), so a
+-- name is known when one `.` of it parts a module of the program from a
+-- top-level function of that module.  A module's name may itself hold a `.`
+-- or a `/`, as an entry's does whose file's name is no module's, so each `.`
+-- is tried.  A name with no module is no function's.  A name `symbolNamed`
+-- is not judged.
+export
+unknownSites : List String -> List (String, List Decl) -> List String
+unknownSites asked mods =
+  let names =
+    filter
+      (name => name /= "" && not (symbolNamed name))
+      (map (name => optionOr name (stripPrefix everyFunction name)) asked)
+  let byModule = omFromPairs mods omEmpty
+  -- each way to read a name as a function of one of the modules
+  let readings name =
+    let parts = split "." name
+    filterMap
+      (at =>
+        let mid = join "." (take at parts)
+        if omHasKey mid byModule then
+          Some (mid, written (join "." (drop at parts)))
+        else
+          None)
+      [1..=length parts - 1]
+  -- the functions of each module a name may be of
+  let functions =
+    fold
+      (acc name =>
+        fold
+          (seen (mid, _) => match (omHasKey mid seen, omLookup mid byModule)
+            (False, Some decls) =>
+              omInsert
+                mid
+                (omFromNames (flatMap declBinderNames decls) omEmpty)
+                seen
+            _ => seen)
+          acc
+          (readings name))
+      omEmpty
+      names
+  let known name =
+    any
+      ((mid, named) => option False (omHasKey named) (omLookup mid functions))
+      (readings name)
+  filter (name => not (known name)) names
+
+-- What to do about the name [name] that `unknownSites` gave.
+export
+unknownSiteHelp : String -> String
+unknownSiteHelp name =
+  if not (contains "." name) || startsWith "." name || endsWith "." name then
+    "a function is named with its module, as `module.function`"
+  else if startsWith "/" name then
+    "its module is named by its file's path: the placement is older than the program, or was written with the file elsewhere; `medaka regions` writes a new one"
+  else
+    "the placement is older than the program; `medaka regions` writes a new one"
+
+-- A site named by its symbol and not by a function of the source: one the
+-- compiler generated with no function to name it after (a method's copy for
+-- one type).  No name of the source holds a `$`.  Such a name changes with
+-- the program around it, so a placement holds none.
+export
+symbolNamed : String -> Bool
+symbolNamed name = contains "$" (written name)
+
+-- The function a site's name is of: all of the name, or what is before the
+-- `/` of a local function lifted out of it.
+written : String -> String
+written name = match split "/" name
+  first :: _ => first
+  [] => name

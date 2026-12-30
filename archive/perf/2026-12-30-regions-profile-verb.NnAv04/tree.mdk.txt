@@ -1,0 +1,15 @@
+data Tree = Leaf | Node Tree Int Tree
+data Rec = Rec (Rec -> Int -> Tree)
+
+grow : Rec -> Int -> Tree
+grow (r@(Rec f)) d = if d == 0 then Leaf else Node (f r (d - 1)) d (f r (d - 1))
+
+size : Tree -> Int
+size t = match t
+  Leaf => 0
+  Node a _ b => size a + 1 + size b
+
+main =
+  let t = grow (Rec grow) 14
+  println (size t)
+  println (size t)

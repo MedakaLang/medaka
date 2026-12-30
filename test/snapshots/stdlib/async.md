@@ -1,5 +1,5 @@
 # META
-source_lines=1663
+source_lines=1884
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -25,10 +25,15 @@ stages=DESUGAR,MARK
    for tasks that wait for each other: each takes a permit with
    `withPermit` only around its own work.
 
+   `scope` owns the tasks started through its handle, with the operations
+   of `async.scope`: it ends only when they have, and cancelling it cancels
+   them. `race` runs several tasks for the value of the first to finish.
+
    `timeout` runs a task for at most a duration, and `until` runs one
-   until a wait is satisfied. A task they end early is cancelled, and the
-   tasks it spawned with it: each stops where it next waits or yields, and
-   the code after that point does not run. `bracket` and `finally` hold
+   until a wait is satisfied. A task they end early is cancelled, and with
+   it the tasks of the scopes it opened and those it started with `spawn`:
+   each stops where it next waits or yields, and the code after that point
+   does not run. `bracket` and `finally` hold
    what has to happen either way, such as closing a connection, and
    `onCancel` what has to be undone only then. A task cannot tell that it
    is being cancelled, and cannot go on afterwards: one that should be
@@ -242,17 +247,18 @@ unlessCancelled t = Then (ctx next => Next (u =>
 forked : Ctx e -> Async e Unit -> <e> Step e
 forked ctx task = match ctx.region
   None => steps task (freeCtx ()) (_ => Stop)
-  Some region =>
-    let (Region stop live _ _) = region
-    live := !live + 1
-    steps
-      task
-      Ctx {
-        stop = stop,
-        region = Some region,
-        abort = _ => cutShort region,
-      }
-      (_ => left region)
+  Some region => forkedIn region (Some region) task
+
+-- The first steps of a task of `region`: it is counted, and is cancelled by
+-- the region's event.  The tasks it starts with `spawn` belong to `inner`.
+forkedIn : Region -> Option Region -> Async e Unit -> <e> Step e
+forkedIn region inner task =
+  let (Region stop live _ _) = region
+  live := !live + 1
+  steps
+    task
+    Ctx { stop = stop, region = inner, abort = _ => cutShort region }
+    (_ => left region)
 
 -- A task of a region is over: its owner, if it waits for the last, wakes.
 left : Region -> Step e
@@ -351,10 +357,16 @@ spawnTask : Async e a -> Async e (Task a)
 spawnTask act = Suspend (u => spawnWith (newEvent ()) (Ref None) act)
 
 spawnWith : Event -> Ref (Option a) -> Async e a -> Async e (Task a)
-spawnWith done cell act = Spawn (undoing
-  (_ => setEventInPlace done)
-  (deferThen act (a => Suspend (u => finish done cell a)))) (u =>
-  Done (Task done cell))
+spawnWith done cell act =
+  Spawn (tracked done cell act) (u => Done (Task done cell))
+
+-- `act` as the task behind a `Task`: its value goes to `cell`, and `done` is
+-- set when it has finished or been cancelled.
+tracked : Event -> Ref (Option a) -> Async e a -> Async e Unit
+tracked done cell act =
+  undoing
+    (_ => setEventInPlace done)
+    (deferThen act (a => Suspend (u => finish done cell a)))
 
 finish : Event -> Ref (Option a) -> a -> Async e Unit
 finish done cell a =
@@ -641,8 +653,9 @@ awaitedCancelled = Then (_ _ =>
 
 {- | Whether the task was cancelled before it finished.
 
-   A task is cancelled when the `timeout` or `until` it was spawned inside
-   is. `finished` answers `None` for such a task, as it does for one still
+   A task is cancelled when the scope it belongs to is, or, for one
+   started with `spawnTask`, the `timeout` or `until` around it. `finished`
+   answers `None` for such a task, as it does for one still
    running. -}
 export
 wasCancelled : Task a -> Bool
@@ -655,15 +668,17 @@ wasCancelled (Task done cell) = isEventSet done && isNone !cell
 export
 concurrent : List (Async e a) -> Async e (List a)
 concurrent asyncs =
-  checkpoint (deferThen (spawnAll [] asyncs) (ts => awaitAll [] ts))
+  scope (owner => deferThen (spawnAll owner asyncs) (ts => awaitAll [] ts))
 
 -- Both loops carry an accumulator and recurse in tail position, so a list of
 -- N tasks costs N steps — a `deferMap` around each recursive call would nest N
 -- deep and cost N steps per step.
-spawnAll : List (Task a) -> List (Async e a) -> Async e (List (Task a))
-spawnAll acc [] = Done (reverse acc)
-spawnAll acc (a :: rest) =
-  deferThen (spawnTask a) (t => spawnAll (t :: acc) rest)
+spawnAll : Scope -> List (Async e a) -> Async e (List (Task a))
+spawnAll owner asyncs = go [] asyncs
+  where
+    go acc [] = Done (reverse acc)
+    go acc (a :: rest) =
+      deferThen (spawnTaskIn owner a) (t => go (t :: acc) rest)
 
 awaitAll : List a -> List (Task a) -> Async e (List a)
 awaitAll acc [] = Done (reverse acc)
@@ -904,10 +919,14 @@ undoThen undo abort =
 
 {- | Runs `task` until `trigger` is satisfied.
 
-   Once the trigger is satisfied, the task and those it spawned are
-   cancelled. The answer is `None` when one of them was cut short by that,
-   and comes after the last of them has ended. It is `Some` with the task's
-   value when the task and every task it spawned ran to their end.
+   Once the trigger is satisfied, the task is cancelled, and with it the
+   tasks of the scopes opened inside and those started inside with `spawn`.
+   The answer is `None` when one of them was cut short by that, and comes
+   after the last of them has ended. It is `Some` with the task's value
+   when all of them ran to their end. A task that a scope inside cancelled
+   itself, with `Scope.cancel` or as the loser of a `race`, does not make
+   the answer `None`. A task started inside through a `Scope` from outside
+   belongs to that scope, and not to the `until`.
 
    A cancelled task ends at the next operation that can wait: a `sleep`, an
    `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
@@ -946,8 +965,8 @@ until trigger task = Then (ctx next =>
 
 {- | Runs `task` for at most `d`.
 
-   The answer is `None` when the time ran out first; the task and those it
-   spawned have then been cancelled, as `until` describes.
+   The answer is `None` when the time ran out first; the task has then
+   been cancelled, and with it what `until` says is cancelled with a task.
 
    > run (timeout (millis 50) (deferPure 7))
    Some 7
@@ -1048,27 +1067,227 @@ closeRegion region =
   if isCancelled region.around then region.around.abort () else region.next None
 
 -- The event set when the last task of the region ends, made on first use.
+-- One that is set already was for the last task of an earlier time, and a new
+-- one takes its place.
 drained : Region -> Event
 drained (Region _ _ idle _) = match !idle
-  Some event => event
-  None =>
+  Some event if not (isEventSet event) => event
+  _ =>
     let event = newEvent ()
     idle := Some event
     event
 
+-- # Scopes
+
+{- | The owner of the tasks spawned through it. `scope` makes one and hands
+   it to its body.
+
+   The operations on it are in `async.scope`: `Scope.spawn`,
+   `Scope.spawnTask`, `Scope.cancel` and `Scope.join`. -}
+export data Scope = Scope Region (Option Region) (Ref Bool) (Ref Bool)
+
+{- | Runs `body` with a scope, and answers its value once every task spawned
+   through the scope has ended.
+
+   A task started with `Scope.spawn` or `Scope.spawnTask` of `async.scope`
+   belongs to the scope. It is cancelled when the task that opened the scope
+   is, or by `Scope.cancel`, and the scope does not end before it has. The
+   body is not cancelled by `Scope.cancel`, and a body that has finished
+   waits for the tasks that are still running. A scope is an operation that
+   can wait, so a cancelled task ends where one begins.
+
+   When the task that opened the scope is cancelled after the body has its
+   value, while the scope waits for its tasks, the scope still answers the
+   value if every task ran to its end or was cancelled by the scope itself.
+   It does not answer if that cancellation cut one of them short.
+
+   A task that a task of the scope starts with the bare `spawn` is not the
+   scope's. It belongs where one started by the opener of the scope would,
+   and may still be running when the scope has answered.
+
+   Spawning through a scope that has ended is a mistake in the program and
+   panics.
+
+   > run (scope (owner => deferThen (spawnTaskIn owner (deferPure 7)) await))
+   7 -}
+export
+scope : (Scope -> Async e a) -> Async e a
+scope body = Then (ctx next =>
+  if isCancelled ctx then ctx.abort () else openScope body ctx next)
+
+-- The body runs as the task that opened the scope, under the context it
+-- found: nothing a scope does cancels its body.  The tasks of the scope run
+-- under an event of their own, a child of the one that cancels the body.
+openScope : (Scope -> Async e a) -> Ctx e -> (a -> <e> Step e) -> <e> Step e
+openScope body ctx next =
+  let tasks = Region (Some (eventUnder ctx)) (Ref 0) (Ref None) (Ref False)
+  let owner = Scope tasks ctx.region (Ref True) (Ref False)
+  steps
+    (body owner)
+    { ctx | abort = _ => leaveScope owner ctx }
+    (a => whenEmpty owner (_ => endScope owner ctx next a))
+
+-- The body has its value and the tasks have ended.  Tasks that the scope
+-- cancelled itself are its own affair, whatever becomes of the opener while
+-- they unwind: the scope did what its body asked.  Tasks cut short by the
+-- cancellation of the opener mean it did not, and the opener, which is
+-- cancelled, ends here.
+endScope : Scope -> Ctx e -> (a -> <e> Step e) -> a -> <e> Step e
+endScope (Scope tasks _ _ dismissed) ctx next a =
+  if isCancelled ctx && wasCut tasks && not !dismissed then
+    ctx.abort ()
+  else
+    next a
+
+-- The body was cancelled, and its tasks with it: their event is a child of
+-- the one that cancels the body.  The task goes on unwinding when they have
+-- ended.
+leaveScope : Scope -> Ctx e -> <e> Step e
+leaveScope owner ctx = whenEmpty owner ctx.abort
+
+-- Goes on with `k` once no task of the scope is running, and closes the scope
+-- then.  The wait is not a place where the task is cancelled: the tasks of a
+-- scope whose opener is cancelled are cancelled with it, which ends the wait.
+whenEmpty : Scope -> (Unit -> <e> Step e) -> <e> Step e
+whenEmpty (Scope tasks _ open _) k = go ()
+  where
+    go _ =
+      if running tasks == 0 then
+        open := False
+        k ()
+      else
+        Park [WaitEvent (drained tasks)] go
+
+-- Cancels the tasks of the scope.  When nothing had cancelled them yet, the
+-- scope has dismissed them itself, which `endScope` asks about: tasks that the
+-- cancellation of the opener reached first were cut short by that.
+stopTasks : Scope -> Unit
+stopTasks (Scope (Region stop _ _ _) _ _ dismissed) = match stop
+  Some event =>
+    if not (isEventSet event) then dismissed := True
+    setEventInPlace event
+  None => ()
+
+-- The first steps of a task of the scope.  Only what is spawned through the
+-- scope is its own: a task that one of its tasks starts with `spawn` belongs
+-- where one started by the scope's opener would.
+enrolled : Scope -> Async e Unit -> <e> Step e
+enrolled (Scope tasks around open _) task =
+  if !open then
+    forkedIn tasks around task
+  else
+    panic "async: a task was spawned through a scope that has ended"
+
+{- | Starts `child` as a task of the scope and continues at once.
+
+   It is `Scope.spawn` of `async.scope`, which says what belonging to a
+   scope means. -}
+export
+spawnIn : Scope -> Async e Unit -> Async e Unit
+spawnIn owner child =
+  Then (_ next => Fork (enrolled owner child) (u => next ()))
+
+{- | Starts `act` as a task of the scope and returns a handle to its value.
+
+   It is `Scope.spawnTask` of `async.scope`. -}
+export
+spawnTaskIn : Scope -> Async e a -> Async e (Task a)
+spawnTaskIn owner act = Then (_ next => Next (u => startTask owner act next))
+
+startTask : Scope -> Async e a -> (Task a -> <e> Step e) -> <e> Step e
+startTask owner act next =
+  let done = newEvent ()
+  let cell = Ref None
+  Fork (enrolled owner (tracked done cell act)) (u => next (Task done cell))
+
+{- | Cancels the tasks of the scope, and not its body.
+
+   It is `Scope.cancel` of `async.scope`. -}
+export
+cancelScope : Scope -> Async e Unit
+cancelScope owner = Suspend (u => Done (stopTasks owner))
+
+{- | Waits until no task of the scope is running.
+
+   It is `Scope.join` of `async.scope`. -}
+export
+joinScope : Scope -> Async e Unit
+joinScope owner = deferThen (attempt (_ =>
+  stillRunning owner)) (waiting => match waiting
+  None => Done ()
+  Some idle => deferThen (awaitAny [waitEvent idle]) (_ => joinScope owner))
+
+-- What to wait on while a task of the scope is running.
+stillRunning : Scope -> Option Event
+stillRunning (Scope tasks _ _ _) =
+  if running tasks == 0 then None else Some (drained tasks)
+
+{- | Runs every task in the list and answers the value of the first to
+   finish. The rest are cancelled.
+
+   The answer comes after the cancelled tasks have ended. A task that
+   finishes in the turns before its cancellation arrives has run to its
+   end, and its value is dropped. Once a race has its first value and has
+   cancelled the others, it answers though the task that began it is
+   cancelled while they end. Cancelled in the turns before that, it does
+   not answer, and the value is lost. What a task of the list starts with the bare `spawn` is not the
+   race's and is not cancelled with the others: such a task starts its
+   helpers through a scope it opens. The empty list gives `None` without
+   starting anything.
+
+   > run (race [deferPure 7])
+   Some 7
+   > run (race ([] : List (Async <> Int)))
+   None -}
+export
+race : List (Async e a) -> Async e (Option a)
+race [] = checkpoint (Done None)
+race tasks =
+  scope (owner => Suspend (u => startRace owner (Ref None) (newEvent ()) tasks))
+
+-- The winner's cell and the event it sets are made when the race runs, so one
+-- value run twice is two races.
+startRace : Scope ->
+  Ref (Option a) ->
+  Event ->
+  List (Async e a) ->
+  Async e (Option a)
+startRace owner won first tasks = deferThen (enter
+  tasks) (_ => deferThen (awaitAny [
+  waitEvent first,
+]) (_ => deferThen (cancelScope owner) (_ => Suspend (u => Done !won))))
+  where
+    enter [] = Done ()
+    enter (task :: rest) =
+      deferThen (spawnIn owner (racer won first task)) (_ => enter rest)
+
+racer : Ref (Option a) -> Event -> Async e a -> Async e Unit
+racer won first task =
+  deferThen task (a => Suspend (u => Done (claim won first a)))
+
+-- The first to finish has the race; a later one finds it taken.
+claim : Ref (Option a) -> Event -> a -> Unit
+claim won first a =
+  if isNone !won then
+    won := Some a
+    setEventInPlace first
+
 {- | Runs `use` on what `acquire` answers, and `release` on it afterwards.
 
    `release` runs once: after `use` has finished, or when the task is
-   cancelled inside `use`. It is not cancelled itself, nor are the tasks it
-   spawns, and it may wait. When the task is cancelled, the first step of
+   cancelled inside `use`. It is not cancelled itself, nor are the tasks of
+   a scope it opens or those it starts with `spawn`, and it may wait. A task
+   it starts through a `Scope` from outside is that scope's, and is
+   cancelled when that scope is. When the task is cancelled, the first step of
    `release` runs in that same turn, with no other task in between, so a
    release that only has to undo a registration does it in one `liftIO`
    step; a release around this one starts in the turn this one ends. A
    release that should not wait for long takes a `timeout` of its own.
 
-   A task that `use` spawned is cancelled with it, so a `release` that
-   waits for such a task reads it with `async.task.join`: `await` panics on
-   a task that was cancelled.
+   A task that `use` started with `spawnTask`, or through a scope it
+   opened, is cancelled with it, so a `release` that waits for such a task
+   reads it with `async.task.join`: `await` panics on a task that was
+   cancelled.
 
    `acquire` can be cancelled like any other task, and `release` then does
    not run: an `acquire` that holds something across a wait releases it
@@ -1128,7 +1347,9 @@ onCancel task cleanup =
    after `task` has finished, and not at the end of `task` itself, so what
    follows a shielded step can use its value. A loop that does nothing but
    shielded work reaches no such operation and is never cancelled: give it
-   a `checkpoint`. Tasks spawned inside are shielded with it. A shielded
+   a `checkpoint`. The tasks of a scope opened inside are shielded with it,
+   and so are tasks started inside with `spawn`; a task started inside
+   through a `Scope` from outside is that scope's, and is not. A shielded
    task that waits for long holds up the `timeout` or `until` that is
    trying to end, so shield only what must not be cut in two.
 
@@ -1703,7 +1924,9 @@ endWatching sched = match !sched.poller
 (DTypeSig false "unlessCancelled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "unlessCancelled" ((PVar "t")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "t") (EVar "u"))) (EVar "ctx")) (EVar "next"))))))))
 (DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
+(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EApp (EApp (EApp (EVar "forkedIn") (EVar "region")) (EApp (EVar "Some") (EVar "region"))) (EVar "task")))))
+(DTypeSig false "forkedIn" (TyFun (TyCon "Region") (TyFun (TyApp (TyCon "Option") (TyCon "Region")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "forkedIn" ((PVar "region") (PVar "inner") (PVar "task")) (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EVar "inner")) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))
 (DTypeSig false "left" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
 (DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle") PWild)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
 (DTypeSig false "cutShort" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
@@ -1731,7 +1954,9 @@ endWatching sched = match !sched.poller
 (DTypeSig true "spawnTask" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))
 (DFunDef false "spawnTask" ((PVar "act")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "spawnWith") (EApp (EVar "newEvent") (ELit LUnit))) (EApp (EVar "Ref") (EVar "None"))) (EVar "act")))))
 (DTypeSig false "spawnWith" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))))
-(DFunDef false "spawnWith" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "Spawn") (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "done")))) (EApp (EApp (EVar "deferThen") (EVar "act")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "finish") (EVar "done")) (EVar "cell")) (EVar "a")))))))) (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
+(DFunDef false "spawnWith" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "Spawn") (EApp (EApp (EApp (EVar "tracked") (EVar "done")) (EVar "cell")) (EVar "act"))) (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
+(DTypeSig false "tracked" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "tracked" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "done")))) (EApp (EApp (EVar "deferThen") (EVar "act")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "finish") (EVar "done")) (EVar "cell")) (EVar "a"))))))))
 (DTypeSig false "finish" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "finish" ((PVar "done") (PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "done"))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "awaitAny" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
@@ -1805,10 +2030,9 @@ endWatching sched = match !sched.poller
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "wasCancelled" ((PCon "Task" (PVar "done") (PVar "cell"))) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "done")) (EApp (EVar "isNone") (EUnOp "!" (EVar "cell")))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "concurrent" ((PVar "asyncs")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "spawnAll") (EListLit)) (EVar "asyncs"))) (ELam ((PVar "ts")) (EApp (EApp (EVar "awaitAll") (EListLit)) (EVar "ts"))))))
-(DTypeSig false "spawnAll" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a")))))))
-(DFunDef false "spawnAll" ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc"))))
-(DFunDef false "spawnAll" ((PVar "acc") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawnTask") (EVar "a"))) (ELam ((PVar "t")) (EApp (EApp (EVar "spawnAll") (EBinOp "::" (EVar "t") (EVar "acc"))) (EVar "rest")))))
+(DFunDef false "concurrent" ((PVar "asyncs")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "spawnAll") (EVar "owner")) (EVar "asyncs"))) (ELam ((PVar "ts")) (EApp (EApp (EVar "awaitAll") (EListLit)) (EVar "ts")))))))
+(DTypeSig false "spawnAll" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a")))))))
+(DFunDef false "spawnAll" ((PVar "owner") (PVar "asyncs")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "acc") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "spawnTaskIn") (EVar "owner")) (EVar "a"))) (ELam ((PVar "t")) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "t") (EVar "acc"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EListLit)) (EVar "asyncs"))))
 (DTypeSig false "awaitAll" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "awaitAll" ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc"))))
 (DFunDef false "awaitAll" ((PVar "acc") (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EVar "deferThen") (EApp (EVar "await") (EVar "t"))) (ELam ((PVar "a")) (EApp (EApp (EVar "awaitAll") (EBinOp "::" (EVar "a") (EVar "acc"))) (EVar "rest")))))
@@ -1876,7 +2100,43 @@ endWatching sched = match !sched.poller
 (DTypeSig false "closeRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "closeRegion" ((PVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EIf (EApp (EVar "isCancelled") (EFieldAccess (EVar "region") "around")) (EApp (EFieldAccess (EFieldAccess (EVar "region") "around") "abort") (ELit LUnit)) (EApp (EFieldAccess (EVar "region") "next") (EVar "None"))))))
 (DTypeSig false "drained" (TyFun (TyCon "Region") (TyCon "Event")))
-(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) ((GBool (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "event"))))) (EVar "event")) (arm PWild () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DData Abstract "Scope" () ((variant "Scope" (ConPos (TyCon "Region") (TyApp (TyCon "Option") (TyCon "Region")) (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DTypeSig true "scope" (TyFun (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
+(DFunDef false "scope" ((PVar "body")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "openScope") (EVar "body")) (EVar "ctx")) (EVar "next"))))))
+(DTypeSig false "openScope" (TyFun (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "openScope" ((PVar "body") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EApp (EVar "eventUnder") (EVar "ctx")))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "Ref") (EVar "False")))) (DoLet false false (PVar "owner") (EApp (EApp (EApp (EApp (EVar "Scope") (EVar "tasks")) (EFieldAccess (EVar "ctx") "region")) (EApp (EVar "Ref") (EVar "True"))) (EApp (EVar "Ref") (EVar "False")))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EApp (EVar "body") (EVar "owner"))) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "leaveScope") (EVar "owner")) (EVar "ctx"))))))) (ELam ((PVar "a")) (EApp (EApp (EVar "whenEmpty") (EVar "owner")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "endScope") (EVar "owner")) (EVar "ctx")) (EVar "next")) (EVar "a")))))))))
+(DTypeSig false "endScope" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "endScope" ((PCon "Scope" (PVar "tasks") PWild PWild (PVar "dismissed")) (PVar "ctx") (PVar "next") (PVar "a")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EVar "wasCut") (EVar "tasks"))) (EApp (EVar "not") (EUnOp "!" (EVar "dismissed")))) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "next") (EVar "a"))))
+(DTypeSig false "leaveScope" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "leaveScope" ((PVar "owner") (PVar "ctx")) (EApp (EApp (EVar "whenEmpty") (EVar "owner")) (EFieldAccess (EVar "ctx") "abort")))
+(DTypeSig false "whenEmpty" (TyFun (TyCon "Scope") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "whenEmpty" ((PCon "Scope" (PVar "tasks") PWild (PVar "open") PWild) (PVar "k")) (ELetGroup ((lgb "go" (clause (PWild) (EIf (EBinOp "==" (EApp (EVar "running") (EVar "tasks")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "open")) (EVar "False"))) (DoExpr (EApp (EVar "k") (ELit LUnit)))) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EVar "tasks"))))) (EVar "go")))))) (EApp (EVar "go") (ELit LUnit))))
+(DTypeSig false "stopTasks" (TyFun (TyCon "Scope") (TyCon "Unit")))
+(DFunDef false "stopTasks" ((PCon "Scope" (PCon "Region" (PVar "stop") PWild PWild PWild) PWild PWild (PVar "dismissed"))) (EMatch (EVar "stop") (arm (PCon "Some" (PVar "event")) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "event"))) (EApp (EApp (EVar "$setRef") (EVar "dismissed")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "event"))))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig false "enrolled" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "enrolled" ((PCon "Scope" (PVar "tasks") (PVar "around") (PVar "open") PWild) (PVar "task")) (EIf (EUnOp "!" (EVar "open")) (EApp (EApp (EApp (EVar "forkedIn") (EVar "tasks")) (EVar "around")) (EVar "task")) (EApp (EVar "panic") (ELit (LString "async: a task was spawned through a scope that has ended")))))
+(DTypeSig true "spawnIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
+(DFunDef false "spawnIn" ((PVar "owner") (PVar "child")) (EApp (EVar "Then") (ELam (PWild (PVar "next")) (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "enrolled") (EVar "owner")) (EVar "child"))) (ELam ((PVar "u")) (EApp (EVar "next") (ELit LUnit)))))))
+(DTypeSig true "spawnTaskIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a"))))))
+(DFunDef false "spawnTaskIn" ((PVar "owner") (PVar "act")) (EApp (EVar "Then") (ELam (PWild (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "startTask") (EVar "owner")) (EVar "act")) (EVar "next")))))))
+(DTypeSig false "startTask" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "startTask" ((PVar "owner") (PVar "act") (PVar "next")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "enrolled") (EVar "owner")) (EApp (EApp (EApp (EVar "tracked") (EVar "done")) (EVar "cell")) (EVar "act")))) (ELam ((PVar "u")) (EApp (EVar "next") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))))
+(DTypeSig true "cancelScope" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "cancelScope" ((PVar "owner")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "stopTasks") (EVar "owner"))))))
+(DTypeSig true "joinScope" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "joinScope" ((PVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EVar "stillRunning") (EVar "owner"))))) (ELam ((PVar "waiting")) (EMatch (EVar "waiting") (arm (PCon "None") () (EApp (EVar "Done") (ELit LUnit))) (arm (PCon "Some" (PVar "idle")) () (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "idle"))))) (ELam (PWild) (EApp (EVar "joinScope") (EVar "owner")))))))))
+(DTypeSig false "stillRunning" (TyFun (TyCon "Scope") (TyApp (TyCon "Option") (TyCon "Event"))))
+(DFunDef false "stillRunning" ((PCon "Scope" (PVar "tasks") PWild PWild PWild)) (EIf (EBinOp "==" (EApp (EVar "running") (EVar "tasks")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "drained") (EVar "tasks")))))
+(DTypeSig true "race" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "race" ((PList)) (EApp (EVar "checkpoint") (EApp (EVar "Done") (EVar "None"))))
+(DFunDef false "race" ((PVar "tasks")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "startRace") (EVar "owner")) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "newEvent") (ELit LUnit))) (EVar "tasks")))))))
+(DTypeSig false "startRace" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a"))))))))
+(DFunDef false "startRace" ((PVar "owner") (PVar "won") (PVar "first") (PVar "tasks")) (ELetGroup ((lgb "enter" (clause ((PList)) (EApp (EVar "Done") (ELit LUnit))) (clause ((PCons (PVar "task") (PVar "rest"))) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "spawnIn") (EVar "owner")) (EApp (EApp (EApp (EVar "racer") (EVar "won")) (EVar "first")) (EVar "task")))) (ELam (PWild) (EApp (EVar "enter") (EVar "rest"))))))) (EApp (EApp (EVar "deferThen") (EApp (EVar "enter") (EVar "tasks"))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "first"))))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "cancelScope") (EVar "owner"))) (ELam (PWild) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EUnOp "!" (EVar "won")))))))))))))
+(DTypeSig false "racer" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "racer" ((PVar "won") (PVar "first") (PVar "task")) (EApp (EApp (EVar "deferThen") (EVar "task")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EApp (EVar "claim") (EVar "won")) (EVar "first")) (EVar "a"))))))))
+(DTypeSig false "claim" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyVar "a") (TyCon "Unit")))))
+(DFunDef false "claim" ((PVar "won") (PVar "first") (PVar "a")) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "won"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "won")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "first")))) (ELit LUnit)))
 (DTypeSig true "bracket" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))
 (DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (ELam (PWild) (EApp (EVar "release") (EVar "r")))) (EApp (EVar "use") (EVar "r"))))))))
 (DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
@@ -2040,7 +2300,9 @@ endWatching sched = match !sched.poller
 (DTypeSig false "unlessCancelled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "unlessCancelled" ((PVar "t")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "t") (EVar "u"))) (EVar "ctx")) (EVar "next"))))))))
 (DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
+(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EApp (EApp (EApp (EVar "forkedIn") (EVar "region")) (EApp (EVar "Some") (EVar "region"))) (EVar "task")))))
+(DTypeSig false "forkedIn" (TyFun (TyCon "Region") (TyFun (TyApp (TyCon "Option") (TyCon "Region")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "forkedIn" ((PVar "region") (PVar "inner") (PVar "task")) (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EVar "inner")) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))
 (DTypeSig false "left" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
 (DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle") PWild)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
 (DTypeSig false "cutShort" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
@@ -2068,7 +2330,9 @@ endWatching sched = match !sched.poller
 (DTypeSig true "spawnTask" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))
 (DFunDef false "spawnTask" ((PVar "act")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "spawnWith") (EApp (EVar "newEvent") (ELit LUnit))) (EApp (EVar "Ref") (EVar "None"))) (EVar "act")))))
 (DTypeSig false "spawnWith" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a")))))))
-(DFunDef false "spawnWith" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "Spawn") (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "done")))) (EApp (EApp (EMethodRef "deferThen") (EVar "act")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "finish") (EVar "done")) (EVar "cell")) (EVar "a")))))))) (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
+(DFunDef false "spawnWith" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "Spawn") (EApp (EApp (EApp (EVar "tracked") (EVar "done")) (EVar "cell")) (EVar "act"))) (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))
+(DTypeSig false "tracked" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "tracked" ((PVar "done") (PVar "cell") (PVar "act")) (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "done")))) (EApp (EApp (EMethodRef "deferThen") (EVar "act")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "finish") (EVar "done")) (EVar "cell")) (EVar "a"))))))))
 (DTypeSig false "finish" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "finish" ((PVar "done") (PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "done"))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))))
 (DTypeSig true "awaitAny" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
@@ -2142,10 +2406,9 @@ endWatching sched = match !sched.poller
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "wasCancelled" ((PCon "Task" (PVar "done") (PVar "cell"))) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "done")) (EApp (EVar "isNone") (EUnOp "!" (EVar "cell")))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "concurrent" ((PVar "asyncs")) (EApp (EVar "checkpoint") (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "spawnAll") (EListLit)) (EVar "asyncs"))) (ELam ((PVar "ts")) (EApp (EApp (EVar "awaitAll") (EListLit)) (EVar "ts"))))))
-(DTypeSig false "spawnAll" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a")))))))
-(DFunDef false "spawnAll" ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc"))))
-(DFunDef false "spawnAll" ((PVar "acc") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawnTask") (EVar "a"))) (ELam ((PVar "t")) (EApp (EApp (EVar "spawnAll") (EBinOp "::" (EVar "t") (EVar "acc"))) (EVar "rest")))))
+(DFunDef false "concurrent" ((PVar "asyncs")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "spawnAll") (EVar "owner")) (EVar "asyncs"))) (ELam ((PVar "ts")) (EApp (EApp (EVar "awaitAll") (EListLit)) (EVar "ts")))))))
+(DTypeSig false "spawnAll" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a")))))))
+(DFunDef false "spawnAll" ((PVar "owner") (PVar "asyncs")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "acc") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "spawnTaskIn") (EVar "owner")) (EVar "a"))) (ELam ((PVar "t")) (EApp (EApp (EVar "go") (EBinOp "::" (EVar "t") (EVar "acc"))) (EVar "rest"))))))) (EApp (EApp (EVar "go") (EListLit)) (EVar "asyncs"))))
 (DTypeSig false "awaitAll" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Task") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "awaitAll" ((PVar "acc") (PList)) (EApp (EVar "Done") (EApp (EVar "reverse") (EVar "acc"))))
 (DFunDef false "awaitAll" ((PVar "acc") (PCons (PVar "t") (PVar "rest"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "await") (EVar "t"))) (ELam ((PVar "a")) (EApp (EApp (EVar "awaitAll") (EBinOp "::" (EVar "a") (EVar "acc"))) (EVar "rest")))))
@@ -2213,7 +2476,43 @@ endWatching sched = match !sched.poller
 (DTypeSig false "closeRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "closeRegion" ((PVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EIf (EApp (EVar "isCancelled") (EFieldAccess (EVar "region") "around")) (EApp (EFieldAccess (EFieldAccess (EVar "region") "around") "abort") (ELit LUnit)) (EApp (EFieldAccess (EVar "region") "next") (EVar "None"))))))
 (DTypeSig false "drained" (TyFun (TyCon "Region") (TyCon "Event")))
-(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) ((GBool (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "event"))))) (EVar "event")) (arm PWild () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DData Abstract "Scope" () ((variant "Scope" (ConPos (TyCon "Region") (TyApp (TyCon "Option") (TyCon "Region")) (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DTypeSig true "scope" (TyFun (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
+(DFunDef false "scope" ((PVar "body")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EApp (EApp (EVar "openScope") (EVar "body")) (EVar "ctx")) (EVar "next"))))))
+(DTypeSig false "openScope" (TyFun (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "openScope" ((PVar "body") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EApp (EVar "eventUnder") (EVar "ctx")))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "Ref") (EVar "False")))) (DoLet false false (PVar "owner") (EApp (EApp (EApp (EApp (EVar "Scope") (EVar "tasks")) (EFieldAccess (EVar "ctx") "region")) (EApp (EVar "Ref") (EVar "True"))) (EApp (EVar "Ref") (EVar "False")))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EApp (EVar "body") (EVar "owner"))) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "leaveScope") (EVar "owner")) (EVar "ctx"))))))) (ELam ((PVar "a")) (EApp (EApp (EVar "whenEmpty") (EVar "owner")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "endScope") (EVar "owner")) (EVar "ctx")) (EVar "next")) (EVar "a")))))))))
+(DTypeSig false "endScope" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "endScope" ((PCon "Scope" (PVar "tasks") PWild PWild (PVar "dismissed")) (PVar "ctx") (PVar "next") (PVar "a")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EVar "wasCut") (EVar "tasks"))) (EApp (EVar "not") (EUnOp "!" (EVar "dismissed")))) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "next") (EVar "a"))))
+(DTypeSig false "leaveScope" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "leaveScope" ((PVar "owner") (PVar "ctx")) (EApp (EApp (EVar "whenEmpty") (EVar "owner")) (EFieldAccess (EVar "ctx") "abort")))
+(DTypeSig false "whenEmpty" (TyFun (TyCon "Scope") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "whenEmpty" ((PCon "Scope" (PVar "tasks") PWild (PVar "open") PWild) (PVar "k")) (ELetGroup ((lgb "go" (clause (PWild) (EIf (EBinOp "==" (EApp (EVar "running") (EVar "tasks")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "open")) (EVar "False"))) (DoExpr (EApp (EVar "k") (ELit LUnit)))) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EVar "tasks"))))) (EVar "go")))))) (EApp (EVar "go") (ELit LUnit))))
+(DTypeSig false "stopTasks" (TyFun (TyCon "Scope") (TyCon "Unit")))
+(DFunDef false "stopTasks" ((PCon "Scope" (PCon "Region" (PVar "stop") PWild PWild PWild) PWild PWild (PVar "dismissed"))) (EMatch (EVar "stop") (arm (PCon "Some" (PVar "event")) () (EBlock (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "event"))) (EApp (EApp (EVar "$setRef") (EVar "dismissed")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "event"))))) (arm (PCon "None") () (ELit LUnit))))
+(DTypeSig false "enrolled" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "enrolled" ((PCon "Scope" (PVar "tasks") (PVar "around") (PVar "open") PWild) (PVar "task")) (EIf (EUnOp "!" (EVar "open")) (EApp (EApp (EApp (EVar "forkedIn") (EVar "tasks")) (EVar "around")) (EVar "task")) (EApp (EVar "panic") (ELit (LString "async: a task was spawned through a scope that has ended")))))
+(DTypeSig true "spawnIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
+(DFunDef false "spawnIn" ((PVar "owner") (PVar "child")) (EApp (EVar "Then") (ELam (PWild (PVar "next")) (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "enrolled") (EVar "owner")) (EVar "child"))) (ELam ((PVar "u")) (EApp (EVar "next") (ELit LUnit)))))))
+(DTypeSig true "spawnTaskIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Task") (TyVar "a"))))))
+(DFunDef false "spawnTaskIn" ((PVar "owner") (PVar "act")) (EApp (EVar "Then") (ELam (PWild (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "startTask") (EVar "owner")) (EVar "act")) (EVar "next")))))))
+(DTypeSig false "startTask" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
+(DFunDef false "startTask" ((PVar "owner") (PVar "act") (PVar "next")) (EBlock (DoLet false false (PVar "done") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "cell") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "enrolled") (EVar "owner")) (EApp (EApp (EApp (EVar "tracked") (EVar "done")) (EVar "cell")) (EVar "act")))) (ELam ((PVar "u")) (EApp (EVar "next") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell"))))))))
+(DTypeSig true "cancelScope" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "cancelScope" ((PVar "owner")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "stopTasks") (EVar "owner"))))))
+(DTypeSig true "joinScope" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "joinScope" ((PVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EVar "stillRunning") (EVar "owner"))))) (ELam ((PVar "waiting")) (EMatch (EVar "waiting") (arm (PCon "None") () (EApp (EVar "Done") (ELit LUnit))) (arm (PCon "Some" (PVar "idle")) () (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "idle"))))) (ELam (PWild) (EApp (EVar "joinScope") (EVar "owner")))))))))
+(DTypeSig false "stillRunning" (TyFun (TyCon "Scope") (TyApp (TyCon "Option") (TyCon "Event"))))
+(DFunDef false "stillRunning" ((PCon "Scope" (PVar "tasks") PWild PWild PWild)) (EIf (EBinOp "==" (EApp (EVar "running") (EVar "tasks")) (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (EApp (EVar "drained") (EVar "tasks")))))
+(DTypeSig true "race" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a")))))
+(DFunDef false "race" ((PList)) (EApp (EVar "checkpoint") (EApp (EVar "Done") (EVar "None"))))
+(DFunDef false "race" ((PVar "tasks")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EApp (EVar "startRace") (EVar "owner")) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "newEvent") (ELit LUnit))) (EVar "tasks")))))))
+(DTypeSig false "startRace" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyVar "a"))))))))
+(DFunDef false "startRace" ((PVar "owner") (PVar "won") (PVar "first") (PVar "tasks")) (ELetGroup ((lgb "enter" (clause ((PList)) (EApp (EVar "Done") (ELit LUnit))) (clause ((PCons (PVar "task") (PVar "rest"))) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "spawnIn") (EVar "owner")) (EApp (EApp (EApp (EVar "racer") (EVar "won")) (EVar "first")) (EVar "task")))) (ELam (PWild) (EApp (EVar "enter") (EVar "rest"))))))) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "enter") (EVar "tasks"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "first"))))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "cancelScope") (EVar "owner"))) (ELam (PWild) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EUnOp "!" (EVar "won")))))))))))))
+(DTypeSig false "racer" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "racer" ((PVar "won") (PVar "first") (PVar "task")) (EApp (EApp (EMethodRef "deferThen") (EVar "task")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EApp (EApp (EVar "claim") (EVar "won")) (EVar "first")) (EVar "a"))))))))
+(DTypeSig false "claim" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyCon "Event") (TyFun (TyVar "a") (TyCon "Unit")))))
+(DFunDef false "claim" ((PVar "won") (PVar "first") (PVar "a")) (EIf (EApp (EVar "isNone") (EUnOp "!" (EVar "won"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "won")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "first")))) (ELit LUnit)))
 (DTypeSig true "bracket" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))
 (DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (ELam (PWild) (EApp (EVar "release") (EVar "r")))) (EApp (EVar "use") (EVar "r"))))))))
 (DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))

@@ -248,6 +248,7 @@ public export data DiagCode =
   | WNonexhaustiveClauses
   | WPackageOverride
   | WPreludeMethodShadow
+  | WRegionSiteUnknown
   | WUnreachableAlt
   | WUnreachableArm
   | WUnreachableClause
@@ -476,6 +477,7 @@ codeText WNonexhaustive = "W-NONEXHAUSTIVE"
 codeText WNonexhaustiveClauses = "W-NONEXHAUSTIVE-CLAUSES"
 codeText WPackageOverride = "W-PACKAGE-OVERRIDE"
 codeText WPreludeMethodShadow = "W-PRELUDE-METHOD-SHADOW"
+codeText WRegionSiteUnknown = "W-REGION-SITE-UNKNOWN"
 codeText WUnreachableAlt = "W-UNREACHABLE-ALT"
 codeText WUnreachableArm = "W-UNREACHABLE-ARM"
 codeText WUnreachableClause = "W-UNREACHABLE-CLAUSE"
@@ -561,7 +563,7 @@ allDiagCodes = [
   WAuthorityWholeLabel, WFfiLibDirUnused, WGuardInexhaustive,
   WIncomparableImpls, WKeepIrFailed, WMainMissing, WMainShape, WNonexhaustive,
   WNonexhaustiveClauses, WPackageOverride, WPreludeMethodShadow,
-  WUnreachableAlt, WUnreachableArm, WUnreachableClause
+  WRegionSiteUnknown, WUnreachableAlt, WUnreachableArm, WUnreachableClause
 ]
 
 -- The code whose text is [t], or `None` when [t] is no live code.

@@ -15,6 +15,7 @@ import driver.build_request.{
   BuildTarget(..), BuildPaths(..), BuildOptions(..), defaultBuildOptions
 }
 import driver.clang_flags.{buildCc}
+import driver.region_placement.{RegionAsk(..), regionFunctionsFor}
 import driver.prelude_object.{emitPreludeObj}
 import driver.runtime_object.{emitRtObj}
 import driver.interface_files.{
@@ -72,7 +73,12 @@ buildArgSpec =
         switch
           ["--no-confine"]
           "build a binary that does not hold itself to its manifest with the kernel",
+        switch ["--no-regions"] "make no function a region site",
         value ["-o"] "PATH" "output path for the binary",
+        value
+          ["--regions"]
+          "PATH"
+          "placement file whose functions are made region sites",
         -- `value`, not `oneOf`: the rejection sentence for a bad target is
         -- `lookupProfile`'s own `unknown target '…' (known: …)`.
         value ["--target"] "PROFILE" "target profile to build for",
@@ -154,54 +160,61 @@ runBuildPlainCmd a =
   match parseBuildArgs a
     Err msg => dieMsg msg
     Ok (BuildRequest { brInput = input, brOutput = outOpt }) =>
-      if not (fileExists input) then
-        dieMsg ("error: no such file: " ++ input)
-      else
-        if isDir input == Ok True then
-          dieMsg "medaka build: \{input}: Is a directory"
-        match readOnceFault input
-          Some why => dieMsg "medaka build: \{input}: \{why}"
-          None => ()
-        let target = buildTargetOrDie a input
-        perfArm perfT0
-        let root = installedRoot ()
-        let medaka = envOr "MEDAKA" "medaka"
-        let cc = buildCc ()
-        let inputAbs = input
-        let allowInternal = flag "--allow-internal" a
-        let keepIrCli = flag "--keep-ir" a
-        let stampBuild = flag "--stamp-build" a
-        let outPath = asArgument (match outOpt
-          Some o => o
-          None => defaultOutPath target input)
-        match readPreludeSources (root ++ "/stdlib")
-          Err msg => dieMsg msg
-          Ok prelude =>
-            nativeTreesReport target prelude
-            match (runBuild
-              target
-              BuildPaths {
-                bpRoot = root,
-                bpMedaka = medaka,
-                bpCc = cc,
-                bpInput = inputAbs,
-                bpOut = outPath,
-              }
-              { defaultBuildOptions |
-                boKeepIr = keepIrCli,
-                boStamp = stampBuild,
-                boConfine = not (flag "--no-confine" a),
-              }
-              (Some GateAsk {
-                askAllowInternal = allowInternal,
-                askDiagJson = False,
-              }))
-              Ok rep =>
-                let perfTEmit = now ()
-                emitPhase perfOn "emit" (perfTEmit - perfT0) input
-                emitTotal perfOn (perfTEmit - perfT0)
-                println (ppBuildReport rep)
-              Err rep => dieMsg (ppBuildReport rep)
+      match buildInputFault "build" input
+        Some why => dieMsg why
+        None =>
+          let target = buildTargetOrDie a input
+          perfArm perfT0
+          let root = installedRoot ()
+          let medaka = envOr "MEDAKA" "medaka"
+          let cc = buildCc ()
+          let inputAbs = input
+          let allowInternal = flag "--allow-internal" a
+          let keepIrCli = flag "--keep-ir" a
+          let stampBuild = flag "--stamp-build" a
+          let outPath = asArgument (match outOpt
+            Some o => o
+            None => defaultOutPath target input)
+          match readPreludeSources (root ++ "/stdlib")
+            Err msg => dieMsg msg
+            Ok prelude =>
+              nativeTreesReport target prelude
+              match (runBuild
+                target
+                BuildPaths {
+                  bpRoot = root,
+                  bpMedaka = medaka,
+                  bpCc = cc,
+                  bpInput = inputAbs,
+                  bpOut = outPath,
+                }
+                { defaultBuildOptions |
+                  boKeepIr = keepIrCli,
+                  boStamp = stampBuild,
+                  boConfine = not (flag "--no-confine" a),
+                  boRegionFunctions = buildRegionFunctions dieMsg target a input,
+                }
+                (Some GateAsk {
+                  askAllowInternal = allowInternal,
+                  askDiagJson = False,
+                }))
+                Ok rep =>
+                  let perfTEmit = now ()
+                  emitPhase perfOn "emit" (perfTEmit - perfT0) input
+                  emitTotal perfOn (perfTEmit - perfT0)
+                  println (ppBuildReport rep)
+                Err rep => dieMsg (ppBuildReport rep)
+
+-- Why [input] cannot be the program the verb [verb] builds.
+export
+buildInputFault : String -> String -> <IO> Option String
+buildInputFault verb input =
+  if not (fileExists input) then
+    Some ("error: no such file: " ++ input)
+  else if isDir input == Ok True then
+    Some "medaka \{verb}: \{input}: Is a directory"
+  else
+    map (why => "medaka \{verb}: \{input}: \{why}") (readOnceFault input)
 
 -- `build`'s report of the prelude's files: only a native build's emitter child
 -- takes the trees, and this process took the declarations.
@@ -239,7 +252,7 @@ buildUsage : Unit -> <IO> Unit
 buildUsage _ =
   putStrLn
     (stringConcat [
-      "usage: medaka build [--target <profile>] <file.mdk> [-o <out>] [--keep-ir] [--allow-internal] [--json] [--stamp-build] [--no-confine]\n",
+      "usage: medaka build [--target <profile>] <file.mdk> [-o <out>] [--keep-ir] [--allow-internal] [--json] [--stamp-build] [--no-confine] [--regions <file>] [--no-regions]\n",
       "\n",
       "  -o <out>          output path for the binary (default: <file> with its extension dropped)\n",
       "  --target <profile> target profile, one of: \{joinWith ", " buildableNames}\n",
@@ -271,6 +284,17 @@ buildUsage _ =
       "                    MEDAKA_CONFINE=off does the same for one run of a binary, and\n",
       "                    MEDAKA_CONFINE=require makes it refuse to run where the kernel\n",
       "                    cannot hold it. A binary built with this flag reads neither\n",
+      "  --regions <file>  make each function the placement file <file> lists a region\n",
+      "                    site. Without the flag the placement beside the program is\n",
+      "                    read when there is one: <file.mdk> with `.regions.toml` in\n",
+      "                    place of `.mdk`, which `medaka regions` writes. A region opens\n",
+      "                    at a site when the binary runs under MEDAKA_REGIONS=1. A site\n",
+      "                    holds its function's stack frame until the call returns, so\n",
+      "                    name no function a loop enters again through a function value\n",
+      "                    or a method (`medaka regions` leaves those out). Native builds\n",
+      "                    only\n",
+      "  --no-regions      make no function a region site, whatever placement is beside\n",
+      "                    the program\n",
       "  --emit-rt-obj <p> compile only runtime/medaka_rt.c to a reusable object at <p> (with\n",
       "                    the same flags a normal link uses, including ThinLTO bitcode by\n",
       "                    default) and exit; point MEDAKA_RT_OBJ at it to skip recompiling\n",
@@ -347,6 +371,7 @@ parseTarget name = match lookupProfile name
 -- `build`'s profile: `--target`, else the manifest's `[target] profile`, else
 -- `llvm/native-posix`.  Its backend picks the emitter, and it is carried to the
 -- emitter child, which checks the program against it before lowering.
+export
 selectBuildProfile : Args -> String -> <IO> Result String BuildTarget
 selectBuildProfile a input = do
   let flag = lastValue "--target" a
@@ -359,6 +384,40 @@ selectBuildProfile a input = do
 
 buildStdlibDir : Unit -> <IO> String
 buildStdlibDir () = installedRoot () ++ "/stdlib"
+
+-- What `build`'s flags ask of region sites, as the switch its emitter reads
+-- (`driver.region_placement.regionFunctionsFor`).  [refuse] is given why
+-- not, and ends the verb.  A WasmGC build has no regions: it reads no
+-- placement, and is refused one it is given by name.
+buildRegionFunctions : (String -> <IO> Unit) ->
+  BuildTarget ->
+  Args ->
+  String ->
+  <IO> Option String
+buildRegionFunctions refuse target a input =
+  let asked = match (target, flag "--no-regions" a, lastValue "--regions" a)
+    (_, True, Some _) => Err "--regions and --no-regions cannot both be given"
+    (TWasm, _, Some _) =>
+      Err
+        "--regions places region sites in a native build, and this build's target is WasmGC, which has no regions"
+    (TWasm, _, None) => Ok RegionsNone
+    (TNative, True, None) => Ok RegionsNone
+    (TNative, False, Some path) => Ok (RegionsFrom path)
+    (TNative, False, None) => Ok RegionsByDefault
+  let names = do
+    ask <- asked
+    regionFunctionsFor ask input
+  match names
+    Ok switch => switch
+    Err why =>
+      refuse "medaka build: \{why}"
+      None
+
+-- `build --json`'s refusal of its own arguments: the envelope, and exit 1.
+refuseBuildJson : String -> String -> <IO> Unit
+refuseBuildJson input why =
+  println (cjBuildFailedJson input why)
+  stageExit 1
 
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
@@ -451,6 +510,8 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
             boQuietEmit = True,
             boStamp = stampBuild,
             boConfine = not (flag "--no-confine" a),
+            boRegionFunctions =
+              buildRegionFunctions (refuseBuildJson input) target a input,
           }
           (Some ask))
           -- #2243: the build's own notes (a failed `--keep-ir` copy) join

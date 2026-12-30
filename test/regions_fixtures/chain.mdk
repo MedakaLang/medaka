@@ -1,0 +1,77 @@
+-- A function under more than 16 open regions (compiler/tools/regions_cmd.mdk).
+-- Each of `f1` to `f18` calls the one before it once and returns most of
+-- what it builds, so none of them is worth a region; `scratch`, under all
+-- 18, keeps a number of what it builds.  With regions at every function at
+-- once, a call of `scratch` has 16 regions open around it and opens none.
+
+upto : Int -> List Int -> List Int
+upto n acc = if n == 0 then acc else upto (n - 1) (n :: acc)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+scratch : Int -> Int -> Int
+scratch k acc =
+  if k == 0 then acc else scratch (k - 1) (acc + total (upto 100 []) 0)
+
+f1 : Int -> List (List Int) -> List (List Int)
+f1 k acc =
+  if k == 0 then upto (scratch 2 0 - 10000) [] :: acc else f1 (k - 1) acc
+
+f2 : Int -> List (List Int) -> List (List Int)
+f2 k acc = if k == 0 then acc else f2 (k - 1) (upto 200 [] :: f1 1 acc)
+
+f3 : Int -> List (List Int) -> List (List Int)
+f3 k acc = if k == 0 then acc else f3 (k - 1) (upto 200 [] :: f2 1 acc)
+
+f4 : Int -> List (List Int) -> List (List Int)
+f4 k acc = if k == 0 then acc else f4 (k - 1) (upto 200 [] :: f3 1 acc)
+
+f5 : Int -> List (List Int) -> List (List Int)
+f5 k acc = if k == 0 then acc else f5 (k - 1) (upto 200 [] :: f4 1 acc)
+
+f6 : Int -> List (List Int) -> List (List Int)
+f6 k acc = if k == 0 then acc else f6 (k - 1) (upto 200 [] :: f5 1 acc)
+
+f7 : Int -> List (List Int) -> List (List Int)
+f7 k acc = if k == 0 then acc else f7 (k - 1) (upto 200 [] :: f6 1 acc)
+
+f8 : Int -> List (List Int) -> List (List Int)
+f8 k acc = if k == 0 then acc else f8 (k - 1) (upto 200 [] :: f7 1 acc)
+
+f9 : Int -> List (List Int) -> List (List Int)
+f9 k acc = if k == 0 then acc else f9 (k - 1) (upto 200 [] :: f8 1 acc)
+
+f10 : Int -> List (List Int) -> List (List Int)
+f10 k acc = if k == 0 then acc else f10 (k - 1) (upto 200 [] :: f9 1 acc)
+
+f11 : Int -> List (List Int) -> List (List Int)
+f11 k acc = if k == 0 then acc else f11 (k - 1) (upto 200 [] :: f10 1 acc)
+
+f12 : Int -> List (List Int) -> List (List Int)
+f12 k acc = if k == 0 then acc else f12 (k - 1) (upto 200 [] :: f11 1 acc)
+
+f13 : Int -> List (List Int) -> List (List Int)
+f13 k acc = if k == 0 then acc else f13 (k - 1) (upto 200 [] :: f12 1 acc)
+
+f14 : Int -> List (List Int) -> List (List Int)
+f14 k acc = if k == 0 then acc else f14 (k - 1) (upto 200 [] :: f13 1 acc)
+
+f15 : Int -> List (List Int) -> List (List Int)
+f15 k acc = if k == 0 then acc else f15 (k - 1) (upto 200 [] :: f14 1 acc)
+
+f16 : Int -> List (List Int) -> List (List Int)
+f16 k acc = if k == 0 then acc else f16 (k - 1) (upto 200 [] :: f15 1 acc)
+
+f17 : Int -> List (List Int) -> List (List Int)
+f17 k acc = if k == 0 then acc else f17 (k - 1) (upto 200 [] :: f16 1 acc)
+
+f18 : Int -> List (List Int) -> List (List Int)
+f18 k acc = if k == 0 then acc else f18 (k - 1) (upto 200 [] :: f17 1 acc)
+
+loop : Int -> Int -> Int
+loop k acc = if k == 0 then acc else loop (k - 1) (acc + length (f18 1 []))
+
+main = println (loop 1500 0)

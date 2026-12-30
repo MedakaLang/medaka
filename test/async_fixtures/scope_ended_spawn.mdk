@@ -1,0 +1,17 @@
+-- A scope's handle outlives the scope, and a task is spawned through it.  The
+-- scope has answered already and can wait for nothing more, so the spawn is a
+-- coded panic instead of a task nothing owns.  Compute-only, and graded under
+-- `medaka run` for its exit status and the stderr line.
+import async.{Async, run}
+import async.scope.{Scope, scope}
+
+leaked : Async <Stdout> Unit
+leaked = defer
+  owner <- scope (owner => deferPure owner)
+  Scope.spawn owner (deferPure ())
+
+main : <Stdout> Unit
+main =
+  putStrLn "start"
+  run leaked
+  putStrLn "the spawn was taken"

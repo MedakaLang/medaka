@@ -1,0 +1,16 @@
+compiler/driver/medaka_cli.mdk: 9742437392 bytes allocated, in a heap that held 1864568832 at most
+functions called: 6066; with calls of 1024 bytes or more on average and never over 233071104: 1126; of those, with regions that held 1024 bytes or more each and 5 thousandths of the program's bytes or more together, and copied out 200 thousandths or less: 141; placed, as the ones that still do with the others open: 9
+          held      copied     calls  largest call  function
+    5510156800   419321120       523     196209088  types.typecheck.graphModuleWorker
+    1534861496   124082128       523      64727728  driver.loader.readModuleAt
+     672480680    63414928       523      14387680  frontend.resolve.resolveModuleBodies
+     320791696    37105664       524      23482352  types.tc_stamp.runStampCtx
+     313332408    14055520       523       7579744  driver.diagnostics.servedPass
+     305708488    56980632       523      14524064  driver.diagnostics.desugaredPairUnless
+     185339344    29150264       523       2050416  types.typecheck.moduleSeedFor
+     162247080    16814256         1     166180912  types.typecheck.graphPreamble
+      48906904     8151568      1044       1612816  types.tc_decls.moduleBindingsUnder
+with regions at these the program opened 4707 regions, which held 9053824896 of the 9742437392 bytes it allocated (929 thousandths) and copied 769076080 out
+held, copied: the bytes in the arenas of the function's regions, and those copied out when they closed; largest call: the most the collector handed one call
+left out, entered again inside a call of themselves: frontend.name_scope.fillRecordNode, frontend.parse_engine.many, frontend.parse_engine.manyGo, frontend.parse_engine.manyGo/go$frontend.parse_engine$manyGo$0$lb, frontend.parse_engine.orElse and 11 more
+wrote /var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val5/cc.regions.toml

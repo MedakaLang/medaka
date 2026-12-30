@@ -1,0 +1,22 @@
+-- A program that ends inside a function a region could be tried at
+-- (compiler/tools/regions_cmd.mdk, `measuredExits`): `run` allocates under
+-- the least budget in its one call and ends the program, so its region never
+-- closes and a run with regions has no line for it.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+run : Int -> Int -> <IO> Int
+run k acc =
+  if k == 0 then
+    println acc
+    exit 0
+  else
+    run (k - 1) (acc + total (upto 1000) 0)
+
+main = println (run 20 0)

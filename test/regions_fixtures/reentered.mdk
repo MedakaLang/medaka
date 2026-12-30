@@ -1,0 +1,24 @@
+-- A program for `medaka regions` to leave a function out of
+-- (compiler/tools/regions_cmd.mdk).  `step` loops through a function value,
+-- so each turn enters it inside the turn before: a site there would hold a
+-- stack frame a turn.  `measure` is called once a turn, keeps a number of
+-- what it builds, and is the function to place.
+
+data Rec = Rec (Rec -> Int -> Int -> Int)
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+measure : Int -> Int -> Int
+measure k acc =
+  if k == 0 then acc else measure (k - 1) (acc + total (upto 100) 0)
+
+step : Rec -> Int -> Int -> Int
+step (r@(Rec f)) n acc = if n == 0 then acc else f r (n - 1) (acc + measure 4 0)
+
+main = println (step (Rec step) 60 0)

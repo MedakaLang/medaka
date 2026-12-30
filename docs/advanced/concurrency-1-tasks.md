@@ -568,6 +568,111 @@ effect at the next operation that can wait. A loop that does nothing but
 shielded work never reaches one, so it would run on: begin each round with
 `checkpoint`, which ends a cancelled task and otherwise does nothing.
 
+## Tasks that belong to a scope
+
+The code that starts a task with `spawn` does not wait for it, and does not
+stop it when it is done itself. A *scope* is the other arrangement. `scope` runs a function with a handle, the tasks started through
+the handle belong to the scope, and the scope does not end until every one of
+them has:
+
+```medaka
+import async.{Async, liftIO, sleep}
+import async.scope.{Scope, scope}
+import time.duration.{millis}
+
+worker : String -> Int -> Async <Clock, Stdout | e> Unit
+worker name ms = defer
+  sleep (millis ms)
+  liftIO (_ => putStrLn "\{name} done")
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  scope (owner => defer
+    Scope.spawn owner (worker "slow" 200)
+    Scope.spawn owner (worker "fast" 20)
+    liftIO (_ => putStrLn "both started"))
+  liftIO (_ => putStrLn "the scope has ended")
+```
+
+```medaka-expect
+both started
+fast done
+slow done
+the scope has ended
+```
+
+The function given to `scope` finished at once, and `scope` still waited for
+both workers. So when a call of `scope` answers, no task started through its
+handle is running any more. `Scope.spawnTask` is `Scope.spawn` with a handle for `await`, and
+`concurrent` is a scope with one task for each element of its list.
+
+A task that is cancelled takes the tasks of its scopes with it: a `timeout`
+around the `scope` above that fires after 100 milliseconds ends the slow worker
+too, and answers only once it has ended.
+
+Some tasks are meant to go on until they are told to stop. `Scope.cancel`
+cancels the tasks of a scope and leaves the function that called it running,
+which then gives the scope its value:
+
+```medaka
+import async.{Async, liftIO, sleep}
+import async.scope.{Scope, scope}
+import time.duration.{millis}
+
+tick : Int -> Async <Clock, Stdout | e> Unit
+tick n = defer
+  sleep (millis 100)
+  liftIO (_ => putStrLn "tick \{n}")
+  tick (n + 1)
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  seen <- scope (owner => defer
+    Scope.spawn owner (tick 1)
+    sleep (millis 250)
+    Scope.cancel owner
+    deferPure "two ticks")
+  liftIO (_ => putStrLn seen)
+```
+
+```medaka-expect
+tick 1
+tick 2
+two ticks
+```
+
+`Scope.join` waits until no task of the scope is running and leaves the scope
+open, for a function that starts a batch of tasks, waits for it, and starts
+another.
+
+`race` is a scope for the commonest reason to cancel: several tasks are started
+for the same answer, and the first one to finish gives it. The others are
+cancelled, and `race` answers once they have ended:
+
+```medaka
+import async.{Async, liftIO, race, sleep}
+import time.duration.{millis}
+
+mirror : String -> Int -> Async <Clock, Stdout | e> String
+mirror name ms = defer
+  sleep (millis ms)
+  liftIO (_ => putStrLn "\{name} answered")
+  deferPure name
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  first <- race [mirror "a" 400, mirror "b" 40, mirror "c" 200]
+  liftIO (_ => println first)
+```
+
+```medaka-expect
+b answered
+Some b
+```
+
+The answer is an `Option` because a race of no tasks has no first: `race []` is
+`None`.
+
 ## Waiting for one of several things
 
 Underneath `sleep` and `await` is one operation, `awaitAny`. It parks the task

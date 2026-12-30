@@ -105,7 +105,7 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 10
+declaredFixtureCount = 13
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
@@ -123,6 +123,21 @@ wasmRoster = ["overlap_sleeps"]
 deadlockFixture : String
 deadlockFixture = "async_deadlock"
 
+-- | Fixtures graded under `medaka run` alone, each with the line its stderr
+-- must hold: a scope's rules, which are the library's and not an engine's.
+scopeRoster : List (String, String)
+scopeRoster = [
+  (
+    "scope_cut_spawn",
+    "runtime error [E-PANIC]: async: a task was spawned through a scope that has ended",
+  ),
+  (
+    "scope_ended_spawn",
+    "runtime error [E-PANIC]: async: a task was spawned through a scope that has ended",
+  ),
+  ("scope_second_wait", deadlockLine),
+]
+
 -- | Wasm-only fixtures that must print their `.expected` stdout and then stop
 -- at an `ioPoll` with `ioPollLine`.
 ioPollTrapRoster : List String
@@ -136,9 +151,10 @@ exitZeroRoster = nativeOnlyRoster ++ wasmRoster
 -- ways below: a fixture with no row here is graded by nothing, and a row
 -- with no fixture would otherwise surface later as an unreadable path.
 roster : List String
-roster = exitZeroRoster ++ [deadlockFixture] ++ ioPollTrapRoster
+roster =
+  exitZeroRoster ++ [deadlockFixture] ++ map fst scopeRoster ++ ioPollTrapRoster
 
-test "diff_async: exactly 10 fixtures on disk, matching the roster" =
+test "diff_async: exactly 13 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found
@@ -610,6 +626,22 @@ test "diff_async: async_deadlock under `medaka run` exits 1 with the coded line"
       "run",
       "\{corpus ()}/\{deadlockFixture}.mdk",
     ])
+
+test "diff_async: each scope fixture under `medaka run` exits 1 with its coded line" =
+  expectEach
+    (map
+      ((name, line) => (
+        name,
+        gradeCoded
+          line
+          name
+          "run"
+          (boundedVerbSeconds 30 (medakaBin ()) [
+            "run",
+            "\{corpus ()}/\{name}.mdk",
+          ]),
+      ))
+      scopeRoster)
 
 test "diff_async: async_deadlock built native exits 1 with the coded line" =
   match freshDir ()

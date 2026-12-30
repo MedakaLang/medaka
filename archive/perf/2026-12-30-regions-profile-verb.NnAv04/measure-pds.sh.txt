@@ -1,0 +1,27 @@
+#!/bin/sh
+# usage: measure2-pds.sh <out.tsv> <rounds> <reps>
+# Interleaved rounds of the PDS request driver: variant, round, user s, sys s,
+# peak KB, exit code.
+#   plain    built with --no-regions
+#   new-off  built with the placement the verb writes now, regions off
+#   new-on   that binary under MEDAKA_REGIONS=1
+#   old-on   built with the placement of the verb's first rules, under MEDAKA_REGIONS=1
+C=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val/corpus
+V=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val3
+OUT=$1; ROUNDS=$2; REPS=$3
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  systemd-run --user --quiet --scope -p MemoryMax=6G -p MemorySwapMax=0 \
+    env "$@" /usr/bin/time -o "$V/m.time" -f "%U\t%S\t%M" nice "$V/$bin" "$C" bulk.synth.record "$REPS" > "$V/m.$variant.out" 2> /dev/null
+  rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(tail -1 "$V/m.time")" "$rc" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain pds.plain X=1
+  one new-off pds.new X=1
+  one new-on pds.new MEDAKA_REGIONS=1
+  one old-on pds.old MEDAKA_REGIONS=1
+  r=$((r + 1))
+done

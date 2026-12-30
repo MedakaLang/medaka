@@ -1,0 +1,37 @@
+-- A program that starts another (compiler/tools/regions_cmd.mdk).  The
+-- profile is of this program alone: the one it starts, named by its first
+-- argument, has its environment and counts nothing.  `noted` makes the
+-- program one that may write any file, which the one it starts then may
+-- too.  Without it that program could not open the profile's report, and
+-- would be left out of the profile for that reason and not by its rule.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+measure : Int -> Int -> Int
+measure k acc =
+  if k == 0 then acc else measure (k - 1) (acc + total (upto 100) 0)
+
+work : Int -> Int -> Int
+work k acc = if k == 0 then acc else work (k - 1) (acc + measure 4 0)
+
+noted : Unit -> <IO> Int
+noted () =
+  match writeFile (optionOr "/dev/null" (getEnv "REGIONS_FIXTURE_NOTE")) ""
+    Ok _ => 1
+    Err _ => 0
+
+main =
+  println (noted ())
+  println (work 30 0)
+  match args ()
+    child :: _ => match runCommand child []
+      Ok (code, _, _) =>
+        println "the program it started exited \{intToString code}"
+      Err why => println why
+    [] => println "no program to start"

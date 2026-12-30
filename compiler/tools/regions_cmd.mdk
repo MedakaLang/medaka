@@ -1,0 +1,868 @@
+{- regions_cmd.mdk: `medaka regions <file.mdk> [-- <argument>...]`, the verb
+   that chooses a program's region sites from runs of the program and writes
+   them as the placement `medaka build` reads (driver/region_placement.mdk).
+
+   The program is built twice, as `medaka build` makes it with no site and
+   with every function a region site, and run several times with the
+   arguments given, each time with an empty standard input.  The first run is
+   of the build with no site, for the most the program's heap holds: a site
+   holds its function's frame, so the other build keeps alive what a loop
+   through a function value had let go, and its heap is no measure of the
+   program.  The others are of the build with every function a site:
+
+   1. a census (`MEDAKA_REGIONS_CENSUS=1`, runtime/medaka_rt.c): each
+      function's calls, the bytes the collector handed out inside them, the
+      most one call took, and whether the function was entered again inside a
+      call of itself.  The eligible functions are those no call of which took
+      over the budget, whose calls take the floor or more on average, and
+      that were not entered again: a region there holds a bounded amount, and
+      its function is on no loop the build could not see.
+   2. the eligible functions' regions opened (`MEDAKA_REGIONS=1`): the bytes
+      each function's calls put in arenas, the regions inside them counted
+      with its own, and the bytes its regions copied out at their exits.  The
+      candidates are the eligible functions whose regions held the floor or
+      more each, held the share or more of the program's bytes together, and
+      copied out the survival share or less of what they held.  The collector's
+      count of step 1 does not say this: a cell that holds no pointer (a
+      String, a Float, the bytes of a file) and a cell the runtime builds for
+      itself are the collector's with a region open, and a region frees
+      neither.  At most 16 regions are open at one time, so a call under 16
+      others opens none: a function with such a call is measured in a further
+      run, with the functions not yet measured listed alone (`measuredExits`).
+   3. a census with the candidates listed: the bytes each takes inside no
+      call of another candidate.  The chosen sites are the candidates with the
+      share or more of the program's allocation there, so a function whose
+      cells a caller's region would hold already is left out.
+   4. the chosen sites' regions opened: what each site's own arenas held and
+      copied out with the others open.  A site whose regions there fall short
+      of step 2's limits is no candidate after all, and steps 3 and 4 are made
+      again without it, so that a function it had covered is chosen in its
+      place (`settledSites`).  Of several that fall short, the ones inside
+      another of them go first: the outer one may have fallen short only
+      because their regions took its cells, and is judged again without them
+      (`innerShort`).  The placement is the sites of the round that drops
+      none, and what the verb prints and the file records is that round's.
+
+   A run names its own process (`MEDAKA_REGIONS_PROCESS`), so a program the
+   profiled one starts opens and counts nothing: the profile is of the one
+   program.
+
+   A placement holds for runs like the profiled ones.  The budget bounds what
+   one region held in those runs and in no other: a region frees nothing
+   before its function returns, so a run whose calls allocate more holds
+   more.  And a site holds its function's frame until the call returns,
+   regions on or off: a function that a loop enters again through a function
+   value or a method, which step 1 leaves out when the runs show it, grows the
+   stack by a frame a turn when it is a site. -}
+
+import args.{
+  ArgSpec, Args, Trailing(..), flagInt, intValue, lastValue, spec, switch,
+  value, withStrictDash, withTrailing
+}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+import driver.region_placement.{
+  PlacedSite(..), Placement(..), functionNamed, placementPathFor,
+  renderPlacement, symbolNamed
+}
+import int.{parse as parseInt}
+import list.{filterMap, head, partition, reverse, sortBy, take, takeEnd}
+import string.{
+  byteLength, contains, join, padLeft, splitLines, splitOnce, stripPrefix, trim
+}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
+}
+
+export
+regionsHelpText : String
+regionsHelpText = stringConcat [
+  "medaka regions — Choose a program's region sites from runs of the program\n\n",
+  "Usage:\n  medaka regions <file.mdk> [-o <placement>] [--budget <bytes>] [--allow-internal] [-- <argument>...]\n\n",
+  "  <file.mdk>         the program's entry\n",
+  "  -- <argument>...   the arguments the program is run with\n",
+  "  -o <placement>     where the placement is written (default: <file.mdk> with\n",
+  "                     `.regions.toml` in place of `.mdk`, where `medaka build` reads it)\n",
+  "  --budget <bytes>   the most a call of a function may allocate for the function\n",
+  "                     to be a site (default: an eighth of the most the program's\n",
+  "                     heap held, and 1 MiB or more)\n",
+  "  --allow-internal   permit internal-only externs outside stdlib/\n\n",
+  "Builds the program with every function counted, runs it several times with the\n",
+  "arguments given and an empty standard input, and writes the functions whose calls\n",
+  "allocate much and keep little: a region at one frees what the call allocated when\n",
+  "the call returns, and the collector never looks at it. `medaka build` makes those\n",
+  "functions region sites. A region opens at a site when the built program runs under\n",
+  "MEDAKA_REGIONS=1. Without it a site costs a call and a test, and holds its\n",
+  "function's stack frame until the call returns.\n\n",
+  "A function entered again inside a call of itself is never placed: a loop that\n",
+  "runs through a function value would hold a frame for each turn at such a site.\n",
+  "The placement is as good as the runs: give arguments that make the program do its\n",
+  "ordinary work, and profile again when that work has changed.\n",
+]
+
+export
+regionsArgSpec : ArgSpec
+regionsArgSpec =
+  withTrailing
+    TrailingAfterSeparator
+    (withStrictDash
+      (spec "regions" [
+        switch
+          ["--allow-internal"]
+          "permit internal-only externs outside stdlib/",
+        value ["-o"] "PATH" "where the placement is written",
+        intValue
+          ["--budget"]
+          "BYTES"
+          "the most a call of a function may allocate for it to be a site",
+      ]))
+
+-- The two builds of a profile: the program with no region site, and with
+-- every function one.
+public export data ProfileBuild = WithoutSites | EveryFunction
+
+-- A site's line of a census: its calls that were inside no other call of it,
+-- the bytes the collector handed out in those calls, the most one of them
+-- took, the bytes of those that were inside no call of another listed site,
+-- and the most of its calls open at one time.
+public export data CensusRow = CensusRow {
+  crSite : String,
+  crCalls : Int,
+  crBytes : Int,
+  crLargest : Int,
+  crOutermost : Int,
+  crDeepest : Int,
+} deriving (Eq, Debug)
+
+-- A site's line of a run with regions: the regions it opened, the bytes
+-- their arenas handed out, the bytes their exits copied out, the bytes its
+-- calls put in arenas with the regions inside them counted, which is what its
+-- arenas would have handed out with no other site open, and its calls that
+-- opened no region, whose bytes the others lack.
+public export data SiteExit = SiteExit {
+  seRegions : Int,
+  seArena : Int,
+  seCopied : Int,
+  seAlone : Int,
+  seSkipped : Int,
+} deriving (Eq, Debug)
+
+-- The limits a placement is chosen under.
+public export data Limits = Limits {
+  -- the most a call may allocate, in bytes
+  lmBudget : Int,
+  -- the fewest bytes a call allocates, and a region holds, on average
+  lmFloor : Int,
+  -- the most a site's regions copy out, in thousandths of what they held
+  lmSurvival : Int,
+  -- the least a site's regions hold, and the least it allocates outside
+  -- every other, in thousandths of what the program allocated
+  lmShare : Int,
+}
+
+-- The limits of a program whose heap held [heap] bytes at most.  The regions open
+-- at one time hold what the call of the outermost has allocated and the
+-- copies the inner ones left in it, and the budget bounds the first in the
+-- profiled runs: an eighth of [heap] keeps one call from holding a share of
+-- the program's memory that the collector would have freed inside it.  A call
+-- that allocates under a kibibyte frees less than its region's entry and exit
+-- cost.
+export
+limitsFor : Int -> Limits
+limitsFor heap = Limits {
+  lmBudget = max (heap / 8) (1024 * 1024),
+  lmFloor = 1024,
+  lmSurvival = 200,
+  lmShare = 5,
+}
+
+number : String -> Int
+number text = optionOr 0 (parseInt (trim text))
+
+-- `regions-census <site>: calls N, bytes B (largest L), outermost T, deepest
+-- D`.  A site with a number for its name is one a program placed by hand
+-- (support/region.mdk), and one named by a symbol is of no function of the
+-- source: a placement names neither.
+censusRow : String -> Option CensusRow
+censusRow line = do
+  body <- stripPrefix "regions-census " line
+  (site, counts) <- splitOnce ": calls " body
+  (calls, afterCalls) <- splitOnce ", bytes " counts
+  (bytes, afterBytes) <- splitOnce " (largest " afterCalls
+  (largest, afterLargest) <- splitOnce "), outermost " afterBytes
+  (outermost, deepest) <- splitOnce ", deepest " afterLargest
+  if isSome (parseInt site) || symbolNamed site then
+    None
+  else
+    Some CensusRow {
+      crSite = site,
+      crCalls = number calls,
+      crBytes = number bytes,
+      crLargest = number largest,
+      crOutermost = number outermost,
+      crDeepest = number deepest,
+    }
+
+-- The sites of the census [report], in its order.  A report is one
+-- program's (`profileRun`), so a site has one line.
+export
+censusRows : String -> List CensusRow
+censusRows report = filterMap censusRow (splitLines report)
+
+-- `regions-program: allocated N, heap H`: the bytes the program allocated
+-- and the most its collector's heap held; `None` when [report] has no such
+-- line.
+export
+programCounts : String -> Option (Int, Int)
+programCounts report =
+  let line text = do
+    body <- stripPrefix "regions-program: allocated " text
+    (allocated, heap) <- splitOnce ", heap " body
+    Some (number allocated, number heap)
+  head (filterMap line (splitLines report))
+
+-- `regions-site <site>: regions N, arena bytes A (largest L), copied out C,
+-- close T s, alone I, skipped K`: each site's line of a run with regions.
+export
+siteExits : String -> OrdMap SiteExit
+siteExits report =
+  let line text = do
+    body <- stripPrefix "regions-site " text
+    (site, counts) <- splitOnce ": regions " body
+    (regions, afterRegions) <- splitOnce ", arena bytes " counts
+    (arena, afterArena) <- splitOnce " (largest " afterRegions
+    (_, afterLargest) <- splitOnce "), copied out " afterArena
+    (copied, afterCopied) <- splitOnce ", close " afterLargest
+    (_, afterClose) <- splitOnce " s, alone " afterCopied
+    (alone, skipped) <- splitOnce ", skipped " afterClose
+    Some (
+      site,
+      SiteExit {
+        seRegions = number regions,
+        seArena = number arena,
+        seCopied = number copied,
+        seAlone = number alone,
+        seSkipped = number skipped,
+      },
+    )
+  fold
+    (acc (site, (e : SiteExit)) => omInsert site e acc)
+    omEmpty
+    (filterMap line (splitLines report))
+
+-- No call of the site allocated over the budget, and a call allocates the
+-- floor or more on average.
+allocatesWithin : Limits -> CensusRow -> Bool
+allocatesWithin limits r =
+  r.crCalls > 0
+    && r.crLargest <= limits.lmBudget
+    && r.crBytes / r.crCalls >= limits.lmFloor
+
+-- The sites of [rows] a region may be tried at: those that allocate within
+-- the limits and were never entered again inside a call of themselves.
+export
+eligibleSites : Limits -> List CensusRow -> List CensusRow
+eligibleSites limits rows =
+  filter ((r : CensusRow) => allocatesWithin limits r && r.crDeepest <= 1) rows
+
+-- The sites of [rows] that allocate within the limits and are left out for
+-- having been entered again inside a call of themselves.
+export
+reenteredSites : Limits -> List CensusRow -> List CensusRow
+reenteredSites limits rows =
+  filter ((r : CensusRow) => allocatesWithin limits r && r.crDeepest > 1) rows
+
+-- The thousandths of what a site's regions held that their exits copied out,
+-- for a site whose regions held the floor or more each and the share or more
+-- of the program's [allocated] bytes together; `None` for any other, where a
+-- region frees too little to open.
+export
+copiedShare : Limits -> Int -> SiteExit -> Option Int
+copiedShare limits allocated e =
+  if e.seRegions > 0
+    && e.seAlone / e.seRegions >= limits.lmFloor
+    && e.seAlone * 1000 >= allocated * limits.lmShare then
+    Some (e.seCopied * 1000 / max e.seAlone 1)
+  else
+    None
+
+-- The sites of [rows] whose regions held enough and copied out the survival
+-- share or less of it, by the counts [exits] of a run with regions at all of
+-- them.
+export
+candidateSites : Limits ->
+  Int ->
+  OrdMap SiteExit ->
+  List CensusRow ->
+  List CensusRow
+candidateSites limits allocated exits rows =
+  filter
+    ((r : CensusRow) => match omLookup r.crSite exits
+      Some e => match copiedShare limits allocated e
+        Some share => share <= limits.lmSurvival
+        None => False
+      None => False)
+    rows
+
+-- The placement's sites: of the sites [candidates] names, those that in the
+-- census [rows], taken with the candidates listed, allocated the share or
+-- more of the [allocated] bytes of the program outside every other; the one
+-- that allocated most first.
+export
+chosenSites : Limits -> Int -> OrdMap Unit -> List CensusRow -> List CensusRow
+chosenSites limits allocated candidates rows =
+  reverse
+    (sortBy
+      ((a : CensusRow) (b : CensusRow) => compare a.crOutermost b.crOutermost)
+      (filter
+        ((r : CensusRow) =>
+          omHasKey r.crSite candidates
+            && r.crOutermost > 0
+            && r.crOutermost * 1000 >= allocated * limits.lmShare)
+        rows))
+
+-- The sites of [chosen] to keep, by the counts [exits] of a run with regions
+-- at all of them: those whose own regions held the floor or more each and the
+-- share or more of the program's [allocated] bytes together, and copied out
+-- the survival share or less of what they held.
+export
+keptSites : Limits -> Int -> OrdMap SiteExit -> List CensusRow -> List CensusRow
+keptSites limits allocated exits chosen =
+  filter
+    ((r : CensusRow) => match omLookup r.crSite exits
+      Some e =>
+        e.seRegions > 0
+          && e.seArena / e.seRegions >= limits.lmFloor
+          && e.seArena * 1000 >= allocated * limits.lmShare
+          && e.seCopied * 1000 <= limits.lmSurvival * e.seArena
+      None => False)
+    chosen
+
+-- The chosen site [r] as the placement records it, with what its regions
+-- held and copied out by [exits], the counts of a run with regions at the
+-- placement's sites.
+export
+placedSite : OrdMap SiteExit -> CensusRow -> PlacedSite
+placedSite exits r =
+  let (held, copied) = match omLookup r.crSite exits
+    Some e => (e.seArena, e.seCopied)
+    None => (0, 0)
+  PlacedSite {
+    psFunction = r.crSite,
+    psCalls = r.crCalls,
+    psLargest = r.crLargest,
+    psHeld = held,
+    psCopied = copied,
+  }
+
+-- The bytes of a site's name that a run's report holds at most
+-- (runtime/medaka_rt.c, the `label` of `mdk_rgn_report`).  A name of that
+-- length was cut there and is no site's.
+nameBytes : Int
+nameBytes = 511
+
+-- The most bytes of names a run is handed in `MEDAKA_REGIONS_SITES`: a system
+-- holds one variable to 128 KiB (Linux, `MAX_ARG_STRLEN`).
+namesLimit : Int
+namesLimit = 120000
+
+-- The rows of [rows] that allocated most, as many as have names of [limit]
+-- bytes together.
+export
+sitesWithin : Int -> List CensusRow -> List CensusRow
+sitesWithin limit rows =
+  let largestFirst =
+    reverse
+      (sortBy
+        ((a : CensusRow) (b : CensusRow) => compare a.crBytes b.crBytes)
+        rows)
+  let step =
+    (used, kept) (r : CensusRow) =>
+      let size = byteLength r.crSite + 1
+      if used + size <= limit then (used + size, r :: kept) else (limit, kept)
+  reverse (snd (fold step (0, []) largestFirst))
+
+namesOf : List CensusRow -> List String
+namesOf rows = map ((r : CensusRow) => r.crSite) rows
+
+siteNames : List CensusRow -> String
+siteNames rows = join "," (namesOf rows)
+
+-- The variables of the region mode, which a run is started without so that
+-- it has the ones the profile gives it and no other.
+modeVariables : List String
+modeVariables = [
+  "MEDAKA_REGIONS",
+  "MEDAKA_REGIONS_CENSUS",
+  "MEDAKA_REGIONS_SITES",
+  "MEDAKA_REGIONS_EVERY",
+  "MEDAKA_REGIONS_VERIFY",
+  "MEDAKA_REGIONS_BREAK",
+  "MEDAKA_REGIONS_STATS",
+  "MEDAKA_REGIONS_STATS_FILE",
+  "MEDAKA_REGIONS_PROCESS",
+]
+
+-- One run of [command] under the assignments [mode], with an empty standard
+-- input: the report it wrote to [report], empty when it wrote none.  `env`
+-- reads a word with `=` in it as an assignment wherever it stands before the
+-- command, so the command is handed to a second `sh`, whose name has none.
+-- Each step is an `exec`, so the first shell's `$$` is the program's own
+-- process, which `MEDAKA_REGIONS_PROCESS` names: a program it starts has the
+-- variables and another number, and reads none of them.
+-- [killed] is what is said after a run a signal ended.
+profileRun : String ->
+  List String ->
+  List String ->
+  String ->
+  List String ->
+  <IO> Result String String
+profileRun what killed mode report command =
+  let unset = join " " (map ("-u " ++ _) modeVariables)
+  let started =
+    "exec env \{unset} \"MEDAKA_REGIONS_PROCESS=$$\" \"$@\" < /dev/null"
+  let words =
+    mode
+      ++ ["MEDAKA_REGIONS_STATS_FILE=\{report}"]
+      ++ ["sh", "-c", "exec \"$0\" \"$@\""]
+      ++ command
+  match runCommand "sh" (["-c", started, "sh"] ++ words)
+    Err why => Err "the program could not be run for \{what}: \{why}"
+    Ok (0, _, _) => Ok (resultOr "" (readFile report))
+    Ok (code, _, err) =>
+      -- A status over 128 is a signal's: the stack or the memory ran out.
+      let cause = if code > 128 then killed else []
+      Err
+        (join
+          "\n"
+          ("the program's run for \{what} ended with status \{intToString code}; its last lines on standard error:"
+            :: map ("  " ++ _) (takeEnd 12 (splitLines (trim err))) ++ cause))
+
+-- What a profile found, for the lines the verb prints.
+data Profile = Profile {
+  pfPlacement : Placement,
+  pfCalled : Int,
+  pfEligible : Int,
+  pfCandidates : Int,
+  -- the functions left out for having been entered again inside themselves
+  pfReentered : List String,
+  -- the eligible functions no run measured whole
+  pfUnmeasured : List String,
+  -- the functions a region could be tried at but for a name no placement holds
+  pfUnnamed : List String,
+  -- the eligible functions no region of which closed in the run
+  pfUnclosed : List String,
+  -- the functions that fell short in the last run, when `settleRounds` ended
+  -- the rounds
+  pfShort : List String,
+  -- the regions the placement's run opened
+  pfRegions : Int,
+  -- the bytes the last census allocated
+  pfAllocatedAgain : Int,
+}
+
+-- What is said of a run of the build with every function a site that a signal
+-- ended.
+framesHeld : List String
+framesHeld = [
+  "This run is of the program built with every function a region site, where each function holds its stack frame until it returns: a program that loops through a function value or a method can run out of stack here and not when it is built plainly.",
+]
+
+-- The run of the program [plain], built with no site, and the runs of
+-- [binary], built with every function one, with [arguments].
+profileOf : Option Int ->
+  String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> Result String Profile
+profileOf budget dir input plain binary arguments = do
+  let command = binary :: arguments
+  let census = "MEDAKA_REGIONS_CENSUS=1"
+  let counted what = profileRun what framesHeld
+  let listed what file rows =
+    counted
+      what
+      [census, "MEDAKA_REGIONS_SITES=\{siteNames rows}"]
+      "\{dir}/\{file}"
+      command
+  let opened what file rows = do
+    report <- counted
+      what
+      ["MEDAKA_REGIONS=1", "MEDAKA_REGIONS_SITES=\{siteNames rows}"]
+      "\{dir}/\{file}"
+      command
+    if contains "regions: opened " report then
+      Ok report
+    else
+      Err
+        "the program opened no region under MEDAKA_REGIONS=1: it is linked with a collector that offers none (runtime/medaka_rt.c, \"regions\"), so there is nothing to place"
+  alone <- profileRun "its size" [] [census] "\{dir}/size" (plain :: arguments)
+  let unreported what =
+    "the program's run for \{what} wrote no report under MEDAKA_REGIONS_CENSUS=1 (runtime/medaka_rt.c, \"regions\")"
+  heap <- match programCounts alone
+    Some (_, size) => Ok size
+    None => Err (unreported "its size")
+  first <- counted "the census" [census] "\{dir}/census" command
+  allocated <- match programCounts first
+    Some (bytes, _) => Ok bytes
+    None => Err (unreported "the census")
+  let asked = limitsFor heap
+  let limits = { asked | lmBudget = optionOr asked.lmBudget budget }
+  let rows = censusRows first
+  -- A name with a comma is two in the list a run is handed, the file's
+  -- reader takes none `functionNamed` refuses, and a report cuts a name at
+  -- `nameBytes`.
+  let (named, unnamed) =
+    partition
+      ((r : CensusRow) =>
+        functionNamed r.crSite && byteLength r.crSite < nameBytes)
+      (eligibleSites limits rows)
+  let eligible = sitesWithin namesLimit named
+  measured <- measuredExits
+    (round => opened "the regions" "regions\{intToString round}")
+    eligible
+  let candidates = candidateSites limits allocated measured.meExits eligible
+  settled <- settledSites
+    (round => listed "the second census" "listed\{intToString round}")
+    (round level =>
+      listed
+        "the census of the functions that fell short"
+        "short\{intToString round}.\{intToString level}")
+    (round => opened "the placement" "placed\{intToString round}")
+    limits
+    allocated
+    candidates
+  let sites =
+    reverse
+      (sortBy
+        ((a : PlacedSite) (b : PlacedSite) => compare a.psHeld b.psHeld)
+        (map (placedSite settled.stExits) settled.stSites))
+  Ok Profile {
+    pfPlacement = Placement {
+      plProgram = input,
+      plArguments = arguments,
+      plAllocated = allocated,
+      plHeap = heap,
+      plBudget = limits.lmBudget,
+      plFloor = limits.lmFloor,
+      plSurvival = limits.lmSurvival,
+      plShare = limits.lmShare,
+      plSites = sites,
+    },
+    pfCalled = length rows,
+    pfEligible = length eligible + length unnamed,
+    pfCandidates = length candidates,
+    pfReentered = namesOf (reenteredSites limits rows),
+    pfUnmeasured = namesOf measured.meSkipped,
+    pfUnnamed = namesOf unnamed,
+    pfUnclosed = namesOf measured.meUnclosed,
+    pfShort = namesOf settled.stShort,
+    pfRegions =
+      fold
+        (sum (r : CensusRow) => match omLookup r.crSite settled.stExits
+          Some e => sum + e.seRegions
+          None => sum)
+        0
+        settled.stSites,
+    pfAllocatedAgain = optionOr allocated settled.stAllocated,
+  }
+
+-- The most runs `measuredExits` makes.
+measureRounds : Int
+measureRounds = 8
+
+-- What `measuredExits` found: what regions at each site hold and copy out;
+-- the sites with a call no run opened a region for; and the sites with no
+-- line in the run that listed them, which closed no region there.
+data Measured = Measured {
+  meExits : OrdMap SiteExit,
+  meSkipped : List CensusRow,
+  meUnclosed : List CensusRow,
+}
+
+-- What regions at each of [eligible] hold and copy out.  [opened] makes the
+-- run of a round with regions at the sites it is given and answers with its
+-- report.  The first round lists every site.  At most 16 regions are open at
+-- one time (runtime/medaka_rt.c, `MDK_RGN_MAX_DEPTH`), so a call under 16
+-- open regions opens none and its site's counts lack it: such a site is
+-- listed again in the next round with the others like it, where fewer
+-- regions are open around its calls.  A site's bytes with the regions inside
+-- it counted, and what its regions copy out, are the same whichever other
+-- sites are listed.  The rounds end when a round measures no site more, and
+-- after `measureRounds` of them.  A region is counted when it closes, so a
+-- site whose every call the program ended inside has no line, as one the run
+-- did not call has none.
+measuredExits : (Int -> List CensusRow -> <IO> Result String String) ->
+  List CensusRow ->
+  <IO> Result String Measured
+measuredExits opened eligible =
+  let measure round sites known unclosed =
+    if isEmpty sites then
+      Ok Measured { meExits = known, meSkipped = [], meUnclosed = unclosed }
+    else do
+      report <- opened round sites
+      let exits = siteExits report
+      let lacking =
+        (r : CensusRow) => match omLookup r.crSite exits
+          Some e => e.seSkipped > 0
+          None => False
+      let left = filter lacking sites
+      let silent =
+        filter ((r : CensusRow) => not (omHasKey r.crSite exits)) sites
+      let known2 =
+        fold
+          (acc (r : CensusRow) => match omLookup r.crSite exits
+            Some e if e.seSkipped == 0 => omInsert r.crSite e acc
+            _ => acc)
+          known
+          sites
+      let unclosed2 = unclosed ++ silent
+      if isEmpty left
+        || length left == length sites
+        || round >= measureRounds then
+        Ok Measured {
+          meExits = known2,
+          meSkipped = left,
+          meUnclosed = unclosed2,
+        }
+      else
+        measure (round + 1) left known2 unclosed2
+  measure 1 eligible omEmpty []
+
+-- The most rounds `settledSites` makes.
+settleRounds : Int
+settleRounds = 8
+
+-- What `settledSites` found: the placement's sites as their last census
+-- counted them, the counts of the run with regions at them, the bytes that
+-- census allocated, `None` when no census was taken, and the sites that fell
+-- short in that run when `settleRounds` ended the rounds: the run had regions
+-- at those too.
+data Settled = Settled {
+  stSites : List CensusRow,
+  stExits : OrdMap SiteExit,
+  stAllocated : Option Int,
+  stShort : List CensusRow,
+}
+
+-- The sites of [short], which fell short in one run, to drop first.
+-- [inside] takes the census of a level with the sites it is given listed,
+-- which says of each whether some of its calls were inside a call of another
+-- of them.  When none was, or all were, the sites go together.  Otherwise
+-- the ones with such calls are looked at again among themselves, a level
+-- down, to the innermost.  A site that falls short around another that does
+-- may do so only because the inner one's regions took its cells, so it is
+-- judged again without the inner one.
+innerShort : (Int -> List CensusRow -> <IO> Result String String) ->
+  Int ->
+  List CensusRow ->
+  <IO> Result String (List CensusRow)
+innerShort _ _ [one] = Ok [one]
+innerShort inside level short = do
+  census <- inside level short
+  let within =
+    omFromNames
+      (namesOf
+        (filter
+          ((r : CensusRow) => r.crOutermost < r.crBytes)
+          (censusRows census)))
+      omEmpty
+  let inner = filter ((r : CensusRow) => omHasKey r.crSite within) short
+  if isEmpty inner || length inner == length short then
+    Ok short
+  else
+    innerShort inside (level + 1) inner
+
+-- The placement's sites of the [candidates].  [listed] makes a round's census
+-- with the sites it is given listed, [inside] a census of sites that fell
+-- short in the round, one a level of `innerShort`, and [opened] the round's
+-- run with regions at the sites it is given; each answers with its report.
+-- A round chooses among
+-- the candidates left (`chosenSites`) and opens regions at the chosen.  A
+-- chosen site whose regions there fall short (`keptSites`) is no candidate
+-- in the next round, so a function its calls had covered can be chosen in
+-- its place; of several, `innerShort` says which go first.  The sites are
+-- those of the round that drops none, or of round `settleRounds` without the
+-- ones that fell short in it.
+settledSites : (Int -> List CensusRow -> <IO> Result String String) ->
+  (Int -> Int -> List CensusRow -> <IO> Result String String) ->
+  (Int -> List CensusRow -> <IO> Result String String) ->
+  Limits ->
+  Int ->
+  List CensusRow ->
+  <IO> Result String Settled
+settledSites listed inside opened limits allocated candidates =
+  let named rows = omFromNames (namesOf rows) omEmpty
+  let without names rows =
+    filter ((r : CensusRow) => not (omHasKey r.crSite names)) rows
+  let none counted = Settled {
+    stSites = [],
+    stExits = omEmpty,
+    stAllocated = counted,
+    stShort = [],
+  }
+  let settle round pool again =
+    if isEmpty pool then
+      Ok (none again)
+    else do
+      census <- listed round pool
+      let counted = map fst (programCounts census)
+      let chosen = chosenSites limits allocated (named pool) (censusRows census)
+      if isEmpty chosen then
+        Ok (none counted)
+      else do
+        report <- opened round chosen
+        let exits = siteExits report
+        let kept = keptSites limits allocated exits chosen
+        let short = without (named kept) chosen
+        if isEmpty short || round >= settleRounds then
+          Ok Settled {
+            stSites = kept,
+            stExits = exits,
+            stAllocated = counted,
+            stShort = short,
+          }
+        else do
+          dropped <- innerShort (inside round) 1 short
+          settle (round + 1) (without (named dropped) pool) counted
+  settle 1 candidates None
+
+-- The lines the verb prints of [found], whose placement went to [path].
+export
+profileLines : Profile -> String -> List String
+profileLines found path =
+  let p = found.pfPlacement
+  let n = intToString
+  let column width text = padLeft width ' ' text
+  let siteLine =
+    (s : PlacedSite) =>
+      "\{column 14 (n s.psHeld)}\{column 12 (n s.psCopied)}\{column 10 (n s.psCalls)}\{column 14 (n s.psLargest)}  \{s.psFunction}"
+  let total field = fold (sum (s : PlacedSite) => sum + field s) 0 p.plSites
+  let held = total ((s : PlacedSite) => s.psHeld)
+  let copied = total ((s : PlacedSite) => s.psCopied)
+  let program =
+    "\{p.plProgram}: \{n p.plAllocated} bytes allocated, in a heap that held \{n p.plHeap} at most"
+  let functions =
+    "functions called: \{n found.pfCalled}; with calls of \{n p.plFloor} bytes or more on average and never over \{n p.plBudget}: \{n found.pfEligible}; of those, with regions that held \{n p.plFloor} bytes or more each and \{n p.plShare} thousandths of the program's bytes or more together, and copied out \{n p.plSurvival} thousandths or less: \{n found.pfCandidates}; placed, as the ones that still do with the others open: \{n (length p.plSites)}"
+  let heading =
+    "\{column 14 "held"}\{column 12 "copied"}\{column 10 "calls"}\{column 14 "largest call"}  function"
+  let measured =
+    "with regions at these the program opened \{n found.pfRegions} regions, which held \{n held} of the \{n p.plAllocated} bytes it allocated (\{n (held * 1000 / max p.plAllocated 1)} thousandths) and copied \{n copied} out"
+  let legend =
+    "held, copied: the bytes in the arenas of the function's regions, and those copied out when they closed; largest call: the most the collector handed one call"
+  let table =
+    if isEmpty p.plSites then
+      [
+        "no function is placed: none of those measured has regions that hold \{n p.plShare} thousandths of the program's bytes and copy out \{n p.plSurvival} thousandths or less of them",
+      ]
+    else
+      heading :: map siteLine p.plSites ++ [measured, legend]
+  let reentered =
+    leftOut "entered again inside a call of themselves" found.pfReentered
+  let unmeasured =
+    leftOut
+      "not measured, since 16 regions were open around some of their calls in each run that listed them"
+      found.pfUnmeasured
+  let unnamed =
+    leftOut
+      "with a name no placement holds (a comma, a `*`, a tab, a space at an end, or \{n nameBytes} bytes or more)"
+      found.pfUnnamed
+  let unclosed =
+    leftOut
+      "with no region closed in the run: the program ended inside their calls, or did not call them there"
+      found.pfUnclosed
+  let unsettled =
+    if isEmpty found.pfShort then
+      []
+    else
+      [
+        "note: the choice did not settle in \{n settleRounds} rounds: the figures above are of a run that also had regions at these, which fell short there, and no function their calls cover was tried: \{firstFive found.pfShort}",
+      ]
+  let drift =
+    if differs p.plAllocated found.pfAllocatedAgain then
+      [
+        "note: the runs differ: one allocated \{n p.plAllocated} bytes and another \{n found.pfAllocatedAgain}; the placement is of runs that do the same work",
+      ]
+    else
+      []
+  program
+    :: functions
+    :: table
+      ++ reentered
+      ++ unnamed
+      ++ unmeasured
+      ++ unclosed
+      ++ unsettled
+      ++ drift
+      ++ ["wrote \{path}"]
+
+-- The first five of [names], and how many more there are.
+firstFive : List String -> String
+firstFive names =
+  let more =
+    if length names > 5 then
+      " and \{intToString (length names - 5)} more"
+    else
+      ""
+  "\{join ", " (take 5 names)}\{more}"
+
+-- The line that names the functions [names] left out because of [why].
+leftOut : String -> List String -> List String
+leftOut _ [] = []
+leftOut why names = ["left out, \{why}: \{firstFive names}"]
+
+-- Two runs' bytes are a twentieth or more apart.
+differs : Int -> Int -> Bool
+differs a b =
+  let gap = if a > b then a - b else b - a
+  gap * 20 > max a b
+
+-- `medaka regions`: [build] makes the build it is asked for of the entry it
+-- is given, at the path it is given, and answers why not.  The exit code.
+export
+runRegions : (ProfileBuild -> String -> String -> <IO> Result String Unit) ->
+  Args ->
+  <IO> Int
+runRegions build a = match a.positionals
+  [input] => match makeTempDir ()
+    Err why => refused "could not create a scratch directory: \{why}"
+    Ok dir =>
+      let code = profileIn build a dir input
+      cleanupTempDir dir
+      code
+  _ =>
+    ePutStrLn
+      "usage: medaka regions <file.mdk> [-o <placement>] [--budget <bytes>] [--allow-internal] [-- <argument>...]"
+    1
+
+refused : String -> <IO> Int
+refused why =
+  ePutStrLn "medaka regions: \{why}"
+  1
+
+profileIn : (ProfileBuild -> String -> String -> <IO> Result String Unit) ->
+  Args ->
+  String ->
+  String ->
+  <IO> Int
+profileIn build a dir input =
+  let plain = "\{dir}/plain"
+  let binary = "\{dir}/profile"
+  let path = optionOrElse (_ => placementPathFor input) (lastValue "-o" a)
+  let built = do
+    _ <- build WithoutSites input plain
+    build EveryFunction input binary
+  match flagInt "--budget" a
+    Some bytes if bytes < 1 => refused "--budget: a number of bytes, 1 or more"
+    budget => match built
+      Err why =>
+        ePutStrLn why
+        1
+      Ok () => match profileOf budget dir input plain binary a.rest
+        Err why => refused why
+        Ok found => match writeFile path (renderPlacement found.pfPlacement)
+          Err why => refused "\{path}: \{why}"
+          Ok () =>
+            println (join "\n" (profileLines found path))
+            0

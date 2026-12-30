@@ -1,0 +1,29 @@
+-- A scope waits for its tasks a second time.  The first task takes a few
+-- steps, so the first wait parks, and is served when that task ends.  The
+-- second wait is for a task that never ends, so every task is parked and the
+-- scheduler must report a deadlock.  A wait that kept the first one's event
+-- would find it set, and turn for ever instead of parking.  Compute-only, and
+-- graded under `medaka run` for its exit status and the stderr line.
+import async.{Async, awaitAny, run, waitFlag}
+import async.scope.{Scope, scope}
+
+stuck : Async <Stdout> Unit
+stuck = defer
+  let flag = Ref False
+  awaitAny [waitFlag flag]
+
+-- `n` steps that do nothing.
+idle : Int -> Async <Stdout> Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+twice : Async <Stdout> Unit
+twice = scope (owner => defer
+  Scope.spawn owner (idle 6)
+  Scope.join owner
+  Scope.spawn owner stuck)
+
+main : <Stdout> Unit
+main =
+  putStrLn "start"
+  run twice
