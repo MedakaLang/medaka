@@ -12,6 +12,11 @@
 -- the entry.  What a whole check elaborates is
 -- observed through `types.typecheck` in `typecheck_test`.
 
+import types.tc_occurrence_test.{
+  firstMethodRow, methodReturnProbeRequest, methodReturnProbeCodes,
+  methodReturnProbeScope, methodReturnProbeSpelling, inFreshRun
+}
+import types.tc_env_test.{buildFlatImplEnv}
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.resolved_check.{GlobalStanding(..)}
@@ -19,41 +24,30 @@ import test.{
   expectAll, expectEach, expectEqual, expectFalse, expectNotEqual, expectTrue
 }
 import frontend.ast.{
-  Decl(..), EvEntry(..), EvVal(..), Ident, Loc(..), NameRef(..), Ns(..),
-  Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin, variantName
+  Decl(..), EvEntry(..), EvVal(..), Loc(..), NameRef(..), Ns(..), Route(..),
+  Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
-import types.tc_state.{
-  freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
-}
-import types.tc_solve.{
-  methodReturnProbeScope, methodReturnProbeSpelling, methodReturnArgs,
-  methodReturnProbeRouteKey, methodReturnProbeIface, methodReturnProbeImpl
-}
+import types.tc_state.{probeGraphCtx, initialModuleCtx}
+import types.tc_solve.{methodReturnArgs}
 import types.tc_mark_test.{installMarkSets, stampedUnits}
-import types.tc_occurrence.{
-  methodReturnProbeRequest, firstMethodRow, methodReturnProbeCodes
-}
-import types.tc_env.{buildFlatImplEnv}
 import types.tc_mono.{stripArrows}
 import types.tc_elab.{resolveExactReturnSite}
-import types.tc_types.{qualTableOf, siteFor, MethodSchemeRow(..)}
+import types.tc_types.{siteFor, MethodSchemeRow(..)}
 import types.tc_solve_entail.{ieSelectRowByIface, rowRouteKey}
 import types.tc_decls.{ifaceMethodSchemeRows}
 import types.tc_elab.{drivenEvidence}
-import support.ordmap.{omEmpty, omFromNames, omFromPairs}
+import support.ordmap.{omEmpty, omFromPairs}
 import types.registry.{identKey}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{TcDiag(..), tcCode}
-import types.tc_decls.{
-  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners
-}
-import types.tc_scope.{aliasConstraintEntries}
-import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
+import types.tc_decls.{buildDeclEnvs, declEnvModulesFrom}
+import types.tc_env.{declEnvModule, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
-import types.tc_test_support.{
-  codesOf, declsOf, fresh, placeholderMarkSets, routeTag, sizeable
+import types.tc_test_support_test.{
+  codesOf, declsOf, fresh, routeTag, sizeable, methodReturnProbeIface,
+  methodReturnProbeImpl
 }
 import types.tc_types.{
   DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleBindings,
@@ -61,11 +55,14 @@ import types.tc_types.{
 }
 import types.tc_module.{
   checkBodyImpl, checkModuleFull, checkModuleFullDiags, elabModuleStamp,
-  externSchemesGo, findOverlayDecl, globalStanding, importDefinersOf,
-  overlayScanOne, settleClosedBody
+  externSchemesGo, globalStanding, settleClosedBody
 }
 import types.tc_stamp.{drainStampQueue}
-import support.util.{joinWith, lookupAssoc, orElseOpt}
+import support.util.{lookupAssoc}
+
+methodReturnProbeRouteKey : Route -> String
+methodReturnProbeRouteKey (RKey _ key _ _) = key
+methodReturnProbeRouteKey _ = ""
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -554,117 +551,6 @@ f = A
     [([], []), ([("f", "T -> Int")], []), ([("f", "Int")], ["T-TYPE-MISMATCH"])]
     (map (c => (c.chSchemes, c.chErrors)) checked)
 
--- A graph of the prelude's `clamp`, a hub re-exporting it, and [importer] as `main`.
-hubClampGraph : List Decl -> GraphCtx
-hubClampGraph importer =
-  let g = (fresh ()).mcGraph
-  let core =
-    declsOf
-      "core"
-      """
-export
-clamp : Ord a => a -> a -> a -> a
-clamp lo hi x = x
-"""
-  let mods =
-    [("hub", declsOf "hub" "export import core.{clamp}\n"), ("main", importer)]
-  let coreRow = declEnvModule g 0 "core" core
-  g.declEnvsRef :=
-    buildDeclEnvs
-      g
-      (declEnvAccOf g [coreRow] emptyDeclEnvAcc)
-      coreRow
-      (declEnvModulesFrom g 1 mods)
-  g
-
-test "a prelude function re-exported by a hub keeps the prelude as its definer" =
-  let importer = declsOf "main" """
-import hub.{clamp}
-import core.{clamp as c}
-"""
-  expectEqual
-    [("clamp", ("core", "clamp")), ("c", ("core", "clamp"))]
-    (importDefinersOf (hubClampGraph importer) "main" importer)
-
--- [g] with mark sets whose prelude has the constrained functions `clamp` and `sum`, and
--- in which module `main` binds each name of [scope] to its module there.
-withPreludeDictNames : List (String, Ident) -> GraphCtx -> GraphCtx
-withPreludeDictNames scope g =
-  let bindings = mid => if mid == "main" then scope else []
-  let marks = { placeholderMarkSets |
-    msPreludeDictNames = omFromNames ["clamp", "sum"] omEmpty,
-    msReference = mid n => map Global (lookupAssoc n (bindings mid)),
-  }
-  g.markSetsRef := Some marks
-  g
-
-valueOf : String -> String -> (String, Ident)
-valueOf mid n = (n, valueIdent mid n)
-
-valueIdent : String -> String -> Ident
-valueIdent mid n = match mkIdent NsValue (OriginModule mid) n
-  Some i => i
-  None => panic "valueIdent: \{mid}.\{n} mints no identity"
-
-test "each constrained prelude function the scope binds has the prelude as its definer" =
-  let importer = declsOf "main" "import hub as H\n"
-  let rows mid scope =
-    importDefinersOf
-      (withPreludeDictNames scope (hubClampGraph importer))
-      mid
-      importer
-  let sumRow = ("sum", ("core", "sum"))
-  expectEach [
-    (
-      "both names are the prelude's",
-      expectEqual
-        [("clamp", ("core", "clamp")), sumRow]
-        (rows "main" [valueOf "core" "clamp", valueOf "core" "sum"]),
-    ),
-    (
-      "another module's value takes the name",
-      expectEqual
-        [sumRow]
-        (rows "main" [valueOf "main" "clamp", valueOf "core" "sum"]),
-    ),
-    (
-      "a prelude function renamed on import is not the prelude's own",
-      expectEqual
-        [sumRow]
-        (rows "main" [("clamp", valueIdent "core" "min"), valueOf "core" "sum"]),
-    ),
-    (
-      "a name the scope leaves unbound has no row",
-      expectEqual [] (rows "main" []),
-    ),
-    ("the prelude has no rows of its own", expectEqual [] (rows "core" [])),
-  ]
-
-test "a module alias of a hub reaches the re-exported prelude function's qual row" =
-  let importer = declsOf "main" "import hub as H\n"
-  let g = hubClampGraph importer
-  expectEqual
-    [("H.clamp", 1)]
-    (aliasConstraintEntries
-      (importerDefiners g "main")
-      importer
-      (qualTableOf [(("core", "clamp"), 1), (("hub", "clamp"), 2)]))
-
-test "a module alias takes every row of a definer's key, in the table's order" =
-  let importer = declsOf "main" "import hub as H\n"
-  let g = hubClampGraph importer
-  expectEqual
-    [("H.clamp", 1), ("H.clamp", 3)]
-    (aliasConstraintEntries
-      (importerDefiners g "main")
-      importer
-      (qualTableOf [
-        (("core", "clamp"), 1),
-        (("hub", "clamp"), 2),
-        (("core", "clamp"), 3),
-        (("core", "other"), 4),
-      ]))
-
 test "the elaborating check is the module check over an impl universe" =
   let src = callingSz "True"
   let (m, decls) = prepared [("m", src)]
@@ -844,16 +730,17 @@ test "settling a closed body with nothing recorded raises no error" =
   settleClosedBody m (tconBuiltin "Unit") 0 0 0 (_ => ())
   expectEqual [] (codesOf m)
 
--- Runs in a carry of [prev], the caller's record, in its graph record with a fresh
--- graph run.
-methodReturnProbeStamp : ModuleCtx ->
+-- The route key the stamper writes for a method-return request of [ownedRow] whose
+-- spelling names [foreignRow], and the keys of the rows of [impls] that the two
+-- interfaces select, in a fresh run of [graph].
+methodReturnProbeStamp : GraphCtx ->
   MethodSchemeRow ->
   MethodSchemeRow ->
   List Decl ->
   (String, Option String, Option String)
-methodReturnProbeStamp prev ownedRow foreignRow impls =
-  let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
-  let mctx = carryModuleCtx gctx prev
+methodReturnProbeStamp graph ownedRow foreignRow impls =
+  let gctx = inFreshRun graph
+  let mctx = initialModuleCtx gctx
   let scope = methodReturnProbeScope mctx "return-owner-stamper"
   let request = methodReturnProbeRequest mctx ownedRow
   methodReturnProbeSpelling mctx foreignRow
@@ -900,7 +787,10 @@ data ReturnOwnership = ReturnOwnership {
 
 methodReturnOwnershipProbe : Unit -> ReturnOwnership
 methodReturnOwnershipProbe _ =
-  let ownedGraph = probeGraphCtx ()
+  let graph = probeGraphCtx ()
+  let rowOf decl =
+    firstMethodRow
+      (ifaceMethodSchemeRows (initialModuleCtx (inFreshRun graph)) [decl])
   let ownedDecl =
     methodReturnProbeIface
       "return-owner"
@@ -911,23 +801,14 @@ methodReturnOwnershipProbe _ =
       "return-foreign"
       "Foreign"
       (TyFun (tyConBuiltin "Unit" None) (TyVar "a"))
-  let ownedCtx = initialModuleCtx ownedGraph
-  let ownedRow = firstMethodRow (ifaceMethodSchemeRows ownedCtx [ownedDecl])
-  let foreignGraph = GraphCtx { ownedGraph | graphRun = freshGraphRun () }
-  let foreignCtx = carryModuleCtx foreignGraph ownedCtx
-  let foreignRow =
-    firstMethodRow (ifaceMethodSchemeRows foreignCtx [foreignDecl])
+  let ownedRow = rowOf ownedDecl
+  let foreignRow = rowOf foreignDecl
   let ownedImpl = methodReturnProbeImpl "return-owner" "Owner"
   let foreignImpl = methodReturnProbeImpl "return-foreign" "Foreign"
-  let (rejected, rejectedCtx) =
-    methodReturnProbeCodes foreignCtx ownedRow [foreignImpl]
-  let (accepted, acceptedCtx) =
-    methodReturnProbeCodes rejectedCtx ownedRow [foreignImpl, ownedImpl]
-  let (actualKey, ownedKey, foreignKey) = methodReturnProbeStamp
-    acceptedCtx
-    ownedRow
-    foreignRow
-    [foreignImpl, ownedImpl]
+  let rejected = methodReturnProbeCodes graph ownedRow [foreignImpl]
+  let accepted = methodReturnProbeCodes graph ownedRow [foreignImpl, ownedImpl]
+  let (actualKey, ownedKey, foreignKey) =
+    methodReturnProbeStamp graph ownedRow foreignRow [foreignImpl, ownedImpl]
   ReturnOwnership {
     roRejected = rejected,
     roAccepted = accepted,
@@ -943,146 +824,6 @@ test "a return-owner request selects the owner's impl and rejects the foreign on
     expectEqual [] seen.roAccepted,
     expectEqual (Some seen.roStamped) seen.roOwnedKey,
     expectNotEqual (Some seen.roStamped) seen.roForeignKey,
-  ]
-
--- ── the import overlay's member lookup ───────────────────────────────────
-
--- The declaration envelope over [mods] (id, source), each data decl stamped as declared in its
--- own module, after an empty prelude.
-overlayEnvs : List (String, String) -> DeclEnvs
-overlayEnvs mods =
-  let g = (fresh ()).mcGraph
-  let decls =
-    map (p => (fst p, map (ownedBy (fst p)) (declsOf (fst p) (snd p)))) mods
-  buildDeclEnvs
-    g
-    emptyDeclEnvAcc
-    (declEnvModule g 0 "core" [])
-    (declEnvModulesFrom g 1 decls)
-
-ownedBy : String -> Decl -> Decl
-ownedBy mid (DAttrib a d) = DAttrib a (ownedData mid d)
-ownedBy mid d = ownedData mid d
-
-ownedData : String -> Decl -> Decl
-ownedData mid (d@(DData { dataOrigin = _ })) =
-  DData { d | dataOrigin = OriginModule mid }
-ownedData mid (d@(DNewtype { newtypeOrigin = _ })) =
-  DNewtype { d | newtypeOrigin = OriginModule mid }
-ownedData _ d = d
-
--- `findOverlayDecl`'s answer from a walk of every decl of every row the reader sees.
-walkedOverlay : String -> String -> Bool -> Int -> DeclEnvs -> Option Decl
-walkedOverlay mid n ctors cur envs =
-  let step acc m =
-    fold (a d => overlayScanOne mid n a d) acc (declEnvRowVisible cur m)
-  match fold step (None, None, None) envs.deModules
-    (ownedType, ownedCtor, bareType) =>
-      if ctors then
-        orElseOpt (orElseOpt ownedType ownedCtor) bareType
-      else
-        ownedCtor
-
-overlayAnswer : Option Decl -> String
-overlayAnswer (Some (DData { dataName = tn, dataCtors = vs, dataOrigin = o })) =
-  "\{tn}@\{originLabel o}:\{joinWith "," (map variantName vs)}"
-overlayAnswer (Some (DNewtype { newtypeName = tn, newtypeCtor = cn, newtypeOrigin = o })) =
-  "\{tn}@\{originLabel o}:\{cn}"
-overlayAnswer (Some _) = "other"
-overlayAnswer None = "-"
-
-originLabel : TyConOrigin -> String
-originLabel (OriginModule m) = m
-originLabel _ = "?"
-
-test "the indexed overlay lookup answers what a walk of the visible pool answers" =
-  let envs = overlayEnvs [
-    (
-      "lib.a",
-      """
-public export data Col = Red | Green
-public export data Wrap = T Int
-public export data T = A | B
-data Hidden = Red
-export data Abs = Abs1
-public export data Box = Box Int
-""",
-    ),
-    (
-      "lib.b",
-      """
-public export data Col = Red | Blue
-data T = C
-public export data Pair = A | T
-@noinline
-public export data Tag = Red | Red2 | Red
-export newtype Wrapped = Wrapw Int
-newtype Inner = Inner Int
-""",
-    ),
-    ("app", """
-public export data Col = Teal
-data Local = Red
-"""),
-  ]
-  let names = [
-    "Col",
-    "Red",
-    "Green",
-    "Blue",
-    "T",
-    "A",
-    "C",
-    "Hidden",
-    "Abs",
-    "Abs1",
-    "Box",
-    "Pair",
-    "Teal",
-    "Local",
-    "Tag",
-    "Red2",
-    "Wrapped",
-    "Wrapw",
-    "Inner",
-    "Missing",
-  ]
-  let cases =
-    flatMap
-      (mid =>
-        flatMap
-          (n =>
-            flatMap
-              (ctors => map (cur => (mid, n, ctors, cur)) [0, 1, 2, 3, 4])
-              [True, False])
-          names)
-      ["lib.a", "lib.b", "app", "nope"]
-  expectEach
-    (map
-      (c => match c
-        (mid, n, ctors, cur) => (
-          "\{mid} \{n} \{debug ctors} \{debug cur}",
-          expectEqual
-            (overlayAnswer (walkedOverlay mid n ctors cur envs))
-            (overlayAnswer (findOverlayDecl mid n ctors cur envs.deOverlayIdx)),
-        ))
-      cases)
-
-test "an overlay member names its own module's type before another module's" =
-  let envs = overlayEnvs [
-    ("lib.a", "public export data Col = Red | Green\n"),
-    ("lib.b", "public export data Col = Red | Blue\n"),
-  ]
-  expectAll [
-    expectEqual
-      "Col@lib.b:Red,Blue"
-      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 3 envs.deOverlayIdx)),
-    expectEqual
-      "Col@lib.a:Red,Green"
-      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 1 envs.deOverlayIdx)),
-    expectEqual
-      "Col@lib.b:Red,Blue"
-      (overlayAnswer (findOverlayDecl "lib.b" "Red" False 3 envs.deOverlayIdx)),
   ]
 
 -- ── clause 1: no EVar survives the stamp of an accepted module ─────────────

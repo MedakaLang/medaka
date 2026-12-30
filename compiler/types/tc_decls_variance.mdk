@@ -10,7 +10,7 @@
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
--- Closure rule: this module may not import `types.typecheck`, nor any of `tc_decls_types`,
+-- Closure rule: this module may not import `types.typecheck`, nor any of `tc_decls_kinds`, `tc_decls_types`,
 -- `tc_decls`, `tc_foreign`, `tc_solve_givens`, `tc_solve_entail`, `tc_solve`, `tc_solve_check`,
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
@@ -373,7 +373,6 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- nothing yet.  Reading the ref here would have made cross-module transitivity
 -- silently lenient while the single-file path tightened — the split
 -- `[WT-multi-module-check]` names.
-export
 inferParamPolarities : List (TabKey, List Polarity) ->
   List String ->
   List (Option KindAnn) ->
@@ -397,7 +396,6 @@ inferParamPolarities tab params anns variants =
 -- externs this walk never sees, so a parameter with no occurrence here is not
 -- phantom, it is unread, and every parameter is held invariant
 -- (EFFECTS-SEMANTICS §6.8: an unknown parameter requires equality).
-export
 dataParamPolarities : List (TabKey, List Polarity) ->
   Bool ->
   List String ->

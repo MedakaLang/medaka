@@ -705,7 +705,6 @@ export
 setCardCap : Int
 setCardCap = 16
 
-export
 commonPrefixLen : String -> String -> Int -> Int
 commonPrefixLen a b i = commonPrefixChars (stringToChars a) (stringToChars b) i
 
@@ -724,7 +723,6 @@ export
 drender : Param -> String
 drender p = drenderN (canonParam p)
 
-export
 drenderN : Param -> String
 drenderN PUnit = ""
 drenderN (PPrefix None) = ""
@@ -739,17 +737,14 @@ drenderN (PProduct ax) = match renderProductLit ax
   "" => ""
   r => " " ++ r
 
-export
 quoteStr : String -> String
 quoteStr s = escStr s
 
 -- A Product's axes as written: a top axis is spelled by leaving it out.
-export
 renderProductLit : List (String, Param) -> String
 renderProductLit ax =
   joinWith " " (map renderAxis (filterList (a => not (isSubTop (snd a))) ax))
 
-export
 renderAxis : (String, Param) -> String
 renderAxis (name, p) = "\{name}=\{renderAxisVal p}"
 
@@ -759,7 +754,6 @@ renderAxisVal (PPrefix (Some s)) = quoteStr s
 renderAxisVal (PSet (Some xs)) = "{" ++ joinWith ", " (map quoteStr xs) ++ "}"
 renderAxisVal _ = ""
 
-export
 prefixConcrete : String -> String
 prefixConcrete s =
   let n = stringLength s
@@ -769,7 +763,6 @@ export
 dsub : Param -> Param -> Bool
 dsub p1 p2 = dsubN (canonParam p1) (canonParam p2)
 
-export
 dsubN : Param -> Param -> Bool
 dsubN PUnit PUnit = True
 dsubN _ (PPrefix None) = True
@@ -835,23 +828,19 @@ hasDotted s = anyList (startsWith ".") (splitOnChar '/' s)
 -- A pattern ends in `*` and admits every element it is a prefix of; any
 -- other element is exact and admits only itself: `"/etc/host"` does not
 -- admit `/etc/hostname`.
-export
 isPrefixPattern : String -> Bool
 isPrefixPattern s =
   let n = stringLength s
   n > 0 && stringSlice (n - 1) n s == "*"
 
-export
 axisSub : List (String, Param) -> (String, Param) -> Bool
 axisSub ax (name, bp) = dsubN (lookupAxisOrTop name ax bp) bp
 
-export
 lookupAxisOrTop : String -> List (String, Param) -> Param -> Param
 lookupAxisOrTop name ax bp = match lookupAxis name ax
   Some v => v
   None => subTopOf bp
 
-export
 subsetStr : List String -> List String -> Bool
 subsetStr [] _ = True
 subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False

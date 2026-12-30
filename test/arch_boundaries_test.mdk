@@ -800,8 +800,17 @@ test "arch_boundaries: types.tc_scope closure matches its golden" =
 test "arch_boundaries: types.tc_unify closure matches its golden" =
   closurePin "types.tc_unify"
 
+test "arch_boundaries: types.tc_scheme closure matches its golden" =
+  closurePin "types.tc_scheme"
+
 test "arch_boundaries: types.tc_decls_variance closure matches its golden" =
   closurePin "types.tc_decls_variance"
+
+test "arch_boundaries: types.tc_decls_alias closure matches its golden" =
+  closurePin "types.tc_decls_alias"
+
+test "arch_boundaries: types.tc_decls_kinds closure matches its golden" =
+  closurePin "types.tc_decls_kinds"
 
 test "arch_boundaries: types.tc_decls_types closure matches its golden" =
   closurePin "types.tc_decls_types"
@@ -865,6 +874,9 @@ test "arch_boundaries: types.tc_stamp closure matches its golden" =
 
 test "arch_boundaries: types.tc_init closure matches its golden" =
   closurePin "types.tc_init"
+
+test "arch_boundaries: types.tc_imports closure matches its golden" =
+  closurePin "types.tc_imports"
 
 test "arch_boundaries: types.tc_module closure matches its golden" =
   closurePin "types.tc_module"
@@ -1668,7 +1680,10 @@ typecheckFamily = [
   "types.tc_diag",
   "types.tc_scope",
   "types.tc_unify",
+  "types.tc_scheme",
   "types.tc_decls_variance",
+  "types.tc_decls_alias",
+  "types.tc_decls_kinds",
   "types.tc_decls_types",
   "types.tc_decls",
   "types.tc_foreign",
@@ -1690,6 +1705,7 @@ typecheckFamily = [
   "types.tc_global",
   "types.tc_stamp",
   "types.tc_init",
+  "types.tc_imports",
   "types.tc_module",
   "types.tc_dispatch_evidence",
 ]
@@ -1743,8 +1759,7 @@ test "arch_boundaries: CELL-LIFETIMES rows equal the cell census" =
 
 -- The module-field partition (`moduleCtxFrom` and `moduleCellsFrom` in
 -- `types.tc_state`): each field the two name, with the class argument it is taken
--- from, read off their bodies' `field = <class>.field` and
--- `field = refFrom detach <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
+-- from, read off their bodies' `field = <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
 -- own: `moduleCellsFrom` builds it, and its rows are the cells.  `moduleCellsFrom` is a
 -- record update over `run`, so it names only the fields of the other classes; every
 -- cell it does not name is `run`.
@@ -1752,11 +1767,11 @@ partitionHeaders : List (String, String)
 partitionHeaders = [
   (
     "ModuleCtx",
-    "moduleCtxFrom detach run tables drain ident entry = ModuleCtx {",
+    "moduleCtxFrom run tables drain ident entry = ModuleCtx {",
   ),
   (
     "ModuleCells",
-    "moduleCellsFrom detach run tables drain ident entry = { run |",
+    "moduleCellsFrom run tables drain ident entry = { run |",
   ),
 ]
 
@@ -1840,14 +1855,12 @@ layerRowId l = match split " | " l
 layerTableIds : List String -> List String
 layerTableIds ls = filterMap layerRowId (sectionUnder "## Layer order" ls)
 
--- The modules a table row must exist for: every `types/tc_*.mdk` on disk but the
--- `*_test_support` siblings, plus the entry. `loadModules` already drops `*_test`.
+-- The modules a table row must exist for: every `types/tc_*.mdk` on disk, plus the
+-- entry. `loadModules` already drops `*_test`.
 layerDiskIds : List (String, List String) -> List String
 layerDiskIds mods =
   filter
-    (m =>
-      m == "types.typecheck"
-        || startsWith "types.tc_" m && not (endsWith "_test_support" m))
+    (m => m == "types.typecheck" || startsWith "types.tc_" m)
     (map fst mods)
 
 -- Rows whose module is missing on disk, modules with no row, and repeated rows.

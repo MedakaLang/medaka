@@ -13,6 +13,8 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
+import types.tc_decls_kinds.{writtenTypeRecovers}
 import support.diag_codes.{DiagCode(..)}
 import list.{findMap, indexed, mapWithIndex, sortBy, zip}
 import types.tc_types.{
@@ -118,23 +120,11 @@ import types.effect_authority.{
   Authority(..), Authvar
 }
 import types.tc_unify.{
-  isPoisoned,
-  dropLiveVars,
-  escapedVariables,
-  freeGenVars,
-  poisonVars,
-  generalizeBindingDeclared,
-  lowerAuthLevels,
-  monoUnboundVarLevels,
-  lowerRowLevels,
-  lowerToCurrent,
-  quantifiesNothing,
-  unifyInto,
-  wantAuthorityWith,
+  isPoisoned, dropLiveVars, escapedVariables, freeGenVars, poisonVars,
+  lowerAuthLevels, monoUnboundVarLevels, lowerRowLevels, lowerToCurrent,
+  unifyInto, wantAuthorityWith
 }
-import types.tc_decls_types.{
-  fromAstTypeE, sigConstraintsOf, writtenTypeRecovers
-}
+import types.tc_decls_types.{fromAstTypeE, sigConstraintsOf}
 import types.tc_decls.{constraintNameMonos}
 import types.tc_solve_givens.{
   goalGivenAt, lookupPredicateSlots, predicateSlotKnownArgs
@@ -713,7 +703,6 @@ calleeIsValue env name ref
 
 -- Generalize a value RHS; value-restrict (monomorphize, lowering free vars)
 -- otherwise.  monoScheme leaves the mono ungeneralized.
-export
 genBindingRestricted : DynCtx ->
   Map Int Unit ->
   List AuthResidual ->
@@ -2549,12 +2538,9 @@ dedupVecObls xs = dedupBy vecOblKey xs
 -- dedup would collapse them into one, silently dropping half a declared context.  An
 -- ids-only entry contributes a constant empty suffix, so its key is order-equivalent to
 -- the pre-widening one.
--- S-nonlead-arg-identity (#1904) made `oblArgKey` structural and id-carrying.  On THIS
--- channel that is mostly redundant — `voIds` already carries every position's id — but
--- not entirely: `voIds` is a FLATTENED concatenation with no position boundaries, so
--- `Ix (Pair a b) (Pair c d)` and `Ix (Pair a c) (Pair b d)` shared both `voIds` and the
--- old head-name-only suffix.  The partition this key induces is strictly FINER than
--- before and identical on bare-tyvar vectors.
+-- `voIds` alone is not enough: it is a flattened list with no position boundaries, so
+-- `Ix (Pair a b) (Pair c d)` and `Ix (Pair a c) (Pair b d)` differ only in `oblArgKey`,
+-- which is structural and carries the ids.
 vecOblKey : VecObl -> String
 vecOblKey o =
   "\{lenKey (ifaceWordOf o.voIface.irOrigin o.voIface.irName)}\{joinWith "," (map intToString o.voIds)}|\{joinWith "," (map oblArgKey o.voArgs)}"

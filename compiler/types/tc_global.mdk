@@ -1,14 +1,20 @@
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
--- impl head, super-context and completeness checks, impl and default method bodies (including the
+-- the orphan rule, impl head, super-context and completeness checks, impl and default method bodies (including the
 -- windowed driver over a module's own impls, `inferUserImplBodies`, with `locatedImpls`,
 -- `derivingTypeLoc` and `uOblIsDecidableNow`), survivor call obligations.
 --
--- Spec: DICT section 5.1 M1, M3, section 6 C1, C2, C4.
+-- Spec: DICT section 5.1 M1, M3, section 6 C1, C2, C4, section 8 I5.1.
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{instantiateMethodTracked}
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
+import types.tc_decls_kinds.{
+  kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
+  recoveredScope
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   PinWatch(..),
@@ -81,31 +87,14 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_diag_text.{
-  backticked,
-  cohCrossModuleMsg,
-  cohIncomparableHelp,
-  cohUnrelatedMsg,
-  cohOverlapMsg,
-  cohPreludeOverlapMsg,
-  collapsesTyvarsMsg,
-  derivableIface,
-  escapedHeadVarsMsg,
-  escapedMethodVarsMsg,
-  implGoalFixesHeadMsg,
-  implHeadIndexMsg,
-  implHeadQualifierMsg,
-  implKindMismatchMsg,
-  implTupleHeadKindMsg,
-  methodBodyLaunderMsg,
-  methodBodySubject,
-  missingImplMethodMsg,
-  narrowsImplHeadMsg,
-  pinsTyvarMsg,
-  superContextNoImplMsg,
-  superContextUndeclaredMsg,
-  undecidedPredicateMsg,
-  undeclaredImplPredicateMsg,
-  undeclaredImplPrerequisiteMsg,
+  backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
+  cohOverlapMsg, cohPreludeOverlapMsg, collapsesTyvarsMsg, derivableIface,
+  escapedHeadVarsMsg, escapedMethodVarsMsg, implGoalFixesHeadMsg,
+  implHeadIndexMsg, implHeadQualifierMsg, implKindMismatchMsg,
+  implTupleHeadKindMsg, methodBodyLaunderMsg, methodBodySubject,
+  missingImplMethodMsg, narrowsImplHeadMsg, pinsTyvarMsg, superContextNoImplMsg,
+  superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
+  undeclaredImplPrerequisiteMsg, orphanImplMsg
 }
 import types.tc_state.{
   callUOblsWindow,
@@ -167,34 +156,13 @@ import types.tc_diag.{
   writtenIfaceHere,
 }
 import types.tc_unify.{
-  openScope,
-  captureScope,
-  closeScope,
-  enterLevel,
-  closeDeclared,
-  escapedVariables,
-  exitLevel,
-  freshTvMap,
-  instantiateMethodTracked,
-  poisonVars,
-  resolvePendingJoins,
-  rowInto,
-  settlePatLitsDeclared,
-  unifyInto,
+  openScope, captureScope, closeScope, enterLevel, closeDeclared,
+  escapedVariables, exitLevel, freshTvMap, poisonVars, resolvePendingJoins,
+  rowInto, settlePatLitsDeclared, unifyInto
 }
 import types.tc_decls_types.{
-  KindScope,
-  bindingForceFromAst,
-  fromAstTypeE,
-  kindScopeOf,
-  kindsEq,
-  recoveredScope,
-  refuseImplHeadRows,
-  reportIfaceArity,
-  reportMixedVariables,
-  reportWrittenKinds,
-  rowArgNamesIn,
-  sigConstraintsOf,
+  bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
+  reportMixedVariables, rowArgNamesIn, sigConstraintsOf
 }
 import types.tc_decls.{
   declaredVarMonos,
@@ -1031,22 +999,9 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
 
 -- The HARD pair [e1], [e2]: each one's heads are an instance of the other's.
 --
--- Why the hard arm cannot simply move to the goal site, stated because "then fix
--- it there" is the obvious review question and the answer is not "we didn't try".
--- The root is one level up from `entryCovers`: `entryCoversAllOthers` /
--- `findMostSpecificEntry` test for a ⊑-MINIMUM, where §6 C1 requires **at most one
--- ⊑-MINIMAL element**.  In a preorder that is not antisymmetric those two coincide
--- everywhere EXCEPT at α-equal heads — precisely this arm's class.  (`entryCovers`
--- itself is fine: with `S = tySubsumesV`, `tyHeadEqV a b || S b a` is exactly ⊑;
--- it does not conflate ⊒ with =.)  Tightening `entryCoversAllOthers` to demand
--- STRICT specificity was built and measured: it finds 6 true positives and then
--- breaks `stdlib/core.mdk`, which stops typechecking with "the goal `Num Int`
--- matches `impl Num Int` and `impl Num Int`" — checking core as a user program
--- registers the same instance twice, and deduping needs INSTANCE IDENTITY this tree
--- does not have (the bucket numbering restarts at 0 per module, so
--- two distinct impls in different modules share an index).  That is L2 / A-3 / B-2
--- work.  Until it exists, the declaration site is the only place this class is
--- caught at all.
+-- This is reported where the impls are declared because a goal cannot show it: of two
+-- impls with α-equal heads `findMostSpecificEntry` finds each as specific as the other
+-- and answers the first, so nothing at the goal says that there were two.
 --
 -- A program impl α-equal to a PRELUDE impl is this arm's class too: the per-module
 -- sweep pairs each program impl with the prelude's impls (DICT-SEMANTICS §6.1), so a
@@ -1102,10 +1057,8 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
 -- unique contribution is the pair that SPANS two modules, which no per-module sweep
 -- can see; that is the only soft pair it should claim.
 --
--- Scoped to the SOFT class deliberately.  The HARD class double-reports the same
--- way, and that is PRE-EXISTING — it did so as a `T-CONFLICTING-IMPL` error before
--- F-3d, on these same two paths — so narrowing it here would be an unrelated
--- behaviour change riding this one, and one that moves error goldens.
+-- Only the soft pair is held to one sweep.  A hard pair inside one module is still
+-- reported by both.
 -- The answer depends on the sweep, not on the shape of the module ids: the
 -- per-module sweep's intra-module pair arrives as `(m, m)`, and a test of the ids
 -- would drop it.
@@ -1680,14 +1633,14 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
 -- structural (iface, head-tys) overlap already distinguishes distinct definitions —
 -- no occurrence-dedup needed.  A conflict between two distinct modules is reported
 -- naming BOTH (cohCrossModuleMsg via cohHardMsg's cross-module branch, or the
--- `(defined in …)` suffix `cohWhereSuffix` adds to the F-3d soft warning).
+-- `(defined in …)` suffix `cohWhereSuffix` adds to the soft warning).
 -- The joint impl set is `cohRowsOf` over the whole-graph `IE`, which leaves out the
 -- prelude's rows, and the one-entry-per-definition property is `ieRows`' by
 -- construction (imports copy no rows either).
 --
 -- the first cross-module coherence conflict of EACH CLASS (if any) as bare messages
 -- — `(hard, soft)`, the same split `checkCoherence` reports, so the cross-module path
--- demotes the ⊑-incomparable class exactly as the per-module one does (F-3d).
+-- demotes the ⊑-incomparable class exactly as the per-module one does.
 -- Callers that thread errs as a VALUE (`checkModulesEntryFromDiags`) prepend these
 -- themselves,
 -- rather than relying on the typeErrors ref (cleared per-module by `freshModuleCtx`).
@@ -1715,7 +1668,6 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
 -- filtered list's head is the first user module.
 -- [reach] is `deReach`: an incomparable pair whose modules do not import each other
 -- is a hard conflict (`cohUnrelated`).
-export
 globalCoherenceConflict : ModuleCtx ->
   OrdMap (OrdMap Unit) ->
   ImplEnv ->
@@ -1738,7 +1690,6 @@ graphCoherenceConflict mctx =
 -- True for a DImpl whose head types carry NO type variable (a monomorphic receiver like
 -- `Eq Outer` / `Debug (List Int)`); False for a parametric head (`Eq (List a)`) and every
 -- non-impl decl (which contributes no impl body regardless).
-export
 implHeadGround : Decl -> Bool
 implHeadGround (DAttrib _ d) = implHeadGround d
 implHeadGround (DImpl { tys, ... }) = isEmptyL (flatMap tyVarNames tys)
@@ -1748,7 +1699,6 @@ implHeadGround _ = False
 -- receiver like `Eq (List a)`); False for a ground head and every non-impl decl.  The
 -- exact complement of implHeadGround over DImpl decls, so the two filters partition the
 -- impls without double-inferring any (and both skip non-impl decls).
-export
 implHeadParametric : Decl -> Bool
 implHeadParametric (DAttrib _ d) = implHeadParametric d
 implHeadParametric (DImpl { tys, ... }) = isNonEmptyL (flatMap tyVarNames tys)
@@ -1840,7 +1790,6 @@ inferDefaultClauses env iface sig mname xs0 = go xs0
 -- infer each impl-with-`requires`' return-position method bodies; the interface
 -- method declarations come from the identity-keyed ClassEnv row at [cur].
 -- Each impl is inferred at the span `locatedImpls` paired it with.
-export
 inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
 inferImplBodies env ce cur xs0 = go xs0
   where
@@ -1995,7 +1944,6 @@ derivingTypeLoc (DNewtype { newtypeNameLoc, ... }) = newtypeNameLoc
 derivingTypeLoc _ = None
 
 -- `Some` for an impl, holding its interface name's span.
-export
 implDeclLoc : Decl -> Option (Option Loc)
 implDeclLoc (DAttrib _ d) = implDeclLoc d
 implDeclLoc (DImpl { implSource, ... }) = Some (implIfaceLoc implSource)
@@ -3362,7 +3310,7 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 -- of those readers destructures the 5th element as `_`.  Nothing renders it today;
 -- the point is that the tuple stops carrying a span it knows to be wrong.
 numDictObls _gctx [] = []
--- B-4b-iii: SPELLING consumer of the widened route carrier — the `"Num"` test is a
+-- A spelling consumer of the widened route carrier — the `"Num"` test is a
 -- name test against the prelude spelling, unchanged, so `.irName` is projected here.
 numDictObls gctx (app :: rest) =
   flatMap
@@ -3383,3 +3331,54 @@ numDictObls gctx (app :: rest) =
           [])
       (zip (map (i => i.irName) app.pdaIfaces) app.pdaMonos)
     ++ numDictObls gctx rest
+
+-- ── The orphan rule (DICT §8 I5.1) ──
+
+-- Reject each impl this module declares that it may not declare: it declares neither the
+-- interface nor a type constructor written in the head ([mid] is the module, [cur] its
+-- ordinal).
+export
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
+checkImplOrphans mctx mid env cur =
+  let increments = mctx.mcGraph.config.value.tcIncrements
+  let increment other = omHasKey mid increments && omHasKey other increments
+  let sc = kindScopeOf mctx
+  each
+    (orphanRowCheck mctx increment (implOwnerOf mctx.mcGraph mid))
+    (filterList
+      (row =>
+        let (iface, tys, _) = ieRowTriple row
+        ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
+      (ieRowsOwnedBy cur env))
+
+-- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
+-- flat-entry fact, and the prelude is the stdlib's.  Any other id is a loaded
+-- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
+implOwnerOf : GraphCtx -> String -> ImplOwner
+implOwnerOf gctx mid =
+  let config = gctx.config.value
+  let owned =
+    if mid == "__user__" then
+      config.tcFlatEntryIsStdlib
+    else
+      mid == preludeModuleId || omHasKey mid config.tcStdlibOwned
+  if owned then StdlibModule mid else UserModule mid
+
+orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck mctx increment owner row =
+  let (iface, tys, _) = ieRowTriple row
+  match implPlacementAmong increment owner iface tys
+    -- A misapplied alias in the head has its own report, and the type it was meant
+    -- for may be one this module declares.
+    Orphan _ if isSome (openedHead mctx iface tys) => ()
+    Orphan homes =>
+      pushTypeErrorAt
+        mctx
+        TOrphanImpl
+        (ieRowLoc row)
+        (orphanImplMsg iface.irName (orphanHeadText tys) homes)
+    _ => ()
+
+orphanHeadText : List Ty -> String
+orphanHeadText [t] = ppTy t
+orphanHeadText tys = join " " (map ppTyAtom tys)

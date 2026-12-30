@@ -1,28 +1,17 @@
 import frontend.runtime_constructors.{RuntimeCtorId(..), namedRuntimeCtor}
 import support.symbol_encoding.{encodePair, hashName, isSymbolSpelling, posMod}
 import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
--- UNIVERSAL PER-MODULE NAME MANGLING for the flat multi-module EMIT path.
+-- Name mangling per module, for the emit path.
 --
--- The gap-tolerant / multi-module emit drivers FLATTEN every module's decls into
--- one program and name each top-level function by its BARE name (`@mdk_<name>`).
--- Two modules that define a same-named top-level function therefore COLLIDE: only
--- one `@mdk_<name>` survives, and references in BOTH modules route to the surviving
--- one → wrong dispatch / SIGSEGV.  This bit (a) the native lexer's `lex_main.emit`
--- vs `lexer.emit` (private/private) and (b) the native CLI's `repl.isIdentChar :
--- String -> Bool` vs `lsp.isIdentChar : Char -> Bool` (private/private, different
--- arity-compatible types) — and equally bites any EXPORTED pair that happens to
--- share a name.
+-- The emit drivers flatten every module's declarations into one program, where a
+-- top-level function is named `@mdk_<name>`.  Two modules that define a function of one
+-- name would leave one definition, and the references of both would reach it.
 --
--- FIX — universal mangling: EVERY top-level FUNCTION binding (in core + every
--- module) is renamed to a module-qualified unique symbol `<mid>__<name>`, and
--- EVERY reference is rewritten IMPORT-AWARE to its resolved origin module's
--- mangled name.  Collisions are then avoided FOR MODULE IDS THAT DON'T COLLIDE
--- under `sanitizeId`'s mapping — NOT impossible by construction: `sanitizeId`
--- maps every non-`[A-Za-z0-9_]` char (including the loader's own `.` module-id
--- separator) to `_`, so a flat module `lib_plain.mdk` (id lib_plain) and a
--- nested module `lib/plain.mdk` (id `lib.plain`) sanitize to the identical
--- string and produce the identical `@mdk_<sym>` symbol for a same-named export
--- — a real, measured collision, not a hypothetical one. See #1677 (open).
+-- So every top-level function binding, in core and in every module, is renamed to a
+-- symbol qualified by its module, written `<mid>__<name>` below, and every reference is
+-- rewritten to the symbol of the module it resolves to.  The module half of the symbol is
+-- an injective encoding of the module id (`mangledName`), so two modules' symbols never
+-- collide.
 --
 -- IMPORT-AWARE RESOLUTION is the crux.  For a (non-shadowed) reference to bare
 -- name `n` in unit `mid` we must know WHICH module's definition it binds:
@@ -70,35 +59,21 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 --     a declared `Cons` or `Nil` is an ordinary constructor and is mangled, and the
 --     bare words reach a backend only as its own names for the list's cells.
 --
--- CONSTRUCTOR MANGLING (the cross-module ctor-name-collision fix).  The flat emit
--- path also folds EVERY module's `DData`/`DNewtype` ctors into ONE global
--- bare-name-keyed ctor table (arity / tag / type-id / ordinal in llvm_emit.mdk).
--- Two ADTs in different modules declaring a same-named ctor with DIFFERENT arity
--- therefore COLLAPSE into one entry — a nullary ctor inheriting a payload ctor's
--- arity is emitted as a boxed cell instead of an immediate → corrupted value →
--- SIGSEGV (the interpreter is immune: it is structural, no arity table).  Fix: the
--- SAME universal per-module mangling, extended to constructors — every NON-reserved
--- ctor is renamed `<owningMid>__<ctor>` at its DEFINITION (DData variant /
--- DNewtype con) AND at every USE site (EVar construct, PCon / PRec match,
--- ERecordCreate, EVariantUpdate), import-aware (a `import M.{T(..)}` maps T's ctors
--- to `<M>__<ctor>`).  Collisions are then avoided FOR MODULE IDS THAT DON'T COLLIDE
--- under `sanitizeId`'s mapping — NOT impossible by construction; this reuses the same
--- `mangledName`/`sanitizeId` as the function path above, so it is presumed equally
--- exposed to the same non-injective-id collision (presumed, not independently
--- reproduced — see #1677, routed to #1319 as owed follow-up). Where ids don't collide,
--- the per-site owning module comes from the importing unit's scope, so construct and
--- match always agree.  The gates diff OUTPUT, so a consistent ctor rename is invisible.
+-- Constructors are mangled in the same way.  The emitter keeps one table of constructors
+-- by name for the whole program (arity, tag, type id, ordinal), so two modules'
+-- constructors of one name would share a row, and one of them would be built with the
+-- other's arity.  Each constructor that is not reserved is renamed `<owningMid>__<ctor>`
+-- at its definition (a DData variant, a DNewtype's constructor) and at each use (EVar,
+-- PCon, PRec, ERecordCreate, EVariantUpdate).  The owning module of a use comes from the
+-- importing unit's scope, so construct and match always agree.
 --
--- This runs PER UNIT, AFTER elaborateModules and over the trees it produced (#2809):
--- elaboration reads the import structure the mangler does not rewrite (a `DUse` member
--- keeps its bare spelling) and groups two denotations of one name by that name, so a
--- mangled graph made every import-keyed table miss and erased ambiguities the checker
--- exists to report.  `mangleUnitsEv` is the entry every emit driver takes; `mangleUnits`
--- is the plain-tree entry that remains for a driver whose output is discarded.  It lives
--- ONLY in the emit drivers (never the oracle/golden drivers), so every golden/oracle dump
--- is unchanged.  The gates diff program OUTPUT, so a consistent rename is invisible to
--- them — but a reference rewritten to the WRONG origin module's symbol changes output and
--- is caught.
+-- The pass runs on each unit after `elaborateModules`, over the trees it produced.
+-- Elaboration reads the import structure, which the pass does not rewrite (a `DUse`
+-- member keeps its spelling), and it groups two denotations of one name by that name, so
+-- a graph mangled before it would miss every table keyed by an import and would hide
+-- ambiguities from the checker.
+--
+-- `mangleUnitsEv` is the entry every emit driver takes; `mangleUnits` is for plain trees.
 --
 -- The reference rewrite is SCOPE-AWARE: a reference to top-level `f` is renamed
 -- only where `f` is the FREE top-level name, NOT where a local binder (parameter /
@@ -439,37 +414,26 @@ renameUnitEntry : (String, (OrdMap String, List Decl)) -> (String, List Decl)
 renameUnitEntry (mid, (rm, decls)) =
   (mid, map (renameDecl (makeRenamePlan rm)) decls)
 
--- ── ctor-collision-only mangling for the UNTYPED eval drivers (#1292) ─────────
--- `eval.runtimeTypeTag` tags a `VCon` by looking its BARE constructor name up in
--- the program-global `ctorToTypeRef` table, so two modules declaring a same-named
--- constructor collapse to ONE entry and every value of the loser's type is tagged
--- with the winner's TYPE — silently dispatching to the wrong impl (#1292, S0).
--- The emit path fixed this bug class in 2026-06-13 with `mangleUnits` above; this
--- is the same rename, narrowed to what an INTERPRETER can afford:
+-- ── renaming only the constructors that collide, for the untyped eval drivers ──
+-- `eval.runtimeTypeTag` finds the type of a `VCon` by its constructor's bare name in the
+-- program-wide `ctorToTypeRef`, so two modules' constructors of one name would give the
+-- values of one type the other's type, and dispatch would take the wrong impl.  This is
+-- `mangleUnits`' rename, narrowed for an interpreter:
 --
---   * CONSTRUCTORS ONLY.  Renaming top-level functions is unnecessary here (eval
---     resolves them through per-module frames, not a flat symbol table) and would
---     put the whole function namespace at risk for no gain.
---   * ONLY NAMES THAT ACTUALLY COLLIDE across units.  `mangleUnits` renames
---     unconditionally, which is invisible on the emit path because the gates diff
---     program OUTPUT — an argument that does NOT transfer to eval, where
---     `ppValue (VCon name …)` prints the constructor name AS the output.  With the
---     rename restricted to colliding names, a program with no cross-unit
---     constructor collision (i.e. every program the corpus contains today) is
---     returned BYTE-IDENTICAL, by construction.
---   * The `test` module's own `Pass`/`Fail` keep their spelling
---     (`keepsTestSpelling`).  See its comment.
+--   * Only constructors are renamed.  Eval resolves functions through a frame per
+--     module and has no flat table of them.
+--   * Only names that collide across units are renamed.  `ppValue` prints a constructor's
+--     name as program output, so a program with no collision must come back unchanged.
+--   * The `test` module's own `Pass`/`Fail` keep their spelling (`keepsTestSpelling`).
 --
--- Idempotent: after one pass the surviving names are `$<symbol>`, distinct per
--- unit, so a second pass finds no collision and returns its input unchanged.  That
--- is what lets the drivers apply it defensively while `tools/test_trees.mdk` applies
--- it EARLIER (it must: the `test`/prop phases pull their bodies out of the same
--- elaborated module list they hand the driver, so the bodies have to be renamed by
--- the same pass, not merely evaluated in a renamed env).
+-- The pass is idempotent: the names it leaves are `$<symbol>`, distinct per unit, so a
+-- second pass finds no collision.  The drivers can therefore apply it to trees that
+-- `tools/test_trees.mdk` has already renamed, as it must: the `test` and prop phases take
+-- their bodies out of the module list that they hand to the driver.
 --
--- An alias-qualified constructor reference (`import m as A` … `A.Ctor`) reaches
--- this pass shortened to `Ctor` (#1287) and stamped with its declaration, so
--- `UseAlias` keys its constructors by identity (`ctorIdentEntries`).
+-- An alias-qualified constructor reference (`import m as A` … `A.Ctor`) reaches this pass
+-- shortened to `Ctor` and stamped with its declaration, so `UseAlias` keys its
+-- constructors by identity (`ctorIdentEntries`).
 --
 -- [siblings] are the graph's (test sibling, subject) pairs: a sibling's unit binds
 -- its subject's constructors through the full view, as `mangleUnitsEvFor` does.
@@ -629,7 +593,6 @@ collisionEntry renamed (key, target)
 -- so each `export import` reads a surface already built.  Core's surface is
 -- `coreExports` and never enters `known`. Re-exported core names come from
 -- the explicit core surface passed to `buildExports`.
-export
 unitSurfaces : List (String, List Decl) -> List (String, ModuleExports)
 unitSurfaces units = surfacesGo (coreExportsOf units) omEmpty units
 
@@ -1318,19 +1281,6 @@ mangledName : String -> String -> String
 mangledName mid name = encodePair mid name
 
 export
-sanitizeId : String -> String
-sanitizeId s = sanitizeGo (stringToChars s) 0 []
-
-sanitizeGo : Array Char -> Int -> List String -> String
-sanitizeGo cs i acc =
-  if i >= arrayLength cs then
-    joinWith "" (reverseL acc)
-  else
-    let c = charToStr (arrayGetUnsafe i cs)
-    let c2 = if safeChar c then c else "_"
-    sanitizeGo cs (i + 1) (c2 :: acc)
-
-export
 safeChar : String -> Bool
 safeChar c =
   c >= "a" && c <= "z"
@@ -1338,20 +1288,17 @@ safeChar c =
     || c >= "0" && c <= "9"
     || c == "_"
 
--- #1950: encode an ARBITRARY String as a legal emitted identifier, INJECTIVELY.
--- This is the ONE definition of that encoding: `core_ir_lower.stampImplSymbols`
--- calls it to spell every impl symbol, and both backends read that stamp, so they
--- and the injectivity guard cannot drift apart about what symbol was emitted.
+-- Encode an arbitrary String as a legal emitted identifier, injectively.  This is the
+-- one definition of that encoding: `core_ir_lower.stampImplSymbols` calls it to spell
+-- every impl symbol, and both backends read that stamp, so they and the injectivity
+-- guard cannot drift apart about what symbol was emitted.
 --
--- ⚠️ It is NOT `sanitizeId`, and must never be reimplemented as a wrapper over it.
--- `sanitizeId` is MANY-TO-ONE — everything outside [A-Za-z0-9_] becomes `_` — which
--- is exactly #1950: the canonical impl keys `main::Sz|(Q A_B C)|` and
--- `main::Sz|(Q A B_C)|` both sanitize to `main__Sz__Q_A_B_C__`, so two DISTINCT
--- impls of one method were minted under one symbol (`run` answered correctly,
--- `build` died at clang with a raw `invalid redefinition of function`).
+-- Writing `_` for every character outside [A-Za-z0-9_] would not do: the distinct impl
+-- keys `main::Sz|(Q A_B C)|` and `main::Sz|(Q A B_C)|` would share the symbol
+-- `main__Sz__Q_A_B_C__`, and clang refuses the redefinition.
 --
--- The encoding is two branches with DISJOINT IMAGES, which is what makes it
--- injective on all of `String` and not merely on the keys we happen to mint today:
+-- The encoding is two branches with disjoint images, which is what makes it injective
+-- on all of `String` and not only on the keys that are minted:
 --   * a string already spelled only in [A-Za-z0-9_] that does NOT start with the
 --     two-character marker `zZ` maps to ITSELF.  That covers every prelude and
 --     builtin head tag (`Int`, `List`, `__tuple2__`), so their symbols read as
@@ -1510,19 +1457,11 @@ renameDecl rm (DAttrib attrs d) = DAttrib attrs (renameDecl rm d)
 -- the emitters read its foreign-call row from the declaration, under that name.
 renameDecl rm (DExtern ed) =
   DExtern ({ ed | edName = renameDefName rm ed.edName })
--- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
--- Not a `_ => d` catch-all, for the reason `renameScoped`'s leaf list gives: a new
--- name-carrying `Decl` constructor would be a SILENT leaf ([T-GLOBAL-TABLE]).  Listed,
--- it is a compile error instead.  Derive the audit rather than trusting a count:
---   `grep -n '^  | D' compiler/frontend/ast.mdk` minus its five `Do*` rows (`DoStmt`,
---   a different type) is the constructor total, and every one of them appears exactly
---   once either above or here.
---   * `DUse` is an import FORM; its module path and member names are resolved before
---     this pass and the rename is import-aware through `rm` at the reference sites.
+-- The declarations with nothing to rename are listed, as in `renameScoped`, so that a
+-- new constructor that carries a name is a compile error and not a silent leaf.
+--   * `DUse` names modules and members, which the references resolve through [rm].
 --   * `DEffect` names an effect, which is neither a value nor a constructor.
---   * `DTypeAlias` names a TYPE.  `renameDecl`'s `DData` arm renames `dataCtors` and
---     leaves `dataName` alone for the same reason — an alias arm here would rename half
---     of that split.
+--   * `DTypeAlias` names a type, and types keep their names (see the `DData` arm).
 renameDecl _ (d@(DUse _ _ _)) = d
 renameDecl _ (d@(DEffect _ _ _ _ _ _)) = d
 renameDecl _ (d@(DTypeAlias { tyAliasName = _, ... })) = d
@@ -1709,34 +1648,21 @@ renameScoped rm bound (ESetLit n es) =
 renameScoped rm bound (EAsPat x sub) =
   EAsPat (renameLocalName rm x) (renameScoped rm bound sub)
 renameScoped rm bound (EOrPat es) = EOrPat (map (renameScoped rm bound) es)
--- ── ELABORATED-TREE ARMS ──────────────────────────────────────────────
--- These two nodes exist only in a tree `elaborateModules` has already produced, so they
--- were unreachable while the mangler ran FIRST -- and each carries a TOP-LEVEL FUNCTION
--- name the rename map must move.
---   * `EDictAt f r ev` names the constrained function whose dict the caller supplies;
---     leaving it bare emits a `CDict` head no `DFunDef` defines (measured: `E-PANIC:
---     CDict head 'debugListItems' is not a known top-level function`).
---   * `EMethodAt m r ev`'s FIRST field is an interface METHOD name, which this pass
---     never renames.
+-- ── nodes that only an elaborated tree has ────────────────────────────────
+--   * `EDictAt f r ev` names the constrained function whose dictionary the caller
+--     supplies, so it is renamed as a reference is.
+--   * `EMethodAt m r ev` names an interface method, which this pass never renames.
 renameScoped rm bound (EDictAt n r ev)
   | omHasKey n bound = EDictAt (renameLocalName rm n) r ev
   | otherwise = EDictAt (renameDefName rm n) r ev
 renameScoped _ _ (EMethodAt m r ev) = EMethodAt m r ev
--- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
--- Not a `_ => e` catch-all: this pass now consumes elaborated trees, so a new `Expr`
--- constructor carrying a name would be a SILENT leaf ([T-GLOBAL-TABLE]).  Listed, it is a
--- compile error instead.  Derive the audit rather than trusting a count:
---   `grep -c '^  | E' compiler/frontend/ast.mdk` minus its three `Ev*` evidence rows is
---   the constructor total, and every one of them appears exactly once either above or
---   here (`grep -o '(E[A-Za-z]*' on this function's arms).
---   * `ELit` carries no name.  `ENumLit`'s fourth field is the source LEXEME, and
---     `dictPass` rewrites every `ENumLit` away before emit sees one.
---   * `EMethodRef` / `EDictApp` are minted by `frontend/marker.mdk` alone, which no
---     production verb runs ([P-NO-MARK-PASS]); a driver that ever pre-marks an emit
---     tree must rename `EDictApp`'s name the way `EDictAt` is renamed above.
---   * `SecBare`'s operator is not a top-level binding, and `desugar` removes every
+-- The expressions with nothing to rename are listed, so that a new constructor that
+-- carries a name is a compile error and not a silent leaf.
+--   * Only `frontend/marker.mdk` makes `EMethodRef` and `EDictApp`, and no verb that
+--     emits runs it.  A driver that did would have to rename `EDictApp`'s name as
+--     `EDictAt`'s is.
+--   * `SecBare`'s operator is no top-level binding, and `desugar` removes every
 --     `ESection` before elaboration.
--- `EVarAt` is handled above, not here: it carries a renameable NAME (see its arm).
 renameScoped _ _ (e@(ELit _)) = e
 renameScoped _ _ (e@(ENumLit _ _ _)) = e
 renameScoped _ _ (e@(EWideLit _ _ _ _)) = e
@@ -1832,15 +1758,8 @@ renamePat rm (PLoc l p) = PLoc l (renamePat rm p)
 renamePat rm (POr ps) = POr (map (renamePat rm) ps)
 renamePat rm (PRec n org fields open) =
   PRec (renameHead rm org n) org (map (renameRecPatField rm) fields) open
--- ── LEAVES, AS AN EXPLICIT LIST ───────────────────────────────────────────────
--- Not a `_ => p` catch-all, for the reason `renameScoped`'s leaf list gives: a new
--- name-carrying `Pat` constructor would be a SILENT leaf ([T-GLOBAL-TABLE]), and a
--- pattern that fails to rename its constructor binds nothing at run time.  Listed, it
--- is a compile error instead.  Derive the audit rather than trusting a count:
---   `grep -n '^  | P' compiler/frontend/ast.mdk` is the constructor total, and every
---   one of them appears exactly once either above or here.
---   * `PWild` binds nothing.
---   * `PLit` / `PRng` carry `Lit`s, which name nothing renameable.
+-- The patterns with no constructor are listed, so that a new one that has a name is a
+-- compile error: a pattern whose constructor keeps its old name matches nothing.
 renamePat rm (PVar n l bid) = PVar (renameLocalName rm n) l bid
 renamePat _ (p@PWild) = p
 renamePat _ (p@(PLit _)) = p

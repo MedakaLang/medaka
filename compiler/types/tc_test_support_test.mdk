@@ -1,4 +1,4 @@
--- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
+-- tc_test_support_test: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
 -- module record (`fresh`, and `scoped` inside a root scope), the codes and messages it has
 -- been given, the signatures of a parsed source, the alias table and declared parameter kinds
 -- a source's declarations register, the interface reference and the monos of the probe module
@@ -22,76 +22,109 @@
 
 import support.ordmap.{omEmpty}
 import support.diag_codes.{codeText}
-import list.{drop, range, reverse, zip}
+import list.{drop, range, reverse, zip, get}
 import test.{Expectation, expectEqual}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.exhaust.{buildOracle}
 import frontend.ast.{
-  Decl(..),
-  EvId(..),
-  Expr(..),
-  Loc(..),
-  NameRef(..),
-  Ns(..),
-  Pat(..),
-  Route(..),
-  TabKey,
-  Ty(..),
-  TyConOrigin(..),
-  mkIdent,
-  noBinderId,
+  Decl(..), EvId(..), Expr(..), Loc(..), NameRef(..), Ns(..), Pat(..),
+  Route(..), TabKey, Ty(..), TyConOrigin(..), mkIdent, noBinderId,
+  IfaceMethod(..), tyConBuiltin, ImplMethod(..), Lit(..), ImplSource(..)
 }
 import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
-import types.tc_mono.{tconBuiltin}
+import types.tc_mono.{tconBuiltin, monoTyvarIds}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
 import types.tc_decls.{kindIsDeclared, registerAllData}
 import types.tc_scope.{insertRecordPop}
 import types.tc_env.{
-  aliasTable,
-  buildClassEnvGo,
-  buildImplEnvGo,
-  classEnvFinish,
-  declEnvModule,
-  declParamKinds,
-  emptyDeclEnvAcc,
-  envFor,
-  implAccFinish,
-  methodEnvGo,
-  tabNameIndexOnto,
-  tyTabKey,
+  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declEnvModule,
+  declParamKinds, emptyDeclEnvAcc, implAccFinish, methodEnvGo, tabNameIndexOnto,
+  tyTabKey, withCtors
 }
 import types.scopes.{ScopeOwner(..), freshScope, openScopeCursor}
 import types.tc_state.{
-  blankModuleCtx,
-  currentScopeStore,
-  emptyClassEnv,
-  freshModuleCtx,
-  probeGraphCtx,
-  wAll,
+  blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,
+  probeGraphCtx, wAll, builtinCtors
 }
 import types.evidence.{ScopeId(..)}
 import types.tc_types.{
-  AliasTable,
-  CheckRunSeed(..),
-  EvCell(..),
-  Kind(..),
-  MarkCtx(..),
-  ModuleCtx(..),
-  AliasKeyBinding(..),
-  ClassEnv,
-  ImplEnv,
-  MarkSets(..),
-  ModuleMarking(..),
-  OblProjection(..),
-  Predicate(..),
-  PreludeMarkFacts(..),
-  Provenance(..),
-  ScopeClass(..),
-  TcEnv,
-  UObligation(..),
-  ValueScheme(..),
+  AliasTable, CheckRunSeed(..), EvCell(..), Kind(..), MarkCtx(..),
+  ModuleCtx(..), AliasKeyBinding(..), ClassEnv, ImplEnv, MarkSets(..),
+  ModuleMarking(..), OblProjection(..), Predicate(..), PreludeMarkFacts(..),
+  Provenance(..), ScopeClass(..), TcEnv, UObligation(..), ValueScheme(..),
+  MethodPredicateSlot, PredicateSlotArgs(..)
+}
+
+-- The environment before any declaration, in the module [mctx]: the builtin
+-- constructors and nothing else.
+export
+envFor : ModuleCtx -> TcEnv
+envFor mctx = withCtors mctx builtinCtors
+
+export
+methodReturnProbeIface : String -> String -> Ty -> Decl
+methodReturnProbeIface moduleId ifaceName methodTy =
+  methodRowTestIface
+    moduleId
+    ifaceName
+    ["a"]
+    [IfaceMethod "make" methodTy None None]
+
+export
+methodReturnProbeImpl : String -> String -> Decl
+methodReturnProbeImpl moduleId ifaceName = DImpl {
+  pub = False,
+  iface = ifaceName,
+  tys = [tyConBuiltin "Int" None],
+  reqs = [],
+  methods = [ImplMethod "make" [] (ELit LUnit)],
+  implOrigin = OriginModule moduleId,
+  implSource = WrittenImpl None,
+}
+
+export
+methodSlotBoundIds : List MethodPredicateSlot -> List (List Int)
+methodSlotBoundIds slots = map (slot => slot.mpsPredicate.psBoundIds) slots
+
+export
+methodSlotPositions : List MethodPredicateSlot -> List (List Int)
+methodSlotPositions slots = map (slot => slot.mpsPositions) slots
+
+export
+methodSlotIdsAtPositions : List Int ->
+  List MethodPredicateSlot ->
+  List (List Int)
+methodSlotIdsAtPositions ids slots =
+  map
+    (slot => map (pos => optionOr (0 - 1) (get pos ids)) slot.mpsPositions)
+    slots
+
+export
+methodSlotArgumentIds : List MethodPredicateSlot -> List (List Int)
+methodSlotArgumentIds slots = map methodSlotArgumentIdsOne slots
+
+methodSlotArgumentIdsOne : MethodPredicateSlot -> List Int
+methodSlotArgumentIdsOne slot = match slot.mpsPredicate.psArgs
+  PSArgsUnknown => []
+  PSArgsKnown args => flatMap monoTyvarIds args
+
+-- Immutable observer for the method-row preparation contract.  It projects every live
+-- scheme/slot cell to ids or rendered text before restoring the caller's three state
+-- bundles; no row, Mono, Ref, or graph object escapes.
+export
+methodRowTestIface : String -> String -> List String -> List IfaceMethod -> Decl
+methodRowTestIface moduleId name typarams methods = DInterface {
+  pub = False,
+  def = False,
+  name = name,
+  typarams = typarams,
+  typaramKinds = map (_ => None) typarams,
+  supers = [],
+  methods = methods,
+  ifaceOrigin = OriginModule moduleId,
+  ifaceNameLoc = None,
 }
 
 -- The mark sets of a graph with no prelude facts: the driver preamble a module check reads.
@@ -507,3 +540,8 @@ libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
 
 mCtor : String -> Option NameRef
 mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
+
+-- An interface reference that carries a spelling and no identity.
+export
+ifaceRefBare : String -> IfaceRef
+ifaceRefBare n = IfaceRef { irName = n, irOrigin = noCtorOrigin }

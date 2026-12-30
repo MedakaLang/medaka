@@ -15,7 +15,7 @@ probes by filename family, and the count column says how many files a row covers
 
 | Module (family) | Owns | Entry points |
 |---|---|---|
-| `entry_support.mdk` (1) | The shared loader and setup scaffolding for the probes | `rootsOrDefault`, `elaborateOne` wiring |
+| `entry_support.mdk` (1) | The shared loader and setup scaffolding for the probes | `rootsOrDefault`, `elaborateOneFacts` wiring |
 | `lex_main`, `typecheck_main` (2) | Lexer token dump and the typecheck probe | `main` |
 | `parse_*` (2) | Parser output and parse-result probes | `main` |
 | `resolve_*` (3) | Resolve probes: single, modules, batch | `main` |

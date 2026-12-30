@@ -58,9 +58,6 @@ import support.ordmap.{
   omEmpty,
   omInsert,
 }
-import types.tc_env.{
-  envFor,
-}
 import types.tc_mark.{
   constrainedSigNames,
   mapGroupClauses,
@@ -85,11 +82,8 @@ import types.tc_shadow.{
 import types.tc_state.{
   probeGraphCtx,
 }
-import types.tc_test_support.{
-  noPreludeFacts,
-  placeholderMarkSets,
-  scoped,
-  stampedUnder,
+import types.tc_test_support_test.{
+  noPreludeFacts, placeholderMarkSets, scoped, stampedUnder, envFor
 }
 import types.tc_types.{
   ModuleCtx(..),

@@ -33,7 +33,7 @@ import types.module_interface.{
   currentModuleInterfaces
 }
 import types.module_interface_sexp.{encodeModuleFile}
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
 import frontend.ast.{Decl(..), Ty(..), bareDecl, noDeclLoc}
@@ -42,7 +42,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import frontend.parser.{parseLocated}
 import types.interface_frame.{noGate, sha256Hex}
-import types.framed_test_support.{treeText, withDigestOf}
+import types.framed_test_support_test.{treeText, withDigestOf}
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
   SyntaxPart(..), moduleDeclsKey, moduleDeclsGate, readModulePart

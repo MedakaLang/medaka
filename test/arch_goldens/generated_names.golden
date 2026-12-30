@@ -297,7 +297,7 @@ types.symbol_origins modulePrefix "@" unspellable	1
 types.target_profile backendName "eval" spellable	1
 types.target_profile backendName "llvm" spellable	1
 types.target_profile backendName "wasmgc" spellable	1
-types.tc_decls_types recoveredName "$kind$\{intToString i}$" unspellable	1
+types.tc_decls_kinds recoveredName "$kind$\{intToString i}$" unspellable	1
 types.tc_diag_text kindDomainName "(\{kindName (KArrow d r)})" unspellable	1
 types.tc_diag_text kindName "Authority \{effLabelName l}\{patternMark pat}" unspellable	1
 types.tc_diag_text kindName "Effect" unspellable	1
@@ -308,16 +308,4 @@ types.tc_env builtinClassName "Eq" unspellable	1
 types.tc_env builtinClassName "Num" unspellable	1
 types.tc_env builtinClassName "Ord" unspellable	1
 types.tc_env builtinClassName "Semigroup" unspellable	1
-types.tc_solve goalKindName "GKArgStamp" unspellable	1
-types.tc_solve goalKindName "GKArithSite" unspellable	1
-types.tc_solve goalKindName "GKBinopSite" unspellable	1
-types.tc_solve goalKindName "GKDictApp" unspellable	1
-types.tc_solve goalKindName "GKMethodDict" unspellable	1
-types.tc_solve goalKindName "GKRecDictApp" unspellable	1
-types.tc_solve goalKindName "GKReturnSite" unspellable	1
-types.tc_solve goalKindName "GKUnopSite" unspellable	1
 types.tc_state dictParamName "$dict_\{fn}_\{intToString slot}" unspellable	1
-types.tc_test_support kindName "Bool" unspellable	1
-types.tc_test_support kindName "Char" unspellable	1
-types.tc_test_support kindName "String" unspellable	1
-types.tc_test_support kindName "Unit" unspellable	1

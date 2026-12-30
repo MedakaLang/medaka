@@ -57,7 +57,7 @@ import types.tc_module.{calleeOwnerOf, checkModuleFullDiags}
 import types.tc_stamp.{drainStampQueue, solvedRoutesOf}
 import types.tc_scope.{seedFromBindings}
 import types.tc_mark.{constrainedSigNames}
-import types.tc_test_support.{fresh}
+import types.tc_test_support_test.{fresh}
 import types.tc_types.{ExportBinding(..), GraphCtx, StampCtx(..)}
 
 -- ── the harness ──────────────────────────────────────────────────────────────

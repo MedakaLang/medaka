@@ -1,24 +1,13 @@
--- The SHARED ROUTE-WORD MINT (ARCH B-2, #1113) — the only mint of an impl route
--- word in the tree, imported by `types/typecheck.mdk`, `eval/eval.mdk` and
--- `ir/core_ir_lower.mdk`.
+-- Route words: how a selected impl is named to the engines, and the evidence index that
+-- readers of a solved route look it up in.
 --
--- The design doc's two-component `RKey` carrier (identity + word) was refused:
--- `Route` crosses into `ir/`, `backend/` and `eval/`, where the only namespaces
--- are `String` symbol names and `hashName`'d i64 dict words, so no reading site
--- can consume a separate identity component. The identity lives INSIDE the word
--- instead (content-derived, see `ifaceWordOf`), and `data Route`
--- (`frontend/ast.mdk`) is unchanged.
---
--- See compiler/TYPECHECK-TARGET-ARCHITECTURE.md § "9.6 The subsumption
--- enumeration — derived by SHAPE, not by prefix" for why this mint lives in its
--- own module rather than an existing one.
---
--- `Makefile`'s `test:` target names this module explicitly (as it names
--- `registry.mdk`), so `medaka test <file>` typechecks it and runs its doctests
--- (the compatibility pins: byte-identity with the pre-fold word on the
--- absent-origin arm) -- a module outside every entry's import closure is
--- otherwise invisible to `make medaka`, `make check-self` and
--- `test/typecheck_compiler_source.sh`.
+-- This is the only mint of an impl route word.  `types/typecheck.mdk`, `eval/eval.mdk`
+-- and `ir/core_ir_lower.mdk` import it, so the definition side and the caller side agree
+-- by construction.  An interface's identity is inside the word (`ifaceWordOf`) and not
+-- beside it, because the namespaces a `Route` reaches in `ir/`, `backend/` and `eval/`
+-- are `String` names and hashes of them.  The derivation is in
+-- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` § "9.6 The subsumption enumeration —
+-- derived by SHAPE, not by prefix".
 --
 -- ── What the exports are ──────────────────────────────────────────────────
 -- `implRouteKeyWord` builds the route word for an impl: `<iface word>|<type args,
@@ -28,11 +17,8 @@
 -- A dictionary word is always the selected instance's `implRouteKeyWord` (no
 -- method): one word per instance, the same in every module.
 --
--- `rkTy`/`rkTyFunArg`/`rkTyAtom` are one prec-2 `Ty` printer. It matches
--- `types/typecheck.mdk`'s version, not `eval/eval.mdk`'s, because the latter is
--- incomplete on effect rows and constraints. This widens eval's words for
--- programs differing only on effect row or constraint, which is safe: no
--- accepted program has two impls that differ only on those axes.
+-- `rkTy`/`rkTyFunArg`/`rkTyAtom` are the `Ty` printer that the words are built with, at
+-- precedences 0, 1 and 2.
 
 -- `constraintUnresolved` is reached ONLY from the `TyConstrained` doctests
 -- below (it is `Constraint`'s one legal mint for an unstamped occurrence).
@@ -456,54 +442,30 @@ evMethodOf _ =
 -- `module::Iface` when the interface's origin is known, and the BARE name when
 -- it is not.
 --
--- 🚨 THE FALLBACK IS THE WHOLE POINT OF THIS FUNCTION — DO NOT DELETE IT AS
--- REDUNDANT. `ifaceIdentity` answers `""` on both loader-less arms
--- (`OriginUnresolved`, `OriginBuiltin`) and the tree states that `""` IS
--- ABSENCE, NOT AN IDENTITY (`frontend/ast.mdk`, `ifaceIdentity`'s own
--- doc-comment; `ifaceIdMatches` is the ONLY legal comparison on two of these
--- strings and absence never matches even itself). The flat drivers
--- deliberately stamp no origin, so a word built from a RAW `ifaceIdentity`
--- would spell `"|T|"` for EVERY interface under `medaka check <single file>`,
--- lsp, repl, doc, lint and snapshot — collapsing onto one word the instances
--- that the present bare-name word keeps apart. That is a silent-wrongness
--- regression, and it would be invisible to any golden that only exercises the
--- module path.
+-- The fallback is needed: `ifaceIdentity` answers `""` for an origin that names no
+-- module, and `""` is absence, not an identity.  A module checked without a loader has
+-- no stamped origins, so a word built from the raw answer would be `"|T|"` for each of
+-- its interfaces and would merge their instances.
 --
--- ⚠️ THE PROPERTY THE FALLBACK RESTS ON, stated because this is precisely
--- where a silent collapse would live: the bare-name arm is safe only because
--- two same-spelled interfaces cannot both have absent origins AND be in scope
--- together — the flat path is ONE module and therefore one namespace, and
--- cross-module the origins are stamped. A future change that lets a
--- loader-less driver see two modules at once breaks that premise, and this is
--- the line it breaks.
+-- The bare name is safe because such a program is one module, and one module cannot
+-- declare two interfaces of one name.  A driver that checked two unstamped modules
+-- together would break that.
 export
 ifaceWordOf : TyConOrigin -> String -> String
 ifaceWordOf o name = match ifaceIdentity o name
   "" => name
   ident => ident
 
--- ── the FUNCTION head tag ─────────────────────────────────────────────────
--- The dispatch/impl-tag of an ARROW-headed impl (`impl Sz (Int -> Int)`) —
--- #1617.  Sited HERE, beside the route word, for the reason this module exists
--- at all: the tag is derived independently on three sides of the seam
--- (`tc_mono.headTyconTy`/`headTyconMono`, `dispatch_keys.headTycon`, and through the
--- latter `core_ir_lower.headTyconHead`), and a mirrored constant is exactly the
--- drift `tupleHeadTag`/`tupleHeadTagTc` still carries.  One mint, three readers.
+-- ── the function head tag ─────────────────────────────────────────────────
+-- The head tag of an impl for an arrow (`impl Sz (Int -> Int)`).  It is minted here
+-- because three places derive a head: `tc_mono.headTyconTy`/`headTyconMono`,
+-- `dispatch_keys.headTycon`, and through the latter `core_ir_lower.headTyconHead`.
 --
--- 🚨 IT IS DELIBERATELY ARITY-FREE, and that is the opposite of the nearest
--- precedent (`tupleHeadTag n = "__tuple<n>__"`), so the divergence is derived
--- rather than assumed.  A tuple's arity is the ONLY thing that separates
--- `(Int, Int)` from `(Int, Int, Int)` at the head, and the runtime cell carries
--- it (`HTuple`), so an arity-erased tuple tag coalesced impls that a value could
--- still be told apart by.  An arrow has NO runtime tag at all (a closure carries
--- no cell tag — that is the very E-PANIC #1617 reports on `build`), and its arity
--- does not separate the pair the bug is about: `Int -> Int` and `Bool -> Bool`
--- are both arity-1.  So NO tag drawn from an arrow's shape can discriminate two
--- arrow-headed impls, and the discrimination has to come — and already does come
--- — from `implRouteKeyWord` above, which prints the FULL type args.  The single
--- tag's job is only to make the two impls share a head, the case a symbol tag
--- spells with the canonical key.  This is the same mechanism `Pair Int Bool` vs
--- `Pair Bool Int` already rides, not a new one.
+-- It carries no arity, unlike a tuple's tag.  A tuple cell carries its arity at run time,
+-- so the tag can tell two tuple impls apart by it.  A closure carries no tag at all, and
+-- `Int -> Int` and `Bool -> Bool` have one arity, so nothing drawn from an arrow's shape
+-- could separate their impls.  `implRouteKeyWord` does, because it prints the whole type
+-- arguments, as it does for `Pair Int Bool` and `Pair Bool Int`.
 export
 funHeadTag : String
 funHeadTag = "__fun__"
@@ -519,11 +481,9 @@ funHeadTag = "__fun__"
 -- `Pair Bool Int`) get DISTINCT words, which is what lets narrowing pick the
 -- impl the typechecker chose instead of falling back to first-impl-wins.
 --
--- ⚠️ The `|` separators are NOT collision-free the way `support/util.mdk`'s
--- `lenKey` netstrings are; this is the EXISTING wire format, reproduced
--- verbatim, because its consumers in `ir/`, `backend/` and `eval/` are plain
--- `String` namespaces that already carry it. Changing the format is a
--- different bite with a different blast radius.
+-- The `|` separators are not proof against every name, as a length-prefixed encoding
+-- would be.  The word is a wire format: `ir/`, `backend/` and `eval/` hold it as a plain
+-- `String`, so a change of format is a change to all three.
 export
 implRouteKeyWord : TyConOrigin -> String -> List Ty -> Option String -> String
 implRouteKeyWord o iface tys nm =
@@ -552,8 +512,9 @@ numFloatWord = "core::Num|Float|"
 -- The word must be INJECTIVE over type identities: a type name has no dot, so
 -- the last dot separates the module id from the name, and a word with no dot
 -- is a prelude or builtin type.  It is not an identifier; a backend spells it
--- into a symbol through `private_mangle.injectiveIdent`, never `sanitizeId`,
--- whose many-to-one mapping would merge `a.b.T` with `a_b.T` (#1950's lesson).
+-- into a symbol through `private_mangle.injectiveIdent`: a many-to-one
+-- mapping, such as writing `_` for every other character, would merge `a.b.T` with
+-- `a_b.T`.
 --
 -- >>> typeTagOf (OriginModule "core") "Result"
 -- "Result"
@@ -623,31 +584,6 @@ rkRowBody effs tails =
 -- One effect atom, with its optional domain parameter. The domain IS part of
 -- what a written row means, so it is kept: dropping it would collide
 -- `Net "a/*"` and `Net "b/*"` onto one word.
---
--- 🚨 `a` LEFT THIS DIRECTIVE MARKED "TRANSITIONAL, `B-2.2-e` OWNS DELETING IT".
--- `e` LANDED AND REFUSED TO DELETE IT, because the premise was wrong: `e` deletes
--- `eval.mdk`'s copy (its effect-atom printer, which only the impl-key mint reached), but
--- `types/typecheck.mdk`'s `ppEffAtomTy` and `tools/doc.mdk`'s `ppEffAtomDoc` are
--- reached by the DIAGNOSTIC printers, which `e` does not touch — so this copy
--- does NOT become the only one; it becomes one of THREE.  MEASURED, not reasoned:
--- with the directive removed,
---   medaka lint --only=rule-duplicate-body --deny=rule-duplicate-body \
---     compiler stdlib sqlite
--- exits 1 with *"'rkEffAtom' has a body structurally identical to a definition in
--- compiler/tools/doc.mdk, compiler/types/typecheck.mdk"*.  The directive stays
--- until someone folds the DIAGNOSTIC printers too, which is a different bite with
--- a different blast radius (every error message that renders a type).
---
--- 🚨 PLACEMENT IS LOAD-BEARING, and the diagnostic's own line number misleads.
--- `-- lint-disable-next-line rule-duplicate-body` must sit immediately above
--- THE SPECIFIC DUPLICATED EQUATION (here the `Some s` arm, exactly as
--- `eval.mdk` places its copy).  Above the signature, or above the first
--- equation, it does NOT suppress — measured, three placements, same command:
---   medaka lint --only=rule-duplicate-body --deny=rule-duplicate-body \
---     compiler stdlib sqlite
--- The finding is REPORTED at the declaration's first line, which is a
--- decl-level anchor and NOT the line the directive is matched against; putting
--- the directive where the diagnostic points is the natural move and it fails.
 rkEffAtom : EffAtomTy -> String
 rkEffAtom a = effAtomSurface escStr a
 
@@ -663,16 +599,9 @@ rkConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
   "\{iface} \{joinWith " " (map rkTyAtom tys)}"
 
 -- ── doctests ─────────────────────────────────────────────────────────────
--- 🚨 THESE ARE THE ONLY THING THAT RUNS THIS MODULE (see the header): with no
--- call sites, `make medaka`, `make check-self` and
--- `test/typecheck_compiler_source.sh` are all blind to it. Deleting the
--- `Makefile` `test:` line that names this file would silently un-run every
--- assertion below.
 
--- Fixtures. `rkTyInt`/`rkTyBool` are the unresolved-origin `TyCon`s a flat
--- driver builds; `rkTyIntM` is the same head with a module origin stamped, and
--- it renders IDENTICALLY — pinning that a type argument's origin is not in the
--- word (see `rkTy`'s doc-comment).
+-- Fixtures.  `rkTyInt` and `rkTyBool` have no origin, as in a program checked without a
+-- loader; `rkTyIntM` is a module's own type of the same name.
 rkTyInt : Ty
 rkTyInt =
   TyCon { tyConName = "Int", tyConLoc = None, tyConOrigin = OriginUnresolved }
@@ -712,9 +641,7 @@ rkTyList =
 -- > ifaceWordOf OriginUnresolved "Speak" == ifaceWordOf (OriginModule "a") "Speak"
 -- False
 
--- `implRouteKeyWord`, origin ABSENT: byte-identical to what `implKeyTc` and
--- eval's printer produce today. These are the compatibility pins — if one of them
--- moves, the mint is no longer a drop-in for the two originals.
+-- `implRouteKeyWord` with no origin: the interface's bare spelling leads the word.
 -- > implRouteKeyWord OriginUnresolved "Show" [rkTyInt] None
 -- "Show|Int|"
 -- > implRouteKeyWord OriginUnresolved "Show" [] None
@@ -749,8 +676,7 @@ rkTyList =
 -- > numFloatWord == implRouteKeyWord (OriginModule "core") "Num" [rkTyFloat] None
 -- True
 
--- `implRouteKeyWord`, origin PRESENT: the #1047/#1265 route-word substitution
--- (NOT #1182 — see the header). Applied by `B-2.2-b1` at `keyForSite`.
+-- With an origin, the word begins with the interface's module.
 -- > implRouteKeyWord (OriginModule "b") "Speak" [rkTyInt] None
 -- "b::Speak|Int|"
 -- > implRouteKeyWord (OriginModule "a") "Speak" [rkTyInt] None == implRouteKeyWord (OriginModule "b") "Speak" [rkTyInt] None
@@ -782,9 +708,7 @@ rkTyList =
 -- > rkTy (TyTuple [rkTyInt, rkTyBool])
 -- "(Int, Bool)"
 
--- The three arms where this printer is the COMPLETE one and `eval`'s
--- printer is not (see the header). These assertions are the record of what
--- a later bite's caller collapse would change on the eval side.
+-- An effect row, alone and in front of a type.
 -- > rkTy (TyEffect [effAtomBare "Stdout"] [] rkTyInt)
 -- "<Stdout> Int"
 -- > rkTy (TyRow [effAtomBare "Stdout"] [] None)
@@ -809,7 +733,6 @@ rkTyList =
 -- > rkTy (TyConstrained [constraintUnresolved "Eq" [] None, constraintUnresolved "Ord" [TyVar "a"] None] (TyVar "a"))
 -- "(Eq, Ord a) => a"
 
--- Two impls differing ONLY in an effect row get distinct words here — the
--- property eval's printer does not have today.
+-- Two impls that differ only in an effect row get distinct words.
 -- > implRouteKeyWord OriginUnresolved "A" [TyEffect [effAtomBare "Stdout"] [] rkTyInt] None == implRouteKeyWord OriginUnresolved "A" [TyEffect [effAtomBare "Rand"] [] rkTyInt] None
 -- False

@@ -1,8 +1,6 @@
--- Request-local contracts for scoped class solving and qualified-scheme
--- instantiation.  This module owns no inference state and imports no private
--- typechecker operation.  The substitution representation stays opaque behind
--- `InstantiationServices`, allowing the production adapter to preserve the HM
--- kernel's existing variance-sensitive body substitution.
+-- Request-local contracts for scoped class solving and scheme instantiation.
+-- This module owns no inference state and imports no private typechecker
+-- operation.
 
 import frontend.ast.{EvId, Ident, Loc}
 import types.evidence.{
@@ -12,24 +10,12 @@ import types.evidence.{
   ScopeId,
   SolverEvidence,
 }
-import types.repr.{IfaceRef, Mono, Scheme(..)}
+import types.repr.{IfaceRef, Mono}
 import types.effect_rows.{EffRow}
 
 public export data ClassPredicate = ClassPredicate {
   predicateInterface : IfaceRef,
   predicateArguments : List Mono,
-}
-
--- Predicate order is dictionary-parameter order.  Keeping the formal binder in
--- the same record makes the correspondence indivisible during instantiation.
-export data Qualifier = Qualifier {
-  predicate : ClassPredicate,
-  formal : EvidenceBinderId,
-}
-
-export data QualifiedScheme = QualifiedScheme {
-  hm : Scheme,
-  qualifiers : List Qualifier,
 }
 
 public export data GoalOrigin = GoalOrigin {
@@ -51,33 +37,11 @@ public export data InstantiationArgument = InstantiationArgument {
   wanted : Wanted,
 }
 
+-- [arguments] is in dictionary-parameter order.
 public export data Instantiation = Instantiation {
   body : Mono,
   force : EffRow,
   arguments : List InstantiationArgument,
-}
-
-export data InstantiationServices subst = InstantiationServices {
-  makeSubstitution : List Int -> List Int -> List Int -> subst,
-  substituteBody : subst -> Mono -> Mono,
-  substituteForce : subst -> EffRow -> EffRow,
-  substituteArgument : subst -> Mono -> Mono,
-  freshGoal : GoalOrigin -> ScopeId -> GoalId,
-  freshDestination : GoalOrigin -> ScopeId -> EvId,
-}
-
--- An adapter that already instantiated the HM scheme supplies that exact
--- substitution here.  Wanted targets are supplied separately so migrating a
--- producer never mints a second evidence destination.
-public export data ExistingInstantiationServices subst = ExistingInstantiationServices {
-  substituteExistingBody : subst -> Mono -> Mono,
-  substituteExistingForce : subst -> EffRow -> EffRow,
-  substituteExistingArgument : subst -> Mono -> Mono,
-}
-
-public export data WantedTarget = WantedTarget {
-  targetGoal : GoalId,
-  targetDestination : EvId,
 }
 
 -- The deferred form preserves the original wanted and classifies why it cannot
@@ -98,61 +62,3 @@ public export data SolverOutcome =
   | Solved SolverEvidence
   | Deferred Wanted (List SolverBlocker)
   | Insoluble Wanted SolverFailure
-
-instantiateExistingQualifiers : ExistingInstantiationServices subst ->
-  subst ->
-  ScopeId ->
-  GoalOrigin ->
-  List Qualifier ->
-  List WantedTarget ->
-  Option (List InstantiationArgument)
-instantiateExistingQualifiers services subst scope origin qs0 ts0 = go qs0 ts0
-  where
-    go [] [] = Some []
-    go (qualifier :: rest) (target :: targets) =
-      let wanted = Wanted {
-        id = target.targetGoal,
-        predicate = ClassPredicate {
-          predicateInterface =
-            (qualifier : Qualifier).predicate.predicateInterface,
-          predicateArguments =
-            map
-              (services.substituteExistingArgument subst)
-              qualifier.predicate.predicateArguments,
-        },
-        origin = origin,
-        scope = scope,
-        destination = target.targetDestination,
-      }
-      map
-        (InstantiationArgument {
-          formal = qualifier.formal,
-          wanted = wanted,
-        } :: _)
-        (go rest targets)
-    go _ _ = None
-
-export
-instantiateQualifiedAt : ExistingInstantiationServices subst ->
-  subst ->
-  ScopeId ->
-  GoalOrigin ->
-  List WantedTarget ->
-  QualifiedScheme ->
-  Option Instantiation
-instantiateQualifiedAt services subst scope origin targets qualified =
-  match qualified.hm
-    Forall _ _ _ _ schemeForce schemeBody =>
-      map
-        (arguments => Instantiation {
-          body = services.substituteExistingBody subst schemeBody,
-          force = services.substituteExistingForce subst schemeForce,
-          arguments = arguments,
-        })
-        (instantiateExistingQualifiers
-          services
-          subst
-          scope
-          origin
-          qualified.qualifiers
-          targets)

@@ -1,10 +1,10 @@
--- tc_solve_test_support: the whole-check drive, trace sinks and graph probes the drive-level
+-- tc_solve_test_support_test: the whole-check drive, trace sinks and graph probes the drive-level
 -- tests share.  The drive observes the solver through one whole check of a parsed source: its
 -- diagnostics and their codes, the route words it stamps, the schemes it publishes, the
 -- evidence and disposition it keeps.
 -- It imports `types.typecheck`, so the solver siblings (`tc_solve_givens_test`,
 -- `tc_solve_entail_test`, `tc_solve_test`, `tc_solve_check_test`), which sit below it, do
--- not import it; they build their inputs from `tc_test_support`.  No production module
+-- not import it; they build their inputs from `tc_test_support_test`.  No production module
 -- imports this file.
 
 import support.diag_codes.{codeText}
@@ -25,6 +25,7 @@ import types.tc_types.{
 import types.dispatch_evidence.{DispatchSite, ModuleDispatches(..)}
 import types.evidence.{ScopeId(..)}
 import types.scopes as Scopes
+import types.scopes_test as ScopesTest
 import types.tc_state.{currentScopeStore}
 import frontend.resolve.{openWalk, resolveFile}
 import types.typecheck.{
@@ -300,11 +301,11 @@ evCellsSpanProbe gctx = arrayLength gctx.graphRun.evCells.value
 export
 scopeTraceContext : GraphCtx -> ScopeId -> (String, String)
 scopeTraceContext gctx sid =
-  Scopes.scopeTraceContext (currentScopeStore gctx ()) sid
+  ScopesTest.scopeTraceContext (currentScopeStore gctx ()) sid
 
 export
 scopeFrameStats : GraphCtx -> (Int, Int)
-scopeFrameStats gctx = Scopes.scopeFrameStats (currentScopeStore gctx ())
+scopeFrameStats gctx = ScopesTest.scopeFrameStats (currentScopeStore gctx ())
 
 -- `hadMatchWarnings` of the last module checked, the only read of a drive that returns no
 -- outputs (the projections).

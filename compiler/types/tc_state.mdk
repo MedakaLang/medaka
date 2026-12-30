@@ -1,8 +1,8 @@
--- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
--- check-run and module seed mints `seedCheckRun` and `plainModuleSeed`, and the span carries
--- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process interners cell and
--- its high-water carries to and from a graph run (`raiseToHighWater`, `noteHighWater`), and the
--- `Windowed` channel ops.
+-- tc_state: mints, copies and carries of the state records (including the check-run and
+-- module seed mints `seedCheckRunOver` and `plainModuleSeed`, and the span carries
+-- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process
+-- interners cell and its high-water carries to and from a graph run
+-- (`raiseToHighWater`, `noteHighWater`), and the `Windowed` channel ops.
 --
 -- Spec: TYPECHECK-CONTRACTS section 5; CELL-LIFETIMES.md.
 --
@@ -28,8 +28,8 @@ import types.tc_types.{
   GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
   InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
   MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
-  NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..), TcEnv(..),
+  TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
   funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
@@ -40,7 +40,7 @@ import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
+import frontend.exhaust.{OracleAcc, buildOracleOver, builtinOracle}
 import hash_map as HM
 import support.name_index.{niEmpty}
 import support.ordmap.{omEmpty, omKeys}
@@ -54,10 +54,9 @@ export
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
 callUOblsWindow mctx mark = wWindow mctx.mcCells.obls mark
 
--- The entries a channel gained since `mark` — this module's own, in the order the
--- per-module list used to hold them.  [now] is the channel's length, read off its own
--- counter: measuring the RUN-WIDE list here instead made every windowed read cost the
--- whole graph, which is the module-count superlinearity #2724 measures.
+-- The entries a channel gained since [mark], newest first.  [now] is the channel's length
+-- by its own counter: measuring the run-wide list instead would make every windowed read
+-- cost the whole graph.
 export
 moduleWindow : Int -> Int -> List a -> List a
 moduleWindow now mark xs = take (now - mark) xs
@@ -69,21 +68,6 @@ checkRunResidue : ModuleCtx -> CheckRunSeed
 checkRunResidue m = CheckRunSeed {
   crsOracle = m.mcCells.matchOracle.value,
   crsWarnings = m.mcCells.matchWarnings.value,
-}
-
--- #415 item 1: the seeding PREAMBLE every runtime-seeded entry point runs before its
--- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
--- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
--- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
--- oracle over its own decls FIRST, then the drive's accumulated public data decls, through
--- `seedCheckRunOver` — see the P0-9 note there, that order is load-bearing).
--- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
--- warnings list.
-export
-seedCheckRun : List Decl -> CheckRunSeed
-seedCheckRun oracleDecls = CheckRunSeed {
-  crsOracle = buildOracle oracleDecls,
-  crsWarnings = [],
 }
 
 -- `seedCheckRun (front ++ ds)`, where [acc] is `oracleAccExtend` applied to the
@@ -112,7 +96,7 @@ enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
-  moduleCtxFrom False s s saved s s
+  moduleCtxFrom s s saved s s
 
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
@@ -123,11 +107,10 @@ enterStampCtx saved ctx =
 -- and are seeded by the core pass.
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
---     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
---     boolean existence reads read the module-scoped `bodyImplEnvRef` instead
---     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
---     universe for that test -- see `docs/spec/SHADOW-SEMANTICS.md`'s
---     closure-vs-prefix distinction.)
+--     (Do not add an impl key-bucket accumulator beside this list: which impls exist
+--     is read from the module-scoped `bodyImplEnvRef`, and a cumulative topological
+--     prefix is the wrong universe for that test -- see
+--     `docs/spec/SHADOW-SEMANTICS.md`'s closure-vs-prefix distinction.)
 --   * interface name -> REQUIRED-method names, read via checkImplCompletenessMap's
 --     ceRequiredAt lookup on CE (typecheck.mdk:23989/6924). Interface names are
 --     NOT globally unique across modules (only within one) -- the correction,
@@ -242,7 +225,7 @@ plainModuleSeed schemes = ModuleSeed {
   msSuppliers = None,
 }
 
--- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
+-- ── the empty declaration environments ────────────────────────────────────
 -- This index is deliberately syntactic: an identity-keyed table over the raw
 -- `Variant`/`Field`/`Ty` declaration nodes, carrying no elaborated
 -- `Scheme`/`RecordInfo`/`Mono`. Elaborating (`registerAllData`,
@@ -300,12 +283,6 @@ export
 emptyClassEnv : ClassEnv
 emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
--- the blank line above is load-BEARING — do not close the gap.  Same trap
--- A-3.2a's own banner documents: a doctest's expected output runs to the end
--- of the contiguous comment run, so without this blank line the CE-BLOCK-END
--- banner is absorbed into the ungraded-kind doctest's expected value and it
--- FAILS with `expected == actual` plus the banner spliced in.  MEASURED on
--- this branch while writing this unit — not a borrowed warning.
 -- ── CE-BLOCK-END ─────────────────────────────────────────────────
 
 export
@@ -445,7 +422,7 @@ interfaceHighWater _ =
 -- this process minted; those ids come from the effect-variable counter, and a file's
 -- [high] is the largest of them.  Raising the high-water to [high] starts every later
 -- serving drive above them.  One bound covers both counters.  A quantified id is not
--- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
+-- counted: `tc_scheme.mdk:instantiate` replaces it by a fresh variable.
 export
 raiseHighWaterTo : Int -> Unit
 raiseHighWaterTo high =
@@ -461,19 +438,10 @@ noteHighWater gctx =
   lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value r.tyvarCounter.value
   lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value r.effvarCounter.value
 
--- A test probe's graph record: every field fresh, as a process's first record.
+-- A graph record outside any drive: every field fresh, as a process's first record.
 export
 probeGraphCtx : Unit -> GraphCtx
 probeGraphCtx _ = initialGraphCtx builtinCtors (freshGraphRun ())
-
--- [g] with fresh cross-module accumulators and a fresh graph run: the record a test
--- probe's next phase runs in, keeping [g]'s other fields.
-export
-freshSubRecordsOf : GraphCtx -> GraphCtx
-freshSubRecordsOf g = GraphCtx { g |
-  crossRun = freshCrossRun builtinCtors,
-  graphRun = freshGraphRun (),
-}
 
 -- dict-passing state (the typed pipeline's `=>`-constraint layer):
 --   funConstraintsRef: constrained fn name → its constraints' quantified tyvar
@@ -636,12 +604,6 @@ wPushAll w (x :: rest) =
   wPush w x
   wPushAll w rest
 
--- the empty shadow-dict stamp: an unconstrained standalone, or a route that resolves to
--- nothing.  Byte-identical to the `([], [])` this returned before the vectors joined it.
-export
-emptyShadowDicts : ShadowDicts
-emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
-
 -- #11 soundness (native obligation hole, ALWAYS-ON, independent of the dict-
 -- elaboration machinery): per top-level binding, the deferred impl obligations it
 -- generalizes over — (iface, the quantified-var id the obligation discriminates on).
@@ -699,7 +661,7 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- impl → a concrete RKey to it; ≥2 → an AmbiguousImpl error.  Recorded from the same
 -- expanded (iface, id) pairing inferDictAtFound already builds for recordCallObligations.
 
--- #1161 (F-3a-ii): the FOURTH field is the slot-parallel GOAL VECTOR list — for each
+-- #1161: the FOURTH field is the slot-parallel GOAL VECTOR list — for each
 -- slot, the whole predicate's instantiated argument vector (`Ix a Char` at `a = Int`
 -- ⇒ `[Int, Char]`).  Slots 2/3 are unchanged and remain the authority on slot COUNT
 -- and ORDER; this field only widens the GOAL each slot's route is selected with, so
@@ -769,7 +731,6 @@ mctxAtIfSome : Option Loc -> ModuleCtx -> ModuleCtx
 mctxAtIfSome None mctx = mctx
 mctxAtIfSome loc mctx = mctxAt loc mctx
 
-export
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAt loc dyn =
   if sameSpan loc dyn.dcModule.mcLoc then
@@ -1069,35 +1030,29 @@ blankModuleCtx gctx mid =
 -- whole-record operation is a call of this function.
 --   [run] — what the module's inference, its channels and its stampers accumulate, the
 --     graph record they accumulate in (`mcGraph`), and the span of the construct around
---     a check (`mcLoc`, none in every record passed here).  A carry takes a fresh
---     record's, minted in the graph it is given; a stamp context takes the
---     module's own (shared); the drain's enter takes the stamp context's.
---   [tables] — the module's declared tables and its match oracle and warnings.  A carry
---     copies the module's; a stamp context drops them.
+--     a check (`mcLoc`, none in every record passed here).  A stamp context takes the
+--     module's own; the drain's enter takes the stamp context's.
+--   [tables] — the module's declared tables and its match oracle and warnings.  A stamp
+--     context drops them.
 --   [drain] — the two tables the stampers read (`standaloneValuesRef`,
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
 --   [ident] — the module id and the invocation view.  As [tables].
 --   [entry] — what no stamper reads: a module's own check does, and a drive's caller
 --     from the record of the last module checked (`captureEntryTables`): the locals a
---     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed (`seedOut`).  A
---     carry takes a fresh record's; a stamp context drops them, since every module's
---     would otherwise stay live until the drain; the drain's enter takes the stamp
---     context's.
--- With [detach] every field of the last four classes is a fresh `Ref` over the
--- source's value, so later writes on either side do not reach the other.
+--     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed
+--     (`seedOut`).  A stamp context drops them, since every module's would otherwise
+--     stay live until the drain; the drain's enter takes the stamp context's.
 export
-moduleCtxFrom : Bool ->
-  ModuleCtx ->
+moduleCtxFrom : ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx
-moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
+moduleCtxFrom run tables drain ident entry = ModuleCtx {
   mcCells =
     moduleCellsFrom
-      detach
       run.mcCells
       tables.mcCells
       drain.mcCells
@@ -1108,40 +1063,26 @@ moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
   mcJudged = run.mcJudged,
 }
 
-moduleCellsFrom : Bool ->
-  ModuleCells ->
+moduleCellsFrom : ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells
-moduleCellsFrom detach run tables drain ident entry = { run |
-  sigNameSetRef = refFrom detach tables.sigNameSetRef,
-  sigTyMapRef = refFrom detach tables.sigTyMapRef,
-  matchOracle = refFrom detach tables.matchOracle,
-  matchWarnings = refFrom detach tables.matchWarnings,
-  standaloneValuesRef = refFrom detach drain.standaloneValuesRef,
-  methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
-  currentModuleRef = refFrom detach ident.currentModuleRef,
-  invocationBasisRef = refFrom detach ident.invocationBasisRef,
-  localBindRefs = refFrom detach entry.localBindRefs,
-  localSchemesOut = refFrom detach entry.localSchemesOut,
-  ctorsOut = refFrom detach entry.ctorsOut,
-  seedOut = refFrom detach entry.seedOut,
+moduleCellsFrom run tables drain ident entry = { run |
+  sigNameSetRef = tables.sigNameSetRef,
+  sigTyMapRef = tables.sigTyMapRef,
+  matchOracle = tables.matchOracle,
+  matchWarnings = tables.matchWarnings,
+  standaloneValuesRef = drain.standaloneValuesRef,
+  methodDispatchIdxByIdRef = drain.methodDispatchIdxByIdRef,
+  currentModuleRef = ident.currentModuleRef,
+  invocationBasisRef = ident.invocationBasisRef,
+  localBindRefs = entry.localBindRefs,
+  localSchemesOut = entry.localSchemesOut,
+  ctorsOut = entry.ctorsOut,
+  seedOut = entry.seedOut,
 }
-
-refFrom : Bool -> Ref a -> Ref a
-refFrom detach r = if detach then Ref r.value else r
-
--- A record with fresh run cells in the graph record [gctx] and [m]'s table, drain and
--- ident cells copied by value (later writes on either side do not reach the other):
--- what a test probe runs in.  It shares nothing with [m]; `mctxAt` is what shares
--- `mcCells`.
-export
-carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
-carryModuleCtx gctx m =
-  let fresh = initialModuleCtx gctx
-  moduleCtxFrom True fresh m m m fresh
 
 export
 emptySigVars : SigVars
@@ -1205,7 +1146,6 @@ export
 defaultReceiverOrdinal : Int
 defaultReceiverOrdinal = -1
 
-export
 emptyImplUniverse : ImplUniverse
 emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 

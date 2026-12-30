@@ -13,36 +13,19 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  instantiateValueTracked, predicateSlotCSlots, predicateSlotArgs
+}
+import types.tc_decls_alias.{signatureSpine}
 import types.registry.{HeadKey(..), headKeyOfCon, spLookup}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  refBindingId,
-  BuiltinClass(..),
-  CDeclared(..),
-  CDeclaredPrefix(..),
-  ConstraintReg(..),
-  DeclaringBinder(..),
-  WrittenContext(..),
-  DoCtx(..),
-  ArgumentRead(..),
-  DynCtx(..),
-  EnvBinding(..),
-  GoalKind(..),
-  HeldFieldRead(..),
-  JoinContext(..),
-  NumBoundaryDisposition(..),
-  SiteKind(..),
-  TcEnv(..),
-  UObligation(..),
-  ValueScheme(..),
-  dynFor,
-  GraphCtx,
-  ModuleCtx,
-  RecordInfo,
-  RecordSubst,
-  ScopedMember,
-  SigVars,
-  PredicateSlot,
+  refBindingId, BuiltinClass(..), CDeclared(..), CDeclaredPrefix(..),
+  ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DoCtx(..),
+  ArgumentRead(..), DynCtx(..), EnvBinding(..), GoalKind(..), HeldFieldRead(..),
+  JoinContext(..), NumBoundaryDisposition(..), SiteKind(..), TcEnv(..),
+  UObligation(..), ValueScheme(..), dynFor, GraphCtx, ModuleCtx, RecordInfo,
+  RecordSubst, ScopedMember, SigVars, PredicateSlot, CheckedArms(..)
 }
 import types.tc_mono.{
   oncePerVars,
@@ -130,42 +113,14 @@ import types.tc_diag.{
   pushTypeErrorHelpFixAt, ppTypeHere, recordTypeError, wholeExprOf
 }
 import types.tc_unify.{
-  openScope,
-  applicationRowTyped,
-  bindFrom,
-  calleeArrow,
-  captureScope,
-  enterLevel,
-  exitLevel,
-  freshVar,
-  instantiateValueTracked,
-  joinValueTypes,
-  monoHasNonCovariantSlot,
-  noteNumlitCtx,
-  openRow,
-  operandSlot,
-  optionOrFresh,
-  performEffect,
-  poisonMismatchVars,
-  unknownAtSlot,
-  predicateSlotArgs,
-  predicateSlotCSlots,
-  recordFileValueFlow,
-  refStored,
-  settleFieldReads,
-  settlePatLitsSince,
-  settlePendingJoins,
-  unify,
-  unifyIn,
-  unifyIntoOrd,
-  unifySourceDomains,
-  valueJoinOps,
-  wantSlotAuthority,
-  closeScope,
-  lowerToCurrent,
-  monoUnboundVarLevels,
+  openScope, applicationRowTyped, bindFrom, calleeArrow, captureScope,
+  enterLevel, exitLevel, freshVar, joinValueTypes, monoHasNonCovariantSlot,
+  noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
+  poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
+  settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
+  unifyIntoOrd, unifySourceDomains, valueJoinOps, wantSlotAuthority, closeScope,
+  lowerToCurrent, monoUnboundVarLevels
 }
-import types.tc_decls_types.{signatureSpine}
 import types.tc_decls.{
   astTypeFreshTbl,
   declaredVarMonos,
@@ -440,7 +395,7 @@ infer _env (ELit l) = litType l
 infer env (ENumLit n ev _) = inferNumLit env n ev
 infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
--- A stamped reference threads its binding id to instantiateVarTrackedId so
+-- A stamped reference threads its binding id to instantiateVarTrackedWithSubst so
 -- obligation lookup keys by (name, id).
 infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
@@ -1851,7 +1806,6 @@ inferVarSchemeId env x id s = match lookupMethodRow env x
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
 -- argument included).  Non-EApp shapes (never passed as `appExpr`) return None.
-export
 appArgLoc : Expr -> Option Loc
 appArgLoc (ELoc _ e) = appArgLoc e
 appArgLoc (EApp _ x) = exprSpanLoc x
@@ -2866,8 +2820,8 @@ inferLet env want isFun pat e1 e2
     _ => inferLetSimple env want pat e1 e2
   | otherwise = inferLetSimple env want pat e1 e2
 
--- Self-recursive inline `let` binding (mirrors blockRecLet + the oracle is_fun
--- arm): placeholder pre-bind, infer body, unify, generalize through the body.
+-- A self-recursive inline `let`: the binding is a block's (`blockRecLet`), and the body
+-- stands where the `let` does.
 inferRecLet : TcEnv ->
   Option Mono ->
   String ->
@@ -2878,37 +2832,8 @@ inferRecLet : TcEnv ->
   Mono
 inferRecLet outer want x xloc bid e1 e2 =
   -- Located at the right-hand side, as `inferLetSimple`.
-  let env = envAtIfSome (exprSpanLoc e1) outer
-  checkRecBindNonFunction env.teDyn.dcModule x e1  -- #799
-  enterLevel env.teDyn.dcModule ()
-  let oblN0 = wMark env.teDyn.dcModule.mcCells.implObls
-  let callN0 = wMark env.teDyn.dcModule.mcCells.obls
-  let dictN0 = goalsMark env.teDyn.dcModule.mcGraph ()
-  let lscope = openLocalScopeIf env.teDyn.dcModule x
-  let (t1, residuals) = inferRecursiveValue env x e1
-  closeLocalScope env.teDyn.dcModule lscope
-  exitLevel env.teDyn.dcModule ()
-  let sch =
-    genLocalBinding
-      env.teDyn
-      GoalMarks { gmGoals = dictN0, gmObls = oblN0, gmCalls = callN0 }
-      (residualsOf 0 residuals)
-      True
-      t1  -- #866
-  let context = registerLocalScheme env.teDyn.dcModule x sch oblN0 callN0 dictN0
-  recordLocalBind env.teDyn.dcModule x xloc bid t1 context
-  registerLocalAbsIf
-    env.teDyn.dcModule
-    x
-    lscope
-    sch
-    (localAbsSlots env.teDyn.dcModule oblN0 callN0)
-  inferTails
-    (envAt
-      outer.teDyn.dcModule.mcLoc
-      (seedAlphaLets (extendLocalVar env x sch) x e1))
-    want
-    e2  -- WS-2: α scope-seed
+  let env = blockRecLet (envAtIfSome (exprSpanLoc e1) outer) x xloc bid e1
+  inferTails (envAt outer.teDyn.dcModule.mcLoc env) want e2
 
 -- Recursive local bindings are strict. Their initializer is charged here;
 -- recursive occurrences read only the value, never a lazy forcing descriptor.
@@ -3402,11 +3327,11 @@ inferMatch env want scrut arms =
   scheduleMatchChecks
     env
     scrutTy
-    arms
+    (MatchArms arms)
     (matchWarningLoc env.teDyn.dcModule.mcLoc arms)
   result
 
-scheduleMatchChecks : TcEnv -> Mono -> List Arm -> Option Loc -> Unit
+scheduleMatchChecks : TcEnv -> Mono -> CheckedArms -> Option Loc -> Unit
 scheduleMatchChecks env scrutTy arms loc = match normalize scrutTy
   TVar _ =>
     env.teDyn.dcModule.mcCells.matchChecksDeferred :=
@@ -3424,34 +3349,20 @@ checkBinderPats env ts ps
   | allList patIsVar ps = ()
   | otherwise = checkBinderPat env (tupleMono ts) (PTuple ps)
 
--- The variable that is the body of a binder's one arm: it marks the check as a binder's, whose
--- warning is worded for a pattern with no match to add an arm to.
-binderMarker : String
-binderMarker = "<binder>"
-
-isBinderArms : List Arm -> Bool
-isBinderArms [Arm _ [] (EVar n)] = n == binderMarker
-isBinderArms _ = False
-
 checkBinderPat : TcEnv -> Mono -> Pat -> Unit
 checkBinderPat env ty pat =
   if patIsVar pat then
     ()
   else
-    scheduleMatchChecks
-      env
-      ty
-      [Arm pat [] (EVar binderMarker)]
-      env.teDyn.dcModule.mcLoc
+    scheduleMatchChecks env ty (BinderPat pat) env.teDyn.dcModule.mcLoc
 
 -- Where a binder's pattern is written: a parameter list, which no source writes as
 -- one pattern, is at its first parameter that is no variable or wildcard.
-binderPlace : List Arm -> Option Loc
-binderPlace ((Arm (PTuple ps) _ _) :: _) =
+binderPlace : Pat -> Option Loc
+binderPlace (PTuple ps) =
   let tests p = not (patIsVar p || isWildPat (stripLocP p))
   findMap patLoc (filterList tests ps)
-binderPlace ((Arm pat _ _) :: _) = patLoc pat
-binderPlace [] = None
+binderPlace pat = patLoc pat
 
 -- A match's warnings are located at the match through its last arm.  The
 -- match's own span runs on over any comment or blank line that follows, on the
@@ -3474,13 +3385,18 @@ matchWarningLoc None _ = None
 -- and wildcard patterns, e.g. a lambda's parameter matched against integer
 -- literals) is checked at the module's end instead, once `settleDeferredPatLits`
 -- has given it its type, so the warning names it (`non-exhaustive match on U8`).
-checkMatchChecks : ModuleCtx -> Mono -> List Arm -> Unit
-checkMatchChecks mctx scrutTy arms =
-  checkMatchExhaustive mctx scrutTy arms
-  checkMatchRedundant mctx scrutTy arms
+checkMatchChecks : ModuleCtx -> Mono -> CheckedArms -> Unit
+checkMatchChecks mctx scrutTy checked =
+  checkMatchExhaustive mctx scrutTy checked
+  checkMatchRedundant mctx scrutTy (armsOf checked)
+
+-- A binder's pattern is an arm whose body nothing reads.
+armsOf : CheckedArms -> List Arm
+armsOf (MatchArms arms) = arms
+armsOf (BinderPat pat) = [Arm pat [] (ELit LUnit)]
 
 export
-checkDeferredMatches : ModuleCtx -> List (Mono, List Arm, Option Loc) -> Unit
+checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
 checkDeferredMatches _mctx [] = ()
 checkDeferredMatches mctx ((scrutTy, arms, loc) :: rest) =
   checkMatchChecks (mctxAt loc mctx) scrutTy arms
@@ -3495,23 +3411,26 @@ checkDeferredMatches mctx ((scrutTy, arms, loc) :: rest) =
 -- the JSON kind from its prefix.  A demoted error must not be pushed through `recordTypeError`
 -- as a severity-2 diagnostic instead: that arms `typeErrorsSticky` and bumps `errorsDetected`
 -- whatever the severity, so the warning would still abort `build` and `run`.
-checkMatchExhaustive : ModuleCtx -> Mono -> List Arm -> Unit
-checkMatchExhaustive mctx scrutTy arms =
+checkMatchExhaustive : ModuleCtx -> Mono -> CheckedArms -> Unit
+checkMatchExhaustive mctx scrutTy checked =
+  let arms = armsOf checked
   let rows = nonGuardedRows mctx arms
   let oracle = armsOracle mctx arms
   if useful oracle (matchCol0Type scrutTy) rows [PWild] then
-    let binder = isBinderArms arms
-    let (msg, help) = nonExhaustiveMsg mctx oracle scrutTy rows binder
+    let binder = match checked
+      BinderPat pat => Some pat
+      MatchArms _ => None
+    let (msg, help) = nonExhaustiveMsg mctx oracle scrutTy rows (isSome binder)
     -- A let-bound function is nested one-parameter lambdas that share the
     -- binding's location; the first refutable parameter's warning is the one.
-    let key = if binder then locKey mctx.mcLoc else ""
+    let key = if isSome binder then locKey mctx.mcLoc else ""
     if key /= "" && omHasKey key mctx.mcCells.bindersWarned.value then
       ()
     else
       if key /= "" then
         mctx.mcCells.bindersWarned :=
           omInsert key () mctx.mcCells.bindersWarned.value
-      let at = if binder then binderPlace arms else None
+      let at = andThen binder binderPlace
       let warning =
         TcDiag WNonexhaustive 2 (orElseLoc at mctx.mcLoc) msg help None TcAlone
       mctx.mcCells.matchWarnings :=
@@ -3821,7 +3740,7 @@ processLetGroup env binds =
   -- generalization then orphans, Int defaulting quietly satisfies it, and a
   -- scheme-var instantiation sails through check into an eval panic / native
   -- SEGFAULT.  Register the group
-  -- exactly as processSCC does; instantiateVarTrackedId's per-use re-recording
+  -- exactly as processSCC does; instantiateVarTrackedWithSubst's per-use re-recording
   -- then feeds the same call-obligation window every checker reads.  Name
   -- collisions across bodies are safe: the obligation ids are the scheme's own
   -- quantified ids, and substMonos skips entries whose ids a different scheme's

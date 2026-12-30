@@ -16,7 +16,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import list.{head, take}
 import string as S
-import types.framed_test_support.{testKeyAt, treeText, withDigestOf}
+import types.framed_test_support_test.{testKeyAt, treeText, withDigestOf}
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_decls.{
   PreludeDecls(..), SyntaxPart(..), acceptedDeclsBody, checkModuleParts,

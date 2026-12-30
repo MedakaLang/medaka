@@ -10,6 +10,10 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_infer_records`,
 -- `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  freshAuthSubstOpening, freshAuthSubstOpeningIn, freshSubst, freshEffSubst,
+  freshRecordRows
+}
 import support.diag_codes.{DiagCode(..)}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
@@ -60,19 +64,8 @@ import types.tc_diag.{
   recordTypeError, typeScopeHere
 }
 import types.tc_unify.{
-  bindFrom,
-  enterLevel,
-  exitLevel,
-  freshAuthSubstOpening,
-  freshAuthSubstOpeningIn,
-  freshEffSubst,
-  freshRecordRows,
-  freshSubst,
-  freshVar,
-  lowerToCurrent,
-  operandSlot,
-  raiseAuthvarLevel,
-  unifyIn,
+  bindFrom, enterLevel, exitLevel, freshVar, lowerToCurrent, operandSlot,
+  raiseAuthvarLevel, unifyIn
 }
 import types.tc_solve.{localSourceName}
 import types.tc_grants.{markSourceless}
@@ -757,7 +750,6 @@ inferPatConWith env at name scheme pats =
       (foldrFun (fst pr) resultVar)
     (resultVar, snd pr)
 
-export
 inferPatsNode : TcEnv -> List Pat -> (List Mono, List (String, Scheme))
 inferPatsNode _env [] = ([], [])
 inferPatsNode env (p :: ps) =

@@ -21,7 +21,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import string as S
 import support.sexp_value.{SexpError(..), renderSExp}
 import types.route_key.{setPreludeEvidence}
-import types.framed_test_support.{testKeyAt, withDigestOf}
+import types.framed_test_support_test.{testKeyAt, withDigestOf}
 import types.interface_frame as Framing
 import types.interface_frame.{InterfaceFault(..)}
 import types.prelude_elab.{

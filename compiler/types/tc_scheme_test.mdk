@@ -1,0 +1,106 @@
+-- Tests of `types.tc_scheme`: what a generalized type quantifies, that an instance is the
+-- scheme's type with fresh variables, and which imported callees read as unconstrained.
+
+import support.ordmap.{omEmpty, omInsert}
+import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
+import types.effect_rows.{pureRow}
+import types.repr.{Mono(..), Scheme(..)}
+import types.tc_mono.{monoUnboundIds, tconBuiltin}
+import types.tc_mono_test.{MTy(..), varsOf}
+import types.tc_scheme.{generalize, instantiate, qualPredicateSlots}
+import types.tc_test_support_test.{codesOf, fresh, placeholderMarkSets}
+import types.tc_types.{GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf}
+import types.tc_unify.{enterLevel, exitLevel, unify}
+import types.tc_unify_test.{buildFresh, shapes}
+
+-- ── generalization and instantiation ──────────────────────────────────────
+
+-- The scheme of [t]'s variables minted one level above the current one, then back at the
+-- current level, so every free variable is generalizable.
+generalizedAbove : ModuleCtx -> MTy -> (Mono, Scheme)
+generalizedAbove m t =
+  enterLevel m ()
+  let mono = buildFresh m t
+  exitLevel m ()
+  (mono, generalize m mono)
+
+quantified : Scheme -> Int
+quantified (Forall ids _ _ _ _ _) = length ids
+
+test "a closed type generalizes to a scheme that quantifies nothing" =
+  let m = fresh ()
+  let (_, s) = generalizedAbove m (MApp (MCon "List") (MCon "Int"))
+  expectEqual 0 (quantified s)
+
+test "variables above the current level are quantified, once each" =
+  let m = fresh ()
+  let (_, s) = generalizedAbove m (MFun (MVar 0) (MFun (MVar 1) (MVar 0)))
+  expectEqual 2 (quantified s)
+
+test "variables at the current level are not quantified, and instantiation shares them" =
+  let m = fresh ()
+  let mono = buildFresh m (MFun (MVar 0) (MVar 1))
+  let s = generalize m mono
+  let inst = instantiate m s
+  expectAll [
+    expectEqual 0 (quantified s),
+    expectEqual (monoUnboundIds mono) (monoUnboundIds inst),
+  ]
+
+test "instantiation mints fresh variables, keeps a repeated variable as one, and leaves the scheme alone" =
+  let m = fresh ()
+  let (mono, s) = generalizedAbove m (MFun (MVar 0) (MFun (MVar 1) (MVar 0)))
+  let first = instantiate m s
+  let second = instantiate m s
+  expectAll [
+    expectEqual ["(v0 -> (v1 -> v0))"] (shapes [first]),
+    expectEqual ["(v0 -> (v1 -> v0))"] (shapes [mono]),
+    expectFalse (anyShared (monoUnboundIds first) (monoUnboundIds mono)),
+    expectFalse (anyShared (monoUnboundIds second) (monoUnboundIds first)),
+  ]
+
+test "an instance is independent of the scheme: unifying it binds none of the scheme's variables" =
+  let m = fresh ()
+  let (mono, s) = generalizedAbove m (MFun (MVar 0) (MVar 0))
+  let inst = instantiate m s
+  unify m inst (TFun (tconBuiltin "Int") pureRow (tconBuiltin "Int"))
+  expectAll [
+    expectEqual ["(v0 -> v0)"] (shapes [mono]),
+    expectEqual ["(Int -> Int)"] (shapes [inst]),
+    expectEqual [] (codesOf m),
+  ]
+
+-- Law: `instantiate (generalize t)` is `t` up to a renaming of its variables.
+-- Precondition: every free variable of `t` is above the current level, which the
+-- construction guarantees; the property also checks that no variable of the instance is
+-- one of `t`'s (the renaming is not the identity) and that `t` itself is unchanged.
+prop "instantiate (generalize t) reads as t, with fresh variables, when t's variables are above the current level" (t : MTy) =
+  let m = fresh ()
+  let (mono, s) = generalizedAbove m t
+  let before = shapes [mono]
+  let inst = instantiate m s
+  shapes [inst] == before
+    && shapes [mono] == before
+    && length (monoUnboundIds inst) == length (varsOf t)
+    && not (anyShared (monoUnboundIds inst) (monoUnboundIds mono))
+
+anyShared : List Int -> List Int -> Bool
+anyShared xs ys = any (x => elem x ys) xs
+
+test "a function with no recorded constraint row reads as unconstrained" =
+  let g = (fresh ()).mcGraph
+  let marks = { placeholderMarkSets |
+    msPreludeDictNames = omInsert "sum" () omEmpty,
+  }
+  g.markSetsRef := Some marks
+  g.crossRun.crossModuleFunPredicateSlotsQualRef :=
+    qualTableOf [(("", "sum"), [])]
+  let found src n = isSome (qualPredicateSlots g src n)
+  expectEach [
+    ("the prelude's recorded function", expectTrue (found "" "sum")),
+    ("the prelude's unconstrained function", expectFalse (found "" "fst")),
+    (
+      "another module's function of a prelude name",
+      expectFalse (found "lib" "sum"),
+    ),
+  ]

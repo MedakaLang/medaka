@@ -43,7 +43,10 @@ types.tc_diag_text
 types.tc_diag
 types.tc_scope
 types.tc_unify
+types.tc_scheme
 types.tc_decls_variance
+types.tc_decls_alias
+types.tc_decls_kinds
 types.tc_decls_types
 types.tc_decls
 types.tc_foreign
@@ -64,6 +67,7 @@ types.tc_infer
 types.tc_elab
 types.tc_global
 types.tc_stamp
+types.tc_imports
 types.tc_module
 types.tc_init
 types.program_facts

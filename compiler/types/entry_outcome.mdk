@@ -34,7 +34,6 @@ mainIsAsyncNow gctx _ = match gctx.mainSchemeRef.value
 
 -- The entry driver takes `Async e Unit`; other payloads are diagnosed before its
 -- rewrite rather than by driver unification.
-export
 mainAsyncPayloadIsUnitNow : GraphCtx -> Unit -> Bool
 mainAsyncPayloadIsUnitNow gctx _ = match gctx.mainSchemeRef.value
   Some (Forall _ _ _ _ _ t) => match normalize t

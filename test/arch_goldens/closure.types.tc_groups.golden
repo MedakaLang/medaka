@@ -66,6 +66,8 @@ types.superclass
 types.target_profile
 types.tc_carried
 types.tc_decls
+types.tc_decls_alias
+types.tc_decls_kinds
 types.tc_decls_types
 types.tc_decls_variance
 types.tc_diag
@@ -76,6 +78,7 @@ types.tc_grants
 types.tc_init
 types.tc_mono
 types.tc_occurrence
+types.tc_scheme
 types.tc_scope
 types.tc_shadow
 types.tc_solve

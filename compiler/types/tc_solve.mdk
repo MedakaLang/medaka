@@ -19,57 +19,21 @@
 -- `tc_shadow`, `tc_grants`, `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`,
 -- `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{predicateSlotArgs}
 import frontend.route.{instanceRoute}
 import types.tc_types.{
-  methodPredicateSlotsFor,
-  MethodInstantiationSubst(..),
-  siteFor,
-  Provenance(..),
-  OblProjection(..),
-  GoalReach(..),
-  GoalPayload(..),
-  HeadUse(..),
-  GivenProvenance(..),
-  AdmittedAnswer(..),
-  BuiltinClass(..),
-  EvDest(..),
-  GoalKind(..),
-  GoalWindow(..),
-  GraphMarks(..),
-  MethodReturnMemoView(..),
-  MethodReturnResolution(..),
-  MethodReturnTraceEntry(..),
-  MethodReturnTraceStage(..),
-  MethodTemplateGivenResult(..),
-  Obligation(..),
-  PendingDictApp(..),
-  PredicateSlot(..),
-  PredicateSlotArgs(..),
-  SiteCtx(..),
-  SiteKind(..),
-  SolvedGoalEntry(..),
-  Undetermined(..),
-  UObligation(..),
-  DynCtx,
-  dynFor,
-  GivenEntry,
-  GraphCtx,
-  ImplEnv,
-  ImplRow(..),
-  LocalAbs,
-  MethodPredicateSlot,
-  WalkMemo(..),
-  MethodPredicateTemplate,
-  MethodReturnRequest,
-  MethodRow,
-  MethodSchemeRow,
-  MethodTrackedInstantiation,
-  ModuleCtx,
-  NumAnchorTestObservation,
-  PendingEntry(..),
-  PendingMethodDict,
-  RecDictApp(..),
-  ReqWalk,
+  methodPredicateSlotsFor, MethodInstantiationSubst(..), siteFor,
+  Provenance(..), OblProjection(..), GoalReach(..), GoalPayload(..),
+  HeadUse(..), GivenProvenance(..), AdmittedAnswer(..), BuiltinClass(..),
+  EvDest(..), GoalKind(..), GoalWindow(..), GraphMarks(..),
+  MethodReturnMemoView(..), MethodReturnResolution(..),
+  MethodReturnTraceEntry(..), MethodReturnTraceStage(..),
+  MethodTemplateGivenResult(..), Obligation(..), PendingDictApp(..),
+  PredicateSlot(..), PredicateSlotArgs(..), SiteCtx(..), SiteKind(..),
+  SolvedGoalEntry(..), Undetermined(..), UObligation(..), DynCtx, dynFor,
+  GivenEntry, GraphCtx, ImplEnv, ImplRow(..), LocalAbs, WalkMemo(..),
+  MethodPredicateTemplate, MethodReturnRequest, MethodRow, ModuleCtx,
+  PendingEntry(..), PendingMethodDict, RecDictApp(..), ReqWalk
 }
 import types.tc_mono.{
   allConcreteHeads,
@@ -104,17 +68,14 @@ import types.tc_mono.{
   rigidSigPairs,
   sigCellsOf,
   sigRigidBindings,
-  stripArrows,
   stripTyConstraints,
   substMono,
-  tconBuiltin,
   tyvarId,
   walkMonosRenamed,
   walkMonosSame,
   unrigidSig,
 }
 import types.tc_state.{
-  currentScopeStore,
   distinctCells,
   mctxAt,
   moduleWindow,
@@ -123,46 +84,16 @@ import types.tc_state.{
 import types.publish.{GraphFacts(..)}
 import types.effect_authority.{authTop, authvarDomain, linkAuthvar}
 import types.tc_env.{
-  ifaceTabKey,
-  tyTabKey,
-  ieRowInst,
-  ieRowOfIface,
-  ieRowsAll,
-  instRefMid,
-  instRefSeq,
-  anyArgMentions,
-  dispatchTyparams,
-  ieIfaceHeadRows,
-  ieRowIfaceMatches,
-  ieRowOfIface,
-  ieRowsAll,
-  ieRowTys,
-  instRefSeq,
-  methodArgs,
-  methodRowIface,
-  methodRowTestIface,
-  methodSlotKey,
-  originMethodName,
-  sameIfaceDecl,
+  ifaceTabKey, tyTabKey, ieRowInst, ieRowOfIface, ieRowsAll, instRefMid,
+  instRefSeq, anyArgMentions, dispatchTyparams, ieIfaceHeadRows,
+  ieRowIfaceMatches, ieRowOfIface, ieRowsAll, ieRowTys, instRefSeq, methodArgs,
+  methodRowIface, methodSlotKey, originMethodName, sameIfaceDecl
 }
 import types.tc_scope.{methodAdmittedHere, methodVisibleHere}
 import types.tc_unify.{
-  openScope,
-  atDepthOf,
-  enterLevel,
-  equateIndices,
-  equateHead,
-  exitLevel,
-  freshVar,
-  instantiateMethodTracked,
-  monoUnboundVarLevels,
-  predicateSlotArgs,
-  resolveClosedJoins,
-  resolveShapedJoins,
-  settleFieldReads,
-  settleReadyReads,
-  unify,
-  unifyIn,
+  atDepthOf, enterLevel, equateIndices, equateHead, exitLevel, freshVar,
+  monoUnboundVarLevels, resolveClosedJoins, resolveShapedJoins,
+  settleFieldReads, settleReadyReads, unifyIn
 }
 import types.tc_decls_types.{reqTyToMono}
 import types.tc_solve_givens.{
@@ -243,7 +174,6 @@ import frontend.ast.{
   Route(..),
   Ty(..),
   mkIdent,
-  tyConBuiltin,
 }
 import types.effect_rows.{
   EffRow(..), atomKey, atomLabelOf, labelKey, pureRow, rowFlat
@@ -291,7 +221,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{filterMap, get, head, indexed, mapAccum, reverse, sort, zip}
+import list.{filterMap, head, indexed, mapAccum, reverse, sort, zip}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -488,25 +418,8 @@ methodReturnWanted mctx request = match methodReturnInstantiation mctx request
   Some (Instantiation { arguments = [argument], ... }) => Some argument.wanted
   _ => None
 
--- an interface occurrence whose identity is not (yet) recoverable at the site.
---
--- `recordCallObligations` and `recordSchemeCallObligations` carry an `IfaceRef`
--- end to end (a `funPredicateSlotsRef` slot names its `IfaceRef`,
--- `schemeObligationsRef`'s payload is `List VecObl`), so neither mints a bare goal.
--- What is LEFT — grep this name for the live worklist, do not trust this list:
---   * `recordImplObligation`'s METHOD-OCCURRENCE goal, which is a decl-layer /
---     occurrence-layer reconciliation and not a table widening.  Owned by #1507, and
---     it is the LAST condition on deleting the bare compatibility leg.
-export
-ifaceRefBare : String -> IfaceRef
-ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
-
 -- The ABSENT-interface sentinel: the empty name means "this slot has no recoverable
--- interface", and every reader tests it and skips.  It is
--- deliberately NOT spelled `ifaceRefBare ""`: that name is the residual worklist for a
--- goal whose identity is UNRECOVERABLE, and "no interface at all" is a different fact
--- that must not pollute the grep.
-export
+-- interface", and every reader tests it and skips.
 ifaceRefNone : IfaceRef
 ifaceRefNone = IfaceRef { irName = "", irOrigin = OriginUnresolved }
 
@@ -563,17 +476,6 @@ noteMethodReturnTrace mctx stage request route prerequisites =
             }
             :: sink.tsMethodReturnEntries.value
     None => ()
-
-export
-goalKindName : GoalKind -> String
-goalKindName GKReturnSite = "GKReturnSite"
-goalKindName GKArgStamp = "GKArgStamp"
-goalKindName GKBinopSite = "GKBinopSite"
-goalKindName GKUnopSite = "GKUnopSite"
-goalKindName GKArithSite = "GKArithSite"
-goalKindName GKDictApp = "GKDictApp"
-goalKindName GKMethodDict = "GKMethodDict"
-goalKindName GKRecDictApp = "GKRecDictApp"
 
 -- The marks of the module being processed (the head of `moduleRanges`); all zeros
 -- before any module started, which is the whole graph.
@@ -643,7 +545,6 @@ solvedOnWalk mctx walk iface args solve =
 -- effect variable it minted is in the types [monosOf] reads off the result.  A second
 -- run would mint fresh ones in their place.  Variables minted only to test a unification
 -- do not reach the result.
-export
 solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 solvedReusably mctx monosOf act =
   let marks = mintMarks mctx.mcGraph
@@ -1401,7 +1302,7 @@ routeOf sx iface encl useScope policy m =
 --   • two or more otherwise → genuinely ambiguous → `T-AMBIGUOUS-INSTANCE`, unless a
 --                    scheme quantifies the goal (no route; the boundary verdict reports it);
 --   • none         → keep RNone (existing no-impl behaviour/error).
--- #1161 (F-3a-ii): the vector-aware form.  Slot COUNT, slot ORDER and the number of
+-- #1161: the vector-aware form.  Slot COUNT, slot ORDER and the number of
 -- Routes produced are IDENTICAL to routesOfMonosTop's — the ONLY difference is the
 -- GOAL each slot is selected with.  That is what keeps the change arity-neutral:
 -- dictArityOf, dictPass and the cross-module snapshot all read
@@ -1441,7 +1342,7 @@ routesOfMonosTopV sx encl useScope monos0 ifaces0 vectors0 = go monos0 ifaces0 v
 
 -- one slot.  A multi-argument predicate hands `routeOfD` the goal TAIL (arg 0 stays in
 -- `routeOfD`'s own `m`, exactly as EKNestedTop documents), so the selector sees
--- `Ix Int Char` instead of the shattered `Ix Int _` and `ieEntriesForGoals`
+-- `Ix Int Char` instead of the shattered `Ix Int _` and `ieCandidatesForIface`
 -- returns a singleton.
 -- The vector's arg 0 — NOT this slot's own mono — is the predicate head.  The two
 -- differ whenever a predicate shatters into more than one slot (`Ix a b` gives the `b`
@@ -2867,7 +2768,6 @@ goalDefersOpenWorld mctx scope iface args =
 --     Asked of the vector's WHOLE unbound-id set, for the same reason the match above is
 --     pointwise: a slot is open only if NO binding has already fixed a context claiming
 --     any variable this predicate mentions, at any position.
-export
 goalSlotStillOpen : ModuleCtx -> List Mono -> Bool
 goalSlotStillOpen _mctx [] = False
 goalSlotStillOpen mctx args =
@@ -2911,132 +2811,3 @@ siteKindMonos (SKNumReturn _ m) = [m]
 siteKindMonos (SKArg _ m omitted) = m :: map snd omitted
 siteKindMonos SKOp = []
 siteKindMonos (SKPredicateOp _) = []
-
--- Observation declarations exported for readers outside this module: the method-slot and
--- method-return probes that `tc_occurrence` (its own probe section), `tc_occurrence_test`,
--- `tc_solve_test` and `tc_module_test` read.
-
-export
-methodSlotBoundIds : List MethodPredicateSlot -> List (List Int)
-methodSlotBoundIds slots = map (slot => slot.mpsPredicate.psBoundIds) slots
-
-export
-methodSlotPositions : List MethodPredicateSlot -> List (List Int)
-methodSlotPositions slots = map (slot => slot.mpsPositions) slots
-
-export
-methodSlotIdsAtPositions : List Int ->
-  List MethodPredicateSlot ->
-  List (List Int)
-methodSlotIdsAtPositions ids slots =
-  map
-    (slot => map (pos => optionOr (0 - 1) (get pos ids)) slot.mpsPositions)
-    slots
-
-export
-methodSlotArgumentIds : List MethodPredicateSlot -> List (List Int)
-methodSlotArgumentIds slots = map methodSlotArgumentIdsOne slots
-
-methodSlotArgumentIdsOne : MethodPredicateSlot -> List Int
-methodSlotArgumentIdsOne slot = match slot.mpsPredicate.psArgs
-  PSArgsUnknown => []
-  PSArgsKnown args => flatMap monoTyvarIds args
-
-export
-methodRowRegistrySlotIds : ModuleCtx -> String -> List (List Int)
-methodRowRegistrySlotIds mctx key =
-  match methodPredicateSlotsFor mctx.mcCells key
-    None => []
-    Some slots => methodSlotBoundIds slots
-
-export
-numAnchorObservationView : NumAnchorTestObservation ->
-  (String, Bool, Bool, String, String)
-numAnchorObservationView observation = (
-  observation.natoCase,
-  observation.natoHasRow,
-  observation.natoIface == "Num",
-  observation.natoSchemeBody,
-  observation.natoDeclaredType,
-)
-
-export
-methodReturnProbeIface : String -> String -> Ty -> Decl
-methodReturnProbeIface moduleId ifaceName methodTy =
-  methodRowTestIface
-    moduleId
-    ifaceName
-    ["a"]
-    [IfaceMethod "make" methodTy None None]
-
-export
-methodReturnProbeImpl : String -> String -> Decl
-methodReturnProbeImpl moduleId ifaceName = DImpl {
-  pub = False,
-  iface = ifaceName,
-  tys = [tyConBuiltin "Int" None],
-  reqs = [],
-  methods = [ImplMethod "make" [] (ELit LUnit)],
-  implOrigin = OriginModule moduleId,
-  implSource = WrittenImpl None,
-}
-
-export
-methodReturnProbeScope : ModuleCtx -> String -> ScopeId
-methodReturnProbeScope mctx moduleId =
-  let scope =
-    Scopes.freshScope
-      (currentScopeStore mctx.mcGraph ())
-      None
-      0
-      moduleId
-      ModuleOwner
-  openScope mctx scope
-  scope
-
-export
-methodReturnProbeOccurrence : ModuleCtx ->
-  MethodSchemeRow ->
-  MethodTrackedInstantiation
-methodReturnProbeOccurrence mctx row =
-  let inst = instantiateMethodTracked mctx row.msrScheme
-  unify mctx (stripArrows inst.mtiBody) (tconBuiltin "Int")
-  inst
-
-export
-methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
-methodReturnProbeSpelling mctx row =
-  mctx.mcCells.methodAliasEntriesRef :=
-    niFromPairs [("make", (row.msrIface, row.msrTyparams, row.msrType, []))]
-
-export
-methodReturnProbeRouteKey : Route -> String
-methodReturnProbeRouteKey (RKey _ key _ _) = key
-methodReturnProbeRouteKey _ = ""
-
-export
-methodReturnSelectedIdentity : MethodReturnResolution -> Int
-methodReturnSelectedIdentity resolution = match resolution.mrrOutcome
-  Solved (InstanceEvidence (RequestInstanceId identity) _ _ _) => identity
-  _ => -1
-
-methodReturnProbeSlotIfaces : List PredicateSlot -> List String
-methodReturnProbeSlotIfaces slots = map (slot => slot.psIface.irName) slots
-
-export
-methodReturnProbeGoalIfaces : List Obligation -> List String
-methodReturnProbeGoalIfaces [] = []
-methodReturnProbeGoalIfaces (goal :: rest) = match goal.oPayload
-  GPMethodDict pending =>
-    methodReturnProbeSlotIfaces pending.pmdSlots
-      ++ methodReturnProbeGoalIfaces rest
-  _ => methodReturnProbeGoalIfaces rest
-
-export
-methodReturnProbeOblIfaces : List UObligation -> List String
-methodReturnProbeOblIfaces [] = []
-methodReturnProbeOblIfaces (obl :: rest) =
-  let here = match obl.prov
-    PMethodLevel => [obl.pred.iface.irName]
-    _ => []
-  here ++ methodReturnProbeOblIfaces rest

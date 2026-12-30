@@ -11,6 +11,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_global`, `tc_stamp`,
 -- `tc_module`.
 
+import types.tc_scheme.{lookupQualPayload}
 import frontend.route.{instanceRoute, foldRoutes}
 import types.tc_types.{
   qualRows,
@@ -52,7 +53,6 @@ import types.tc_env.{
   methodSlotKey,
   namesToSet,
 }
-import types.tc_unify.{lookupQualPayload}
 import types.tc_decls.{methodDictArityOf}
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve_entail.{

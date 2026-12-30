@@ -26,50 +26,17 @@ import frontend.ast.{
 }
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
-import types.tc_test_support.{noCtorOrigin}
+import types.tc_test_support_test.{noCtorOrigin, envFor}
 import types.tc_env.{
-  addCtor,
-  aliasRow,
-  aliasTable,
-  aliasTableWith,
-  buildClassEnvGo,
-  buildImplEnvGo,
-  builtinClassName,
-  ceLookupAt,
-  ceLookupGraph,
-  ceRowIfaceName,
-  ceRowOrd,
-  ceRowsOwnedBy,
-  ceRowsVisibleAt,
-  classEnvFinish,
-  declEnvModule,
-  declEnvVisibleAt,
-  declEnvVisibleTo,
-  emptyDeclEnvAcc,
-  envFor,
-  extendLocalVar,
-  extendTermBindings,
-  extendVar,
-  extendVars,
-  ieDefinesReqMethodAt,
-  ieHeadRows,
-  ieIfaceHeadRows,
-  ieRowInst,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ifaceTabKey,
-  implAccFinish,
-  implScopesOf,
-  instRefMid,
-  lastComponent,
-  lookupCtor,
-  lookupLocalFlag,
-  lookupStandaloneValue,
-  lookupVar,
-  ordOfIndex,
-  removeAllS,
-  tyTabKey,
-  hasImportDefiner,
+  addCtor, aliasRow, aliasTable, aliasTableWith, buildClassEnvGo,
+  buildImplEnvGo, builtinClassName, ceLookupAt, ceLookupGraph, ceRowIfaceName,
+  ceRowOrd, ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, declEnvModule,
+  declEnvVisibleAt, declEnvVisibleTo, emptyDeclEnvAcc, extendLocalVar,
+  extendTermBindings, extendVar, extendVars, ieDefinesReqMethodAt, ieHeadRows,
+  ieIfaceHeadRows, ieRowInst, ieRowsAll, ieRowsOwnedBy, ifaceTabKey,
+  implAccFinish, implScopesOf, importedBindings, instRefMid, lookupCtor,
+  lookupLocalFlag, lookupStandaloneValue, lookupVar, ordOfIndex, removeAllS,
+  tyTabKey, hasImportDefiner, implRowsOf, implDeclFacts, ieSeatRows, ieIndexRows
 }
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
@@ -90,9 +57,9 @@ import types.tc_types.{
 }
 import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
-  buildFlatImplEnv, ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds,
-  ceRowSupers, ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey,
-  oblIfaceKeys, tabNameIndex, tabNameIndexOnto, tabNameLookup
+  ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds, ceRowSupers,
+  ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey, oblIfaceKeys,
+  tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
 import frontend.ast.{
   KindAnn(..), Ns(..), Require(..), Super(..), TabKey(..), lookupTab
@@ -108,6 +75,15 @@ import support.ordmap.{omLookup}
 import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
 import types.tc_types.{MethodEnv(..)}
+
+-- The impl env of a bare declaration list, for a probe that has no envelope to hand
+-- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the
+-- env keeps its default scope, which admits every row.
+export
+buildFlatImplEnv : String -> List Decl -> ImplEnv
+buildFlatImplEnv mid prog =
+  let rows = implRowsOf mid 0 0 (implDeclFacts prog)
+  ieSeatRows rows (ieIndexRows rows)
 
 blobTy : Ty
 blobTy = TyCon {
@@ -451,11 +427,13 @@ test "a stamped constructor reads its own module's scheme, whichever was registe
     expectEqual "Bool" (schemeText (lookupCtor env noCtorOrigin "Mk")),
   ]
 
-test "lastComponent is the final element of a module path" = expectAll [
-  expectEqual "c" (lastComponent ["a", "b", "c"]),
-  expectEqual "a" (lastComponent ["a"]),
-  expectEqual "" (lastComponent []),
-]
+test "a dotted import binds its last segment and a bare one binds no name" = expectAll
+  [
+    expectEqual
+      (Some [("c", "c")])
+      (importedBindings (UseName ["a", "b", "c"])),
+    expectEqual (Some []) (importedBindings (UseName ["a"])),
+  ]
 
 test "builtin class names are the surface names" = expectAll [
   expectEqual "Eq" (builtinClassName BEq),
@@ -531,14 +509,13 @@ test "the impl environment holds every row in build order, with distinct identit
 --        double-file audit that only looked at ONE row could pick that one and see
 --        nothing.
 --    6b. INTERFACE-blind, across modules.  `Same`@amod, `Other`@amod, `Same`@zmod
---        and `Loose` share the bucket: this is `KeyBuckets`' head partition, not
+--        and `Loose` share the bucket: this is the partition by head, not
 --        `ieConcrete`'s `[iface, head]` one.  An index keyed on the interface reads
 --        `[0]` or `[0, 2]`, never `[0, 1, 2, 4]`.
---    6c. ASCENDING BY `instRefSeq` — `mergeByDeclIdx`'s precondition (RUN-B-007's
---        declaration-index ruling).  `ieIndexRows` filing the first row first reads
---        `[4, 2, 1, 0]`.
---    6d. immune to the arm-KEYING ASYMMETRY (RUN-B-025 F1).  Seq 4's interface mints
---        ONE `oblIfaceKeys` leg where 0/1/2 mint two, and it is in the bucket all the
+--    6c. ascending by `instRefSeq`, which `mergeByDeclOrder` needs.  `ieIndexRows`
+--        filing the first row first reads `[4, 2, 1, 0]`.
+--    6d. blind to the number of the interface's keys.  Seq 4's interface mints
+--        one `oblIfaceKeys` leg where 0/1/2 mint two, and it is in the bucket all the
 --        same — because this key has no interface component.  An index that grew one
 --        drops seq 4 here.  (The head itself carries the TYPE's module, `amod`'s
 --        `Blob` for every row, #1397; an interface's origin never enters it.)
@@ -561,13 +538,9 @@ test "the impl environment holds every row in build order, with distinct identit
 --    these tests.  A decl terminates the block; do not move it or interpose a
 --    comment.
 --
--- 9. BOTH ONCE-PER-row arms file it.  `buildImplEnv` (Module, via `ieAddRows` →
---    `ieIndexRows`) and `buildFlatImplEnv` (Flat, via `ieIndexRows`) are the two
---    paths B-2.1-a2 left in parallel, and the failure shape for a parallel pair in
---    this tree is a fix landing in one and not the other (`evalModulesWith` /
---    `cevalModules`, `AGENTS.md`).  The same five decls through the FLAT builder must
---    give the same buckets.  A future index added to only one arm leaves every line
---    above green and reddens this one.
+-- 9. Both builders file it.  `buildImplEnv` (via `ieAddRows` → `ieIndexRows`) and
+--    `buildFlatImplEnv` (via `ieIndexRows`) are two paths, so a fix can land in one
+--    alone.  The same five decls through the flat builder must give the same buckets.
 --    This is ALSO the arm-symmetry assertion F1 does not have for the interface
 --    keying: identical head buckets on both arms, over a corpus that deliberately
 --    mixes origin-bearing and identity-less interfaces.  It says nothing about
@@ -633,8 +606,8 @@ test "the interface half of the class environment is a scope per module" = expec
       (ceRowMethodNamesAt "zmod" 1 (ceProbeEnv (probeGraphCtx ()))),
   ]
 
--- 2b. THE RAW `Ty` ITSELF, not just the method's name — the content Step 0
---     is about.  `foo : a -> Int`, `bar : a -> String`; a mutation that
+-- 2b. The written type itself, and not just the method's name.
+--     `foo : a -> Int`, `bar : a -> String`; a mutation that
 --     replaced either with a bogus constant type is caught here, not by the
 --     name-only assertions above.
 test "class environment rows carry each method's raw type" = expectAll [
@@ -700,10 +673,7 @@ test "ungraded kind inference keeps the one applied slot" =
 -- LEG, DELIBERATELY.**  `ieFileRow` indexes every row under `oblIfaceKeys`,
 -- which is TWO keys — the identity key AND the bare-spelling compatibility leg —
 -- so `amod.Same` and `zmod.Same` below share the bare bucket, exactly as the
--- obligation channel does today.  That is inherited on purpose (see
--- `oblIfaceKeys` for the `ifaceRefBare` goal producers that require it; the
--- METHOD-OCCURRENCE producer still does), which is why the bare-key pin still
--- reproduces.
+-- obligation channel does: `oblIfaceKeys` says which goals need the bare key.
 --
 -- So do not read the assertions below as "IE has no collapse".  They assert the
 -- narrower true thing: the identity key is a SCOPE — it resolves to exactly one
@@ -713,11 +683,9 @@ test "ungraded kind inference keeps the one applied slot" =
 -- and demands the key's scope be PROVEN.  The corpus below is the adversarial
 -- case: two unrelated modules that declare the same-spelled interface `Same` and
 -- each impl it at ONE type, `amod`'s `Blob`.  Under a bare-name key the two
--- collapse into one bucket and one index — which is exactly the collapse A-3 is
--- removing — so every assertion here is fail-capable in the direction that
--- matters.  The type is shared on purpose: a head's key carries the TYPE's
--- module (`headKeyTag`, #1397), so two modules' own `Blob`s are two heads and
--- would test nothing about the interface half.
+-- collapse into one bucket and one index, which every assertion here would show.  The
+-- type is shared on purpose: a head's key carries the type's module (`headKeyTag`), so
+-- two modules' own `Blob`s are two heads and would test nothing about the interface half.
 ieTyBlob : Ty
 ieTyBlob = TyCon {
   tyConName = "Blob",
@@ -765,7 +733,7 @@ ieProbeEnv gctx = buildImplEnv [
 ieUnivConcreteOf : ImplUniverse -> MultiRegistry ImplRow
 ieUnivConcreteOf (ImplUniverse _ conc _) = conc
 
--- ── ARCH B-2.1-a3: the HEAD-keyed index's corpus, built to DISCRIMINATE ────────
+-- ── the corpus of the index keyed by head ─────────────────────────────────
 -- `ieProbeEnv` above cannot grade `ieByHead`: one impl per module means "exactly
 -- once", "ascending" and "interface-blind" all read the same value, so an index that
 -- double-filed, prepended, or was keyed on the interface would pass it.  This corpus
@@ -783,14 +751,13 @@ ieUnivConcreteOf (ImplUniverse _ conc _) = conc
 --                       land in the HEADLESS bucket instead; and one impl whose
 --                       interface is `OriginUnresolved` (below).
 --
--- THE `OriginUnresolved` row is the `ieByHead`-IS-IMMUNE-TO-F1 PROBE, and it is the
--- reason this corpus has a fifth member.  RUN-B-025's review finding F1: the interface
--- keying of `a2`'s shared ref is ARM-ASYMMETRIC — `oblIfaceKeys` branches on
--- `irOrigin`, and a user-declared interface has no origin on Flat (no module id to
--- stamp it with), so its impls file under ONE key there and TWO on Module.  `ieByHead`
+-- THE `OriginUnresolved` row is the `ieByHead` keying probe, and it is the
+-- reason this corpus has a fifth member.  `oblIfaceKeys` branches on `irOrigin`, and a
+-- user-declared interface has no origin in a program checked without a loader, so its
+-- impls file under one key there and under two in a module graph.  `ieByHead`
 -- cannot inherit that, because its key has no interface component AT ALL: it is
 -- `headBucketKey (univReceiverTag tys)`, and
--- `dispHeadTab hk = TkBare NsType (headKeyName hk)` — bare spelling, origin-blind.
+-- `dispHeadTab hk = TkBare NsType (headKeyTag hk)` — a dispatch word, not an identity.
 -- This row asserts that rather than arguing it: it lands in the SAME head bucket as its
 -- origin-bearing siblings while minting half as many interface keys.
 ieOtherImplIn : String -> Decl
@@ -902,7 +869,7 @@ ceProbeKey : String -> RegKey
 ceProbeKey m = regKeyOfTab (ifaceTabKey (OriginModule m) "Same")
 
 -- Observes the raw `Ty` itself, via the existing renderer (`ppTy`) rather than
--- a bespoke one — this is what the WHOLE Step 0 ruling is about: a mutation
+-- a bespoke one: a mutation
 -- that replaced every method's `Ty` with a bogus constant while leaving names
 -- correct would be invisible to `ceRowMethodNames` alone and must not be
 -- invisible here too.
