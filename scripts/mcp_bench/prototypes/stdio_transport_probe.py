@@ -133,7 +133,7 @@ def main():
                   + ('Unit' if raw == 'transportStageRaw' else 'Result')
                   + '", canonicalSignature = "v1:' + signature + '" }),\n')
     patch(name, replace_once(original, 'runtimeAbiRows = [', 'runtimeAbiRows = [\n' + added))
-    name = 'compiler/backend/llvm_emit.mdk'
+    name = 'compiler/backend/llvm_emit_expr.mdk'
     added = ''
     for raw, symbol, operands, _ in RAW:
         values = ', '.join(operands)
@@ -175,7 +175,7 @@ def main():
 
     # Format/lint the changed scratch declarations before baking their fingerprint.
     touched = [scratch / p for p in ('stdlib/runtime.mdk', 'compiler/backend/extern_catalog.mdk',
-                                      'compiler/backend/llvm_emit.mdk', 'compiler/backend/llvm_preamble.mdk',
+                                      'compiler/backend/llvm_emit_expr.mdk', 'compiler/backend/llvm_preamble.mdk',
                                       'compiler/types/runtime_abi_data.mdk')]
     touched += sorted((scratch / (PREFIX + 'stdio_transport_cases')).glob('*.mdk'))
     for index, path in enumerate(touched):

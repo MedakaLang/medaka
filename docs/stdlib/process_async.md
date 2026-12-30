@@ -22,9 +22,10 @@ of its own, so a child that fills one pipe while the other is being read
 cannot stall, and the child is waited for meanwhile.
 
 ```medaka
-import async.{run, spawnTask, await, liftIO}
+import async.{run, await, liftIO}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import process.{
   spawnOptions, PipeChoice(..), GroupChoice(..), OutputStream(..), ProcessError,
   dispose
@@ -49,14 +50,14 @@ capture script = run (defer
   }
   started <- startUntil "/bin/sh" opts deadline token
   match started
-    Ok (Started p) => defer
-      out <- spawnTask (drainUntil p ChildStdout None deadline token)
-      err <- spawnTask (drainUntil p ChildStderr None deadline token)
+    Ok (Started p) => scope (owner => defer
+      out <- Scope.spawnTask owner (drainUntil p ChildStdout None deadline token)
+      err <- Scope.spawnTask owner (drainUntil p ChildStderr None deadline token)
       ended <- waitUntil p deadline token
       o <- await out
       e <- await err
       _ <- liftIO (u => dispose p)
-      deferPure (Some (ended, o, e))
+      deferPure (Some (ended, o, e)))
     _ => deferPure None)
 
 main = println (debug (capture "echo out; echo err >&2; exit 3"))
@@ -174,7 +175,7 @@ answers the bytes read before it stopped.
 
 To run a child and collect its output, start it with standard output
 and standard error piped, drain each stream in a task of its own
-(`async.spawnTask`), and `waitUntil` it: a child that fills a pipe
+(`async.scope.spawnTask`), and `waitUntil` it: a child that fills a pipe
 nobody reads waits for ever.
 
 ## Waiting and stopping

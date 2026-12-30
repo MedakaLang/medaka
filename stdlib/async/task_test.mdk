@@ -5,10 +5,11 @@
 
 import async.{
   Async, Task, await, awaitAny, finally, liftIO, newEvent, run, setEventInPlace,
-  sleep, spawn, spawnTask, until, waitEvent, yield
+  sleep, until, waitEvent, yield
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import async.task.{AwaitResult(..), awaitUntil}
 import time.duration.{millis}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
@@ -23,20 +24,21 @@ markDone done =
   9
 
 test "awaitUntil answers Finished for a task that ends in time" =
-  let prog : Async <Clock> (AwaitResult Int) = defer
-    task <- spawnTask
+  let prog : Async <Clock> (AwaitResult Int) = scope (owner => defer
+    task <- Scope.spawnTask
+      owner
       (deferThen yield (_ => deferThen yield (_ => deferPure 7)))
     deadline <- Deadline.after (millis 10000)
-    awaitUntil task deadline CancelToken.never
+    awaitUntil task deadline CancelToken.never)
   expectEqual (Finished 7) (run prog)
 
 test "awaitUntil answers AwaitTimedOut against a slower task, which still finishes" =
   let done = Ref False
-  let prog : Async <Clock> (AwaitResult Int, Bool) = defer
-    task <- spawnTask (slow done)
+  let prog : Async <Clock> (AwaitResult Int, Bool) = scope (owner => defer
+    task <- Scope.spawnTask owner (slow done)
     deadline <- Deadline.after (millis 5)
     result <- awaitUntil task deadline CancelToken.never
-    deferPure (result, !done)
+    deferPure (result, !done))
   let (result, doneThen) = run prog
   expectAll [
     expectEqual AwaitTimedOut result,
@@ -46,12 +48,12 @@ test "awaitUntil answers AwaitTimedOut against a slower task, which still finish
 
 test "awaitUntil answers AwaitCancelled when another task cancels the token" =
   let done = Ref False
-  let prog : Async <Clock> (AwaitResult Int, Bool) = defer
-    task <- spawnTask (slow done)
+  let prog : Async <Clock> (AwaitResult Int, Bool) = scope (owner => defer
+    task <- Scope.spawnTask owner (slow done)
     token <- CancelToken.new ()
-    _ <- spawn (deferThen yield (_ => CancelToken.cancel token))
+    _ <- Scope.spawn owner (deferThen yield (_ => CancelToken.cancel token))
     result <- awaitUntil task Deadline.never token
-    deferPure (result, !done)
+    deferPure (result, !done))
   let (result, doneThen) = run prog
   expectAll [
     expectEqual AwaitCancelled result,
@@ -60,13 +62,13 @@ test "awaitUntil answers AwaitCancelled when another task cancels the token" =
   ]
 
 test "awaitUntil answers Finished for a finished task even when cancelled and past the deadline" =
-  let prog : Async <Clock> (AwaitResult Int) = defer
-    task <- spawnTask (deferPure 7)
+  let prog : Async <Clock> (AwaitResult Int) = scope (owner => defer
+    task <- Scope.spawnTask owner (deferPure 7)
     _ <- await task
     token <- CancelToken.new ()
     _ <- CancelToken.cancel token
     deadline <- Deadline.after (millis (-1000))
-    awaitUntil task deadline token
+    awaitUntil task deadline token)
   expectEqual (Finished 7) (run prog)
 
 -- `n` steps that do nothing, none of them a place where a task is cancelled:
@@ -97,18 +99,21 @@ tells log task = deferThen (awaitUntil
 cancelledTogether : Bool -> <Clock> (Option Unit, List String)
 cancelledTogether waitInRegionTask =
   let log = Ref []
-  let prog : Async <Clock> (Option Unit) = defer
+  let prog : Async <Clock> (Option Unit) = scope (owner => defer
     stop <- liftIO (_ => newEvent ())
-    spawn
+    Scope.spawn
+      owner
       (deferThen yield (_ => deferThen yield (_ => liftIO (_ =>
         setEventInPlace stop))))
-    until (waitEvent stop) (defer
-      task <- spawnTask (parked ())
-      if waitInRegionTask then
-        tells log task
-      else
-        deferThen (spawn (tells log task)) (_ =>
-          deferMap (_ => ()) (parked ())))
+    until
+      (waitEvent stop)
+      (scope (inner => defer
+        task <- Scope.spawnTask inner (parked ())
+        if waitInRegionTask then
+          tells log task
+        else
+          deferThen (Scope.spawn inner (tells log task)) (_ =>
+            deferMap (_ => ()) (parked ())))))
   (run prog, !log)
 
 test "awaitUntil by a task cancelled with the task it waits for ends there, and answers nothing" =
@@ -128,30 +133,32 @@ test "awaitUntil answers AwaitCancelled for a task cancelled with its region, an
   let log = Ref []
   let prog : Async <Clock> (Option Int) = defer
     stop <- liftIO (_ => newEvent ())
-    until (waitEvent stop) (defer
-      task <- spawnTask (parked ())
-      liftIO (_ => setEventInPlace stop)
-      finally (parked ()) (tellsAfterwards log task))
+    until
+      (waitEvent stop)
+      (scope (owner => defer
+        task <- Scope.spawnTask owner (parked ())
+        liftIO (_ => setEventInPlace stop)
+        finally (parked ()) (tellsAfterwards log task)))
   expectEqual (None, ["AwaitCancelled"]) (run prog, !log)
 
 test "awaitUntil begun by a cancelled task does not answer, though its task has finished" =
   let log = Ref []
-  let prog : Async <Clock> (Option Unit) = defer
-    task <- spawnTask (deferPure 7)
+  let prog : Async <Clock> (Option Unit) = scope (owner => defer
+    task <- Scope.spawnTask owner (deferPure 7)
     _ <- await task
     stop <- liftIO (_ => newEvent ())
     until (waitEvent stop) (defer
       liftIO (_ => setEventInPlace stop)
       idle 6
-      tells log task)
+      tells log task))
   expectEqual (None, []) (run prog, !log)
 
 test "awaitUntil reports cancellation before the deadline" =
   let done = Ref False
-  let prog : Async <Clock> (AwaitResult Int) = defer
-    task <- spawnTask (slow done)
+  let prog : Async <Clock> (AwaitResult Int) = scope (owner => defer
+    task <- Scope.spawnTask owner (slow done)
     token <- CancelToken.new ()
     _ <- CancelToken.cancel token
     deadline <- Deadline.after (millis (-1000))
-    awaitUntil task deadline token
+    awaitUntil task deadline token)
   expectEqual AwaitCancelled (run prog)

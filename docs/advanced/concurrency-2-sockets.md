@@ -30,7 +30,8 @@ both modules, so a listener opened with `net.listen` can be served with
 ## An echo server and two clients
 
 ```medaka
-import async.{Async, await, concurrent, liftIO, sleep, spawnTask}
+import async.{Async, await, concurrent, liftIO, sleep}
+import async.scope.{Scope, scope}
 import bytes as B
 import bytes.{Bytes}
 import io_error.{IoError}
@@ -72,13 +73,13 @@ main = defer
   opened <- liftIO (_ => listen "127.0.0.1" 0)
   match opened
     Err e => say "listen failed: \{e}"
-    Ok listener => defer
+    Ok listener => scope (owner => defer
       port <- liftIO (_ => resultOr 0 (listenPort listener))
-      server <- spawnTask (A.serve listener echo)
+      server <- Scope.spawnTask owner (A.serve listener echo)
       _ <- concurrent [client "slow" port 400, client "fast" port 20]
       _ <- A.closeListener listener
       _ <- await server
-      say "server stopped"
+      say "server stopped")
 ```
 
 ```
@@ -112,8 +113,8 @@ that one connection and the loop carries on.
 `A.connect` is the parking form of `net.connect`, and `recvWithin` is a `recv`
 with a time limit.
 
-**The top task.** `main` opens the listener, starts the server with `spawnTask`
-so that it has a handle to it, runs both clients with `concurrent`, and shuts
+**The top task.** `main` opens the listener, starts the server with
+`Scope.spawnTask` so that it has a handle to it, runs both clients with `concurrent`, and shuts
 down in order.
 
 The listener is opened on port `0`, which asks the system for any free port, and

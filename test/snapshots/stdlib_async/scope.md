@@ -1,5 +1,5 @@
 # META
-source_lines=79
+source_lines=80
 stages=DESUGAR,MARK
 # SOURCE
 {- | Tasks that belong to the code that started them.
@@ -8,8 +8,9 @@ stages=DESUGAR,MARK
    with `Scope.spawn` and `Scope.spawnTask`. The scope ends only when its
    body has finished and every one of those tasks has ended, so a task
    started through a scope does not outlive it, and a task that is cancelled
-   takes the tasks of its scopes with it. A task started with the bare
-   `async.spawn` is no scope's, wherever it is started.
+   takes the tasks of its scopes with it. There is no other way to start a
+   task: one that has to outlive the function that starts it is started
+   through a `Scope` the function is given.
 
        import async.{Async}
        import async.scope.{Scope, scope}

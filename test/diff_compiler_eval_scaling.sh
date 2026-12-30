@@ -289,21 +289,22 @@ async_scaling() (
   work_async="$(mktemp -d "${TMPDIR:-/tmp}/medaka-async-scaling.XXXXXX")"
   trap 'rm -rf "$work_async"' EXIT HUP INT TERM
   cat > "$work_async/shapes.mdk" <<'MDK'
-import async.{Async, Wait, awaitAny, run, spawn, waitAt, waitRead, yield}
+import async.{Async, Wait, awaitAny, liftIO, run, waitAt, waitRead, yield}
 import async.cancel_token.{CancelToken}
 import async.channel.{Channel}
+import async.scope.{Scope, scope}
 import time.duration.{hours}
 import time.instant.{Instant}
 
 turns : Int -> Async e Unit
 turns n = if n <= 0 then deferPure () else deferThen yield (_ => turns (n - 1))
 
-children : Int -> (Int -> Async e Unit) -> Async e Unit
-children n child =
+children : Scope -> Int -> (Int -> Async e Unit) -> Async e Unit
+children owner n child =
   if n <= 0 then
     deferPure ()
   else
-    deferThen (spawn (child n)) (_ => children (n - 1) child)
+    deferThen (Scope.spawn owner (child n)) (_ => children owner (n - 1) child)
 
 nestLeft : Int -> Async e Int -> Async e Int
 nestLeft n task =
@@ -319,36 +320,41 @@ below n token =
   else
     deferThen (CancelToken.child token) (below (n - 1))
 
-shape : String -> Int -> Ref Int -> <IO> Async <IO> Unit
-shape "chain" n count = deferMap (x => count := x) (nestLeft n (deferPure 0))
-shape "alarms" n count =
-  let far = Instant.shift (hours 9) (Instant.now ())
-  waiters n count (token => [CancelToken.wait token, waitAt far])
-shape "descriptors" n count =
-  let server = resultOrPanic "listen" (netTcpListen "127.0.0.1" 0)
-  waiters n count (token => [
+shape : Scope -> String -> Int -> Ref Int -> Async <IO> Unit
+shape _ "chain" n count = deferMap (x => count := x) (nestLeft n (deferPure 0))
+shape owner "alarms" n count = defer
+  far <- liftIO (_ => Instant.shift (hours 9) (Instant.now ()))
+  waiters owner n count (token => [CancelToken.wait token, waitAt far])
+shape owner "descriptors" n count = defer
+  server <- liftIO (_ => resultOrPanic "listen" (netTcpListen "127.0.0.1" 0))
+  waiters owner n count (token => [
     CancelToken.wait token,
     waitRead (listenSocketFd server),
   ])
-shape "tokens" n count = defer
+shape owner "tokens" n count = defer
   root <- CancelToken.new ()
   leaf <- below n root
-  _ <- spawn
+  _ <- Scope.spawn
+    owner
     (deferThen (awaitAny [CancelToken.wait leaf]) (_ => deferPure (count := n)))
   _ <- turns n
   CancelToken.cancel root
-shape "receivers" n count = defer
+shape owner "receivers" n count = defer
   channel <- Channel.new 1
-  _ <- children n (_ =>
+  _ <- children owner n (_ =>
     deferMap (_ => count := !count + 1) (Channel.recv channel))
   _ <- turns n
-  children n (k => deferMap (_ => ()) (Channel.send channel k))
-shape _ _ _ = deferPure ()
+  children owner n (k => deferMap (_ => ()) (Channel.send channel k))
+shape _ _ _ _ = deferPure ()
 
-waiters : Int -> Ref Int -> (CancelToken -> List (Wait <IO>)) -> Async <IO> Unit
-waiters n count waits = defer
+waiters : Scope ->
+  Int ->
+  Ref Int ->
+  (CancelToken -> List (Wait <IO>)) ->
+  Async <IO> Unit
+waiters owner n count waits = defer
   token <- CancelToken.new ()
-  _ <- children n (_ =>
+  _ <- children owner n (_ =>
     deferMap (_ => count := !count + 1) (awaitAny (waits token)))
   _ <- turns n
   CancelToken.cancel token
@@ -357,7 +363,7 @@ main : <IO> Unit
 main = match args ()
   [name, n] =>
     let count = Ref 0
-    run (shape name (optionOr 0 (stringToInt n)) count)
+    run (scope (owner => shape owner name (optionOr 0 (stringToInt n)) count))
     println !count
   _ => println 0
 MDK

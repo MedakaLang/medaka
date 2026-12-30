@@ -13,8 +13,9 @@ and receive on one channel. Tasks that wait are served in the order they
 began to wait.
 
 ```medaka
-import async.{Async, run, spawn}
+import async.{Async, run}
 import async.channel.{Channel}
+import async.scope.{Scope, scope}
 
 produce : Channel Int -> Int -> Async e Unit
 produce ch k =
@@ -26,8 +27,10 @@ consume ch total = deferThen (Channel.recv ch) (got => match got
   Some k => consume ch (total + k)
   None => deferPure total)
 
-main = println (debug (run (deferThen (Channel.new 2) (ch =>
-  deferThen (spawn (produce ch 1)) (_ => consume ch 0)))))
+main = println (debug (run (scope (owner => defer
+  ch <- Channel.new 2
+  Scope.spawn owner (produce ch 1)
+  consume ch 0))))
 ```
 
 This prints 6. Closing is how a sender says it is done: after `close`

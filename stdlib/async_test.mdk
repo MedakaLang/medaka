@@ -21,8 +21,6 @@ import async.{
   run,
   setEventInPlace,
   sleep,
-  spawn,
-  spawnTask,
   steps,
   until,
   waitAt,
@@ -33,6 +31,7 @@ import async.{
 import array.{fromList}
 import deque as D
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import list.{findIndex, reverse, sort, take}
 import map as M
 import time.duration.{millis}
@@ -271,23 +270,26 @@ lineLength (Semaphore _ waiting _) = D.size !waiting
 -- A hundred tasks wait for the one permit, which another task holds, and are
 -- cancelled there: how many the semaphore still has in line afterwards.
 lineAfterCancel : Async <> Int
-lineAfterCancel = defer
+lineAfterCancel = scope (owner => defer
   sem <- newSemaphore 1
   hold <- liftIO (_ => newEvent ())
   stop <- liftIO (_ => newEvent ())
-  spawn (withPermit sem (awaitAny [waitEvent hold]))
+  Scope.spawn owner (withPermit sem (awaitAny [waitEvent hold]))
   yield
-  until (waitEvent stop) (defer
-    fold
-      (queued _ => deferThen queued (_ => spawn (withPermit sem (Done ()))))
-      (Done ())
-      [1..=100]
-    yieldTimes 4
-    liftIO (_ => setEventInPlace stop)
-    awaitAny [waitEvent hold])
+  until
+    (waitEvent stop)
+    (scope (inner => defer
+      fold
+        (queued _ =>
+          deferThen queued (_ => Scope.spawn inner (withPermit sem (Done ()))))
+        (Done ())
+        [1..=100]
+      yieldTimes 4
+      liftIO (_ => setEventInPlace stop)
+      awaitAny [waitEvent hold]))
   left <- liftIO (_ => lineLength sem)
   liftIO (_ => setEventInPlace hold)
-  Done left
+  Done left)
 
 test "a semaphore's line drops the tasks that were cancelled while they waited for a permit" =
   expectEqual 0 (run lineAfterCancel)
@@ -309,15 +311,15 @@ queuedFor sem _ False = withPermit sem (Done ())
 -- cancelled there.  Answers the line as the semaphore has it then, and again
 -- once the permit has gone round the tasks that were left.
 lineAround : List Int -> Async <> ((Int, Int, Int), (Int, Int, Int))
-lineAround cut = defer
+lineAround cut = scope (owner => defer
   sem <- newSemaphore 1
   hold <- liftIO (_ => newEvent ())
   stop <- liftIO (_ => newEvent ())
-  spawn (withPermit sem (awaitAny [waitEvent hold]))
+  Scope.spawn owner (withPermit sem (awaitAny [waitEvent hold]))
   yield
   fold
-    (queued k =>
-      deferThen queued (_ => spawn (queuedFor sem stop (elem k cut))))
+    (queued k => deferThen queued (_ =>
+      Scope.spawn owner (queuedFor sem stop (elem k cut))))
     (Done ())
     [1..=5]
   yieldTimes 4
@@ -327,7 +329,7 @@ lineAround cut = defer
   liftIO (_ => setEventInPlace hold)
   yieldTimes 40
   after <- liftIO (_ => lineState sem)
-  Done (before, after)
+  Done (before, after))
 
 test "a semaphore counts the tasks that gave up in its line, and forgets each as it passes it over" =
   expectEqual ((5, 1, 1), (0, 0, 0)) (run (lineAround [2]))
@@ -456,27 +458,37 @@ runJob sem (Tracker inside peak events) tasks job needs = deferThen (awaitNeeds
   needs) (_ =>
   withPermit sem (tracked inside peak events job))
 
-startJobs : Semaphore ->
+startJobs : Scope ->
+  Semaphore ->
   Tracker ->
   List (Int, List Int) ->
   Async e (M.Map Int (Task Int))
-startJobs sem tracker jobs0 = go (M.fromList []) jobs0
+startJobs owner sem tracker jobs0 = go (M.fromList []) jobs0
   where
     go tasks [] = Done tasks
-    go tasks ((job, needs) :: rest) = deferThen (spawnTask
+    go tasks ((job, needs) :: rest) = deferThen (Scope.spawnTask
+      owner
       (runJob sem tracker tasks job needs)) (t =>
       go (M.insert job t tasks) rest)
 
 -- Starts every job, then answers each job's value in the order of the list.
-runJobs : Tracker -> List (Int, List Int) -> Semaphore -> Async e (List Int)
-runJobs tracker jobs sem = deferThen (startJobs sem tracker jobs) (tasks =>
+runJobs : Scope ->
+  Tracker ->
+  List (Int, List Int) ->
+  Semaphore ->
+  Async e (List Int)
+runJobs owner tracker jobs sem = deferThen (startJobs
+  owner
+  sem
+  tracker
+  jobs) (tasks =>
   concurrent (map (j => awaitJob tasks (fst j)) jobs))
 
 jobRun : Int -> List (Int, List Int) -> (List Int, Int, List Event)
 jobRun permits jobs =
   let tracker = Tracker (Ref 0) (Ref 0) (Ref [])
-  let prog : Async <> (List Int) =
-    deferThen (newSemaphore permits) (runJobs tracker jobs)
+  let prog : Async <> (List Int) = scope (owner =>
+    deferThen (newSemaphore permits) (runJobs owner tracker jobs))
   let values = run prog
   (values, trackerPeak tracker, reverse (trackerEvents tracker))
 

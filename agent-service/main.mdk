@@ -4,6 +4,7 @@
    be absent, and the server still starts. -}
 
 import async.{run}
+import async.scope.{scope}
 import docs_tools.{newLibrary}
 import env as Env
 import fs.{isFile, readFile}
@@ -65,8 +66,8 @@ main =
         "[medaka] cannot serve on standard input and output: \{stdioReason why}"
     Ok stdio =>
       run
-        (deferThen (newSupervisor config) (sup =>
-          serve offer sup jobSettings stdio))
+        (scope (owner => deferThen (newSupervisor owner config) (sup =>
+          serve owner offer sup jobSettings stdio)))
       bestEffort "the process is ending" (release stdio)
 
 -- Where jobs get their temporary directories: where the compiler makes its own.

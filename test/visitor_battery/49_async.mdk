@@ -1,12 +1,15 @@
-import async.{runMain, spawn, await, sleep, liftIO}
+import async.{runMain, await, sleep, liftIO}
+import async.scope.{Scope, scope}
 
-main = runMain (do
-  a <- spawn (do
-    sleep 10
-    pure 1)
-  b <- spawn (do
-    sleep 5
-    pure 2)
-  x <- await a
-  y <- await b
-  liftIO (u => println (x + y)))
+main =
+  runMain
+    (scope (owner => do
+      a <- Scope.spawn owner (do
+        sleep 10
+        pure 1)
+      b <- Scope.spawn owner (do
+        sleep 5
+        pure 2)
+      x <- await a
+      y <- await b
+      liftIO (u => println (x + y))))

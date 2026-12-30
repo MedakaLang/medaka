@@ -10,11 +10,11 @@
    and `test_job_answer` words it. -}
 
 import async.{
-  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, spawn, spawnTask,
-  withPermit
+  Async, Semaphore, awaitAny, await, liftIO, newSemaphore, withPermit
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import bytes.{decodeUtf8Lossy, encodeUtf8}
 import crypto.sha256_fast as Sha256
 import docs_tools.{formOf, textProperty, toolResult}
@@ -136,11 +136,12 @@ jobsStatus jobs =
    job, and ends the job too when the call was to start it: its caller never
    learns the job's name. -}
 export
-callJob : Jobs ->
+callJob : Scope ->
+  Jobs ->
   Json ->
   CancelToken ->
   Async <Clock, Exec, FileRead, FileWrite | e> Outcome
-callJob jobs arguments token = defer
+callJob owner jobs arguments token = defer
   liftIO (_ => forgetOld jobs)
   match readRequest arguments
     Err why => deferPure (refusal jobs why)
@@ -149,7 +150,7 @@ callJob jobs arguments token = defer
       match begun
         Err why => deferPure (refusal jobs why)
         Ok job => defer
-          spawn (runJob jobs job)
+          Scope.spawn owner (runJob jobs job)
           waitFor job waiting token
           if CancelToken.isCancelledNow token then
             cancelJob job
@@ -499,43 +500,45 @@ followed : Process * ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec | e> (Ending, String, String)
-followed process limit token = defer
-  halt <- CancelToken.child token
-  quit <- CancelToken.new ()
-  report <- spawnTask (defer
-    drained <- drainUntil
-      process
-      ChildStdout
-      (Some reportLimit)
-      Deadline.never
-      quit
-    match drained
-      Ok (DrainLimited _) => CancelToken.cancel halt
-      _ => deferPure ()
-    deferPure drained)
-  complaints <- spawnTask (lastWords process quit)
-  waited <- waitUntil process limit halt
-  match waited
-    Ok (ChildExited _) => deferPure ()
-    _ => stopProcess process
-  -- A process that left the group can hold the pipes open for ever.
-  read <- CancelToken.new ()
-  spawn (defer
-    grace <- Deadline.after (seconds 2)
-    awaitAny [Deadline.wait grace, CancelToken.wait read]
-    CancelToken.cancel quit)
-  drained <- await report
-  said <- await complaints
-  CancelToken.cancel read
-  liftIO (_ => bestEffort "a released process is released" (dispose process))
-  let ending = match (waited, drained)
-    (Ok (ChildExited status), _) => Ended (exitText status) (status == Exited 0)
-    (Ok WaitTimedOut, _) => OutOfTime
-    (Ok WaitCancelled, Ok (DrainLimited _)) if not
-      (CancelToken.isCancelledNow token) => TooLong reportLimit
-    (Ok WaitCancelled, _) => Cancelled
-    (Err why, _) => NotRun "its end was lost: \{display why}"
-  deferPure (ending, drainedText drained, said)
+followed process limit token = scope
+  (owner => defer
+    halt <- CancelToken.child token
+    quit <- CancelToken.new ()
+    report <- Scope.spawnTask owner (defer
+      drained <- drainUntil
+        process
+        ChildStdout
+        (Some reportLimit)
+        Deadline.never
+        quit
+      match drained
+        Ok (DrainLimited _) => CancelToken.cancel halt
+        _ => deferPure ()
+      deferPure drained)
+    complaints <- Scope.spawnTask owner (lastWords process quit)
+    waited <- waitUntil process limit halt
+    match waited
+      Ok (ChildExited _) => deferPure ()
+      _ => stopProcess process
+    -- A process that left the group can hold the pipes open for ever.
+    read <- CancelToken.new ()
+    Scope.spawn owner (defer
+      grace <- Deadline.after (seconds 2)
+      awaitAny [Deadline.wait grace, CancelToken.wait read]
+      CancelToken.cancel quit)
+    drained <- await report
+    said <- await complaints
+    CancelToken.cancel read
+    liftIO (_ => bestEffort "a released process is released" (dispose process))
+    let ending = match (waited, drained)
+      (Ok (ChildExited status), _) =>
+        Ended (exitText status) (status == Exited 0)
+      (Ok WaitTimedOut, _) => OutOfTime
+      (Ok WaitCancelled, Ok (DrainLimited _)) if not
+        (CancelToken.isCancelledNow token) => TooLong reportLimit
+      (Ok WaitCancelled, _) => Cancelled
+      (Err why, _) => NotRun "its end was lost: \{display why}"
+    deferPure (ending, drainedText drained, said))
 
 drainedText : Result e DrainResult -> String
 drainedText (Ok (Drained bytes)) = decodeUtf8Lossy bytes

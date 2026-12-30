@@ -1,7 +1,8 @@
 -- Tests for `stdlib/async/cancel_token.mdk`.
 
-import async.{Async, awaitAny, liftIO, run, spawn, yield}
+import async.{Async, awaitAny, liftIO, run, yield}
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope, scope}
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 
 test "a new token is not cancelled" =
@@ -70,17 +71,18 @@ wakeOn : (CancelToken -> Async <> CancelToken) -> (List String, List String)
 wakeOn pick =
   let log = Ref []
   let before = Ref []
-  let prog : Async <> Unit = defer
+  let prog : Async <> Unit = scope (owner => defer
     parent <- CancelToken.new ()
     token <- pick parent
-    _ <- spawn
+    _ <- Scope.spawn
+      owner
       (deferThen (awaitAny [CancelToken.wait token]) (_ => liftIO (_ =>
         log := "woke" :: !log)))
     _ <- yield
     _ <- yield
     _ <- yield
     _ <- liftIO (_ => before := !log)
-    CancelToken.cancel parent
+    CancelToken.cancel parent)
   let _ = run prog
   (!before, !log)
 

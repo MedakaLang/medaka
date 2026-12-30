@@ -1,6 +1,6 @@
 import async.{
-  Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await, until,
-  timeout, waitEvent, newEvent, setEventInPlace, awaitAny, finally
+  Async, run, sleep, liftIO, yield, concurrent, await, until, timeout,
+  waitEvent, newEvent, setEventInPlace, awaitAny, finally
 }
 import async as Async
 import int as Int
@@ -12,6 +12,7 @@ import process.{
   workDirAt, workDirPath
 }
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope, scope}
 import async.deadline.{Deadline}
 import process_async.{
   startUntil, waitUntil, WaitResult(..), readUntil, ReadResult(..), writeUntil,
@@ -194,9 +195,10 @@ test "cancellation wakes a parked read" =
   let result = match started
     Ok (Started p) =>
       let token = run (CancelToken.new ())
-      let reading = deferThen (spawn
+      let reading = scope (owner => deferThen (Scope.spawn
+        owner
         (deferThen (sleep (millis 20)) (_ => CancelToken.cancel token))) (_ =>
-        readUntil p ChildStdout 100 deadline token)
+        readUntil p ChildStdout 100 deadline token))
       let read = run reading
       let closed = closeStdin p
       let exited = run (waitUntil p deadline CancelToken.never)
@@ -238,9 +240,10 @@ test "backpressured cancellation retains its committed prefix" =
     Ok (Started p) =>
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 1000000 "x")
-      let writing = deferThen (spawn
+      let writing = scope (owner => deferThen (Scope.spawn
+        owner
         (deferThen (sleep (millis 100)) (_ => CancelToken.cancel token))) (_ =>
-        writeUntil p bytes deadline token)
+        writeUntil p bytes deadline token))
       let written = run writing
       let closed = closeStdin p
       let observed =
@@ -277,8 +280,10 @@ test "continuous writable progress yields to cancellation" =
       let token = run (CancelToken.new ())
       let bytes = encodeUtf8 (repeat 10000000 "x")
       let cancelTask = deferThen (yieldSteps 30) (_ => CancelToken.cancel token)
-      let writing =
-        deferThen (spawn cancelTask) (_ => writeUntil p bytes deadline token)
+      let writing = scope (owner => deferThen (Scope.spawn
+        owner
+        cancelTask) (_ =>
+        writeUntil p bytes deadline token))
       let written = run writing
       let closed = closeStdin p
       let exited = run (waitUntil p deadline CancelToken.never)
@@ -368,7 +373,10 @@ test "a backpressured worker does not prevent another worker or status progress"
         token) (outcome => liftIO (_ => match outcome
         Ok (WriteCancelled n) => offset := n
         _ => ()))
-      let concurrent = deferThen (spawn writing) (_ => deferThen (spawn
+      let concurrent = scope (owner => deferThen (Scope.spawn
+        owner
+        writing) (_ => deferThen (Scope.spawn
+        owner
         (deferThen (sleep (millis 20)) (_ => liftIO (_ =>
           status := True)))) (_ => deferThen (writeUntil
         b
@@ -387,7 +395,7 @@ test "a backpressured worker does not prevent another worker or status progress"
               (Ok (Written 5), Ok (Read bytes)) =>
                 decodeUtf8 bytes == Some "ready"
               _ => False))) (_ =>
-        CancelToken.cancel token))))))
+        CancelToken.cancel token)))))))
       run concurrent
       let closedA = closeStdin a
       let closedB = closeStdin b
@@ -556,9 +564,9 @@ drainShell script limit ms prepare =
     Ok (Started p) =>
       let drained =
         run
-          (deferThen (CancelToken.new ()) (token => deferThen (spawn
-            (prepare token)) (_ =>
-            drainUntil p ChildStdout limit deadline token)))
+          (scope (owner => deferThen (CancelToken.new
+            ()) (token => deferThen (Scope.spawn owner (prepare token)) (_ =>
+            drainUntil p ChildStdout limit deadline token))))
       let later = run (Deadline.after (millis 2000))
       bestEffort
         "the child is killed only to clean up"
@@ -581,12 +589,13 @@ cancelledLaunch dir turns =
   }
   let outcome =
     run
-      (deferThen (spawn
+      (scope (owner => deferThen (Scope.spawn
+        owner
         (deferThen (yieldSteps turns) (_ => liftIO (_ =>
           setEventInPlace stop)))) (_ =>
         until
           (waitEvent stop)
-          (startUntil "/bin/sh" opts deadline CancelToken.never)))
+          (startUntil "/bin/sh" opts deadline CancelToken.never))))
   match outcome
     None => Ok "cancelled"
     Some (Ok (Started p)) => match (
@@ -746,13 +755,15 @@ test "draining both streams in tasks of their own collects a child that fills bo
   let token = CancelToken.never
   let collected = match run (startUntil "/bin/sh" opts deadline token)
     Ok (Started p) =>
-      let run = deferThen (spawnTask
+      let run = scope (owner => deferThen (Scope.spawnTask
+        owner
         (drainUntil
           p
           ChildStdout
           None
           deadline
-          token)) (outTask => deferThen (spawnTask
+          token)) (outTask => deferThen (Scope.spawnTask
+        owner
         (drainUntil
           p
           ChildStderr
@@ -762,7 +773,7 @@ test "draining both streams in tasks of their own collects a child that fills bo
         p
         deadline
         token) (ended => deferThen (await outTask) (out => deferThen (await
-        errTask) (err => deferPure (ended, out, err))))))
+        errTask) (err => deferPure (ended, out, err)))))))
       let answer = Async.run run
       bestEffort "the child is already collected" (dispose p)
       match answer
@@ -836,14 +847,17 @@ test "a write begun by a cancelled task sends nothing though the pipe has room" 
 -- A write of its own tag to the child, begun `wait` steps into a region that
 -- is cut after `cut` steps: the tag when the region answered that the write
 -- finished.
-cutWrite : Process p ->
+cutWrite : Scope ->
+  Process p ->
   Deadline ->
   (Int, Int) ->
   Async <Clock, Exec p | e> (Option String)
-cutWrite p deadline (cut, wait) = defer
+cutWrite owner p deadline (cut, wait) = defer
   let tag = "[\{debug cut}.\{debug wait}]"
   stop <- liftIO (_ => newEvent ())
-  spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  Scope.spawn
+    owner
+    (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
   answer <- until
     (waitEvent stop)
     (deferThen (idle wait) (_ =>
@@ -853,15 +867,16 @@ cutWrite p deadline (cut, wait) = defer
     _ => None)
 
 -- The answers of `cutWrite` at each of `turns`, the last first.
-cutWrites : Process p ->
+cutWrites : Scope ->
+  Process p ->
   Deadline ->
   List (Int, Int) ->
   Async <Clock, Exec p | e> (List (Option String))
-cutWrites p deadline turns = go turns []
+cutWrites owner p deadline turns = go turns []
   where
     go [] seen = deferPure seen
     go (at :: rest) seen =
-      deferThen (cutWrite p deadline at) (tag => go rest (tag :: seen))
+      deferThen (cutWrite owner p deadline at) (tag => go rest (tag :: seen))
 
 -- Every cut and start up to 12 steps.  Each tag fits the pipe at once, so a
 -- write has put its whole tag in the pipe or nothing.  What the child echoes
@@ -874,7 +889,7 @@ test "a pipe write cut at any turn has reached the child exactly when it answere
   match started
     Ok (Started p) =>
       let turns = flatMap (cut => map (wait => (cut, wait)) [0..=12]) [0..=12]
-      let seen = run (cutWrites p deadline turns)
+      let seen = run (scope (owner => cutWrites owner p deadline turns))
       let closed = closeStdin p
       let echoed =
         run (drainUntil p ChildStdout None deadline CancelToken.never)
@@ -943,36 +958,43 @@ spinning rounds =
 -- cancels the token starts `start` steps in: over the three, the finalizer
 -- falls in every turn there is between two looks of the write.  The answer
 -- the writing task got, when it got one.
-tokenWrite : Process p ->
+tokenWrite : Scope ->
+  Process p ->
   String ->
   (Int, Int, Int) ->
   Async <Clock, Exec p | e> (Option String)
-tokenWrite p message (cut, wait, start) = defer
+tokenWrite owner p message (cut, wait, start) = defer
   got <- liftIO (_ => Ref None)
   stop <- liftIO (_ => newEvent ())
   token <- CancelToken.new ()
-  spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
-  _ <- until (waitEvent stop) (defer
-    spawn
-      (deferThen (idle start) (_ =>
-        finally (spinning 400) (CancelToken.cancel token)))
-    idle wait
-    answer <- writeUntil p (encodeUtf8 message) Deadline.never token
-    liftIO (_ => got := Some (debug answer)))
+  Scope.spawn
+    owner
+    (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  _ <- until
+    (waitEvent stop)
+    (scope (inner => defer
+      Scope.spawn
+        inner
+        (deferThen (idle start) (_ =>
+          finally (spinning 400) (CancelToken.cancel token)))
+      idle wait
+      answer <- writeUntil p (encodeUtf8 message) Deadline.never token
+      liftIO (_ => got := Some (debug answer))))
   liftIO (_ => !got)
 
 -- `tokenWrite` at each of `turns`: each with the message it wrote, the last
 -- first.  A message is the turn's own tag, or empty when `tagged` is not set.
-tokenWrites : Process p ->
+tokenWrites : Scope ->
+  Process p ->
   Bool ->
   List (Int, Int, Int) ->
   Async <Clock, Exec p | e> (List (String, Option String))
-tokenWrites p tagged turns = go turns []
+tokenWrites owner p tagged turns = go turns []
   where
     go [] seen = deferPure seen
     go (at :: rest) seen =
       let message = if tagged then debug at else ""
-      deferThen (tokenWrite p message at) (answer =>
+      deferThen (tokenWrite owner p message at) (answer =>
         go rest ((message, answer) :: seen))
 
 -- A write under a token is told that the token was cancelled only by a task
@@ -992,8 +1014,8 @@ test "a pipe write cancelled with the task that cancels its token does not answe
               (wait => map (start => (cut, wait, start)) [0..=5])
               [0..=10])
           [0..=20]
-      let seen = run (tokenWrites p True turns)
-      let empty = run (tokenWrites p False turns)
+      let seen = run (scope (owner => tokenWrites owner p True turns))
+      let empty = run (scope (owner => tokenWrites owner p False turns))
       let closed = closeStdin p
       let echoed =
         run (drainUntil p ChildStdout None deadline CancelToken.never)
@@ -1026,17 +1048,19 @@ test "a pipe write cancelled with the task that cancels its token does not answe
 -- would not allow, and then a write of 4 MiB, 64 chunks, in a region that is
 -- cut a few steps in: whether that write answered.
 pacedWriteCut : Process p -> Deadline -> Async <Clock, Exec p | e> Bool
-pacedWriteCut p deadline = defer
+pacedWriteCut p deadline = scope (owner => defer
   _ <- writeUntil p (encodeUtf8 (repeat 1048576 "x")) deadline CancelToken.never
   done <- liftIO (_ => Ref False)
   stop <- liftIO (_ => newEvent ())
-  spawn (pacer done)
-  spawn (deferThen (idle 4) (_ => liftIO (_ => setEventInPlace stop)))
+  Scope.spawn owner (pacer done)
+  Scope.spawn
+    owner
+    (deferThen (idle 4) (_ => liftIO (_ => setEventInPlace stop)))
   answer <- until
     (waitEvent stop)
     (writeUntil p (encodeUtf8 (repeat 4194304 "x")) deadline CancelToken.never)
   liftIO (_ => done := True)
-  deferPure (isSome answer)
+  deferPure (isSome answer))
 
 -- The child counts what it is sent.  With the pacer it has emptied the pipe
 -- by each look of the writer, so the writer never parks and only the test of

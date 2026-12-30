@@ -1,5 +1,5 @@
 # META
-source_lines=551
+source_lines=572
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/async/scope.mdk` and for `async.race`, which is built on
@@ -12,7 +12,6 @@ import async.{
   Async,
   awaitAny,
   bracket,
-  concurrent,
   finally,
   liftIO,
   newEvent,
@@ -20,7 +19,6 @@ import async.{
   run,
   setEventInPlace,
   shield,
-  spawn,
   until,
   waitEvent,
   yield,
@@ -237,49 +235,26 @@ test "Scope.join begun by a cancelled task ends there" =
           note log "after the join")))
   expectEqual (None, []) (got, !log)
 
-test "a task that a task of a scope starts with spawn is not the scope's, which does not wait for it" =
-  let log = Ref []
-  let free = deferThen (idle 8) (_ => note log "free task ended")
-  run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => Scope.spawn owner (spawn free))))
-  expectEqual ["scope answered", "free task ended"] (reverse !log)
-
--- The task the element starts is the region's, as it was before `concurrent`
--- was a scope: the region waits for it.
-test "a task that an element of concurrent starts with spawn belongs to the region around the concurrent" =
-  let log = Ref []
-  let free = deferThen (idle 30) (_ => note log "free task ended")
-  let got =
-    run
-      (thenNote
-        log
-        "region answered"
-        (until (waitEvent (newEvent ())) (concurrent [spawn free])))
-  expectEqual
-    (Some [()], ["free task ended", "region answered"])
-    (got, reverse !log)
-
--- The scope's one task says `gone` and takes `k` more steps.  A task outside
--- the scope spawns through it on hearing that.
+-- The scope's one task says `gone` and takes `k` more steps.  A task of the
+-- scope around it spawns through it on hearing that.
 outsideSpawn : Int -> List String
 outsideSpawn k =
   let log = Ref []
   let gone = newEvent ()
   let late = deferThen (idle 9) (_ => note log "late task ended")
   run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => defer
-        Scope.spawn
-          owner
-          (deferThen (liftIO (_ => setEventInPlace gone)) (_ => idle k))
-        spawn
-          (deferThen (awaitAny [waitEvent gone]) (_ =>
-            Scope.spawn owner late)))))
+    (scope (outer =>
+      thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn
+            owner
+            (deferThen (liftIO (_ => setEventInPlace gone)) (_ => idle k))
+          Scope.spawn
+            outer
+            (deferThen (awaitAny [waitEvent gone]) (_ =>
+              Scope.spawn owner late))))))
   reverse !log
 
 -- At the smallest `k` here the spawn falls between the end of the scope's
@@ -292,21 +267,22 @@ test "a task spawned through a scope from outside as its last task ends is waite
       (k => outsideSpawn k /= ["late task ended", "scope answered"])
       [3..=8])
 
--- The scope's one task takes six steps.  A task outside the scope spawns
--- through it after `n`, and the body joins the scope.
+-- The scope's one task takes six steps.  A task of the scope around it
+-- spawns through it after `n`, and the body joins the scope.
 joinedLate : Int -> List String
 joinedLate n =
   let log = Ref []
   let late = deferThen (idle 9) (_ => note log "late task ended")
   run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => defer
-        Scope.spawn owner (idle 6)
-        spawn (deferThen (idle n) (_ => Scope.spawn owner late))
-        Scope.join owner
-        note log "joined")))
+    (scope (outer =>
+      thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn owner (idle 6)
+          Scope.spawn outer (deferThen (idle n) (_ => Scope.spawn owner late))
+          Scope.join owner
+          note log "joined"))))
   reverse !log
 
 -- From the fourth `n` on, the scope's task has ended by the time of the spawn,
@@ -360,6 +336,51 @@ test "Scope.cancel ends the tasks of a scope under shield" =
           Scope.cancel owner
           deferPure 7)))
   expectEqual (7, ["task released"]) (got, !log)
+
+-- A task that takes its time, and says whether it finished or was cut short:
+-- "outside released" alone is a task that was cancelled.
+outsider : Ref (List String) -> Async e Unit
+outsider log =
+  finally
+    (deferThen (yields 40) (_ => note log "outside finished"))
+    (note log "outside released")
+
+test "a task started inside an until through a scope from outside is not cut with the until" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        got <- cutAfter 6 (defer
+          Scope.spawn owner (outsider log)
+          forever ()
+          deferPure 7)
+        note log "region answered"
+        deferPure got))
+  expectEqual
+    (None, ["region answered", "outside finished", "outside released"])
+    (got, reverse !log)
+
+test "a task started under a shield through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        shield (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
+
+test "a task started in a finalizer through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        finally (deferPure ()) (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
 
 -- A task that takes something, holds it through `work`, and takes five
 -- steps to give it back.
@@ -555,7 +576,7 @@ test "a race cut from outside cancels every racer and does not answer" =
   expectEqual (None, ["a released", "b released"]) (got, sort !log)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "bracket" false) (mem "concurrent" false) (mem "finally" false) (mem "liftIO" false) (mem "newEvent" false) (mem "race" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "spawn" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "bracket" false) (mem "finally" false) (mem "liftIO" false) (mem "newEvent" false) (mem "race" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseName ("async" "task")))
@@ -587,17 +608,20 @@ test "a race cut from outside cancels every racer and does not answer" =
 (DTest false "Scope.join waits for the tasks, and the scope takes more afterwards" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (ELam ((PVar "s")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 5)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (EVar "s")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "first"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "second"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined again")))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "third"))))))))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "first")) (ELit (LString "joined")) (ELit (LString "second")) (ELit (LString "joined again")) (ELit (LString "third")) (ELit (LString "scope answered")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))
 (DTest false "a scope begun by a cancelled task does not start" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "cancelledBefore") (EApp (EVar "scope") (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "body ran")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
 (DTest false "Scope.join begun by a cancelled task ends there" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "after the join")))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
-(DTest false "a task that a task of a scope starts with spawn is not the scope's, which does not wait for it" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "free") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 8)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "free task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "spawn") (EVar "free")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "scope answered")) (ELit (LString "free task ended")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))
-(DTest false "a task that an element of concurrent starts with spawn belongs to the region around the concurrent" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "free") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 30)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "free task ended")))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "region answered"))) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EApp (EVar "newEvent") (ELit LUnit)))) (EApp (EVar "concurrent") (EListLit (EApp (EVar "spawn") (EVar "free")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit LUnit))) (EListLit (ELit (LString "free task ended")) (ELit (LString "region answered"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTypeSig false "outsideSpawn" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "outsideSpawn" ((PVar "k")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "gone") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "late") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "gone"))))) (ELam (PWild) (EApp (EVar "idle") (EVar "k")))))) (ELam (PWild) (EApp (EVar "spawn") (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "gone"))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
+(DFunDef false "outsideSpawn" ((PVar "k")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "gone") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "late") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "gone"))))) (ELam (PWild) (EApp (EVar "idle") (EVar "k")))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "gone"))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
 (DTest false "a task spawned through a scope from outside as its last task ends is waited for" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "k")) (EBinOp "/=" (EApp (EVar "outsideSpawn") (EVar "k")) (EListLit (ELit (LString "late task ended")) (ELit (LString "scope answered")))))) (ERangeList (ELit (LInt 3)) (ELit (LInt 8)) true))))
 (DTypeSig false "joinedLate" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "joinedLate" ((PVar "n")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "late") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 6))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "n"))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
+(DFunDef false "joinedLate" ((PVar "n")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "late") (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 6))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "n"))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
 (DTest false "Scope.join waits for a task spawned from outside before the join has looked again" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EVar "joinedLate") (EVar "n")) (EListLit (ELit (LString "late task ended")) (ELit (LString "joined")) (ELit (LString "scope answered")))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true))))
 (DTest false "cancelling a scope cancels the tasks of a scope that one of its tasks opened" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "inner") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "inner task released")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "inner body went on")))))))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "inner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "inner task released"))))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
 (DTest false "a scope under shield keeps its tasks through the cancellation around it" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (EApp (EApp (EVar "finally") (EApp (EApp (EVar "deferThen") (EApp (EVar "yields") (ELit (LInt 12)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "task finished")))))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "task released"))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (ELit (LInt 4))) (EApp (EVar "shield") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "work"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EListLit (ELit (LString "task finished")) (ELit (LString "task released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTest false "Scope.cancel ends the tasks of a scope under shield" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "shield") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EApp (EVar "slowly") (EVar "log")) (ELit (LString "task released")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7)))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "task released"))))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
+(DTypeSig false "outsider" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "outsider" ((PVar "log")) (EApp (EApp (EVar "finally") (EApp (EApp (EVar "deferThen") (EApp (EVar "yields") (ELit (LInt 40)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "outside finished")))))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "outside released")))))
+(DTest false "a task started inside an until through a scope from outside is not cut with the until" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "cutAfter") (ELit (LInt 6))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7))))))))) (ELam ((PVar "got")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "region answered")))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "got")))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit (ELit (LString "region answered")) (ELit (LString "outside finished")) (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
+(DTest false "a task started under a shield through a scope from outside is cancelled with that scope" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "shield") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
+(DTest false "a task started in a finalizer through a scope from outside is cancelled with that scope" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "finally") (EApp (EVar "deferPure") (ELit LUnit))) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTypeSig false "holder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "holder" ((PVar "log") (PVar "i") (PVar "work")) (EApp (EApp (EApp (EVar "bracket") (EApp (EApp (EVar "note") (EVar "log")) (EBinOp "++" (EBinOp "++" (ELit (LString "took ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "i")))) (ELit (LString ""))))) (ELam (PWild) (EApp (EApp (EVar "slowly") (EVar "log")) (EBinOp "++" (EBinOp "++" (ELit (LString "gave ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "i")))) (ELit (LString "")))))) (ELam (PWild) (EVar "work"))))
 (DTypeSig false "held" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
@@ -627,7 +651,7 @@ test "a race cut from outside cancels every racer and does not answer" =
 (DTest false "a race cut from outside cancels every racer and does not answer" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "racer") (ELam ((PVar "s")) (EApp (EApp (EVar "finally") (EApp (EApp (EVar "deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "s"))))) (EApp (EApp (EVar "note") (EVar "log")) (EVar "s"))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (ELit (LInt 6))) (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "race answered"))) (EApp (EVar "race") (EListLit (EApp (EVar "racer") (ELit (LString "a released"))) (EApp (EVar "racer") (ELit (LString "b released"))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit (ELit (LString "a released")) (ELit (LString "b released"))))) (ETuple (EVar "got") (EApp (EVar "sort") (EUnOp "!" (EVar "log"))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "bracket" false) (mem "concurrent" false) (mem "finally" false) (mem "liftIO" false) (mem "newEvent" false) (mem "race" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "spawn" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "awaitAny" false) (mem "bracket" false) (mem "finally" false) (mem "liftIO" false) (mem "newEvent" false) (mem "race" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
 (DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseName ("async" "task")))
@@ -659,17 +683,20 @@ test "a race cut from outside cancels every racer and does not answer" =
 (DTest false "Scope.join waits for the tasks, and the scope takes more afterwards" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (ELam ((PVar "s")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 5)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (EVar "s")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "first"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "second"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined again")))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "work") (ELit (LString "third"))))))))))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "first")) (ELit (LString "joined")) (ELit (LString "second")) (ELit (LString "joined again")) (ELit (LString "third")) (ELit (LString "scope answered")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))
 (DTest false "a scope begun by a cancelled task does not start" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "cancelledBefore") (EApp (EVar "scope") (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "body ran")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
 (DTest false "Scope.join begun by a cancelled task ends there" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "after the join")))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
-(DTest false "a task that a task of a scope starts with spawn is not the scope's, which does not wait for it" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "free") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 8)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "free task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "spawn") (EVar "free")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LString "scope answered")) (ELit (LString "free task ended")))) (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))
-(DTest false "a task that an element of concurrent starts with spawn belongs to the region around the concurrent" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "free") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 30)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "free task ended")))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "region answered"))) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EApp (EVar "newEvent") (ELit LUnit)))) (EApp (EVar "concurrent") (EListLit (EApp (EVar "spawn") (EVar "free")))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (EListLit (ELit LUnit))) (EListLit (ELit (LString "free task ended")) (ELit (LString "region answered"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTypeSig false "outsideSpawn" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "outsideSpawn" ((PVar "k")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "gone") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "late") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "gone"))))) (ELam (PWild) (EApp (EVar "idle") (EVar "k")))))) (ELam (PWild) (EApp (EVar "spawn") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "gone"))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
+(DFunDef false "outsideSpawn" ((PVar "k")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "gone") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "late") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "gone"))))) (ELam (PWild) (EApp (EVar "idle") (EVar "k")))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "gone"))))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
 (DTest false "a task spawned through a scope from outside as its last task ends is waited for" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "k")) (EBinOp "/=" (EApp (EVar "outsideSpawn") (EVar "k")) (EListLit (ELit (LString "late task ended")) (ELit (LString "scope answered")))))) (ERangeList (ELit (LInt 3)) (ELit (LInt 8)) true))))
 (DTypeSig false "joinedLate" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "joinedLate" ((PVar "n")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "late") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 6))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "n"))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
+(DFunDef false "joinedLate" ((PVar "n")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "late") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 9)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "late task ended")))))) (DoExpr (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EApp (EVar "thenNote") (EVar "log")) (ELit (LString "scope answered"))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 6))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "n"))) (ELam (PWild) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "late")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.join") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "joined")))))))))))))))) (DoExpr (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))
 (DTest false "Scope.join waits for a task spawned from outside before the join has looked again" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EVar "joinedLate") (EVar "n")) (EListLit (ELit (LString "late task ended")) (ELit (LString "joined")) (ELit (LString "scope answered")))))) (ERangeList (ELit (LInt 0)) (ELit (LInt 6)) true))))
 (DTest false "cancelling a scope cancels the tasks of a scope that one of its tasks opened" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "inner") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "inner task released")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "inner body went on")))))))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "inner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "inner task released"))))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
 (DTest false "a scope under shield keeps its tasks through the cancellation around it" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "work") (EApp (EApp (EVar "finally") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yields") (ELit (LInt 12)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "task finished")))))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "task released"))))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (ELit (LInt 4))) (EApp (EVar "shield") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EVar "work"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 7))) (EListLit (ELit (LString "task finished")) (ELit (LString "task released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTest false "Scope.cancel ends the tasks of a scope under shield" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "shield") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EApp (EVar "slowly") (EVar "log")) (ELit (LString "task released")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7)))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "task released"))))) (ETuple (EVar "got") (EUnOp "!" (EVar "log")))))))
+(DTypeSig false "outsider" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "outsider" ((PVar "log")) (EApp (EApp (EVar "finally") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "yields") (ELit (LInt 40)))) (ELam (PWild) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "outside finished")))))) (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "outside released")))))
+(DTest false "a task started inside an until through a scope from outside is not cut with the until" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "cutAfter") (ELit (LInt 6))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))))))) (ELam ((PVar "got")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "region answered")))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "got")))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit (ELit (LString "region answered")) (ELit (LString "outside finished")) (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
+(DTest false "a task started under a shield through a scope from outside is cancelled with that scope" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "shield") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
+(DTest false "a task started in a finalizer through a scope from outside is cancelled with that scope" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "finally") (EApp (EMethodRef "deferPure") (ELit LUnit))) (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "outsider") (EVar "log"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7))))))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (ELit (LInt 7)) (EListLit (ELit (LString "outside released"))))) (ETuple (EVar "got") (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))))))))
 (DTypeSig false "holder" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "holder" ((PVar "log") (PVar "i") (PVar "work")) (EApp (EApp (EApp (EVar "bracket") (EApp (EApp (EVar "note") (EVar "log")) (EBinOp "++" (EBinOp "++" (ELit (LString "took ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "i")))) (ELit (LString ""))))) (ELam (PWild) (EApp (EApp (EVar "slowly") (EVar "log")) (EBinOp "++" (EBinOp "++" (ELit (LString "gave ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "i")))) (ELit (LString "")))))) (ELam (PWild) (EVar "work"))))
 (DTypeSig false "held" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))

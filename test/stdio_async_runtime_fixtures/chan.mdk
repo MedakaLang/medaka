@@ -1,4 +1,5 @@
-import async.{Async, spawn, sleep, liftIO, yield}
+import async.{Async, sleep, liftIO, yield}
+import async.scope.{Scope, scope}
 import bytes.{Bytes, drop, encodeUtf8, fromArrayAssumeByteDomain}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -62,8 +63,8 @@ flood channel =
       _ => note "go-signal-failed")))
     _ => note "no-timeout"))
 
-ticks : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-ticks channel = defer
+ticks : Scope -> Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+ticks owner channel = defer
   token <- CancelToken.new ()
   let ticker i =
     if i == 0 then
@@ -71,7 +72,7 @@ ticks channel = defer
     else
       deferThen (note "tick") (_ => deferThen (sleep (millis 20)) (_ =>
         ticker (i - 1)))
-  deferThen (spawn (ticker 5)) (_ => deferThen (Deadline.after
+  deferThen (Scope.spawn owner (ticker 5)) (_ => deferThen (Deadline.after
     (millis 20000)) (deadline => deferThen (readUntil
     channel
     16
@@ -80,8 +81,8 @@ ticks channel = defer
     Ok ReadCancelled => note "read-cancelled"
     _ => note "read-not-cancelled")))
 
-starve : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-starve channel =
+starve : Scope -> Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+starve owner channel =
   let turns = Ref 0
   let finished = Ref False
   let ticker _ = deferThen yield (_ =>
@@ -89,7 +90,7 @@ starve channel =
       deferPure ()
     else
       deferThen (liftIO (_ => turns := !turns + 1)) (_ => ticker ()))
-  deferThen (spawn (ticker ())) (_ => deferThen (Deadline.after
+  deferThen (Scope.spawn owner (ticker ())) (_ => deferThen (Deadline.after
     (millis 20000)) (deadline => deferThen (writeUntil
     channel
     (pattern 32768)
@@ -261,8 +262,8 @@ main = match args ()
           bestEffort "the verdict is the earlier output" (release channel)))
         "flood" => deferThen (flood channel) (_ => liftIO (_ =>
           bestEffort "the verdict is the earlier output" (release channel)))
-        "ticks" => ticks channel
-        "starve" => starve channel
+        "ticks" => scope (owner => ticks owner channel)
+        "starve" => scope (owner => starve owner channel)
         "edges" => phases channel
         _ => note "unknown-mode"
       Async.run run

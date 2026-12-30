@@ -42,7 +42,7 @@ def grade(root, out, rows):
     # guard on the live tree; the fresh-run pins above are what this replay grades.
     require(by['source_pins']['compiler_sha256'] == digest(root / 'medaka'), 'compiler binary pin')
     patches = by['scratch_patches']['files']
-    expected_patch = {'stdlib/runtime.mdk', 'compiler/backend/extern_catalog.mdk', 'compiler/types/runtime_abi_data.mdk', 'compiler/backend/llvm_emit.mdk', 'runtime/medaka_rt.c', 'compiler/backend/llvm_preamble.mdk'}
+    expected_patch = {'stdlib/runtime.mdk', 'compiler/backend/extern_catalog.mdk', 'compiler/types/runtime_abi_data.mdk', 'compiler/backend/llvm_emit_expr.mdk', 'runtime/medaka_rt.c', 'compiler/backend/llvm_preamble.mdk'}
     require(len(patches) == len(expected_patch) and {p['source'] for p in patches} == expected_patch, 'patch identities')
     for p in patches:
         require(p['before'] == digest(root / p['source']) and p['after'] == digest(out / p['transformed']) and p['patch_sha256'] == digest(out / p['patch']), 'patch bytes')

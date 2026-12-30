@@ -8,7 +8,6 @@ import async.{
   Async,
   awaitAny,
   bracket,
-  concurrent,
   finally,
   liftIO,
   newEvent,
@@ -16,7 +15,6 @@ import async.{
   run,
   setEventInPlace,
   shield,
-  spawn,
   until,
   waitEvent,
   yield,
@@ -233,49 +231,26 @@ test "Scope.join begun by a cancelled task ends there" =
           note log "after the join")))
   expectEqual (None, []) (got, !log)
 
-test "a task that a task of a scope starts with spawn is not the scope's, which does not wait for it" =
-  let log = Ref []
-  let free = deferThen (idle 8) (_ => note log "free task ended")
-  run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => Scope.spawn owner (spawn free))))
-  expectEqual ["scope answered", "free task ended"] (reverse !log)
-
--- The task the element starts is the region's, as it was before `concurrent`
--- was a scope: the region waits for it.
-test "a task that an element of concurrent starts with spawn belongs to the region around the concurrent" =
-  let log = Ref []
-  let free = deferThen (idle 30) (_ => note log "free task ended")
-  let got =
-    run
-      (thenNote
-        log
-        "region answered"
-        (until (waitEvent (newEvent ())) (concurrent [spawn free])))
-  expectEqual
-    (Some [()], ["free task ended", "region answered"])
-    (got, reverse !log)
-
--- The scope's one task says `gone` and takes `k` more steps.  A task outside
--- the scope spawns through it on hearing that.
+-- The scope's one task says `gone` and takes `k` more steps.  A task of the
+-- scope around it spawns through it on hearing that.
 outsideSpawn : Int -> List String
 outsideSpawn k =
   let log = Ref []
   let gone = newEvent ()
   let late = deferThen (idle 9) (_ => note log "late task ended")
   run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => defer
-        Scope.spawn
-          owner
-          (deferThen (liftIO (_ => setEventInPlace gone)) (_ => idle k))
-        spawn
-          (deferThen (awaitAny [waitEvent gone]) (_ =>
-            Scope.spawn owner late)))))
+    (scope (outer =>
+      thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn
+            owner
+            (deferThen (liftIO (_ => setEventInPlace gone)) (_ => idle k))
+          Scope.spawn
+            outer
+            (deferThen (awaitAny [waitEvent gone]) (_ =>
+              Scope.spawn owner late))))))
   reverse !log
 
 -- At the smallest `k` here the spawn falls between the end of the scope's
@@ -288,21 +263,22 @@ test "a task spawned through a scope from outside as its last task ends is waite
       (k => outsideSpawn k /= ["late task ended", "scope answered"])
       [3..=8])
 
--- The scope's one task takes six steps.  A task outside the scope spawns
--- through it after `n`, and the body joins the scope.
+-- The scope's one task takes six steps.  A task of the scope around it
+-- spawns through it after `n`, and the body joins the scope.
 joinedLate : Int -> List String
 joinedLate n =
   let log = Ref []
   let late = deferThen (idle 9) (_ => note log "late task ended")
   run
-    (thenNote
-      log
-      "scope answered"
-      (scope (owner => defer
-        Scope.spawn owner (idle 6)
-        spawn (deferThen (idle n) (_ => Scope.spawn owner late))
-        Scope.join owner
-        note log "joined")))
+    (scope (outer =>
+      thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn owner (idle 6)
+          Scope.spawn outer (deferThen (idle n) (_ => Scope.spawn owner late))
+          Scope.join owner
+          note log "joined"))))
   reverse !log
 
 -- From the fourth `n` on, the scope's task has ended by the time of the spawn,
@@ -356,6 +332,51 @@ test "Scope.cancel ends the tasks of a scope under shield" =
           Scope.cancel owner
           deferPure 7)))
   expectEqual (7, ["task released"]) (got, !log)
+
+-- A task that takes its time, and says whether it finished or was cut short:
+-- "outside released" alone is a task that was cancelled.
+outsider : Ref (List String) -> Async e Unit
+outsider log =
+  finally
+    (deferThen (yields 40) (_ => note log "outside finished"))
+    (note log "outside released")
+
+test "a task started inside an until through a scope from outside is not cut with the until" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        got <- cutAfter 6 (defer
+          Scope.spawn owner (outsider log)
+          forever ()
+          deferPure 7)
+        note log "region answered"
+        deferPure got))
+  expectEqual
+    (None, ["region answered", "outside finished", "outside released"])
+    (got, reverse !log)
+
+test "a task started under a shield through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        shield (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
+
+test "a task started in a finalizer through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        finally (deferPure ()) (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
 
 -- A task that takes something, holds it through `work`, and takes five
 -- steps to give it back.

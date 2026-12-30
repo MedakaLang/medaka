@@ -5,7 +5,8 @@
 -- Also exercises the deadline form: a client that never receives a reply
 -- gets a `TimedOut` error from `recvWithin` and the program still exits,
 -- because closing the listener ends the `serve` loop.
-import async.{Async, liftIO, sleep, spawn, spawnTask, await, concurrent}
+import async.{Async, liftIO, sleep, await, concurrent}
+import async.scope.{Scope, scope}
 import io_error.{IoError, toHostText}
 import net.{Listener, Connection, listen, listenPort, connect}
 import net as N
@@ -34,10 +35,14 @@ showBytes r = match r
 echo : Connection * -> Async <Clock, Net | e> (Result IoError Unit)
 echo conn = deferThen (A.recv conn 64) (r => echoStep conn r)
 
-echoStep : Connection * -> Result IoError Bytes -> Async <Clock, Net | e> (Result IoError Unit)
+echoStep : Connection * ->
+  Result IoError Bytes ->
+  Async <Clock, Net | e> (Result IoError Unit)
 echoStep conn (Ok bs) =
-  if bytesEmpty bs then deferPure (Ok ())
-  else deferThen (A.sendAll conn bs) (_ => echo conn)
+  if bytesEmpty bs then
+    deferPure (Ok ())
+  else
+    deferThen (A.sendAll conn bs) (_ => echo conn)
 echoStep _ (Err e) = deferPure (Err e)
 
 -- The slow client: two messages with a nap in between.
@@ -88,7 +93,7 @@ hold : Connection * -> Async <Clock, Net | e> (Result IoError Unit)
 hold _ = deferThen (sleep (millis 400)) (_ => deferPure (Ok ()))
 
 main : Async <Clock, Net, Stdout> Unit
-main = defer
+main = scope (owner => defer
   lis <- liftIO (u => listen "127.0.0.1" 0)
   quiet <- liftIO (u => listen "127.0.0.1" 0)
   match (lis, quiet)
@@ -97,8 +102,8 @@ main = defer
       qport <- liftIO (u => listenPort q)
       match (port, qport)
         (Ok p, Ok qp) => defer
-          server <- spawnTask (A.serve l echo)
-          holder <- spawnTask (A.serve q hold)
+          server <- Scope.spawnTask owner (A.serve l echo)
+          holder <- Scope.spawnTask owner (A.serve q hold)
           _ <- concurrent [slowClient p, fastClient p, silentClient qp]
           _ <- A.closeListener l
           _ <- A.closeListener q
@@ -106,4 +111,4 @@ main = defer
           _ <- await holder
           liftIO (u => putStrLn (join "\n" (reverse !log)))
         _ => liftIO (u => putStrLn "listenPort failed")
-    _ => liftIO (u => putStrLn "listen failed")
+    _ => liftIO (u => putStrLn "listen failed"))

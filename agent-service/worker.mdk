@@ -6,7 +6,8 @@
    back, and a late answer would be read as the next call's. Stop it and
    launch another. -}
 
-import async.{Async, liftIO, sleep, spawn}
+import async.{Async, liftIO, sleep}
+import async.scope.{Scope}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, encodeUtf8, decodeUtf8Lossy}
@@ -139,17 +140,18 @@ processId w = toOption (pid w.process)
    it changed under is thrown away and tried again, so the worker's stamp is
    that of the file it runs. Cancelling `token` gives the launch up. -}
 export
-launch : Launch ->
+launch : Scope ->
+  Launch ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
-launch how token = attempt 3
+launch owner how token = attempt 3
   where
     attempt tries = defer
       before <- liftIO (_ => fileStamp how.program)
       match before
         None => deferPure (Err "there is no compiler at \{how.program}")
         Some stamp => defer
-          started <- begin how stamp token
+          started <- begin owner how stamp token
           now <- liftIO (_ => fileStamp how.program)
           match started
             Err why => deferPure (Err why)
@@ -162,11 +164,12 @@ launch how token = attempt 3
               else
                 attempt (tries - 1)
 
-begin : Launch ->
+begin : Scope ->
+  Launch ->
   (Int, Float) ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
-begin how stamp token = defer
+begin owner how stamp token = defer
   deadline <- Deadline.after startLimit
   started <- startCompiler how ["mcp"] Piped deadline token
   match started
@@ -186,7 +189,7 @@ begin how stamp token = defer
         tools = Ref None,
       }
       defer
-        spawn (listen w)
+        Scope.spawn owner (listen w)
         introduce w token
 
 {- | Starts the compiler of `how` with the given arguments, in a process group of

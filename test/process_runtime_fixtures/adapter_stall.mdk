@@ -1,4 +1,5 @@
-import async.{run, spawn, sleep}
+import async.{run, sleep}
+import async.scope.{Scope, scope}
 import async.cancel_token.{CancelToken}
 import async.deadline
 import process.{
@@ -44,9 +45,10 @@ cancellation : Unit -> <Clock, Exec "/bin/true"> Bool
 cancellation () =
   let deadline = run (Deadline.after (millis 5000))
   let token = run (CancelToken.new ())
-  let task = deferThen (spawn
+  let task = scope (owner => deferThen (Scope.spawn
+    owner
     (deferThen (sleep (millis 50)) (_ => CancelToken.cancel token))) (_ =>
-    startUntil "/bin/true" options deadline token)
+    startUntil "/bin/true" options deadline token))
   match run task
     Ok (StartCancelled stop) => cleanup stop
     _ => False

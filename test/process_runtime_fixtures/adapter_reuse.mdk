@@ -1,4 +1,5 @@
-import async.{run, spawn, sleep, liftIO}
+import async.{run, sleep, liftIO}
+import async.scope.{Scope, scope}
 import async.cancel_token
 import async.deadline
 import process.{
@@ -32,8 +33,8 @@ main =
         disposed := match (status, closed)
           (Ok (Some _), Ok _) => True
           _ => False))
-      let reading = deferThen (spawn control) (_ =>
-        readUntil p ChildStdout 100 deadline CancelToken.never)
+      let reading = scope (owner => deferThen (Scope.spawn owner control) (_ =>
+        readUntil p ChildStdout 100 deadline CancelToken.never))
       let outcome = run reading
       match outcome
         Err ProcessClosed => !disposed

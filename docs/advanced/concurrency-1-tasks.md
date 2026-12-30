@@ -94,10 +94,14 @@ The rest of the examples are written this way, with `main` as the top task.
 
 ## Starting more tasks
 
-`spawn` starts a task of its own and carries on without waiting for it:
+A task starts others through a *scope*. `scope` runs a function with a handle,
+a `Scope`. `Scope.spawn` starts a task through the handle and carries on without
+waiting for it, and the scope does not end until every task started through it
+has:
 
 ```medaka
-import async.{Async, liftIO, sleep, spawn}
+import async.{Async, liftIO, sleep}
+import async.scope.{Scope, scope}
 import time.duration.{millis}
 
 say : String -> Async <Stdout | e> Unit
@@ -110,10 +114,10 @@ worker name ms = defer
   say "\{name} finishes"
 
 main : Async <Clock, Stdout> Unit
-main = defer
-  spawn (worker "slow" 400)
-  spawn (worker "fast" 50)
-  say "main continues"
+main = scope (owner => defer
+  Scope.spawn owner (worker "slow" 400)
+  Scope.spawn owner (worker "fast" 50)
+  say "main continues")
 ```
 
 ```medaka-expect
@@ -129,17 +133,23 @@ Both workers were in progress at once. `slow` started first and parked in its
 shorter. The whole program took about as long as the longer sleep, not the two
 added together.
 
-`main` reached its last line while both workers were still asleep, and the
-program did not end there. A program that is a task finishes when every task it
-started has finished.
+The function given to `scope` reached its last line while both workers were
+still asleep, and the scope did not end there. When a call of `scope` answers,
+no task started through its handle is running any more, so a task cannot
+outlive the scope it belongs to. There is no other way to start a task. A
+function that starts a task and returns while the task goes on takes the
+`Scope` of its caller as an argument and starts the task through that. A
+service that already passes a record of its state to such functions keeps the
+`Scope` in that record.
 
 ## Getting results back
 
-`spawn` is for a task whose result is not needed. `spawnTask` returns a handle,
-and `await` waits for the handle's value:
+`Scope.spawn` is for a task whose result is not needed. `Scope.spawnTask`
+returns a handle, and `await` waits for the handle's value:
 
 ```medaka
-import async.{Async, await, liftIO, sleep, spawnTask}
+import async.{Async, await, liftIO, sleep}
+import async.scope.{Scope, scope}
 import time.duration.{millis}
 
 slowSquare : Int -> Async <Clock | e> Int
@@ -148,11 +158,11 @@ slowSquare n = defer
   deferPure (n * n)
 
 main : Async <Clock, Stdout> Unit
-main = defer
-  task <- spawnTask (slowSquare 7)
+main = scope (owner => defer
+  task <- Scope.spawnTask owner (slowSquare 7)
   liftIO (_ => putStrLn "computing in the background")
   result <- await task
-  liftIO (_ => println result)
+  liftIO (_ => println result))
 ```
 
 ```medaka-expect
@@ -161,7 +171,8 @@ computing in the background
 ```
 
 The common case, starting several tasks and waiting for all of them, is
-`concurrent`. It takes a list of tasks and produces the list of their results:
+`concurrent`, a scope with one task for each element of a list. It takes a list
+of tasks and produces the list of their results:
 
 ```medaka
 import async.{Async, concurrent, liftIO, sleep}
@@ -207,9 +218,10 @@ is a task that first waits for the tasks it needs and only then takes a permit:
 
 ```medaka
 import async.{
-  Async, Semaphore, Task, await, concurrent, liftIO, newSemaphore, spawnTask,
-  withPermit, yield
+  Async, Semaphore, Task, await, concurrent, liftIO, newSemaphore, withPermit,
+  yield
 }
+import async.scope.{Scope, scope}
 import map as M
 
 data Job = Job String (List String)
@@ -229,15 +241,16 @@ runJob sem tasks (Job name needs) = defer
   concurrent (map await (filterMap (k => M.get k tasks) needs))
   withPermit sem (work name)
 
-startAll : Semaphore ->
+startAll : Scope ->
+  Semaphore ->
   M.Map String (Task Unit) ->
   List Job ->
   Async <Stdout | e> (M.Map String (Task Unit))
-startAll _ tasks [] = deferPure tasks
-startAll sem tasks (job :: rest) = defer
+startAll _ _ tasks [] = deferPure tasks
+startAll owner sem tasks (job :: rest) = defer
   let (Job name _) = job
-  task <- spawnTask (runJob sem tasks job)
-  startAll sem (M.insert name task tasks) rest
+  task <- Scope.spawnTask owner (runJob sem tasks job)
+  startAll owner sem (M.insert name task tasks) rest
 
 jobs : List Job
 jobs = [
@@ -250,11 +263,11 @@ jobs = [
 ]
 
 main : Async <Stdout> Unit
-main = defer
+main = scope (owner => defer
   sem <- newSemaphore 2
-  tasks <- startAll sem (M.fromList []) jobs
+  tasks <- startAll owner sem (M.fromList []) jobs
   concurrent (map await (M.values tasks))
-  say "all jobs done"
+  say "all jobs done")
 ```
 
 ```medaka-expect
@@ -301,7 +314,8 @@ returns before any other task continues.
 turn at a point of its own choosing:
 
 ```medaka
-import async.{Async, liftIO, spawn, yield}
+import async.{Async, liftIO, yield}
+import async.scope.{Scope, scope}
 
 count : String -> Int -> Async <Stdout | e> Unit
 count name n =
@@ -313,9 +327,9 @@ count name n =
     count name (n + 1)
 
 main : Async <Stdout> Unit
-main = defer
-  spawn (count "a" 1)
-  spawn (count "b" 1)
+main = scope (owner => defer
+  Scope.spawn owner (count "a" 1)
+  Scope.spawn owner (count "b" 1))
 ```
 
 ```medaka-expect
@@ -464,8 +478,8 @@ is cancelled inside it, and it is not cancelled itself. `finally task cleanup`
 is the same for a cleanup with nothing to acquire, and `onCancel task cleanup`
 runs its cleanup only when the task is cancelled.
 
-`timeout` cancels every task that was started inside it, and answers only when
-all of them have stopped and cleaned up:
+`timeout` cancels its task and the tasks of every scope opened inside it, and
+answers only when all of them have stopped and cleaned up:
 
 ```medaka
 import async.{Async, concurrent, finally, liftIO, sleep, timeout}
@@ -496,10 +510,12 @@ None
 ```
 
 `b` finished in time, and `a` and `c` were cancelled together with the
-`concurrent` that started them. Nothing that was started inside a `timeout` is
+`concurrent` that started them. No task of a scope opened inside a `timeout` is
 still running when it answers. The answer is `None` whenever something inside
 was stopped that way, even if the task `timeout` was given already had its
-value: a `Some` means that everything inside ran to its end.
+value: a `Some` means that the `timeout` cut nothing short. What a scope inside
+cancelled itself does not count, as the sections on `Scope.cancel` and `race`
+below show.
 
 ## Stopping on something other than the clock
 
@@ -510,9 +526,9 @@ once. Here one task stops another by setting an event:
 
 ```medaka
 import async.{
-  Async, Event, liftIO, newEvent, setEventInPlace, spawn, until, waitEvent,
-  yield
+  Async, Event, liftIO, newEvent, setEventInPlace, until, waitEvent, yield
 }
+import async.scope.{Scope, scope}
 
 say : String -> Async <Stdout | e> Unit
 say s = liftIO (_ => putStrLn s)
@@ -538,11 +554,11 @@ stopAfter turns stop =
     liftIO (_ => announce stop)
 
 main : Async <Stdout> Unit
-main = defer
+main = scope (owner => defer
   stop <- liftIO (_ => newEvent ())
-  spawn (stopAfter 5 stop)
+  Scope.spawn owner (stopAfter 5 stop)
   ended <- until (waitEvent stop) (work 1)
-  liftIO (_ => println ended)
+  liftIO (_ => println ended))
 ```
 
 ```medaka-expect
@@ -568,47 +584,11 @@ effect at the next operation that can wait. A loop that does nothing but
 shielded work never reaches one, so it would run on: begin each round with
 `checkpoint`, which ends a cancelled task and otherwise does nothing.
 
-## Tasks that belong to a scope
-
-The code that starts a task with `spawn` does not wait for it, and does not
-stop it when it is done itself. A *scope* is the other arrangement. `scope` runs a function with a handle, the tasks started through
-the handle belong to the scope, and the scope does not end until every one of
-them has:
-
-```medaka
-import async.{Async, liftIO, sleep}
-import async.scope.{Scope, scope}
-import time.duration.{millis}
-
-worker : String -> Int -> Async <Clock, Stdout | e> Unit
-worker name ms = defer
-  sleep (millis ms)
-  liftIO (_ => putStrLn "\{name} done")
-
-main : Async <Clock, Stdout> Unit
-main = defer
-  scope (owner => defer
-    Scope.spawn owner (worker "slow" 200)
-    Scope.spawn owner (worker "fast" 20)
-    liftIO (_ => putStrLn "both started"))
-  liftIO (_ => putStrLn "the scope has ended")
-```
-
-```medaka-expect
-both started
-fast done
-slow done
-the scope has ended
-```
-
-The function given to `scope` finished at once, and `scope` still waited for
-both workers. So when a call of `scope` answers, no task started through its
-handle is running any more. `Scope.spawnTask` is `Scope.spawn` with a handle for `await`, and
-`concurrent` is a scope with one task for each element of its list.
+## Cancelling the tasks of a scope
 
 A task that is cancelled takes the tasks of its scopes with it: a `timeout`
-around the `scope` above that fires after 100 milliseconds ends the slow worker
-too, and answers only once it has ended.
+around a `scope` ends the tasks started through the scope too, and answers only
+once they have ended.
 
 Some tasks are meant to go on until they are told to stop. `Scope.cancel`
 cancels the tasks of a scope and leaves the function that called it running,

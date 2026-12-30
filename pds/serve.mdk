@@ -95,11 +95,10 @@ import args.{
   switch,
   value,
 }
-import async.{
-  Async, Task, await, awaitAny, liftIO, run, runMain, spawn, spawnTask
-}
+import async.{Async, Task, await, awaitAny, liftIO, run, runMain}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope, scope}
 import bytes as B
 import bytes.{Bytes, fromArray}
 import fs.{isDir, writeFilePrivate}
@@ -1087,14 +1086,15 @@ announceToRelay target hostname = defer
 
    `Signal.withCancel` is not used because it ends the process on a second
    signal more than three seconds after the first, and a drain may take 95. -}
-untilTerminated : CancelToken ->
+untilTerminated : Scope ->
+  CancelToken ->
   Async <Clock, Signal | e> Unit ->
   Async <Clock, Signal | e> (Result IoError Unit)
-untilTerminated stop body =
+untilTerminated owner stop body =
   Signal.withWatch
     [Terminate]
     (watch => defer
-      _ <- spawn (cancelOnTerminate watch stop)
+      _ <- Scope.spawn owner (cancelOnTerminate watch stop)
       _ <- body
       deferPure (Ok ()))
 
@@ -1111,7 +1111,8 @@ cancelOnTerminate watch stop = defer
       _ <- CancelToken.cancel stop
       cancelOnTerminate watch stop
 
-announce : Int ->
+announce : Scope ->
+  Int ->
   Listener h ->
   Store ->
   DataDir d ->
@@ -1121,24 +1122,26 @@ announce : Int ->
   Duration ->
   Heartbeat ->
   Serve h d e Unit
-announce port lis store dir server serving relay statsInterval beating = defer
-  _ <- liftIO (u => ready port)
-  announcing <- spawnTask (match relay
-    None => deferPure ()
-    Some target =>
-      announceToRelay target (accountHostname (serverAccount server)))
-  storeRef <- liftIO (u => Ref store)
-  outcome <- runServer server dir storeRef lis serving statsInterval
-  _ <- liftIO (u => reportOutcome outcome)
-  -- SIGTERM ends the process again once this returns, so the tasks that would
-  -- hold a drained server open are waited for here: a later signal must not
-  -- turn its exit status 0 into a death by signal.
-  () <- await announcing
-  stopBeating beating
+announce owner port lis store dir server serving relay statsInterval beating =
+  defer
+    _ <- liftIO (u => ready port)
+    announcing <- Scope.spawnTask owner (match relay
+      None => deferPure ()
+      Some target =>
+        announceToRelay target (accountHostname (serverAccount server)))
+    storeRef <- liftIO (u => Ref store)
+    outcome <- runServer owner server dir storeRef lis serving statsInterval
+    _ <- liftIO (u => reportOutcome outcome)
+    -- SIGTERM ends the process again once this returns, so the tasks that would
+    -- hold a drained server open are waited for here: a later signal must not
+    -- turn its exit status 0 into a death by signal.
+    () <- await announcing
+    stopBeating beating
 
 -- SIGTERM is taken over once the listener is bound and before the readiness
 -- line, so whoever has read that line can stop the server with a drain.
-bound : Server <Signal | e> ->
+bound : Scope ->
+  Server <Signal | e> ->
   Store ->
   DataDir d ->
   Serving ->
@@ -1147,30 +1150,33 @@ bound : Server <Signal | e> ->
   Heartbeat ->
   Result String (Listener h) ->
   Serve h d <Signal | e> Unit
-bound _ _ _ _ _ _ _ (Err message) =
+bound _ _ _ _ _ _ _ _ (Err message) =
   liftIO (u => abort "serve: bind failed: \{message}")
-bound server store dir serving relay statsInterval beating (Ok lis) = defer
-  port <- liftIO (u => listenPort lis)
-  match port
-    Err message =>
-      liftIO (u => abort "serve: listener port unavailable: \{message}")
-    Ok given => defer
-      watched <- untilTerminated
-        (servingStop serving)
-        (announce
-          given
-          lis
-          store
-          dir
-          server
-          serving
-          relay
-          statsInterval
-          beating)
-      match watched
-        Err e =>
-          liftIO (u => abort "serve: SIGTERM readiness failed: \{display e}")
-        Ok () => deferPure ()
+bound owner server store dir serving relay statsInterval beating (Ok lis) =
+  defer
+    port <- liftIO (u => listenPort lis)
+    match port
+      Err message =>
+        liftIO (u => abort "serve: listener port unavailable: \{message}")
+      Ok given => defer
+        watched <- untilTerminated
+          owner
+          (servingStop serving)
+          (announce
+            owner
+            given
+            lis
+            store
+            dir
+            server
+            serving
+            relay
+            statsInterval
+            beating)
+        match watched
+          Err e =>
+            liftIO (u => abort "serve: SIGTERM readiness failed: \{display e}")
+          Ok () => deferPure ()
 
 {- | The task that keeps the data directory's lock, and the token that ends it.
 
@@ -1180,11 +1186,12 @@ bound server store dir serving relay statsInterval beating (Ok lis) = defer
    would then replace the ones this server acknowledged. -}
 data Heartbeat = Heartbeat CancelToken (Task Unit)
 
-startBeating : DataLock d ->
+startBeating : Scope ->
+  DataLock d ->
   Async <Clock, FileRead d, FileWrite d, Stderr | e> Heartbeat
-startBeating lock = defer
+startBeating owner lock = defer
   done <- CancelToken.new ()
-  beating <- spawnTask (lockBeatLoop lock done)
+  beating <- Scope.spawnTask owner (lockBeatLoop lock done)
   deferPure (Heartbeat done beating)
 
 -- For a server that will write nothing more beneath the data directory.
@@ -1236,16 +1243,17 @@ reportBeat (LockBeatFailed message) =
 reportBeat (LockLost message) =
   ePutStrLn "serve: data directory lock lost: \{message}"
 
-start : Result String (Server <Mint {"access", "refresh"}, Sign "commit", Signal>, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
+start : Scope ->
+  Result String (Server <Mint {"access", "refresh"}, Sign "commit", Signal>, Store, DataDir "data/*", Int, Serving, Option RelayTarget, Duration, DataLock "data/*", List String) ->
   Serve "127.0.0.1" "data/*" <Mint {"access", "refresh"}, Sign "commit", Signal> Unit
-start (Err message) = liftIO (u => abort "serve: \{message}")
-start (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =
+start _ (Err message) = liftIO (u => abort "serve: \{message}")
+start owner (Ok (server, store, dir, port, serving, relay, statsInterval, lock, lines)) =
   defer
     _ <- liftIO (u => banner ())
     _ <- liftIO (u => startupLines lines)
-    beating <- startBeating lock
+    beating <- startBeating owner lock
     listener <- liftIO (u => bindAddress port)
-    bound server store dir serving relay statsInterval beating listener
+    bound owner server store dir serving relay statsInterval beating listener
 
 -- A `keygen` run touches no socket and no repository, so it finishes inside
 -- one synchronous step rather than entering the scheduler.
@@ -1272,7 +1280,9 @@ serve : List String ->
   <Clock, FileRead "data/*", FileRead "secrets/key.hex", FileRead "secrets/password", FileRead "secrets/token.hex", FileWrite "data/*", Kdf, Mint {"access", "refresh"}, Net "127.0.0.1", Rand, Sign "commit", Sign "service-auth", Signal, Stderr, Stdout> Unit
 serve argv = match parse serveSpec argv
   Err message => abort message
-  Ok parsed => runMain (start (configure parsed))
+  Ok parsed =>
+    let admitted = configure parsed
+    runMain (scope (owner => start owner admitted))
 
 {- | Everything this program may do, which is what `medaka manifest` reports:
    `serve`'s row, plus the `secrets/` files `keygen` reads and writes.

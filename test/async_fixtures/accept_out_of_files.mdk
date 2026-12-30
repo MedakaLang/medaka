@@ -3,7 +3,8 @@
 -- connected before the program opens listeners up to its limit, so the first
 -- accept fails; once another task has closed them the same connection is
 -- answered.  Closing the server's own listener still ends the loop.
-import async.{Async, await, liftIO, sleep, spawn, spawnTask}
+import async.{Async, await, liftIO, sleep}
+import async.scope.{Scope, scope}
 import bytes as B
 import io_error.{IoError, toHostText}
 import net.{Connection, Listener, connect, listen, listenPort}
@@ -22,12 +23,16 @@ echo conn = deferThen (A.recv conn 16) (r => match r
   Ok some => A.sendAll conn some
   Err e => deferPure (Err e))
 
-session : Listener * -> Connection * -> Async <Clock, Net, Stdout | e> Unit
-session lis client = defer
+session : Scope ->
+  Listener * ->
+  Connection * ->
+  Async <Clock, Net, Stdout | e> Unit
+session owner lis client = defer
   (held, why) <- liftIO (_ => fill [])
   liftIO (_ => putStrLn "full: \{why}")
-  serving <- spawnTask (A.serve lis echo)
-  _ <- spawn
+  serving <- Scope.spawnTask owner (A.serve lis echo)
+  _ <- Scope.spawn
+    owner
     (deferThen (sleep (millis 60)) (_ => liftIO (_ =>
       each
         (h =>
@@ -52,6 +57,6 @@ pair () = do
   Ok (lis, client)
 
 main : Async <Clock, Net, Stdout> Unit
-main = deferThen (liftIO pair) (r => match r
+main = scope (owner => deferThen (liftIO pair) (r => match r
   Err e => liftIO (_ => putStrLn (toHostText e))
-  Ok (lis, client) => session lis client)
+  Ok (lis, client) => session owner lis client))

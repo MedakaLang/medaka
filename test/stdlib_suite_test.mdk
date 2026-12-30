@@ -165,10 +165,10 @@ suites = [
   ("async/deadline", (5, VmAndNative)),
   ("async/deadline_test", (11, VmAndNative)),
   ("async/scope", (4, VmAndNative)),
-  ("async/scope_test", (28, VmAndNative)),
+  ("async/scope_test", (29, VmAndNative)),
   ("async/task", (2, VmAndNative)),
   ("async/task_test", (8, VmAndNative)),
-  ("async_cancel_test", (67, VmAndNative)),
+  ("async_cancel_test", (66, VmAndNative)),
   ("async_event_test", (5, VmAndNative)),
   ("async_stack_test", (5, NativeSpeed)),
   ("async_test", (44, VmAndNative)),
@@ -630,7 +630,7 @@ test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
 test "stdlib/async/scope.mdk executed >= 4 assertions" =
   floorExpectation "async/scope"
 
-test "stdlib/async/scope_test.mdk executed >= 28 assertions" =
+test "stdlib/async/scope_test.mdk executed >= 29 assertions" =
   floorExpectation "async/scope_test"
 
 test "stdlib/async/task.mdk executed >= 2 assertions" =
@@ -639,7 +639,7 @@ test "stdlib/async/task.mdk executed >= 2 assertions" =
 test "stdlib/async/task_test.mdk executed >= 8 assertions" =
   floorExpectation "async/task_test"
 
-test "stdlib/async_cancel_test.mdk executed >= 67 assertions" =
+test "stdlib/async_cancel_test.mdk executed >= 66 assertions" =
   floorExpectation "async_cancel_test"
 
 test "stdlib/async_event_test.mdk executed >= 5 assertions" =
