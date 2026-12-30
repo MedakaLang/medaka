@@ -308,14 +308,14 @@ inlang-eval-eval-test:
 ## The immutable implementation-clause partition consumed by both emitters;
 ## no entry imports this data-only sibling.
 ##
-## Or-pattern arms of llvm_emit.mdk: a shared arm body is emitted once in its
+## Or-pattern arms of the LLVM emitter: a shared arm body is emitted once in its
 ## join block, against a control walker whose ten separate arms emit it ten times.
 ##
-## Calling conventions of llvm_emit.mdk: a function only its module calls
+## Calling conventions of the LLVM emitter: a function only its module calls
 ## directly is fastcc; musttail partners of another prototype, and a function
 ## that tail calls through a closure, stay tailcc.
 ##
-## Byte literals of llvm_emit.mdk: a byte literal emits as the IR of the same
+## Byte literals of the LLVM emitter: a byte literal emits as the IR of the same
 ## `U8` integer word.
 ##
 ## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
