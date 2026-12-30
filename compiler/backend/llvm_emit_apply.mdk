@@ -1,0 +1,402 @@
+-- Applying a callee to words when the arities may differ: exact, partial and over
+-- application, and the runtime helper that decides when neither side is known.
+
+import backend.llvm_emit_calls.{
+  wordProto, directCallWith, checkedDirectCall, rtLine, i64Ops, closureCall,
+  nativeIndirectCall
+}
+import backend.llvm_emit_cells.{loadHeader, loadField}
+import backend.llvm_emit_closures.{
+  loadPapCaptures, wordNames, emitClosureAlloc, etaParamDecls, argNames
+}
+import backend.llvm_emit_params.{tagToLTy}
+import backend.llvm_emit_shapes.{dropS, takeS}
+import backend.llvm_emit_state.{
+  isCurSelfFnParam, Emit, bufRef, lamsRef, packageMode
+}
+import backend.llvm_emit_text.{
+  generatedName, withProgramScope, freshLocal, freshReg, beginDefine, endDefine,
+  emit, DefineSite(..), defineHeader, defineHeaderAs, emitEntryAlloca,
+  closeDefine
+}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..)
+}
+import backend.llvm_text_coverage.{CallModifier(..)}
+import backend.runtime_layout.{closureCodeSlot, closureCaptureStart}
+import backend.trmc_analysis.{lengthS}
+import ir.core_ir.{CExpr(..), CallMode(..)}
+import ir.core_ir_lower.{callModeFor}
+import support.ordmap.{omInsert, omHasKey}
+import support.util.{lookupAssoc}
+
+-- the lifted symbol a saturated call through closure word `cw` may target
+-- DIRECTLY: an `e.directFn` entry whose recorded arity is exactly `nargs`.  A
+-- surplus or shortfall is deliberately NOT a hit — over- and under-application
+-- must keep flowing through `emitIndirectMode`'s split/PAP paths unchanged.
+export
+directLamOf : Emit -> String -> Int -> Option String
+directLamOf e cw nargs = do
+  (lam, arity) <- lookupAssoc cw !e.directFn
+  if arity == nargs then Some lam else None
+
+-- An indirect call through closure word `cw` in the application's mode.  An exact,
+-- partial or over application names a closure of known parameter count (a
+-- let-group function); a dynamic one does not (a parameter, a closure pulled from a
+-- container, a returned closure), so the runtime reads the arity from the cell:
+-- exact ⇒ inline call; partial ⇒ PAP; over ⇒ saturate + reapply.  A callee of no
+-- parameters is a value, so an over-application applies every argument to it.
+export
+emitIndirectMode : Emit ->
+  String ->
+  List String ->
+  CExpr ->
+  CallMode ->
+  String ->
+  (String, LTy)
+emitIndirectMode e cw argOps hd CallExact site =
+  (emitApplyAnyWith e OrdinaryCall site cw argOps, indirectRetTy e cw hd)
+emitIndirectMode e cw argOps _ (CallPartial missing) _ =
+  emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
+emitIndirectMode e cw argOps _ (CallOver _) site =
+  (emitApplyAt e site cw argOps, LTInt)
+emitIndirectMode e cw argOps hd CallDynamic site =
+  (emitApplyAt e site cw argOps, indirectRetTy e cw hd)
+
+-- Only the guarded native arm may use the individual-word tailcc entry.
+emitNativeClosureCall : Emit -> CallModifier -> String -> List String -> String
+emitNativeClosureCall e modifier cw argOps =
+  let cp = loadField e cw (closureCodeSlot - 1)
+  let fp = freshReg e
+  emit e "  \{fp} = inttoptr i64 \{cp} to ptr"
+  let r = freshReg e
+  let call = closureCall e modifier fp (cw :: argOps)
+  emit e "  \{r} = \{call}"
+  r
+
+-- the static result type of an indirect call: container when the head is a
+-- self-returning function param of the current impl, else LTInt (unchanged).
+indirectResultTy : Emit -> CExpr -> LTy
+indirectResultTy e (CVar f _) =
+  if isCurSelfFnParam e f then tagToLTy !e.curImplTag else LTInt
+indirectResultTy _ _ = LTInt
+
+-- the result type of an indirect call: a recorded float-returning closure (keyed by
+-- the closure word `cw`) types its result LTFloat; otherwise the historical
+-- indirectResultTy (self-fn-param container, else LTInt).
+export
+indirectRetTy : Emit -> String -> CExpr -> LTy
+indirectRetTy e cw hd = match lookupAssoc cw !e.closureRetTy
+  Some t => t
+  None => indirectResultTy e hd
+
+-- a direct call to a statically-resolved impl fn (RKey).  Nullary (argOps == [])
+-- ⇒ `call @mdk_impl_<tag>_<method>()`, yielding the impl's value.  `resTy` is the
+-- statically-inferred result type: LTInt for a scalar/element-returning method,
+-- or the container (tagToLTy tag) for a returns-self method (map/ap/andThen) so
+-- a downstream `++`/`::` types its operand correctly (native backend).
+emitImplCall : Emit -> String -> List String -> LTy -> (String, LTy)
+emitImplCall e fname argOps resTy =
+  emitImplCallWith e OrdinaryCall fname argOps resTy
+
+export
+emitImplCallWith : Emit ->
+  CallModifier ->
+  String ->
+  List String ->
+  LTy ->
+  (String, LTy)
+emitImplCallWith e modifier fname argOps resTy =
+  let call = directCallWith e modifier (Generated fname) "i64" (i64Ops argOps)
+  let r = freshReg e
+  emit e "  \{r} = \{call}"
+  (r, resTy)
+
+-- A direct call of define `sym` (already `mdk_`-prefixed) in [mode]: exact ⇒ the
+-- plain call; partial ⇒ a residual closure capturing the supplied words, which
+-- completes the call when the rest arrive; over ⇒ the call on the define's own
+-- parameters, its result (a closure) applied to the rest.  A dynamic mode names no
+-- parameter count, and the plain call passes every word.
+export
+emitCallMode : Emit -> String -> List String -> CallMode -> LTy -> (String, LTy)
+emitCallMode e sym argOps (CallPartial missing) _ =
+  emitPapClosure e sym argOps (lengthS argOps + missing)
+emitCallMode e sym argOps (CallOver surplus) resTy =
+  emitOverApp e sym argOps (lengthS argOps - surplus) resTy
+emitCallMode e sym argOps _ resTy = emitImplCall e sym argOps resTy
+
+-- A call of define `sym` whose parameter count [arity] is known only here: the impl a dictionary slot or an RKey site selects, which no
+-- application stamp can name.  Its mode is
+-- the one `core_ir_lower.callModeFor` gives every stamped application.
+export
+emitArityCall : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
+emitArityCall e sym argOps arity resTy =
+  emitCallMode e sym argOps (callModeFor (Some arity) (lengthS argOps)) resTy
+
+-- OVER-APPLICATION: a known fn of arity N applied to >N args (`makeAdder 10 5` —
+-- makeAdder returns a closure that consumes the extra arg).  Saturate the direct
+-- call with the FIRST N args, then apply the residual VALUE (a closure) to each
+-- remaining arg through an indirect call (the same load-code_ptr / call-(closure,
+-- arg) shape as emitIndirect).
+emitOverApp : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
+emitOverApp e sym argOps arity resTy =
+  let satArgs = takeS arity argOps
+  let extra = dropS arity argOps
+  let (r0, _) = emitImplCallWith e NoTailCall sym satArgs resTy
+  (emitApplyAny e r0 extra, LTInt)
+
+-- ARITY-AWARE application of an OPAQUE closure word `cw` to `argOps` (count N): the
+-- compile-time arity is unknown (a closure param, a container element, an over-app
+-- residual), so the supplied count may not equal the closure's runtime arity.  Read
+-- the arity from the cell header (field 0); if it equals N, inline the direct call
+-- (the historical fast path); otherwise route through the runtime @mdk_apply, which
+-- builds a PAP for a partial application, flattens a PAP, and splits an
+-- over-application.  A PAP carries a -1 header so it never matches N (>=1) and always
+-- takes the runtime path.  Uses an alloca result slot (like emitIf) so no phi
+-- predecessor-label bookkeeping is needed.
+export
+emitApplyAny : Emit -> String -> List String -> String
+emitApplyAny e cw args = emitApplyAt e "0" cw args
+
+emitApplyAt : Emit -> String -> String -> List String -> String
+emitApplyAt _ _ cw [] = cw
+emitApplyAt e site cw args = emitApplyAnyWith e OrdinaryCall site cw args
+
+export
+emitApplyAnyWith : Emit ->
+  CallModifier ->
+  String ->
+  String ->
+  List String ->
+  String
+emitApplyAnyWith e modifier site cw argOps =
+  let cmp = emitNativeEntryTest e cw (lengthS argOps)
+  let m = intToString (freshLocal e)
+  let fastL = "apfast" ++ m
+  let slowL = "apslow" ++ m
+  let endL = "apend" ++ m
+  let slot = freshReg e
+  emitEntryAlloca e ("  " ++ slot ++ " = alloca i64")
+  emit e "  br i1 \{cmp}, label %\{fastL}, label %\{slowL}"
+  emit e (fastL ++ ":")
+  let rf = emitNativeClosureCall e modifier cw argOps
+  emit e "  store i64 \{rf}, ptr \{slot}"
+  emit e ("  br label %" ++ endL)
+  emit e (slowL ++ ":")
+  let rs = emitApplyRuntime e site cw argOps
+  emit e "  store i64 \{rs}, ptr \{slot}"
+  emit e ("  br label %" ++ endL)
+  emit e (endL ++ ":")
+  let r = freshReg e
+  emit e "  \{r} = load i64, ptr \{slot}"
+  r
+
+-- `emitApplyAny` in the tail position of its define: each branch returns
+-- its own result, so the exact-count call is followed by its `ret` with no join
+-- block between them.
+export
+emitApplyAnyRet : Emit -> String -> String -> List String -> Unit
+emitApplyAnyRet e site cw argOps =
+  let cmp = emitNativeEntryTest e cw (lengthS argOps)
+  let m = intToString (freshLocal e)
+  let fastL = "apfast" ++ m
+  let slowL = "apslow" ++ m
+  emit e "  br i1 \{cmp}, label %\{fastL}, label %\{slowL}"
+  emit e (fastL ++ ":")
+  let rf = emitNativeClosureCall e MustTailCall cw argOps
+  emit e ("  ret i64 " ++ rf)
+  emit e (slowL ++ ":")
+  let arity = lengthS argOps
+  let sym = LN.llvmName (LN.LTailApply arity)
+  if not (omHasKey sym !e.sharedCallHelpers) then
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitTailApplyHelper e sym arity)
+  let r = freshReg e
+  let words = if packageMode e.input then site :: cw :: argOps else cw :: argOps
+  let call =
+    checkedDirectCall e MustTailCall TailCC (Generated sym) "i64" (i64Ops words)
+  emit e "  \{r} = \{call}"
+  emit e "  ret i64 \{r}"
+
+-- The slow arm owns its argument slots until C returns a value or an adapter
+-- and a heap argument vector. Each outgoing native call retires this frame.
+emitTailApplyHelper : Emit -> String -> Int -> Unit
+emitTailApplyHelper e sym arity =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  let args = wordNames "%arg" arity 0
+  let located = packageMode e.input
+  let names = if located then "%site" :: "%clos" :: args else "%clos" :: args
+  let params = map (name => LlvmParam "i64" name) names
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto TailCC "i64" params " noinline")
+  emit e "entry:"
+  let n = intToString arity
+  emit e "  %argv = alloca i64, i64 \{n}"
+  emit e "  %transfer = alloca { ptr, i64, ptr }"
+  storeArgv e "%argv" args 0
+  let operands =
+    [("i64", "%clos"), ("i64", n), ("ptr", "%argv"), ("ptr", "%transfer")]
+  if located then
+    emit
+      e
+      (rtLine e "%value" "i64" "mdk_apply_at" (operands ++ [("i64", "%site")]))
+  else
+    emit e (rtLine e "%value" "i64" "mdk_apply_tail" operands)
+  emit e "  %adapter = load ptr, ptr %transfer"
+  emit e "  %ready = icmp ne ptr %adapter, null"
+  emit e "  br i1 %ready, label %invoke, label %done"
+  emit e "done:"
+  emit e "  ret i64 %value"
+  emit e "invoke:"
+  emit
+    e
+    "  %cw.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 1"
+  emit e "  %cw = load i64, ptr %cw.slot"
+  emit
+    e
+    "  %args.slot = getelementptr { ptr, i64, ptr }, ptr %transfer, i32 0, i32 2"
+  emit e "  %args = load ptr, ptr %args.slot"
+  let call = nativeIndirectCall e MustTailCall "%adapter" "i64" [
+    ("i64", "%cw"),
+    ("ptr", "%args"),
+  ]
+  emit e "  %result = \{call}"
+  emit e "  ret i64 %result"
+  closeDefine e
+  emit e ""
+  lamsRef e := (bufRef e).value ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
+
+-- PAP headers never match an argument count, and a zero native entry selects
+-- the vector ABI without interpreting the PAP's saved closure as code.
+emitNativeEntryTest : Emit -> String -> Int -> String
+emitNativeEntryTest e cw n =
+  let hdr = loadHeader e cw
+  let arityOk = freshReg e
+  emit e "  \{arityOk} = icmp eq i64 \{hdr}, \{intToString n}"
+  let cp = loadField e cw (closureCodeSlot - 1)
+  let codeOk = freshReg e
+  emit e "  \{codeOk} = icmp ne i64 \{cp}, 0"
+  let cmp = freshReg e
+  emit e "  \{cmp} = and i1 \{arityOk}, \{codeOk}"
+  cmp
+
+-- the runtime-generic path: materialize `argOps` into an [N x i64] alloca and call
+-- @mdk_apply(cw, N, ptr).  Handles partial / over application + PAP flatten.
+emitApplyRuntime : Emit -> String -> String -> List String -> String
+emitApplyRuntime e site cw argOps =
+  let n = lengthS argOps
+  let arr = freshReg e
+  emitEntryAlloca e "  \{arr} = alloca i64, i64 \{intToString n}"
+  storeArgv e arr argOps 0
+  let r = freshReg e
+  let operands = [("i64", cw), ("i64", intToString n), ("ptr", arr)]
+  if site == "0" then
+    emit e (rtLine e r "i64" "__mdk_apply" operands)
+  else
+    emit
+      e
+      (rtLine
+        e
+        r
+        "i64"
+        "mdk_apply_at"
+        (operands ++ [("ptr", "null"), ("i64", site)]))
+  r
+
+-- store each arg word into the argv alloca at index `i` (getelementptr i64 stride).
+export
+storeArgv : Emit -> String -> List String -> Int -> Unit
+storeArgv e arr args0 i0 = go args0 i0
+  where
+    go [] _ = ()
+    go (a :: rest) i =
+      let p = freshReg e
+      emit e "  \{p} = getelementptr i64, ptr \{arr}, i64 \{intToString i}"
+      emit e "  store i64 \{a}, ptr \{p}"
+      go rest (i + 1)
+
+-- build a partial-application closure over `@fname` with `argOps` already-supplied
+-- arg words captured.  Emits a forwarder `@mdk_pap_..(%clos, %arg0..%arg(rem-1))`
+-- that loads the captured words from the closure cell (fields 1..k, code_ptr is
+-- field 0) and tail-calls `@fname(captured.., remaining..)`; allocates the closure
+-- capturing `argOps`.  The residual is a closure VALUE (LTClosure) consumed at an
+-- indirect call site — the same cell shape emitClosureAlloc / emitIndirect use.
+emitPapClosure : Emit -> String -> List String -> Int -> (String, LTy)
+emitPapClosure e fname argOps arity =
+  let supplied = lengthS argOps
+  let remaining = arity - supplied
+  let papName = generatedName e LN.GenNamedPap fname
+  emitPapDefine e papName fname supplied remaining
+  emitClosureAlloc e papName remaining argOps
+
+-- emit the PAP forwarder define into the side buffer (same swap discipline as
+-- emitEtaDefine).  `supplied` captured words are loaded from %clos fields 1..k;
+-- `remaining` fresh %argK params follow; the body calls @fname with the captured
+-- words first, then the fresh params, in original order, and returns the result.
+emitPapDefine : Emit -> String -> String -> Int -> Int -> Unit
+emitPapDefine e papName fname supplied remaining =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeader e LiftedDefine papName (wordProto (etaParamDecls remaining))
+  emit e "entry:"
+  let capOps = loadPapCaptures e supplied 0
+  let allArgs = capOps ++ argNames remaining 0
+  let r = freshReg e
+  let call =
+    directCallWith e MustTailCall (Generated fname) "i64" (i64Ops allArgs)
+  emit e "  \{r} = \{call}"
+  emit e ("  ret i64 " ++ r)
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
+
+-- UNDER-APPLICATION of an INDIRECT closure VALUE `cw` of arity `arity`, given
+-- `argOps` supplied (1..arity-1).  Unlike emitPapClosure (which closes over a known
+-- @fname symbol), here the callee is a runtime closure word, so the cell captures
+-- BOTH the inner closure word and the supplied args: field 1 = inner closure, fields
+-- 2.. = supplied args.  The forwarder loads them and does an INDIRECT call of the
+-- inner closure with (supplied.. ++ remaining..) — now saturated.  Recorded with its
+-- residual arity so a further over-application of the PAP also splits correctly.
+emitPapClosureIndirect : Emit -> String -> List String -> Int -> (String, LTy)
+emitPapClosureIndirect e cw argOps arity =
+  let supplied = lengthS argOps
+  let remaining = arity - supplied
+  let papName = generatedName e LN.GenIndirectPap ""
+  emitPapDefineIndirect e papName supplied remaining
+  emitClosureAlloc e papName remaining (cw :: argOps)
+
+-- emit the indirect-PAP forwarder define into the side buffer.  field 1 = the
+-- captured inner closure word; fields 2.. = `supplied` captured arg words; then
+-- `remaining` fresh %argK params.  Body: load the inner closure's code_ptr (its
+-- field 0) and `call` it with (innerClosure, supplied.., remaining..).
+emitPapDefineIndirect : Emit -> String -> Int -> Int -> Unit
+emitPapDefineIndirect e papName supplied remaining =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeader e LiftedDefine papName (wordProto (etaParamDecls remaining))
+  emit e "entry:"
+  let innerCw = loadField e "%clos" (closureCaptureStart - 1)
+  let capOps = loadPapCaptures e (supplied + 1) 1
+  let allArgs = capOps ++ argNames remaining 0
+  emitApplyAnyRet e "0" innerCw allArgs
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
