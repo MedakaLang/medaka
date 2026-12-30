@@ -176,7 +176,12 @@ ppTyP _ (TyRow [] (a :: b :: rest) _) = "(\{joinWith " | " (a :: b :: rest)})"
 ppTyP _ (TyRow effs tail _) = "<\{ppEffInsideDoc effs tail}>"
 ppTyP _ (TyAuth ps _) = authTermsSurface escStr ps
 ppTyP _ (TyNamed n t d) = "(\{n} : \{ppTyP 0 t}\{binderDomainSurface d})"
-ppTyP _ (TyQual t ns _) = "\{ppTyP 2 t} \{qualifierSource escStr ns}"
+-- A qualifier takes the whole application on its left, so a qualified type
+-- that is itself an argument keeps its parentheses: `List (String @root)`
+-- is a list of bounded texts, and `List String @root` is not.
+ppTyP p (TyQual t ns _) =
+  let s = "\{ppTyP 2 t} \{qualifierSource escStr ns}"
+  if p >= 2 then "(\{s})" else s
 ppTyP _ (TyConstrained cs t) =
   let csStr = match cs
     [c] => ppConstrDoc c

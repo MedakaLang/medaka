@@ -3202,8 +3202,10 @@ ppTyPrec _ (TyRow [] (a :: b :: rest) _) =
 ppTyPrec _ (TyRow effs tail _) = "<\{ppEffInside effs tail}>"
 ppTyPrec _ (TyAuth ps _) = authTermsSurface escStringLit ps
 ppTyPrec _ (TyNamed n t d) = "(\{n} : \{ppTyPrec 0 t}\{binderDomainSurface d})"
-ppTyPrec _ (TyQual t ns _) =
-  "\{ppTyPrec 2 t} \{qualifierSource escStringLit ns}"
+-- A qualified type that is an argument keeps its parentheses, as in doc.mdk.
+ppTyPrec p (TyQual t ns _) =
+  let s = "\{ppTyPrec 2 t} \{qualifierSource escStringLit ns}"
+  if p >= 2 then "(\{s})" else s
 ppTyPrec _ (TyConstrained cs t) =
   let csStr = match cs
     [c] => ppConstr c

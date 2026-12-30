@@ -1,0 +1,39 @@
+-- A walk of a tree is held to the tree.  Its root is an exact path at a
+-- pattern-ranging binder, so the walk runs under the pattern of everything
+-- below the root, and each path it returns carries that bound and is read
+-- under it.  A link below the root that leads out is an entry the walk cannot
+-- examine: it is an `Err`, or one of the errors of the lenient walk, and never
+-- a file.  `walkTree` follows no link, so it lists the link and stays inside.
+-- A link whose target is written as an absolute path is refused too, where
+-- it leads back into the tree.  `main` writes its row, so a walk that asked
+-- for more than its root would not check.
+import fs.{walkFiles, walkDir, walkFilesLenient, walkTree, FileKind(..)}
+import io_error.{IoError}
+import list.{sort}
+
+said : Result IoError (List String) -> String
+said (Ok paths) = "Ok \{debug (sort paths)}"
+said (Err e) = "Err \{debug e.kind} \{debug e.subject}"
+
+problems : List IoError -> String
+problems errs = debug (map (e => (e.kind, e.subject)) errs)
+
+-- What the files a walk lists hold, read under the walk's own bound.
+texts : (root : String @FileRead*) -> <FileRead root> String
+texts root = match walkFiles root
+  Ok paths => debug (map (path => resultOr "unread" (readFile path)) paths)
+  Err e => "Err \{debug e.kind}"
+
+main : <FileRead "wk/ok/*", FileRead "wk/outf/*", FileRead "wk/outd/*", FileRead "wk/absin/*", Stdout> Unit
+main =
+  println "files: \{said (walkFiles "wk/ok")}"
+  println "read: \{texts "wk/ok"}"
+  println "entries: \{said (walkDir "wk/ok")}"
+  println "file link out: \{said (walkFiles "wk/outf")}"
+  println "directory link out: \{said (walkFiles "wk/outd")}"
+  println "entries, link out: \{said (walkDir "wk/outd")}"
+  let (files, errs) = walkFilesLenient "wk/outf"
+  println "lenient: \{debug files} \{problems errs}"
+  let (entries, faults) = walkTree (_ => True) "wk/outd"
+  println "tree: \{debug entries} \{problems faults}"
+  println "absolute link in: \{said (walkFiles "wk/absin")}"

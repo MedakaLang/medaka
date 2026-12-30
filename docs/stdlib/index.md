@@ -742,12 +742,12 @@ Files and directories: reading, writing, listing, walking and removing them.
 - [`replaceDurablyBytes`](fs.md#replacedurablybytes): `String -> String -> Bytes -> <FileRead, FileWrite> Result IoError Unit`
 - [`makeDirAll`](fs.md#makedirall): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`makeDirAllDurably`](fs.md#makediralldurably): `String -> <FileRead, FileWrite> Result IoError Unit`
-- [`walkDir`](fs.md#walkdir): `String -> <FileRead> Result IoError (List String)`
-- [`walkFiles`](fs.md#walkfiles): `String -> <FileRead> Result IoError (List String)`
-- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> <e> Bool) -> String -> <FileRead | e> Result IoError (List String)`
-- [`walkFilesLenient`](fs.md#walkfileslenient): `String -> <FileRead> (List String, List IoError)`
-- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> <e> Bool) -> String -> <FileRead | e> (List String, List IoError)`
-- [`walkTree`](fs.md#walktree): `(String -> <e> Bool) -> String -> <FileRead | e> (List (String, FileKind), List IoError)`
+- [`walkDir`](fs.md#walkdir): `(root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))`
+- [`walkFiles`](fs.md#walkfiles): `(root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))`
+- [`walkFilesSkipping`](fs.md#walkfilesskipping): `(String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> Result IoError (List (String @root))`
+- [`walkFilesLenient`](fs.md#walkfileslenient): `(root : String @FileRead*) -> <FileRead root> (List (String @root), List IoError)`
+- [`walkFilesLenientSkipping`](fs.md#walkfileslenientskipping): `(String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root), List IoError)`
+- [`walkTree`](fs.md#walktree): `(String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root, FileKind), List IoError)`
 - [`removeTree`](fs.md#removetree): `String -> <FileRead, FileWrite> Result IoError Unit`
 - [`withTempDir`](fs.md#withtempdir): `String -> (String -> <e> a) -> <FileRead, FileWrite | e> Result IoError a`
 - [`glob`](fs.md#glob): `String -> <FileRead> Result IoError (List String)`
