@@ -1,0 +1,360 @@
+-- The program's `main`, the module initialisers it runs, the ABI globals the runtime
+-- reads, and printing the value of a `main` that is one.
+
+import backend.emit_plan.{EmitPlan, planEntryMainIsUnit, planEntryMainIsFloat}
+import backend.emit_support.{bindNameMap, moduleInitBinds, bindingOrigin}
+import backend.global_plan.{ModuleInit, initialisedModules}
+import backend.llvm_emit_boxes.{
+  untagInt, boxFloat, boxU64, unboxFloat, tagU32, tagI32
+}
+import backend.llvm_emit_calls.{directCall, rtLine, i64Ops, symRef}
+import backend.llvm_emit_cells.{emitDiscNoneCell}
+import backend.llvm_emit_ctors.{requireOptionNames}
+import backend.llvm_emit_exports.{packageInitSymbol}
+import backend.llvm_emit_expr.{emitExpr}
+import backend.llvm_emit_globals.{markGlobalInit, emitGlobal, registerGlobal}
+import backend.llvm_emit_input.{foreignFacts}
+import backend.llvm_emit_literals.{strBytes, escBytes}
+import backend.llvm_emit_state.{
+  Emit, emitHalfWhole, emitHalfPrelude, emitHalfProgram, libraryHalf
+}
+import backend.llvm_emit_text.{
+  scopeProgram, setScope, freshReg, beginDefine, emit, registerL,
+  DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin, setSymOrigin,
+  closeDefine, emitAsDeclares, emitLines
+}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.llvm_preamble.{declareRuntime, preambleLines, runtimeDecls}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..),
+  declareSymbol, prototypeText
+}
+import backend.runtime_layout.{abiVersion}
+import backend.trmc_analysis.{lengthS}
+import ir.core_ir.{CExpr, CBind(..), CClause(..)}
+import support.ordmap.{OrdMap, omLookup, omEmpty}
+import support.symbol_encoding.{encodeComponent}
+import support.symbol_origin.{SymbolOrigin(..)}
+import support.util.{preludeModuleId}
+
+export
+packageInitialisers : List String -> EmitPlan -> List (String, Option String)
+packageInitialisers libs plan =
+  packageInitialisersFrom
+    0
+    (map (row => row.module) (initialisedModules plan.globalInit))
+    libs
+
+packageInitialisersFrom : Int ->
+  List String ->
+  List String ->
+  List (String, Option String)
+packageInitialisersFrom _ _ [] = []
+packageInitialisersFrom k initialised (m :: rest) =
+  (m, if elem m initialised then Some (packageInitSymbol k) else None)
+    :: packageInitialisersFrom (k + 1) initialised rest
+
+export
+emitPackageInits : Emit -> List (String, Option String) -> Unit
+emitPackageInits e inits =
+  each
+    (pair => match pair
+      (m, Some sym) =>
+        let _ = beginDefine e
+        defineHeaderAs
+          e
+          "define internal"
+          TopLevelDefine
+          sym
+          (FuncProto CCall "void" [] "")
+        emit e "entry:"
+        emit
+          e
+          ("  "
+            ++ directCall
+              e
+              (Generated (LN.llvmName (LN.LModuleInit m)))
+              "void"
+              [])
+        emit e "  ret void"
+        closeDefine e
+      (_, None) => ())
+    inits
+
+-- `@mdk_program_main`: each module's initialiser, in module order, then `main`'s
+-- own body and the type-directed print.
+export
+emitProgramMain : Emit -> EmitPlan -> List CBind -> CExpr -> Unit
+emitProgramMain e plan groups mainRhs =
+  setScope e scopeProgram
+  emitProgramProfile e
+  let bindMap = bindNameMap groups
+  e.symOrigin := match omLookup "main" bindMap
+    Some (CBind name _ site _) => bindingOrigin name site
+    None => SymbolOrigin "main" "" 0 0
+  let _ = beginDefine e
+  defineHeaderAs
+    e
+    "define"
+    TopLevelDefine
+    "mdk_program_main"
+    (FuncProto
+      CCall
+      "i32"
+      [LlvmParam "i32" "%argc", LlvmParam "ptr" "%argv"]
+      "")
+  emit e "entry:"
+  emitAbiRead e LN.LRuntimeAbi
+  if e.input.emitHalf == emitHalfProgram then emitAbiRead e LN.LPreludeAbi
+  emit
+    e
+    (rtLine e "" "void" "mdk_set_args" [("i32", "%argc"), ("ptr", "%argv")])
+  -- Every unit of the program came from an emitter that writes the collector's
+  -- write barrier; the runtime arms its generational mode only on this call.
+  emit e (rtLine e "" "void" "mdk_gc_barriers_emitted" [])
+  each
+    (mid =>
+      emit
+        e
+        ("  "
+          ++ directCall
+            e
+            (Generated (LN.llvmName (LN.LModuleInit mid)))
+            "void"
+            []))
+    ((foreignFacts e.input).ufInits
+      ++ map (row => row.module) (initialisedModules plan.globalInit))
+  let (mv, mty) = emitExpr e omEmpty mainRhs
+  -- A Unit-returning `main` produces output ONLY through explicit print calls (or
+  -- a panic); never auto-print its `()` result.  Detected by `main`'s own stamp
+  -- (`mainIsUnit`) OR a body LTy that is already LTUnit (an untyped IO
+  -- `main = putStrLn …`).  Value-returning mains keep auto-printing (the pp_value
+  -- differential-test contract).
+  -- C4: if the typecheck Float hint is set, override the structural LTy so the
+  -- print path uses the Float formatter even when emitExpr returns LTUnknown/LTInt
+  -- (the type-erased result from a polymorphic HOF like `fold`).
+  let mty2 = if planEntryMainIsFloat plan then LTFloat else mainPrintTy e mty
+  let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
+  emit e "  ret i32 0"
+  closeDefine e
+
+-- `@mdk_program_profile`, the profile's text, and
+-- `@mdk_program_confine_hook`, the address of the runtime's
+-- `mdk_program_confine`, which the runtime calls through before
+-- `@mdk_program_main` (runtime/medaka_rt.c).  A program that defines neither
+-- links none of the runtime's profile code.  They stand beside `main`, so one
+-- unit of a program defines them, and they take no generated name: a
+-- program's other names are the same with a profile as without.
+emitProgramProfile : Emit -> Unit
+emitProgramProfile e = match e.input.programProfile
+  None => ()
+  Some profile =>
+    let bytes = strBytes profile
+    let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+    let sym = LN.llvmName LN.LProgramProfile
+    let confine = LN.llvmName LN.LProgramConfine
+    let hook = LN.llvmName LN.LProgramConfineHook
+    let proto = FuncProto CCall "void" [] ""
+    registerGlobal e False sym ty
+    emitGlobal e "@\{sym} = constant \{ty} c\"\{escBytes bytes}\\00\""
+    registerL e (declareSymbol (Foreign confine) proto moduleOrigin)
+    emitGlobal e ("declare " ++ prototypeText confine proto)
+    registerGlobal e False hook "ptr"
+    emitGlobal e "@\{hook} = constant ptr @\{confine}"
+
+export
+emitPreamble : Emit -> Unit
+emitPreamble e =
+  requireOptionNames e
+  registerL e (declareRuntime moduleOrigin runtimeDecls)
+  emitLines e preambleLines
+  emitDiscNoneCell e
+  emitAbiGlobals e
+
+-- Versioned symbols reject stale prebuilt objects at link time. Volatile reads
+-- at startup keep the requirements live through optimization and dead stripping.
+emitAbiGlobals : Emit -> Unit
+emitAbiGlobals e =
+  let runtimeSym = LN.llvmName LN.LRuntimeAbi
+  registerL
+    e
+    (declareSymbol (Foreign runtimeSym) (DataProto "i64") moduleOrigin)
+  emitGlobal e "@\{runtimeSym} = external constant i64"
+  if libraryHalf e.input then
+    ()
+  else
+    let programSym = LN.llvmName LN.LProgramAbi
+    registerGlobal e False programSym "i64"
+    emitGlobal e "@\{programSym} = constant i64 \{intToString abiVersion}"
+  if e.input.emitHalf == emitHalfWhole then
+    ()
+  else
+    let preludeSym = LN.llvmName LN.LPreludeAbi
+    let external = e.input.emitHalf == emitHalfProgram
+    registerGlobal e external preludeSym "i64"
+    emitGlobal e (if external then
+      "@\{preludeSym} = external constant i64"
+    else
+      "@\{preludeSym} = constant i64 \{intToString abiVersion}")
+
+emitAbiRead : Emit -> LN.LlvmName -> Unit
+emitAbiRead e name =
+  let sym = symRef e (LN.llvmName name)
+  let r = freshReg e
+  emit e "  \{r} = load volatile i64, ptr @\{sym}"
+
+-- ── per-module initialisers ─────────────────────────────────────────
+-- `mdk.init.<module>` stores each of the module's values, in the module order's
+-- sequence, into its global.  Every half calls or defines one per such module:
+-- prelude.o defines the prelude's, and the program half walks the prelude's
+-- initialiser only for what it registers (the globals' types and the slot
+-- wrappers it demands), keeping a `declare` of it.  The prelude half has no
+-- entry, so it defines no other module's initialiser.
+export
+emitModuleInits : Emit -> List ModuleInit -> List CBind -> Unit
+emitModuleInits e rows groups =
+  let bindMap = bindNameMap groups
+  each (row => emitModuleInitIn e bindMap row) rows
+
+emitModuleInitIn : Emit -> OrdMap CBind -> ModuleInit -> Unit
+emitModuleInitIn e bindMap row =
+  let prelude = row.module == preludeModuleId
+  let half = e.input.emitHalf
+  if half == emitHalfWhole || half == emitHalfPrelude && prelude then
+    emitModuleInit e bindMap row
+  else if half == emitHalfProgram && prelude then
+    emitAsDeclares e (_ => emitModuleInit e bindMap row)
+  else if half == emitHalfProgram then
+    emitModuleInit e bindMap row
+
+-- An initialiser and everything it lifts are attributed to its own module, so
+-- editing one of the module's values changes that module's partition and not
+-- `program`, which only calls the initialiser.
+emitModuleInit : Emit -> OrdMap CBind -> ModuleInit -> Unit
+emitModuleInit e bindMap row =
+  setScope e ("module." ++ encodeComponent row.module)
+  let sym = LN.llvmName (LN.LModuleInit row.module)
+  e.symOrigin := SymbolOrigin sym "" 0 0
+  let _ = beginDefine e
+  defineHeader e TopLevelDefine sym (FuncProto TailCC "void" [] "")
+  emit e "entry:"
+  if libraryHalf e.input then emitAbiRead e LN.LRuntimeAbi
+  emitTopGlobals e (moduleInitBinds bindMap row.values)
+  emit e "  ret void"
+  closeDefine e
+
+-- Store each value's initialiser into its global and record the type it computed
+-- to, so later reads carry it.  Membership is validated before emission
+-- (`global_plan.validateGlobalInit`), so a non-value here is an emitter bug.
+emitTopGlobals : Emit -> List CBind -> Unit
+emitTopGlobals _ [] = ()
+emitTopGlobals e ((CBind name [CClause [] body] site _) :: rest) =
+  setSymOrigin e name site
+  let (v, ty) = emitExpr e omEmpty body
+  let g = symRef e (LN.llvmName (LN.LUserGlobal name))
+  emit e "  store i64 \{v}, ptr @\{g}"
+  markGlobalInit e name ty
+  emitTopGlobals e rest
+emitTopGlobals _ ((CBind name _ _ _) :: _) =
+  panic
+    ("llvm: top-level function '"
+      ++ name
+      ++ "' unsupported (value bindings only)")
+
+-- " in <file>" when a source name was installed, else "" — a shared clause for the
+-- two main-shape diagnostics below.  A function (not a lazy nullary value) so it
+-- re-reads the ref at each call rather than memoising a stale first read.
+emitSrcWhere : Emit -> String
+emitSrcWhere e = if e.input.srcName == "" then "" else " in " ++ e.input.srcName
+
+-- Is `main` Unit-returning (→ suppress the auto-print of its result)?  Three checks:
+-- 1. The typecheck-inferred-Unit hint (installMainIsUnitHint) — catches unannotated
+--    mains whose return type resolved to Unit through a polymorphic HOF.
+-- 2. `main`'s own stamp (RTUnit), annotated or inferred.
+-- 3. The body's emit-time LTy (LTUnit) — catches an untyped `main = putStrLn …`.
+mainIsUnit : EmitPlan -> Emit -> LTy -> Bool
+mainIsUnit plan e mty =
+  if planEntryMainIsUnit plan then
+    True
+  else match omLookup "main" e.globalTys
+    Some LTUnit => True
+    _ => match mty
+      LTUnit => True
+      _ => False
+
+-- The print of `main`'s result reads `main`'s own stamp where the body's
+-- structural type is only a word (`LTNum`: a call to a polymorphic function
+-- returns `RTValue`) and the stamp names a printable scalar.
+mainPrintTy : Emit -> LTy -> LTy
+mainPrintTy e LTNum = match omLookup "main" e.globalTys
+  Some t if isPrintableScalar t => t
+  _ => LTNum
+mainPrintTy _ t = t
+
+isPrintableScalar : LTy -> Bool
+isPrintableScalar LTInt = True
+isPrintableScalar LTFloat = True
+isPrintableScalar LTBool = True
+isPrintableScalar LTChar = True
+isPrintableScalar LTStr = True
+isPrintableScalar _ = False
+
+emitPrint : Emit -> String -> LTy -> Unit
+emitPrint e v LTInt =
+  let i = untagInt e v
+  emit e (rtLine e "" "void" "mdk_print_int" (i64Ops [i]))
+emitPrint e v LTBool =
+  let i = untagInt e v
+  emit e (rtLine e "" "void" "mdk_print_bool" (i64Ops [i]))
+emitPrint e v LTFloat =
+  let d = unboxFloat e v
+  emit e (rtLine e "" "void" "mdk_print_float" [("double", d)])
+emitPrint e v LTStr = emit e (rtLine e "" "void" "mdk_print_str" (i64Ops [v]))
+-- LTUnknown reaches print only for the dominant String-builder case (a chained
+-- `++` whose value is a String); print it as a String, matching the old LTStr
+-- default.  A list-valued LTUnknown is never printed by the bootstrap fixtures.
+emitPrint e v LTFloatS = emitPrint e v LTFloat
+emitPrint e v LTUnknown =
+  emit e (rtLine e "" "void" "mdk_print_str" (i64Ops [v]))
+emitPrint e _ LTUnit = emit e (rtLine e "" "void" "mdk_print_unit" [])
+emitPrint e v LTChar = emit e (rtLine e "" "void" "mdk_print_char" (i64Ops [v]))
+-- G3: a polymorphic Num result (LTNum) is an Int OR boxed-Float word; dispatch
+-- the print on its runtime tag via @mdk_print_num (mirrors the @mdk_num_* arith).
+emitPrint e v LTNum = emit e (rtLine e "" "void" "mdk_print_num" (i64Ops [v]))
+emitPrint e v LTU64 = emit e (rtLine e "" "void" "mdk_print_u64" (i64Ops [v]))
+-- an I64 cell: @mdk_print_num's I64 arm, which renders it signed.
+emitPrint e v LTI64 = emit e (rtLine e "" "void" "mdk_print_num" (i64Ops [v]))
+-- An unboxed register prints as the word `lookupVarG` turns it into.
+emitPrint e v LTFloatU = emitPrint e (boxFloat e v) LTFloat
+emitPrint e v LTU64U = emitPrint e (boxU64 e v) LTU64
+emitPrint e v LTU32U = emitPrint e (tagU32 e v) LTInt
+emitPrint e v LTI32U = emitPrint e (tagI32 e v) LTInt
+emitPrint _ _ LTCon =
+  panic
+    "llvm: cannot print an ADT value (`main` must reduce to a scalar Int/Bool/Float)"
+emitPrint _ _ LTClosure =
+  panic
+    "llvm: cannot print a closure value (`main` must reduce to a scalar Int/Bool/Float)"
+
+-- the body of the `main` binding (must be a nullary clause).  Both diagnostics name
+-- the file (when a driver installed it via installEmitSrcName) and state the fix — the
+-- zero-arg-value shape is a documented beginner footgun.
+export
+mainBody : Emit -> List CBind -> CExpr
+mainBody e [] =
+  panic
+    ("llvm: no 'main' binding found"
+      ++ emitSrcWhere e
+      ++ " — a program must define 'main' as a zero-arg value: write 'main = …', not"
+      ++ " 'main () = …'. ('medaka run'/'build' never applies main; it forces a"
+      ++ " zero-arg main for its effects.)")
+mainBody _ ((CBind "main" [CClause [] body] _ _) :: _) = body
+mainBody e ((CBind "main" _ _ _) :: _) =
+  panic
+    ("llvm: 'main'"
+      ++ emitSrcWhere e
+      ++ " must be a zero-arg value: write 'main = …', not 'main () = …' or"
+      ++ " 'main x = …'. ('medaka run'/'build' never applies main; it forces a"
+      ++ " zero-arg main for its effects.)")
+mainBody e (_ :: rest) = mainBody e rest
