@@ -258,7 +258,7 @@ different slug, that is noted.
 
 ### R39: compare contents, not lengths
 
-- **Instance:** `compiler/types/effect_solver_test.mdk:130`, `expectEqual 0 (length failures)`; `compiler/tools/gate_cmd_test.mdk:96`, `expectEqual 1 (listLen (violations …))`, which stays green on the wrong violation.
+- **Instance:** `compiler/types/effect_solver_test.mdk:130`, `expectEqual 0 (length failures)`; `compiler/tools/gate_grading_test.mdk:132`, `expectEqual 1 (listLen (violations …))`, which stays green on the wrong violation.
 - **Ruling:** "a". Use `expectEqual [] xs`, `expectEqual [expected] xs`, or match the item. A length check is fine only when the count is the property (a census floor, via `expectAtLeast`) or the elements cannot be compared or printed.
 - **Class:** `test.length-not-contents`.
 
