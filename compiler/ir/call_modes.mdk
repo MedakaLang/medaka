@@ -189,7 +189,8 @@ data EtaEnv = EtaEnv {
 -- leaves them different, none of them is expanded.
 export
 etaSaturateProgram : Bool -> CProgram -> CProgram
-etaSaturateProgram = etaSaturateWith False
+etaSaturateProgram whole =
+  etaSaturateWith EtaPass { named = False, whole = whole }
 
 -- The eta pass ahead of the optimising ones, a tail headed by a top-level
 -- function included.  `total = foldl add 0` then takes its container, so a call
@@ -199,15 +200,20 @@ etaSaturateProgram = etaSaturateWith False
 export
 takeTailParams : Bool -> CProgram -> CProgram
 takeTailParams whole prog =
-  etaSaturateWith True whole (etaSaturateWith True whole prog)
+  let pass = EtaPass { named = True, whole = whole }
+  etaSaturateWith pass (etaSaturateWith pass prog)
 
-etaSaturateWith : Bool -> Bool -> CProgram -> CProgram
-etaSaturateWith named whole (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
+-- [named] also expands a tail headed by a top-level function, and [whole] says
+-- the program is a whole one
+data EtaPass = EtaPass { named : Bool, whole : Bool }
+
+etaSaturateWith : EtaPass -> CProgram -> CProgram
+etaSaturateWith pass (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
   let env = EtaEnv {
     etaArities = programArities prog,
     etaWork = occurrenceWork prog,
-    etaNamed = named,
-    etaWhole = whole,
+    etaNamed = pass.named,
+    etaWhole = pass.whole,
   }
   let expanded = map (ent => (ent, etaEntry env ent)) impls
   let split = splitEntryGroups (map snd expanded) omEmpty omEmpty
