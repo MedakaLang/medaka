@@ -90,6 +90,7 @@ loadAll () = match !loadAllCell
       tcElab <- readFile (underRoot "compiler/types/tc_elab.mdk")
       tcGlobal <- readFile (underRoot "compiler/types/tc_global.mdk")
       tcStamp <- readFile (underRoot "compiler/types/tc_stamp.mdk")
+      tcImports <- readFile (underRoot "compiler/types/tc_imports.mdk")
       tcModule <- readFile (underRoot "compiler/types/tc_module.mdk")
       rp <- readFile (underRoot "compiler/types/repr.mdk")
       ck <- readFile (underRoot "compiler/types/chain_key.mdk")
@@ -98,7 +99,7 @@ loadAll () = match !loadAllCell
       declLedger <- readFile (underRoot "test/decl_runner.ledger")
       Ok (
         astText,
-        "\{tc}\n\{tcMono}\n\{tcState}\n\{tcEnv}\n\{tcDiagText}\n\{tcDiag}\n\{tcScope}\n\{tcUnify}\n\{tcScheme}\n\{tcDeclsVariance}\n\{tcDeclsAlias}\n\{tcDeclsKinds}\n\{tcDeclsTypes}\n\{tcDecls}\n\{tcForeign}\n\{tcSolveGivens}\n\{tcSolveEntail}\n\{tcSolve}\n\{tcSolveCheck}\n\{tcShadow}\n\{tcGrants}\n\{tcCarried}\n\{tcEffects}\n\{tcOccurrence}\n\{tcMark}\n\{tcGroups}\n\{tcPat}\n\{tcInferRecords}\n\{tcInfer}\n\{tcElab}\n\{tcGlobal}\n\{tcStamp}\n\{tcModule}\n\{rp}\n\{ck}\n\{ec}",
+        "\{tc}\n\{tcMono}\n\{tcState}\n\{tcEnv}\n\{tcDiagText}\n\{tcDiag}\n\{tcScope}\n\{tcUnify}\n\{tcScheme}\n\{tcDeclsVariance}\n\{tcDeclsAlias}\n\{tcDeclsKinds}\n\{tcDeclsTypes}\n\{tcDecls}\n\{tcForeign}\n\{tcSolveGivens}\n\{tcSolveEntail}\n\{tcSolve}\n\{tcSolveCheck}\n\{tcShadow}\n\{tcGrants}\n\{tcCarried}\n\{tcEffects}\n\{tcOccurrence}\n\{tcMark}\n\{tcGroups}\n\{tcPat}\n\{tcInferRecords}\n\{tcInfer}\n\{tcElab}\n\{tcGlobal}\n\{tcStamp}\n\{tcImports}\n\{tcModule}\n\{rp}\n\{ck}\n\{ec}",
         siteLedger,
         declLedger,
       )

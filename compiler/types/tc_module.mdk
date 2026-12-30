@@ -1,10 +1,9 @@
 -- tc_module: the per-module check in one order: declarations, top-level groups, test and prop
 -- bodies, final checks, the graph-end entry that runs the stamp queue's drain with the sticky
--- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), the
--- scope-invariant check of the stamped bodies (`groupRefFaults`, `tailRefFaults`),
--- and the registration of imported declarations (the import-overlay rows: `registerImportOverlay`,
--- `overlay*`, `cached*`, `importOverlayDecls`, `reexported*Decl`, `useDefinerRows`). The mark pass, including the module's begin and finish rows
--- (`beginModuleMarking`, `finishModuleMarking`), is `tc_mark`.
+-- type-error cells restored (`checkGraphFinish`; the queue itself is `tc_stamp`), and the
+-- scope-invariant check of the stamped bodies (`groupRefFaults`, `tailRefFaults`). What the
+-- module's imports bring in is `tc_imports`'; the mark pass, including the module's begin and
+-- finish rows (`beginModuleMarking`, `finishModuleMarking`), is `tc_mark`.
 --
 -- Spec: TYPECHECK-CONTRACTS section 3 (scoped scheduling); DICT section 4.2, section 7.1; HM-CORE
 -- section 5 (owed, #2555).
@@ -13,11 +12,15 @@
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`.
 
+import types.tc_imports.{
+  definerRowsOf, importDefinersOf, importedCtorTypeDecls,
+  importedSchemeOblEntries, originRowsOf, registerImportOverlay
+}
 import types.tc_scheme.{generalize, qualConstraintKey, lookupSchemeObls}
 import types.tc_decls_kinds.{kindScopeOf, implHeadStands}
 import types.tc_mark.{
   beginModuleMarking, finishModuleMarking, markGroupClauses,
-  markRecursiveOccurrences, preludeDictNamesIn, scopeClassIn
+  markRecursiveOccurrences, scopeClassIn
 }
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{enterPass}
@@ -35,11 +38,10 @@ import frontend.resolved_check.{
   refFaultMessage,
 }
 import frontend.ast.{
-  binopDispatchMethod, unopMethod, BinderId(..), ConPayload(..), EvId,
-  NameRef(..), Route, Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..),
-  Loc(..), Ns(..), Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..),
-  UseMember(..), UsePath(..), Variant(..), identModule, identityName,
-  ifaceIdentity, mkIdent, orElseLoc
+  binopDispatchMethod, unopMethod, BinderId(..), EvId, NameRef(..), Route,
+  Decl(..), Expr(..), FunClause(..), Ident(..), LetBind(..), Loc(..), Ns(..),
+  Pat(..), PropParam(..), Super(..), Ty(..), TyConOrigin(..), UseMember(..),
+  UsePath(..), identModule, identityName, ifaceIdentity, orElseLoc
 }
 import types.scopes.{ScopeOwner(..)}
 import types.tc_types.{
@@ -48,13 +50,13 @@ import types.tc_types.{
   funSlotTableWithout, setFunConstraintDeclared, setMethodPredicateSlots,
   ScopeClass(..), BuiltinClasses(..), CeRow(..), CheckRunSeed(..), ClassEnv(..),
   ConstraintReg(..), DeclaringBinder(..), WrittenContext(..), DeclEnvModule(..),
-  DynCtx(..), DeclEnvs(..), OverlayHit(..), DrainFinding(..), EnvBinding(..),
-  GoalKind(..), GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..),
-  ImplEnv(..), LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..),
-  ModuleBindings(..), ModuleCtx(..), ModuleMarking(..), ModuleSeed(..),
-  NumBoundary(..), NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..),
-  RecordInfo(..), ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..),
-  UObligation(..), dynFor
+  DynCtx(..), DeclEnvs(..), DrainFinding(..), EnvBinding(..), GoalKind(..),
+  GraphCtx(..), GraphMarks(..), GroupCtx(..), HeldVerdict(..), ImplEnv(..),
+  LiveGoal(..), LocalBinder(..), MethodPredicateSlot(..), ModuleBindings(..),
+  ModuleCtx(..), ModuleMarking(..), ModuleSeed(..), NumBoundary(..),
+  NumBoundaryDisposition(..), NumGuard(..), ObligationSite(..), RecordInfo(..),
+  ScopedMember(..), ScopedScheme(..), StampCtx(..), TcEnv(..), UObligation(..),
+  dynFor
 }
 import types.repr.{
   IfaceRef(..), Mono(..), Scheme(..), Tyvar(..), VecObl(..), normalize,
@@ -67,39 +69,34 @@ import support.ordmap.{
   omLookup, OrdMap
 }
 import types.evidence.{ScopeId(..)}
-import types.registry.{
-  identKey, regKeyOfTab, regKeyRender, SpellingPop, spEmpty, spInsert, spLookup,
-  spLookupIdent
-}
+import types.registry.{identKey, regKeyOfTab, regKeyRender, spEmpty, spLookup}
 import types.effect_solver.{SummaryFailure}
 import types.publish.{
   EntryTables(..), PubScheme(..), ScopeNames(..), TcDiag(..), Behind(..),
   freezePub, freezeRows, noEntryTables, publishBindings
 }
 import types.tc_env.{
-  aliasTable, ordinaryEnvBinding, addCtor, bindingWithStandalone, ceLookupAt,
+  aliasTable, ordinaryEnvBinding, bindingWithStandalone, ceLookupAt,
   ceRowDoneKey, ceRowIface, ceRowIfaceName, ceRowLoc, ceRowOrd, ceRowSupers,
-  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvRowVisible,
-  declEnvSiblingSees, declEnvVisibleTo, declEnvsOrdOf, declTopFnNames,
+  ceRowsVisibleAt, aliasOwnAt, aliasUniverseAt, declEnvsOrdOf, declTopFnNames,
   emptyMethodModulePredicateSlots, extendBindings, extendLocalVar,
   extendMethodRows, extendTermBindings, extendVars, funDefs, ieUniverse,
-  ieScopedFor, ifaceMethodNames, ifaceTabKey, importedBindings, importLocFor,
-  legacyMethodSchemes, methodRowsByIdentity, methodSlotKey, namesToSet,
-  publicDataDecl, publicDataDecls, withCtors
+  ieScopedFor, ifaceMethodNames, ifaceTabKey, importLocFor, legacyMethodSchemes,
+  methodRowsByIdentity, methodSlotKey, namesToSet, publicDataDecl,
+  publicDataDecls, withCtors
 }
 import types.tc_decls.{
-  addFieldOwners, astTypeFreshTbl, builtinClassesGo, builtinClassesOf,
-  declEnvSeedDataUniverse, ifaceMethodSchemeRows, methodContexts,
-  importerDefiners, isAliasDecl, withDeclaredKinds, loadDataUniverse,
-  recordDeclKinds, registerAllData, registerAllDataScoped, registerData,
+  astTypeFreshTbl, builtinClassesGo, builtinClassesOf, declEnvSeedDataUniverse,
+  ifaceMethodSchemeRows, methodContexts, importerDefiners, isAliasDecl,
+  withDeclaredKinds, loadDataUniverse, registerAllData, registerAllDataScoped,
   rejectCyclicAliases, numLitRowIn, sigToScheme
 }
 import types.tc_scope.{
   withoutAliasRows, isAliasRowName, aliasConstraintEntries,
   aliasMethodSpellings, aliasQualifiedMethodEntries, annotateImportedMethodRows,
-  declCtorNamed, importedMemberBindingNames, insertCtorPop, insertRecordPop,
+  importedMemberBindingNames, insertCtorPop, insertRecordPop,
   nameableIfaceMethodSet, nameableIfaceRows, reportAmbiguousImportsIn,
-  resolveMemberRows, schemeOblEntriesFor
+  schemeOblEntriesFor
 }
 import types.tc_mono.{
   dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
@@ -117,7 +114,6 @@ import support.util.{
   isNonEmptyL,
   listLen,
   lookupAssoc,
-  orElseOpt,
   reverseL,
   zipL,
   preludeModuleId,
@@ -236,13 +232,10 @@ import types.tc_diag.{
 }
 import types.tc_elab.{selfDeclArities, selfDeclMask}
 import types.tc_pat.{recordBinderType, recordHoverBinder, settleDeferredPatLits}
-import types.tc_infer_records.{recordFieldNames}
 import types.invocation_basis.{recordInvocationView}
-import types.tc_decls_variance.{seedParamPolarityFixpointScoped}
 import support.scc.{tarjanSCCs}
 import frontend.visibility.{
-  carriedRows, explicitOverWild, exportedValueNames, namesWritten, pubUsePaths,
-  useModId, writtenImportsOf
+  carriedRows, exportedValueNames, namesWritten, pubUsePaths, useModId
 }
 import map as IdMap
 import types.effect_solver as EffectSolver
@@ -1656,117 +1649,6 @@ sigsOf ((DTypeSig _ n ty _) :: rest) = (n, ty) :: sigsOf rest
 sigsOf ((DAttrib _ d) :: rest) = sigsOf (d :: rest)
 sigsOf (_ :: rest) = sigsOf rest
 
--- The Module arm's import overlay, registered over [env] without elaborating a
--- second time what the populations already hold.  A public data declaration is
--- elaborated once, by `appendDataUniverse` at the end of its own module's arm, and
--- an importer reads that payload back by declaration identity.  The overlay's other
--- decls (aliases, newtypes, attributed or private data, a declaration with no
--- identity) are registered exactly as `registerAllData` registers them.
---
--- A served declaration skips `recordDeclKinds` and `registerVariants`' kind, atom
--- and variance rows: it is public data of an earlier module, so stage K's seed
--- (`declEnvSeedDataUniverse`) already holds those rows under the same identity keys.
--- Its field-owner keys are still added, as `registerRecordInfoKeyed` adds them.
--- [prog] is the reading module's own declarations.
-registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
-registerImportOverlay env prog overlay =
-  seedParamPolarityFixpointScoped env.teDyn.dcModule overlay overlay
-  let ctorPop = env.teDyn.dcModule.mcGraph.crossRun.universeCtorPop.value
-  let recordPop = env.teDyn.dcModule.mcGraph.crossRun.universeRecordPop.value
-  let served = map (d => (d, overlayCachedRows ctorPop recordPop d)) overlay
-  recordDeclKinds
-    env.teDyn.dcModule
-    (filterMap (p => if isNone (snd p) then Some (fst p) else None) served)
-  let env1 =
-    fold
-      (e p => if isAliasDecl (fst p) then registerData e (fst p) else e)
-      env
-      served
-  -- Cycles out before any field elaborates, as in `registerDeclsAliasesFirst`.
-  rejectCyclicAliases env.teDyn.dcModule prog
-  fold
-    (e p => match snd p
-      None => if isAliasDecl (fst p) then e else registerData e (fst p)
-      Some rows => registerCachedRows e rows)
-    env1
-    served
-
--- A data declaration served from the populations: its declaring module, its name
--- and its constructors, in variant order.
-data ServedData = ServedData TyConOrigin String (List CachedCtor)
-
--- The cached constructor schemes and record infos of [d], in variant order, when
--- every one of its constructors has a population row under its own identity; any
--- miss declines for the whole declaration.  Only `DData` has rows to serve, and
--- declining is never wrong: a declined decl is registered by `registerData`,
--- which is where a new `Decl` constructor has to be decided, so the final
--- clause covers every other constructor rather than naming each.
-overlayCachedRows : SpellingPop Scheme ->
-  SpellingPop RecordInfo ->
-  Decl ->
-  Option ServedData
-overlayCachedRows ctorPop recordPop (DData { dataName, dataCtors, dataOrigin, ... }) =
-  map
-    (ServedData dataOrigin dataName)
-    (cachedVariantRows ctorPop recordPop dataOrigin dataCtors)
-overlayCachedRows _ _ _ = None
-
--- One served constructor: its declared name, its scheme, and its record when its
--- fields are named.
-data CachedCtor = CachedCtor String Scheme (Option RecordInfo)
-
-cachedVariantRows : SpellingPop Scheme ->
-  SpellingPop RecordInfo ->
-  TyConOrigin ->
-  List Variant ->
-  Option (List CachedCtor)
-cachedVariantRows ctorPop recordPop o xs0 = go xs0
-  where
-    go [] = Some []
-    go ((Variant cn payload) :: rest) = do
-      ident <- mkIdent NsCtor o cn
-      s <- spLookupIdent ident cn ctorPop
-      ri <- cachedRecordRow recordPop ident cn payload
-      later <- go rest
-      Some (CachedCtor cn s ri :: later)
-
--- A named-field variant's cached `RecordInfo`, `None` when the population lacks
--- it; a positional variant has none to look up.
-cachedRecordRow : SpellingPop RecordInfo ->
-  Ident ->
-  String ->
-  ConPayload ->
-  Option (Option RecordInfo)
-cachedRecordRow recordPop ident cn (ConNamed _ _) =
-  map Some (spLookupIdent ident cn recordPop)
-cachedRecordRow _ _ _ _ = Some None
-
-registerCachedRows : TcEnv -> ServedData -> TcEnv
-registerCachedRows env0 (ServedData o tyName ctors) =
-  fold
-    (env (CachedCtor cn s ri) =>
-      each (registerCachedRecord env.teDyn.dcModule o tyName cn) ri
-      addCtor env o tyName cn s)
-    env0
-    ctors
-
-registerCachedRecord : ModuleCtx ->
-  TyConOrigin ->
-  String ->
-  String ->
-  RecordInfo ->
-  Unit
-registerCachedRecord mctx o tyName key ri =
-  mctx.mcCells.recordPopRef :=
-    spInsert
-      (mkIdent NsCtor o key)
-      key
-      tyName
-      ri
-      mctx.mcCells.recordPopRef.value
-  mctx.mcCells.fieldOwnersRef :=
-    addFieldOwners key (recordFieldNames ri) mctx.mcCells.fieldOwnersRef.value
-
 sigNamesToSet : List (String, Ty) -> OrdMap Unit -> OrdMap Unit
 sigNamesToSet [] m = m
 sigNamesToSet ((n, _) :: rest) m = sigNamesToSet rest (omInsert n () m)
@@ -3027,63 +2909,6 @@ importedMethodBindingNames gctx mid prog aliases =
     ++ importedMemberBindingNames prog
     ++ map fst aliases
 
--- ── import aliasing: re-key the dict-arity / dict-iface tables ───────────────────
--- Both tables (funConstraintsRef, funConstraintIfacesRef) are keyed by the name a CALL
--- SITE writes.  An alias makes that name differ from the definition's, so without this
--- an aliased constrained callee gets zero dict routes and under-applies.  Generic over
--- the payload so the arity table (List Int) and the iface table (List String) share it.
---
--- [qual] is the (definerMid, name)-keyed table, which is what makes this exact: an
--- entry is copied only when its DEFINER is the very module the alias names.
--- #1114 (#845): THIS module's imported bindings' SCHEME CONTEXTS, keyed by the local
--- spelling the importer writes.  Structurally the sibling of `aliasConstraintEntries`
--- below — same `DUse` walk, same "copy an entry only when its DEFINER is the very module
--- this import names" precision, and the payload is likewise taken from the
--- `(definerMid, name)`-keyed qual table.
---
--- TWO deliberate differences from `aliasConstraintEntries`, both because that function
--- serves the DICT-ARITY tables on the emit path and this one serves the CHECK-time
--- obligation channel:
---   * it has a `UseWild` arm.  `aliasConstraintEntries` needs none — on the emit path a
---     wildcard-imported name keeps its own spelling and `funPredicateSlotsRef` is re-seeded
---     from the bare `crossModuleFunPredicateSlotsRef` accumulator, which already covers it.
---     The check path has no such bare re-seed (that ref is the emit path's), so without
---     this arm `import m.*` would be the one spelling that still dropped the obligation.
---   * it emits the UNALIASED member of a `UseGroup` too (`useMemberLocal`, not
---     `useMemberAlias`), because plain `import m.{f}` is the common spelling and is
---     exactly what #845 pins.
---
--- Kept SEPARATE from `aliasConstraintEntries` rather than generalizing it. Adding a
--- `UseWild` arm there would change what `funPredicateSlotsRef` holds on the emit path, i.e.
--- dict-passing arity — a different judgment, with a different blast radius, reached from
--- here only by the coincidence that both read the same qual-table shape.
---
--- The rows follow `explicitOverWild`, as the seed's schemes do: a name an explicit
--- import binds takes its context from that import, and has none here when that
--- import's binding is unconstrained, whatever a wildcard's same-named export carries.
-importedSchemeOblEntries : List Decl ->
-  QualTable (List VecObl) ->
-  List (String, List VecObl)
-importedSchemeOblEntries prog qual =
-  flatMap
-    ((n, context) => match context
-      Some obs => [(n, obs)]
-      None => [])
-    (explicitOverWild fst (_ => True) (importedContextRows qual) prog)
-
--- One import's rows: each name it lists, then a row with a context for each
--- constrained binding it supplies.
-importedContextRows : QualTable (List VecObl) ->
-  Decl ->
-  List (String, Option (List VecObl))
-importedContextRows qual (DAttrib _ d) = importedContextRows qual d
-importedContextRows qual (DUse _ path _) =
-  map (b => (snd b, None)) (optionOr [] (importedBindings path))
-    ++ map
-      ((n, obs) => (n, Some obs))
-      (schemeOblEntriesFor (useModId path) path qual)
-importedContextRows _ _ = []
-
 -- A module's own schemes, each with its context, taken when the module closes:
 -- [mctx] still holds that module's tables, and the next module's check
 -- mints its own record.
@@ -3291,431 +3116,6 @@ reportAmbiguousImports mctx prog0 =
 -- `declTopFnNames` ∩ exports — so an interface method name can never be in `amb` at all.
 moduleRefNameSet : List Decl -> OrdMap Unit
 moduleRefNameSet decls = namesToSet (flatMap declRefNames decls) omEmpty
-
--- ── import-scoped constructor overlay ─────────────────────────────────────────
--- The `data`/`newtype` decls (from the surrounding universe pool) whose
--- CONSTRUCTORS this module binds by name, read from its own DUse decls.  They carry
--- into the module's tables what the published populations lack: a type alias, a
--- `newtype`, and the private data a test sibling sees of its subject.
---
--- A `UseGroup` member contributes its owning decl when EITHER
---   (a) it carries the `(..)` flag and names the decl's TYPE (`import m.{T(..)}`); or
---   (b) it names one of the decl's constructors (`import m.{T, C}` — and, because a
---       record's sole variant carries the type's own name, `import m.{Cfg}` for a
---       `data Cfg = { … }`).
---
--- Rule (b) is a CONSTRUCTOR-name test, not a "not a type name" test, and the
--- difference is observable.  A member spelled like a TYPE contributes nothing only when
--- no decl of `mid` happens to have a constructor of that spelling; if one does, the
--- member matches by rule (b) and that SIBLING decl is overlaid.  Measured: pmod with
--- `data Wrap = T Int`, `import pmod.{T, pf}`, and a local `data Loc = T String` —
--- pinned as `test/llvm_fixtures_modules/ctor_scope_type_only_sibling_decl/`.
---
--- That contribution is harmless: its rows are the sibling's own.
---
--- The pool lookup is IDENTITY-scoped, not bare-name.  The pool is the WHOLE
--- universe, so a bare type name could answer with another module's declaration.
--- `declOwnedBy` compares the decl's own identity against
--- `OriginModule <this import's module id>`; `useModId` yields exactly the loader
--- mid that `stampDeclOrigins` stamped with.
---
--- PERF (issue #154) — the real bound, stated for the WORK and not just the RESULT.
--- The RESULT is bounded by import count x per-module public decl count: at most one
--- overlay decl per UseGroup member, and — since `wildOverlayDecls` — the wildcard-named
--- module's whole published row per `UseWild`.  It is still a per-module VIEW (the row is
--- the envelope's own memoized `demPubDecls`, not a copy), never a per-module rebuild of
--- the global universe.  A module importing no constructors AND no wildcard overlays
--- NOTHING and stays byte-identical.  A bare `import mod` (UseName) still contributes no
--- overlay: the bare form binds no ctors at all, so no ctor occurrence in the reader can
--- mean that module's declaration by that import.  A wildcard `import mod.*` does
--- contribute: every decl the module publishes is in scope by construction.
---
--- The WORK is bounded by members x hits, not members x pool: each member is looked up
--- in `deOverlayIdx`, the graph's name → declaring-decls index built once per drive
--- (`declEnvOverlayIndex`), and only the decls spelled like the member are folded
--- (see `findOverlayDecl`).  Scanning the pool per member made this the largest
--- O(modules x universe) term of a multi-module `check`.
---
--- The pool is not a materialised accumulator (which would carry no record of which module
--- contributed what, and no key beyond list position).  It is the whole-graph envelope
--- (`DeclEnvs.deModules`, stage K) read at the READER'S OWN ORDINAL through
--- `declEnvRowVisible`, i.e. through `declEnvVisibleTo`'s two conjuncts.  `cur` is
--- `declEnvsOrdOf mid` for the module being checked — a LOADER-derived identity, not a
--- spelling re-derived from import syntax, which is what makes it survive the emit path
--- (see the call site in `checkBodyImpl`).
---
--- The pool includes one row an accumulator over strictly earlier modules would not: the
--- READER'S OWN module.  `declEnvVisibleTo` admits it, privately, because `entryOrd == cur`
--- short-circuits the publicity conjunct.  That is the ruled predicate and it is
--- deliberately not special-cased away here.  Its reach is bounded: `ownedType`/`ownedCtor`
--- are scoped by `declOwnedBy mid` where `mid` comes from a `DUse` path, and no module
--- imports itself, so an own-module decl can only ever fill the `bareType` fallback — LAST
--- in a FIRST-wins walk, so it can only add a candidate where every earlier row supplied
--- none, never displace one.
--- The order of the result decides nothing: every table that reads it keys a
--- constructor by its declaration.
-importedCtorTypeDecls : List Decl -> Int -> DeclEnvs -> List Decl
-importedCtorTypeDecls unitDecls cur envs =
-  flatMap (importOverlayDecls cur envs) unitDecls
-
--- One import's overlay rows.  A module alias import adds only the decls of the
--- aliased module the reader at ordinal `cur` sees beyond the `publicDataDecl`s the
--- populations already hold, which is what a test sibling sees of its subject's
--- private and newtype types.  For any other reader the visible row is the public
--- projection and an alias adds nothing.
-importOverlayDecls : Int -> DeclEnvs -> Decl -> List Decl
-importOverlayDecls cur envs x0 = go x0
-  where
-    go (DAttrib _ d) = go d
-    go (DUse _ (p@(UseGroup _ ms)) _) =
-      flatMap (memberOverlayDecl cur envs.deOverlayIdx (useModId p)) ms
-    go (DUse _ (p@(UseWild _)) _) =
-      wildOverlayDecls cur envs.deModules (useModId p)
-    go (DUse _ (p@(UseAlias _ _)) _) =
-      filterList
-        (d => not (publicDataDecl d))
-        (wildOverlayDecls cur envs.deModules (useModId p))
-    go _ = []
-
--- A wildcard import's overlay: EVERY decl the named module publishes, as the reader at
--- ordinal `cur` may see it.  A wildcard names no member, so there is nothing to look up
--- by name — the whole published row IS the answer, and one row is all a module id can
--- have (`deOrdIndex` keys rows by `demId`), hence the stop at the first match.
---
--- `declEnvRowVisible`, NEVER `m.demDecls`.  The visible projection is what confines
--- this to `publicDataDecl`s — public `DData`/`DInterface`/`DImpl`/`DTypeAlias` — and
--- `DNewtype`'s ABSENCE from that predicate is deliberate (see `publicDataDecl`): reading
--- `demDecls` here would leak a wildcard-imported module's PRIVATE and NEWTYPE
--- constructors across the module boundary, draining #1311/#1305 in the loud→silent
--- direction, i.e. a severity INCREASE.  A wildcard-imported `newtype`'s ctors are
--- consequently NOT overlaid; that is the ruled behaviour, not an oversight.
---
--- The private branch of `declEnvRowVisible` (`entryOrd == cur`, the reader's own row) is
--- UNREACHABLE from here for the reason the pool note above already gives: `mid` comes
--- from a `DUse` path, and no module imports itself.
---
--- PERF: this returns the row's OWN memoized `demPubDecls` list — no filtered copy is
--- materialised, per `declEnvRowVisible`'s zero-allocation contract.  It does move the
--- RESULT bound: see the `the real bound` note above.
-wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl
-wildOverlayDecls cur xs0 mid = go xs0
-  where
-    go [] = []
-    go (m :: rest) = if m.demId == mid then declEnvRowVisible cur m else go rest
-
--- One member's overlay decl.  The bare-name fallback is kept for the `(..)` spelling
--- ALONE, so no overlay that fired on the bare name is lost where the identity cannot
--- match — a RE-EXPORTED type's decl names the ORIGINAL module, not the re-exporter
--- this import path names.  The (b) spellings are new, so they get no fallback: an
--- unscoped guess there would be the load-order coin flip this unit is removing.
--- (The fallback is collected in the same fold as the two identity-scoped
--- candidates; see `findOverlayDecl`.)
-memberOverlayDecl : Int ->
-  OrdMap (List OverlayHit) ->
-  String ->
-  UseMember ->
-  List Decl
-memberOverlayDecl cur idx mid (UseMember n ctors _ _) =
-  match findOverlayDecl mid n ctors cur idx
-    Some d => [d]
-    None => []
-
--- The pool decl DECLARED BY `mid` that this member names.
---
--- TWO PASSES, not one first-match, and the order between them is the point.  A
--- module may declare BOTH a type `T` and, in an earlier decl, a constructor spelled
--- `T` (`data Wrap = T Int` above `data T = A | B`).  For `import m.{T(..)}` the member
--- means the TYPE — `(..)` is what makes it a type spelling — so the type-name match
--- must be tried over the WHOLE pool before any constructor-name match is considered.
---
--- A single first-match pass that accepted `variantNamed n vs || ctors && tn == n`
--- shipped and was wrong: `import m.{T(..)}` selected `Wrap` (whose ctor is `T`), so
--- `T`'s own `A`/`B` were never overlaid and a universe collision on `A` won instead —
--- `Type mismatch: T vs Other`.  `declOwnedBy` had removed the CROSS-module first-match
--- hazard; this WITHIN-module one is what `variantNamed` newly made reachable.  Pinned
--- by `test/llvm_fixtures_modules/ctor_scope_ctors_prefer_type_name/`.
---
--- The constructor pass is still the fallback for `(..)`, not dead: `import m.{C(..)}`
--- where `C` is a constructor and not a type name of `m` keeps its constructor meaning.
---
--- The three candidates are collected in one fold over the decls spelled `n`
--- (`deOverlayIdx`), in pool order, so first-wins per candidate is what a walk of the
--- whole pool would find: every other decl names neither a type nor a constructor `n`
--- and leaves the accumulator unchanged.
-findOverlayDecl : String ->
-  String ->
-  Bool ->
-  Int ->
-  OrdMap (List OverlayHit) ->
-  Option Decl
-findOverlayDecl mid n ctors cur idx =
-  match (overlayHits
-    mid
-    n
-    ctors
-    cur
-    (None, None, None)
-    (optionOr [] (omLookup n idx)))
-    (ownedType, ownedCtor, bareType) =>
-      if ctors then
-        orElseOpt (orElseOpt ownedType ownedCtor) bareType
-      else
-        ownedCtor
-
--- The three first-wins candidates, in the precedence order `findOverlayDecl`
--- applies:
---
---   ownedType — first decl DECLARED BY `mid` whose TYPE name is `n`   (the `(..)` rule)
---   ownedCtor — first decl DECLARED BY `mid` with a CONSTRUCTOR named `n`  (rule (b))
---   bareType  — first decl of ANY owner whose TYPE name is `n`  (the `(..)` fallback,
---               a by-name lookup: a RE-EXPORTED type's decl names the
---               ORIGINAL module, so no identity-scoped pass can ever match it)
---
--- Each is recorded independently, so a decl can fill two of them at once (a
--- record's sole variant carries the type's own name).  The fold stops once the
--- candidate `findOverlayDecl` reads is filled: `ownedType` with `(..)`, `ownedCtor`
--- without.  A hit counts only where `declEnvRowVisible` would show its decl to the
--- reader at `cur`.
-overlayHits : String ->
-  String ->
-  Bool ->
-  Int ->
-  (Option Decl, Option Decl, Option Decl) ->
-  List OverlayHit ->
-  (Option Decl, Option Decl, Option Decl)
-overlayHits mid n ctors cur acc0 hits0 = go acc0 hits0
-  where
-    go acc [] = acc
-    go acc (h :: rest) =
-      let acc2 =
-        if overlayHitVisible cur h then
-          overlayScanOne mid n acc h.ohDecl
-        else
-          acc
-      if overlayDecided ctors acc2 then acc2 else go acc2 rest
-
--- `declEnvRowVisible`'s choice of projection, for one decl of the row: the whole row
--- to the row's own module and its test sibling, the public projection to a later
--- module, nothing to an earlier one.
-overlayHitVisible : Int -> OverlayHit -> Bool
-overlayHitVisible cur h =
-  let m = h.ohRow
-  declEnvVisibleTo cur m.demOrd False
-    || declEnvSiblingSees cur m
-    || declEnvVisibleTo cur m.demOrd True && h.ohPublic
-
-overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
-overlayDecided ctors (ownedType, ownedCtor, _) =
-  if ctors then isSome ownedType else isSome ownedCtor
-
-overlayScanOne : String ->
-  String ->
-  (Option Decl, Option Decl, Option Decl) ->
-  Decl ->
-  (Option Decl, Option Decl, Option Decl)
-overlayScanOne mid n acc decl0 = go decl0
-  where
-    go (DAttrib _ d) = go d
-    go (d@(DData { dataName = tn, dataOrigin = o })) =
-      overlayNote mid n tn o d acc
-    go (d@(DNewtype { newtypeName = tn, newtypeOrigin = o })) =
-      overlayNote mid n tn o d acc
-    go _ = acc
-
--- Name tests first, identity second.  `tn == n` / `declCtorNamed` compare fields
--- already in hand; `declOwnedBy` mints an identity on both sides, so it runs only for
--- a decl that names `n`.  The index hands this only such decls, but a decl listed
--- under its constructor name still fails `tn == n`, and the order keeps the mint
--- off that path.
-overlayNote : String ->
-  String ->
-  String ->
-  TyConOrigin ->
-  Decl ->
-  (Option Decl, Option Decl, Option Decl) ->
-  (Option Decl, Option Decl, Option Decl)
-overlayNote mid n tn o d acc = match acc
-  (ownedType, ownedCtor, bareType) =>
-    let hitType = tn == n
-    let hitCtor = declCtorNamed n d
-    if hitType || hitCtor then
-      let owned = declOwnedBy mid tn o
-      (
-        if hitType && owned then orElseOpt ownedType (Some d) else ownedType,
-        if hitCtor && owned then orElseOpt ownedCtor (Some d) else ownedCtor,
-        if hitType then orElseOpt bareType (Some d) else bareType,
-      )
-    else
-      acc
-
--- Does this decl's DECLARATION identity name module `mid`?  Both sides go through
--- `mkIdent`, so an ABSENT identity matches NOTHING — not even another absence.  That
--- polarity is deliberate: this answers a LOOKUP, where a
--- miss is recoverable (the universe fallback stands, i.e. today's behaviour) and a
--- false hit would silently overlay the wrong module's constructors.  It is why `mid`
--- being `""` (the I6.3 "origin not recorded" sentinel, which `identOriginOf` refuses)
--- cannot pair with an `OriginUnresolved` decl.
-declOwnedBy : String -> String -> TyConOrigin -> Bool
-declOwnedBy mid tyName o = match mkIdent NsType (OriginModule mid) tyName
-  Some want => mkIdent NsType o tyName == Some want
-  None => False
-
--- ── the local-spelling → DEFINER map, for EVERY import form ─────────────────────
--- This is the ONE representation the dict-arity identity seam resolves through:
--- `qualConstraintKey` turns a name into a `(definer, origin)` key with it, and
--- `hasImportDefiner` reads the same rows to decide that a qual MISS means "genuinely
--- unconstrained in its source module" rather than "look in the source-blind bare
--- table".  Every reader of that decision — `declaredConstraintFor`,
--- `declaredConstraintIds`, the pinned-var guard — takes its answer from here, and
--- none of them knows which import FORM produced a row.  So the forms are normalized
--- here, once, and a form whose rows are missing is not a gap in one arm: it is a
--- silent fall-through to bare-name first-match for that whole spelling.
---
--- `import m.*` must contribute rows.  `importedBindings` answers `None` for `UseWild`
--- because a wildcard's member list cannot be read off the `DUse` decl alone — it is every
--- public top-level binding the DEPENDENCY declares — so a walk over `DUse` decls alone
--- skips it and every wildcard-imported name falls to the bare table.  The bare table is
--- wrong on both sides of a same-name collision (a foreign constrained row sizes the define
--- AND the call), so the two errors cancel and the spelling looks correct; but once
--- `selfDeclArities` answers the DEFINE side by identity, the call side on the bare table
--- applies a dict its callee no longer abstracts — `E-NOT-A-FUNCTION: applied non-function:
--- <dict:>` on ordinary 3-line stdlib programs, in both import orders, behind a `check` that
--- exits 0.  An arm of this seam with no rows is a defect even when the other arm's rows
--- are right.
---
--- The graph is what supplies the missing member list, and it is already built and
--- already keyed by module id: `declEnvsRef.deModules`.  On the Flat/loader-less paths
--- that envelope is EMPTY, so the wildcard rows are empty and this is byte-identically
--- today's behaviour.
---
--- Order and shadowing.  Named-form rows come FIRST (every reader is first-match), and a
--- wildcard row is dropped when the name is already spoken for: by a named import in
--- this module (`import core.{…}` included), or by this module's OWN top-level
--- declaration, which shadows the wildcard binding and whose arity `selfDeclArities`
--- answers from its own qual row.
---
--- The supply side does not enumerate.  Separate walks for the named and the wildcard form,
--- each deciding for itself what a dependency "makes available", answer with the names a
--- dependency DECLARES, so a name it RE-EXPORTS (`export import u.{pick}` /
--- `export import u.*`, at any depth) would get no row and fall to the source-blind bare
--- table — the same `E-NOT-A-FUNCTION: applied non-function: <dict:>` on a well-typed
--- program, one hop further out.  The rows are DERIVED: `graphPubDefiners` answers "what
--- does module m export, and who DEFINED each of those names" (declared publics, plus
--- re-exports resolved through the same predicate, transitively), and `importFormRows` — the
--- one admission predicate, shared with `importFormSchemes` — answers "which of those does
--- this import form admit, under which local key".  A form or a re-export shape this seam
--- has never seen is covered by construction, not by a case.
---
--- The payload is a PAIR: `(definer module, origin name at the definer)`,
--- because an IMPORTER can rename a re-exported member (`import r1.{pick as pk}` — an
--- ordinary import with an as-alias on a name that happens to be re-exported).  A
--- RE-EXPORT hop itself cannot rename: `export import u.{pick as pk}` is a hard parse
--- error (`parser.mdk:2379`), so that is not the motivating shape.  The qual tables are
--- keyed `(definer, ORIGINAL exported name)`, so carrying only the definer would key them
--- with the local spelling, MISS, and — via `hasImportDefiner` — read that miss as
--- "genuinely unconstrained", silently dropping the callee's dict.  Both halves of the
--- key come out of one derivation; they cannot disagree.
---
--- Of the imports, only those the source wrote give rows (`writtenImportsOf`).  The method import
--- that `deAliasMethodImports` puts beside each `import m as A` names every method `m`
--- declares, and an alias binds no bare name (docs/spec/SHADOW-SEMANTICS.md L2).  A row
--- for it would name `m` as the definer of this module's own function of that name, and
--- `hasImportDefiner` would then read the function's missing entry under `m` as
--- "unconstrained" and pass its call no dictionary.
-importDefinersOf : GraphCtx ->
-  String ->
-  List Decl ->
-  List (String, (String, String))
-importDefinersOf gctx mid prog0 =
-  let prog = writtenImportsOf prog0
-  let defs = importerDefiners gctx mid
-  let named = useAdmittedRows defs False prog
-  let taken = namesToSet (map fst named ++ declTopFnNames prog) omEmpty
-  named
-    ++ filterList
-      (e => not (omHasKey (fst e) taken))
-      (useAdmittedRows defs True prog)
-    ++ preludeDefinerRows gctx mid
-
--- The implicit prelude's tier: a row for each constrained prelude function the scope of
--- [mid] binds, so no written import or own declaration of the name competes with it.
--- Without the row, a call reads the source-blind bare table, where any module of the
--- graph that exports a constrained function of that name answers first, imported or not.
--- An unconstrained prelude function needs no row: no call to it takes a dictionary.
-preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
-preludeDefinerRows gctx mid = match gctx.markSetsRef.value
-  Some ms if mid /= preludeModuleId =>
-    map (n => (n, (preludeModuleId, n))) (preludeDictNamesIn ms mid)
-  _ => []
-
--- one precedence TIER of the walk above — [wild] selects the wildcard-form rows or the
--- named-form rows.  This is a precedence split, not a re-enumeration of the forms:
--- WHICH names a form admits is `importFormRows`' answer in both tiers.  [defs] is the
--- importing module's `importerDefiners`.
-useAdmittedRows : (String -> List (String, (String, String))) ->
-  Bool ->
-  List Decl ->
-  List (String, (String, String))
-useAdmittedRows defs wild xs0 = go xs0
-  where
-    go [] = []
-    go ((DAttrib _ d) :: rest) = go [d] ++ go rest
-    go ((DUse _ path _) :: rest) = useDefinerRows defs wild path ++ go rest
-    go (_ :: rest) = go rest
-
--- A written import of `core` is an explicit provenance like any other; the implicit
--- prelude, which no `DUse` names, is `preludeDefinerRows`.
---
--- Rows are keyed by the LOCAL name, because that is the name the call site writes: under
--- a member alias (`import m.{a as b}`) the call site says `b`.  A whole-module alias
--- (`import m as A`) binds no bare local and contributes no row here; its dotted call
--- sites resolve through `aliasConstraintEntries`' alias-local rows instead.
-useDefinerRows : (String -> List (String, (String, String))) ->
-  Bool ->
-  UsePath ->
-  List (String, (String, String))
-useDefinerRows defs wild path =
-  let depId = useModId path
-  match importedBindings path
-    None => if wild then defs depId else []
-    Some bindings =>
-      if wild then
-        []
-      else
-        flatMap (memberDefinerRow depId (defs depId)) bindings
-
--- resolve ONE named member against the dependency's export table.  The fallback is the
--- load-bearing part: on the Flat / loader-less drivers `deModules` is EMPTY, so the
--- table is silent about every dependency, and a named import must keep contributing its
--- row (attributed to the SPELLED module, which is what it contributed before this
--- derivation existed) rather than vanish.  The wildcard form has no such fallback — it
--- cannot enumerate without the graph.
-memberDefinerRow : String ->
-  List (String, (String, String)) ->
-  (String, String) ->
-  List (String, (String, String))
-memberDefinerRow depId pubs (origin, local) =
-  match resolveMemberRows (origin, local) pubs
-    [] => [(local, (depId, origin))]
-    rows => rows
-
--- #739 fix follow-up: local-import-name → ORIGINAL exported name.  `importedBindings`
--- yields (origin, local) pairs, so an aliased member `{x as y}` gives (y ↦ x) and a plain
--- `{f}` gives (f ↦ f).  qualConstraintFor keys the (source, name) qual tables by the ORIGIN,
--- not the surface alias — the tables are attributed under the DEFINING name — so a constrained
--- aliased import (`hash_map.{set as hmSet}`) resolves its `Hash`/`Eq` dict instead of being
--- misclassified as unconstrained and short-circuited (which DROPPED the dict → dispatch panic).
---
--- This is a PROJECTION of `importDefinersOf`'s rows rather than its own
--- `DUse` walk.  Two walks over the import forms could disagree about which rows exist —
--- and a `(definer, origin)` key assembled from two disagreeing walks is exactly the
--- silent misroute this seam pays for.  `definerRowsOf` is its sibling projection; both
--- take the SAME rows, computed once at the single write site.
-originRowsOf : List (String, (String, String)) -> List (String, String)
-originRowsOf rows = map (e => (fst e, snd (snd e))) rows
-
-definerRowsOf : List (String, (String, String)) -> List (String, String)
-definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 
 -- ── per-module ISOLATED diagnostics (the analyzeProject typecheck stage) ────
 -- Like checkModuleFull but ALSO harvests THIS module's type diagnostics: it shares the

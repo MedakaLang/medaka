@@ -1,0 +1,270 @@
+-- Tests of `types.tc_imports`: the definer each imported name has, and the declaration an
+-- imported member names.
+
+import frontend.ast.{
+  Decl(..), Ident, NameRef(..), Ns(..), TyConOrigin(..), mkIdent, variantName
+}
+import support.ordmap.{omEmpty, omFromNames}
+import support.util.{joinWith, lookupAssoc, orElseOpt}
+import test.{expectAll, expectEach, expectEqual}
+import types.tc_decls.{
+  buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners
+}
+import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
+import types.tc_imports.{findOverlayDecl, importDefinersOf, overlayScanOne}
+import types.tc_scope.{aliasConstraintEntries}
+import types.tc_test_support_test.{declsOf, fresh, placeholderMarkSets}
+import types.tc_types.{
+  DeclEnvs(..), GraphCtx(..), MarkSets(..), ModuleCtx(..), qualTableOf
+}
+
+-- A graph of the prelude's `clamp`, a hub re-exporting it, and [importer] as `main`.
+hubClampGraph : List Decl -> GraphCtx
+hubClampGraph importer =
+  let g = (fresh ()).mcGraph
+  let core =
+    declsOf
+      "core"
+      """
+export
+clamp : Ord a => a -> a -> a -> a
+clamp lo hi x = x
+"""
+  let mods =
+    [("hub", declsOf "hub" "export import core.{clamp}\n"), ("main", importer)]
+  let coreRow = declEnvModule g 0 "core" core
+  g.declEnvsRef :=
+    buildDeclEnvs
+      g
+      (declEnvAccOf g [coreRow] emptyDeclEnvAcc)
+      coreRow
+      (declEnvModulesFrom g 1 mods)
+  g
+
+test "a prelude function re-exported by a hub keeps the prelude as its definer" =
+  let importer = declsOf "main" """
+import hub.{clamp}
+import core.{clamp as c}
+"""
+  expectEqual
+    [("clamp", ("core", "clamp")), ("c", ("core", "clamp"))]
+    (importDefinersOf (hubClampGraph importer) "main" importer)
+
+-- [g] with mark sets whose prelude has the constrained functions `clamp` and `sum`, and
+-- in which module `main` binds each name of [scope] to its module there.
+withPreludeDictNames : List (String, Ident) -> GraphCtx -> GraphCtx
+withPreludeDictNames scope g =
+  let bindings = mid => if mid == "main" then scope else []
+  let marks = { placeholderMarkSets |
+    msPreludeDictNames = omFromNames ["clamp", "sum"] omEmpty,
+    msReference = mid n => map Global (lookupAssoc n (bindings mid)),
+  }
+  g.markSetsRef := Some marks
+  g
+
+valueOf : String -> String -> (String, Ident)
+valueOf mid n = (n, valueIdent mid n)
+
+valueIdent : String -> String -> Ident
+valueIdent mid n = match mkIdent NsValue (OriginModule mid) n
+  Some i => i
+  None => panic "valueIdent: \{mid}.\{n} mints no identity"
+
+test "each constrained prelude function the scope binds has the prelude as its definer" =
+  let importer = declsOf "main" "import hub as H\n"
+  let rows mid scope =
+    importDefinersOf
+      (withPreludeDictNames scope (hubClampGraph importer))
+      mid
+      importer
+  let sumRow = ("sum", ("core", "sum"))
+  expectEach [
+    (
+      "both names are the prelude's",
+      expectEqual
+        [("clamp", ("core", "clamp")), sumRow]
+        (rows "main" [valueOf "core" "clamp", valueOf "core" "sum"]),
+    ),
+    (
+      "another module's value takes the name",
+      expectEqual
+        [sumRow]
+        (rows "main" [valueOf "main" "clamp", valueOf "core" "sum"]),
+    ),
+    (
+      "a prelude function renamed on import is not the prelude's own",
+      expectEqual
+        [sumRow]
+        (rows "main" [("clamp", valueIdent "core" "min"), valueOf "core" "sum"]),
+    ),
+    (
+      "a name the scope leaves unbound has no row",
+      expectEqual [] (rows "main" []),
+    ),
+    ("the prelude has no rows of its own", expectEqual [] (rows "core" [])),
+  ]
+
+test "a module alias of a hub reaches the re-exported prelude function's qual row" =
+  let importer = declsOf "main" "import hub as H\n"
+  let g = hubClampGraph importer
+  expectEqual
+    [("H.clamp", 1)]
+    (aliasConstraintEntries
+      (importerDefiners g "main")
+      importer
+      (qualTableOf [(("core", "clamp"), 1), (("hub", "clamp"), 2)]))
+
+test "a module alias takes every row of a definer's key, in the table's order" =
+  let importer = declsOf "main" "import hub as H\n"
+  let g = hubClampGraph importer
+  expectEqual
+    [("H.clamp", 1), ("H.clamp", 3)]
+    (aliasConstraintEntries
+      (importerDefiners g "main")
+      importer
+      (qualTableOf [
+        (("core", "clamp"), 1),
+        (("hub", "clamp"), 2),
+        (("core", "clamp"), 3),
+        (("core", "other"), 4),
+      ]))
+
+-- ── the import overlay's member lookup ───────────────────────────────────
+
+-- The declaration envelope over [mods] (id, source), each data decl stamped as declared in its
+-- own module, after an empty prelude.
+overlayEnvs : List (String, String) -> DeclEnvs
+overlayEnvs mods =
+  let g = (fresh ()).mcGraph
+  let decls =
+    map (p => (fst p, map (ownedBy (fst p)) (declsOf (fst p) (snd p)))) mods
+  buildDeclEnvs
+    g
+    emptyDeclEnvAcc
+    (declEnvModule g 0 "core" [])
+    (declEnvModulesFrom g 1 decls)
+
+ownedBy : String -> Decl -> Decl
+ownedBy mid (DAttrib a d) = DAttrib a (ownedData mid d)
+ownedBy mid d = ownedData mid d
+
+ownedData : String -> Decl -> Decl
+ownedData mid (d@(DData { dataOrigin = _ })) =
+  DData { d | dataOrigin = OriginModule mid }
+ownedData mid (d@(DNewtype { newtypeOrigin = _ })) =
+  DNewtype { d | newtypeOrigin = OriginModule mid }
+ownedData _ d = d
+
+-- `findOverlayDecl`'s answer from a walk of every decl of every row the reader sees.
+walkedOverlay : String -> String -> Bool -> Int -> DeclEnvs -> Option Decl
+walkedOverlay mid n ctors cur envs =
+  let step acc m =
+    fold (a d => overlayScanOne mid n a d) acc (declEnvRowVisible cur m)
+  match fold step (None, None, None) envs.deModules
+    (ownedType, ownedCtor, bareType) =>
+      if ctors then
+        orElseOpt (orElseOpt ownedType ownedCtor) bareType
+      else
+        ownedCtor
+
+overlayAnswer : Option Decl -> String
+overlayAnswer (Some (DData { dataName = tn, dataCtors = vs, dataOrigin = o })) =
+  "\{tn}@\{originLabel o}:\{joinWith "," (map variantName vs)}"
+overlayAnswer (Some (DNewtype { newtypeName = tn, newtypeCtor = cn, newtypeOrigin = o })) =
+  "\{tn}@\{originLabel o}:\{cn}"
+overlayAnswer (Some _) = "other"
+overlayAnswer None = "-"
+
+originLabel : TyConOrigin -> String
+originLabel (OriginModule m) = m
+originLabel _ = "?"
+
+test "the indexed overlay lookup answers what a walk of the visible pool answers" =
+  let envs = overlayEnvs [
+    (
+      "lib.a",
+      """
+public export data Col = Red | Green
+public export data Wrap = T Int
+public export data T = A | B
+data Hidden = Red
+export data Abs = Abs1
+public export data Box = Box Int
+""",
+    ),
+    (
+      "lib.b",
+      """
+public export data Col = Red | Blue
+data T = C
+public export data Pair = A | T
+@noinline
+public export data Tag = Red | Red2 | Red
+export newtype Wrapped = Wrapw Int
+newtype Inner = Inner Int
+""",
+    ),
+    ("app", """
+public export data Col = Teal
+data Local = Red
+"""),
+  ]
+  let names = [
+    "Col",
+    "Red",
+    "Green",
+    "Blue",
+    "T",
+    "A",
+    "C",
+    "Hidden",
+    "Abs",
+    "Abs1",
+    "Box",
+    "Pair",
+    "Teal",
+    "Local",
+    "Tag",
+    "Red2",
+    "Wrapped",
+    "Wrapw",
+    "Inner",
+    "Missing",
+  ]
+  let cases =
+    flatMap
+      (mid =>
+        flatMap
+          (n =>
+            flatMap
+              (ctors => map (cur => (mid, n, ctors, cur)) [0, 1, 2, 3, 4])
+              [True, False])
+          names)
+      ["lib.a", "lib.b", "app", "nope"]
+  expectEach
+    (map
+      (c => match c
+        (mid, n, ctors, cur) => (
+          "\{mid} \{n} \{debug ctors} \{debug cur}",
+          expectEqual
+            (overlayAnswer (walkedOverlay mid n ctors cur envs))
+            (overlayAnswer (findOverlayDecl mid n ctors cur envs.deOverlayIdx)),
+        ))
+      cases)
+
+test "an overlay member names its own module's type before another module's" =
+  let envs = overlayEnvs [
+    ("lib.a", "public export data Col = Red | Green\n"),
+    ("lib.b", "public export data Col = Red | Blue\n"),
+  ]
+  expectAll [
+    expectEqual
+      "Col@lib.b:Red,Blue"
+      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 3 envs.deOverlayIdx)),
+    expectEqual
+      "Col@lib.a:Red,Green"
+      (overlayAnswer (findOverlayDecl "lib.b" "Col" True 1 envs.deOverlayIdx)),
+    expectEqual
+      "Col@lib.b:Red,Blue"
+      (overlayAnswer (findOverlayDecl "lib.b" "Red" False 3 envs.deOverlayIdx)),
+  ]
