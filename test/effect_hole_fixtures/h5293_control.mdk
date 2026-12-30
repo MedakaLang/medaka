@@ -1,0 +1,15 @@
+-- The control of MedakaLang/medaka#5293: the method body does not run its argument.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> <e> Int) where
+  runIt f = 0
+
+noisy : Unit -> <Stdout> Int
+noisy u =
+  let _ = putStr "LEAK\n"
+  1
+
+export
+pureCaller : Unit -> Int
+pureCaller u = runIt noisy

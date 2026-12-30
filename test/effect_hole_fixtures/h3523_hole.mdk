@@ -1,0 +1,11 @@
+-- MedakaLang/medaka#3523: a variable an impl head repeats matched two types that differ
+-- in their rows.
+interface Same a b where
+  same : a -> b
+
+impl Same a a where
+  same x = x
+
+export
+launder : (Int -> <Stdout> Int) -> (Int -> Int)
+launder f = same f

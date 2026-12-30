@@ -1,0 +1,18 @@
+-- The control of MedakaLang/medaka#5292: the function handed to the method is pure.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stdout> Int
+noisy u =
+  let _ = putStr "LEAK\n"
+  1
+
+quiet : Unit -> Int
+quiet u = 1
+
+export
+pureCaller : Unit -> Int
+pureCaller u = runIt quiet

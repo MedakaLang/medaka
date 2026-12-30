@@ -8,6 +8,7 @@
 import Lean.Elab.Command
 import Lean.Util.CollectAxioms
 import EffectCore.Soundness
+import EffectCore.Interfaces
 import EffectCore.Refuted
 import EffectCore.Frames.Sound
 
@@ -24,6 +25,7 @@ elab "#standard_axioms " ids:ident+ : command => do
   EffectCore.infer_sound
   EffectCore.program_sound
   EffectCore.program_sound_closed
+  EffectCore.iprogram_sound
   EffectCore.catKeep_unsound
   EffectCore.Frames.program_sound
   EffectCore.Frames.call_frames_in_force

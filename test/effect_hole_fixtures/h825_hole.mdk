@@ -1,0 +1,13 @@
+-- MedakaLang/medaka#825: an impl returned a function that runs the callback, under a
+-- result arrow the method declares pure.
+interface Act a where
+  act : a -> (Unit -> <e> Unit) -> <e> (Unit -> Unit)
+
+data Dog = Dog
+
+impl Act Dog where
+  act d k = (u => k ())
+
+export
+mkPure : Unit -> <Stdout> (Unit -> Unit)
+mkPure v = act Dog (u2 => putStr "LAUNDERED ")

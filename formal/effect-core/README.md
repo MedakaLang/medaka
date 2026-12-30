@@ -2,8 +2,9 @@
 
 A small model of Medaka's effect rules in Lean 4, with machine-checked proofs. The design is
 `docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1 and the
-first feature of its stage 2: the model covers computed paths, bounded authority binders,
-row variables, callbacks, type variables and the run-time file bound, and nothing else yet.
+first two features of its stage 2: the model covers computed paths, bounded authority binders,
+row variables, callbacks, type variables, interfaces and the run-time file bound, and nothing
+else yet.
 
 ## Build
 
@@ -35,6 +36,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Typing.lean` | The typing rules, the checker `infer`, and `infer_sound` |
 | `EffectCore/Sem.lean` | What a type means; lemmas on rows, subtyping and substitution |
 | `EffectCore/Soundness.lean` | `program_sound`: a checked program asks only for what its row admits |
+| `EffectCore/Interfaces.lean` | Interfaces by dictionary passing: the function an impl defines, and `iprogram_sound` |
 | `EffectCore/Examples.lean` | Programs through the checker, historical hole shapes among them |
 | `EffectCore/Refuted.lean` | A rule the compiler once had, refuted |
 | `EffectCore/Frames/Lang.lean` | The same language with the run-time file bound (frames, hidden grants, owner frames) |
@@ -62,6 +64,35 @@ still accepts a function whose signature names a type variable, but a use writes
 it: the variable stays a variable in the caller, nothing of a concrete type can be passed
 where it stands, and the theorems say nothing of a generic function used at a concrete type.
 
+## Interfaces
+
+An interface has one method, a function type over the interface's type parameters with
+variables of its own (`Iface` in `EffectCore/Interfaces.lean`). An impl gives the method a
+body at head types (`Impl`). What an impl defines is a top-level function, `Impl.fundef`:
+its signature is the method's type with the heads in place of the parameters, and the
+variables the heads name and the method's own are all the function's, so the body is
+checked with each of them rigid. A program with interfaces is the program of those
+functions (`IProg.elab`), and `iprogram_sound` is `program_sound` of it.
+
+A use of a method is a use of the function of the impl it names, typed at an instance of
+that function's signature. The checker takes no part in choosing the impl and trusts no
+choice: whatever goal an impl was chosen for, the use has the type of the impl that runs.
+Nine of the historical holes are this rule not kept: a body checked against less than the
+method's type at the head, or a use typed at its goal and not at its impl.
+
+A function with a context (`K a => ...`) takes the method as a parameter, at one instance
+of the method's own variables.
+
+Not covered: an interface with several methods, a default body, a method that is not a
+function or has a context of its own, an interface or an impl that requires another, an
+interface over a type constructor (`f a`, as `Mappable` is), and a context whose method
+one body uses at two instances. The choice of an impl is not modelled either: a term
+names the impl it uses, so how a goal is matched against heads, which of two overlapping
+impls wins and whether a context or an impl answers are the compiler's. The model says
+what follows once the choice is made, and the holes that were a wrong choice (#3523,
+#5292, #5318) are in the corpus as a use typed at its goal and not at its impl. An impl
+where an authority variable has no bound is no program (`IProg.item`).
+
 ## The hole corpus
 
 `test/effect_hole_fixtures/INDEX.tsv` lists the 39 historical holes in the effect rules. A
@@ -70,6 +101,12 @@ pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unl
 rows that claim a core side are exactly those entries;
 `test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
 rows name the feature of the model they wait for. Adding that feature adds their entries.
+Three of the rows that wait for data types (#817, #1095, #1100) are about a method over
+`f e a`, and need an interface over a type constructor as well.
+
+An entry also names the function of its hole the checker must refuse (`site`), and the
+build fails unless the checker accepts every function before that one and refuses it.
+So a hole refused for another reason than its issue's does not pass.
 
 ## Measuring the compiler
 
@@ -77,21 +114,49 @@ rows name the feature of the model they wait for. Adding that feature adds their
 needs `lake` and a built `./medaka`, and is run each night by the `formal-agreement` job of
 `.github/workflows/nightly.yml` on 20,000 cases.
 
-A case is a program of two to five functions in the fragment the model covers, built from a
-seed (`EffectCore/Gen.lean`). About one function in five names a type variable: its
-parameter has a variable type, or is a callback or a thunk over one. Each body is
-generated to fit simple types, and its signature
-is the one the model infers for it when every comparison in the body is taken as passed.
-So a signature can lie with nothing done to it, where a body passes a value its callee's
-signature does not take: the model refuses nearly one in four of the cases whose
-signatures were left alone. In nearly one case in two, one signature is also narrowed: a
-label, a pattern, the binder or the row variable is dropped, a pattern is narrowed or
-replaced by the binder, a result is given a qualifier, or the rows of two arrows change
-places. Each function also gets two drivers, which apply it to arguments that keep what
-its signature says, and the model runs them.
+A case is a program of two to five units in the fragment the model covers, built from a
+seed (`EffectCore/Gen.lean`). A unit is a function, an interface with two impls, or a
+function with a context over an interface made before it. About one function in five names
+a type variable: its parameter has a variable type, or is a callback or a thunk over one.
+Each body is generated to fit simple types, and its signature is the one the model infers
+for it when every comparison in the body is taken as passed. A method's rows are what the
+bodies of its two impls do. So a signature can lie with nothing done to it, where a body
+passes a value its callee's signature does not take, or where an impl at a head with a row
+variable runs its parameter: the model refuses nearly three in ten of the cases whose
+signatures were left alone. In nearly one case in two, one signature is also narrowed, a
+function's or a method's: a label, a pattern, the binder or the row variable is dropped, a
+pattern is narrowed or replaced by the binder, a result is given a qualifier, or the rows of
+two arrows change places. (A method keeps its row variable: the compiler refuses a method
+whose variable is left on an argument alone, whatever its impls do.) Each function, and
+each function an impl defines, also gets two drivers, which apply it to arguments that
+keep what its signature says, and the model runs them. The second driver of a function
+passes callbacks that do nothing. Where a function with no context has a type variable,
+both drivers pass callbacks that act, and the variables stand for text and unit the other
+way round in the second, so a callback over two type variables reads in one and prints in
+the other.
 `EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
 as a user label of the `Prefix` domain, where a pattern compares text as it does in the
 model.
+
+An interface is `K0` or `K1` with one method, `m0` or `m1`, over one type parameter. Its
+method takes a value of the parameter's type and returns unit, a text, a value of that
+type, a function, or takes a callback over a row variable of its own. Its impls are at
+two of four heads: text, unit, a function with no effect, and a function whose row is a
+variable (the two function heads never together: the compiler refuses them as
+overlapping impls). In the model a use of a method names the function of one impl; the
+source writes the method and the compiler chooses the impl by the argument's type. A
+function with a context is `K0 a0 => a0 -> ...`: the model gives it the method as a first
+parameter, which the source does not write, and a use is given the function of an impl or
+the caller's own method. Five in six of them begin by applying the method to the
+parameter. A context is made only over an interface whose method has no variable of its
+own and whose heads name none.
+
+Three things about interfaces this comparison does not show. Which impl the compiler
+chose at a use is not read: the two are set side by side by verdict only. Every impl of
+an interface declares the method's row, so if the compiler chose another impl than the
+model's, a verdict would change only through the head's own type. And a method is always
+applied to its first argument, so that the argument settles the instance: a method passed
+as a value, and an instance settled by the result's type, are not generated.
 
 The script fails when the compiler accepts a case whose run asks for something outside the
 row its signature declares, and when it accepts a case the model refuses. The first is a
@@ -104,7 +169,10 @@ It also fails when the run could not have found a hole: when the compiler exits 
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
 a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
 its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
-signature, more than 1 in 200 is refused for a reason outside the effect rules, the
+signature, fewer than 1 in 4 has an interface, fewer than 1 in 20 a function under a
+context or fewer than 1 in 25 one that names the method of its context (read from
+`units.tsv`, which the generator writes beside its verdicts), more than 1 in 200 is
+refused for a reason outside the effect rules, the
 compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
 the model accepts every function and refuses a driver, which is what a driver that does
 not keep the signatures looks like. A generator that fails or runs past its time limit

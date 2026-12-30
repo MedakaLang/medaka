@@ -1,0 +1,15 @@
+-- MedakaLang/medaka#803: an impl performed an effect of its own under a method's effect
+-- variable, which stands for the callback's effects only.
+interface Speak a where
+  speak : a -> (Unit -> <e> Unit) -> <e> String
+
+data Dog = Dog
+
+impl Speak Dog where
+  speak d cb =
+    let _ = putStr "[cb] "
+    "woof"
+
+export
+pureUse : Speak a => a -> (Unit -> Unit) -> String
+pureUse x cb = speak x cb

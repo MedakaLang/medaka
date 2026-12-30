@@ -1,0 +1,14 @@
+-- The control of MedakaLang/medaka#784: the method declares the effect its impl performs.
+interface Speak a where
+  speak : a -> <Stdout> String
+
+data Dog = Dog
+
+impl Speak Dog where
+  speak d =
+    let _ = putStr "[call] "
+    "woof"
+
+export
+use : Speak a => a -> <Stdout> String
+use x = speak x

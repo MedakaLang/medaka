@@ -1,0 +1,13 @@
+-- The control of MedakaLang/medaka#782: the method body performs nothing.
+interface Speak a where
+  speak : a -> String
+
+data Dog = Dog
+
+impl Speak Dog where
+  speak d =
+    "woof"
+
+export
+run : Unit -> String
+run () = speak Dog

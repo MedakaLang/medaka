@@ -11,6 +11,7 @@
   every entry of `entries` to its two verdicts.
 -/
 import EffectCore.Examples
+import EffectCore.Interfaces
 namespace EffectCore.Corpus
 open EffectCore Tm
 
@@ -21,6 +22,9 @@ structure Entry where
   hole : List FunDef
   /-- The same program with the one fault mended: the checker must accept it. -/
   control : List FunDef
+  /-- The function of the hole the checker must refuse, every one before it
+      accepted.  With none, the hole is only held to be refused somewhere. -/
+  site : Option Nat := none
 
 def exact (x : String) : ATm := .lit [.exact (s x)]
 
@@ -35,7 +39,7 @@ def readCfg (q : ATm) : FunDef :=
     body := .read (.cat (.lit (s "cfg/")) (.var 0)) }
 
 def h3496 : Entry :=
-  { issue := 3496, hole := [readCfg (exact "cfg/")], control := [readCfg (pat "cfg/")] }
+  { issue := 3496, site := some 0, hole := [readCfg (exact "cfg/")], control := [readCfg (pat "cfg/")] }
 
 /- MedakaLang/medaka#3501.  `p ++ x` kept the authority of a signature's variable.
 
@@ -55,7 +59,7 @@ def onlyApp : FunDef :=
     body := .app (.app (.fn 0 [exact "cfg/app.toml"] [] []) (.lit (s "cfg/app.toml"))) (.lit (s ".bak")) }
 
 def h3501 : Entry :=
-  { issue := 3501, hole := [readUnder (.cat (.var 1) (.var 0)), onlyApp],
+  { issue := 3501, site := some 0, hole := [readUnder (.cat (.var 1) (.var 0)), onlyApp],
     control := [readUnder (.var 1), onlyApp] }
 
 /- MedakaLang/medaka#1103, and #1118 which adopted it.  A label written before a row
@@ -70,7 +74,7 @@ def launderArrow (resOut : Bool) : FunDef :=
     res := .arr .unit ⟨ATm.bot, resOut, [0]⟩ .unit, body := .var 0 }
 
 def h1103 : Entry :=
-  { issue := 1103, hole := [launderArrow false], control := [launderArrow true] }
+  { issue := 1103, site := some 0, hole := [launderArrow false], control := [launderArrow true] }
 
 /- MedakaLang/medaka#3382.  A hole in a written row was filled from the caller's first
    argument and the body was never held to it.
@@ -87,7 +91,7 @@ def sneakyAt (path : Tm) : FunDef :=
     body := .read path }
 
 def h3382 : Entry :=
-  { issue := 3382, hole := [sneakyAt (.lit (s "/etc/shadow"))], control := [sneakyAt (.var 0)] }
+  { issue := 3382, site := some 0, hole := [sneakyAt (.lit (s "/etc/shadow"))], control := [sneakyAt (.var 0)] }
 
 /- MedakaLang/medaka#2111.  A body's label outside the written ones was accepted when
    the row ended in a variable.
@@ -105,7 +109,7 @@ def promptThenRead (q : ATm) : FunDef :=
     body := .letE (.print (.lit (s "prompt "))) (.letE (.read (.lit (s "in"))) (.var 2)) }
 
 def h2111 : Entry :=
-  { issue := 2111, hole := [promptThenRead ATm.bot], control := [promptThenRead (exact "in")] }
+  { issue := 2111, site := some 0, hole := [promptThenRead ATm.bot], control := [promptThenRead (exact "in")] }
 
 /- MedakaLang/medaka#2557.  Two closed rows that differ were unified through a generic
    function.
@@ -144,25 +148,308 @@ def hiddenWith (at_ : Ty) (second : Nat) : FunDef :=
     body := .app (.app (.app (.fn 2 [] [] [at_]) (.fn 1 [] [] [])) (.fn second [] [] [])) (.var 0) }
 
 def h2557 : Entry :=
-  { issue := 2557,
+  { issue := 2557, site := some 3,
     hole := [cb2, cb3, coerce, hiddenWith (.arr loud Row.empty .unit) 0],
     control := [cb2, cb3, coerce, hiddenWith (.arr loud Row.empty .unit) 1] }
 
 /-- The hole of #2557 with `coerce` used at the type of `cb2`. -/
 def narrow2557 : List FunDef := [cb2, cb3, coerce, hiddenWith (.arr quiet Row.empty .unit) 0]
 
-def entries : List Entry := [h3496, h3501, h1103, h3382, h2111, h2557]
+-- Interfaces.  The model has no data types: where an issue's impl is at a type of
+-- its own (`data Dog = Dog`), the core side's is at `Unit`, and `Unit` stands for
+-- `Int` as well.
+
+/-- The program of functions a program with interfaces is.  Where it is none the
+    entry has no program on that side, which `wrong` reports. -/
+def progOf (ifaces : List Iface) (items : List Item) : List FunDef :=
+  ((IProg.mk ifaces items).elab).getD []
+
+def say (t : String) : Tm := .print (.lit (s t))
+def woof : Tm := .lit (s "woof")
+
+/-- The row that is the variable 0 alone. -/
+def e0 : Row := ⟨ATm.bot, false, [0]⟩
+
+/-- `Unit -> <r> Unit`. -/
+def thunk (r : Row) : Ty := .arr .unit r .unit
+
+/-- `interface Speak a where speak : a -> <r> String`. -/
+def speakAt (r : Row) : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := r, res := strT }
+
+/-- `impl Speak Unit where speak d = body`. -/
+def speaks (body : Tm) : Item := .impl { iface := 0, bounds := [], heads := [.unit], body }
+
+/- MedakaLang/medaka#782.  An effect in an impl's method body was accepted under a
+   method signature that is pure.
+
+     interface Speak a where
+       speak : a -> String
+
+     impl Speak Dog where
+       speak d =
+         let _ = putStr "[call] "
+         "woof"
+
+   The control's body performs nothing. -/
+def h782 : Entry :=
+  { issue := 782, site := some 0,
+    hole := progOf [speakAt Row.empty] [speaks (.letE (say "[call] ") woof)],
+    control := progOf [speakAt Row.empty] [speaks woof] }
+
+/- MedakaLang/medaka#784.  An impl performed an effect under an effect variable that
+   only the method's result names, which a caller may take as pure.
+
+     interface Speak a where
+       speak : a -> <e> String
+
+     impl Speak Dog where
+       speak d =
+         let _ = putStr "[call] "
+         "woof"
+
+     use : Speak a => a -> <Stdout> String
+     use x = speak x
+
+   The variable is the method's own, so the body is checked with it rigid.  The
+   control's method declares `<Stdout>`.  `use` takes the method as a parameter, at
+   `<Stdout>` on both sides.  (The compiler today also refuses the declaration of a
+   row variable that only a result names; the model has no such rule and needs
+   none.) -/
+def useSpeak : Item :=
+  .fn { bounds := [], param := .arr (.tvar 0) out strT, row := Row.empty,
+        res := .arr (.tvar 0) out strT, body := .lam (.tvar 0) (.app (.var 1) (.var 0)) }
+
+def h784 : Entry :=
+  { issue := 784, site := some 0,
+    hole := progOf [speakAt e0] [speaks (.letE (say "[call] ") woof), useSpeak],
+    control := progOf [speakAt out] [speaks (.letE (say "[call] ") woof), useSpeak] }
+
+/- MedakaLang/medaka#803.  An impl performed an effect of its own under a method's
+   effect variable, which stands for the callback's effects only.
+
+     interface Speak a where
+       speak : a -> (Unit -> <e> Unit) -> <e> String
+
+     impl Speak Dog where
+       speak d cb =
+         let _ = putStr "[cb] "
+         "woof"
+
+   The control's body runs the callback and nothing else. -/
+def speakCb : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := Row.empty, res := .arr (thunk e0) e0 strT }
+
+def speaksCb (body : Tm) : Item :=
+  .impl { iface := 0, bounds := [], heads := [.unit], body := .lam (thunk e0) body }
+
+def h803 : Entry :=
+  { issue := 803, site := some 0,
+    hole := progOf [speakCb] [speaksCb (.letE (say "[cb] ") woof)],
+    control := progOf [speakCb] [speaksCb (.letE (.app (.var 0) .unit) woof)] }
+
+/- MedakaLang/medaka#814.  An impl gave a function with an effect for a result the
+   method declares at a type variable of its own, which a caller may take as a pure
+   function.
+
+     interface Mk a where
+       mk : a -> b
+
+     impl Mk Dog where
+       mk d = u =>
+         let _ = putStr "[minimal] "
+         "woof"
+
+   The control's method declares the function: `mk : a -> (Unit -> <Stdout> String)`. -/
+def mkAt (res : Ty) : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := Row.empty, res }
+
+def mks : Item :=
+  .impl { iface := 0, bounds := [], heads := [.unit],
+          body := .lam .unit (.letE (say "[minimal] ") woof) }
+
+def h814 : Entry :=
+  { issue := 814, site := some 0,
+    hole := progOf [mkAt (.tvar 1)] [mks],
+    control := progOf [mkAt (.arr .unit out strT)] [mks] }
+
+/- MedakaLang/medaka#825.  An impl returned a function that runs the callback, under
+   a result arrow the method declares pure.
+
+     interface Act a where
+       act : a -> (Unit -> <e> Unit) -> <e> (Unit -> Unit)
+
+     impl Act Dog where
+       act d k = (u => k ())
+
+   The control's function does not run the callback. -/
+def actI : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := Row.empty,
+    res := .arr (thunk e0) e0 (thunk Row.empty) }
+
+def acts (inner : Tm) : Item :=
+  .impl { iface := 0, bounds := [], heads := [.unit], body := .lam (thunk e0) (.lam .unit inner) }
+
+def h825 : Entry :=
+  { issue := 825, site := some 0,
+    hole := progOf [actI] [acts (.app (.var 1) .unit)],
+    control := progOf [actI] [acts .unit] }
+
+/- MedakaLang/medaka#3523.  A variable an impl head repeats matched two types that
+   differ in their rows.
+
+     interface Same a b where
+       same : a -> b
+
+     impl Same a a where
+       same x = x
+
+     launder : (Int -> <Stdout> Int) -> (Int -> Int)
+     launder f = same f
+
+   The impl's function is `same : a -> a`, and a use writes one type for `a`.  At
+   the argument's type the result is not the pure function `launder` declares; at
+   the result's type (`narrow3523`) the argument is not one.  The control declares
+   the result with the row. -/
+def sameI : Iface :=
+  { arity := 2, bounds := [], param := .tvar 0, row := Row.empty, res := .tvar 1 }
+
+def sameImpl : Item :=
+  .impl { iface := 0, bounds := [], heads := [.tvar 0, .tvar 0], body := .var 0 }
+
+/-- 1: `launder f = same f`, with `same` used at the type `at_`. -/
+def launder (at_ res : Ty) : Item :=
+  .fn { bounds := [], param := loud, row := Row.empty, res,
+        body := .app (.fn 0 [] [] [at_]) (.var 0) }
+
+def h3523 : Entry :=
+  { issue := 3523, site := some 1,
+    hole := progOf [sameI] [sameImpl, launder loud quiet],
+    control := progOf [sameI] [sameImpl, launder loud loud] }
+
+def narrow3523 : List FunDef := progOf [sameI] [sameImpl, launder quiet quiet]
+
+/- MedakaLang/medaka#5292.  An impl was chosen without comparing the arrow rows of
+   its head, so the impl for pure functions ran one that prints.
+
+     interface Runner f where
+       runIt : f -> Int
+
+     impl Runner (Unit -> Int) where
+       runIt f = f ()
+
+     pureCaller : Unit -> Int
+     pureCaller u = runIt noisy
+
+   A use of the method is a use of that impl's function, whose parameter is the
+   pure arrow, so `noisy` is no argument for it.  The control hands it a pure
+   function. -/
+def runnerI : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := Row.empty, res := .unit }
+
+/-- 0: `impl Runner head where runIt f = body`. -/
+def runs (head : Ty) (body : Tm) : Item :=
+  .impl { iface := 0, bounds := [], heads := [head], body }
+
+-- 1: noisy u = println "LEAK"
+def noisy : Item :=
+  .fn { bounds := [], param := .unit, row := out, res := .unit, body := say "LEAK" }
+
+-- 2: calm u = ()
+def calm : Item :=
+  .fn { bounds := [], param := .unit, row := Row.empty, res := .unit, body := .unit }
+
+/-- `pureCaller u = runIt g`, the impl's row variables standing for `rs`. -/
+def pureCaller (rs : List Row) (g : Nat) : Item :=
+  .fn { bounds := [], param := .unit, row := Row.empty, res := .unit,
+        body := .app (.fn 0 [] rs []) (.fn g [] [] []) }
+
+def h5292 : Entry :=
+  { issue := 5292, site := some 3,
+    hole := progOf [runnerI] [runs quiet (.app (.var 0) .unit), noisy, calm, pureCaller [] 1],
+    control := progOf [runnerI] [runs quiet (.app (.var 0) .unit), noisy, calm, pureCaller [] 2] }
+
+/- MedakaLang/medaka#5293.  A row variable of an impl head was not rigid in the
+   method body, which ran its argument under a method arrow that is pure.
+
+     impl Runner (Unit -> <e> Int) where
+       runIt f = f ()
+
+   The control's body does not run its argument, and `pureCaller` then hands it
+   `noisy` with the head's variable standing for `<Stdout>`. -/
+def h5293 : Entry :=
+  { issue := 5293, site := some 0,
+    hole := progOf [runnerI] [runs (thunk e0) (.app (.var 0) .unit), noisy, pureCaller [out] 1],
+    control := progOf [runnerI] [runs (thunk e0) .unit, noisy, pureCaller [out] 1] }
+
+/- MedakaLang/medaka#5318.  An impl at the unqualified `String` answered a goal at a
+   qualified one, and its result was taken as within the binder's authority.
+
+     visit : (h : String) -> <Web h> String
+
+     interface Id f where
+       idf : f -> f
+
+     impl Id String where
+       idf s = "evil.com/x"
+
+     visitP : (p : String) -> <Web p> String
+     visitP p = visit (idf p)
+
+   The impl's function takes and gives a text of any authority.  With `visit` used
+   at the binder, that text is no argument for it; with `visit` used at the whole
+   domain (`wide5318`), the call is outside `visitP`'s row.  The control declares
+   the whole of `Web`.  The core `visit` reads its argument, where the issue's only
+   declares the label. -/
+-- 0: visit h = read h
+def visit : Item :=
+  .fn { bounds := [Auth.top], param := .str (.var 0), row := fr (.var 0), res := strT,
+        body := .read (.var 0) }
+
+def idI : Iface :=
+  { arity := 1, bounds := [], param := .tvar 0, row := Row.empty, res := .tvar 0 }
+
+-- 1: impl Id String where idf s = "evil.com/x"
+def idString : Item :=
+  .impl { iface := 0, bounds := [], heads := [strT], body := .lit (s "evil.com/x") }
+
+/-- 2: `visitP p = visit (idf p)`, with `visit` used at the authority `at_`. -/
+def visitVia (bounds : List Auth) (param : Ty) (row : Row) (at_ : ATm) : Item :=
+  .fn { bounds, param, row, res := strT,
+        body := .app (.fn 0 [at_] [] []) (.app (.fn 1 [] [] []) (.var 0)) }
+
+def h5318 : Entry :=
+  { issue := 5318, site := some 2,
+    hole := progOf [idI] [visit, idString, visitVia [Auth.top] (.str (.var 0)) (fr (.var 0)) (.var 0)],
+    control := progOf [idI] [visit, idString, visitVia [] strT (fr ATm.top) ATm.top] }
+
+def wide5318 : List FunDef :=
+  progOf [idI] [visit, idString, visitVia [Auth.top] (.str (.var 0)) (fr (.var 0)) ATm.top]
+
+def entries : List Entry :=
+  [h3496, h3501, h1103, h3382, h2111, h2557,
+   h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
   if e.hole.isEmpty || e.control.isEmpty then some s!"#{e.issue}: an entry needs a program on each side"
   else if checkProg e.hole then some s!"#{e.issue}: the checker accepts the hole"
   else if !checkProg e.control then some s!"#{e.issue}: the checker refuses the control"
-  else none
+  else match e.site with
+    | none => none
+    | some k =>
+      match e.hole[k]? with
+      | none => some s!"#{e.issue}: the hole has no function {k}"
+      | some fd =>
+        if !checkProg (e.hole.take k) then some s!"#{e.issue}: the checker refuses a function before the hole's"
+        else if checkFun (e.hole.take k) fd then some s!"#{e.issue}: the checker accepts the function the hole is in"
+        else none
 
 #eval show IO Unit from do
   let bad := entries.filterMap wrong
   unless bad.isEmpty do throw (IO.userError ("; ".intercalate bad))
   if checkProg narrow2557 then throw (IO.userError "#2557: the checker accepts the hole at the narrow type")
+  if checkProg narrow3523 then throw (IO.userError "#3523: the checker accepts the hole at the narrow type")
+  if checkProg wide5318 then throw (IO.userError "#5318: the checker accepts the hole at the whole domain")
 
 end EffectCore.Corpus
