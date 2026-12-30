@@ -480,12 +480,9 @@ seedPhysicalW emit physical =
   emit.siteRtUsed := physical.siteRuntime
   emit.siteNonexhUsed := physical.nonexhaustiveRuntime
 
--- ── program info threaded through the ref-mode emitter ───────────────────────
--- WasmProgramIndex owns the declaration-derived function, value, constructor,
--- record-fallback, and per-method-impl lookup tables for this emission.
--- Prog retains only the remaining ordered carriers: user type names, value-global
--- names, closure-use flag, impl entries, and declaration-derived input.
-data WasmFnImplIndex = WasmFnImplIndex {
+-- ── the program being emitted ────────────────────────────────────────────────
+-- The lookup tables of the program, each built once for the emission.
+data WasmProgramIndex = WasmProgramIndex {
   fnNames : OrdMap Unit,
   valNames : OrdMap Unit,
   -- the defined arity of every top-level binding, constructor and impl entry
@@ -499,45 +496,22 @@ data WasmFnImplIndex = WasmFnImplIndex {
   methodTables : MethodTables,
   -- the plan's self-recursive TRMC verdict (`EmitPlan.trmc`)
   trmc : TrmcVerdicts,
-}
-
-data WasmRecordValueIndex = WasmRecordValueIndex { fnValues : OrdMap Unit }
-
--- The program's binder table (`DeclFacts.factBinders`): every row by the
--- ordinal of its id (printed, so an env entry can name a row without parsing),
--- and the row of each top-level binding by its name.
-data WasmStamps = WasmStamps {
-  rows : OrdMap BinderRow,
-  tops : OrdMap BinderRow,
-}
-
-data WasmProgramIndex = WasmProgramIndex {
-  fnImpl : WasmFnImplIndex,
-  recordValue : WasmRecordValueIndex,
+  -- the functions used as values, which need a closure wrapper
+  fnValues : OrdMap Unit,
   ctor : ConstructorFacts,
-  stamps : WasmStamps,
   typeContext : WasmTypeContext,
 }
 
-makeWasmStamps : List CBind -> List BinderRow -> WasmStamps
-makeWasmStamps groups binderRows =
-  let rows =
-    omFromPairs
-      (reverseL (map (r => (intToString (binderOrdinal r.brId), r)) binderRows))
-      omEmpty
-  WasmStamps {
-    rows = rows,
-    tops = omFromPairs (reverseL (flatMap (topRow rows) groups)) omEmpty,
-  }
-
-topRow : OrdMap BinderRow -> CBind -> List (String, BinderRow)
-topRow rows (CBind name _ _ bid) =
-  match omLookup (intToString (binderOrdinal bid)) rows
-    Some row => [(name, row)]
-    None => []
-
-data Prog =
-  Prog WasmProgramIndex (List String) (List String) Bool (List CImplEntry) (List ImplG) WasmEmitInput WasmEmit FnCtx
+data Prog = Prog {
+  index : WasmProgramIndex,
+  -- the user's types, in declaration order
+  typeNames : List String,
+  -- whether the module makes or applies closures
+  useClos : Bool,
+  implGroups : List ImplG,
+  emit : WasmEmit,
+  fn : FnCtx,
+}
 
 -- What is true of the ONE function whose body is being emitted: the TMC loop
 -- or dispatch-group context its tail leaves redirect to, its first-clause site
@@ -598,21 +572,17 @@ freshFnCtx () = FnCtx {
   selfLoop = None,
 }
 
-progValNames : Prog -> List String
-progValNames (Prog _ _ vals _ _ _ _ _ _) = vals
-
 progUseClos : Prog -> Bool
-progUseClos (Prog _ _ _ uc _ _ _ _ _) = uc
+progUseClos prog = prog.useClos
 
--- W5: the lowered typeclass impl entries (CProgram's 4th field).
 progIndex : Prog -> WasmProgramIndex
-progIndex (Prog index _ _ _ _ _ _ _ _) = index
+progIndex prog = prog.index
 
 progEmit : Prog -> WasmEmit
-progEmit (Prog _ _ _ _ _ _ _ emit _) = emit
+progEmit prog = prog.emit
 
 progFnCtx : Prog -> FnCtx
-progFnCtx (Prog _ _ _ _ _ _ _ _ fn) = fn
+progFnCtx prog = prog.fn
 
 -- [prog] for emitting the body of another function: no TMC loop, no dispatch
 -- group, no clause site; the binding name is inherited.
@@ -680,29 +650,10 @@ progWithDisp ctx prog =
   progWithFnCtx prog { progFnCtx prog | disp = ctx, selfLoop = None }
 
 progWithFnCtx : Prog -> FnCtx -> Prog
-progWithFnCtx (Prog index types vals uc impls implGroups input emit _) fn =
-  Prog index types vals uc impls implGroups input emit fn
-
-indexFnNamesW : WasmProgramIndex -> OrdMap Unit
-indexFnNamesW index = index.fnImpl.fnNames
-
-indexValNamesW : WasmProgramIndex -> OrdMap Unit
-indexValNamesW index = index.fnImpl.valNames
-
-indexAritiesW : WasmProgramIndex -> ArityEnv
-indexAritiesW index = index.fnImpl.arities
-
-indexImplsBySiteW : WasmProgramIndex -> OrdMap (List CImplEntry)
-indexImplsBySiteW index = index.fnImpl.implBuckets
+progWithFnCtx prog fn = { prog | fn = fn }
 
 progTrmcW : Prog -> TrmcVerdicts
-progTrmcW prog = (progIndex prog).fnImpl.trmc
-
-indexFnsUsedAsValuesW : WasmProgramIndex -> OrdMap Unit
-indexFnsUsedAsValuesW index = index.recordValue.fnValues
-
-indexCtorAritiesW : WasmProgramIndex -> OrdMap Int
-indexCtorAritiesW index = index.ctor.arities
+progTrmcW prog = (progIndex prog).trmc
 
 -- ── declaration-derived semantic input readers ────────────────────────────────
 -- the DECLARATION word of the interface an impl entry implements (mirror of
@@ -888,11 +839,10 @@ jsffiWrapperW prog imp =
   name
 
 progFnMemberW : Prog -> String -> Bool
-progFnMemberW prog n = omHasKey n (indexFnNamesW (progIndex prog))
+progFnMemberW prog n = omHasKey n (progIndex prog).fnNames
 
--- val-name membership is served by this Prog's immutable index.
 progValMemberW : Prog -> String -> Bool
-progValMemberW prog x = omHasKey x (indexValNamesW (progIndex prog))
+progValMemberW prog x = omHasKey x (progIndex prog).valNames
 
 -- ── impl index by method and instance (`implSiteKeyW`) ─────────────────────
 -- A dispatch site reads its bucket of this index, which preserves input order.
@@ -913,94 +863,32 @@ groupImplsBySiteW : List CImplEntry -> OrdMap (List CImplEntry)
 groupImplsBySiteW entries =
   omMapValues reverseL (foldImplsBySiteW entries omEmpty)
 
-makeWasmProgramIndex : EmitPlan ->
-  DeclFacts ->
-  List CBind ->
-  List (String, Int) ->
-  List (String, String) ->
-  List CImplEntry ->
-  List String ->
-  List String ->
-  WasmProgramIndex
-makeWasmProgramIndex plan facts groups ctorArs ctorTypes impls fnNames valNames =
-  makeWasmProgramIndexOf
-    plan.constructorFacts
-    plan.wasmInputs.ctorFloatFields
-    facts
-    groups
-    ctorArs
-    ctorTypes
-    impls
-    fnNames
-    valNames
-    plan.trmc
-    plan.methodTables
-    (physicalPlanW plan).fnValues
+-- The program [cp] planned by [plan], for the emission [emit].
+makeProg : WasmEmit -> EmitPlan -> CProgram -> Prog
+makeProg emit plan (cp@(CProgram _ _ _ impls _ _)) = Prog {
+  index = makeWasmProgramIndex plan cp,
+  typeNames = plan.constructorFacts.typeOrder,
+  useClos = (physicalPlanW plan).useClos,
+  implGroups = resolveImplGroupsW impls plan.implGroups,
+  emit = emit,
+  fn = freshFnCtx (),
+}
 
-makeWasmProgramIndexGaps : ConstructorFacts ->
-  OrdMap (List Int) ->
-  TrmcVerdicts ->
-  MethodTables ->
-  DeclFacts ->
-  List CBind ->
-  List (String, Int) ->
-  List (String, String) ->
-  List CImplEntry ->
-  List String ->
-  List String ->
-  OrdMap Unit ->
-  WasmProgramIndex
-makeWasmProgramIndexGaps constructors ctorFields trmc tables facts groups ctorArs ctorTypes impls fnNames valNames fnValues =
-  makeWasmProgramIndexOf
-    constructors
-    ctorFields
-    facts
-    groups
-    ctorArs
-    ctorTypes
-    impls
-    fnNames
-    valNames
-    trmc
-    tables
-    fnValues
-
-makeWasmProgramIndexOf : ConstructorFacts ->
-  OrdMap (List Int) ->
-  DeclFacts ->
-  List CBind ->
-  List (String, Int) ->
-  List (String, String) ->
-  List CImplEntry ->
-  List String ->
-  List String ->
-  TrmcVerdicts ->
-  MethodTables ->
-  OrdMap Unit ->
-  WasmProgramIndex
-makeWasmProgramIndexOf constructors ctorFields facts groups ctorArs ctorTypes impls fnNames valNames trmc tables fnValues =
-  let fnIndex = omFromNames fnNames omEmpty
-  let valIndex = omFromNames valNames omEmpty
+makeWasmProgramIndex : EmitPlan -> CProgram -> WasmProgramIndex
+makeWasmProgramIndex plan (cp@(CProgram groups _ _ impls _ facts)) =
+  let (CProgram _ ctorArs ctorTypes _ mctx _) = cp
   WasmProgramIndex {
-    fnImpl = WasmFnImplIndex {
-      fnNames = fnIndex,
-      valNames = valIndex,
-      arities =
-        programArities (CProgram groups ctorArs ctorTypes impls [] noDeclFacts),
-      implBuckets = groupImplsBySiteW impls,
-      superCounts = omFromPairs facts.factSupers omEmpty,
-      methodTables = tables,
-      trmc = trmc,
-    },
-    recordValue = WasmRecordValueIndex {
-      fnValues = fnValues,
-    },
-    ctor = constructors,
-    stamps = makeWasmStamps groups facts.factBinders,
-    typeContext =
-      wasmTypeContext
-        ctorFields
-        (CProgram groups ctorArs ctorTypes impls [] facts),
+    fnNames = omFromNames (collectFnNames groups) omEmpty,
+    valNames = omFromNames (collectValNames groups) omEmpty,
+    arities =
+      programArities (CProgram groups ctorArs ctorTypes impls mctx noDeclFacts),
+    implBuckets = groupImplsBySiteW impls,
+    superCounts = omFromPairs facts.factSupers omEmpty,
+    methodTables = plan.methodTables,
+    trmc = plan.trmc,
+    fnValues = (physicalPlanW plan).fnValues,
+    ctor = plan.constructorFacts,
+    typeContext = wasmTypeContext plan.wasmInputs.ctorFloatFields cp,
   }
 
 foldImplsBySiteW : List CImplEntry ->
@@ -1020,14 +908,13 @@ implSiteKeyW method tag = lenKey method ++ tag
 siteEntriesW : Prog -> String -> String -> List CImplEntry
 siteEntriesW prog method tag =
   let bucket = implSiteKeyW method tag
-  orEmptyEntriesW (omLookup bucket (indexImplsBySiteW (progIndex prog)))
+  orEmptyEntriesW (omLookup bucket (progIndex prog).implBuckets)
 
 -- The defined arity of a callee reached outside an application (a value-position
 -- occurrence, a dispatch-group member), read from the program as
 -- `core_ir_lower.stampCallModes` reads it for an application.
 definedArityW : Prog -> CExpr -> Option Int
-definedArityW prog hd =
-  definedArityOf (indexAritiesW (progIndex prog)) omEmpty hd
+definedArityW prog hd = definedArityOf (progIndex prog).arities omEmpty hd
 
 -- a top-level function's parameter count, or -1 when [n] names no function (the
 -- contract the shared dispatch-group detection takes)
@@ -1729,36 +1616,10 @@ emitUniqueProgram : WasmEmit ->
   EmitPlan ->
   CProgram ->
   Result (List SymbolDefect) String
-emitUniqueProgram emit input plan (cp@(CProgram groups ctorArs ctorTypes impls _ facts)) =
+emitUniqueProgram emit input plan (cp@(CProgram groups _ _ _ _ _)) =
   refuseUnprovidedExternsW emit input plan cp
-  let physical = physicalPlanW plan
-  seedPhysicalW emit physical
-  let fnNames = collectFnNames groups
-  let valNames = collectValNames groups
-  let index =
-    makeWasmProgramIndex
-      plan
-      facts
-      groups
-      ctorArs
-      ctorTypes
-      impls
-      fnNames
-      valNames
-  let useClos = physical.useClos
-  let typeNames = plan.constructorFacts.typeOrder
-  let prog =
-    Prog
-      index
-      typeNames
-      valNames
-      useClos
-      impls
-      (resolveImplGroupsW impls plan.implGroups)
-      input
-      emit
-      (freshFnCtx ())
-  emitRefProgram prog plan groups
+  seedPhysicalW emit (physicalPlanW plan)
+  emitRefProgram (makeProg emit plan cp) plan groups
 
 -- ── gap census driver ────────────────────────────────────────────────────────
 -- The WasmGC peer of llvm_emit's emitProgramGaps: emit EVERY binding (fns +
@@ -1773,8 +1634,7 @@ emitProgramGaps : WasmEmitInput ->
   EmitPlan ->
   CProgram ->
   Result (List SymbolDefect) (List String)
-emitProgramGaps input plan cp0 =
-  let (CProgram groups ctorArs ctorTypes impls mctx facts) = cp0
+emitProgramGaps input plan (cp@(CProgram groups _ _ _ _ _)) =
   let emit = freshWasmEmit WGapRecord
   let emit = { emit |
     externFacts = requirementFacts plan.externRequirements,
@@ -1784,44 +1644,11 @@ emitProgramGaps input plan cp0 =
       Ok identity => Some identity
       Err _ => None,
   }
-  refuseUnprovidedExternsW
-    emit
-    input
-    plan
-    (CProgram groups ctorArs ctorTypes impls mctx facts)
+  refuseUnprovidedExternsW emit input plan cp
   seedPhysicalW emit (physicalPlanW plan)
   let emit =
     { emit | physical = Some (WD.censusWasmDemand (physicalPlanW plan)) }
-  let fnNames = collectFnNames groups
-  let valNames = collectValNames groups
-  let index =
-    makeWasmProgramIndexGaps
-      plan.constructorFacts
-      plan.wasmInputs.ctorFloatFields
-      plan.trmc
-      plan.methodTables
-      facts
-      groups
-      ctorArs
-      ctorTypes
-      impls
-      fnNames
-      valNames
-      (physicalPlanW plan).fnValues
-  let useClos = (physicalPlanW plan).useClos
-  -- force the ref path: the census measures the full (ref eq) emitter surface.
-  let typeNames = plan.constructorFacts.typeOrder
-  let prog =
-    Prog
-      index
-      typeNames
-      valNames
-      useClos
-      impls
-      (resolveImplGroupsW impls plan.implGroups)
-      input
-      emit
-      (freshFnCtx ())
+  let prog = makeProg emit plan cp
   seedSymbolsW prog (WD.censusWasmDemand (physicalPlanW plan)) []
   let fragments = Ref []
   emitFnsGapsW prog fragments (userFnBinds groups)
@@ -2255,7 +2082,7 @@ emitRefProgram prog plan groups =
   let header = preambleHeadLines
   let physical = physicalPlanW plan
   let imports = plannedImportLines physical.imports
-  let valNames = progValNames prog
+  let valNames = collectValNames groups
   -- Stage-2/3 (b′) WASMGC-TRMC: the plan's dispatch-graph TMC groups (the lexer's
   -- `scan` token spine, the offside-rule layout family, `intersperse`), installed
   -- BEFORE emitting fns, so emitRefFnBind can route a group member to the
@@ -2513,12 +2340,11 @@ tupleTypeDecl n =
 -- are handled separately so they are never double-declared.
 userTypesWithCtors : Prog -> List String
 userTypesWithCtors prog =
-  let (Prog _ typeNames _ _ _ _ _ _ _) = prog
   filterList
     (t =>
       not (isReservedType t)
         && isNone (declaredRuntimeType (progIndex prog).ctor t))
-    typeNames
+    prog.typeNames
 
 -- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
 -- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
@@ -3472,8 +3298,7 @@ oneClauseLocals (CClause pats body) =
 -- the undeclared `$codety`.
 needsClosWrapper : Prog -> String -> Bool
 needsClosWrapper prog name =
-  not (rawProgramW prog)
-    && omHasKey name (indexFnsUsedAsValuesW (progIndex prog))
+  not (rawProgramW prog) && omHasKey name (progIndex prog).fnValues
 
 -- the closure wrapper for a top-level fn: `$mdk_w_<name>` is a $codety that unpacks
 -- the args array and calls $name; `$name__clos` is built at each value
@@ -3736,10 +3561,7 @@ emitDictRoutedRef : Prog ->
   CallEndW ->
   List String
 emitDictRoutedRef prog env d name iface dpar methRoutes args end =
-  match (slotIndexW
-    name
-    0
-    (interfaceSlots (progIndex prog).fnImpl.methodTables iface))
+  match slotIndexW name 0 (interfaceSlots (progIndex prog).methodTables iface)
     None =>
       missLP prog "wasm: method '\{name}' is not a slot of interface '\{iface}'"
         ++ endValueW end
@@ -3938,7 +3760,7 @@ slotArraysW prog key =
 -- has a callee.
 instanceFillsW : Prog -> String -> List (MethodSlot, List SlotCallee)
 instanceFillsW prog key =
-  let tables = (progIndex prog).fnImpl.methodTables
+  let tables = (progIndex prog).methodTables
   let slots = interfaceSlots tables (ifaceWordOfKey key)
   match omLookup key tables.instances
     Some table => zip slots table.fills
@@ -4141,7 +3963,7 @@ slotBodyW : Prog ->
   List String
 slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand values =
   let ctx = slot.contextDicts
-  let supers = optionOr 0 (omLookup iface (progIndex prog).fnImpl.superCounts)
+  let supers = optionOr 0 (omLookup iface (progIndex prog).superCounts)
   let dicts = leadingDictsW slot callee g
   let own = total - dicts
   let dictLoads =
@@ -4381,7 +4203,7 @@ emitImplFns prog = flatMap (emitImplGroup prog) (progImplGroups prog)
 data ImplG = ImplG String String String Int (List CClause) String
 
 progImplGroups : Prog -> List ImplG
-progImplGroups (Prog _ _ _ _ _ groups _ _ _) = groups
+progImplGroups prog = prog.implGroups
 
 indexImplGroupEntriesW : List CImplEntry ->
   Int ->
@@ -4776,7 +4598,7 @@ emitVarRef prog env d x =
   if rawProgramW prog then
     if envHas x env then
       ["local.get " ++ localTargetW prog env x]
-    else if omHasKey x (indexValNamesW (progIndex prog)) then
+    else if progValMemberW prog x then
       [globalW prog "global.get" ("$" ++ userGlobalW x)]
     else if progFnMemberW prog x then
       [callFnW prog CallValueW (userFnW x) 0]
@@ -10572,7 +10394,7 @@ binOpTy op =
 
 isCtor : Prog -> String -> Bool
 isCtor prog name =
-  isSome (omLookup name (indexCtorAritiesW (progIndex prog)))
+  isSome (omLookup name (progIndex prog).ctor.arities)
     || isReservedCtor name
     || isSyntheticCtor name
 
