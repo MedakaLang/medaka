@@ -150,21 +150,16 @@ implScrutVars n i
   | i >= n = []
   | otherwise = CVar (clauseParamName i) AGlobal :: implScrutVars n (i + 1)
 
--- one match arm per clause: arity 1 uses the lone pattern directly; arity ≥2
--- keeps the clause's params as a `PTuple` — NOT because a tuple cell exists (it
--- does not; see emitClauseTree), but because `CArm` carries a single `Pat`.  The
--- leaf binder (`bindArm`) recognises the multi-root case and binds the tuple's
--- element patterns element-wise against the param words.
+-- One match arm per clause.  Two or more parameters are a `PTuple` because `CArm`
+-- holds one `Pat`; `bindArm` binds its elements to the parameter words.
 export
 clauseArm : Int -> (List Pat, CExpr) -> CArm
 clauseArm 1 (pats, body) = CArm (headPat pats) [] body
 clauseArm _ (pats, body) = CArm (PTuple pats) [] body
 
--- one matrix row per clause, ONE COLUMN PER PARAM (each CANONICALISED into matrix
--- form via canonPat — the same normalisation cInitialRows applies to match arms, so
--- compileTree recognises list/bool/ctor heads); index = the clause position so the
--- decision-tree leaf selects the right arm.  The ARM keeps the RAW patterns
--- (clauseArm) — bindArm re-matches those to bind variables.
+-- One matrix row per clause, a column for each parameter, canonicalised as
+-- `cInitialRows` does a match arm's; the index is the clause's position.  The arm
+-- keeps the patterns as written (`clauseArm`).
 export
 implRows : List (List Pat, CExpr) -> Int -> List (List Pat, Int)
 implRows [] _ = []

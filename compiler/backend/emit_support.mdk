@@ -1,11 +1,5 @@
--- BACKEND-NEUTRAL EMIT SUPPORT — helpers shared verbatim by BOTH the LLVM
--- (`llvm_emit.mdk`) and WasmGC (`wasm_emit.mdk`) emitters.  Home for logic that is
--- genuinely backend-agnostic so the two emitters do not carry byte-identical
--- copies (previously flagged by `medaka lint`'s `rule-duplicate-body`).
---
--- What lives here is the CANONICAL definition; the semantics match the LLVM
--- emitter's historical behaviour exactly (so the primary self-compile fixpoint is
--- unperturbed), and the WasmGC emitter now shares it.
+-- What the LLVM and WasmGC emitters share: analyses and tables over Core that do not
+-- depend on the target.
 
 import frontend.route.{routeWords}
 import ir.core_ir.{
@@ -56,19 +50,8 @@ import support.symbol_origin.{SymbolOrigin(..)}
 -- followed (see `eagerReachMap`).  Used by the untyped value-order check in
 -- `global_plan.validateGlobalInit` (via `eagerReachMap`).
 --
--- ⚠️ `b` IS AN OrdMap SET, NOT A LIST — and that is load-bearing, not a style
--- choice.  It answers exactly one question ("is this name bound in the enclosing
--- local scope?"), which is the #1031 question, and it is asked once per variable
--- occurrence while the scope grows one frame per `let`.  As a `List` that is
--- O(depth) per occurrence = O(depth²) per body: on the scoperefs shape (N
--- sequential lets whose tail references all N names) the `emit` stage measured
--- 1,457,967 ops at N=1200 with doubling ratios 3.57/3.88 — quadratic, and ABOVE
--- diff_compiler_ir_scaling.sh's 3.0 threshold.  #1031's fix converted the four
--- scope scans it named (resolve.lookupBindId, typecheck.rewriteArgScoped,
--- private_mangle.renameScoped, the emitters' local `env`) and MISSED this one,
--- which is why `emit` stayed quadratic after that fix landed.  `eagerCalleesMap`
--- below already carries the same warning about its own membership test; this
--- accumulator is the other half of it.  Keep it a set.
+-- `b` is a set because it is asked at every variable while the scope grows by a frame
+-- per `let`: as a list the walk is quadratic in the number of nested `let`s (#1031).
 export
 eagerVars : OrdMap Unit -> CExpr -> List String
 eagerVars _ (CLam _ _) = []
@@ -342,30 +325,11 @@ eagerReachMap binds =
 -- Successor SCCs are already folded and their reach is ⊆ valSet by induction, so
 -- the union stays ⊆ valSet — bounding every set to the value-global count.
 --
--- #1030: the fold's WORKING accumulator carries each reach set as a PAIR — the
--- first-occurrence-ordered `List String` the emitters consume, AND the `OrdMap
--- Unit` of the same names.  `eagerReachMap` projects the list back out, so the
--- published contract (`OrdMap (List String)`) and every list's element order are
--- unchanged — this is a bookkeeping change, not a semantic one.
---
--- ⚠️ WHY THE PAIR: the old form recomputed the union as
--- `dedup (dvals ++ unionLookup direct acc)`, which COPIES every callee's reach
--- list and then rebuilds a fresh seen tree of that size, once per SCC —
--- O(|reach| · log |reach|) tree-node ALLOCATIONS per SCC, so O(V² log V) over a
--- long eager value-global chain (V = the value-global count).  Carrying the set
--- alongside lets `mergeReach` SHARE the last callee's list as the result's tail
--- whenever nothing has to be deleted from it, which is the whole cost on a chain:
--- `reach(gᵢ) = gᵢ₋₁ :: reach(gᵢ₋₁)`, O(log V) per SCC instead of O(V log V).
--- Measured on a rooted chain of N value globals (Callgrind inclusive Ir of this
--- function, netted against the same shape at N=1, N=125/250/500): before
--- 63.4M → 297.5M → 1371.6M (×4.69, ×4.61); after 3.3M → 7.5M → 17.0M
--- (×2.31, ×2.26).  `emit` as a whole went ×3.60/×3.98 → ×2.16/×2.15 on the
--- same ladder — that is the vchain shape in test/diff_compiler_stage_ir_scaling.sh.
---
--- ⚠️ This does NOT make the reach TABLE sub-quadratic, and cannot: on that chain
--- Σᵥ|reach(v)| is Θ(V²) by construction, so materializing it as one list per name
--- is Θ(V²) cons cells no matter how it is computed.  What is removed is the
--- log factor and the per-element TREE allocation — the term that dominated.
+-- The accumulator holds each reach as a list, in first-occurrence order, beside the
+-- set of the same names.  With the set in hand `mergeReach` can share the last
+-- callee's list as the tail of the result when nothing in it has to be dropped, so an
+-- SCC on a chain of globals costs O(log V) and not a copy of its callee's reach
+-- (#1030; the vchain shape of test/diff_compiler_stage_ir_scaling.sh).
 foldReachSCCs : OrdMap Unit ->
   OrdMap (List String) ->
   List (List String) ->
@@ -376,10 +340,8 @@ foldReachSCCs valSet adj xs0 acc0 = go xs0 acc0
     go [] acc = acc
     go (scc :: rest) acc =
       let direct = dedup (unionLookup scc adj)
-      -- sources, in the order the old `dedup (… ++ …)` saw them: this SCC's own
-      -- direct value-global callees, then each callee's reach list.  The LAST
-      -- callee's list is held back as the shareable tail; everything before it is
-      -- concatenated and deduped as `earlier`.
+      -- This SCC's own callees, then each callee's reach.  The last callee's list is
+      -- held back as the tail that may be shared.
       let earlier =
         dedup
           (filterList (n => omHasKey n valSet) direct ++ initReach direct acc)
@@ -388,9 +350,7 @@ foldReachSCCs valSet adj xs0 acc0 = go xs0 acc0
 
 -- `dedup (earlier ++ tailList)` where `earlier` is already deduped, i.e.
 -- `earlier ++ (tailList \ earlier)`, paired with its own membership set.
--- ⚠️ The `overlap` test is what buys the sharing: when no name of `earlier` is in
--- the tail's set, NOTHING is deleted from `tailList` and it is reused verbatim as
--- the result's tail instead of being filtered into a fresh copy.
+-- With no name of `earlier` in the tail's set, the tail is reused as it is.
 mergeReach : List String ->
   (List String, OrdMap Unit) ->
   (List String, OrdMap Unit)
@@ -408,13 +368,13 @@ anyMember : List String -> OrdMap Unit -> Bool
 anyMember [] _ = False
 anyMember (n :: rest) s = if omHasKey n s then True else anyMember rest s
 
--- the reach lists of every key BUT THE LAST, concatenated in key order.
+-- the reach lists of every key but the last, concatenated in key order.
 initReach : List String -> OrdMap (List String, OrdMap Unit) -> List String
 initReach [] _ = []
 initReach [_] _ = []
 initReach (n :: rest) m = reachListOf n m ++ initReach rest m
 
--- the LAST key's reach pair — the one `mergeReach` may share.
+-- the last key's reach pair, the one `mergeReach` may share.
 lastReach : List String ->
   OrdMap (List String, OrdMap Unit) ->
   (List String, OrdMap Unit)
@@ -440,23 +400,15 @@ insertReach (n :: rest) reached acc =
 
 -- the value globals a value binding depends on EAGERLY, transitively through
 -- calls — the COMPLETE init-order edge set the topo sort consumes on both
--- backends (replaces the old direct-only `eagerVars [] body`).
+-- backends.
 export
 bindEagerReach : OrdMap (List String) -> CBind -> List String
 bindEagerReach rm (CBind name [CClause [] _] _ _) =
   optionOr [] (omLookup name rm)
 bindEagerReach _ _ = []
 
--- #623: the value-init topo sort must not carry the SAME binding list twice — as
--- `all : List CBind` (scanned linearly by a find per dep) and as
--- `names : List String` (scanned by `contains` per dep).  Both collapse into ONE
--- name→bind map, shared by both emitters.
---
--- ⚠️ Built RIGHT-to-LEFT ON PURPOSE: `omInsert` is last-write-wins, so recursing
--- first and inserting `b` afterwards makes an EARLIER binding overwrite a later
--- one of the same name — exactly the FIRST-match semantics the linear find
--- had.  Its key SET is `map bindName binds`, so `omHasKey n` is the same test as
--- the old `contains n names`.
+-- The program's bindings by name.  The first of a name wins: the insert comes after
+-- the recursion, and a later insert replaces an earlier one.
 export
 bindNameMap : List CBind -> OrdMap CBind
 bindNameMap [] = omEmpty
@@ -497,16 +449,10 @@ nthArm [] _ = None
 -- `fallthroughToNone` → `None`).  A backend must therefore lower that sentinel to
 -- a jump to the enclosing clause chain's next-clause block.
 --
--- ⚠️ A mutable "current next-clause label" Ref does NOT work.  The WasmGC emitter
--- can't use one (it builds instruction lists lazily and forces them at final
--- assembly, long after any setRef/restore), and the LLVM emitter's attempt at one
--- was a SILENT MISCOMPILE: `emitDecision` saves+NULLS the label so a body-level
--- `match`'s own non-exhaustive CTFail is a genuine abort rather than a jump to the
--- next clause — but a REFUTABLE pattern-guard (`f a | Yes x <- a = x`) desugars to
--- exactly such a body-level `CDecision`, whose wildcard arm IS the sentinel call.
--- Nulling the label turned that arm's "try the next clause" into `@mdk_oob`, so a
--- built binary aborted with `E-INDEX-OOB` on a program `medaka run` evaluated
--- correctly (2026-07-13; fixtures `test/llvm_fixtures/guard_refut_clause*.mdk`).
+-- The label cannot be state of the emission: the WasmGC emitter builds its
+-- instructions lazily, and a `match` in a clause body clears it for its own abort,
+-- while a refutable guard (`f a | Yes x <- a = x`) is such a match whose last arm is
+-- the sentinel (test/llvm_fixtures/guard_refut_clause*.mdk).
 --
 -- So the target is encoded in the node instead: rewrite every sentinel occurrence
 -- in a clause body to the labelled sentinel (`ftPrefix` + label) BEFORE emitting it, and each

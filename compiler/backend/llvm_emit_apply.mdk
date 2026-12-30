@@ -10,7 +10,6 @@ import backend.llvm_emit_closures.{
   loadPapCaptures, wordNames, emitClosureAlloc, etaParamDecls, argNames
 }
 import backend.llvm_emit_params.{tagToLTy}
-import backend.llvm_emit_shapes.{dropS, takeS}
 import backend.llvm_emit_state.{
   isCurSelfFnParam, Emit, bufRef, lamsRef, packageMode
 }
@@ -29,6 +28,7 @@ import backend.runtime_layout.{closureCodeSlot, closureCaptureStart}
 import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr(..), CallMode(..)}
 import ir.core_ir_lower.{callModeFor}
+import list.{drop, take}
 import support.ordmap.{omInsert, omHasKey}
 import support.util.{lookupAssoc}
 
@@ -142,8 +142,8 @@ emitArityCall e sym argOps arity resTy =
 -- arg) shape as emitIndirect).
 emitOverApp : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
 emitOverApp e sym argOps arity resTy =
-  let satArgs = takeS arity argOps
-  let extra = dropS arity argOps
+  let satArgs = take arity argOps
+  let extra = drop arity argOps
   let (r0, _) = emitImplCallWith e NoTailCall sym satArgs resTy
   (emitApplyAny e r0 extra, LTInt)
 

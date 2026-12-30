@@ -9,9 +9,7 @@ import backend.llvm_emit_raw_exprs.{
   isTruncate32, u64Escapes, isW64RawKernel, floatComputes, argDoubles,
   scalarTagIsFloat, wordLocal, patsLocals, letLocals, stmtsLocals
 }
-import backend.llvm_emit_shapes.{
-  letBinds, dropS, clauseArity, clausePairs, allPVar
-}
+import backend.llvm_emit_shapes.{letBinds, clauseArity, clausePairs, allPVar}
 import backend.llvm_emit_sigs.{
   isKnownFn, canonFnName, sigLookup, rawWorkerReturning
 }
@@ -32,21 +30,17 @@ import ir.core_ir.{
   leadingDictParams
 }
 import ir.core_walk.{foldExpr, foldExprScoped, guardBinders, patBinders}
-import list.{mapWithIndex, zip}
+import list.{drop, mapWithIndex, zip}
 import support.ordmap.{
   OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omEmpty
 }
 import support.util.{reverseL, filterList, allList}
 import types.runtime_types.{RuntimeType(..)}
 
--- emit one variable-pattern function clause (the slice-2 path).
--- module set of top-level fns that RETURN a float-returning closure (their single
--- clause body is a CLam whose body evidently returns Float, e.g.
--- `mkAdd base = (x => x + base)`).  A SATURATED call to such a fn yields a closure
--- whose own saturated call returns Float — so `recordFloatClosureResult` records the
--- call-result word in `e.closureRetTy`, letting indirectRetTy type `f 1.0` LTFloat
--- for `let f = mkAdd 100.0`.  Closes the returned-from-fn case of the closure-call-
--- result float-arith bug (the direct `let f = (x=>…)` case is handled at emitLam).
+-- The functions that return a closure whose result is a Float (`mkAdd base = (x => x
+-- + base)`): one clause whose body is a lambda with a Float body.  A saturated call
+-- of one yields a closure `recordFloatClosureResult` notes, so a call of that closure
+-- is typed a Float.
 
 export
 collectFloatClosureFns : Emit -> List CBind -> List String
@@ -67,7 +61,6 @@ isFloatClosureBody e pats (CLam lpats lamBody) =
     _ => False
 isFloatClosureBody _ _ _ = False
 
--- ── the integer raw worker (see `RawWorker`) ────────────────────────────────
 -- Which functions get one: a single clause of plain-variable parameters, no
 -- dictionary parameters, a declared signature (`brSigned`: an inferred type never
 -- changes a function's calling convention) whose stamps give a parameter or the
@@ -215,17 +208,16 @@ refineU64Params e retRaw body pats0 kinds0 = go pats0 kinds0
     go (_ :: ps) (k :: ks) = k :: go ps ks
     go _ ks = ks
 
--- ── which Floats a worker takes and returns as a `double` ───────────────────
--- A Float parameter is taken as a `double` when the body reads it as one: in
+-- A Float parameter is taken as a double when the body reads it as one: in
 -- arithmetic, in a comparison, or by passing it on to such a position; or when a
 -- self-call passes one the call has just computed.  Every clause must bind the
 -- position to a variable or ignore it.  If the body also reads the parameter as
--- a word (stores, returns or captures it), its box travels beside the `double`
+-- a word (stores, returns or captures it), its box travels beside the double
 -- (RawF64B), so a Float that came with a box is never boxed again and one that
 -- did not is boxed at the first such read.  A parameter the body only stores
 -- stays a word.
 --
--- A Float result is returned as a `double`, beside its box when it has one, when
+-- A Float result is returned as a double, beside its box when it has one, when
 -- the body computes it at some leaf and every call in tail position can stay a
 -- tail call (`floatRetOk`).
 --
@@ -313,7 +305,7 @@ rawAt clauses i =
 -- workers the last one left there, so a loop runs until a pass changes nothing.
 -- The first finds the Floats: a position turns raw there and never back, so that
 -- what it reads of another function is a fact about its type.  Then a result only
--- turns from raw to word and a parameter only from `double` to `double` with box,
+-- turns from raw to word and a parameter only from double to double with box,
 -- so each loop ends.  Every loop is capped.  Any choice of the parameters is sound;
 -- the results must reach their fixed point, since a tail call relies on its
 -- callee's, so past the cap all of them are words.
@@ -366,7 +358,7 @@ returnWord e fn =
   let (kinds, _) = floatWorkerNow e fn
   setFloatWorker e fn kinds RawWord
 
--- give each `double` parameter that the body reads as a word its box beside it.
+-- give each double parameter that the body reads as a word its box beside it.
 boxParams : Emit -> FloatFn -> Bool
 boxParams e fn = settleParams e readsAsWord RawF64 RawF64B fn
 
@@ -389,7 +381,7 @@ settleReturns e fns =
   backward || forward
 
 -- Whether each call in tail position in [fn] stays a tail call when the result is
--- a `double` and its box: a call of a function whose worker returns the same, or
+-- a double and its box: a call of a function whose worker returns the same, or
 -- one that is no transfer of control anyway (an extern).
 floatRetOk : Emit -> FloatFn -> Bool
 floatRetOk e fn =
@@ -409,7 +401,7 @@ transfers e env leaf = match appParts leaf
       isNone (rawWorkerReturning e f (lengthS args) RawF64B)
   _ => True
 
--- Whether some leaf of [fn] that is not its own call computes a `double`.
+-- Whether some leaf of [fn] that is not its own call computes a double.
 computesResult : Emit -> FloatFn -> Bool
 computesResult e fn = not (allFloatLeaves e (env leaf => isSelfCall env leaf || not (floatComputes e env leaf)) fn)
   where
@@ -427,7 +419,7 @@ allFloatLeaves e ok fn =
     ((pats, body) => allTailLeaves e ok (paramLocals pats kinds) body)
     fn.ffnClauses
 
--- the parameters of one clause, those taken as a `double` typed so.
+-- the parameters of one clause, those taken as a double typed so.
 paramLocals : List Pat -> List RawKind -> OrdMap (String, LTy)
 paramLocals (p :: ps) (k :: ks) = match (p, isRawF64 k)
   (PVar x _ _, True) => omInsert x ("", LTFloatU) (paramLocals ps ks)
@@ -492,7 +484,7 @@ recomputes e fn i pats body =
     body
 
 nthArg : List CExpr -> Int -> CExpr
-nthArg args i = match dropS i args
+nthArg args i = match drop i args
   a :: _ => a
   [] => CLit LUnit
 
@@ -512,7 +504,7 @@ paramReads e pats body x =
 wholeBody : Int
 wholeBody = intMaxBound
 
--- A function with neither a `double` parameter nor a raw result needs no worker.
+-- A function with neither a double parameter nor a raw result needs no worker.
 dropWordWorker : Emit -> FloatFn -> Unit
 dropWordWorker e fn =
   let (kinds, ret) = floatWorkerNow e fn

@@ -25,55 +25,25 @@ import support.util.{contains}
 import types.runtime_types.{BinderRow}
 import types.symbol_origins.{CoreSymbolOrigins}
 
--- ── D4 emitter-completeness inventory (record-and-skip) ──────────────────────
--- A MEASUREMENT scaffold for STAGE D4 (compiler/EMITTER-GAPS.md). Strict by default:
--- every gap site below still `panic`s, exactly as
--- before, so normal emit output and all four diff_compiler_* gates stay
--- byte-identical. A D4 gaps probe emits in Record mode to COLLECT every gap
--- in one pass instead of aborting on the first: each gap is
--- recorded as "<binding>\t<reason>" and the offending construct returns a benign
--- placeholder so emission of the rest of the program proceeds.  The placeholder
--- poisons only that one sub-expression's output (which the probe discards — it
--- never compiles/links the .ll), so it surfaces ALL gaps rather than one. Gap state
--- belongs to an individual emission, never the module process.
+-- What a construct the emitter has no lowering for does: stop the emission, or note
+-- "<binding>\t<reason>" and stand a placeholder in for it, so that one pass finds
+-- every gap (`emitProgramGaps`, which discards the text).
 public export data GapMode = Strict | Record
 
--- ── TRMC (tail-recursion-modulo-cons) context (PLAN #56, TRMC-DESIGN.md) ─────
--- When a top-level NON-DICT self-recursive define is `trmcEligible` — its tail
--- leaves are `head :: self-call` cons-tails (`upto`/`replicate`/a list `map`) — it is
--- emitted in destination-passing form: an O(1)-stack loop with a MUTABLE
--- destination slot (`%trmc_dest`, an `alloca ptr` holding the address of the i64
--- to fill next).  A cons leaf allocates the cell, links it into `*dest`, advances
--- the destination pointer to the cell's tail slot, recomputes the recursion args into the param
--- slots, and branches back to the loop head; a base leaf stores its value into
--- `*dest` and branches to the exit, which loads `%trmc_hole` (the final list head)
--- and rets.  The self-call is NEVER emitted as a `call` — only its arg
--- recomputation feeds the loop, which is what removes the stack-growing call.
---
--- The per-emission context carries the active context so the decision-tree leaf
--- (emitLeaf) and the single-clause CIf-tail descent (emitTrmcBody) both route into
--- it without threading it through every emit arm.  (The fallthrough label was once
--- carried the same way; it is now a plain emitTree parameter — issue #354.  This Ref
--- is NOT analogous: it is saved+restored around a nested match, never NULLED-then-read
--- as a jump target, so it cannot silently erase one.)
--- TrmcOff = ordinary (non-TRMC) codegen; TrmcOn self arity destSlot loopL exitL
--- paramSlots = the live context.  `self` is the SelfRef the loop recurses on (a
--- top-level CVar name, or a dispatched CMethod method+tag — Phase 2 B-dispatch);
--- destSlot is the `alloca ptr` register (the mutable destination); loopL/exitL the
--- loop-head / exit blocks; paramSlots the mutable `alloca i64` param slots the cons
--- leaf recomputes the recursion args into.
+-- The destination-passing loop being emitted, if one is.  A function whose tail
+-- leaves are `head :: self-call` (`trmcEligible`) is a loop that writes each cell's
+-- tail through a destination pointer, so it uses no stack (archive/design/TRMC-DESIGN.md).
+-- The leaf emitters (`emitLeafBody`, `emitTrmcBody`) read this to know that a value
+-- goes to the destination.  `TrmcOn self arity destSlot loopL exitL paramSlots`: what
+-- a self call looks like, its arity, the slot that holds the destination, the labels
+-- of the loop's head and exit, and the slot of each parameter.
 public export data TrmcCtx =
   | TrmcOff
   | TrmcOn SelfRef Int String String String (List String)
 
--- ── dispatch-graph (b′) TMC context (TMC-parity arc; TRMC-DESIGN §Phase 3) ────
--- The active group context during a member-body emit: `GDispOn root members
--- uslots destSlot exitL` — root/member names (the leaf redirect recognizes
--- sanctioned tail edges), the U shared `alloca i64` param slots, the mutable
--- destination slot (the SAME local-alloca protocol as TrmcOn — dest seeded to
--- &hole, no globals), and the group define's shared exit label.  GDispOff =
--- ordinary codegen.  Mirrors `e.trmcCtx` (saved+cleared by emitDecision for an
--- expression-position match; kept LIVE across a tail-position CDecision).
+-- The same for a dispatch group, functions that tail-call each other and are emitted
+-- as one loop.  `GDispOn root members uslots destSlot exitL`: the group's root and
+-- members, the parameter slots they share, the destination slot and the exit label.
 public export data GDispCtx =
   | GDispOff
   | GDispOn String (List String) (List String) String String
@@ -106,10 +76,9 @@ selfFnParamPositions e iface method =
     Some row => row.callbackPositions
     None => panic "llvm: missing validated method result fact"
 
--- the impl currently being emitted: its type-head tag, and the NAMES of its
--- params that are self-returning function callbacks (set in emitGroupBody).
--- set the current-impl context for self-returning-fn-param typing; cleared after
--- the group body so a following top-level fn body isn't mis-typed.
+-- Set the impl being emitted: its type-head tag, and the names of its parameters that
+-- are functions returning the impl's own type (set in `emitGroupBody`).  Cleared after
+-- the body, so the next define is not typed by it.
 export
 setCurImplSelfFns : Emit -> String -> List String -> Unit
 setCurImplSelfFns e tag names =
@@ -124,9 +93,7 @@ export
 isCurSelfFnParam : Emit -> String -> Bool
 isCurSelfFnParam e name = contains name !e.curSelfFnParams
 
--- gap helpers: when recording is on, log the reason + return a placeholder so
--- emission continues; otherwise `panic` (the unchanged normal-path behaviour).
--- One per return shape the panic sites need.
+-- Report a construct with no lowering, by `gapMode`; one function per result shape.
 export
 gapE : Emit -> String -> (String, LTy)
 gapE e reason = match e.gapMode
@@ -218,7 +185,16 @@ public export data Emit = Emit {
   gapLog : Ref (List String),
   curGapBind : Ref String,
   defineCounter : Ref Int,
+  -- The two tables below are keyed by a closure cell's word, so a later binding of
+  -- the same name cannot be taken for this one.  The word can be a `%tN` register,
+  -- unique only in its define, so both belong to the define (`beginDefine`).
+  --
+  -- the closures known to return a Float (`recordClosureResult`), so that a call of
+  -- one is typed so (`indirectRetTy`)
   closureRetTy : Ref (List (String, LTy)),
+  -- the symbol and arity of each local function every use of which is a saturated
+  -- call (`closureUses`), so that a call of it names the define and does not load
+  -- the cell's code word (`emitIndirect`)
   directFn : Ref (List (String, (String, Int))),
   trmcCtx : Ref TrmcCtx,
   gDispCtx : Ref GDispCtx,
@@ -312,23 +288,18 @@ export
 bufRef : Emit -> Ref (List String)
 bufRef e = e.buf
 
--- the side buffer holding lifted-lambda `define`s, in REVERSE order (newest
--- first): each append prepends its chunk (O(chunk), amortized O(total)) instead
--- of the old O(N²) `acc ++ forward`; the consumer `reverseL`s it once at module
--- end.
+-- The defines lifted out of the bodies emitted so far, latest first.
 export
 lamsRef : Emit -> Ref (List String)
 lamsRef e = e.lams
 
--- ── impl table ────────────────────────────────────────────────────
 -- The program's impl entries of one method: all of them in program order, and the
 -- same ones by instance key.  A site whose route names an instance (`implForSite`)
 -- reads only that key's entries, so a site costs the same however many instances
 -- its method has.
 --
--- #126: a method's entries can carry literal duplicates (same tag, same key, same
--- iface, e.g. one impl reachable via more than one re-export path).  Each is
--- dropped but the last in program order.
+-- An impl reachable through two re-exports is listed twice (#126); only the last in
+-- program order is kept.
 public export data MethodImpls = MethodImpls {
   inOrder : List CImplEntry,
   byKey : OrdMap (List CImplEntry),
@@ -340,46 +311,24 @@ identityOf e = match e.identity
   Ok identity => identity
   Err _ => panic "llvm: invalid identity plan"
 
--- ── issue #118 step 3: the shared prelude object (MEDAKA_PRELUDE_OBJ) ────────
--- 88% of a small program's emitted IR is the PRELUDE (270 of 281 defines, 9,935
--- of 11,841 lines on `test/wasm/fixtures/adt_enum_nullary.mdk` — a NINE-line
--- program), and `clang -O2` re-optimises all of it on every single build.  The fix
--- mirrors MEDAKA_RT_OBJ one level up: compile the prelude ONCE to `prelude.o`, and
--- per program emit only the program's own code plus `declare`s for what it uses.
+-- Which half of a program this emission is, when the prelude is a separate object
+-- (MEDAKA_EMIT_HALF).  A dictionary-routed call names a slot and no impl, so a
+-- program's impls are not in the prelude's bodies and one prelude object serves every
+-- program.
 --
--- This is possible because a dictionary-routed call names its slot, not the impl: a
--- program's own `impl` decls are never INLINED into prelude function bodies, so one
--- object serves two programs.  Prelude bodies are program-independent — verified by
--- emitting two programs differing only by an `impl Eq Color` and comparing all 249
--- shared prelude defines: ZERO structural differences (only the module-global
--- gensym counter shifts the `@mdk_lamN`/`@mdk_etac_*_N` names).
+--   whole    one module holds all the Medaka code of the link, so its functions are
+--            `internal`.
+--   prelude  core.mdk alone, as a library: its globals and `mdk.init.core` are
+--            defined, there is no `@mdk_program_main`, and the slot wrappers that
+--            belong to a program are declared.
+--   program  the whole program, each prelude define replaced by a `declare`
+--            (`emitAsDeclares`).  The prelude's bodies are still walked, because the
+--            walk registers the wrappers the prelude object declares.
 --
--- THREE MODES, selected by MEDAKA_EMIT_HALF (read by the emit driver):
---
---   0 WHOLE   (unset — every ordinary `medaka build`).  One module holds all the
---             Medaka code in the link, so its functions are `internal`
---             (defineHead).
---
---   1 PRELUDE (`medaka build --emit-prelude-obj <path>`).  Emit core.mdk ALONE, as
---             a library: no `@mdk_program_main`, the prelude's `@mdk_g_*` globals
---             defined and initialised by `mdk.init.core`, and the
---             per-program slot wrappers DECLARED, not defined.  (An
---             inherited default's `@mdk_default_*` body belongs to the instance
---             that inherits it, so a prelude instance's is ordinary prelude code
---             and a program instance's is program code.)
---
---   2 PROGRAM (a build with MEDAKA_PRELUDE_OBJ set).  Emit the whole program, but
---             replace every PRELUDE define's BODY with a `declare` (emitAsDeclares).
---             The prelude's bodies are still WALKED — that is what registers the
---             wrappers `prelude.o` declares — their text is just dropped.  The same
---             holds for `mdk.init.core`, which `@mdk_program_main` calls first.
---
--- ⚠️ DCE MUST BE OFF in modes 1 and 2 (the emit driver does this).  Source DCE is
--- per-program, so an on-DCE prelude.o would ship only what the STUB reached; and an
--- on-DCE program half would walk fewer prelude bodies than prelude.o was built from
--- and so fail to define a wrapper it declares.  The LINKER's `--gc-sections`
--- (already in the link line, issue #120) recovers the size, from the real
--- relocation graph rather than source reachability.
+-- Both halves need dead code elimination off, as the emit driver leaves it: a prelude
+-- object pruned for one program lacks what another reaches, and a program half that
+-- walks fewer prelude bodies does not define every wrapper the object declares.  The
+-- linker's `--gc-sections` drops what is unused.
 export
 emitHalfWhole : Int
 emitHalfWhole = 0
@@ -437,48 +386,20 @@ withForeignRaw e own =
       (foreignFacts e.input).ufFunctions)
     own
 
--- The PRELUDE-owned symbols, installed by the emit driver in PROGRAM-half mode
--- (mode 2 only — in mode 1 every decl in the program IS the prelude).  Derived by
--- lowering core.mdk's decls on their own, so the classification comes from where a
--- decl was DEFINED, not from guessing at its emitted name.
 -- Is this top-level bind / impl group one whose define lives in `prelude.o`?
--- Only ever True in mode 2.
+-- Only a program half has any (`emitHalfProgram`).
 export
 hiddenBind : Emit -> String -> Bool
 hiddenBind e name =
   e.input.emitHalf == emitHalfProgram && contains name e.input.preludeBinds
 
--- ── impl method definitions ─────────────────────────────────────────────────
--- Each typeclass impl method lowers to ONE top-level `@mdk_impl_<tag>_<method>`,
--- emitted alongside the ordinary function defines (before @main); an inherited
--- default's per-instance body (`CImplDefault`) is emitted the same way under
--- `implDefaultFnName`.
---
--- SLICE 7 — multi-clause / arg-position impl methods.  The Core IR carries one
--- CImplEntry PER CLAUSE (eval coalesces same-named candidates into a VMulti that
--- falls through arg-by-arg, leftmost clause winning — exactly Maranget column
--- specialization, see ceval/applyOpt/collectPartials).  So same-`(method,tag)`
--- entries are COALESCED here into a single lifted fn whose body is a decision
--- tree built by the SAME `compileTree` the match lowering uses (Axis-1: shared
--- backend-neutral pass).  By arity:
---   • 0 (slice-6 nullary return-position `zero`/`def`): the body is emitted in
---     TAIL position (emitFnBody), byte-for-byte the old single-clause path.
---   • 1: the lone param `%arg0` is the scrutinee; the clauses' single patterns
---     are the match arms.
---   • ≥2: the params are wrapped in a synthetic tuple `(a0, a1, …)` so the
---     multi-param match reduces to a single scrutinee — letting emitDecision /
---     emitTree / bindPattern be reused VERBATIM (note (o); one extra `$tuple`
---     cell alloc per call, acceptable for the spike).
-
--- a coalesced impl group: method, type-head tag, canonical impl key, the SYMBOL
--- tag (= the standalone prelude tag for an owned row; otherwise head tag when
--- this is the sole impl at that head, else the encoded canonical key — C7), the
--- dispatch positions, arity, and the clauses (patterns + body) in source order
--- (leftmost-first — the priority the decision tree preserves).
+-- One instance's method, emitted as one define: the method, its type-head tag, the
+-- instance's canonical key, the tag its symbol carries, the dispatch positions, the
+-- arity, the clauses in source order, and the define's name.  Core holds an entry for
+-- each clause; the clauses of one (method, tag) are gathered here.
 public export data ImplGroup =
   ImplGroup String String String String (List Int) Int (List (List Pat, CExpr)) String
 
--- ── one body block for an arm of several leaves ────────────────────────────
 -- Several leaves can select one arm: an or-pattern arm reaches the tree as several
 -- candidate arms (`CArm` then `CArmAlt`s naming it), and an arm with a wildcard over
 -- a column an earlier arm tests has a leaf under each head of it.  A leaf of a

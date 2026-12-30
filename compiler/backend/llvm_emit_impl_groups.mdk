@@ -74,30 +74,9 @@ emitGroupDefine e (ImplGroup method tag key _ positions arity clauses fname) =
     closeDefine e
     emit e ""
 
--- native backend: set the self-returning-fn-param context for this impl body so
--- `emitIndirect` types `f x` (a callback returning the container) as the impl's
--- own type.  The self-fn positions come from the method's signature (keyed by
--- iface, looked up from the resolved impl entry); their names are the PVar names
--- the clauses bind at those positions.  (Set BEFORE choosing the TRMC vs ordinary
--- body so a cons-head callback `f x` — e.g. `map`'s `f x :: …` — types correctly.)
-
--- Phase 2 B-dispatch (TRMC-DESIGN.md): a DISPATCHED self-recursive cons/ctor-tail
--- impl method (`map`/`filterMap`/`ap` over List, recursing via a `CMethod method
--- (RKey tag)` node) is emitted as an O(1)-stack destination-passing loop, just like
--- a top-level builder.  Scope: uniform-leading-dict impls (`dictUniformPairs`); a
--- point-free eta-reshaped impl (`filter p = filterMap …`) is a single dispatched
--- call, NOT cons-tail-recursive, so `trmcEligible` rejects it (stays ordinary).
-
--- Phase 2 B-dispatch: try to emit an impl group as a TRMC destination-passing loop.
--- Returns True (and emits the whole define) when the plan's verdict
--- (`EmitPlan.trmc`) holds the group: uniform leading-dict count (dicts are admitted
--- as ordinary loop slots) and cons/ctor-tail self-recursive via its own `CMethod
--- method (RKey tag)` dispatch (`trmcEligible (SelfByMethod …)`).  Otherwise returns False so
--- emitGroup falls back to the ordinary `emitGroupBody`.  The loop body reuses
--- emitTrmcLoopBody verbatim (the shared Axis-A machinery); the impl path supplies the
--- `@mdk_impl_<tag>_<method>` define name, the receiver-typed `aK` scrutinee env
--- (`patPosTys`), and the SelfByMethod self-ref for the cons/ctor leaf's self-call
--- recognition + the safety-critical `mentionsSelfMethod` disqualification.
+-- Emit an impl group as a destination-passing loop when the plan says it is one
+-- (`EmitPlan.trmc`), and say whether it was.  The method calls itself through its own
+-- instance's route, so the loop's self is a `methodSelf`.
 trmcImplTry : Emit ->
   String ->
   String ->

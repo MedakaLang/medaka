@@ -20,15 +20,9 @@ import support.util.{
   listLen, contains, filterList, allList, anyList, isNonEmptyL
 }
 
--- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
--- The ctor → declared-field-type-head-name table from core_ir_lower's
--- `ctorFieldTypeNames` (e.g. `Rect Float Float` → ("Rect", ["Float","Float"])).
--- Float arithmetic on a record field ACCESS reads it (`isFloatFieldOrdinal`): a
--- field access is not a binder, so no stamp types it. Carried by the explicit
--- EmitInput; its first-match OrdMap is built once by makeEmitInput before either
--- emit entry point begins (`reverseL`, so the FIRST entry on a duplicate
--- constructor wins).
--- the declared field type-head names of a constructor, or [] if unknown.
+-- The declared field type-head names of a constructor (`Rect Float Float` gives
+-- ["Float", "Float"]), or [] if unknown.  A field access is not a binder, so no
+-- stamp types it; float arithmetic on one reads this (`isFloatFieldOrdinal`).
 export
 ctorFieldTypeNamesOf : Emit -> String -> List String
 ctorFieldTypeNamesOf e con = match omLookup con e.input.ctorFieldIndex
@@ -64,78 +58,17 @@ export
 ctorArity : Emit -> String -> Int
 ctorArity e name = optionOr 0 (declaredCtorArity e.constructorFacts name)
 
--- ── ADT constructors + pattern matching ───────────────────────────
--- VALUE REPRESENTATION (RUNTIME-DESIGN.md §8.4 "Option A", extended from the
--- slice-1 Float box): an ADT value is a BOXED heap cell with a one-word header.
---   cell layout (8-byte words):  [ 0: i64 tag ] [ 8: field0 ] [ 16: field1 ] …
--- the tag is the constructor's COMPOSITE (typeId, ordinal) — see `cellTag` (computed
--- identically at the alloc site and at every switch test, so the two always agree); the word
--- carried in registers is the cell pointer (`ptrtoint`, low bit 0 — disjoint from
--- the immediate-int low-bit-1 encoding, exactly as the Float box is).  Allocation
--- reuses the slice-1 `@mdk_alloc` (malloc-and-leak; no GC this slice).
-
--- `hashName` (djb2, seed 5381) lives in `types.private_mangle`, shared with the
--- WasmGC emitter so the dict-witness tag agrees across backends.  STILL used here
--- for the NON-ctor sentinel headers ("$tuple"/"$ref"/"$closure") and dict witness
--- words; constructor cell tags use `cellTag` (ordinals) instead.
-
--- ── constructor tag = dense per-type ordinal (RUNTIME-DESIGN §8.4, ratified ──────
---    2026-06-07; supersedes the spike's i64 string-hash for CONSTRUCTOR tags).
--- A constructor C of type T is tagged with its 0-based index in T's
--- declaration-ordered constructor list (the ratified value — `br_table`-ready and
--- collision-free).  But the spike's ARG-TAG dispatch (emitTagMatch) discriminates a
--- value's TYPE by loading its cell tag and OR-ing it against a candidate type's
--- ctor tags — and per-type ordinals COLLIDE across types (every type has an
--- ordinal-0 ctor), so a bare ordinal cannot identify the type.  The one-word header
--- therefore carries a COMPOSITE: a dense per-type id in the high 32 bits and the
--- ratified per-type ctor ordinal in the low 32 bits.
---   • match-head test (within ONE statically-known type) and `br_table` use the low
---     half — `tag & 0xffffffff` is the dense 0-based ordinal.
---   • the spike's arg-tag dispatch uses the FULL composite, which is globally unique
---     (distinct type ⇒ distinct high half), so cross-type discrimination is exact.
--- The high half is spike scaffolding for that runtime dispatch; the real backend
--- resolves such call sites statically / by dictionary and keeps only the low-half
--- ordinal.  hashName is gone from every constructor tag — collisions are impossible.
--- 2^32, the type-id shift.  (Int is 63-bit; type-id × 2^32 + ordinal stays well
--- under 2^62 for any real program.)
-
--- the cell-header tag a NAME stamps / is tested against.  Sentinel headers
--- ("$tuple"/"$ref"/"$closure") keep their hash; every constructor (incl. the
--- built-in list Cons/Nil and a user ctor that owns those names) gets the composite
--- (typeId, ordinal).  Alloc and every tag test route through THIS one function, so
--- the stored tag and the compared tag are identical by construction.
--- RESERVED ADT-TAG BLOCK.  The runtime ADTs — List, Option,
--- Result, Ordering — get FIXED composite tags, far above any real program's dense
--- type-id range, so a C extern can construct these cells (mdk_some/mdk_cons/… in
--- runtime/medaka_rt.c) with a tag a later `match` agrees with.  The driver
--- (llvm_emit_main.mdk) does NOT load the prelude, so a prelude-free fixture using
--- `Some`/`None`/`Ok`/… has them ABSENT from the ctor→type table — without this
--- reservation `Some` and `Cons` both fall to the "one past" type-id with ordinal 0
--- and COLLIDE.  Both alloc and every tag test route through `cellTag`, so reserving
--- here keeps construction and the match-head test consistent by construction.
--- The C side uses MDK_TAG_* from runtime/medaka_abi.h. Ordinals follow core.mdk: Option = Some|None, Result = Ok|Err,
--- Ordering = Lt|Eq|Gt; List (synthetic) = Cons|Nil.  #361: a user type reusing
--- one of these names is not a "spike limitation" that "the real backend resolves
--- statically" — as if this emitter were the spike and some other, more careful
--- backend existed downstream. THIS is the real (and only) backend; there is no
--- other one to defer to. The actual guard is upstream, in the
--- RESOLVER: `data Foo = Ok Int | Bad` is rejected before it ever reaches this file
--- (`dupErr "constructor"`, resolve.mdk:1422, message "Duplicate constructor: Ok" —
--- probed). So a user ctor can never actually alias `Cons`/`Some`/`None`/`Ok`/`Err`/
--- `Lt`/`Eq`/`Gt` by the time `reservedTag` runs; this function's fixed-tag table is
--- safe because that invariant is enforced elsewhere, not because collisions here are
--- merely "consistent." If that resolver check is ever removed, THIS is the place a
--- silent tag collision would resurface — worth an emit-time assertion, not just a
--- comment (EMITTER-SEMANTICS M2).
--- Reserved type-id slots, so the next one added takes the first FREE id rather
--- than a used one: 0 List, 1 Option, 2 Result, 3 Ordering, 4 ByteBlock, 5 the
--- U64 cell (`u64CellTag`), 6 the I64 cell (`i64CellTag`).  Slots 4 to 6 are cell
--- headers with no `reservedTag` arm, for the reason slot 4 gives.  Slot 4
--- is NOT an ADT and deliberately has no `reservedTag` arm -- `ByteBlock` is a
--- type name, and an arm here would hand its cell header to a user CONSTRUCTOR
--- that happened to be spelled `ByteBlock`.  Its one construction site is
--- mdk_byteblock_alloc in runtime/medaka_rt.c, which spells the same composite as
--- MDK_BYTEBLOCK_TAG and pins it to `MDK_TAG(4, 0)` with a _Static_assert.
+-- The tag of a constructor of List, Option, Result or Ordering, whose type ids are
+-- fixed and above any a program's own types get, so that the C runtime can build
+-- those cells (`MDK_TAG_*` in runtime/medaka_abi.h) and a program without the
+-- prelude can use them.  Resolve refuses a second constructor of one of these names
+-- in a program that has the prelude ("Duplicate constructor").
+--
+-- The reserved type ids: 0 List, 1 Option, 2 Result, 3 Ordering, 4 ByteBlock, 5 the
+-- U64 cell (`u64CellTag`), 6 the I64 cell (`i64CellTag`).  The last three name no
+-- constructor, so `reservedTag` has no case for them: a user constructor may be
+-- spelled `ByteBlock`, and must not get its header.  runtime/medaka_rt.c builds that
+-- cell and pins its header to `MDK_TAG(4, 0)`.
 
 reservedTag : String -> Option Int
 reservedTag name = do

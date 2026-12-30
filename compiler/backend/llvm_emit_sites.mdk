@@ -27,49 +27,6 @@ import support.util.{
   reverseL, listLen, contains, startsWith, joinWith, splitOnChar
 }
 
--- The CTFail target for a multi-clause function emitted as a CHAIN of single-clause
-
--- compile-time closure RETURN-TYPE table, keyed by the closure cell's WORD — either a
--- per-define `%tN` SSA register (the heap-alloc path, `emitClosureAlloc`) or a
--- `ptrtoint (ptr @mdk_cc_N to i64)` constant naming a module-level global (the
--- capture-free path, `emitConstClosure`).
--- `%tN` is only unique WITHIN a define (issue #118 restarts the register
--- counter at each one), so this table is PER-DEFINE: `beginDefine` clears it and
--- `endDefine` restores the enclosing define's — otherwise `%t5` in one function
--- would answer a lookup for `%t5` in another.  The constant-global-keyed entries
--- need no such protection on their own: `@mdk_cc_<scope>_N`'s `<scope>_N` comes
--- from `freshId`, which never repeats a (scope, N) pair within an emission.
--- Records LTFloat for a user lambda whose body is a Float (`typeOf` over the
--- enclosing locals and the lambda's own parameter stamps — see
--- recordClosureResult).  Read at an indirect call site (indirectRetTy) so a
--- saturated call to a float-returning closure types its result LTFloat — fixing
--- `f 1.0 + f 2.0` (each `f _` result was LTInt → integer arith on boxed-float
--- pointers → garbage).  Only LTFloat is ever recorded, so non-float closures keep
--- the historical LTInt default → zero blast radius for them.
-
--- compile-time DIRECT-CALL table for let-group local functions, keyed by the
--- closure cell's word — the same mixed key domain as `e.closureRetTy` above
--- (`emitGroupBind` calls the very same `emitConstClosure` / `emitClosureAlloc`
--- to build the cell and reuses the resulting word `w` as this table's key too),
--- so the same split applies: entries keyed by a
--- `ptrtoint (ptr @mdk_cc_<scope>_N to i64)`
--- constant can never collide, the `<scope>_N` word coming from `freshId`,
--- while entries keyed by a raw `%tN` SSA register still depend on the
--- PER-DEFINE scoping — `beginDefine` clears it, `endDefine` restores it.
--- The value is the lifted define's symbol and its arity.  An entry is written by
--- `emitGroupBind` ONLY when `closureUses` has proved that, over the rest of the
--- group and its body, the bound name occurs exclusively as the head of an
--- application of exactly that arity; it is read by `emitIndirect`, which then
--- emits `call i64 @mdk_lamN(<cell>, args…)` instead of loading the cell's
--- code_ptr and calling through it.
---
--- Keying by the CELL WORD rather than the source name is what makes the
--- optimization shadow-proof: an inner binding of the same name allocates its own
--- cell, so its call sites can never resolve to an outer entry.  The cell itself is
--- still built exactly as before, so any occurrence that does NOT take this path —
--- an escaping occurrence, a partial or over-application — reads an unchanged
--- closure value.
-
 -- lower the fall-through sentinel: a LABELLED one branches to the next clause's
 -- block; a BARE one (single-clause fn, or a sentinel under a CLam, which
 -- labelFallthrough deliberately does not enter) has no next clause, so the guard
@@ -114,7 +71,6 @@ siteFtBody e site body = match siteFtLabel e site
   "" => body
   lbl => labelFallthrough body lbl
 
--- ── trap sites ──────────────────────────────────────────────────────────────
 -- A located trap calls the `_at` twin of its runtime abort with one more
 -- argument, the packed site `file << 44 | line << 20 | col` (16, 24 and
 -- 20 bits), where `file` is an id in the program's `@mdk_binary_sites` table.

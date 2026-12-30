@@ -61,23 +61,19 @@ emitW64Op e signed op a b site =
     emit e "  \{res} = \{u64Op op} i64 \{a}, \{b}"
     res
 
--- ── #672: NaN const-fold SIGN parity (run==build on the same box) ────────────
--- clang constant-folds a NaN-producing float op on constant operands (e.g.
--- `fdiv double 0.0, 0.0`) to APFloat's canonical qNaN = +NaN (0x7FF8…), but the
--- runtime `divsd` (native) and the tree-walk interpreter both yield the HOST's NaN —
--- −NaN (0xFFF8…) on x86.  Under the sign-dependent totalOrder (N6, Rust total_cmp)
--- a +NaN sorts/compares/hashes OPPOSITELY to a −NaN, so a literal-folded NaN gave a
--- same-box run≠build divergence (Gt vs Lt / nan-last vs nan-first).  Fix: when a
--- fully-constant float-arith subtree evaluates ON THE EMITTER HOST (a,b are runtime
--- Floats pulled out of the AST, so this runs at emitter runtime — clang cannot fold
--- it — and produces exactly what the same box's runtime/interpreter produce) to a
--- NaN, emit that value's EXACT 64 bits as a `double` hex constant.  clang keeps an
--- explicit 0xFFF8… verbatim through -O2 + inlining (verified) and never re-folds it.
--- Non-NaN constants are left as the plain op: clang folds them to a bit-identical
--- finite/inf value, so there is no divergence and nothing to intercept.  Because the
--- bits are the HOST's, an x86-built binary carries −NaN and an ARM-built one +NaN —
--- each matching its own box; cross-BUILD portability (one binary, two targets) is a
--- separate golden-portability item (#509) and deliberately out of scope here.
+-- A float operation that yields a NaN must yield the NaN the machine's own
+-- instruction does, sign included, because `compare` orders NaNs by sign (#672,
+-- #762).  clang folds an operation on constants to +NaN, while x86's `divsd` and the
+-- evaluator give -NaN, so a fold it makes can change what a program prints.  Two
+-- rules prevent it:
+--   * both operands constant in the source: the emitter computes the result on its
+--     own host and, for a NaN, writes its exact bits (`constNanFold`).  Another
+--     result is left to clang, whose fold is bit-identical.
+--   * otherwise one operand passes through `llvm.arithmetic.fence.f64`
+--     (`fenceFloatOperand`), so an operand that inlining makes constant is not
+--     folded.  It lowers to no instruction.
+-- The bits are the emitting host's, so a cross-built program carries that host's
+-- NaN sign (#509).
 
 -- Host value of a fully-constant float-arith subtree, or None if any leaf is
 -- non-constant.  Uses the host's own hardware float ops (bit-identical to runtime).
@@ -92,16 +88,8 @@ constFoldFloat (CBinPrim op l r _ _) = match (
 constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _ | CStatic _) =
   None
 
--- Host float op for the const-fold — each computed with the SAME operation the
--- runtime routes this operator to, so the host fold is bit-identical to what the
--- built program (and the interpreter) produce for the same operands on this box:
--- `+`/`-`/`*`/`/` are the hardware `fadd/fsub/fmul/fdiv`, and `%` is `floatRem`
--- (libm `fmod` == LLVM `frem` == the runtime `mdk_float_rem` == eval's `floatRem`).
--- `%` MUST be folded too: `x % 0.0` is NaN for any finite x, so a constant `frem`
--- is the identical #672 divergence (clang folds `frem 0.0,0.0` to +NaN while the
--- runtime/interp fmod give -NaN) — the libm-call vs single-instruction distinction
--- is irrelevant because both runtime and interp use libm fmod, so the host fmod
--- matches them exactly.  Any other op returns None → normal (non-folded) emission.
+-- The host's own operation for each float operator, which is what the built program
+-- runs: `%` is libm's `fmod` on both sides.  None for any other operator.
 hostFloatOp : String -> Float -> Float -> Option Float
 hostFloatOp "+" a b = Some (a + b)
 hostFloatOp "-" a b = Some (a - b)
@@ -125,30 +113,8 @@ constNanFold op l r =
   else
     None
 
--- ── #762: NaN-sign fold barrier (run==build on the same box) ────────────────
--- #672 (above) neutralises the case where BOTH operands are emit-time-constant
--- floats: constNanFold computes the NaN on the host and emits its exact bits.  But
--- when an operand is only constant AFTER clang's own optimisations — e.g.
--- `idf 0.0 / idf 0.0` where `idf` is a pure identity clang INLINES — the emitter
--- sees a runtime call, emits a real `fdiv double %a, %b`, and clang then folds the
--- inlined `fdiv 0.0, 0.0` to APFloat's canonical +NaN (0x7FF8…).  The runtime
--- `divsd` and the tree-walk interpreter both yield the host's −NaN (0xFFF8… on
--- x86), and under the sign-dependent totalOrder (N6) a +NaN sorts/compares/hashes
--- OPPOSITELY — a same-box run≠build divergence (#762: compare Gt vs Lt).
---
--- Fix: pass ONE operand of the float op through `llvm.arithmetic.fence.f64`, which
--- returns its argument unchanged but is opaque to the constant folder — so clang
--- can no longer fold the op to a wrong-signed NaN and must keep the runtime
--- instruction, which yields the host NaN sign matching run/eval.  Breaking a single
--- operand's constant-ness is enough: a binary fold needs BOTH operands constant.
---
--- SCOPED so it does NOT defeat ordinary float folding: skipped when BOTH operands
--- are emit-time constants (constNanFold already handles the NaN sub-case, and a
--- non-NaN literal fold is bit-identical to hardware — nothing to defend).  So the
--- only folds it blocks are of operands clang would discover constant by inlining,
--- and for a non-NaN result the runtime op is bit-identical anyway.  `arithmetic.fence`
--- lowers to a no-op, so a genuinely-runtime float op pays ZERO runtime cost — the
--- barrier is a compile-time-only constraint on the folder.
+-- [ld], the left operand of a float operation, behind a fence unless both operands
+-- are constants of the source (`constNanFold` has handled those).
 export
 fenceFloatOperand : Emit -> CExpr -> CExpr -> String -> String
 fenceFloatOperand e l r ld = match (constFoldFloat l, constFoldFloat r)
@@ -323,45 +289,9 @@ u64Pred ">" = "ugt"
 u64Pred ">=" = "uge"
 u64Pred op = panic ("llvm: unsupported U64 comparison " ++ op)
 
--- A boxed-string operand (EITHER side — a `""` literal forces it even when the
--- other side's static LTy wasn't inferred to LTStr) routes `==`/`/=` through
--- @mdk_string_eq; pointer identity (the integer arm) is WRONG for string cells.
--- An LTUnknown operand (chained-`++` result) could be a String OR a list, so
--- for `==`/`/=` route through @mdk_value_eq (runtime String/word discriminator)
--- rather than @mdk_string_eq, which would crash reading a list cell as a String.
-
--- Unknown static type (LTInt default — could be Int/Bool/Char OR a boxed
--- String/Float the emitter couldn't recover, e.g. `k <= k2` where `k`/`k2`
--- were bound through a TUPLE destructure inside a recursive list walk, losing
--- their `(String,String)` component type → both default to LTInt): an integer
--- `icmp` then compares boxed-String/Float POINTERS as ints — pointer-identity
--- (heap-ADDRESS) ordering, and so WRONG.  Route BOTH equality AND ordering
--- through the runtime discriminators: `==`/`/=` via @mdk_value_eq, `<`/`>`/…
--- via the per-op IEEE predicates @mdk_value_lt/le/gt/ge (Float cell → direct f64
--- predicate, #305; String cell → byte compare; immediate → word compare, the
--- latter two over the shared 3-way @mdk_value_cmp_raw), mirroring mdk_append's runtime
--- String/List discrimination.  This is the ordering analog of the @mdk_value_eq
--- precedent — concrete-Int ordering also routes through the runtime helper
--- (as concrete-Int `==` already does), staying correct and uniform.
---
--- An `if`-EXPRESSION (not a guarded `LTInt if isEqOp op` arm) keeps this
--- function self-compilable: the gap-tolerant bootstrap emitter cannot lower a
--- guarded match arm.  IR is byte-identical to the guarded form.
-
--- ordering (`<`/`>`/`<=`/`>=`) of two operands of statically-unknown kind via the
--- runtime per-op IEEE predicates @mdk_value_lt/le/gt/ge (note at emitCmp), which
--- return a TAGGED Bool directly — no `icmp … , 0` step.
---
--- #305 (S0): this USED to call the three-way @mdk_value_cmp_raw and then `icmp
--- <intPred op> raw, 0`.  That is wrong at Float+NaN: a -1/0/1 Ordering
--- STRUCTURALLY CANNOT express NaN's unorderedness, so the runtime's Float arm
--- collapsed an unordered pair to 0 (EQ) and `nan <= nan` read as `0 <= 0` = True
--- — while `run` (eval) and the static-Float path (`fcmp ole`, #288) both said
--- False.  EMITTER-SEMANTICS §4 N5/N6: the four relational ops at Float are
--- PRIMITIVE IEEE predicates on EVERY path and are never derived from `compare`.
--- The runtime helpers take the boxed-Float arm themselves (plain f64 compare —
--- False at NaN, matching inline `fcmp`) and fall back to the 3-way only for the
--- String/immediate shapes, where -1/0/1 is exact.
+-- An ordering of two operands of unknown static type: the runtime predicate for the
+-- operator, which returns a tagged Bool.  It is not derived from the three-way
+-- compare, which cannot express that a NaN is unordered (#305).
 export
 emitValueCmp : Emit -> String -> String -> String -> (String, LTy)
 emitValueCmp e op lv rv =
@@ -379,7 +309,7 @@ valueRelName ">=" = "ge"
 valueRelName op = panic ("llvm: unsupported value ordering op " ++ op)
 
 -- equality of two operands of statically-unknown kind via the runtime
--- discriminator (note at emitCmp).  `==` returns @mdk_value_eq's tagged Bool
+-- discriminator (note at `emitCmpW`).  `==` returns @mdk_value_eq's tagged Bool
 -- directly; `/=` flips 3<->1 with `xor … 2` (same shape as emitStrCmp).
 export
 emitValueEq : Emit -> String -> String -> String -> (String, LTy)

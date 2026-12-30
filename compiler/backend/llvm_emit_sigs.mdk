@@ -16,19 +16,8 @@ import support.symbol_encoding.{encodePair}
 import support.util.{reverseL}
 import types.runtime_types.{RuntimeType(..)}
 
--- the known-function table (set once in emitProgram); membership decides whether
--- a `CApp` head names a callable top-level function.
-fnNames : Emit -> List String
-fnNames e = !e.fnNames
-
--- ── known-function index (perf) ─────────────────────────────────────────────
--- `fnNames` is set ONCE at Emit construction and never mutated. Index it into
--- the shared `OrdMap`
--- (support.ordmap, a String-keyed weight-balanced tree → self-compiles in
--- llvm_emit's own graph) installed at emitProgram, so the per-CApp/CVar
--- `isKnownFn` membership test is O(log n) not O(fns).  `omFromPairs` inserts the
--- list REVERSED at the call sites below so the FIRST list entry wins on a
--- duplicate key (matches lookupAssoc's first-match). For CONSTANT tables only.
+-- The names of the functions the program defines, over those of other units in
+-- [foreign]: `isKnownFn` asks it at every variable and call.
 
 export
 installKnownFnMap : Emit -> List String -> OrdMap Unit -> Unit

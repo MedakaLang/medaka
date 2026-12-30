@@ -60,7 +60,6 @@ ffiNarrowBits "U32" = "i32"
 ffiNarrowBits "I32" = "i32"
 ffiNarrowBits _ = "i64"
 
--- ── the C types, per FFI-ABI.md §2 ──────────────────────────────────────────
 -- §2.1 `Int` and `Char` cross as plain `int64_t` (untagged); §2.2 `Float` crosses as an
 -- unboxed `double`, never as the cell pointer; §2.3/§2.4 `String`/`Array Int`
 -- cross as a `ptr`.  §2.6 `Unit` has no C type at all — see `ffiValueParams`.
@@ -130,10 +129,8 @@ emitFfiDeclareSeen e seen (fact :: rest) =
 -- `ffiArrayIntOut` does not merely name the buffer — it EMITS the out-copy call
 -- that creates it, so a parallel pass would emit a second copy per argument.
 --
--- ⚠️ EVERY ARM EMITS ITS OWN ARGUMENT BEFORE RECURSING.  The `let`s below are
--- ordered, not incidental: these helpers write instructions into `e` as a side
--- effect, so binding the recursive result first would emit the later arguments'
--- setup ahead of the earlier ones'.
+-- Each arm emits its own argument before it recurses: these helpers write
+-- instructions as they run, so the order of the `let`s is the order of the setup.
 export
 ffiMarshalOut : Emit ->
   List (String, String) ->
@@ -191,7 +188,7 @@ ffiMarshalOut e outs (t :: ts) (a :: rest)
 -- §2.3 Medaka → C: a BORROWED `const char*` into the String cell's own inline
 -- payload — `{i64 tag, i64 byte_len, i64 cp_count, bytes…, '\0'}` (`mdk_str_lit`,
 -- runtime/medaka_rt.c), so the bytes start at offset 24 and are NUL-terminated.
--- No copy, no allocation.  ⚠️ §2.5: valid FOR THE DURATION OF THE CALL ONLY —
+-- No copy, no allocation.  §2.5: valid for the duration of the call only, because
 -- Boehm registers no root for a pointer the C side stashes past its own return.
 ffiStrBytes : Emit -> String -> String
 ffiStrBytes e v =
@@ -237,16 +234,9 @@ ffiSharedBuffer e v found (a, buf) =
 -- §2.4 C → Medaka, the COPY-BACK (#2164).  Emitted AFTER the call instruction,
 -- once per `Array` parameter, in argument order.
 --
--- 🚨 UNCONDITIONAL, and that is the design, not an oversight.  A Medaka FFI
--- signature has no "in" vs "out" parameter distinction — §2.4 does not
--- distinguish them — so there is nothing to detect: an argument C never wrote to
--- copies back the identical words, a correctness no-op.  Skipping it for
--- arguments that "look" read-only would need the compiler to know a C function's
--- body, which it never does.
---
--- Without this, a C function that fills a caller-allocated array fills the §2.4
--- throwaway buffer and the Medaka array is silently unchanged, at exit 0 — the
--- worst shape of wrong (AGENTS.md [W-QUIETER]).
+-- Unconditional: a foreign signature does not say which arrays C writes, and copying
+-- back one it left alone changes nothing.  Without it what C wrote stays in the
+-- outbound buffer and the program sees its array unchanged.
 export
 ffiArrayCopyBack : Emit -> List (String, String) -> Unit
 ffiArrayCopyBack _ [] = ()
@@ -278,24 +268,10 @@ ffiEmitCall e fname "String" cargs =
   let r = freshReg e
   emit e (rtLine e r "i64" "mdk_ffi_str_in" [("ptr", p)])
   (r, LTStr)
--- 🚨 KNOWN GAP, and it is a hole in FFI-ABI.md §2.4 rather than in this code.
--- §2.4's C → Medaka rule is "a C-side `int64_t*` PLUS LENGTH is copied into a
--- fresh cell" — but a C-ABI return carries ONE value, so a plain `Array Int`
--- return has no channel for the length, and copying an unknown number of words is
--- not a thing that can be done correctly.  LOUD, not silent: the outbound
--- direction (§2.4 Medaka → C) is fully implemented above.
---
--- 🚨 THE OUT-PARAMETER SHAPE IS NOW THE ANSWER, AND THIS MESSAGE SAYS SO.  Its
--- history is worth keeping: it originally recommended the out-parameter, that
--- advice was FALSE (S1-6, review round of `ffi-lower-and-link`) because §2.4's
--- outbound copy discarded every write the C side made, and the recommendation
--- was then removed rather than repaired — trading a loud gap for a silent wrong
--- answer is the worse of the two ([W-QUIETER] in reverse), so while the
--- copy-back was missing the honest message was "there is no working shape".
--- #2164 landed the copy-back (`mdk_ffi_array_int_in`, above), so the shape works
--- and the message points at it again.  ⚠️ If the copy-back is ever removed, this
--- sentence must go back to naming NO shape — never leave it recommending one
--- that silently drops the data.
+-- §2.4 copies in a pointer plus a length, and a C return carries one value, so an
+-- `Array Int` result cannot be copied: the call is refused.  The message points at
+-- the out-parameter shape, which works because of the copy-back
+-- (`ffiArrayCopyBack`).
 ffiEmitCall e fname "Array" _ =
   gapE
     e

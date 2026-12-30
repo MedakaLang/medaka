@@ -50,18 +50,10 @@ recordFloatClosureResult e fname mode (reg, _) =
   if isExactCall mode && contains fname !e.floatClosureFns then
     e.closureRetTy := (reg, LTFloat) :: !e.closureRetTy
 
--- ── static types from binder stamps ────────────────────────────────────────
--- Core carries what every binder holds at run time (`DeclFacts.factBinders`, as
--- the typechecker published it or the lowering minted it; `types/runtime_types.mdk`),
--- and `core_validate.validateBinderStamps` refuses a program with an unstamped
--- binder before any emitter state is built (`unprovidedExterns`).  A parameter's
--- type is its binder's stamp and a function's result is its return stamp: nothing
--- here is recovered from how a value is used.
---
--- Float/Bool ride the EXISTING uniform i64 word (Float boxed, Bool immediate), so
--- these types change no LLVM type — only which instructions a body emits and the
--- print routine `main` picks.  Param/return remain i64 at the ABI, so musttail's
--- prototype-match invariant is untouched.
+-- A parameter's static type is its binder's stamp and a function's result is its
+-- return stamp (`DeclFacts.factBinders`).  `core_validate.validateBinderStamps`
+-- refuses a program with an unstamped binder before emission starts
+-- (`unprovidedExterns`), so nothing here is recovered from how a value is used.
 
 -- The program's binder table, keyed by the ordinal of each row's id, which no
 -- other binder in the process shares.

@@ -1,6 +1,21 @@
 -- Heap cells of constructors, records and tuples: allocating one, reading and
 -- storing its fields, the cell-less `Option` words, and reading the discriminant a
 -- switch tests.
+--
+-- A value is one 64-bit word (compiler/RUNTIME-DESIGN.md §8).  An odd word is an
+-- immediate; an even one points to a heap cell of 8-byte words, a header first:
+--   Int      (n << 1) | 1
+--   Bool     the immediates of 0 and 1; Char, the immediate of its code point
+--   Float    [ 2 | the double ]; U64 and I64, the same shape under their own header
+--   ADT      [ tag | field0 | field1 .. ], tag = `cellTag`.  A constructor with no
+--            field is the immediate of its tag and has no cell.
+--   Option   no cell and no tag: `noneWord`, `emitSomeWord`
+--   Record   an ADT cell, fields in declaration order
+--   Tuple    an ADT cell under the tag of "$tuple"
+--   Ref      a one-field cell under the tag of "$ref"
+--   Closure  [ arity | code | vector code | capture0 .. ] (`emitClosureAlloc`)
+--   Array    [ element count | element0 .. ]
+--   String   [ header | byte length | code point count | UTF-8 bytes | NUL ]
 
 import backend.llvm_emit_calls.{rtLine, i64Ops, symRef}
 import backend.llvm_emit_ctors.{cellTag}
@@ -245,17 +260,8 @@ loadFields e foc a i0 = go i0
         let f = loadField e foc i
         f :: go (i + 1)
 
--- HUnit is irrefutable (Unit has exactly one inhabitant): no discriminant test
--- needed.  Drop the focus occurrence and descend into the single branch body.
--- This closes gap #12 (the 6 Arbitrary impls in core.mdk and any user f()=…).
-
--- gap-TOLERANT terminator (bootstrap): a switch head the spike cannot lower
--- records the gap, then — when recording is ON — still TERMINATES the current block
--- (store "0" placeholder, branch to the decision end) so the module stays
--- structurally valid LLVM even though the function is dead code.  With recording
--- OFF the `gapU` panics first, exactly as before.  The harness byte-diff catches
--- any switch the program actually REACHES (its output would diverge).
--- Note: HUnit is now handled before reaching here (irrefutable — no test needed).
+-- A switch head the emitter does not lower.  In `Record` mode the block still has
+-- to end, so the text stays well-formed after the gap is logged.
 export
 gapSwitchHead : Emit -> String -> String -> Unit
 gapSwitchHead e slot endL =

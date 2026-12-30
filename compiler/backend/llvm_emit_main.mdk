@@ -204,7 +204,6 @@ emitAbiRead e name =
   let r = freshReg e
   emit e "  \{r} = load volatile i64, ptr @\{sym}"
 
--- ── per-module initialisers ─────────────────────────────────────────
 -- `mdk.init.<module>` stores each of the module's values, in the module order's
 -- sequence, into its global.  Every half calls or defines one per such module:
 -- prelude.o defines the prelude's, and the program half walks the prelude's

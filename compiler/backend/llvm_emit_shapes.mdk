@@ -31,31 +31,12 @@ takeFnRun [] = []
 takeFnRun ((CBind _ [CClause [] _] _ _) :: _) = []
 takeFnRun (b :: rest) = b :: takeFnRun rest
 
-export
-dropS : Int -> List a -> List a
-dropS _ [] = []
-dropS n (x :: xs) = if n <= 0 then x :: xs else dropS (n - 1) xs
-
 -- The names a local function reads that are neither its own nor its clauses'
 -- parameters, each once.
 export
 clausesReads : String -> List CClause -> List String
 clausesReads self clauses =
   dedupS (freeVarsClauses (omInsert self () omEmpty) clauses)
-
--- A lifted define is a FRESH function: its clause chain's last-clause
--- fallthrough must be @mdk_oob (non-exhaustive abort), NOT the enclosing
--- function's leftover next-clause label.  Without this the lifted `go`'s final
--- clause would `br label %clauseN` to a block defined in the PARENT function —
--- invalid LLVM once functions are concatenated in the multi-module output
--- (issue #53).  Hence the "" outer argument `emitTailClauseTree` passes to
--- emitClauseTree — which since issue #354 is a parameter, so a fresh define states
--- its own contract instead of depending on nulling ambient state.
-
-export
-clauseList : List CClause -> List (List Pat, CExpr)
-clauseList [] = []
-clauseList ((CClause pats body) :: rest) = (pats, body) :: clauseList rest
 
 export
 hasArgs : List CExpr -> Bool
@@ -70,9 +51,7 @@ nthStr [] _ = panic "llvm: discriminating arg index out of range"
 
 export
 maxInt : Int -> Int -> Int
--- Intentional: this IS the compiler's hot monomorphic Int max (AGENTS.md
--- anti-pattern: don't delegate hot inner-loop helpers to the dict-passed
--- prelude Ord method).
+-- The prelude's `max` takes an `Ord` dictionary.
 -- lint-disable-next-line rule-if-max-min
 maxInt a b = if a >= b then a else b
 
@@ -93,20 +72,6 @@ export
 firstClausePats : List (List Pat, CExpr) -> List Pat
 firstClausePats ((pats, _) :: _) = pats
 firstClausePats [] = []
-
--- ── small list helpers ────────────────────────────────────────────
-export
-takeS : Int -> List a -> List a
-takeS n xs
-  | n <= 0 = []
-  | otherwise = match xs
-    [] => []
-    y :: ys => y :: takeS (n - 1) ys
-
-export
-tailS : List a -> List a
-tailS [] = []
-tailS (_ :: xs) = xs
 
 -- a readable tag for the unsupported-pattern panic.
 export
@@ -131,14 +96,13 @@ clausePairs : List CClause -> List (List Pat, CExpr)
 clausePairs [] = []
 clausePairs ((CClause pats body) :: rest) = (pats, body) :: clausePairs rest
 
--- every parameter is a plain variable pattern (the slice-2 ABI requirement).
+-- Is every parameter a plain variable?
 export
 allPVar : List Pat -> Bool
 allPVar [] = True
 allPVar ((PVar _ _ _) :: rest) = allPVar rest
 allPVar _ = False
 
--- ── classifying top-level bindings ──────────────────────────────────────────
 -- a function binding = non-`main`, first clause has at least one parameter.
 export
 isFnBind : CBind -> Bool

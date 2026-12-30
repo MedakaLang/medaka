@@ -27,8 +27,6 @@ import frontend.ast.{Pat, Addr(..)}
 import ir.core_ir.{CExpr(..)}
 import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
 
--- pass 2: back-patch each cell's capture fields with real words from env2.
-
 -- shadow-insert a placeholder env entry per run name (word "0", LTClosure) over
 -- `env`, for capture-name computation only — siblings shadow the same name in the
 -- enclosing scope, matching the old `sibEnv ++ env` first-match-wins concat.
@@ -42,8 +40,8 @@ sibPlaceholderEnv (n :: rest) env =
 -- and its ordered capture-name list (matching the lifted define's field layout).
 public export data KnotCell = KnotCell String String (List String)
 
--- pass 2: store each cell's real capture words (from the fully-bound env) into its
--- capture fields (offset 8*(i+1), field 0 holds the code pointer).
+-- store each knot cell's real capture words, read from the env that binds every
+-- sibling, into its capture fields
 export
 knotPatch : Emit -> OrdMap (String, LTy) -> List KnotCell -> Unit
 knotPatch e env xs0 = go xs0
@@ -54,11 +52,8 @@ knotPatch e env xs0 = go xs0
       storeFields e cellPtr words (closureCaptureStart - 1)
       go rest
 
--- allocate a closure cell with the code pointer in field 0 and `nCap` PLACEHOLDER
--- zero capture words, returning BOTH the raw cell pointer (for later stores) and
--- the cell word (the closure value).  Mirrors emitClosureAlloc/emitCtorAlloc's
--- layout exactly — field 0 = code_ptr — so the cell is callable immediately
--- (`emitIndirect` loads field 0); only the capture fields await back-patch.
+-- `emitClosureAlloc` with `nCap` zero capture words, for a cell whose captures are
+-- stored later (`knotPatch`).  Returns the raw cell pointer beside the word.
 export
 emitClosureAllocPatch : Emit -> String -> Int -> Int -> (String, String)
 emitClosureAllocPatch e lamName callArity nCap =
@@ -170,22 +165,10 @@ wordNames pre n i0 = go i0
       | i >= n = []
       | otherwise = pre ++ intToString i :: go (i + 1)
 
--- ── closures + higher-order functions ─────────────────────────────
--- Closure cells hold [arity, native entry, vector entry, captures...].
--- Field helpers index after the header: the native entry is field 0,
--- the vector entry field 1, and capture i field i+2.
--- Lifted bodies receive the closure word before their individual arguments;
--- runtime applications enter through the shared vector adapter for that arity.
--- Captures are the body's free variables that occur in the local environment.
-
--- allocate a closure cell {arity, code_ptr, vector_ptr, captured…}.  Field 0 is the closure's
--- callable ARITY (the value-arg count of its lifted `@mdk_lamN` define, i.e. the
--- args AFTER the leading `%clos` word) — the runtime reads it (mdk_apply) to decide
--- exact / partial / over application.  code_ptr is a constant-expression operand
--- (`ptrtoint (ptr @mdk_lamN to i64)`).  The arity MUST equal the emitted define's
--- param count (the E22 hazard): an inline exact call trusts field 0, so a mismatch
--- would divert a saturated call to the PAP path.  Result is the cell pointer word,
--- typed LTClosure.
+-- Allocate a closure cell [ arity | code | vector code | capture0 .. ].  The code
+-- takes the closure word and then `arity` words; the runtime applies the closure
+-- through the vector entry, and decides exact, partial or over-application by the
+-- arity word, which therefore has to equal the define's parameter count.
 export
 emitClosureAlloc : Emit -> String -> Int -> List String -> (String, LTy)
 emitClosureAlloc e lamName arity captureWords =
@@ -209,28 +192,11 @@ emitClosureCell e hdr fields =
   emit e "  \{w} = ptrtoint ptr \{p} to i64"
   (w, LTClosure)
 
--- ── capture-free closure hoisting (S-1, EMITTER-GAPS #10 allocation half) ───
--- THE SPRINT'S MECHANISM.  A closure cell whose capture set is EMPTY has fields
--- that are ALL compile-time constants: the header is the literal arity and field 0
--- is `ptrtoint (ptr @mdk_lamN to i64)`, already a constant-expression.  Such a cell
--- is immutable and identical at every entry to the enclosing function, so it does
--- NOT need a per-entry `@mdk_alloc`: emit it ONCE as an `internal constant` module
--- global and use `ptrtoint (ptr @g to i64)` as the closure word.  Exactly the
--- transform `emitConstDictCell` already performs for constant dict witnesses, and
--- byte-identical in LAYOUT to `emitClosureCell`'s heap cell (header at offset 0,
--- field i at 8*(i+1)) so every consumer — `loadField` code-ptr load, `__mdk_apply`,
--- a capture-word store into a sibling cell — reads it unchanged.
---
--- SOUND because a closure cell is READ-ONLY after construction on this path: the
--- only writer is the knot-tying back-patch (`knotPatch`), and mutual/forward groups
--- are routed to `emitLetGroupKnot` BEFORE reaching here (F9 — an immutable global
--- cannot be back-patched, so that path keeps its per-entry alloc by design).
--- `__mdk_apply` only reads the cell; a PAP is a separate freshly-allocated cell.
---
--- Cached by `constCellKey` in its own cache (NOT `dictConstCache` — different
--- value domain, and sharing it would let a dict and a closure alias one global).
--- In practice this cache never hits: `lamName` is minted from `freshId` at each
--- call site, so the `ptrtoint` operand in `initBody` is unique per closure.
+-- The cell of a closure that captures nothing: every word is known when the program
+-- is compiled, so it is one `internal constant` global, laid out as
+-- `emitClosureCell` lays out the heap cell, and the word is a constant expression.
+-- A closure cell is written after it is built only by `knotPatch`, and those cells
+-- are allocated (`emitClosureAllocPatch`).
 emitConstClosureCell : Emit -> String -> Int -> String
 emitConstClosureCell e lamName arity =
   let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
@@ -249,7 +215,7 @@ emitConstClosureCell e lamName arity =
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
 -- emitConstClosureCell as a closure value: the drop-in replacement for
--- `emitClosureAlloc e lam arity []` (S-2, EMITTER-GAPS #10 allocation half).
+-- `emitClosureAlloc e lam arity []`.
 export
 emitConstClosure : Emit -> String -> Int -> (String, LTy)
 emitConstClosure e lamName arity =

@@ -10,10 +10,6 @@ import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
 import support.util.{contains}
 
--- the plan's (b′) groups (`EmitPlan.dispGroups`) and the fn binds they were detected
--- over.  Installed once per emitProgram; left empty by emitProgramGaps so a prior
--- program's groups can never leak into the gap-census path.
-
 export
 gDispIsFn : Emit -> String -> Bool
 gDispIsFn e n = isKnownFn e n
@@ -29,18 +25,6 @@ gDispFnArity e n =
   else
     0 - 1
 
--- emit the leading (non-last) field values FIRST (left-to-right), then alloc.
-
--- store the leading fields at their positional offsets (field 0 at +8, …).  The
--- self-call slot (offset 8*(selfIdx+1)) is left zeroed for the link below.
-
--- advance the destination to THIS cell's self-call field slot (offset
--- 8*(selfIdx+1)) — COMPUTED from the field index (F1(b) seam).
-
--- recompute every recursion arg into a TEMP first (an arg may read an earlier
--- param), THEN store all temps into the slots, so an in-place store can't clobber
--- a not-yet-read param within the same iteration.
-
 -- store the recomputed arg operands back into the loop's mutable param slots.
 export
 trmcStoreParamSlots : Emit -> List String -> List String -> Unit
@@ -50,32 +34,18 @@ trmcStoreParamSlots e (slot :: slots) (op :: ops) =
   emit e "  store i64 \{op}, ptr \{slot}"
   trmcStoreParamSlots e slots ops
 
--- ════════════════════════════════════════════════════════════════════════════
--- Dispatch-graph (b′) TMC — the LLVM group emit (TMC-parity arc, TRMC-DESIGN
--- §Phase 3).  The shared detection (backend/trmc_analysis.mdk) finds a family of
--- mutually tail-calling fns rooted at ONE external entry (the lexer's `scan`
--- token spine, the offside-rule layout family), whose spine conses bottom in
--- saturated member calls.  The WasmGC emit keeps members as separate funcs and
--- loops via `return_call` + per-group dest GLOBALS; LLVM has no `return_call`
--- and `musttail` demands caller/callee prototype equality — so the whole group
--- INLINES into the root's single define (and into one more define per entry
--- member, the detection's v4, entered at that member's block):
---   • one labeled entry block per member (`gdisp_<member>:`), its body emitted
---     by the ORDINARY clause machinery (direct tail descent / emitClauseTree)
---     under a live `e.gDispCtx`, leaves redirected;
---   • every sanctioned tail edge = recompute the callee's args into fresh regs,
---     store them into the shared param slots, `br %gdisp_<callee>` — a plain
---     branch, no call, no musttail (the "heterogeneous member arities" obstacle
---     that deferred the 2026-06-22 port is moot: there is no cross-define edge);
---   • the destination is a LOCAL `alloca` seeded to &hole — the Stage-1 protocol
---     verbatim (no module globals, no first-cell flag; a nested outer call to
---     the root gets a fresh frame, so re-entrancy is safe by construction);
---   • a spine-cons leaf links its 1..N Cons cells into *dest in source order
---     and advances dest through each tail slot before branching to the bottom
---     callee; a base leaf stores its value into *dest and exits (emitTrmcBase).
--- A non-entry member emits NO standalone define; the root's public `@mdk_<root>`
--- and each entry's `@mdk_<entry>` ARE group defines, so external callers and
--- fn-as-value eta closures over them are untouched.
+-- A dispatch group is a family of functions that tail-call each other, reached from
+-- one root, whose list spines end in calls of members (`trmc_analysis` finds them).
+-- LLVM's `musttail` wants equal prototypes, so the whole group is one define for the
+-- root, and one more for each entry member that starts at that member's block:
+--   * a member is a labelled block, its body emitted by the ordinary clause code
+--     under `e.gDispCtx`;
+--   * a tail call of a member stores its arguments into the shared parameter slots
+--     and branches to its block;
+--   * the destination is a local slot, so a nested call of the root has its own;
+--   * a spine links its cells into the destination in source order before it
+--     branches; a base leaf stores its value and exits.
+-- A member that is not an entry has no define of its own.
 
 -- the member's basic-block label inside the group define (member names are
 -- unique within a group; LLVM labels are function-scoped, so two groups may

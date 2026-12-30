@@ -14,14 +14,6 @@ import frontend.ast.{hostSymbol}
 import support.ordmap.{omLookup}
 import types.extern_source.{ExternBindingKind(..)}
 
--- A global its module's initialiser has not yet stored is still loaded from its
--- cell, because the `load` runs when the instruction does.  Only a lambda body
--- emitted inside an initialiser reaches here (a parser combinator's continuation
--- that names a later value): the closure runs after startup, so the load sees the
--- stored value.  A direct read of a later value is refused before emission by the
--- module-order validator (`global_plan.validateGlobalInit`).  The word's type is
--- unknown until the initialiser runs, so the read is typed `LTInt`.
-
 -- The fallthrough for a runtime extern llvm does not lower.  The extern check
 -- (`unprovidedExterns`) has already refused it in strict mode and
 -- recorded it in record mode, so record mode adds no second event, and strict
@@ -68,20 +60,11 @@ notAnExternFamily : String -> String
 notAnExternFamily fname =
   "internal error: emitExternApplied reached '\{fname}', which has no llvm extern family (callers guard isAnyExtern)"
 
--- ── #2074: user-declared FFI externs — the C-ABI lowering ────────────────────
---
--- A USER `extern` is a different kind of thing from the `stdlib/runtime.mdk`
--- builtins above (one row each in `backend.extern_catalog`).  A builtin is an INTERNAL name whose codegen this file owns
--- (`externEmitter`), often an intrinsic with no C symbol at all.  A user extern
--- names a FOREIGN symbol this compiler has never seen: the declared name is the
--- C symbol VERBATIM (`call @<name>`, NOT `@mdk_<name>`), and the only contract
--- available is its declared Medaka signature, marshalled per `compiler/FFI-ABI.md`
--- §2.  So it gets its own arm in `emitApp`'s CVar-head ladder rather than a
--- fourth row in the catalog.
---
--- Selected `externFacts` say which of the two an extern is (`bindingKind`) and
--- carry the checked call shape and host symbol for a user extern, so one spelled
--- like a builtin is still foreign.
+-- A program's own `extern` names a C symbol, called by that name and marshalled by
+-- its declared signature (compiler/FFI-ABI.md §2).  A runtime extern is a name whose
+-- lowering `backend.extern_catalog` picks.  `externFacts` says which of the two a
+-- name is (`bindingKind`), so a foreign one spelled like a runtime extern is still
+-- foreign.
 
 -- the declared (param type-head names, return type-head name) of a USER extern,
 -- or None when `name` is not one.

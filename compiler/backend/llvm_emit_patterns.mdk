@@ -40,13 +40,10 @@ letElseHead (PCons h t) = Some ("Cons", 2, [h, t])
 letElseHead (PList (p :: ps)) = Some ("Cons", 2, [p, PList ps])
 letElseHead _ = None
 
--- P0-2c: does a general block-`let` pattern (already NOT PVar/PWild/PTuple — those
--- have specialized irrefutable arms) need a runtime match-failure trap?  A PCon is
--- refutable iff its type has SIBLING constructors (a single-ctor `data` — e.g.
--- `Box` — always matches → keep the no-check fast path so goldens stay
--- byte-identical); a cons / non-empty list pattern can always miss (Nil).  Only the
--- TOP-LEVEL head is classified here — nested refutability inside fields shares
--- emitRefutableCsLet's single-level-check limitation.
+-- Can a block `let` with this pattern fail to match?  A constructor pattern can when
+-- its type has another constructor, a cons or non-empty list pattern always can.
+-- Only the outermost constructor is considered, as `emitRefutableCsLet` tests only
+-- that one.
 export
 refutableCsLet : Emit -> Pat -> Bool
 refutableCsLet e (PAs _ _ _ p) = refutableCsLet e p
@@ -63,14 +60,10 @@ ctorHasSiblings e c = match ctorTypeOf e c
   Some ty => listLen (ctorsOfType e ty) > 1
   None => True
 
--- P0-2c: emit a REFUTABLE block-`let` bind with a trap-on-miss.  Emits a
--- head-ctor tag check that branches to a noreturn @mdk_let_refute panic
--- (matching the interpreter's blockLet runtimePanic "E-LET-REFUTE").  On a tag
--- match, bind the fields (bindFieldList → bindPattern, a single-level extract)
--- and return the extended env; the
--- caller continues emission in the `ok` block.  A non-constructor-head refutable
--- pattern (letElseHead None — e.g. a bare Nil `let [] = …`) falls back to the old
--- unchecked bindPattern behaviour (no regression).
+-- Bind a block `let` whose pattern can fail: test the outermost constructor, call
+-- the noreturn @mdk_let_refute (E-LET-REFUTE) when it differs, and bind the fields in
+-- the block after.  A pattern with no such constructor (a bare `[]`) is bound with no
+-- test.
 export
 emitRefutableCsLet : Emit ->
   OrdMap (String, LTy) ->
@@ -95,24 +88,17 @@ emitRefutableCsLet e env pat sv = match letElseHead pat
     bindFieldList e env fieldPats fields
   None => bindPattern e env pat sv (CLit (LInt 0))
 
--- a clause's guards are now ALL emittable: `CGBool` guards always were; a
--- `CGBind p <- e` is lowered via `emitRefutMatch` whether `p` is irrefutable
--- (just binds) or refutable (`Just x <- e` — runtime discriminant test, G5).
+-- Whether the emitter lowers every guard of a clause, which it does.
 export
 allGuardsEmittable : List CGuard -> Bool
 allGuardsEmittable [] = True
 allGuardsEmittable ((CGBool _) :: rest) = allGuardsEmittable rest
 allGuardsEmittable ((CGBind _ _) :: rest) = allGuardsEmittable rest
 
--- ── arm binding against the leaf's ROOT WORD(S) ─────────────────────────────
--- ONE root is the ordinary single scrutinee (a `match` expression, or an arity-1
--- clause chain): re-match the arm pattern against it, exactly as before.
---
--- SEVERAL roots are the un-boxed PARAMETER WORDS of an arity-≥2 clause chain
--- (emitClauseTree).  There, `clauseArm` wrapped the clause's param patterns in a
--- synthetic `PTuple` only because `CArm` carries a single `Pat` — there is NO
--- tuple cell at runtime.  So bind element-wise: pattern i against param word i.
--- This is what retires the per-call argument-tuple `@mdk_alloc`.
+-- Bind an arm's pattern against the leaf's root words.  One root is a `match`'s
+-- scrutinee.  Several are the parameter words of a clause chain (`emitClauseTree`):
+-- `clauseArm` puts the clause's patterns in a `PTuple` because `CArm` holds one `Pat`,
+-- but no tuple cell exists, so each pattern binds its own word.
 export
 bindArm : Emit ->
   OrdMap (String, LTy) ->
@@ -236,20 +222,11 @@ bindFields e env0 owner xs0 v body i0 = go env0 xs0 i0
       let env2 = bindPattern e env p f body
       go env2 rest (i + 1)
 
--- ── refutable pattern match (G5 refutable pattern-guards / G6 range patterns) ──
--- Test pattern `p` against value word `v`, branching to `failL` on a MISMATCH;
--- on a match, bind `p`'s variables and FALL THROUGH, returning the extended env
--- (visible to later guards + the body).  Unlike `bindPattern` (which only
--- EXTRACTS at a tree leaf the decision tree already proved), this emits the
--- runtime TEST too — for the two sites the decision tree can't pre-test: a
--- refutable `p <- e` pattern guard (CGBind) and a range/`PRng` arm pattern
--- (which canonicalizes to PWild in the matrix, so the tree routes to it
--- unconditionally and the guarded-arm re-match must do the comparison — exactly
--- mirroring core_ir_eval's `cevalGuardedBody` re-running `matchPat`).
---   Irrefutable patterns (PWild/PVar/PAs/PTuple) emit NO test (reuse
--- bindPattern's extraction); refutable ones (PLit/PRng/PCon/PCons/PList) emit a
--- discriminant/range/equality test + a `br … failL`.  An unsupported shape is a
--- gap (records, nested-refutable beyond this set).
+-- Test pattern `p` against the word `v`: branch to `failL` when it does not match,
+-- else bind its variables and fall through.  `bindPattern` only extracts, at a leaf
+-- whose tree has proved the shape; this serves the two places no tree has: a `p <- e`
+-- guard, and an arm with a range pattern, which the tree reads as a wildcard.  A
+-- pattern that cannot fail emits no test.  A record pattern is a gap.
 export
 emitRefutMatch : Emit ->
   OrdMap (String, LTy) ->

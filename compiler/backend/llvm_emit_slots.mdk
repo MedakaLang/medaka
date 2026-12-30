@@ -16,7 +16,7 @@ import backend.llvm_emit_impls.{
 }
 import backend.llvm_emit_literals.{noteStaticCell}
 import backend.llvm_emit_params.{closParam}
-import backend.llvm_emit_shapes.{dropS, maxInt, firstClausePats}
+import backend.llvm_emit_shapes.{maxInt, firstClausePats}
 import backend.llvm_emit_state.{
   gapStr, Emit, bufRef, lamsRef, emitHalfPrelude, ImplGroup
 }
@@ -31,6 +31,7 @@ import backend.llvm_text_coverage.{CallModifier(..)}
 import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Pat(..), Route}
 import ir.core_ir.{CImplEntry, leadingDictParams, ifaceWordOfKey}
+import list.{drop}
 import support.ordmap.{omInsert, omLookup, omHasKey}
 import support.util.{listLen, lenKey, isEmptyL}
 
@@ -364,7 +365,7 @@ defaultReceiverOf e g =
     let nmw = match slotOf (groupMethodOf g) slots 0
       Some (_, slot) => slot.contextDicts
       None => 0
-    match dropS nmw (firstClausePats (groupClauses g))
+    match drop nmw (firstClausePats (groupClauses g))
       (PVar recv _ _) :: _ => Some (recv, superCountOf e iface, listLen slots)
       _ => None
   else

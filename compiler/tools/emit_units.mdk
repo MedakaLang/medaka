@@ -105,11 +105,7 @@ import backend.llvm_emit_unit_facts.{
 }
 import backend.llvm_emit_units.{emitUnit}
 import backend.llvm_emit_input.{
-  makeEmitInput,
-  withNoInlineFns,
-  withProgramProfile,
-  withSelfChecks,
-  withUnit,
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
 }
 import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
 import list.{findMap, range, reverse, sort, sortOn, take, zip}

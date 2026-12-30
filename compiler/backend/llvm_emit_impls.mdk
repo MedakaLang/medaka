@@ -21,7 +21,6 @@ import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{reverseL, filterList, anyList, startsWith, dedupBy}
 
--- ── method → declared arity (native backend) ────────────────────────────────
 -- The declared arity of a method named by a bare head (a `CVar` naming an interface
 -- method, which arg-tag dispatch serves): the declared arity its impl entries carry.
 export

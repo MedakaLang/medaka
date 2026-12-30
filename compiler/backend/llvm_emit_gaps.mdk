@@ -23,21 +23,16 @@ import ir.core_ir.{CBind(..), CClause(..), CProgram(..), CImplEntry}
 import support.ordmap.{OrdMap, omInsert, omEmpty}
 import support.util.{reverseL, joinNl}
 
--- ── D4 emitter-completeness inventory entry point ───────────────────────────
--- Mirrors emitProgram's setup but turns gap-recording ON, attributes each gap to
--- the top-level binding / impl group being emitted, and SKIPS the `@main` path (a
--- real prelude/compiler module carries no `main`).  Emits every fn-bind, value
--- bind, and impl group; returns the recorded gap events ("<binding>\t<reason>").
--- The emitted LLVM text is discarded by the probe — only the gap log matters.
+-- Every construct of a program the emitter has no lowering for, as
+-- "<binding>\t<reason>" lines: the program is emitted in `Record` mode, without its
+-- `main`, and its text is discarded.
 export
 emitProgramGaps : EmitInput ->
   EmitPlan ->
   CProgram ->
   Result (List SymbolDefect) (List String)
 emitProgramGaps input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
-  -- `dispGroups = None` resets the (b′)
-  -- groups (see installDispatchState) so a prior emitProgram's routing state can
-  -- never leak into this path.  The TRMC verdict is the plan's, as in emitProgram.
+  -- Without dispatch groups every member is emitted, and counted, on its own.
   let cfg = EmitStateConfig {
     counter0 = 0,
     globalsReg0 = initGlobalsRegReady (valBinds groups),

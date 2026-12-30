@@ -1,30 +1,7 @@
 -- The operator tables: which operators are arithmetic, equality or comparison, and
 -- the LLVM mnemonic of each on integers and on doubles.
 
--- LTUnknown: the left operand is itself a runtime-dispatched-append result
--- (a CHAINED `++`, e.g. `a ++ b ++ c`).  Its kind is genuinely unknown — it
--- may be a String OR a list (typecheck.mdk's `freeEffvars` builds `List Int`
--- this way).  Re-route through @mdk_append (NOT a direct @mdk_string_append,
--- which would crash on a list cell), keeping the result LTUnknown so any
--- further chaining stays runtime-dispatched.  Value-identical to the direct
--- path for the string case (mdk_append → mdk_string_append on a String
--- header), so every byte-diff gate is unaffected.
-
--- E8 (#3 census-B): operand static LTy unknown (E2c/E7 couldn't recover
--- it) — the ~328 scanTriple/splitLines string-builder residual.  Instead
--- of gapE, dispatch at RUNTIME via @mdk_append, which inspects the left
--- cell header (odd => Nil/list; even header==MDK_STR_TAG => string; else
--- => Cons/list) and calls the right append helper.  The result VALUE is
--- always correct.  Result LTy is statically unknowable here, so we tag it
--- LTUnknown (NOT LTStr): LTUnknown follows LTStr at print/`==` sites (the
--- dominant String-builder downstream) but a CHAINED `++` over it re-routes
--- through @mdk_append instead of a direct @mdk_string_append — closing the
--- segfault when the value is actually a list.  emitPrint LTCon already
--- panics on lists, and fixtures project String results through
--- stringLength (a type-forcing String read) so validation is
--- byte-identical and independent of this default.
-
--- the arithmetic operators the spike lowers to int/float instructions.  `::` and
+-- The arithmetic operators with an int and a float instruction.  `::` and
 -- `++` survive lowering as CBinPrim but are NOT arithmetic — they fall to the gap.
 export
 isArithOp : String -> Bool
@@ -34,7 +11,6 @@ export
 isEqOp : String -> Bool
 isEqOp op = op == "==" || op == "/="
 
--- ── operator -> LLVM mnemonic tables ────────────────────────────────────────
 export
 intOp : String -> String
 intOp "+" = "add"

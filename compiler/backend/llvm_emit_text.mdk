@@ -33,58 +33,20 @@ fnAttrs e name = match omLookup name e.input.noInlineFns
   Some _ => " noinline"
   None => ""
 
--- an emit-time environment: source name -> (its LLVM operand, its static type).
--- A "register" is any LLVM operand text: a `%tN`, or an immediate like `5` for a
--- tagged-int constant (constants are used inline, emitting no instruction).
-
--- ── emitter plumbing ────────────────────────────────────────────────────────
--- TWO gensym namespaces (issue #118, "per-define deterministic numbering"):
+-- Two counters number what the emitter mints.
 --
---   * `freshId` — the PER-SCOPE counter (`e.counters`, keyed by the scope WORD,
---     the same string the name carries).  Feeds every name that must be unique
---     across the whole LLVM module: `@.strc.<scope>.N` string constants,
---     `@mdk_dc.<scope>.N` constant dict cells, and every lifted-define name
---     (`@mdk_lam.<scope>.N`, `@mdk_eta_<f>.<scope>.N`, `@mdk_pap_*`,
---     `@mdk_methval_*`, …).  A scope is an emitting MODULE id, an impl group's
---     own key, or `program` (`setScope*` below).  Uniqueness comes from the
---     (scope, N) PAIR, which is why every minted name carries both;
---     `LGeneratedName` is the one place that spelling lives and all 20 mint sites
---     call it.  Each scope's counter starts at `e.counter0` and counts up within
---     the scope; it is never reset within one emission.
+-- `freshId` counts within a scope: an emitting module, an impl group, or `program`
+-- (`setScope*`).  It numbers what must be unique in the whole module: constants and
+-- lifted defines.  Such a name is `<family>[_<subject>].<scope>.<N>`, so an edit in
+-- one module renames nothing in another (#2726).  No part but the separators holds a
+-- `.` (`private_mangle.safeChar`), so the last two split it exactly.  A scope's
+-- counter starts at `e.counter0` and is never reset.  Static data cells count apart
+-- (`generatedName`), so a constant that becomes static renames nothing else.
 --
---     THE PARSE RULE, and why the separator is `.`: a minted name is
---     `<family>[_<subject>] "." <scope> "." <N>`.  Both `<family>_<subject>` and
---     `<scope>` contain `_` freely (`mdk_eta_core__fst`, frontend_lexer), so an
---     `_` separator would not be injective — `mdk_eta_a_b_c_1` could split three
---     ways.  `.` is legal in an unquoted LLVM identifier and is OUTSIDE the
---     mangled alphabet: `private_mangle.safeChar` admits only `[A-Za-z0-9_]`, so
---     neither a sanitized subject nor an `injectiveIdent` image nor a scope word
---     can contain one.  Splitting from the RIGHT at the last two `.` therefore
---     recovers (subject, scope, N) exactly, whatever the subject holds.
---
---   * `freshLocal` — the PER-DEFINE counter (`e.defineCounter`).  Feeds `%tN` SSA
---     registers (`freshReg`) and block labels (`then{N}`, `divok{N}`, `clause{N}`,
---     …).  Both are FUNCTION-scoped in LLVM, so restarting them at 0 in each
---     `define` is legal — and it is what makes a define's text depend only on that
---     define, not on how much code was emitted before it.
---
--- Reset by `beginDefine` at the top of every `define`; saved+restored by
--- `endDefine` around the side-buffer swap that emits a lifted define INSIDE
--- another define's emission (see `DefScope`).
---
--- Static data cells count apart (`generatedName`), so a constant that becomes or
--- stops being static renames no dictionary, lambda or string.
---
--- #2726: scoping `freshId` per module is what makes a one-module source edit a
--- one-module text edit.  With ONE never-reset counter, adding a lambda to
--- `frontend/lexer.mdk` shifted every id minted after it and renamed 2,892 of the
--- compiler's 13,922 defines; per scope, it renames one.
+-- `freshLocal` counts within a define.  It numbers registers and labels, which LLVM
+-- scopes to the function, so a define's text depends on nothing emitted before it.
 freshId : Emit -> Int
-freshId e =
-  -- keyed on the WORD, not on `!e.curModule`: the word is what the emitted name
-  -- carries, so two scopes that share a word must share a counter or they would
-  -- mint the same name twice.
-  nextOfCounter e (scopeWord e)
+freshId e = nextOfCounter e (scopeWord e)
 
 nextOfCounter : Emit -> String -> Int
 nextOfCounter e k =
@@ -197,32 +159,16 @@ export
 freshReg : Emit -> String
 freshReg e = "%t" ++ intToString (freshLocal e)
 
--- ── the per-define gensym scope (issue #118) ────────────────────────────────
--- Everything keyed on, or counting, a FUNCTION-SCOPED name: the `%tN`/label
--- counter plus the two tables keyed BY the closure cell's word —
--- `e.closureRetTy` and `e.directFn` (full account: their own doc comments
--- above).  Once `%tN` restarts per define, a register name is only
--- unique WITHIN a define, so a table entry keyed by one must be scoped the same
--- way or `%t5` in one function would answer a lookup for `%t5` in another (a
--- wrong closure at an indirect call = silent miscompile).  Not every entry
--- needs this protection — a `ptrtoint (ptr @mdk_cc_N to i64)` constant key is
--- already globally unique (its `<scope>_N` word is minted once by `freshId`,
--- which never repeats a pair within an emission) regardless of
--- scoping — but clearing per define costs nothing on that subset and is load-
--- bearing on the `%tN`-keyed one, so both tables are scoped uniformly.
+-- What belongs to the define being emitted: the counter of `freshLocal`, the tables
+-- keyed by its registers, and the tail contexts, whose labels and slots are its own.
 --
--- Tail contexts contain labels and slots belonging to their own define.
 data DefScope =
   DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx ClauseReturn CallModifier String
 
 -- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
 --
--- #2726: this is also the ONE place the `; mdk-module` marker is written for a
--- `define`.  Every `define` line in this file is emitted immediately after a
--- `beginDefine` call and nowhere else (25 of each), so marking here gives
--- exactly one marker per define, in the right buffer: at a side-buffer swap the
--- caller has already redirected `e.buf` before calling, so the marker lands at
--- the head of the spliced lifted define rather than in the enclosing one.
+-- It also writes the define's `; mdk-module` marker, so every define has exactly one
+-- and a lifted one carries its own.
 export
 beginDefine : Emit -> DefScope
 beginDefine e =
@@ -266,8 +212,6 @@ endDefine e (DefScope n al rt df trmc gd st modifier caller) =
 export
 emit : Emit -> String -> Unit
 emit e line = let buf = e.buf in buf := line :: !buf
-
--- ── the physical-symbol registry (backend/llvm_symbols.mdk) ─────────────────
 
 -- Apply one registry step: keep the registry it returns, or keep the defect it
 -- found.
@@ -328,7 +272,7 @@ symbolDefectsL : Emit -> Bool -> List SymbolDefect
 symbolDefectsL e closed =
   reverseL !e.symbolDefects ++ (if closed then unresolved !e.symbols else [])
 
--- A constant-size `alloca` belongs in its define's entry block, where LLVM can
+-- A constant-size stack slot belongs in its define's entry block, where LLVM can
 -- promote it to a register; one emitted mid-function, past a branch, is a dynamic
 -- alloca that blocks promotion and inlining.  The line is held per define and
 -- [closeDefine] splices it in after `entry:`.

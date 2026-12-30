@@ -8,7 +8,7 @@ import backend.llvm_emit_closures.{
   argNames
 }
 import backend.llvm_emit_ctors.{ctorArity}
-import backend.llvm_emit_shapes.{dropS, takeS}
+import list.{drop, take}
 import backend.llvm_emit_state.{Emit, bufRef, lamsRef}
 import backend.llvm_emit_text.{
   generatedName, beginDefine, endDefine, emit, DefineSite(..), defineHeader,
@@ -38,8 +38,8 @@ emitCtorApp : Emit -> String -> List String -> Int -> (String, LTy)
 emitCtorApp e name argOps arity
   | lengthS argOps < arity = emitCtorPap e name argOps arity
   | lengthS argOps > arity =
-    let (cw, _) = emitCtorAlloc e name (takeS arity argOps)
-    (emitApplyAny e cw (dropS arity argOps), LTInt)
+    let (cw, _) = emitCtorAlloc e name (take arity argOps)
+    (emitApplyAny e cw (drop arity argOps), LTInt)
   | otherwise = emitCtorAlloc e name argOps
 
 -- the residual PAP closure for an UNDER-applied constructor.  Exactly the E22

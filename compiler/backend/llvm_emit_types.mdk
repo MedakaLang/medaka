@@ -20,45 +20,16 @@ fieldNameToLTy "U64" = Some LTU64
 fieldNameToLTy "I64" = Some LTI64
 fieldNameToLTy n = if isTaggedFixedHead n then Some LTInt else None
 
--- the static type of a value, which picks the print routine and the
--- int-vs-float instruction (Core IR is type-erased; for this subset the type is
--- recoverable structurally as we emit).  `LTCon` is an ADT value — a
--- boxed heap-cell pointer word; it never reaches an arithmetic/print site in the
--- supported subset (constructor values flow only as scrutinees and call args,
--- which are LTy-agnostic uniform i64 words), so it carries no payload type.
--- `LTClosure` is a first-class function value — a boxed closure cell
--- pointer word, like `LTCon`.  It flows only as a call argument and as the head of
--- an indirect call (both LTy-agnostic uniform i64 words); it never reaches an
--- arithmetic or print site in the supported subset, so it carries no payload type.
--- `LTRef` is a mutable ref cell pointer word.  Like `LTCon`/`LTClosure`,
--- it never reaches an arithmetic or print site directly — so it carries no payload.
--- `LTStr` is a heap String value — a boxed cell
--- pointer word (RUNTIME-DESIGN.md §4: UTF-8 bytes + cached codepoint count).  It
--- flows as a call argument and reaches the top-level print site (mdk_print_str);
--- it never reaches an arithmetic site, so it carries no payload type.
--- `LTUnit` is the Unit return type of IO-output
--- externs (putStr/putStrLn/ePutStr/ePutStrLn).  Its operand word is never
--- inspected — only auto-printed as "()" by emitPrint.
--- `LTUnknown` tags the result of a `++` whose operand static LTy could NOT be
--- recovered (the runtime-dispatched @mdk_append fallback below).  Its VALUE is
--- always correct (mdk_append inspects the cell header: String → string append,
--- list → list append), but its static kind is genuinely unknown — it may be a
--- String (the dominant `splitLines`-style string-builder case) OR a list
--- (e.g. typecheck.mdk's `freeEffvars a ++ rowFreeEffvars r ++ freeEffvars b`,
--- `List Int`).  Crucially it must NOT be treated as a guaranteed String: a
--- CHAINED `++` over an LTUnknown left operand re-routes through @mdk_append
--- (runtime dispatch) rather than a DIRECT @mdk_string_append, which would read a
--- list cell as a String header and segfault.  Everywhere a guaranteed String is
--- treated specially (print, `==`/`/=`) LTUnknown follows LTStr, because those
--- sites are only reached for the string-builder case in practice.
--- LTNum (G3): a word whose runtime type the program does not state (an RTValue
--- binder or result, `runtimeLTy`), so an arithmetic operand of it could be an
--- Int OR a Float at runtime.  The emitter can't pick int- vs float-instructions
--- statically, so LTNum arithmetic/print route through the runtime
--- tag-dispatched @mdk_num_* helpers (low-bit discriminator).  Everywhere else
--- LTNum behaves like LTInt (its word rep IS the tagged-int/boxed-float word,
--- default-handled like a word), so concrete Int/Float paths are byte-unchanged;
--- only emitArith/emitPrint special-case it.
+-- The static type of an emitted word, which picks the instruction and the print
+-- routine.  A case that no arithmetic or print site reads carries no payload type.
+--   LTCon      a constructor, record, tuple, list or array
+--   LTUnit     the word is never read
+--   LTUnknown  the result of a `++` whose operands' type is unknown.  Its value is
+--              right (@mdk_append looks at the cell), but it may be a list, so a
+--              further `++` must go through @mdk_append again, not the string append.
+--              Print and equality treat it as a String.
+--   LTNum      a word whose type the program does not state (`RTValue`), Int or Float
+--              when the program runs: its arithmetic calls the runtime's @mdk_num_*.
 public export data LTy =
   | LTInt
   | LTFloat
@@ -114,7 +85,6 @@ export
 isLocal : OrdMap (String, LTy) -> String -> Bool
 isLocal env x = isSome (omLookup x env)
 
--- ── Raw workers: U64 and U32 across parameter and return (N5) ───────────────
 -- An annotated single-clause function whose declared signature names `U64` or
 -- `U32` in a parameter or the result gets a raw worker (`LRawWorker`): the same
 -- body, with each such parameter held raw (a `U64` as its 64-bit payload,
@@ -253,24 +223,19 @@ envMergeLKeys xs0 left right = go xs0
       Some v => omInsert k v (go rest)
       None => go rest
 
--- #242/#623: order-preserving dedup keeping the LAST occurrence of each name —
--- NOT the same function as `support.util.dedup`, which keeps the FIRST (#623's
--- "`dedup` could replace `dedupS` directly" is WRONG: on [a,b,a] this yields
--- [b,a] and `dedup` yields [a,b], and the order feeds emitted-definition order).
--- Reversing on both sides turns last-wins into first-wins, so the O(n²)
--- `contains`-per-element scan routes through the canonical O(n·log n)
--- OrdMap-backed `dedup` with the result byte-identical.
+-- The names in order, each at its last occurrence.  `support.util.dedup` keeps the
+-- first, and the order here is the order of a closure's captures.
 export
 dedupS : List String -> List String
 dedupS xs = reverseL (dedup (reverseL xs))
 
--- #2848: how a scrutinee's own constructor roster lets a discriminant test be
--- cheaper than the generic immediate/boxed phi dance (`loadDiscriminant`).
+-- What a type's constructors let a test of its discriminant assume, in place of the
+-- general `loadDiscriminant`.
 --   RepAllImm     every ctor of the type is nullary ⇒ every value is ONE immediate
 --                 word ⇒ the scrutinee word IS the discriminant, compared against
 --                 the ctor's whole immediate encoding.  No instruction at all.
 --   RepAllBox     every ctor takes fields ⇒ every value is a boxed cell ⇒ the
---                 header `load` is the tag (pointer-guarded: `loadTagGuarded`).
+--                 header load is the tag (pointer-guarded: `loadTagGuarded`).
 --   RepTwoSplit c exactly two ctors, `c` nullary and the other boxed ⇒ one compare
 --                 against `c`'s immediate word decides `c`, and the guarded header
 --                 load answers the other — branchless, no blocks, no phi.

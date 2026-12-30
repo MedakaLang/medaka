@@ -37,16 +37,8 @@ import support.ordmap.{OrdMap, omInsert, omLookup, omEmpty}
 import support.region.{RegionSite(..), withRegion}
 import support.util.{listLen}
 
--- ── top-level function definitions ────────────────────────────────
--- Each non-`main` top-level binding with parameters becomes an LLVM function
--- `@mdk_<name>(i64 %arg0, …) -> i64`.  Parameters bind to %argN at their
--- INFERRED static type (every param is still an i64 word at the ABI;
--- the type only selects int-vs-float instructions in the body).  The
--- body is emitted in TAIL position so a self-recursive tail call lowers to
--- `musttail call` immediately followed by `ret` (the calling-convention proof:
--- self-recursion guarantees the caller/callee prototypes match, which musttail
--- requires).  Cross-function tail calls lower to an ordinary `call` (still
--- correct; guaranteed-TCO across distinct prototypes is a later increment).
+-- Each top-level binding with parameters becomes a define of its own, with a raw
+-- worker beside it when it has one (`rawWorkerOf`).
 export
 emitFns : Emit -> List CBind -> Unit
 emitFns _ [] = ()
@@ -128,14 +120,8 @@ trmcTryFn e name clauses forceSingle site =
   else
     False
 
--- E1a — multi-clause / patterned top-level fns.  Route ordinary fn-binds whose
--- clauses don't all reduce to plain-variable params through the SAME
--- clause-coalescing + decision-tree lowering the impl methods use
--- (`emitClauseTree`).  This closes EMITTER-GAPS #1 (multi-clause top-level fn)
--- and the fn half of #4 (non-variable parameter pattern), since the decision
--- tree binds patterned params via `bindPattern` in each leaf.  The synthetic
--- `aK` scrutinee params are typed from the fn's stamped signature (FnSig) so
--- body arithmetic/printing selects the right instruction.
+-- A function of several clauses, or with a parameter that is not a variable: a
+-- decision tree over its parameters (`emitClauseTree`), typed from its signature.
 emitMultiClauseFn : Emit -> String -> List (List Pat, CExpr) -> Loc -> Unit
 emitMultiClauseFn e name clauses site =
   let arity = clauseArity clauses

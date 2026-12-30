@@ -15,7 +15,6 @@ import support.ordmap.{
   restrictedPairs
 }
 
--- ── units ───────────────────────────────────────────────────────────────────
 -- A unit is one module emitted as an LLVM module of its own, as GHC compiles a
 -- module to its own object.  Its top-level defines and its globals have
 -- external linkage.  What another unit defines it reaches through that unit's

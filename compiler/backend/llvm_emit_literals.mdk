@@ -204,16 +204,9 @@ cStringParts text =
     "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"",
   )
 
--- ── constant dict-witness hoisting (perf/dict-const) ────────────────────────
--- A dict witness whose head tag and every requirement word are compile-time
--- constants (a one-level `RKey k []` → `[hashName k]`, or a nested RKey whose reqs
--- are themselves constant) does NOT need a per-call `@mdk_alloc`: the cell is
--- immutable and identical at every invocation. Emit it ONCE as an `internal
--- constant` module global and pass `ptrtoint (ptr @g to i64)` — eliminating the
--- per-invocation allocation that dominated dispatch-heavy polymorphic loops (~4×
--- on a tight `Ord` loop; broad — every constant dict across stdlib/compiler/user
--- code). Deduped by initializer content WITHIN one scope, so identical dicts in
--- one module share a global and two modules get one apiece (`constCellKey`).
+-- A dictionary cell whose every word is known when the program is compiled is one
+-- `internal constant` global, so passing it allocates nothing.  Equal cells in one
+-- scope share a global (`constCellKey`).
 
 -- every dict word is a compile-time constant (not a runtime %register): a literal
 -- tag, "0" (RNone), or a `ptrtoint`-of-global constant-expr (a nested const dict).
@@ -249,18 +242,10 @@ emitConstCell e family headTag words =
       e.dictConstCache := omInsert key gname !e.dictConstCache
       "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
 
--- The constant-cell cache key.  #2753 review S2-1: keying on the initializer text
--- ALONE made the caches program-global while the names they mint are per-scope,
--- so the first module to need a body owned the cell and every later module
--- referenced it — 217 cross-partition references on the CLI IR, and a one-line
--- edit to `frontend/desugar.mdk` moved 25 of 77 partitions.  Prefixing the scope
--- word confines a cell to the scope that minted it: a duplicate `internal
--- constant` per scope instead of one shared global.  Sound because consumers
--- LOAD the cell's fields (the layout is byte-identical to `emitDictCell`'s heap
--- cell).  Cells carry no `unnamed_addr` (see `emitStaticData`), so the linker
--- does not merge the per-scope copies either.
--- `|` is outside `private_mangle.safeChar`'s alphabet, so it cannot occur in a
--- scope word and the two components can never blur.
+-- The key of a constant cell in its cache: the scope word, then the initializer.
+-- The scope is in it because the global's name belongs to the scope that mints it: a
+-- cell shared across modules would tie one module's text to another's.  `|` occurs
+-- in no scope word (`private_mangle.safeChar`), so the two parts cannot run together.
 export
 constCellKey : Emit -> String -> String
 constCellKey e initBody = "\{scopeWord e}|\{initBody}"

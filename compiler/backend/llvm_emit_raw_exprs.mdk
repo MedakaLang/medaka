@@ -1,4 +1,4 @@
--- Which expressions can be computed raw, as an unboxed `double`, `i64` or `i32`,
+-- Which expressions can be computed raw, as an unboxed double, `i64` or `i32`,
 -- and which uses of a local need its word.
 
 import backend.emit_support.{appParts}
@@ -119,7 +119,6 @@ static32Kind e env ex0 = go ex0
 rawKindOfHead32 : String -> RawKind
 rawKindOfHead32 tag = if isW32Head tag then rawKindOfHead tag else RawWord
 
--- ── where a raw U64 would be boxed ──────────────────────────────────────────
 -- How many occurrences of `x` in `ex` would read a raw U64 held in `x` as a
 -- word, which boxes it: every occurrence `emitU64Raw` would not read as a
 -- payload.  `raw` says whether `ex` itself is computed as a payload.  It
@@ -243,16 +242,7 @@ export
 isW64RawKernel : String -> Int -> Bool
 isW64RawKernel f n = isU64RawKernel f n || f == "i64FromBits" && n == 1
 
--- ── float-expression fusion (unboxed double arithmetic) ─────────────────────
--- Float arith/compare otherwise boxes a 16B cell at EVERY intermediate node and
--- round-trips each result through a box even when the parent immediately
--- re-consumes it.  Fusion computes a maximal float-arith subtree in unboxed
--- `double` SSA registers and boxes ONCE at the boundary (and ZERO times when the
--- consumer is a comparison).  Bit-identical results — box/unbox is a pure memory
--- round-trip of the same double.  No ABI change; only the statically-Float path
--- (the polymorphic LTNum path is untouched).
-
--- a local whose binding is a Float, boxed (LTFloat) or in a `double` (LTFloatU).
+-- a local whose binding is a Float, boxed (LTFloat) or in a double (LTFloatU).
 varIsKnownFloat : OrdMap (String, LTy) -> String -> Bool
 varIsKnownFloat env x = match omLookup x env
   Some (_, LTFloat) => True
@@ -260,7 +250,7 @@ varIsKnownFloat env x = match omLookup x env
   Some (_, LTFloatS) => True
   _ => False
 
--- Is `ex` a Float that `emitFloatD` computes in a `double` without first
+-- Is `ex` a Float that `emitFloatD` computes in a double without first
 -- emitting it as a boxed word: a Float literal, a Float local, or arithmetic
 -- typecheck stamped Float?  Where the fused path starts: any other Float (a
 -- call's result, a field) arrives boxed and takes the boxing path.
@@ -356,7 +346,7 @@ argDoubles e env f n =
         Ok (Some plan) => map (== UnboxFloat) plan.arguments
         _ => []
 
--- the register of a local held as a `double`.
+-- the register of a local held as a double.
 export
 floatVarReg : OrdMap (String, LTy) -> CExpr -> Option String
 floatVarReg env (CVar x _) = match omLookup x env
@@ -416,7 +406,7 @@ isFloatFieldOrdinal e recName ord =
     ord < listLen tns && nthStr tns ord == "Float"
 
 -- [env] with a local that is held as a word, or whose value is not known to be a
--- `double`.
+-- double.
 export
 wordLocal : String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
 wordLocal x env = omInsert x ("", LTUnknown) env

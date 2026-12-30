@@ -1,89 +1,20 @@
--- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
--- emits text and shells out to clang; there is no llc/opt step and no C++
--- binding.  The emitted binary's stdout is diffed byte-for-byte against the
--- evaluator's (test/diff_compiler_llvm.sh), so every lowering here must agree
--- with the Core evaluator (core_ir_eval) node for node.
+-- Core IR -> textual LLVM IR, the native backend: the driver of one emission.  It
+-- builds the emission's state, has each part of the module written in turn
+-- (preamble, foreign declares, globals, initialisers, the program entry, functions,
+-- impl methods, export and VM tables), and finishes the text once every symbol it
+-- names is accounted for.  How a part is written belongs to the `llvm_emit_*`
+-- module that writes it; compiler/backend/ARCHITECTURE.md lists them.
 --
--- Lowering constraints that the code below depends on:
---   * Every value is one uniform i64 word, so function prototypes, `call` and
---     `musttail` shapes never vary with a parameter's static type.  The stamped
---     type (`LTy`, read off the binder stamps Core carries) only selects the
---     int-vs-float instruction and the print routine.
---   * A self-recursive tail call lowers to `musttail call` + `ret`; self
---     recursion makes caller and callee prototypes match, which `musttail`
---     requires.
---   * A `CLam` is lifted to a top-level `define @mdk_lamN(i64 %clos, i64 %arg...)`
---     and allocates a closure cell {header, code_ptr, captures...} at its site.
---     The captured set is freeVars(body) minus the parameters, intersected with
---     the live emit env.  A recursive function-`let` excludes itself from the
---     captures and binds its name to `%clos`, so the self call re-enters the
---     same cell.  A call whose head is not a known function or constructor is an
---     indirect call: load code_ptr and pass the closure word as the leading
---     argument.  A named top-level function used as a value is eta-wrapped into
---     a captureless static closure forwarding to `@mdk_<name>`.
---   * A `match` lowers to a Maranget decision tree (`CDecision`).  Each switch
---     compares the loaded tag against `cellTag e name`, the same tag the
---     constructor or tuple allocation stamps, so construction and match agree.
---     The built-in list heads and the tuple head are constructor tests too.
---   * Records, tuples and refs use the constructor cell layout, with fields in
---     declaration order from the record-field table built by scanning `CRecord`
---     nodes up front.
---   * `CMethod` and `CDict` carry the typechecker's resolved `Route`s.  An
---     `RKey` route names a concrete impl and lowers to a direct call of its
---     `@mdk_impl_<tag>_<method>`; `RDict`/`RDictFwd` load the method's slot from
---     a runtime dictionary and call through it.
---   * Arrays are length-prefixed cells [ i64 raw_len | elem0 | elem1 ... ]; an
---     index bounds-checks against the length and calls `@mdk_oob()` on failure,
---     and a slice bounds-checks with `@mdk_slice_oob` (#550).  Lists are chains
---     of Cons/Nil cells; `CRangeList` builds back to front in a counter loop so
---     a long range cannot overflow the stack.
---   * A string literal is one private `@.strc.<id>` constant global holding the
---     whole String cell, so a literal costs no run-time boxing call.
---   * An unsupported Core IR node panics with its tag: the backend refuses to
---     emit wrong code rather than silently mis-lowering.
---
--- VALUE REPRESENTATION (PROVISIONAL — revisable; see RUNTIME-DESIGN.md "Value
--- representation & calling convention").  A value is a uniform 64-bit word:
---   • Int  — immediate, (n << 1) | 1   (low bit 1).  Arithmetic untags/retags,
---            so the tagging cost is VISIBLE in the emitted IR (the point).
---   • Bool — the immediate-int encoding 0/1 (the backend is statically typed, so the
---            print routine is chosen by static type; the rep need not yet tell a
---            Bool from an Int — a known limitation of the representation).
---   • Float — BOXED: word is a pointer to a 16-byte cell {i64 header, double},
---            allocated via @mdk_alloc.  Surfaces "floats don't fit a tagged-int
---            word", which is the core input to the rep proposal.
---   • ADT  — a constructor with FIELDS is BOXED: word is a pointer (low
---            bit 0) to a heap cell [ i64 tag | field0 | field1 … ], one 8-byte word
---            each; tag = the composite (typeId<<32 | ctor-ordinal) `cellTag` stamps.
---            The same boxed-pointer discipline as Float, extended to n fields.  A
---            NULLARY constructor is IMMEDIATE (low bit 1, RUNTIME-DESIGN §8.1/§8.4):
---            the word is `(cellTag<<1)|1` carrying that same composite tag, NO
---            allocation — the Bool immediate (True→3/False→1) generalised to every
---            nullary ctor.  A `match` head recovers the tag via `loadDiscriminant`
---            (branch on the low bit: immediate ⇒ `ashr 1`, boxed ⇒ load header), so
---            a type mixing both (List = Nil immediate + Cons boxed) discriminates
---            without ever dereferencing an immediate.
---   • Option — no cell and no tag: `None` and `Some x` are the words of
---            `noneWord` and `emitSomeWord` (RUNTIME-DESIGN §8.8).
---   • Closure — BOXED: word is a pointer to a heap cell
---            [ i64 arity | i64 code_ptr | i64 vector_ptr | capt0 | capt1 … ] (RUNTIME-DESIGN.md
---            §8.5).  The same cell shape as an ADT (header + fields), so it reuses
---            the constructor allocation; calling loads code_ptr and passes the cell pointer
---            as the leading argument.
---   • Record — BOXED: word is a pointer to a heap cell
---            [ i64 header | field0 | field1 … ], fields in declaration order.
---            header = hashName(record-type-name), same hashing as ADT constructors.
---   • Tuple  — BOXED: same cell shape with header = hashName "$tuple".
---   • Ref    — BOXED: 1-field cell [ i64 header | stored_value ].
---            header = hashName "$ref".  .value loads field 0; setRef stores into
---            field 0.  Write barrier absent (malloc-and-leak, same as @mdk_alloc).
---   • String — BOXED: word is a pointer to a heap
---            cell [ i64 header | i64 byte_len | i64 cp_count | UTF-8 bytes… | NUL ]
---            (RUNTIME-DESIGN §4, rep LOCKED 2026-06-07).  Literals are emitted as
---            whole compile-time constant globals (`emitLit`); run-time producers
---            (intToString, floatToString, …) build the cell via @mdk_str_lit.
---            cp_count is cached either way, so stringLength is O(1).
---            GC-managed under Boehm for free (aligned pointer, low bit 0).
+-- What holds in all of them:
+--   * Every lowering agrees with the Core evaluator (`ir/core_ir_eval.mdk`): the
+--     built program's stdout is compared with the evaluator's byte for byte.
+--   * A value is one uniform i64 word (compiler/backend/llvm_emit_cells.mdk
+--     describes each kind), so no `define` or `call` changes shape with a type.  The
+--     static type (`LTy`, read off the binder stamps Core carries) picks the
+--     instruction and the print routine.  Only a raw worker (`RawWorker`) and a
+--     foreign call pass anything else.
+--   * An unsupported Core node stops the emission, or is logged by the gap census
+--     (`GapMode`); it is never lowered to something else.
 
 import backend.core_validate.{
   ExternFinding, findingBinding, renderExternFinding, renderExternRefusal,
@@ -132,38 +63,15 @@ import backend.package_plan.{
 }
 import backend.runtime_layout.{abiVersion}
 import ir.core_ir.{CBind, CProgram(..), CImplEntry}
-import list.{head}
 import support.ordmap.{
   OrdMap, omLookup, omFromNames, omFromPairs, omSize, omEmpty, omKeys
 }
 import support.util.{reverseL, joinNl, listLen, startsWith, isEmptyL, joinWith}
 
--- Seed the accumulator with Nil.
-
--- Counter starts at count-1 (back-to-front).
-
--- ── observability: table-cardinality dump (issue #542) ───────────────────────
--- Reports the SIZE of each emitter table the emitter itself built — never a
--- source-text grep, which #542's worked examples show can undercount a real
--- dispatch/impl table by 20x-59x. `globalsReg`'s count IS the value-global
--- count (it is keyed one entry per top-level value binding) — slice 5 cites
--- it by this name.
---
--- ⚠️ DEVIATION from the packet's literal ask: this reads `Emit`'s internal
--- Refs and returns the counts as a PLAIN pure value (`List (String, Int)`),
--- rather than printing to stderr from inside the emitter. `emitProgram` /
--- `emitProgramMode` / `emitProgramRecord` are effect-polymorphic PURE
--- functions (declared `<>`) reused by callers that are themselves pure
--- (`llvm_emit_typed_main.mdk`'s `runEmit`, `snapshot.mdk`'s `llvmOf`) —
--- printing here (a real `<IO>` — `getEnv`+`ePutStrLn`) would force `<IO>`
--- onto `emitProgram` itself and ripple through every one of those pure
--- callers. `emitProgramWithStats` below keeps the whole emitter pure; the
--- ONE real build driver (`entries/llvm_emit_modules_main.mdk`, already
--- `<IO>`) is where MEDAKA_STATS is read and the dump is actually printed
--- (support/timer.mdk's `emitStats`). Read-only Ref derefs are NOT an <IO>
--- effect here (contained/local state, same as every other `!e.xxx` read in
--- this file) — only `getEnv`/`ePutStrLn` are, which is why keeping this
--- function print-free keeps it byte-identical-safe and ripple-free.
+-- The number of rows of each table the emitter builds (#542).  Every one is filled
+-- by `buildEmitState` and none changes while the program is emitted.  The counts
+-- are returned, not printed: `emitProgram` and its callers perform no IO, and the
+-- one caller that does prints them under MEDAKA_STATS (`support/timer.mdk`).
 optOmSize : Option (OrdMap a) -> Int
 optOmSize (Some m) = omSize m
 optOmSize None = 0
@@ -178,15 +86,7 @@ tableStats e = [
   ("sigMap", optOmSize !e.sigMap),
 ]
 
--- The Strict-mode emission body, factored out of `emitProgramMode` so
--- `emitProgramWithStats` can share the exact emit-step sequence without
--- duplicating it. Byte-identical to the inline body `emitProgramMode` ran
--- before this refactor, plus the `emitFfiDeclares` step (#2074) that landed on
--- the FFI sprint's inline copy after this refactor's own base — folded in here
--- so BOTH callers emit the user externs' `declare`s, not just `emitProgramMode`.
--- (`emitFfiDeclares` writes only `e.buf`, so `emitProgramWithStats`'s
--- pre-emission `tableStats` snapshot is unaffected — none of the seven counted
--- tables is touched by it.)
+-- Emit the whole module into [e] and finish its text.
 export
 runStrictEmission : Emit ->
   EmitInput ->
@@ -289,20 +189,7 @@ retuneHeader headers line =
   else
     line
 
--- Same emission as `emitProgram`, plus a pure table-cardinality snapshot (see
--- the block comment above `tableStats`). Never used by the default `medaka
--- build` path — only by the MEDAKA_STATS-aware call site in
--- `entries/llvm_emit_modules_main.mdk`, so an unset env var costs this
--- function nothing (it is simply not called).
---
--- F2-emit-stats-cleanup: every counted table (`tableStats`) is fully
--- populated inside `buildEmitState`, before this function's snapshot is
--- taken, and none of the seven is mutated again anywhere in
--- `runStrictEmission`'s call chain (confirmed by grepping every `:=` site
--- for each table's Ref) — so a snapshot taken before emission and one taken
--- after are identical by construction. One snapshot is therefore taken
--- (post-`buildEmitState`, matching what a caller reading the printed line
--- expects: "the table the emitter built"), not two.
+-- `emitProgram`, with the row counts of the emitter's tables (`tableStats`).
 export
 emitProgramWithStats : EmitInput ->
   EmitPlan ->
@@ -317,7 +204,6 @@ emitProgramWithStats input plan (cp@(CProgram groups ctorArs ctorTypes implEntri
     (text => (text, stats))
     (runStrictEmission e input plan groups implEntries)
 
--- ── program ─────────────────────────────────────────────────────────────────
 -- Emit a whole CProgram as a textual LLVM module: the runtime declares, then one
 -- LLVM function per top-level `name p… = …` binding, then a single
 -- `@main` that computes the top-level nullary value bindings (in source order),

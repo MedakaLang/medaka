@@ -16,7 +16,6 @@ import backend.trmc_analysis.{bindName}
 import ir.core_ir.{CBind(..)}
 import support.ordmap.{OrdMap, omInsert, omEmpty}
 
--- ── globals registry ────────────────────────────────────────────
 -- the top-level value/`Ref` globals registry ref: `name -> (initialised?, LTy)`.
 -- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
 -- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
@@ -32,7 +31,6 @@ markGlobalInit e name ty =
   let gr = globalsRegRef e
   gr := omInsert name (True, ty) !gr
 
--- ── string literals + string externs ─────────
 -- emit a module-scope line (a private string-literal global) into the side buffer
 -- the lifted-lambda defines also use — LLVM module-item order is irrelevant, so a
 -- `@.str.N = … constant …` appended after @main is sound (same discipline as the
