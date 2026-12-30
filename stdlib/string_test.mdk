@@ -606,9 +606,8 @@ edgePairs = [
   ("é", ""),
 ]
 
-refPairs : (String -> String -> a) -> List (String, String) -> List a
-refPairs _ [] = []
-refPairs f ((n, h) :: rest) = f n h :: refPairs f rest
+refPairs : (a -> b -> c) -> List (a, b) -> List c
+refPairs f pairs = map ((x, y) => f x y) pairs
 
 test "startsWith agrees with the codepoint reference on edge inputs" =
   expectEqual (refPairs refStartsWith edgePairs) (refPairs startsWith edgePairs)
@@ -704,16 +703,10 @@ test "reverse agrees with the codepoint reference on edge inputs" =
     (refPairs2 reverse reverseEdges)
 
 test "join agrees with the intersperse reference on edge inputs" =
-  expectEqual (refJoinPairs refJoin joinEdges) (refJoinPairs join joinEdges)
+  expectEqual (refPairs refJoin joinEdges) (refPairs join joinEdges)
 
 refPairs2 : (String -> a) -> List String -> List a
 refPairs2 f xs = map f xs
-
-refJoinPairs : (String -> List String -> String) ->
-  List (String, List String) ->
-  List String
-refJoinPairs _ [] = []
-refJoinPairs f ((sep, parts) :: rest) = f sep parts :: refJoinPairs f rest
 
 -- The double reverse is the property subject: `s` in its place would make
 -- `s == s` a tautology, so the prop keeps both reversals.

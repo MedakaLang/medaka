@@ -54,7 +54,7 @@ import fs_host as Host
 import io_error.{
   IoError, Kind(..), fromHostText, fromHostTextAt, new, newAt, toHostText
 }
-import list.{last, reverse, sort, sortOn}
+import list.{findMap, last, reverse, sort, sortOn}
 import path.{basename, dirname, join, matchGlob, segments}
 import string.{
   contains, drop, endsWith, indexOf, lastIndexOf, split, splitLines, startsWith,
@@ -389,7 +389,7 @@ findProgram name =
     programIn "." name
   else do
     searchPath <- getEnv "PATH"
-    firstProgram name (split ":" searchPath)
+    findMap (dir => programIn dir name) (split ":" searchPath)
 
 -- A file that is a regular file and has an execute bit set for someone.
 isProgramFile : (path : String) -> <FileRead path> Bool
@@ -398,12 +398,6 @@ isProgramFile path = match statFile path
     Ok mode => bitAnd mode 73 /= 0
     Err _ => False
   _ => False
-
-firstProgram : String -> List String -> <Env, FileRead> Option String
-firstProgram _ [] = None
-firstProgram name (dir :: rest) = match programIn dir name
-  Some found => Some found
-  None => firstProgram name rest
 
 -- The program `name` in a `PATH` entry, as an absolute path.
 programIn : String -> String -> <Env, FileRead> Option String

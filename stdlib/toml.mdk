@@ -61,7 +61,7 @@
 -- `compiler/support/manifest.mdk`.
 
 import array.{sliceClamped}
-import list.{reverse}
+import list.{lookup, reverse}
 import map.{Map, get, has, insertWith, insert}
 import string.{
   lines,
@@ -1117,12 +1117,12 @@ repeatReason headers entries = orElseWith (orElseWith (repeatedTable
   Map.empty
   Map.empty) (_ =>
   firstRepeat entries Map.empty)) (_ =>
-  keyAsTable headers (keyLines entries Map.empty))
+  keyAsTable headers (keyLines entries))
 
 -- Each key with the line that defines it.
-keyLines : List Entry -> Map String Int -> Map String Int
-keyLines [] seen = seen
-keyLines ((ln, name, _) :: rest) seen = keyLines rest (insert name ln seen)
+keyLines : List Entry -> Map String Int
+keyLines entries =
+  fold (seen (ln, name, _) => insert name ln seen) Map.empty entries
 
 -- A header whose table, or a table that holds it, is also written as a key:
 -- `a = 1` with `[a]`, or with `[a.b]`, which makes `a` a table too.
@@ -1501,12 +1501,6 @@ unescaped arr end = go 1 []
 
 -- # Accessors
 
-lookupKvs : String -> List (String, TomlValue) -> Option TomlValue
-lookupKvs _ [] = None
-lookupKvs key ((k, v) :: rest)
-  | k == key = Some v
-  | otherwise = lookupKvs key rest
-
 -- Private helpers: parse a TOML string and look up one field (used in doctests).
 parseGetStr : String -> String -> Option String
 parseGetStr field src = match parse src
@@ -1549,7 +1543,7 @@ parseTableEntryStr name i field src = match parse src
    None -}
 export
 getString : String -> Toml -> Option String
-getString key (Toml kvs) = match lookupKvs key kvs
+getString key (Toml kvs) = match lookup key kvs
   Some (TString s) => Some s
   _ => None
 
@@ -1567,7 +1561,7 @@ getString key (Toml kvs) = match lookupKvs key kvs
    Some [] -}
 export
 getArray : String -> Toml -> Option (List String)
-getArray key (Toml kvs) = match lookupKvs key kvs
+getArray key (Toml kvs) = match lookup key kvs
   Some (TArray xs) => Some xs
   _ => None
 
@@ -1585,7 +1579,7 @@ getArray key (Toml kvs) = match lookupKvs key kvs
    None -}
 export
 getInt : String -> Toml -> Option Int
-getInt key (Toml kvs) = match lookupKvs key kvs
+getInt key (Toml kvs) = match lookup key kvs
   Some (TInt n) => Some n
   _ => None
 
@@ -1601,7 +1595,7 @@ getInt key (Toml kvs) = match lookupKvs key kvs
    None -}
 export
 getBool : String -> Toml -> Option Bool
-getBool key (Toml kvs) = match lookupKvs key kvs
+getBool key (Toml kvs) = match lookup key kvs
   Some (TBool b) => Some b
   _ => None
 

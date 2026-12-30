@@ -1664,22 +1664,18 @@ foldInserts : (k -> v -> Map k v -> Map k v) ->
   List (k, v) ->
   Map k v ->
   Map k v
-foldInserts _step [] m = m
-foldInserts step ((k, v) :: rest) m = foldInserts step rest (step k v m)
+foldInserts step pairs m = fold (acc (k, v) => step k v acc) m pairs
 
 -- Folds each key through `step` in order, for the delete props.
 foldDeletes : (k -> Map k v -> Map k v) -> List k -> Map k v -> Map k v
-foldDeletes _step [] m = m
-foldDeletes step (k :: rest) m = foldDeletes step rest (step k m)
+foldDeletes step keys m = fold (acc k => step k acc) m keys
 
 -- Collapses keys onto 0..7 so that the props hit the duplicate (`Eq`) paths.
 modKeys : List (Int, Int) -> List (Int, Int)
-modKeys [] = []
-modKeys ((k, v) :: rest) = (k % 8, v) :: modKeys rest
+modKeys pairs = map ((k, v) => (k % 8, v)) pairs
 
 fstKeys : List (Int, Int) -> List Int
-fstKeys [] = []
-fstKeys ((k, _) :: rest) = k :: fstKeys rest
+fstKeys pairs = map fst pairs
 
 prop "insert builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
   let got = foldInserts insert xs Tip
