@@ -695,11 +695,12 @@ static int mdk_wb_on = 1;
  *                            is not seen);
  *   MEDAKA_REGIONS_STATS_FILE=<path>  the counters are added to the end of that
  *                            file instead, for a program whose stderr is read
- *                            by another.  The file is opened as the program
- *                            starts, when one of the two modes is asked for:
- *                            a program that holds itself to its effect row
- *                            could open nothing later.  A file that cannot be
- *                            opened is said on stderr.
+ *                            by another.  The file is opened when one of the
+ *                            two modes is asked for: before a program holds
+ *                            itself to its effect row, which could open
+ *                            nothing later, and at the first `regionEnter`
+ *                            of a program that does not.  A file that cannot
+ *                            be opened is said on stderr.
  * The mode needs libgc 8.2 and stays off, whatever the environment, without it. */
 #define MDK_RGN_MAX_DEPTH 16
 #define MDK_RGN_STACK_SHIFT 36
@@ -1957,7 +1958,7 @@ static inline int mdk_rgn_site_of(long long word) {
 
 static void mdk_rgn_report_total(FILE *out);
 
-/* MEDAKA_REGIONS_STATS_FILE, opened by main(); -1 for none. */
+/* MEDAKA_REGIONS_STATS_FILE; -1 for none. */
 static int mdk_rgn_stats_fd = -1;
 
 static int mdk_rgn_env_is_1(const char *name) {
@@ -1965,7 +1966,16 @@ static int mdk_rgn_env_is_1(const char *name) {
   return v != NULL && v[0] == '1' && v[1] == 0;
 }
 
+/* Opens MEDAKA_REGIONS_STATS_FILE, once, when one of the two modes is asked
+ * for.  mdk_program_confine calls it before the kernel holds the program to
+ * its effect row, after which it could open nothing; a program that does not
+ * hold itself comes here at its first `regionEnter`.  main() does not call
+ * it, so a program with no region in it and no profile links none of this
+ * (test/diff_compiler_emitted_code_floor.sh counts that program's bytes). */
 static void mdk_rgn_stats_open(void) {
+  static int tried;
+  if (tried) return;
+  tried = 1;
   const char *path = getenv("MEDAKA_REGIONS_STATS_FILE");
   if (path == NULL || path[0] == 0) return;
   if (!mdk_rgn_env_is_1("MEDAKA_REGIONS") && !mdk_rgn_env_is_1("MEDAKA_REGIONS_CENSUS")) return;
@@ -2082,6 +2092,7 @@ static void mdk_rgn_read_sites(void) {
 
 static __attribute__((noinline, cold)) void mdk_rgn_init(void) {
   mdk_rgn_state = 2;
+  mdk_rgn_stats_open();
   if (!mdk_rgn_env_is_1("MEDAKA_REGIONS") && mdk_rgn_env_is_1("MEDAKA_REGIONS_CENSUS")) {
     mdk_rgn_census_row = calloc(MDK_RGN_NEST_MAX, sizeof(*mdk_rgn_census_row));
     mdk_rgn_census_at = calloc(MDK_RGN_NEST_MAX, sizeof(*mdk_rgn_census_at));
@@ -13894,6 +13905,7 @@ void medakaUnitExit(int64_t code) {
  * root) the program runs without one: what it starts would have found no
  * place for a temporary file there either. */
 void mdk_program_confine(void) {
+  mdk_rgn_stats_open();
   const char *profile = &mdk_program_profile[0];
   if (!profile) return;
   const char *asked = getenv("MEDAKA_CONFINE");
@@ -13962,7 +13974,6 @@ int main(int argc, char **argv) {
   /* Before the launch thread and the program's own are made: a profile holds
    * the thread that takes it and the threads that thread makes. */
   mdk_set_args(argc, argv);
-  mdk_rgn_stats_open();
   if (&mdk_program_confine_hook && mdk_program_confine_hook) mdk_program_confine_hook();
   if (mdk_process_submission_init) mdk_process_submission_init();
   mdk_program_named(argc, argv);

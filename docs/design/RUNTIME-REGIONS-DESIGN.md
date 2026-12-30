@@ -240,7 +240,7 @@ Read once, at the first `regionEnter`:
 | `MEDAKA_REGIONS_EVERY=N` | of the calls that would open a region, every Nth does: for running a program that enters a site very many times under the check |
 | `MEDAKA_REGIONS_CENSUS=1` | without `MEDAKA_REGIONS=1`: no region is opened, and each site's calls and the bytes allocated inside them are counted and printed as the program ends (§12) |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
-| `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened as the program starts, before a built binary holds itself to its effect row, and only when regions or the census are asked for. A file that cannot be opened is said on stderr |
+| `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened only when regions or the census are asked for: before a built binary holds itself to its effect row, and at the first `regionEnter` of one that does not hold itself. A file that cannot be opened is said on stderr |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
 
 The mode needs the vendored libgc (8.2) and stays off without it, whatever the
