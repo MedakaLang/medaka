@@ -77,7 +77,7 @@ import frontend.parse_result.{
 }
 import tools.fmt_faithful.{commentsKept, sameDecl, sameProgram}
 import support.char.{hiddenInSource}
-import list.{head, last, zip, zipWith}
+import list.{head, last, span, zip, zipWith}
 import string.{trimLeft}
 import support.util.{
   anyList,
@@ -350,11 +350,8 @@ commentAfterFields srcLines headerLine decl interior =
   let nFields = namedFieldCount decl
   isNonEmptyL
     (filterList
-      (t => classifiedIdx t > nFields)
+      (t => t.icLine > nFields)
       (classifyIdxs headerLine srcLines 0 interior))
-
-classifiedIdx : (Comment, Int, CKind) -> Int
-classifiedIdx (_, idx, _) = idx
 
 namedFieldCount : Decl -> Int
 namedFieldCount (DData { dataCtors = [Variant _ (ConNamed fields _)] }) =
@@ -393,17 +390,20 @@ isStandaloneSrc srcLines c =
 
 data CKind = CTrailing | CStandalone
 
+-- An interior comment, its index among the printed lines and its kind.
+data IndexedComment = IndexedComment {
+  icComment : Comment,
+  icLine : Int,
+  icKind : CKind,
+}
+
 classifyKind : Array String -> Comment -> CKind
 classifyKind srcLines c =
   if isStandaloneSrc srcLines c then CStandalone else CTrailing
 
 -- Map each interior comment to its OUTPUT-line index and its kind, accounting
 -- for the source lines already eaten by earlier STANDALONE comments.
-classifyIdxs : Int ->
-  Array String ->
-  Int ->
-  List Comment ->
-  List (Comment, Int, CKind)
+classifyIdxs : Int -> Array String -> Int -> List Comment -> List IndexedComment
 classifyIdxs startLine srcLines eaten0 xs0 = go eaten0 xs0
   where
     go _ [] = []
@@ -413,26 +413,17 @@ classifyIdxs startLine srcLines eaten0 xs0 = go eaten0 xs0
       let eaten1 = match k
         CStandalone => eaten + 1
         CTrailing => eaten
-      (c, idx, k) :: go eaten1 cs
+      IndexedComment { icComment = c, icLine = idx, icKind = k } :: go eaten1 cs
 
 -- Group consecutive (source-order) comments sharing the same computed index.
-groupRuns : List (Comment, Int, CKind) -> List (Int, List (Comment, CKind))
+groupRuns : List IndexedComment -> List (Int, List (Comment, CKind))
 groupRuns [] = []
-groupRuns ((c, i, k) :: rest) = match spanSameIdx i rest
-  (same, rest2) => (i, (c, k) :: map dropIdx same) :: groupRuns rest2
+groupRuns (first :: rest) =
+  let (same, others) = span (c => c.icLine == first.icLine) rest
+  (first.icLine, map dropIdx (first :: same)) :: groupRuns others
 
-dropIdx : (Comment, Int, CKind) -> (Comment, CKind)
-dropIdx (c, _, k) = (c, k)
-
-spanSameIdx : Int ->
-  List (Comment, Int, CKind) ->
-  (List (Comment, Int, CKind), List (Comment, Int, CKind))
-spanSameIdx _ [] = ([], [])
-spanSameIdx i ((c, j, k) :: rest) =
-  if i == j then match spanSameIdx i rest
-    (same, rest2) => ((c, j, k) :: same, rest2)
-  else
-    ([], (c, j, k) :: rest)
+dropIdx : IndexedComment -> (Comment, CKind)
+dropIdx c = (c.icComment, c.icKind)
 
 attachInterior : List String ->
   List (Int, List (Comment, CKind)) ->
