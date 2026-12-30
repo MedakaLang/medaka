@@ -1798,25 +1798,33 @@ printFor prog WFloat =
     prog
     "scalar-mode main produced a Float — internal mode mismatch (Float forces ref-mode)"
 
-emitLitI32 : Prog -> Lit -> (List String, WTy)
+emitLitI32 : Prog -> Lit -> WasmValue
 -- layer-17 §2.1: scalar mode is now uniformly i64 (Int/Bool/Unit all i64 0/1/value)
 -- so >2^30 Int arithmetic computes in i64 and never truncates.
-emitLitI32 _ (LInt n) = (["i64.const " ++ intToString n], WInt)
-emitLitI32 _ (LByte n) = (["i64.const " ++ intToString n], WInt)
-emitLitI32 _ (LBool b) = ([if b then "i64.const 1" else "i64.const 0"], WBool)
-emitLitI32 _ LUnit = (["i64.const 0"], WUnit)
-emitLitI32 prog (LFloat _) = gapOr
-  prog
-  "Float literal (boxed (struct f64)) is deferred — no scalar Float fixture"
-  ([], WInt)
+emitLitI32 _ (LInt n) = WasmValue WInt63 ["i64.const " ++ intToString n]
+emitLitI32 _ (LByte n) = WasmValue WInt63 ["i64.const " ++ intToString n]
+emitLitI32 _ (LBool b) =
+  WasmValue WBool64 [if b then "i64.const 1" else "i64.const 0"]
+emitLitI32 _ LUnit = WasmValue WUnit64 ["i64.const 0"]
+emitLitI32 prog (LFloat _) =
+  gapOr
+    prog
+    "Float literal (boxed (struct f64)) is deferred — no scalar Float fixture"
+    (WasmValue WInt63 [])
 emitLitI32 prog (LString _) =
-  gapOr prog "String literal (the (array i8) rep) is W6" ([], WInt)
+  gapOr prog "String literal (the (array i8) rep) is W6" (WasmValue WInt63 [])
 emitLitI32 prog (LChar _) =
-  gapOr prog "Char literal is W6 (string/unicode slice)" ([], WInt)
+  gapOr prog "Char literal is W6 (string/unicode slice)" (WasmValue WInt63 [])
 emitLitI32 prog (LU64 _ _) =
-  gapOr prog "U64 literal (a boxed $u64 cell) needs ref-mode" ([], WInt)
+  gapOr
+    prog
+    "U64 literal (a boxed $u64 cell) needs ref-mode"
+    (WasmValue WInt63 [])
 emitLitI32 prog (LI64 _ _) =
-  gapOr prog "I64 literal (a boxed $i64 cell) needs ref-mode" ([], WInt)
+  gapOr
+    prog
+    "I64 literal (a boxed $i64 cell) needs ref-mode"
+    (WasmValue WInt63 [])
 
 rawProgramW : Prog -> Bool
 rawProgramW prog = not (emitDemandW (progEmit prog)).useRef
@@ -1834,11 +1842,6 @@ rawPrintKindW : WasmRepr -> WTy
 rawPrintKindW WBool64 = WBool
 rawPrintKindW WUnit64 = WUnit
 rawPrintKindW _ = WInt
-
-rawReprW : WTy -> WasmRepr
-rawReprW WBool = WBool64
-rawReprW WUnit = WUnit64
-rawReprW _ = WInt63
 
 -- The key of a scalar-mode local slot: the binder's ordinal and its name.  Each
 -- inlined copy of one callee keeps the callee's binder ids under names of its
@@ -4329,8 +4332,7 @@ emitValueW prog env0 d app0 = go env0 app0
   where
     go _env (CLit l) =
       if rawProgramW prog then
-        let (lines, ty) = emitLitI32 prog l
-        WasmValue (rawReprW ty) lines
+        emitLitI32 prog l
       else
         WasmValue WBoxEq (emitLitRef prog l)
     go env (CVar x _) = programValueW prog (emitVarRef prog env d x)
@@ -4340,9 +4342,7 @@ emitValueW prog env0 d app0 = go env0 app0
           emitIntBinRef prog env d op l r tag (sitePackedW (progEmit prog) loc)
         else
           emitBinRef prog env d op l r tag (sitePackedW (progEmit prog) loc)
-      WasmValue
-        (if rawProgramW prog then rawReprW (binOpTy op) else WBoxEq)
-        code
+      WasmValue (if rawProgramW prog then binOpReprW op else WBoxEq) code
     go env (CUnOp op x tag loc) =
       programValueW prog (emitUnRef prog env d op x tag loc)
     go env (CIf c t f) =
@@ -10365,14 +10365,10 @@ wasmBinOp64 _ ">=" = "i64.ge_s"
 wasmBinOp64 prog op =
   gapOr prog ("unsupported i64 binary operator '" ++ op ++ "'") "0"
 
-binOpTy : String -> WTy
-binOpTy op =
-  if op == "++" then
-    WStr
-  else if contains op ["==", "/=", "<", ">", "<=", ">="] then
-    WBool
-  else
-    WInt
+-- the representation of an operator's result in a scalar program
+binOpReprW : String -> WasmRepr
+binOpReprW op =
+  if contains op ["==", "/=", "<", ">", "<=", ">="] then WBool64 else WInt63
 
 -- ── ctor / type info (ref mode) ──────────────────────────────────────────────
 
