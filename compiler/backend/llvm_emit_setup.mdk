@@ -101,7 +101,7 @@ preludeIdSpaceGuardGo e (k :: rest) =
   let n = optionOr e.counter0 (omLookup k !e.counters)
   if n >= programHalfIdBase then
     panic
-      "prelude-object emit exhausted its gensym id space (scope '\{k}': \{intToString n} >= \{intToString programHalfIdBase}) — raise programHalfIdBase in llvm_emit.mdk"
+      "prelude-object emit exhausted its gensym id space (scope '\{k}': \{intToString n} >= \{intToString programHalfIdBase}) — raise programHalfIdBase in llvm_emit_setup.mdk"
   else
     preludeIdSpaceGuardGo e rest
 
