@@ -1,0 +1,20 @@
+#!/bin/sh
+# usage: measure-pds3.sh <out.tsv> <rounds> <reps>
+# The PDS request driver on the runtime with the review's fixes, beside the
+# binaries the report's rounds ran: variant, round, user s, sys s, peak KB.
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pds
+OUT=$1; ROUNDS=$2; REPS=$3
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  env "$@" /usr/bin/time -o "$S/m3.time" -f "%U\t%S\t%M" "$S/$bin" "$S/corpus" bulk.synth.record "$REPS" > "$S/m3.out" 2> /dev/null
+  printf '%s\t%s\t%s\n' "$variant" "$r" "$(cat "$S/m3.time")" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain-before cost.plain X=1
+  one plain-after cost.plain3 X=1
+  one placed-on-before cost.place2 MEDAKA_REGIONS=1
+  one placed-on-after cost.place3 MEDAKA_REGIONS=1
+  r=$((r + 1))
+done

@@ -30,6 +30,7 @@ import ir.core_pass.{
   jittedSwitch,
   lintSwitch,
   outputLabel,
+  regionFunctionsSwitch,
   runPasses,
 }
 -- Sibling test module for `compiler/ir/core_pass.mdk` ([P-TEST-SIBLING]).
@@ -131,6 +132,15 @@ test "an input dump is the start program and all does not include it" =
       (elem
         "input"
         (map fst (runPasses everyPass "ctx" passes emptyProgram).dumps)),
+  ]
+
+test "the region functions switch reads names between commas, less the spaces around them" = expectAll
+  [
+    expectEqual [] (regionFunctionsSwitch None),
+    expectEqual [] (regionFunctionsSwitch (Some "")),
+    expectEqual
+      ["m.f", "*m.g", "*"]
+      (regionFunctionsSwitch (Some " m.f,*m.g ,, * ")),
   ]
 
 test "the jitted switch accepts only 0 and 1, and unset is off" = expectAll [

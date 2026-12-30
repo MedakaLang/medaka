@@ -18,7 +18,7 @@
 
 import test_process.{medakaBin, underRoot, boundedVerbSeconds, withScratchDir}
 import test.{
-  Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
+  Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectFalse,
   expectLessThan, expectTextContainsAll, fail, labelFail, pass
 }
 import string.{contains, split, takeWhile, trim, unwords}
@@ -478,15 +478,26 @@ test "regions: a name after `*` chooses the function the optimiser left" = withS
 test "regions: a site listed by name is the only one opened" = withScratchDir
   (w =>
     let bin = "\{w}/every"
-    let listed = modeEnv ++ ["MEDAKA_REGIONS_SITES=function_sites.build"]
+    let listed =
+      modeEnv
+        ++ ["MEDAKA_REGIONS_SITES=function_sites.build,function_sites.nope"]
     expectAll [
       buildSites "*" bin,
       whereOffered
         [bin]
         (_ => expectAll [
           sameUnder 4 bin [] listed,
-          withCounters bin listed (err =>
-            labelFail "opened" (expectEqual 4 (opened err))),
+          withCounters bin listed (err => expectAll [
+            labelFail "opened" (expectEqual 4 (opened err)),
+            labelFail
+              "a listed name no call gave"
+              (expectTextContainsAll
+                ["regions-listed function_sites.nope: no call named this site"]
+                err),
+            labelFail
+              "a listed name a call gave"
+              (expectFalse (contains "regions-listed function_sites.build" err)),
+          ]),
         ]),
     ])
 
@@ -567,13 +578,18 @@ test "regions: the census counts a listed site's bytes outside the other listed 
     ]
     expectAll [buildSites "*" bin, withCounters bin census outermostRows])
 
+-- The fixture performs `<Stdout>` alone, and a built binary holds itself to its
+-- program's effects once the program runs: the counters reach the file only
+-- when it was opened before that.
 test "regions: MEDAKA_REGIONS_STATS_FILE takes the counters off stderr" = withScratchDir
   (w =>
-    let bin = "\{w}/every"
+    let bin = "\{w}/nested"
     let file = "\{w}/counters"
     let env = ["MEDAKA_REGIONS=1", "MEDAKA_REGIONS_STATS_FILE=\{file}"]
+    let nowhere =
+      ["MEDAKA_REGIONS=1", "MEDAKA_REGIONS_STATS_FILE=\{w}/none/counters"]
     expectAll [
-      buildSites "*" bin,
+      build (fixture "nested_sites") bin,
       whereOffered
         [bin]
         (_ => expectAll [
@@ -581,5 +597,29 @@ test "regions: MEDAKA_REGIONS_STATS_FILE takes the counters off stderr" = withSc
           match readFile file
             Ok text => labelFail "the file" (expectAtLeast 1 (opened text))
             Err e => fail "no counters were written: \{e}",
+          withCounters bin nowhere (err =>
+            labelFail
+              "a file that cannot be opened"
+              (expectTextContainsAll
+                ["MEDAKA_REGIONS_STATS_FILE: cannot open"]
+                err)),
+        ]),
+    ])
+
+-- The regions of the fixture pass the 64 GiB of addresses their depth has,
+-- which the check does not use again.
+test "regions: under the check a depth out of addresses opens no more regions" = withScratchDir
+  (w =>
+    let bin = "\{w}/many"
+    expectAll [
+      build (fixture "many_regions") bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          sameUnder 2000 bin [] modeEnv,
+          withCounters bin modeEnv (err =>
+            labelFail
+              "calls that opened nothing"
+              (expectAtLeast 1 (counter "(skipped " err))),
         ]),
     ])

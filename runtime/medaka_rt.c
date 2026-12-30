@@ -666,7 +666,10 @@ static int mdk_wb_on = 1;
  *                            count, and check that they are paired;
  *   MEDAKA_REGIONS_VERIFY=1  an arena's addresses are never used again and its
  *                            pages are made unreadable at `regionLeave`, so a
- *                            use of a cell that was not copied out is a fault;
+ *                            use of a cell that was not copied out is a fault.
+ *                            A depth with under 1 GiB of addresses left opens
+ *                            no more regions; one opened with more, which then
+ *                            outgrows what is left, ends the program;
  *   MEDAKA_REGIONS_SITES=1,4 only the regions of those sites are opened; a site
  *                            is a number or a name (mdk_rgn_site_row);
  *   MEDAKA_REGIONS_EVERY=N   of the calls that would open a region, every Nth
@@ -676,20 +679,25 @@ static int mdk_wb_on = 1;
  *                            each site's calls and the bytes the collector
  *                            handed out inside them are counted, to say where
  *                            a region has something to free.  `outermost` is
- *                            the part handed out in no call of another site
- *                            that MEDAKA_REGIONS_SITES lists: what the site's
+ *                            the bytes of those of its calls that are inside
+ *                            no call of another site MEDAKA_REGIONS_SITES
+ *                            lists, whatever they call: what the site's
  *                            regions would hold were all the listed opened;
  *   MEDAKA_REGIONS_BREAK=N   the fault the check must find, for its own test:
  *                            the exit leaves out the cells the barrier listed
  *                            (1), the word `regionLeave` is given (2), the
  *                            cells the C runtime built (3);
  *   MEDAKA_REGIONS_STATS=1   counters on stderr at exit, a line for each site,
- *                            which the census prints whether or not it is set;
+ *                            which the census prints whether or not it is set,
+ *                            and a `regions-listed` line for each listed site
+ *                            that no call named;
  *   MEDAKA_REGIONS_STATS_FILE=<path>  the counters are added to the end of that
  *                            file instead, for a program whose stderr is read
  *                            by another.  The file is opened as the program
- *                            starts: one that holds itself to its effect row
- *                            could open nothing later.
+ *                            starts, when one of the two modes is asked for:
+ *                            a program that holds itself to its effect row
+ *                            could open nothing later.  A file that cannot be
+ *                            opened is said on stderr.
  * The mode needs libgc 8.2 and stays off, whatever the environment, without it. */
 #define MDK_RGN_MAX_DEPTH 16
 #define MDK_RGN_STACK_SHIFT 36
@@ -1518,6 +1526,8 @@ struct mdk_rgn_site_row {
   int on;
   /* Its calls not yet left, for the census: an inner one is not counted again. */
   int active;
+  /* A `regionEnter` named it. */
+  int entered;
   unsigned long long regions, arena_bytes, max_arena, copied_bytes, close_ns;
   unsigned long long calls, census_bytes, census_max, census_top;
 };
@@ -1559,6 +1569,9 @@ static struct {
   unsigned long long regions, skipped, arena_bytes, max_arena, copied_cells, copied_bytes,
       copied_to_heap, rem_cells, noted_cells, heap_cells, heap_bytes, fixed_words, wb_note,
       wb_store, close_ns;
+  /* What the exits' copies added to the allocators' own counts
+   * (mdk_rgn_counted). */
+  unsigned long long copies_counted;
 } mdk_rgn_stat;
 
 /* Under the check the barrier stays on with no region open, so that a store of
@@ -1774,6 +1787,15 @@ static unsigned long long mdk_rgn_now(void) {
 
 static void mdk_rgn_fwd_statics(struct mdk_rgn *g);
 
+/* What the allocators in force at an exit have counted: the collector's bytes
+ * and the place of the parent arena's next cell.  The difference of two
+ * readings is what was allocated between them, a cell's header and the
+ * collector's rounding included. */
+static inline unsigned long long mdk_rgn_counted(const struct mdk_rgn *parent) {
+  return (unsigned long long)GC_get_total_bytes() +
+         (parent != NULL ? (unsigned long long)(uintptr_t)parent->bump : 0);
+}
+
 /* Close the innermost region, forwarding `*result`. */
 static void mdk_rgn_close(long long *result) {
   unsigned long long t0 = mdk_rgn_now();
@@ -1788,6 +1810,8 @@ static void mdk_rgn_close(long long *result) {
   size_t used = (size_t)(g->bump - g->mark);
   int site = mdk_rgn_site[d];
   unsigned long long copied0 = mdk_rgn_stat.copied_bytes;
+  /* Nothing is allocated from here to the end of the copying but the copies. */
+  unsigned long long counted0 = mdk_rgn_counted(parent);
   if (mdk_rgn_break != 2) *result = mdk_rgn_fwd(g, *result);
   mdk_rgn_fwd_statics(g);
   mdk_rgn_stat.rem_cells += g->rem_n;
@@ -1814,6 +1838,7 @@ static void mdk_rgn_close(long long *result) {
     if (mdk_gc_generational && (parent == NULL || mdk_rgn_depth_of(copy) == 0))
       mdk_gc_wb_gen(copy);
   }
+  mdk_rgn_stat.copies_counted += mdk_rgn_counted(parent) - counted0;
   mdk_rgn_depth = d - 1;
   if (used != 0) {
     char *end = (char *)(((uintptr_t)g->bump + mdk_rgn_page - 1) & ~(uintptr_t)(mdk_rgn_page - 1));
@@ -1916,6 +1941,7 @@ static inline int mdk_rgn_site_of(long long word) {
     if (!is_name || (r->name_len == len && memcmp(r->name, name, len) == 0)) return row;
   }
   int row = mdk_rgn_row_of(name, len, is_name ? 0 : word >> 1);
+  mdk_rgn_rows[row].entered = 1;
   mdk_rgn_site_cache[slot].word = word;
   mdk_rgn_site_cache[slot].row = row;
   return row;
@@ -1926,22 +1952,35 @@ static void mdk_rgn_report_total(FILE *out);
 /* MEDAKA_REGIONS_STATS_FILE, opened by main(); -1 for none. */
 static int mdk_rgn_stats_fd = -1;
 
+static int mdk_rgn_env_is_1(const char *name) {
+  const char *v = getenv(name);
+  return v != NULL && v[0] == '1' && v[1] == 0;
+}
+
 static void mdk_rgn_stats_open(void) {
   const char *path = getenv("MEDAKA_REGIONS_STATS_FILE");
-  if (path != NULL && path[0] != 0)
-    mdk_rgn_stats_fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (path == NULL || path[0] == 0) return;
+  if (!mdk_rgn_env_is_1("MEDAKA_REGIONS") && !mdk_rgn_env_is_1("MEDAKA_REGIONS_CENSUS")) return;
+  mdk_rgn_stats_fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+  if (mdk_rgn_stats_fd < 0)
+    fprintf(stderr, "medaka: MEDAKA_REGIONS_STATS_FILE: cannot open %s: %s\n", path,
+            strerror(errno));
 }
 
 /* What `allocBytes` reports: the collector's count and the bytes the arenas
- * have handed out, less the copies the exits made, which the place a copy
- * went to counts as well.  It never falls. */
+ * have handed out, less what the exits' copies added to either, so a cell is
+ * counted where it was built and not again where it was copied to.  An arena
+ * counts a cell's header where the collector counts its rounding, so the figure
+ * with regions open is near the plain one, not equal to it.  It never falls.
+ * The open arenas are read by the thread that owns them alone. */
 static double mdk_rgn_alloc_bytes(void) {
   static double most;
   unsigned long long arenas = mdk_rgn_stat.arena_bytes;
-  for (int d = 1; d <= mdk_rgn_depth; d++)
-    arenas += (unsigned long long)(mdk_rgns[d].bump - mdk_rgns[d].mark);
+  if (mdk_rgn_owned && pthread_equal(pthread_self(), mdk_rgn_owner))
+    for (int d = 1; d <= mdk_rgn_depth; d++)
+      arenas += (unsigned long long)(mdk_rgns[d].bump - mdk_rgns[d].mark);
   double bytes =
-      (double)GC_get_total_bytes() + (double)arenas - (double)mdk_rgn_stat.copied_bytes;
+      (double)GC_get_total_bytes() + (double)arenas - (double)mdk_rgn_stat.copies_counted;
   if (bytes > most) most = bytes;
   return most;
 }
@@ -1989,6 +2028,9 @@ static void mdk_rgn_report(void) {
     if (r->calls != 0)
       fprintf(out, "regions-census %s: calls %llu, bytes %llu (largest %llu), outermost %llu\n",
               label, r->calls, r->census_bytes, r->census_max, r->census_top);
+    /* A name the program has no site of, a misspelt one for example. */
+    if (mdk_rgn_sites_listed && r->on && !r->entered)
+      fprintf(out, "regions-listed %s: no call named this site\n", label);
   }
   if (mdk_rgn_census_row == NULL)
     mdk_rgn_report_total(out);
@@ -2006,11 +2048,6 @@ static void mdk_rgn_report_total(FILE *out) {
           mdk_rgn_stat.noted_cells, mdk_rgn_stat.heap_cells, mdk_rgn_stat.heap_bytes,
           mdk_rgn_stat.fixed_words, mdk_rgn_stat.wb_store, mdk_rgn_stat.wb_note,
           (double)mdk_rgn_stat.close_ns / 1e9);
-}
-
-static int mdk_rgn_env_is_1(const char *name) {
-  const char *v = getenv(name);
-  return v != NULL && v[0] == '1' && v[1] == 0;
 }
 
 /* MEDAKA_REGIONS_SITES: the sites it lists, by number or by name. */
@@ -2123,7 +2160,7 @@ long long mdk_region_enter(long long site_word) {
     if (mdk_rgn_state != 1) return token;
   }
   /* The tables of sites are the owning thread's, as the regions are. */
-  if (nest >= MDK_RGN_NEST_MAX || mdk_rgn_depth == MDK_RGN_MAX_DEPTH ||
+  if (nest >= MDK_RGN_NEST_MAX ||
       (mdk_rgn_owned && !pthread_equal(pthread_self(), mdk_rgn_owner))) {
     mdk_rgn_stat.skipped++;
     return token;
@@ -2133,10 +2170,11 @@ long long mdk_region_enter(long long site_word) {
     mdk_rgn_owned = 1;
   }
   int site = mdk_rgn_site_of(site_word);
-  if (!mdk_rgn_rows[site].on ||
+  if (mdk_rgn_depth == MDK_RGN_MAX_DEPTH || !mdk_rgn_rows[site].on ||
       (mdk_rgn_every != 1 && ++mdk_rgn_every_n % mdk_rgn_every != 0) ||
-      /* Under the check a depth's addresses are not used again: with few left,
-       * the call opens nothing, where a region opened would end the program
+      /* Under the check a depth's addresses are not used again: with under
+       * MDK_RGN_BIG of them left, the call opens nothing.  A region opened
+       * with more left that outgrows it still ends the program
        * (mdk_rgn_overflow). */
       (mdk_rgn_verify &&
        mdk_rgn_next[mdk_rgn_depth + 1] + MDK_RGN_BIG >

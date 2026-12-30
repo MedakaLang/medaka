@@ -1,5 +1,5 @@
 import list.{reverse}
-import string.{join, split}
+import string.{join, split, trim}
 import support.util.{filterList}
 import ir.core_ir.{CProgram}
 import ir.core_ir_sexp.{cprogramToSexpWith, faithfulSexpMode}
@@ -166,10 +166,12 @@ dumpSwitch passNames value =
 
 -- The functions an emit entry is asked to make region sites
 -- (`PassConfig.regionFunctions`): comma-separated names, none when unset.
+-- The names are not checked against the program, which the entry has not read.
 export
 regionFunctionsSwitch : Option String -> List String
 regionFunctionsSwitch None = []
-regionFunctionsSwitch (Some names) = filterList (/= "") (split "," names)
+regionFunctionsSwitch (Some names) =
+  filterList (/= "") (map trim (split "," names))
 
 -- Runs [passes] left to right over [start].  A pass that panics is not caught.
 -- Under `LintEveryPass` the start program is checked under the name `input` and

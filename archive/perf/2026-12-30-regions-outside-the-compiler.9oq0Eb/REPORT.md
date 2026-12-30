@@ -22,7 +22,8 @@ runtime counts by function name.
    (3,149,198 regions), under the check as well. No run used a cell its region had freed.
 2. **Two faults were found, neither a missed cell.** `allocBytes` read the
    collector's count alone, so allocation inside a region read as zero
-   (`stdlib/benchmark_test.mdk`); it now counts arena bytes. And a region holds
+   (`stdlib/benchmark_test.mdk`); it now counts a cell where it is built, arena or
+   heap, and not the copy an exit makes of it. And a region holds
    everything allocated inside it until it closes, so one around a whole run holds
    the run's total allocation: `stdlib/json_test.mdk` allocates 3.6 GB, peaks at
    295 MB plain, and passed 8 GiB with a region around its test runner. That is a
@@ -205,6 +206,20 @@ counts and outermost bytes, `allocBytes` inside a region and the counters in a
 file. `compiler/ir/core_region_sites_test.mdk` tests the pass on
 Core IR.
 
+**After the rounds.** A non-author review of the change, by probes, found no wrong
+output and no freed cell used. It found that the first fix of `allocBytes` counted
+8 bytes again for each cell an exit copied (a list returned through 15 nested sites
+read as 15.2 MB against 3.2 MB plain; 3.2 MB after the second fix), that a
+misspelt site name was accepted without a word, and several sentences of the design
+that a probe contradicted. The runtime changed after the rounds above: an exit now
+reads the allocators' counts twice, and a call's site is named before the depth
+limit skips it. The PDS driver was built again and run beside the binaries of the
+rounds, ten interleaved rounds ([pds-after-review.tsv](pds-after-review.tsv),
+[measure-pds3.sh.txt](measure-pds3.sh.txt)): plain 2.86 CPU-s before and 2.91
+after, the census placement with regions on 2.28 before and 2.22 after. The ranges
+overlap in both pairs. The compiler's and the JSON program's rounds were not run
+again.
+
 ## Limits and follow-up
 
 - One box, one architecture (Linux x86-64), shared with other work. Ranges overlap
@@ -226,6 +241,15 @@ Core IR.
   `./medaka` (§Method). Whether the six sites the census added are worth writing
   into the compiler's source as hand-placed sites is measured there, on `./medaka`,
   and is not done here.
-- A cycle of calls through a function passed as an argument is not seen by the pass,
-  and a loop written that way runs out of stack if a function on it is made a site.
-  No program in the sweeps did.
+- A cycle of calls through a function value (an argument, a field, the content of
+  a `Ref`) is not seen by the pass, and a loop written that way runs out of stack
+  if a function on it is made a site. No program in the sweeps did; a probe of the
+  review, 100 million turns through a function read from a `Ref`, did.
+- A method written in an `impl` is never a site. Its allocation is counted at the
+  site that calls it, so a placement cannot name it.
+- A name given to `MEDAKA_REGION_FUNCTIONS` that no function has makes no site and
+  is not reported by the build. `MEDAKA_REGIONS_SITES` reports a listed name that
+  no call gave.
+- Under the check a depth has 64 GiB of addresses. A call with under 1 GiB of them
+  left opens nothing; a single region that outgrows what is left still ends the
+  program.

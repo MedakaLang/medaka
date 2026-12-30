@@ -1,5 +1,5 @@
 # META
-source_lines=245
+source_lines=254
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -46,7 +46,13 @@ import types.symbol_origins.{SymbolOrigin(..)}
 -- the pass runs after it, the code of each is what a normal build's is, and a
 -- call the inliner took opens no region.  Those are the sites the runtime's
 -- census counts (`MEDAKA_REGIONS_CENSUS`), so a placement read from a census
--- is written with `*`.
+-- is written with `*`.  A name no function has makes no site and is not
+-- reported: the sites a build made are the ones its run's counters name.
+--
+-- The functions are the program's top-level bindings.  A method written in an
+-- `impl` is not one, and is never a site: what it allocates is counted at the
+-- site that calls it.  A copy of a method that an earlier pass made a binding
+-- of is one, under the name that pass gave it.
 --
 -- A function is left alone when
 -- - it takes no argument but dictionaries: a top-level value is computed once,
@@ -55,10 +61,13 @@ import types.symbol_origins.{SymbolOrigin(..)}
 --   cycle would go through a wrapper, which holds a frame and a region open
 --   until the call returns, and a loop written as such a cycle would run out of
 --   stack;
--- - the program defines `$region$f`, `regionEnter` or `regionLeave` itself.
--- A cycle through a function passed as an argument, or through an interface's
--- method, is not seen: such a loop does run out of stack when a function on it
--- is chosen.
+-- - a binding of the program is named `$region$f`, `regionEnter` or
+--   `regionLeave`.  A program's own functions reach the native passes under
+--   their modules' names, so none is; the test is for a caller that lowers a
+--   program without them.
+-- A cycle through a call of a function value (an argument, a field of a
+-- record, the content of a `Ref`), or through an interface's method, is not
+-- seen: such a loop does run out of stack when a function on it is chosen.
 
 -- The prefix of the name a chosen function's body takes.
 export

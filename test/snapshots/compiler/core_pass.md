@@ -1,9 +1,9 @@
 # META
-source_lines=227
+source_lines=229
 stages=DESUGAR,MARK
 # SOURCE
 import list.{reverse}
-import string.{join, split}
+import string.{join, split, trim}
 import support.util.{filterList}
 import ir.core_ir.{CProgram}
 import ir.core_ir_sexp.{cprogramToSexpWith, faithfulSexpMode}
@@ -170,10 +170,12 @@ dumpSwitch passNames value =
 
 -- The functions an emit entry is asked to make region sites
 -- (`PassConfig.regionFunctions`): comma-separated names, none when unset.
+-- The names are not checked against the program, which the entry has not read.
 export
 regionFunctionsSwitch : Option String -> List String
 regionFunctionsSwitch None = []
-regionFunctionsSwitch (Some names) = filterList (/= "") (split "," names)
+regionFunctionsSwitch (Some names) =
+  filterList (/= "") (map trim (split "," names))
 
 -- Runs [passes] left to right over [start].  A pass that panics is not caught.
 -- Under `LintEveryPass` the start program is checked under the name `input` and
@@ -232,7 +234,7 @@ step config ctx acc pass =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexpWith" false) (mem "faithfulSexpMode" false))))
@@ -274,7 +276,7 @@ step config ctx acc pass =
 (DFunDef false "dumpSwitch" ((PVar "passNames") (PVar "value")) (EBlock (DoLet false false (PVar "valid") (EBinOp "++" (EVar "passNames") (EListLit (ELit (LString "input")) (ELit (LString "all"))))) (DoLet false false (PVar "names") (EMatch (EVar "value") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "n")) (EVar "valid"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PCons (PVar "bad") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown pass name `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`; valid names: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "valid")))) (ELit (LString "")))))))))
 (DTypeSig true "regionFunctionsSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "regionFunctionsSwitch" ((PCon "None")) (EListLit))
-(DFunDef false "regionFunctionsSwitch" ((PCon "Some" (PVar "names"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "names"))))
+(DFunDef false "regionFunctionsSwitch" ((PCon "Some" (PVar "names"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "map") (EVar "trim")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "names")))))
 (DTypeSig true "runPasses" (TyFun (TyCon "PassConfig") (TyFun (TyVar "c") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyVar "c"))) (TyFun (TyCon "CProgram") (TyCon "PassRun"))))))
 (DFunDef false "runPasses" ((PVar "config") (PVar "ctx") (PVar "passes") (PVar "start")) (EBlock (DoLet false false (PVar "first") (ERecordCreate "PassRun" ((fa "program" (EVar "start")) (fa "dumps" (EIf (EApp (EApp (EVar "elem") (ELit (LString "input"))) (EFieldAccess (EVar "config") "dumpAfter")) (EListLit (ETuple (ELit (LString "input")) (EApp (EVar "dumped") (EVar "start")))) (EListLit))) (fa "faults" (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "lintFaults") (EVar "config")) (ELit (LString "input"))) (EVar "start"))))))) (DoLet false false (PVar "stepped") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "step") (EVar "config")) (EVar "ctx"))) (EVar "first")) (EVar "passes"))) (DoLet false false (PVar "faults") (EMatch (EFieldAccess (EVar "config") "lint") (arm (PCon "LintLast") () (EApp (EApp (EVar "faultsOf") (EVar "outputLabel")) (EFieldAccess (EVar "stepped") "program"))) (arm (PCon "LintNever") () (EListLit)) (arm (PCon "LintEveryPass") () (EApp (EVar "reverse") (EFieldAccess (EVar "stepped") "faults"))))) (DoExpr (ERecordCreate "PassRun" ((fa "program" (EFieldAccess (EVar "stepped") "program")) (fa "dumps" (EApp (EVar "reverse") (EFieldAccess (EVar "stepped") "dumps"))) (fa "faults" (EVar "faults")))))))
 (DTypeSig false "dumped" (TyFun (TyCon "CProgram") (TyCon "String")))
@@ -288,7 +290,7 @@ step config ctx acc pass =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("list") ((mem "reverse" false))))
-(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false))))
+(DUse false (UseGroup ("string") ((mem "join" false) (mem "split" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" false))))
 (DUse false (UseGroup ("ir" "core_ir_sexp") ((mem "cprogramToSexpWith" false) (mem "faithfulSexpMode" false))))
@@ -330,7 +332,7 @@ step config ctx acc pass =
 (DFunDef false "dumpSwitch" ((PVar "passNames") (PVar "value")) (EBlock (DoLet false false (PVar "valid") (EBinOp "++" (EVar "passNames") (EListLit (ELit (LString "input")) (ELit (LString "all"))))) (DoLet false false (PVar "names") (EMatch (EVar "value") (arm (PCon "Some" (PVar "text")) () (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "text")))) (arm (PCon "None") () (EListLit)))) (DoExpr (EMatch (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "n")) (EVar "valid"))))) (EVar "names")) (arm (PList) () (EApp (EVar "Ok") (EVar "names"))) (arm (PCons (PVar "bad") PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "unknown pass name `")) (EApp (EVar "$core.display") (EVar "bad"))) (ELit (LString "`; valid names: "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EVar "valid")))) (ELit (LString "")))))))))
 (DTypeSig true "regionFunctionsSwitch" (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "regionFunctionsSwitch" ((PCon "None")) (EListLit))
-(DFunDef false "regionFunctionsSwitch" ((PCon "Some" (PVar "names"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "names"))))
+(DFunDef false "regionFunctionsSwitch" ((PCon "Some" (PVar "names"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EMethodRef "map") (EVar "trim")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "names")))))
 (DTypeSig true "runPasses" (TyFun (TyCon "PassConfig") (TyFun (TyVar "c") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "CorePass") (TyVar "c"))) (TyFun (TyCon "CProgram") (TyCon "PassRun"))))))
 (DFunDef false "runPasses" ((PVar "config") (PVar "ctx") (PVar "passes") (PVar "start")) (EBlock (DoLet false false (PVar "first") (ERecordCreate "PassRun" ((fa "program" (EVar "start")) (fa "dumps" (EIf (EApp (EApp (EDictApp "elem") (ELit (LString "input"))) (EFieldAccess (EVar "config") "dumpAfter")) (EListLit (ETuple (ELit (LString "input")) (EApp (EVar "dumped") (EVar "start")))) (EListLit))) (fa "faults" (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "lintFaults") (EVar "config")) (ELit (LString "input"))) (EVar "start"))))))) (DoLet false false (PVar "stepped") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "step") (EVar "config")) (EVar "ctx"))) (EVar "first")) (EVar "passes"))) (DoLet false false (PVar "faults") (EMatch (EFieldAccess (EVar "config") "lint") (arm (PCon "LintLast") () (EApp (EApp (EVar "faultsOf") (EVar "outputLabel")) (EFieldAccess (EVar "stepped") "program"))) (arm (PCon "LintNever") () (EListLit)) (arm (PCon "LintEveryPass") () (EApp (EVar "reverse") (EFieldAccess (EVar "stepped") "faults"))))) (DoExpr (ERecordCreate "PassRun" ((fa "program" (EFieldAccess (EVar "stepped") "program")) (fa "dumps" (EApp (EVar "reverse") (EFieldAccess (EVar "stepped") "dumps"))) (fa "faults" (EVar "faults")))))))
 (DTypeSig false "dumped" (TyFun (TyCon "CProgram") (TyCon "String")))

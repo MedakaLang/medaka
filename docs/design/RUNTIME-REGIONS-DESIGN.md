@@ -235,12 +235,12 @@ Read once, at the first `regionEnter`:
 | Variable | Effect |
 |---|---|
 | `MEDAKA_REGIONS=1` | regions are opened; without it both calls only count |
-| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a write of one into a cell ends the program at the write (a copy of many words into a cell is not looked at; a cell among them faults when it is read). For tests: a process that puts 64 GiB through one nesting depth has used its addresses up, and ends |
-| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12) |
+| `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a write of one into a cell ends the program at the write (a copy of many words into a cell is not looked at; a cell among them faults when it is read). For tests: a nesting depth has 64 GiB of addresses. With under 1 GiB of them left a call at that depth opens no region; a region opened with more left that then outgrows it ends the program |
+| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12), written without the `*` the build's variable takes. A listed site that no call named has a `regions-listed` line among the counters |
 | `MEDAKA_REGIONS_EVERY=N` | of the calls that would open a region, every Nth does: for running a program that enters a site very many times under the check |
 | `MEDAKA_REGIONS_CENSUS=1` | without `MEDAKA_REGIONS=1`: no region is opened, and each site's calls and the bytes allocated inside them are counted and printed as the program ends (§12) |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
-| `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened as the program starts, before a built binary holds itself to its effect row |
+| `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened as the program starts, before a built binary holds itself to its effect row, and only when regions or the census are asked for. A file that cannot be opened is said on stderr |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
 
 The mode needs the vendored libgc (8.2) and stays off without it, whatever the
@@ -276,10 +276,12 @@ The same file builds `function_sites.mdk` with its functions made sites by the b
 modes; the regions each function opened, none for two functions on a cycle or for a
 forwarder the inliner took; that the forwarder chosen by name opens its region at
 each call, and after `*` makes no site; that a site listed by name is the only one
-opened; that `MEDAKA_REGIONS_EVERY` opens its share; the census's counts, and a
-listed site's bytes outside the other listed sites; that `allocBytes` counts a
-region's cells; and the counters in a file. `compiler/ir/core_region_sites_test.mdk` tests the pass on Core
-IR.
+opened, and a listed name no call gave is reported; that `MEDAKA_REGIONS_EVERY`
+opens its share; the census's counts, and a listed site's bytes outside the other
+listed sites; that `allocBytes` counts a cell once, where it is built, and not the
+copy an exit makes; the counters in a file, for a program that performs `<Stdout>`
+alone; and that a depth out of addresses under the check opens no more regions.
+`compiler/ir/core_region_sites_test.mdk` tests the pass on Core IR.
 
 The nightly job `regions-soak` runs gates of the merge tier that put the compiler's
 verbs over the most inputs with `MEDAKA_REGIONS=1` and the check on in every process
@@ -294,7 +296,8 @@ leaves the region with the result, which is what `withRegion` does around a call
 A function that calls itself keeps its loop: the calls inside are the body's, and
 one region holds them. The site is the function's name, `module.function`, passed
 to `regionEnter` as a string below the level of types; the runtime counts and
-switches a named site as it does a numbered one.
+switches a named site as it does a numbered one. The pass runs for a native build
+alone: `medaka run` and a WasmGC build do not read the variable.
 
 | Value | Chooses |
 |---|---|
@@ -302,12 +305,21 @@ switches a named site as it does a numbered one.
 | `*m.f` | `f` as the optimising passes left it: its code is a normal build's, and a call the inliner took opens no region. These are the functions a census counts |
 | `*` | every function the optimising passes left |
 
-Several are separated by commas. A function is left alone when it takes no argument,
-since a top-level value is computed once, and when it is one of several top-level
-functions that call each other in a cycle: each turn of a loop written that way
-would hold a frame and a region open. A cycle through a function passed as an
-argument, or through an interface's method, is not seen, and such a loop does run
-out of stack when a function on it is chosen.
+Several are separated by commas. The names are not checked: one that no function
+has makes no site, and the build says nothing. The sites a build made are the ones
+its run's counters name.
+
+The functions are the program's top-level bindings. A method written in an `impl`
+is not one and is never a site; what it allocates is counted at the site that
+calls it. A copy of a method that an earlier pass made a binding of is a site,
+under the name that pass gave it.
+
+A function is left alone when it takes no argument, since a top-level value is
+computed once, and when it is one of several top-level functions that call each
+other in a cycle: each turn of a loop written that way would hold a frame and a
+region open. A cycle through a call of a function value (an argument, a field, the
+content of a `Ref`), or through an interface's method, is not seen, and such a
+loop does run out of stack when a function on it is chosen.
 
 ### What a region holds
 
@@ -323,8 +335,10 @@ census's "largest" says.
 
 `MEDAKA_REGIONS_CENSUS=1` opens no region and counts, for each site: its calls that
 are not inside another call of the same site; the bytes the collector handed out
-inside them; the most one call took; and "outermost", the part handed out inside no
-call of another site that `MEDAKA_REGIONS_SITES` lists. A build with `*` runs at
+inside them; the most one call took; and "outermost", the bytes of those of its
+calls that are inside no call of another site `MEDAKA_REGIONS_SITES` lists,
+whatever they call themselves. The outermost figures of the listed sites add up to
+what regions at all of them would hold, with nothing counted twice. A build with `*` runs at
 about half speed, since every call enters and leaves, so it is a build for the
 census and for tests, and the program is built again with the sites chosen.
 
@@ -353,7 +367,10 @@ a region holds". The compiler built with `*` checks its own source to the same
 output under the check with regions at 761 of its functions, 3.1 million regions.
 No run used a cell its region had freed. The sweep found one fault in the runtime:
 `allocBytes` read the collector's count alone, so a region's cells were not counted.
-It now adds the arenas' bytes.
+It now counts a cell where it is built, in an arena or in the heap, and not again
+where an exit copies it. An arena counts a cell's header where the collector counts
+its rounding, so the figure with regions on is near the plain one and not equal to
+it.
 
 CPU seconds, the mean of interleaved rounds:
 
