@@ -9,14 +9,12 @@
 
 import backend.package_identity.{IdentityPlan(..), packSite}
 import frontend.route.{
-  RouteMemo, noteRoute, routeAnswer, routeCount, routeMemo, routeOnce,
-  sharedRoutes
+  RouteMemo, noteRoute, routeAnswer, routeMemo, routeOnce, sharedRoutes
 }
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_repr.{
-  LocalSlot(..), WasmRepr(..), WasmValue(..), physicalType, slotIndex,
-  valueLines, valueRepr
+  WasmRepr(..), WasmValue(..), physicalType, valueLines, valueRepr
 }
 import backend.wasm_demand.{
   Env, JsImport(..), appHead, ctorFloatFieldIndex, envBindUnstamped, envEmpty,
@@ -34,7 +32,7 @@ import backend.trmc_analysis.{
   isTrmcImpl, lastStmtExpr, methodSelf, selfFree
 }
 import backend.global_plan.{ModuleInit(..), initialisedModules}
-import ir.core_walk.{armChildren, bindName, patBinders}
+import ir.core_walk.{bindName, patBinders}
 import ir.let_group.{isValue}
 import backend.wasm_let_groups.{LgCycle(..), LgMember(..), planLgCycles}
 import backend.extern_requirements.{requirementFacts}
@@ -49,12 +47,11 @@ import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
   CHead(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..), CallMode(..),
   FailSite(..), MethodEvidence(..), i31Bound, ifaceWordOfKey, instanceWord,
-  intNumKey, intNumTestName, isRuntimeBoundHead, receiverEvidence,
-  runtimeBoundKind, siteSentinelName
+  intNumKey, intNumTestName, isRuntimeBoundHead, siteSentinelName
 }
 import list.{chunks, drop, get, indexed, partition, range, replicate}
 import map.{values}
-import types.runtime_types.{RuntimeType(..), binderOrdinal}
+import types.runtime_types.{RuntimeType(..)}
 import backend.extern_catalog.{
   RuntimeExternDomain, WasmFamily(..), isWasmExternFamily
 }
@@ -68,7 +65,7 @@ import support.ordmap.{
 }
 import support.util.{
   allList, anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith,
-  listLen, lookupAssoc, maxI, reverseL, setRefName, startsWith, u64HalvesHex
+  listLen, lookupAssoc, reverseL, setRefName, startsWith, u64HalvesHex
 }
 import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
@@ -149,6 +146,12 @@ import backend.wasm_emit_ctors.{
   typeRootName
 }
 import backend.wasm_emit_types.{emitTypeSection}
+import backend.wasm_emit_locals.{
+  cFieldExpr, clauseLocals, clauseParamNames, collectBindLocals,
+  collectExprLocals, dictLocalName, divrLocal, fileBoundW, installRawParamsW,
+  localDeclRef, localTargetW, maxIndexAt, mintLocalW, notIn, numericDeclsW,
+  projLocalName, rawScratchW, w7Local, w7LocalDecls
+}
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
 data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
@@ -625,18 +628,6 @@ externFamilyW emit name =
 isWasmEtaExtern : WasmEmit -> String -> Bool
 isWasmEtaExtern emit name = isSome (externFamilyW emit name)
 
--- A declared bound's grant, thunk body and kind (`runtimeBoundKind`): the type
--- checker writes `$withFileReadBound grant (_ => body)` around the body of a
--- binding whose row is closed and names a narrow file, program or network authority.  The
--- body is emitted inline, in the enclosing function, between entering and leaving
--- a host bound frame (`emitAppRef`, `emitAppTail`).  This target starts no
--- program, so an `Exec` bound is its body alone.
-fileBoundW : CExpr -> Option (CExpr, CExpr, Int)
-fileBoundW app = match flattenApp app []
-  (CVar name _, [g, CLam [PWild] b]) =>
-    map (kind => (g, b, kind)) (runtimeBoundKind name)
-  _ => None
-
 execBoundKind : Int
 execBoundKind = 2
 
@@ -654,8 +645,6 @@ fileBoundEnterW prog env d g mode keep =
       "i32.const \{if keep then "1" else "0"}",
       rtCallW prog "mdk_file_bound_enter" 2,
     ]
-cFieldExpr : CField -> CExpr
-cFieldExpr (CField _ _ e) = e
 
 -- ════════════════════════════════════════════════════════════════════════════
 -- Raw physical values and function-local storage.
@@ -728,62 +717,6 @@ rawPrintKindW : WasmRepr -> WTy
 rawPrintKindW WBool64 = WBool
 rawPrintKindW WUnit64 = WUnit
 rawPrintKindW _ = WInt
-
--- The key of a scalar-mode local slot: the binder's ordinal and its name.  Each
--- inlined copy of one callee keeps the callee's binder ids under names of its
--- own, so the ordinal alone would let a later copy take over the slot of a copy
--- whose binder is still live.
-rawSlotKeyW : String -> String -> String
-rawSlotKeyW ord name = "\{ord} \{name}"
-
-localTargetW : Prog -> Env -> String -> String
-localTargetW prog env name =
-  if rawProgramW prog then match WD.envLookup name env
-    WD.LocalBinder ord =>
-      match omLookup (rawSlotKeyW ord name) (progFnCtx prog).localSlots.value
-        Some slot => intToString (slotIndex slot)
-        None => panic ("wasm: missing numeric local for binder " ++ ord)
-    _ => panic ("wasm: missing scoped binder for local " ++ name)
-  else match WD.envLookup name env
-    WD.LocalSynthetic i => "$" ++ wParamId (ParamPosition i)
-    _ => "$" ++ gname name
-
-mintLocalW : Prog -> String -> BinderId -> Unit
-mintLocalW prog name bid =
-  if rawProgramW prog then
-    let ctx = progFnCtx prog
-    let key = rawSlotKeyW (intToString (binderOrdinal bid)) name
-    let index = ctx.nextLocal.value
-    ctx.nextLocal := index + 1
-    ctx.localSlots := omInsert key (LocalSlot index WInt63) ctx.localSlots.value
-    ctx.localTypes := WInt63 :: ctx.localTypes.value
-
-installRawParamsW : Prog -> Int -> List Pat -> Unit
-installRawParamsW prog index [] = (progFnCtx prog).nextLocal := index
-installRawParamsW prog index (pat :: rest) =
-  let ctx = progFnCtx prog
-  let _ = match pat
-    PVar x _ bid =>
-      ctx.localSlots :=
-        omInsert
-          (rawSlotKeyW (intToString (binderOrdinal bid)) x)
-          (LocalSlot index WInt63)
-          ctx.localSlots.value
-    _ => ()
-  installRawParamsW prog (index + 1) rest
-
-numericDeclsW : Prog -> List String
-numericDeclsW prog =
-  map
-    (repr => "  (local " ++ physicalType repr ++ ")")
-    (reverseL (progFnCtx prog).localTypes.value)
-
-rawScratchW : Prog -> List String
-rawScratchW prog =
-  if rawProgramW prog && (progEmit prog).useDivGuard.value then
-    ["  (local \{syntheticLocalName WN.WScalarDivr 0} i64)"]
-  else
-    []
 
 -- ── raw operands ─────────────────────────────────────────────────────────────
 -- A position that consumes a machine value (a condition, an operand of a primitive
@@ -1497,30 +1430,6 @@ emitOrdinaryFnW outer name params arity clauses =
     else
       [])
 
--- wasm param names for a clause group.  A single clause whose params are all plain and
--- whose body has no guard fallthrough takes the fast path (emitClausesRefEnv and the
--- TRMC loop): a PVar param is named by its source variable, so the body reads the wasm
--- param directly and no `local.get $__wparg<i>; local.set $x` copy is emitted.  The
--- source name is kept only when it is not `__`-prefixed (scratch locals), is bound once
--- in the head, and is not bound again by a local of the body (a shadowing binder would
--- otherwise share the param's own wasm local).  Every other param keeps its positional
--- `__wparg<i>` name (a PWild, a shadowed name, or any param of a multi-clause group).
-clauseParamNames : List CClause -> Int -> List WParam
-clauseParamNames [CClause pats body] arity =
-  if allPlainParams pats && not (exprHasFallthrough body) then
-    headParamNames pats (collectExprLocals body) 0
-  else
-    synthWParams arity
-clauseParamNames _ arity = synthWParams arity
-
-headParamNames : List Pat -> List String -> Int -> List WParam
-headParamNames [] _ _ = []
-headParamNames (p :: ps) inner i =
-  let chosen = match p
-    PVar x _ _ => if contains x inner then ParamPosition i else WSource x
-    _ => ParamPosition i
-  chosen :: headParamNames ps inner (i + 1)
-
 -- emit the clause chain.  Single all-PVar clause: rename its params to the synthetic
 -- positions (so the body env binds them) and tail-emit.  Otherwise: a fallthrough
 -- chain of guarded blocks.
@@ -1898,17 +1807,6 @@ patTestBindCon prog c xs0 occ clLabel env0 i0 = go xs0 env0 i0
       let (rt, rb, env3) = go rest env2 (i + 1)
       (ft ++ rt, fb ++ rb, env3)
 
--- all locals a clause group needs: every clause's param-bound vars + body locals.
-clauseLocals : List CClause -> List String
-clauseLocals clauses = flatMap oneClauseLocals clauses
-
-oneClauseLocals : CClause -> List String
-oneClauseLocals (CClause pats body) =
-  flatMap patBinders pats ++ collectExprLocals body
-
-localDeclRef : String -> String
-localDeclRef l = "(local $" ++ gname l ++ " (ref eq))"
-
 -- ── §W5 typeclass dispatch (dict-passing) ────────────────────────────────────
 -- Parallels the LLVM emitter (emitMethod/emitDictApp/dictWordsOf + emitImpls).
 -- STAGE2-DESIGN §2.4c policy: dispatch is RUNTIME DICT-PASSING.  The Core IR
@@ -2152,16 +2050,6 @@ callSlotW prog arity end =
       CallValueW => ["call_ref $\{t}"]
       CallTailW => ["return_call_ref $\{t}"])
 
--- the local a projected super dictionary is dispatched through
-projLocalName : Route -> List Int -> String
-projLocalName (RDict d) path = "\{d}$p\{projPathWord path}"
-projLocalName (RDictFwd d) path = "\{d}$p\{projPathWord path}"
-projLocalName (RProj r p) path = projLocalName r (p ++ path)
-projLocalName _ path = "$proj$p\{projPathWord path}"
-
-projPathWord : List Int -> String
-projPathWord path = joinWith "_" (map intToString path)
-
 -- The dictionaries of one site.  It builds each once: a closed one that occurs again
 -- is a global every occurrence names, an open one a local the later occurrences read.
 data DictSite = DictSite {
@@ -2186,16 +2074,6 @@ routeWitnesses prog env routes =
     dsCount = Ref 0,
   }
   flatMap (routeWitness prog env site) routes
-
--- The local the [i]-th open dictionary a site holds more than once is kept in.  A
--- site reads its locals before it evaluates an argument, so two sites use the same.
-dictLocalName : Int -> String
-dictLocalName i = "$ev$\{intToString i}"
-
--- Enough of those locals for a site of [routes]: closed dictionaries take none.
-dictLocalNames : List Route -> List String
-dictLocalNames routes =
-  map dictLocalName (range 0 (routeCount (sharedRoutes routes)))
 
 routeWitness : Prog -> Env -> DictSite -> Route -> List String
 -- The array holds the dictionary's direct supers first, then its requires (the
@@ -8354,11 +8232,6 @@ findMain prog ((CBind "main" _ _ _) :: _) =
   gapOr prog "`main` must be a nullary value (main = ...)" None
 findMain prog (_ :: rest) = findMain prog rest
 
--- the let-bound locals inside a binding's (single, nullary) clause body.
-collectBindLocals : CBind -> List String
-collectBindLocals (CBind _ [CClause _ body] _ _) = collectExprLocals body
-collectBindLocals _ = []
-
 patName : Prog -> String -> Pat -> String
 patName _ _ (PVar x _ _) = x
 patName _ _ PWild = "_"
@@ -8369,170 +8242,6 @@ patName prog binding _ =
       ++ binding
       ++ "]")
     "0"
-
--- ── local collection ─────────────────────────────────────────────────────────
--- Wasm requires every local declared in the function header.  Walk the body for
--- every `let`-bound / block-let-bound PVar AND (W3) every PATTERN-bound var in a
--- CDecision arm (the leaf re-match binds them into locals).
-collectExprLocals : CExpr -> List String
-collectExprLocals (CLet _ (PVar x _ _) e1 e2) =
-  x :: collectExprLocals e1 ++ collectExprLocals e2
-collectExprLocals (CLet _ pat e1 e2) =
-  patBinders pat ++ (collectExprLocals e1 ++ collectExprLocals e2)
-collectExprLocals (CBinPrim _ l r _ _) =
-  collectExprLocals l ++ collectExprLocals r
-collectExprLocals (CUnOp _ x _ _) = collectExprLocals x
-collectExprLocals (CIf c t f) =
-  collectExprLocals c ++ collectExprLocals t ++ collectExprLocals f
-collectExprLocals (app@(CApp f args _)) = match fileBoundW app
-  Some (g, body, _) => collectExprLocals g ++ collectExprLocals body
-  None => collectExprLocals f ++ flatMap collectExprLocals args
-collectExprLocals (CTuple items) = flatMap collectExprLocals items
-collectExprLocals (CList items) = flatMap collectExprLocals items
-collectExprLocals (CArray items) = flatMap collectExprLocals items
-collectExprLocals (CRecord _ fields) = flatMap collectFieldLocals fields
-collectExprLocals (CFieldAccess base _ _ _) = collectExprLocals base
-collectExprLocals (CRecordUpdate _ base fields) =
-  collectExprLocals base ++ flatMap collectFieldLocals fields
-collectExprLocals (CVariantUpdate _ base fields) =
-  collectExprLocals base ++ flatMap collectFieldLocals fields
-collectExprLocals (CRangeList lo hi _) =
-  collectExprLocals lo ++ collectExprLocals hi
-collectExprLocals (CRangeArray lo hi _) =
-  collectExprLocals lo ++ collectExprLocals hi
-collectExprLocals (CBlock stmts) = flatMap collectStmtLocals stmts
-collectExprLocals (CDecision scrut arms _) =
-  collectExprLocals scrut ++ flatMap collectArmLocals arms
-collectExprLocals (CMatch scrut arms) =
-  collectExprLocals scrut ++ flatMap collectArmLocals arms
--- W9: a CLetGroup's member NAMES are bound as closure locals at the use site (the
--- enclosing fn must declare them); the bindings' own clause locals belong to the
--- LIFTED fns, not here, so only the group body's locals are collected here.
--- P1: a group's FUNCTION members are lambda-lifted (their bodies declare their own
--- locals in their own lifted fn), but a nullary VALUE member's rhs is emitted INLINE at
--- the use site — so its locals must be declared HERE, in the enclosing function.
-collectExprLocals (CLetGroup binds body) =
-  map bindName binds
-    ++ flatMap collectLgValLocals binds
-    ++ collectExprLocals body
--- a method dispatched on a projected super dictionary reads it through a local
-collectExprLocals (CMethod _ (ev@(MethodEvidence _ _ (RProj r path) _ _))) =
-  projLocalName r path :: dictLocalNames (receiverEvidence ev :: ev.meContext)
--- an open dictionary the site holds twice is read from a local
-collectExprLocals (CMethod _ ev) =
-  dictLocalNames (receiverEvidence ev :: ev.meContext)
-collectExprLocals (CDict _ routes) = dictLocalNames routes
-collectExprLocals (CStatic e) = collectExprLocals e
-collectExprLocals (CLit _ | CVar _ _ | CLam _ _) = []
-
-collectFieldLocals : CField -> List String
-collectFieldLocals (CField _ _ value) = collectExprLocals value
-
--- P1: the inline-emitted locals of a group's nullary VALUE member (none for a function
--- member — that one is lifted).
-collectLgValLocals : CBind -> List String
-collectLgValLocals (CBind _ [CClause [] rhs] _ _) = collectExprLocals rhs
-collectLgValLocals _ = []
-
-collectStmtLocals : CStmt -> List String
-collectStmtLocals (CSExpr ex) = collectExprLocals ex
-collectStmtLocals (CSLet _ (PVar x _ _) ex) = x :: collectExprLocals ex
-collectStmtLocals (CSLet _ pat ex) = patBinders pat ++ collectExprLocals ex
-collectStmtLocals (CSAssign _ ex) = collectExprLocals ex
-
--- ── W7 scratch-local declarations ────────────────────────────────────────────
--- The range/index/slice/record-update/array-extern/divisor-guard codegen uses
--- depth-keyed scratch locals ($__rli<d> etc.) with specific WAT types (i32 counters,
--- (ref $arr) array temps, (ref eq) accumulators).  Each site names its local through
--- `w7Local`, which records the name in the `w7Used` of the function being emitted,
--- and a function declares exactly the W7 locals its own body recorded.  A local is a
--- stack slot in every frame of its function on some engines (Firefox), so declaring
--- every W7 local in every function multiplied frame sizes and overflowed deep but
--- legitimate recursion (#3882).
-
--- the `$`-prefixed name of the W7 scratch local `stem` at depth suffix `sfx`, recorded
--- as referenced by the function being emitted.
-w7Local : Prog -> WN.WasmGeneratedFamily -> Int -> String
-w7Local prog family depth =
-  let name = WN.wasmName (WN.WSyntheticLocal family depth)
-  let ctx = progFnCtx prog
-  ctx.w7Used := omInsert name depth !ctx.w7Used
-  "$" ++ name
-
--- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, in
--- depth-major then `w7LocalKinds` order.
-w7LocalDecls : Prog -> List String
-w7LocalDecls prog =
-  let used = (progFnCtx prog).w7Used.value
-  if omSize used == 0 then
-    []
-  else
-    flatMap (d => w7LocalsAtDepth used d) (range 0 (1 + foldMaxI (values used)))
-
-w7LocalsAtDepth : OrdMap Int -> Int -> List String
-w7LocalsAtDepth used d =
-  flatMap
-    ((family, ty) =>
-      let name = WN.wasmName (WN.WSyntheticLocal family d)
-      if omHasKey name used then ["(local $\{name} \{ty})"] else [])
-    w7LocalKinds
-
--- the divisor-guard scratch local of a concrete `/`/`%` at depth `d`.
-divrLocal : Prog -> Int -> String
-divrLocal prog d = w7Local prog WN.W7Divr d
-
--- every W7 scratch local's name stem and WAT type, in declaration order.
-w7LocalKinds : List (WN.WasmGeneratedFamily, String)
-w7LocalKinds = [
-  -- the scrutinee or focus a match stashes at its nesting depth, and the value of
-  -- a pattern guard.
-  (WN.WScratch, "(ref eq)"),
-  (WN.WGuard, "(ref eq)"),
-  (WN.W7Rlacc, "(ref eq)"),
-  (WN.W7Rli, "i64"),
-  (WN.W7Rllo, "i64"),
-  (WN.W7Raarr, "(ref null $arr)"),
-  (WN.W7Rai, "i32"),
-  (WN.W7Ralo, "i64"),
-  (WN.W7Racnt, "i64"),
-  (WN.W7Ixarr, "(ref null $arr)"),
-  (WN.W7Ixi, "i32"),
-  (WN.W7Slsrc, "(ref null $arr)"),
-  (WN.W7Sldst, "(ref null $arr)"),
-  (WN.W7Sllo, "i32"),
-  (WN.W7Sllen, "i32"),
-  -- W10 array-intrinsic-extern scratch (loop counter, size, result array, list cursor,
-  -- closure/init value) for arrayMake/arrayMakeWith/arrayFromList/arraySetUnsafe.
-  (WN.W7Aexi, "i32"),
-  (WN.W7Aexn, "i32"),
-  (WN.W7Aexarr, "(ref null $arr)"),
-  (WN.W7Aexlst, "(ref eq)"),
-  (WN.W7Aexf, "(ref eq)"),
-  (WN.W7Aexv, "(ref eq)"),
-  -- stage-B: i64 bit accumulator for floatToBytes64/bytesToFloat64 reinterpret.
-  (WN.W7Aexbits, "i64"),
-  -- the record/variant update base (emitUpdateCopy).
-  (WN.W7Rub, "(ref eq)"),
-  -- the argument array of an application whose head runs after it (emitLateHeadApp).
-  (WN.W7Oargs, "(ref null $argarr)"),
-  -- B5: the i64 divisor-guard scratch for a concrete-Int `/`/`%`.
-  (WN.W7Divr, "i64"),
-  (WN.WTrapOperand, "(ref eq)"),
-]
-
--- an arm contributes its pattern's bound vars + its body's locals + guard locals.
-collectArmLocals : CArm -> List String
-collectArmLocals (CArm pat guards body) =
-  patBinders pat ++ flatMap collectGuardLocals guards ++ collectExprLocals body
-collectArmLocals (CArmAlt pat guards _) =
-  patBinders pat ++ flatMap collectGuardLocals guards
-
-collectGuardLocals : CGuard -> List String
-collectGuardLocals (CGBool g) = collectExprLocals g
--- The guard stash local is the slot emitGuardChainRef evaluates the RHS into before
--- refutably matching `p` against it — declared here so it rides the normal body-local
--- path (`dedup` collapses the repeats when a function has several such guards).
-collectGuardLocals (CGBind p e) = patBinders p ++ collectExprLocals e
 
 -- ── operator tables (both modes) ─────────────────────────────────────────────
 
@@ -8591,140 +8300,6 @@ branchOrdMapGoW prog ((CTBranch h sub) :: rest) m = match conHeadInfo h
 -- the branch whose head's ordinal is k (for the br_table slot).
 branchForOrdinal : OrdMap CTBranch -> Int -> Option CTBranch
 branchForOrdinal bmap k = omLookup (intToString k) bmap
-
--- ── scratch locals for match scrutinee/focus stashes ─────────────────────────
--- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`:
--- emitDecisionRef at depth d uses local d and emits its tree at d+1, and
--- emitConSwitchRef at depth d uses local d and emits its subtrees at d+1.  A
--- destructuring `let` stashes above every local its right side uses, which
--- `maxIndexAt` answers.
-
--- the highest scratch-local index used emitting `e` at depth `d`.  Returns d-1 as a
--- "nothing used here" sentinel (so `+1` gives d, i.e. no extra slot).
-maxIndexAt : CExpr -> Int -> Int
-maxIndexAt (CDecision scrut arms tree) d =
-  let scrutI = maxIndexAt scrut d
-  let treeI = maxIndexTree tree (d + 1)
-  let armDepth = d + 1 + treeSwitchNesting tree
-  let armsI = foldMaxI (map (a => maxIndexAtArm a armDepth) arms)
-  maxI d (maxI scrutI (maxI treeI armsI))
-maxIndexAt (CMatch scrut arms) d =
-  let scrutI = maxIndexAt scrut d
-  let armsI = foldMaxI (map (a => maxIndexAtArm a (d + 1)) arms)
-  maxI d (maxI scrutI armsI)
-maxIndexAt (CIf c t f) d =
-  maxI (maxIndexAt c d) (maxI (maxIndexAt t d) (maxIndexAt f d))
-maxIndexAt (CLet _ pat a b) d =
-  maxI (letStashIndex pat a d) (maxI (maxIndexAt a d) (maxIndexAt b d))
--- a `/` or `%` stashes its divisor in `$__divr<d>` (emitDivZeroGuard), so like the
--- four nodes below it counts `d` even over leaf operands.
-maxIndexAt (CBinPrim op a b _ _) d =
-  let sub = maxI (maxIndexAt a d) (maxIndexAt b d)
-  if op == "/" || op == "%" then maxI d sub else sub
-maxIndexAt (CUnOp _ a _ _) d = maxIndexAt a d
-maxIndexAt (app@(CApp f args _)) d = match fileBoundW app
-  Some (g, body, _) => maxI (maxIndexAt g d) (maxIndexAt body d)
-  None => foldMaxI (maxIndexAt f d :: map (a => maxIndexAt a d) args)
-maxIndexAt (CBlock stmts) d = foldMaxI (map (s => maxIndexAtStmt s d) stmts)
--- a let-group's BODY and the rhs of a nullary VALUE member are emitted at this same
--- depth `d` at the use site; function members are lifted and have their own locals.
-maxIndexAt (CLetGroup binds body) d =
-  foldMaxI (maxIndexAt body d :: map (b => maxIndexAtLgVal b d) binds)
--- compound value nodes emit their sub-expressions at depth `d` (no own stash slot);
--- descend so a scratch-using element (e.g. array index/slice, a nested match) is counted.
-maxIndexAt (CTuple es) d = foldMaxI (map (x => maxIndexAt x d) es)
-maxIndexAt (CList es) d = foldMaxI (map (x => maxIndexAt x d) es)
-maxIndexAt (CArray es) d = foldMaxI (map (x => maxIndexAt x d) es)
-maxIndexAt (CRecord _ fields) d =
-  foldMaxI (map (x => maxIndexAt (cFieldExpr x) d) fields)
--- CRecordUpdate/CVariantUpdate stash the base in $__rub<d> at their own emit site
--- and emit their override exprs at d+1 (emitUpdateCopy).
-maxIndexAt (CRecordUpdate _ b fields) d =
-  maxI
-    d
-    (maxI
-      (maxIndexAt b d)
-      (foldMaxI (map (x => maxIndexAt (cFieldExpr x) (d + 1)) fields)))
-maxIndexAt (CVariantUpdate _ b fields) d =
-  maxI
-    d
-    (maxI
-      (maxIndexAt b d)
-      (foldMaxI (map (x => maxIndexAt (cFieldExpr x) (d + 1)) fields)))
-maxIndexAt (CFieldAccess e1 _ _ _) d = maxIndexAt e1 d
--- These four nodes each allocate depth-`d` scratch locals ($__rl*/$__ra*/$__ix*/
--- $__sl* at suffix `d`) at their OWN emit site, so they must contribute `d` even
--- when their subexpressions are leaves (which report d-1).
-maxIndexAt (CRangeList lo hi _) d =
-  maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
-maxIndexAt (CRangeArray lo hi _) d =
-  maxI d (maxI (maxIndexAt lo d) (maxIndexAt hi d))
-maxIndexAt (CStatic e) d = maxIndexAt e d
-maxIndexAt _ d = d - 1
-
--- an arm's guards are emitted inside the tree, no deeper than its body.
-maxIndexAtArm : CArm -> Int -> Int
-maxIndexAtArm arm d = foldMaxI (map (e => maxIndexAt e d) (armChildren arm))
-
--- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
--- 1 for its subtrees; an arm body at a leaf is emitted at decision-depth + this).
--- A constructor switch emits its default subtree inside the same tower as its
--- branches, one level deeper (`emitBrTableTower` at d+1); a literal switch emits
--- both at its own depth, so counting the default one level deeper covers both.
-treeSwitchNesting : CTree -> Int
-treeSwitchNesting (CTFail _) = 0
-treeSwitchNesting (CTLeaf _) = 0
-treeSwitchNesting (CTGuard _ fail) = treeSwitchNesting fail
-treeSwitchNesting (CTDrop sub) = treeSwitchNesting sub
-treeSwitchNesting (CTSwitch branches dft) =
-  let bd = foldMaxI (map (b => treeSwitchNesting (branchSub b)) branches)
-  1 + maxI bd (treeSwitchNesting dft)
-
--- P1: scratch depth of a group's nullary VALUE member's inline-emitted rhs (a function
--- member contributes nothing here — it is lifted).
-maxIndexAtLgVal : CBind -> Int -> Int
-maxIndexAtLgVal (CBind _ [CClause [] rhs] _ _) d = maxIndexAt rhs d
-maxIndexAtLgVal _ d = d - 1
-
-maxIndexAtStmt : CStmt -> Int -> Int
-maxIndexAtStmt (CSExpr e) d = maxIndexAt e d
-maxIndexAtStmt (CSLet _ pat e) d = maxI (letStashIndex pat e d) (maxIndexAt e d)
-maxIndexAtStmt (CSAssign _ e) d = maxIndexAt e d
-
--- the scratch-local index a let/block-let with `pat` against RHS `e` (emitted at
--- depth d) needs to stash its RHS, or d-1 (no stash) for a PVar/PWild bind which
--- needs no scratch.  An irrefutable destructure stashes the RHS one slot ABOVE
--- whatever the RHS itself uses, so the stash never collides with the RHS's own
--- scratch and is live only while the sub-patterns extract their fields.
-letStashIndex : Pat -> CExpr -> Int -> Int
-letStashIndex (PVar _ _ _) _ d = d - 1
-letStashIndex PWild _ d = d - 1
-letStashIndex _ e d = maxIndexAt e d + 1
-
--- the highest scratch index used emitting a decision tree at depth d (a CTSwitch
--- stashes the focus at index d and recurses subtrees, the default included, at d+1;
--- leaves/guards emit guards and arm bodies at the same depth, accounted by the arm
--- walk above).
-maxIndexTree : CTree -> Int -> Int
-maxIndexTree (CTFail _) d = d - 1
-maxIndexTree (CTLeaf _) d = d - 1
-maxIndexTree (CTGuard _ fail) d = maxIndexTree fail d
-maxIndexTree (CTDrop sub) d = maxIndexTree sub d
-maxIndexTree (CTSwitch branches dft) d =
-  let bd = foldMaxI (map (b => maxIndexTree (branchSub b) (d + 1)) branches)
-  maxI d (maxI bd (maxIndexTree dft (d + 1)))
-
-branchSub : CTBranch -> CTree
-branchSub (CTBranch _ sub) = sub
-
-foldMaxI : List Int -> Int
-foldMaxI [] = 0
-foldMaxI (x :: xs) = maxI x (foldMaxI xs)
-
-notIn : List String -> String -> Bool
-notIn xs =
-  let names = omFromNames xs omEmpty
-  x => not (omHasKey x names)
 
 runtimeNameW : Prog -> String -> String
 runtimeNameW prog symbol =
