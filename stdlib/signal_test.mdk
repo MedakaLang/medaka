@@ -167,6 +167,35 @@ test "a seventeenth watch is refused, and the others close" = expectAll [
   expectEqual (Ok 0) (run (nested 16)),
 ]
 
+-- A watch whose task is cancelled while it waits inside it.
+cutWatch : Unit -> Async <Clock, Signal | e> (Option (Result IoError Int))
+cutWatch _ = defer
+  stop <- liftIO (_ => newEvent ())
+  until
+    (waitEvent stop)
+    (withWatch
+      [User1]
+      (_ => defer
+        liftIO (_ => setEventInPlace stop)
+        never <- liftIO (_ => newEvent ())
+        awaitAny [waitEvent never]
+        deferPure (Ok 1)))
+
+-- `n` such watches one after another: how many of them were cut.
+cutWatches : Int -> Int -> Async <Clock, Signal | e> Int
+cutWatches 0 cut = deferPure cut
+cutWatches n cut = deferThen (cutWatch ()) (got => cutWatches (n - 1) (if isNone
+  got then
+  cut + 1
+else
+  cut))
+
+test "a watch whose task is cancelled is closed: after seventeen of them, sixteen more open" = expectAll
+  [
+    expectEqual 17 (run (cutWatches 17 0)),
+    expectEqual (Ok 0) (run (nested 16)),
+  ]
+
 test "next begun by a cancelled task leaves a recorded signal for the next one" =
   expectEqual
     (Ok (None, Some (Some User1)))

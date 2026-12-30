@@ -3,6 +3,7 @@ import async.{
   timeout, waitEvent, newEvent, setEventInPlace, awaitAny
 }
 import async as Async
+import int as Int
 import list.{replicate}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
@@ -823,6 +824,144 @@ test "a write begun by a cancelled task sends nothing though the pipe has room" 
           debug sent,
           debug closed,
           drainedText (mapErr debug echoed),
+          debug exited,
+        )
+    _ => fail "the child did not start"
+
+-- A write of its own tag to the child, begun `wait` steps into a region that
+-- is cut after `cut` steps: the tag when the region answered that the write
+-- finished.
+cutWrite : Process p ->
+  Deadline ->
+  (Int, Int) ->
+  Async <Clock, Exec p | e> (Option String)
+cutWrite p deadline (cut, wait) = defer
+  let tag = "[\{debug cut}.\{debug wait}]"
+  stop <- liftIO (_ => newEvent ())
+  spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  answer <- until
+    (waitEvent stop)
+    (deferThen (idle wait) (_ =>
+      writeUntil p (encodeUtf8 tag) deadline CancelToken.never))
+  deferPure (match answer
+    Some (Ok (Written _)) => Some tag
+    _ => None)
+
+-- The answers of `cutWrite` at each of `turns`, the last first.
+cutWrites : Process p ->
+  Deadline ->
+  List (Int, Int) ->
+  Async <Clock, Exec p | e> (List (Option String))
+cutWrites p deadline turns = go turns []
+  where
+    go [] seen = deferPure seen
+    go (at :: rest) seen =
+      deferThen (cutWrite p deadline at) (tag => go rest (tag :: seen))
+
+-- Every cut and start up to 12 steps.  Each tag fits the pipe at once, so a
+-- write has put its whole tag in the pipe or nothing.  What the child echoes
+-- is compared with the tags of the writes that answered: a write that was
+-- cut and still wrote, or one that wrote and was then cut, is a difference.
+test "a pipe write cut at any turn has reached the child exactly when it answered that it finished" =
+  let deadline = run (Deadline.after (millis 5000))
+  let started =
+    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
+  match started
+    Ok (Started p) =>
+      let turns = flatMap (cut => map (wait => (cut, wait)) [0..=12]) [0..=12]
+      let seen = run (cutWrites p deadline turns)
+      let closed = closeStdin p
+      let echoed =
+        run (drainUntil p ChildStdout None deadline CancelToken.never)
+      let exited = run (waitUntil p deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        (
+          Ok ("Drained " ++ fold (acc tag => optionOr "" tag ++ acc) "" seen),
+          True,
+          True,
+          "Ok ()",
+          "Ok (ChildExited (Exited 0))",
+        )
+        (
+          drainedText (mapErr debug echoed),
+          any isSome seen,
+          any isNone seen,
+          debug closed,
+          debug exited,
+        )
+    _ => fail "the child did not start"
+
+-- Busy until `ms` milliseconds after `t0`.
+holdSince : Instant -> Int -> <Clock> Unit
+holdSince t0 ms = go ()
+  where
+    go _ = if toMillis (Instant.elapsed t0) >= ms then () else go ()
+
+-- Three milliseconds of the scheduler's time, then whether `done` is set.
+held : Ref Bool -> <Clock> Bool
+held done =
+  holdSince (Instant.now ()) 3
+  !done
+
+-- Holds the scheduler for three milliseconds in every second round until
+-- `done` is set.  Its loop is two steps, a call and a bind, as the loop of a
+-- write is, so a hold falls between any two looks of a writer, which is time
+-- for a child to empty the pipe.  It never waits, so it ends by itself after
+-- 200 rounds: under a scheduler that ran a task until it waits, nothing
+-- else would ever set `done`.
+pacer : Ref Bool -> Async <Clock | e> Unit
+pacer done = go 200
+  where
+    go =
+      (left => deferThen (liftIO (_ => held done)) (over =>
+        if over || left <= 0 then
+          deferPure ()
+        else
+          go (left - 1))) : Int -> Async <Clock | e> Unit
+
+-- A megabyte written to the end, which a child that was not yet reading
+-- would not allow, and then a write of 4 MiB, 64 chunks, in a region that is
+-- cut a few steps in: whether that write answered.
+pacedWriteCut : Process p -> Deadline -> Async <Clock, Exec p | e> Bool
+pacedWriteCut p deadline = defer
+  _ <- writeUntil p (encodeUtf8 (repeat 1048576 "x")) deadline CancelToken.never
+  done <- liftIO (_ => Ref False)
+  stop <- liftIO (_ => newEvent ())
+  spawn (pacer done)
+  spawn (deferThen (idle 4) (_ => liftIO (_ => setEventInPlace stop)))
+  answer <- until
+    (waitEvent stop)
+    (writeUntil p (encodeUtf8 (repeat 4194304 "x")) deadline CancelToken.never)
+  liftIO (_ => done := True)
+  deferPure (isSome answer)
+
+-- The child counts what it is sent.  With the pacer it has emptied the pipe
+-- by each look of the writer, so the writer never parks and only the test of
+-- each look can end it.  The region is cut within sixteen looks, and a look
+-- writes at most 64 KiB, so more than the first megabyte and one more at the
+-- child is chunks written by a cancelled task.
+test "a pipe write sends no further chunk once its task is cancelled, though the pipe takes every chunk at once" =
+  let deadline = run (Deadline.after (millis 5000))
+  let opts = pipedOptions ["-c", "wc -c"]
+  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
+    Ok (Started p) =>
+      let answered = run (pacedWriteCut p deadline)
+      let closed = closeStdin p
+      let counted =
+        run (drainUntil p ChildStdout None deadline CancelToken.never)
+      let exited = run (waitUntil p deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      let arrived = match counted
+        Ok (Drained b) =>
+          optionOr (0 - 1) (andThen (decodeUtf8 b) (s => Int.parse (trim s)))
+        _ => 0 - 1
+      expectEqual
+        (False, [], "Ok ()", "Ok (ChildExited (Exited 0))")
+        (
+          answered,
+          filter (n => n < 1048576 || n > 2097152) [arrived],
+          debug closed,
           debug exited,
         )
     _ => fail "the child did not start"

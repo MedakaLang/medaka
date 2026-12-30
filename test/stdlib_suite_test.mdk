@@ -192,11 +192,11 @@ suites = [
   ("net/ip_prefix_test", (12, VmAndNative)),
   ("net/socket_addr", (2, VmAndNative)),
   ("net/socket_addr_test", (6, VmAndNative)),
-  ("net_async_cancel_test", (3, NativeCapability)),
+  ("net_async_cancel_test", (7, NativeCapability)),
   ("parser", (35, VmAndNative)),
   ("parser_stack_test", (4, NativeSpeed)),
   ("parser_test", (49, VmAndNative)),
-  ("process_async_test", (12, NativeCapability)),
+  ("process_async_test", (35, NativeCapability)),
   ("process", (1, VmAndNative)),
   ("process_test", (3, NativeCapability)),
   -- The RFC 4648 vectors and the canonical-rejection checks. Neither of the
@@ -302,7 +302,7 @@ suites = [
   ("seq_test", (13, VmAndNative)),
   ("set", (69, VmAndNative)),
   ("set_test", (13, VmAndNative)),
-  ("signal_test", (9, NativeCapability)),
+  ("signal_test", (11, NativeCapability)),
   ("string_stack_test", (1, NativeSpeed)),
   ("string_test", (21, VmAndNative)),
   -- The assertion library every `*_test.mdk` in the tree imports, whose own
@@ -706,7 +706,7 @@ test "stdlib/net/socket_addr.mdk executed >= 2 assertions" =
 test "stdlib/net/socket_addr_test.mdk executed >= 6 assertions" =
   floorExpectation "net/socket_addr_test"
 
-test "stdlib/net_async_cancel_test.mdk executed >= 3 assertions" =
+test "stdlib/net_async_cancel_test.mdk executed >= 7 assertions" =
   floorExpectation "net_async_cancel_test"
 
 test "stdlib/parser.mdk executed >= 35 assertions" = floorExpectation "parser"
@@ -717,7 +717,7 @@ test "stdlib/parser_stack_test.mdk executed >= 4 assertions" =
 test "stdlib/parser_test.mdk executed >= 49 assertions" =
   floorExpectation "parser_test"
 
-test "stdlib/process_async_test.mdk executed >= 12 assertions" =
+test "stdlib/process_async_test.mdk executed >= 35 assertions" =
   floorExpectation "process_async_test"
 
 test "stdlib/base32.mdk executed >= 28 assertions" = floorExpectation "base32"
@@ -959,7 +959,7 @@ test "stdlib/set.mdk executed >= 69 assertions" = floorExpectation "set"
 test "stdlib/set_test.mdk executed >= 13 assertions" =
   floorExpectation "set_test"
 
-test "stdlib/signal_test.mdk executed >= 9 assertions" =
+test "stdlib/signal_test.mdk executed >= 11 assertions" =
   floorExpectation "signal_test"
 
 test "stdlib/string_stack_test.mdk executed >= 1 assertions" =

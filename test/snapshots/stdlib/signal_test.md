@@ -1,5 +1,5 @@
 # META
-source_lines=182
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/signal.mdk`. The program signals itself through `/bin/kill`,
@@ -171,6 +171,35 @@ test "a seventeenth watch is refused, and the others close" = expectAll [
   expectEqual (Ok 0) (run (nested 16)),
 ]
 
+-- A watch whose task is cancelled while it waits inside it.
+cutWatch : Unit -> Async <Clock, Signal | e> (Option (Result IoError Int))
+cutWatch _ = defer
+  stop <- liftIO (_ => newEvent ())
+  until
+    (waitEvent stop)
+    (withWatch
+      [User1]
+      (_ => defer
+        liftIO (_ => setEventInPlace stop)
+        never <- liftIO (_ => newEvent ())
+        awaitAny [waitEvent never]
+        deferPure (Ok 1)))
+
+-- `n` such watches one after another: how many of them were cut.
+cutWatches : Int -> Int -> Async <Clock, Signal | e> Int
+cutWatches 0 cut = deferPure cut
+cutWatches n cut = deferThen (cutWatch ()) (got => cutWatches (n - 1) (if isNone
+  got then
+  cut + 1
+else
+  cut))
+
+test "a watch whose task is cancelled is closed: after seventeen of them, sixteen more open" = expectAll
+  [
+    expectEqual 17 (run (cutWatches 17 0)),
+    expectEqual (Ok 0) (run (nested 16)),
+  ]
+
 test "next begun by a cancelled task leaves a recorded signal for the next one" =
   expectEqual
     (Ok (None, Some (Some User1)))
@@ -219,6 +248,12 @@ test "next begun by a cancelled task leaves a recorded signal for the next one" 
 (DFunDef false "nested" ((PLit (LInt 0))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit (LInt 0)))))
 (DFunDef false "nested" ((PVar "n")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EVar "nested") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
 (DTest false "a seventeenth watch is refused, and the others close" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))) (EMatch (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 17)))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "expectEqual") (EVar "ResourceBusy")) (EFieldAccess (EVar "e") "kind"))) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "17 watches opened"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))
+(DTypeSig false "cutWatch" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "cutWatch" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ELit (LInt 1))))))))))))))))
+(DTypeSig false "cutWatches" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyCon "Int")))))
+(DFunDef false "cutWatches" ((PLit (LInt 0)) (PVar "cut")) (EApp (EVar "deferPure") (EVar "cut")))
+(DFunDef false "cutWatches" ((PVar "n") (PVar "cut")) (EApp (EApp (EVar "deferThen") (EApp (EVar "cutWatch") (ELit LUnit))) (ELam ((PVar "got")) (EApp (EApp (EVar "cutWatches") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EIf (EApp (EVar "isNone") (EVar "got")) (EBinOp "+" (EVar "cut") (ELit (LInt 1))) (EVar "cut"))))))
+(DTest false "a watch whose task is cancelled is closed: after seventeen of them, sixteen more open" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 17))) (EApp (EVar "run") (EApp (EApp (EVar "cutWatches") (ELit (LInt 17))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))
 (DTest false "next begun by a cancelled task leaves a recorded signal for the next one" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EVar "None") (EApp (EVar "Some") (EApp (EVar "Some") (EVar "User1")))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitRead") (EFieldAccess (EVar "watch") "fd"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "cancelledBefore") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "timeout") (EApp (EVar "seconds") (ELit (LInt 5)))) (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "kept")) (EApp (EVar "deferPure") (EApp (EVar "Ok") (ETuple (EVar "cut") (EVar "kept")))))))))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -255,4 +290,10 @@ test "next begun by a cancelled task leaves a recorded signal for the next one" 
 (DFunDef false "nested" ((PLit (LInt 0))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit (LInt 0)))))
 (DFunDef false "nested" ((PVar "n")) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EVar "nested") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
 (DTest false "a seventeenth watch is refused, and the others close" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))) (EMatch (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 17)))) (arm (PCon "Err" (PVar "e")) () (EApp (EApp (EVar "expectEqual") (EVar "ResourceBusy")) (EFieldAccess (EVar "e") "kind"))) (arm (PCon "Ok" PWild) () (EApp (EVar "fail") (ELit (LString "17 watches opened"))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))
+(DTypeSig false "cutWatch" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Int"))))))
+(DFunDef false "cutWatch" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ELit (LInt 1))))))))))))))))
+(DTypeSig false "cutWatches" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyCon "Int")))))
+(DFunDef false "cutWatches" ((PLit (LInt 0)) (PVar "cut")) (EApp (EMethodRef "deferPure") (EVar "cut")))
+(DFunDef false "cutWatches" ((PVar "n") (PVar "cut")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "cutWatch") (ELit LUnit))) (ELam ((PVar "got")) (EApp (EApp (EVar "cutWatches") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EIf (EApp (EVar "isNone") (EVar "got")) (EBinOp "+" (EVar "cut") (ELit (LInt 1))) (EVar "cut"))))))
+(DTest false "a watch whose task is cancelled is closed: after seventeen of them, sixteen more open" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (ELit (LInt 17))) (EApp (EVar "run") (EApp (EApp (EVar "cutWatches") (ELit (LInt 17))) (ELit (LInt 0))))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ELit (LInt 0)))) (EApp (EVar "run") (EApp (EVar "nested") (ELit (LInt 16))))))))
 (DTest false "next begun by a cancelled task leaves a recorded signal for the next one" (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (ETuple (EVar "None") (EApp (EVar "Some") (EApp (EVar "Some") (EVar "User1")))))) (EApp (EVar "run") (EApp (EApp (EVar "withWatch") (EListLit (EVar "User1"))) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sending") (ELit (LString "USR1")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitRead") (EFieldAccess (EVar "watch") "fd"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "cancelledBefore") (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "timeout") (EApp (EVar "seconds") (ELit (LInt 5)))) (EApp (EVar "next") (EVar "watch")))) (ELam ((PVar "kept")) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (ETuple (EVar "cut") (EVar "kept")))))))))))))))))
