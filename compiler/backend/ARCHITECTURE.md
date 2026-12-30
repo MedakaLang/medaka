@@ -62,6 +62,18 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_let_groups.mdk` | The closures a group of local functions becomes on Wasm: the order they are built in, what each holds, and which are constants of the module | `planLgCycles` |
 | `wasm_repr.mdk` | WasmGC physical value representations and typed local-slot accessors; no traversal or explicit imports | `WasmRepr`, `WasmValue`, `LocalSlot` |
 | `wasm_preamble.mdk` | The fixed lines heading every WAT module, as helper blocks; the registry is seeded from the `HelperManifest` rows in `wasm_demand.mdk` (`helperManifest`), which state per block the functions it defines, external calls and counted named type/global Uses, so a helper call is judged without reading helper text | `declarePlannedHelpers`, `checkPlannedHelperUses`, `plannedHelperBlock` |
+| `wasm_preamble_text.mdk` | Leaf. What a helper's text is written with: a call of another helper, and constant text | `WatCall`, `textWords`, `asciiTrapBytesW` |
+| `wasm_preamble_closures.mdk` | The closure cell types, and applying a closure to any number of operands | `closTypeLines`, `closApplyLines` |
+| `wasm_preamble_traps.mdk` | Writing a coded error and its place, and the checks of a size or an offset | `siteRuntimeLines`, `argCheckRuntimeLines` |
+| `wasm_preamble_ints.mdk` | The two forms of an `Int`, its checked arithmetic, and the `U64`/`I64` kernels | `ioRuntimeLines`, `intRuntimeLines` |
+| `wasm_preamble_values.mdk` | Operators over operands whose type is not known until run time | `valueEqRuntimeLines`, `valueAddRuntimeLines`, `appendRuntimeLines` |
+| `wasm_preamble_strings.mdk` | The string type and the string externs' operations | `strTypeLines`, `strLeafRuntimeLines`, `strSearchRuntimeLines` |
+| `wasm_preamble_chars.mdk` | UTF-8, character classes and codes | `utf8LossyRuntimeLines`, `strCodecRuntimeLines` |
+| `wasm_preamble_floats.mdk` | Float conversions, remainder and text | `floatRuntimeLines`, `floatRemRuntimeLines` |
+| `wasm_preamble_random.mdk` | The random generator and the hashes | `rngRuntimeLines`, `hashRuntimeLines` |
+| `wasm_preamble_bytes.mdk` | Byte blocks and SHA-256 | `byteBlockRuntimeLines` |
+| `wasm_preamble_host.mdk` | The module's side of the host's files, environment, arguments and standard input | `ioPushPathLines`, `ioResultLines`, `ioReadFileLines` |
+| `wasm_preamble_js.mdk` | The wrapper of a user's `js` binding | `jsffiWrapperLines`, `jsCrossableHead` |
 | `wasm_reach.mdk` | The shared reachability as the Wasm modules route's own Core pass, `wasm-reach` | `wasmReachPass`, `buildEmitPlanReached` |
 | `bc_emit.mdk` | Checked Core to bytecode for a module, a closed program or a program linked against package exports | `emitObject`, `emitProgramObject`, `emitProgramObjectLinked` |
 | `wasm_file_grants.mdk` | Wasm file-capability prerequisites on the elaborated AST, shared with the in-browser compiler | `moduleGrantDiags` |

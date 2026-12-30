@@ -76,7 +76,7 @@ public export data WasmEmit = WasmEmit {
   trapMsgIds : Ref (OrdMap Int),
   trapMsgFns : Ref (List String),
   -- the checked `Int` operators and `Int` shifts this emission called, by helper
-  -- name (`add`, `left`, ...), for `intRuntimeLines` (wasm_preamble.mdk).
+  -- name (`add`, `left`, ...), for `intRuntimeLines` (wasm_preamble_ints.mdk).
   intRtUsed : Ref (List String),
   useEPut : Ref Bool,
   useDivGuard : Ref Bool,
