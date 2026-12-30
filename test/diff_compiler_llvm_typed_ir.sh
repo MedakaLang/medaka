@@ -62,7 +62,7 @@ set -u
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 EMITBIN="$ROOT/test/bin/llvm_emit_typed_main"
-EMITTER="$ROOT/compiler/backend/llvm_emit.mdk"
+BACKEND="$ROOT/compiler/backend"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
 FIXDIR="$ROOT/test/llvm_fixtures_typed"
 RT="$ROOT/runtime/medaka_rt.c"
@@ -99,9 +99,9 @@ fi
 # X-N.H2 structural ratchet: every mutable physical cell belongs to `Emit`, whose
 # fields are indented. A top-level Ref declaration reintroduces process-global
 # emission state and must fail before an output golden can normalize it away.
-if LC_ALL=C grep -En '^(export[[:space:]]+)?[[:alnum:]_]+[[:space:]]*:[[:space:]]*Ref([[:space:](]|$)' "$EMITTER" \
-  || LC_ALL=C grep -En '^[[:alnum:]_]+[[:space:]]*=[[:space:]]*Ref([[:space:](]|$)' "$EMITTER"; then
-  echo 'FAIL: compiler/backend/llvm_emit.mdk declares module-level Ref state; move it into Emit'
+if LC_ALL=C grep -En '^(export[[:space:]]+)?[[:alnum:]_]+[[:space:]]*:[[:space:]]*Ref([[:space:](]|$)' "$BACKEND"/llvm_emit*.mdk \
+  || LC_ALL=C grep -En '^[[:alnum:]_]+[[:space:]]*=[[:space:]]*Ref([[:space:](]|$)' "$BACKEND"/llvm_emit*.mdk; then
+  echo 'FAIL: a compiler/backend/llvm_emit*.mdk module declares module-level Ref state; move it into Emit'
   exit 1
 fi
 printf 'checked LLVM physical-state ownership (no module-level Ref declarations)\n'
