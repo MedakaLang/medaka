@@ -88,29 +88,34 @@ theorem Row.le_sound {B : List Auth} {r s : Row} (h : Row.le B r s = true)
 
 -- What a type means.
 
+/-- What each type variable stands for: any set of values. -/
+abbrev TEnv := Nat → Val → Prop
+
 /-- The values of a type.  A function's values are those every call of which, at any
-    fuel, asks only for what the row admits and gives a value of the result type. -/
-def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) : Ty → Val → Prop
+    fuel, asks only for what the row admits and gives a value of the result type.
+    A type variable has the values its environment gives it. -/
+def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) (ρ : TEnv) : Ty → Val → Prop
   | .unit, v => v = .unit
   | .str q, v => ∃ s, v = .str s ∧ (q.eval δ).den s
-  | .arr a r b, v => ∀ arg, V P δ η a arg → ∀ n,
+  | .arr a r b, v => ∀ arg, V P δ η ρ a arg → ∀ n,
       (∀ ev, ev ∈ (apply P n v arg).2 → (r.eval δ η).admits ev) ∧
-      (∀ w, (apply P n v arg).1 = .ok w → V P δ η b w)
+      (∀ w, (apply P n v arg).1 = .ok w → V P δ η ρ b w)
+  | .tvar k, v => ρ k v
 
 /-- A term run in an environment: at any fuel its trace is within the row and its
     value, if it gives one, is of the type. -/
-def E (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) (t : Ty) (r : Row)
+def E (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) (ρ : TEnv) (t : Ty) (r : Row)
     (env : List Val) (e : Tm) : Prop :=
   ∀ n, (∀ ev, ev ∈ (eval P n env e).2 → (r.eval δ η).admits ev) ∧
-    (∀ w, (eval P n env e).1 = .ok w → V P δ η t w)
+    (∀ w, (eval P n env e).1 = .ok w → V P δ η ρ t w)
 
 -- Subtyping.
 
 theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
-    (η : Nat → CRow) :
+    (η : Nat → CRow) (ρ : TEnv) :
     ∀ (t1 t2 : Ty),
-      (Ty.subP B true t1 t2 = true → ∀ v, V P δ η t1 v → V P δ η t2 v) ∧
-      (Ty.subP B false t1 t2 = true → ∀ v, V P δ η t2 v → V P δ η t1 v) := by
+      (Ty.subP B true t1 t2 = true → ∀ v, V P δ η ρ t1 v → V P δ η ρ t2 v) ∧
+      (Ty.subP B false t1 t2 = true → ∀ v, V P δ η ρ t2 v → V P δ η ρ t1 v) := by
   intro t1
   induction t1 with
   | unit =>
@@ -121,6 +126,7 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     cases t2 with
     | unit => simp [Ty.subP]
     | arr a r b => simp [Ty.subP]
+    | tvar k => simp [Ty.subP]
     | str q2 =>
       constructor
       · intro h v hv
@@ -136,6 +142,7 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
     cases t2 with
     | unit => simp [Ty.subP]
     | str q => simp [Ty.subP]
+    | tvar k => simp [Ty.subP]
     | arr a2 r2 b2 =>
       constructor
       · intro h v hv
@@ -155,14 +162,24 @@ theorem Ty.subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
         exact ⟨fun ev hev => Row.le_sound hr hδ η ev (htr ev hev),
                fun w hw => (ihb b2).2 hb w (hres w hw)⟩
 
+  | tvar j =>
+    intro t2
+    cases t2 with
+    | tvar k =>
+      simp only [Ty.subP, beq_iff_eq]
+      exact ⟨fun h v hv => by subst h; exact hv, fun h v hv => by subst h; exact hv⟩
+    | unit => simp [Ty.subP]
+    | str q => simp [Ty.subP]
+    | arr a r b => simp [Ty.subP]
+
 theorem Ty.sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
-    (η : Nat → CRow) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
-    (hv : V P δ η t1 v) : V P δ η t2 v :=
-  (Ty.subP_sound P hδ η t1 t2).1 h v hv
+    (η : Nat → CRow) (ρ : TEnv) {t1 t2 : Ty} (h : Ty.sub B t1 t2 = true) (v : Val)
+    (hv : V P δ η ρ t1 v) : V P δ η ρ t2 v :=
+  (Ty.subP_sound P hδ η ρ t1 t2).1 h v hv
 
 theorem Ty.meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
-    (η : Nat → CRow) {a1 a2 a : Ty} (h : Ty.meet B a1 a2 = some a) :
-    (∀ v, V P δ η a v → V P δ η a1 v) ∧ (∀ v, V P δ η a v → V P δ η a2 v) := by
+    (η : Nat → CRow) (ρ : TEnv) {a1 a2 a : Ty} (h : Ty.meet B a1 a2 = some a) :
+    (∀ v, V P δ η ρ a v → V P δ η ρ a1 v) ∧ (∀ v, V P δ η ρ a v → V P δ η ρ a2 v) := by
   unfold Ty.meet at h
   split at h
   · rename_i heq
@@ -172,17 +189,25 @@ theorem Ty.meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ
   · split at h
     · rename_i hs
       cases h
-      exact ⟨fun v hv => hv, fun v hv => Ty.sub_sound P hδ η hs v hv⟩
+      exact ⟨fun v hv => hv, fun v hv => Ty.sub_sound P hδ η ρ hs v hv⟩
     · split at h
       · rename_i hs
         cases h
-        exact ⟨fun v hv => Ty.sub_sound P hδ η hs v hv, fun v hv => hv⟩
-      · cases h
+        exact ⟨fun v hv => Ty.sub_sound P hδ η ρ hs v hv, fun v hv => hv⟩
+      · split at h
+        · cases h
+          exact ⟨fun v hv => by
+                   obtain ⟨s, hs, hd⟩ := hv
+                   exact ⟨s, hs, (ATm.inter_sound hd).1⟩,
+                 fun v hv => by
+                   obtain ⟨s, hs, hd⟩ := hv
+                   exact ⟨s, hs, (ATm.inter_sound hd).2⟩⟩
+        · cases h
 
 theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
-    (η : Nat → CRow) :
+    (η : Nat → CRow) (ρ : TEnv) :
     ∀ (t1 t2 t : Ty), Ty.lub B t1 t2 = some t →
-      (∀ v, V P δ η t1 v → V P δ η t v) ∧ (∀ v, V P δ η t2 v → V P δ η t v) := by
+      (∀ v, V P δ η ρ t1 v → V P δ η ρ t v) ∧ (∀ v, V P δ η ρ t2 v → V P δ η ρ t v) := by
   intro t1
   induction t1 with
   | unit =>
@@ -205,12 +230,13 @@ theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ 
     cases t2 with
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
+    | tvar k => simp [Ty.lub] at h
     | arr a2 r2 b2 =>
       simp only [Ty.lub] at h
       split at h
       · rename_i a b hm hb
         cases h
-        obtain ⟨m1, m2⟩ := Ty.meet_sound P hδ η hm
+        obtain ⟨m1, m2⟩ := Ty.meet_sound P hδ η ρ hm
         obtain ⟨h1, h2⟩ := ihb b2 b hb
         constructor
         · intro v hv arg harg n
@@ -223,7 +249,23 @@ theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ 
                  fun w hw => h2 w (hres w hw)⟩
       · cases h
 
--- Substitution: a use of a function reads its type with the use's authorities and rows.
+  | tvar j =>
+    intro t2 t h
+    cases t2 with
+    | tvar k =>
+      simp only [Ty.lub] at h
+      split at h
+      · rename_i hjk
+        cases h
+        subst hjk
+        exact ⟨fun v hv => hv, fun v hv => hv⟩
+      · cases h
+    | unit => simp [Ty.lub] at h
+    | str q => simp [Ty.lub] at h
+    | arr a r b => simp [Ty.lub] at h
+
+-- Substitution: a use of a function reads its type with the use's authorities, rows
+-- and types.
 
 theorem ATm.subst_eval (σ : List ATm) (δ : Nat → Auth) (q : ATm) :
     (q.subst σ).eval δ = q.eval (fun k => (σ.getD k ATm.bot).eval δ) := by
@@ -282,11 +324,12 @@ theorem Row.subst_admits (σa : List ATm) (σr : List Row) (δ : Nat → Auth) (
         · exact Or.inl (Or.inr ⟨k, hk, h'⟩)
         · exact Or.inr ⟨j, ⟨k, hk, hj⟩, h'⟩
 
-theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat → Auth)
-    (η : Nat → CRow) :
+theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (σt : List Ty) (δ : Nat → Auth)
+    (η : Nat → CRow) (ρ : TEnv) :
     ∀ (t : Ty) (v : Val),
-      V P δ η (t.subst σa σr) v ↔
-        V P (fun k => (σa.getD k ATm.bot).eval δ) (fun k => (σr.getD k Row.empty).eval δ η) t v := by
+      V P δ η ρ (t.subst σa σr σt) v ↔
+        V P (fun k => (σa.getD k ATm.bot).eval δ) (fun k => (σr.getD k Row.empty).eval δ η)
+          (fun k => V P δ η ρ ((σt[k]?).getD (.tvar k))) t v := by
   intro t
   induction t with
   | unit => intro v; simp [Ty.subst, V]
@@ -303,6 +346,7 @@ theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat �
       obtain ⟨htr, hres⟩ := h arg ((iha arg).mp harg) n
       exact ⟨fun ev hev => (Row.subst_admits σa σr δ η r ev).mpr (htr ev hev),
              fun w hw => (ihb w).mpr (hres w hw)⟩
+  | tvar k => intro v; exact Iff.rfl
 
 theorem boundsOk_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) :
     ∀ (as : List ATm) (bs : List Auth), boundsOk B as bs = true →

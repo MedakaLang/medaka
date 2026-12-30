@@ -42,10 +42,12 @@ inductive Ty where
   | unit
   | str (q : ATm)
   | arr (a : Ty) (r : Row) (b : Ty)
+  | tvar (k : Nat)
   deriving DecidableEq, Repr
 
 /-- Explicit terms.  Variables are de Bruijn indices; every binder is annotated and
-    every use of a top-level function writes what its variables stand for. -/
+    every use of a top-level function writes what its variables stand for: the
+    authorities, the rows and the types. -/
 inductive Tm where
   | var (i : Nat)
   | unit
@@ -55,12 +57,13 @@ inductive Tm where
   | app (f a : Tm)
   | letE (a b : Tm)
   | ite (c a b : Tm)
-  | fn (f : Nat) (as : List ATm) (rs : List Row)
+  | fn (f : Nat) (as : List ATm) (rs : List Row) (ts : List Ty)
   | read (a : Tm)
   | print (a : Tm)
   deriving Repr
 
-/-- A top-level function `f [κ̄ ≤ bounds] [μ̄] (x : param) : ⟨row⟩ res = body`. -/
+/-- A top-level function `f [κ̄ ≤ bounds] [μ̄] [ᾱ] (x : param) : ⟨row⟩ res = body`.
+    Its type variables are the ones its signature names. -/
 structure FunDef where
   bounds : List Auth
   param : Ty
@@ -81,10 +84,12 @@ def Row.subst (σa : List ATm) (σr : List Row) (r : Row) : Row :=
    r.out || r.tail.any (fun k => (σr.getD k Row.empty).out),
    r.tail.flatMap (fun k => (σr.getD k Row.empty).tail)⟩
 
-def Ty.subst (σa : List ATm) (σr : List Row) : Ty → Ty
+/-- A type variable a use gives no type for stays as it is. -/
+def Ty.subst (σa : List ATm) (σr : List Row) (σt : List Ty) : Ty → Ty
   | .unit => .unit
   | .str q => .str (q.subst σa)
-  | .arr a r b => .arr (a.subst σa σr) (r.subst σa σr) (b.subst σa σr)
+  | .arr a r b => .arr (a.subst σa σr σt) (r.subst σa σr) (b.subst σa σr σt)
+  | .tvar k => (σt[k]?).getD (.tvar k)
 
 -- Values and the run.
 
@@ -150,7 +155,7 @@ def eval (P : List FunDef) : Nat → List Val → Tm → Res × List Ev
       (r, t1 ++ t2)
     | (.ok _, t1) => (.stuck, t1)
     | (r, t1) => (r, t1)
-  | _ + 1, _, .fn f _ _ => (.ok (.fclo f), [])
+  | _ + 1, _, .fn f _ _ _ => (.ok (.fclo f), [])
   | n + 1, env, .read a =>
     match eval P n env a with
     | (.ok (.str p), t1) => (.ok (.str []), t1 ++ [.read p])

@@ -18,7 +18,7 @@
 2107	wrong-rule	awaits:data	-	-	a field under a higher-kinded head was taken as covariant
 2111	misapplied	yes	h2111	T-EFFECT-LAUNDER	a label outside the written ones was accepted when the row ended in a variable (callers saw the inferred row)
 2122	misapplied	awaits:data	-	-	the table of guaranteed row labels ignored polarity and reachability
-2557	misapplied	awaits:polymorphism	-	-	two closed rows that differ were unified through a generic function
+2557	misapplied	yes	h2557	T-EFFECT-LEAK	two closed rows that differ were unified through a generic function
 3328	misapplied	awaits:lazy-values	-	-	a top-level value dropped the row of its right-hand side
 3382	wrong-rule	yes	h3382	T-AUTHORITY	a row filled from the first argument at each call was trusted and the body never held to it
 3496	wrong-rule	yes	h3496	T-EFFECT-LEAK	an append kept the authority of an exact left operand

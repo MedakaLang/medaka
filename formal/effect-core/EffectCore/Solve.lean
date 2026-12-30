@@ -5,9 +5,11 @@
   whose signature has variables; the checker (`infer`) reads both from the term.
   `solve` finds them.  Each becomes a type whose authorities and rows are unknown,
   the comparisons the checker would make become lower bounds on the unknowns, and
-  the least solution is written into the term.  A local `let` of a lambda, of a
-  function's name or of a variable is first written once for each of its uses
-  (`dup`, within the limits it states), so each use has its own type.
+  the least solution is written into the term.  A type a use writes for a type
+  variable keeps its shape: only the authorities and rows in it are unknown.  A
+  local `let` of a lambda, of a function's name or of a variable is first written once
+  for each of its uses (`dup`, within the limits it states), so each use has its own
+  type.
 
   Nothing here is proved and nothing proved depends on it.  The term `solve` returns
   goes to the checker, which alone says whether the function is accepted: a solution
@@ -24,6 +26,12 @@ open EffectCore
 
 /-- An unknown is a variable from this index up; a function's own variables are below. -/
 def U : Nat := 1000
+
+/-- The type variables a type names. -/
+def tvars : Ty → List Nat
+  | .tvar k => [k]
+  | .arr a _ b => tvars a ++ tvars b
+  | _ => []
 
 /-- The row variables a type names. -/
 def rowVars : Ty → List Nat
@@ -148,6 +156,7 @@ def emit (c : C) : M Unit := modify fun s => { s with cs := c :: s.cs }
 /-- A type of the shape of `t`, every authority and row in it unknown. -/
 def fresh : Ty → M Ty
   | .unit => pure .unit
+  | .tvar k => pure (.tvar k)
   | .str _ => return .str (← newA)
   | .arr a _ b => do
     let a' ← fresh a
@@ -209,14 +218,15 @@ def gen (S : List FunDef) : List Ty → Tm → M (Tm × Ty × Row)
     within true ta t
     within true tb t
     return (.ite c' a' b', t, (rc.join ra).join rb)
-  | _, .fn g as rs => do
+  | _, .fn g as rs ts => do
     match S[g]? with
     | some fd =>
       let sig : Ty := .arr fd.param fd.row fd.res
       let as' ← fd.bounds.mapM fun _ => newA
       let rs' ← (List.range (span (rowVars sig))).mapM fun _ => newR
-      return (.fn g as' rs', sig.subst as' rs', Row.empty)
-    | none => return (.fn g as rs, .unit, Row.empty)
+      let ts' ← (List.range (span (tvars sig))).mapM fun k => fresh (ts.getD k .unit)
+      return (.fn g as' rs' ts', sig.subst as' rs' ts', Row.empty)
+    | none => return (.fn g as rs ts, .unit, Row.empty)
   | Γ, .read a => do
     let (a', ta, r) ← gen S Γ a
     let q := match ta with
@@ -254,12 +264,13 @@ def Sol.row (s : Sol) (r : Row) : Row :=
 
 def Sol.ty (s : Sol) : Ty → Ty
   | .unit => .unit
+  | .tvar k => .tvar k
   | .str q => .str (normA (s.atm q))
   | .arr a r b => .arr (s.ty a) (s.row r) (s.ty b)
 
 def Sol.tm (s : Sol) : Tm → Tm
   | .lam t b => .lam (s.ty t) (s.tm b)
-  | .fn g as rs => .fn g (as.map fun a => normA (s.atm a)) (rs.map s.row)
+  | .fn g as rs ts => .fn g (as.map fun a => normA (s.atm a)) (rs.map s.row) (ts.map s.ty)
   | .app f a => .app (s.tm f) (s.tm a)
   | .letE a b => .letE (s.tm a) (s.tm b)
   | .cat a b => .cat (s.tm a) (s.tm b)

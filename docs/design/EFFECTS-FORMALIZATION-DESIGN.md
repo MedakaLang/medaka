@@ -314,11 +314,33 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    unfinished, on an axiom outside Lean's standard three, and on a corpus entry whose
    verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
    already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.
-   The other 33 wait for a feature of the model, 12 of them for interfaces.
-2. **Stage 2.** Grow the model in the order of 4.1. Each feature lands with its theorems
-   proved again and its corpus entries. My estimate for the whole model is 8,000 to 15,000
-   lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a fifth of the
-   features, and the ones left are heavier.
+   The other 33 waited for a feature of the model.
+2. **Stage 2 (first feature done).** Grow the model in the order of 4.1. Each feature lands
+   with its theorems proved again and its corpus entries. My estimate for the whole model is
+   8,000 to 15,000 lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a
+   fifth of the features, and the ones left are heavier.
+   - Type variables are in, because interfaces need them. A signature may name them and a
+     use of the function writes a type for each. A variable stands for any set of values,
+     so `program_sound` holds whatever they stand for. The corpus gains #2557, two rows that
+     differ unified through a generic function, so 32 holes wait now, 12 of them for
+     interfaces. The model with frames does not cover generic functions yet.
+   - The generator builds generic functions (a parameter of a variable type, a callback
+     over one, a thunk) and uses of them. Of 60,000 programs (seeds 1000 to 60999), 30,119
+     have one. Among those, both accept 13,369 and both refuse 15,799; 7,842 have a run
+     that leaves its row, and the compiler accepts none of them. Over the 60,000 it
+     accepts no program the model refuses. A second range, 20,000 from seed 910000000,
+     gives the same two zeros. Of the 80,000, 13 are refused outside the effect rules:
+     an append whose operands have a type nothing settles is handed to a generic function,
+     and the compiler cannot say which `++` is meant.
+   - A review found the drivers of the first version handing over arguments outside the
+     signatures: the substitution that filled in a type variable also erased the
+     authority and the row variables. Both sides then refused every program with a
+     bounded binder, 17,249 of the 60,000, for a driver's sake, and the run was green.
+     With the drivers mended both accept 5,278 of those. The script now fails when in
+     more than 1 case in 100 the model accepts every function and refuses a driver.
+   - Two disagreements on the way were the model's: an `if` between two functions whose
+     text parameters do not compare had no type, and then had the text with no authority
+     where the patterns both write would do (`Ty.meet`, `ATm.inter`).
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,

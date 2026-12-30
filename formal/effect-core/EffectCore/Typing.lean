@@ -15,16 +15,21 @@ def Ty.subP (B : List Auth) : Bool → Ty → Ty → Bool
     Ty.subP B false a1 a2 && Row.le B r1 r2 && Ty.subP B true b1 b2
   | false, .arr a1 r1 b1, .arr a2 r2 b2 =>
     Ty.subP B true a1 a2 && Row.le B r2 r1 && Ty.subP B false b1 b2
+  | _, .tvar j, .tvar k => j == k
   | _, _, _ => false
 
 def Ty.sub (B : List Auth) (t1 t2 : Ty) : Bool := Ty.subP B true t1 t2
 
-/-- The narrower of two parameter types, when one is within the other. -/
+/-- A type within both of two parameter types: the narrower, when one is within the
+    other; of two texts that do not compare, the text of the patterns both write
+    (`ATm.inter`). -/
 def Ty.meet (B : List Auth) (a1 a2 : Ty) : Option Ty :=
   if a1 = a2 then some a1
   else if Ty.sub B a1 a2 then some a1
   else if Ty.sub B a2 a1 then some a2
-  else none
+  else match a1, a2 with
+    | .str q1, .str q2 => some (.str (ATm.inter q1 q2))
+    | _, _ => none
 
 /-- A type both branches of an `if` have.  Of two function types it takes the
     narrower parameter. -/
@@ -35,6 +40,7 @@ def Ty.lub (B : List Auth) : Ty → Ty → Option Ty
     match Ty.meet B a1 a2, Ty.lub B b1 b2 with
     | some a, some b => some (.arr a (r1.join r2) b)
     | _, _ => none
+  | .tvar j, .tvar k => if j = k then some (.tvar j) else none
   | _, _ => none
 
 /-- Each authority a use writes for a function's variable is within that variable's bound. -/
@@ -62,9 +68,9 @@ inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Ro
       HasTy S B Γ c (.str qc) rc → HasTy S B Γ a ta ra → HasTy S B Γ b tb rb →
       Ty.lub B ta tb = some t →
       HasTy S B Γ (.ite c a b) t ((rc.join ra).join rb)
-  | fn {Γ f fd as rs} :
+  | fn {Γ f fd as rs ts} :
       S[f]? = some fd → boundsOk B as fd.bounds = true →
-      HasTy S B Γ (.fn f as rs) ((Ty.arr fd.param fd.row fd.res).subst as rs) Row.empty
+      HasTy S B Γ (.fn f as rs ts) ((Ty.arr fd.param fd.row fd.res).subst as rs ts) Row.empty
   | read {Γ a q r} :
       HasTy S B Γ a (.str q) r →
       HasTy S B Γ (.read a) (.str ATm.top) (r.join ⟨q, false, []⟩)
@@ -118,11 +124,11 @@ def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × R
         | none => none
       | none => none
     | _ => none
-  | _, .fn f as rs =>
+  | _, .fn f as rs ts =>
     match S[f]? with
     | some fd =>
       if boundsOk B as fd.bounds = true then
-        some ((Ty.arr fd.param fd.row fd.res).subst as rs, Row.empty)
+        some ((Ty.arr fd.param fd.row fd.res).subst as rs ts, Row.empty)
       else none
     | none => none
   | Γ, .read a =>
@@ -209,7 +215,7 @@ theorem infer_sound {S : List FunDef} {B : List Auth} :
         · cases h
       · cases h
     · cases h
-  | fn f as rs =>
+  | fn f as rs ts =>
     intro Γ t r h
     simp only [infer] at h
     split at h

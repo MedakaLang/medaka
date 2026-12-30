@@ -1,0 +1,22 @@
+-- MedakaLang/medaka#2557: two closed rows that differ were unified through a generic
+-- function, so a callback run as pure was handed one that prints.
+f1 : Unit -> <Stdout> Unit
+f1 () = println "leaked"
+
+cb2 : (Unit -> <> Unit) -> Int
+cb2 f =
+  let _ = f ()
+  0
+
+cb3 : (Unit -> <Stdout> Unit) -> Int
+cb3 g = 1
+
+coerce : a -> a -> a
+coerce x y = y
+
+hidden : (Unit -> <Stdout> Unit) -> Int
+hidden = coerce cb3 cb2
+
+export
+run : Unit -> Int
+run () = hidden f1

@@ -2,11 +2,12 @@
   Effect Core.  Generated programs for measuring the compiler against the model.
 
   A case is built from a seed: two to five functions, each with a body generated
-  to fit simple types (unit, text, function).  The row and the result type a
+  to fit simple types (unit, text, function, and in about one function in five
+  a type variable its parameter names).  The row and the result type a
   function declares are the ones the model infers for its body when every
   comparison in it is taken as passed (`lax`).  So a signature can already lie
-  where a body passes a value its callee's signature does not take: about three
-  cases in ten whose signatures were left alone are refused by the model.  In
+  where a body passes a value its callee's signature does not take: nearly one
+  case in four whose signatures were left alone is refused by the model.  In
   nearly one case in two, one signature is also narrowed (a mutation).
 
   Each function gets two drivers: it applied to arguments that keep what its
@@ -28,6 +29,7 @@ import EffectCore.Examples
 import EffectCore.Solve
 namespace EffectCore.Gen
 open EffectCore
+open EffectCore.Solve (tvars rowVars span)
 
 -- A small generator of numbers.
 
@@ -63,12 +65,14 @@ inductive Sh where
   | unit
   | str
   | arr (a b : Sh)
+  | tvar (k : Nat)
   deriving DecidableEq, Inhabited
 
 def sh : Ty → Sh
   | .unit => .unit
   | .str _ => .str
   | .arr a _ b => .arr (sh a) (sh b)
+  | .tvar k => .tvar k
 
 /-- `infer` with every comparison taken as passed: the type and the row a term
     would have if what it passes where were accepted. -/
@@ -100,7 +104,8 @@ def lax (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × Row
     | some (_, rc), some (ta, ra), some (tb, rb) =>
       some ((Ty.lub B ta tb).getD ta, (rc.join ra).join rb)
     | _, _, _ => none
-  | _, .fn f as rs => (S[f]?).map fun fd => ((Ty.arr fd.param fd.row fd.res).subst as rs, Row.empty)
+  | _, .fn f as rs ts =>
+    (S[f]?).map fun fd => ((Ty.arr fd.param fd.row fd.res).subst as rs ts, Row.empty)
   | Γ, .read a =>
     match lax S B Γ a with
     | some (.str q, r) => some (.str ATm.top, r.join ⟨q, false, []⟩)
@@ -129,33 +134,143 @@ def spines : Ty → List (List Ty × Ty)
   | .arr a _ b => ([a], b) :: (spines b).map fun (as, r) => (a :: as, r)
   | _ => []
 
+def apps (f : Tm) (args : List Tm) : Tm := args.foldl .app f
+
+/-- `t` with a type for each of its type variables, its authorities and rows as
+    they are.  (`Ty.subst` with no authority and no row written erases the
+    variables of both.) -/
+def atTypes (ts : List Ty) : Ty → Ty
+  | .tvar k => ts.getD k (.tvar k)
+  | .arr a r b => .arr (atTypes ts a) r (atTypes ts b)
+  | t => t
+
+
+/-- What a callee's type variables must be for a type of its to have the shape of
+    `target`: nothing when the shapes differ. -/
+def shMatch : Ty → Ty → List (Nat × Ty) → Option (List (Nat × Ty))
+  | .tvar k, t, bs =>
+    match bs.lookup k with
+    | some t' => if sh t' = sh t then some bs else none
+    | none => some ((k, t) :: bs)
+  | .unit, .unit, bs => some bs
+  | .str _, .str _, bs => some bs
+  | .arr a _ b, .arr a' _ b', bs => (shMatch a a' bs).bind (shMatch b b')
+  | _, _, _ => none
+
 inductive Head where
   | var (i : Nat) (args : List Ty)
-  | fn (g : Nat) (n : Nat)
+  /-- The function `g` applied to `n` arguments, with what the target's shape
+      makes of its type variables. -/
+  | fn (g : Nat) (n : Nat) (binds : List (Nat × Ty))
   deriving Inhabited
 
+/-- Whether `leaf` has a value of the type to give.  Of a type variable there is
+    one only where a variable of that type is in scope, or one that returns it
+    from arguments there are values for. -/
+partial def hasLeaf (Γ : List Ty) (fuel : Nat) : Ty → Bool
+  | .unit => true
+  | .str _ => true
+  | .arr a _ b => hasLeaf (a :: Γ) fuel b
+  | .tvar k =>
+    Γ.any (fun t => sh t = .tvar k) ||
+    (fuel > 0 && Γ.any fun t => (spines t).any fun (as, r) =>
+      sh r = .tvar k && !as.isEmpty && as.all (hasLeaf Γ (fuel - 1)))
+
+/-- The uses of a variable or of a function that give a value of the shape of
+    `target`, and whose arguments there are values for. -/
 def heads (c : Ctx) (target : Ty) : List Head :=
   let ofVar (i : Nat) : List Head :=
     (spines c.Γ[i]!).filterMap fun (as, r) => if sh r = sh target then some (.var i as) else none
   let ofFn (g : Nat) : List Head :=
     let fd := c.S[g]!
     (spines (.arr fd.param fd.row fd.res)).filterMap fun (as, r) =>
-      if sh r = sh target then some (.fn g as.length) else none
+      (shMatch r target []).map fun bs => .fn g as.length bs
   let fns := (List.range c.S.length).flatMap ofFn
   -- The newest function twice: it is the one a mutation may have touched.
-  (List.range c.Γ.length).flatMap ofVar ++ fns ++ (if c.S.isEmpty then [] else ofFn (c.S.length - 1))
+  let all := (List.range c.Γ.length).flatMap ofVar ++ fns ++ (if c.S.isEmpty then [] else ofFn (c.S.length - 1))
+  all.filter fun h =>
+    match h with
+    | .var _ as => as.all (hasLeaf c.Γ 2)
+    | .fn g n binds =>
+      let fd := c.S[g]!
+      let sig : Ty := .arr fd.param fd.row fd.res
+      -- A variable the target leaves open is given a type that has values.
+      let ts := (List.range (span (tvars sig))).map fun j => (binds.lookup j).getD .unit
+      match (spines (atTypes ts sig)).find? (·.1.length = n) with
+      | some (ps, _) => ps.all (hasLeaf c.Γ 2)
+      | none => true
 
-/-- What a use of `fd` instantiates its variables with, from the type of its argument. -/
-def instOf (fd : FunDef) (ta : Option Ty) : List ATm × List Row :=
+/-- What a use learns of a function's variables from the arguments it is given: for
+    a row variable the rows that stand in its place, for a type variable the types
+    that must be within it (`lo`) and the first it must be within (`hi`). -/
+structure Binds where
+  /-- The bounds of the authority variables in scope, for the join of two types. -/
+  B : List Auth := []
+  rows : List (Nat × Row) := []
+  lo : List (Nat × Ty) := []
+  hi : List (Nat × Ty) := []
+
+def Binds.addRow (b : Binds) (k : Nat) (r : Row) : Binds :=
+  match b.rows.lookup k with
+  | some r' => { b with rows := (k, r'.join r) :: b.rows.filter (·.1 != k) }
+  | none => { b with rows := (k, r) :: b.rows }
+
+def Binds.addLo (b : Binds) (k : Nat) (t : Ty) : Binds :=
+  match b.lo.lookup k with
+  | some t' => { b with lo := (k, (Ty.lub b.B t' t).getD t') :: b.lo.filter (·.1 != k) }
+  | none => { b with lo := (k, t) :: b.lo }
+
+def Binds.addHi (b : Binds) (k : Nat) (t : Ty) : Binds :=
+  if (b.hi.lookup k).isSome then b else { b with hi := (k, t) :: b.hi }
+
+/-- A declared type against the actual one in its place.  `pos`: the actual type
+    stands where one no wider than the declared is taken. -/
+def learn : Bool → Ty → Ty → Binds → Binds
+  | pos, .tvar k, t, b => if pos then b.addLo k t else b.addHi k t
+  | pos, .arr a r c, .arr a' r' c', b =>
+    let b := learn (!pos) a a' b
+    let b := if pos then r.tail.foldl (fun b k => b.addRow k r') b else b
+    learn pos c c' b
+  | _, _, _, b => b
+
+/-- What a use writes for a function's variables. -/
+structure Inst where
+  as : List ATm
+  rs : List Row
+  ts : List Ty
+  deriving Inhabited
+
+/-- The types of the first `n` parameters of a type, and what is left after them. -/
+def paramsOf : Nat → Ty → List Ty
+  | n + 1, .arr a _ b => a :: paramsOf n b
+  | _, _ => []
+
+def resultAfter : Nat → Ty → Ty
+  | n + 1, .arr _ _ b => resultAfter n b
+  | _, t => t
+
+/-- What a use of `fd` instantiates its variables with, from the types of its
+    arguments, and from the type its result is wanted at when there is one.  A
+    type variable neither settles takes its type from `dflt`. -/
+def instOf (fd : FunDef) (args : List (Option Ty)) (dflt : List Ty := [])
+    (want : Option Ty := none) (B : List Auth := []) : Inst :=
   let as := if fd.bounds.isEmpty then [] else
-    match ta with
-    | some (.str q) => [q]
+    match args with
+    | some (.str q) :: _ => [q]
     | _ => [ATm.top]
-  let rs := match fd.param, ta with
-    | .arr _ r _, some (.arr _ r' _) => if r.tail.isEmpty then [] else [r']
-    | .arr _ r _, _ => if r.tail.isEmpty then [] else [Row.empty]
-    | _, _ => []
-  (as, rs)
+  let sig : Ty := .arr fd.param fd.row fd.res
+  let rec go : Ty → List (Option Ty) → Binds → Binds
+    | .arr a _ b, some t :: rest, bs => go b rest (learn true a t bs)
+    | .arr _ _ b, none :: rest, bs => go b rest bs
+    | _, _, bs => bs
+  let bs := go sig args { B := B }
+  let bs := match want with
+    | some w => learn false (resultAfter args.length sig) w bs
+    | none => bs
+  { as,
+    rs := (List.range (span (rowVars sig))).map fun k => (bs.rows.lookup k).getD Row.empty,
+    ts := (List.range (span (tvars sig))).map fun k =>
+      ((bs.lo.lookup k).orElse fun _ => bs.hi.lookup k).getD (dflt.getD k .unit) }
 
 def texts : List String :=
   ["cfg/", "cfg/a", "cfg/app.toml", "data/x", "a", "", "etc/pw", "b", "cfg", "/a", "..", "cfg/../etc/pw",
@@ -163,14 +278,30 @@ def texts : List String :=
 
 def letTypes : List Ty := [.unit, strT, strT, strT, .arr .unit Row.empty strT, .arr strT Row.empty strT]
 
+/-- What a type variable no target settles may stand for at a use. -/
+def tvarTypes : List Ty := [.unit, strT, strT, .arr .unit Row.empty strT]
+
 mutual
-partial def leaf (c : Ctx) (target : Ty) : G Tm := do
+partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
   let vars := (List.range c.Γ.length).filter fun i => sh c.Γ[i]! = sh target
   if (← chance 2 3) && !vars.isEmpty then return .var (← pick vars)
   match target with
   | .unit => return .unit
   | .str _ => return .lit (← pick texts).toList
-  | .arr a _ b => return .lam a (← leaf { c with Γ := a :: c.Γ } b)
+  | .arr a _ b => return .lam a (← leaf { c with Γ := a :: c.Γ } b fuel)
+  | .tvar _ =>
+    -- A value of a type variable is a variable, or a variable applied.
+    if !vars.isEmpty then return .var (← pick vars)
+    let viaVar := (heads c target).filterMap fun h => match h with
+      | .var i args => some (i, args)
+      | _ => none
+    match fuel, viaVar with
+    | fuel + 1, (i, args) :: _ =>
+      let mut t : Tm := .var i
+      for a in args do
+        t := .app t (← leaf c a fuel)
+      return t
+    | _, _ => return .unit
 
 partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
   if n = 0 then return (← leaf c target)
@@ -181,7 +312,8 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
       (match target with
        | .str _ => [(2, 4), (3, 5)]
        | .unit => [(3, 6)]
-       | .arr .. => [(5, 7)])
+       | .arr .. => [(5, 7)]
+       | .tvar _ => [])
   match ← weighted opts with
   | 0 => leaf c target
   | 1 => genApp c n pos (← pick hs)
@@ -204,24 +336,41 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
       return .lam a (← gen { c with Γ := a :: c.Γ } (n - 1) bp b)
     | _ => leaf c target
 
-partial def genArgs (c : Ctx) (n : Nat) (pos : Pos) (f : Tm) : List Ty → G Tm
-  | [] => return f
+/-- One argument for each type; the last may take the rest of a line. -/
+partial def genArgs (c : Ctx) (n : Nat) (pos : Pos) : List Ty → G (List Tm)
+  | [] => return []
   | [t] => do
-    return .app f (← gen c (n - 1) (if pos = .inline then .inline else .rhs) t)
+    return [← gen c (n - 1) (if pos = .inline then .inline else .rhs) t]
   | t :: ts => do
-    genArgs c n pos (.app f (← gen c (n - 1) .inline t)) ts
+    let a ← gen c (n - 1) .inline t
+    return a :: (← genArgs c n pos ts)
 
 partial def genApp (c : Ctx) (n : Nat) (pos : Pos) (h : Head) : G Tm := do
   match h with
-  | .var i args => genArgs c n pos (.var i) args
-  | .fn g k =>
+  | .var i args => return apps (.var i) (← genArgs c n pos args)
+  | .fn g k binds =>
     let fd := c.S[g]!
-    let a ← gen c (n - 1) (if k = 1 && pos ≠ .inline then .rhs else .inline) fd.param
-    let (as, rs) := instOf fd ((lax c.S c.B c.Γ a).map (·.1))
-    let rest := match (spines ((Ty.arr fd.param fd.row fd.res).subst as rs)).find? (·.1.length = k) with
-      | some (ts, _) => ts.drop 1
+    let sig : Ty := .arr fd.param fd.row fd.res
+    -- The types its variables stand for while the arguments are made: what the
+    -- target settled, else one drawn.  The use then writes what the arguments give.
+    let mut ts : List Ty := []
+    for j in [0:span (tvars sig)] do
+      match binds.lookup j with
+      | some t => ts := ts ++ [t]
+      | none => ts := ts ++ [← pick tvarTypes]
+    -- The first argument is made at the parameter with the function's own
+    -- variables taken out, which mean nothing in the caller: the whole domain
+    -- for an authority, no variable in a row.  The others are made at the
+    -- signature with what the first gives the function's authority and rows.
+    let first ← gen c (n - 1) (if k = 1 && pos ≠ .inline then .rhs else .inline)
+      (atTypes ts (fd.param.subst (fd.bounds.map fun _ => ATm.top) [] []))
+    let i0 := instOf fd [(lax c.S c.B c.Γ first).map (·.1)] ts none c.B
+    let rest := match (spines (sig.subst i0.as i0.rs ts)).find? (·.1.length = k) with
+      | some (ps, _) => ps.drop 1
       | none => []
-    genArgs c n pos (.app (.fn g as rs) a) rest
+    let args := first :: (← genArgs c n pos rest)
+    let i := instOf fd (args.map fun a => (lax c.S c.B c.Γ a).map (·.1)) ts none c.B
+    return apps (.fn g i.as i.rs i.ts) args
 end
 
 -- Signatures.
@@ -240,6 +389,18 @@ def normATm (q : ATm) : ATm :=
 
 def normRow (r : Row) : Row := ⟨normATm r.fr, r.out, r.tail.eraseDups⟩
 
+/-- A type with each qualifier the surface cannot write as the whole domain.  For a
+    parameter that is a narrower type than the inferred one, so the signature may lie. -/
+def spell : Ty → Ty
+  | .str q =>
+    if q.vars.isEmpty then
+      match Surface.prune (writable q.lits) with
+      | [p] => .str (.lit [p])
+      | _ => strT
+    else strT
+  | .arr a r b => .arr (spell a) (normRow r) (spell b)
+  | t => t
+
 /-- The type a signature declares for an inferred one.  A qualifier the surface
     cannot write, or one in two, widens to the whole domain. -/
 def declTy (t : Ty) : G Ty := do
@@ -251,16 +412,19 @@ def declTy (t : Ty) : G Ty := do
       | [p] => return .str (.lit [p])
       | _ => return strT
     else return strT
-  | .arr a r b => return .arr a (normRow r) (← declTy b)
+  | .arr a r b => return .arr (spell a) (normRow r) (← declTy b)
+  | .tvar k => return .tvar k
 
 /-- The same with every qualifier widened. -/
 def plainTy : Ty → Ty
   | .unit => .unit
   | .str _ => strT
-  | .arr a r b => .arr a (normRow r) (plainTy b)
+  | .arr a r b => .arr (plainTy a) (normRow r) (plainTy b)
+  | .tvar k => .tvar k
 
 inductive PK where
   | str | qual | bind | bindB | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
+  | gA | gCb | gCbSame | gThunk
   deriving Inhabited, Repr
 
 def paramOf : PK → List Auth × Ty
@@ -275,14 +439,31 @@ def paramOf : PK → List Auth × Ty
   | .cbPure => ([], .arr .unit Row.empty .unit)
   | .cbOut => ([], .arr .unit ⟨ATm.bot, true, [0]⟩ .unit)
   | .fnTop => ([], .arr strT (fr ATm.top) strT)
+  | .gA => ([], .tvar 0)
+  | .gCb => ([], .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 1))
+  | .gCbSame => ([], .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 0))
+  | .gThunk => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ (.tvar 0))
 
 def paramKinds : List (Nat × PK) :=
   [(4, .str), (2, .qual), (4, .bind), (3, .bindB), (2, .unit), (3, .cbU), (3, .cbS),
-   (2, .fnClosed), (1, .cbPure), (1, .cbOut), (1, .fnTop)]
+   (2, .fnClosed), (1, .cbPure), (1, .cbOut), (1, .fnTop),
+   (2, .gA), (2, .gCb), (1, .gCbSame), (1, .gThunk)]
 
 def resultTypes : List (Nat × Ty) :=
   [(4, .unit), (6, strT), (2, .arr strT Row.empty strT), (2, .arr .unit Row.empty strT),
    (1, .arr .unit Row.empty .unit), (1, .arr (.str (pat "cfg/")) Row.empty strT)]
+
+/-- The results a parameter can lead to.  A function with a type variable gets one
+    its parameter makes a value of; the rows written here are filled in from the body. -/
+def resultsFor : PK → List (Nat × Ty)
+  | .gA =>
+    [(3, .tvar 0), (2, .arr (.tvar 0) Row.empty (.tvar 0)), (2, .arr (.tvar 1) Row.empty (.tvar 0)),
+     (3, .arr (.arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 1)) Row.empty (.tvar 1)),
+     (1, .arr (.arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ .unit) Row.empty .unit)]
+  | .gCb => [(4, .arr (.tvar 0) Row.empty (.tvar 1)), (1, .arr (.tvar 0) Row.empty .unit)]
+  | .gCbSame => [(3, .arr (.tvar 0) Row.empty (.tvar 0))]
+  | .gThunk => [(3, .tvar 0), (2, .arr .unit Row.empty (.tvar 0)), (1, strT)]
+  | _ => resultTypes
 
 def genFun (S : List FunDef) (pk : PK) (res : Ty) (size : Nat) (bounded : Bool := true) : G FunDef := do
   let (bounds, param) := paramOf pk
@@ -397,17 +578,28 @@ def honestArg (bounds : List Auth) (alt : Bool) : Ty → Tm
           | [.exact t] => .read (.lit t)
           | _ => if free then .read (.lit (s "data/z")) else .lit (s "r")
       | .arr .. => .unit
+      | .tvar _ => .unit
     .lam a body
+  | .tvar _ => .unit
 
-/-- The function `i` applied to honest arguments until its result is no function. -/
+/-- The function `i` applied to honest arguments until its result is no function.
+    Its type variables stand for text and for unit, in turn. -/
 def driver (P : List FunDef) (i : Nat) (alt : Bool) : Tm :=
   let fd := P[i]!
-  let a := honestArg fd.bounds alt fd.param
-  let (as, rs) := instOf fd ((lax P [] [] a).map (·.1))
-  let rec go : Nat → Tm → Ty → Tm
-    | fuel + 1, f, .arr a _ b => go fuel (.app f (honestArg [] alt a)) b
-    | _, f, _ => f
-  go 8 (.app (.fn i as rs) a) (fd.res.subst as rs)
+  let sig : Ty := .arr fd.param fd.row fd.res
+  let tsd : List Ty := (List.range (span (tvars sig))).map fun k =>
+    if (k % 2 == 0) != alt then strT else .unit
+  -- Each argument keeps its parameter as declared: a type for each type variable,
+  -- the authorities and rows as written.  No result type drawn here names the
+  -- function's binder in a later parameter, so the first argument settles nothing
+  -- the others need.
+  let a := honestArg fd.bounds alt (atTypes tsd fd.param)
+  let rec go : Nat → Ty → List Tm
+    | fuel + 1, .arr a _ b => honestArg [] alt a :: go fuel b
+    | _, _ => []
+  let args := a :: go 8 (atTypes tsd fd.res)
+  let inst := instOf fd (args.map fun a => (lax P [] [] a).map (·.1)) tsd
+  apps (.fn i inst.as inst.rs inst.ts) args
 
 def driverDef (P : List FunDef) (i : Nat) (alt : Bool) : FunDef :=
   let body := driver P i alt
@@ -435,8 +627,9 @@ def genCase (bounded : Bool) : G Case := do
   let mut mutation := "-"
   for i in [0:n] do
     let kinds := paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual)
-    let results := resultTypes.filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT
-    let fd ← genFun S (← weighted kinds) (← weighted results) (2 + (← below 4)) bounded
+    let pk ← weighted kinds
+    let results := (resultsFor pk).filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT
+    let fd ← genFun S pk (← weighted results) (2 + (← below 4)) bounded
     if mutAt = some i then
       match ← mutate fd bounded with
       | some (m, fd') =>
@@ -562,7 +755,7 @@ partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM M
       pure (r, t1 ++ t2)
     | (.ok _, t1) => pure (.stuck, t1)
     | (r, t1) => pure (r, t1)
-  | .fn f _ _ => pure (.ok (.fclo f), [])
+  | .fn f _ _ _ => pure (.ok (.fclo f), [])
   | .read a => do
     match ← run P n env a with
     | (.ok (.str p), t1) =>
@@ -580,7 +773,7 @@ partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM M
 
 /-- The functions a term names. -/
 def named : Tm → List Nat
-  | .fn g _ _ => [g]
+  | .fn g _ _ _ => [g]
   | .lam _ b => named b
   | .app f a => named f ++ named a
   | .letE a b => named a ++ named b

@@ -50,6 +50,7 @@ def tyS (paren : Bool) : Ty → String
   | .arr a r b =>
     let t := tyS true a ++ " -> " ++ rowS r ++ tyS false b
     if paren then "(" ++ t ++ ")" else t
+  | .tvar k => "a" ++ toString k
 
 def sigS (name : String) (fd : FunDef) : String :=
   let p := match fd.param, fd.bounds with
@@ -74,7 +75,7 @@ partial def bare (d : Nat) : Tm → String
   | .var i => var d i
   | .unit => "()"
   | .lit t => quote t
-  | .fn f _ _ => "f" ++ toString f
+  | .fn f _ _ _ => "f" ++ toString f
   | .cat a b => inl d a ++ " ++ " ++ inl d b
   | .lam _ b => "(x" ++ toString d ++ " => " ++ bare (d + 1) b ++ ")"
   | .app f a => spine d f ++ " " ++ inl d a
