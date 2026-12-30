@@ -35,7 +35,7 @@
 # never cite one: `gh api repos/MedakaLang/medaka/rulesets/18885875 --jq
 # '.rules[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context'`;
 # see AGENTS.md [W-REQUIRED-CHECKS] for the general recipe): gates, soundness,
-# compiler-soundness, seed-health, inlang, wasm.  The `inlang` context is a job that
+# compiler-soundness, seed-health, inlang, wasm, formal.  The `inlang` context is a job that
 # only reads the result of the `inlang-shard` matrix, whose steps carry the guards, so
 # both are checked here, and the aggregator is held to the shape that keeps a red
 # shard red (see AGGREGATORS below).  The `seed-health` context is a job that only
@@ -85,12 +85,12 @@ lines = text.splitlines()
 # template that expands to multiple required contexts (ruleset 18885875 — derive
 # the live counts, never cite one: `gh api repos/MedakaLang/medaka/rulesets/18885875
 # --jq '.rules[]|select(.type=="required_status_checks")|.parameters.required_status_checks[].context'`;
-# this set has 6 entries) — this list must be kept in sync with
+# this set has 7 entries) — this list must be kept in sync with
 # that ruleset by hand. This gate does NOT verify that sync; it only verifies
 # the fail-safe `if:` shape (a positive-match disjunct on every step) for
 # whichever job templates it's told about here. A ruleset context renamed,
 # added, or removed without a matching edit here goes unnoticed by this gate.
-REQUIRED_JOBS = {"gates", "gates-early", "soundness", "compiler-soundness", "seed-health", "inlang", "inlang-shard", "wasm"}
+REQUIRED_JOBS = {"gates", "gates-early", "soundness", "compiler-soundness", "seed-health", "inlang", "inlang-shard", "wasm", "formal"}
 
 # Known-good floors — see header comment. A job not listed here has floor 0.
 FLOORS = {
@@ -102,6 +102,7 @@ FLOORS = {
     "gates": 0,
     "gates-early": 0,
     "soundness": 0,
+    "formal": 3,
 }
 
 # A positive match against a `needs.<job>.outputs.<x>` reference: any quoted-literal
