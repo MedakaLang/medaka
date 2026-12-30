@@ -24,6 +24,7 @@ import tools.lint_core.{
   mkProjectRule,
   noFix,
 }
+import tools.lint_dup.{nodeCount}
 import tools.lint_shared.{
   factFilePath,
   isStdlibPath,
@@ -77,7 +78,7 @@ minCost = 10
 
 worthSharing : List TwinSite -> Bool
 worthSharing sites =
-  all (s => s.tsFun.tfCost >= minCost && not s.tsFun.tfPlain) sites
+  all (s => not s.tsFun.tfPlain && nodeCount s.tsFun.tfShape >= minCost) sites
 
 -- A member of a class with the project it belongs to.
 data Member = Member { site : TwinSite, root : FileRoot }

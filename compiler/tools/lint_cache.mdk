@@ -269,7 +269,7 @@ encOcc (line, name, key) =
 
 encTwinFun : TwinFun -> String
 encTwinFun f =
-  "(\{atomText f.tfName} \{intToString f.tfLine} \{atomText f.tfShape} \{atomText f.tfLocals} \{listText encTwinCall f.tfCalls} \{intToString f.tfCost} \{encFlag f.tfPlain} \{encFlag f.tfExported})"
+  "(\{atomText f.tfName} \{intToString f.tfLine} \{atomText f.tfShape} \{atomText f.tfTypes} \{atomText f.tfLocals} \{listText encTwinCall f.tfCalls} \{encFlag f.tfPlain} \{encFlag f.tfExported})"
 
 encTwinCall : TwinCall -> String
 encTwinCall (CallsOwn name) = "(o \{atomText name})"
@@ -459,9 +459,9 @@ readTwinFun cur =
   let name = cursorAtom cur
   let line = cursorInt cur
   let shape = cursorAtom cur
+  let types = cursorAtom cur
   let locals = cursorAtom cur
   let calls = cursorList readTwinCall cur
-  let cost = cursorInt cur
   let plain = cursorInt cur == 1
   let exported = cursorInt cur == 1
   cursorClose cur
@@ -469,9 +469,9 @@ readTwinFun cur =
     tfName = name,
     tfLine = line,
     tfShape = shape,
+    tfTypes = types,
     tfLocals = locals,
     tfCalls = calls,
-    tfCost = cost,
     tfPlain = plain,
     tfExported = exported,
   }
