@@ -284,8 +284,7 @@ runVectorFile fname = match basename fname
     panic "encodings_vectors: ledger selected unsupported corpus: \{other}"
 
 runVectorFiles : List String -> <Stdout, FileRead> List Int
-runVectorFiles [] = []
-runVectorFiles (fname :: rest) = runVectorFile fname ++ runVectorFiles rest
+runVectorFiles fnames = flatMap runVectorFile fnames
 
 main = match args ()
   [] =>

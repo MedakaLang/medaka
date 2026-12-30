@@ -176,13 +176,15 @@ monteRun seed n =
     let md = monteStep seed seed seed 1000
     md :: monteRun md (n - 1)
 
--- checked, failed, skipped, mirroring `checkRecords`'s tuple — a Monte file
+data Tally = Tally { checked : Int, failed : Int, skipped : Int }
+
+-- The tally of `checkRecords`, for a Monte file: it
 -- contributes exactly one skip-or-check decision per COUNT, since the
 -- 1000-iteration inner loop cannot be graded one COUNT at a time without
 -- doing the same work `maxBytes` exists to avoid on the fast eval arm. The
 -- per-hash width (96 bytes: three chained 32-byte digests) is what
 -- `maxBytes` is compared against.
-checkMonte : String -> Int -> List String -> <IO> (Int, Int, Int)
+checkMonte : String -> Int -> List String -> <IO> Tally
 checkMonte path maxBytes lns =
   let (seedOpt, expected) = parseMonte lns
   let n = length expected
@@ -190,14 +192,14 @@ checkMonte path maxBytes lns =
     None => panic "sha256_vector_driver: Monte file missing Seed"
     Some seedHex =>
       if maxBytes >= 0 && 96 > maxBytes then
-        (0, 0, n)
+        Tally { checked = 0, failed = 0, skipped = n }
       else
         let seedBytes = match decode seedHex
           Ok b => b
           Err e => panic "sha256_vector_driver: bad hex in Seed: \{e}"
         let actual = map encode (monteRun seedBytes n)
         let failed = countMonteMismatches path 0 expected actual
-        (n, failed, 0)
+        Tally { checked = n, failed = failed, skipped = 0 }
 
 countMonteMismatches : String -> Int -> List String -> List String -> <IO> Int
 countMonteMismatches _path _i [] [] = 0
@@ -213,27 +215,30 @@ countMonteMismatches _path _i _ _ =
 
 -- ── Grading one file ─────────────────────────────────────────────────
 
--- checked, failed, skipped — (-1) `maxBytes` means unlimited.
-checkRecords : String -> Int -> List Record -> <IO> (Int, Int, Int)
+-- (-1) `maxBytes` means unlimited.
+checkRecords : String -> Int -> List Record -> <IO> Tally
 checkRecords path maxBytes records0 = go records0
   where
-    go [] = (0, 0, 0)
+    go [] = Tally { checked = 0, failed = 0, skipped = 0 }
     go (r :: rest) =
       if maxBytes >= 0 && fullByteLength r > maxBytes then
-        let (c, f, s) = go rest
-        (c, f, s + 1)
+        let tally = go rest
+        Tally { tally | skipped = tally.skipped + 1 }
       else
         let actual =
           encode (Sha256.digest (expandMsg r.lenBits r.msgHex r.repeatN))
-        let (c, f, s) = go rest
+        let tally = go rest
         if actual == r.mdHex then
-          (c + 1, f, s)
+          Tally { tally | checked = tally.checked + 1 }
         else
           println
             "MISMATCH \{path} Len=\{r.lenBits} Repeat=\{r.repeatN} expected=\{r.mdHex} actual=\{actual}"
-          (c + 1, f + 1, s)
+          Tally { tally |
+            checked = tally.checked + 1,
+            failed = tally.failed + 1,
+          }
 
-runFile : String -> Int -> <IO, FileRead> Result String (Int, Int, Int)
+runFile : String -> Int -> <IO, FileRead> Result String Tally
 runFile path maxBytes =
   if isMonteFile path then
     map (checkMonte path maxBytes) (mapErr display (readLines path))
@@ -256,7 +261,7 @@ runAll (f :: rest) maxBytes totalChecked totalFailed totalSkipped =
     Err e =>
       println "ERROR reading \{f}: \{e}"
       exit 1
-    Ok (c, fl, s) =>
+    Ok (Tally { checked = c, failed = fl, skipped = s }) =>
       printFileSummary f c fl s
       runAll
         rest

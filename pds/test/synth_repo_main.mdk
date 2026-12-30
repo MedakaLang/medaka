@@ -33,8 +33,9 @@ import lib.sign.{
   SecretKey, secretKeyFromBytes, signCommitDigest, signatureCompact
 }
 import lib.tid.{Tid, tidParse, tidToString}
+import test.record_rows.{RecordRow(..), entriesOf, recordBlocksOf}
 import crypto.sha256
-import shell.blobfile.{blobFileWrite}
+import shell.blobfile.{BlobRow(..), blobFileWrite}
 import shell.datadir.{dataDirAt}
 import shell.persist.{persistSave}
 
@@ -112,38 +113,24 @@ mustEncode : DagCbor -> Bytes
 mustEncode value =
   resultOrPanic "synth_repo: record encoding failed" (dagCborEncode value)
 
--- One row: the record's path bytes, its content CID, and its encoded bytes —
--- built once per record so the entry (for the MST) and the block (for the
--- store) never re-derive each other.
-buildRow : String -> Int -> Int -> Int -> (Bytes, Cid, Bytes)
+-- One row per record, built once so the entry (for the MST) and the block (for
+-- the store) never re-derive each other.
+buildRow : String -> Int -> Int -> Int -> RecordRow
 buildRow shape seed count i =
   let path = pathFor shape count i
   let bytes = mustEncode (recordFor seed i)
-  (encodeUtf8 path, cidForDagCbor bytes, bytes)
+  RecordRow { path = encodeUtf8 path, cid = cidForDagCbor bytes, bytes = bytes }
 
 -- Builds descending so the ascending final list falls out of plain consing —
 -- no `++` accumulation over thousands of records.
-buildRowsGo : String ->
-  Int ->
-  Int ->
-  Int ->
-  List (Bytes, Cid, Bytes) ->
-  List (Bytes, Cid, Bytes)
+buildRowsGo : String -> Int -> Int -> Int -> List RecordRow -> List RecordRow
 buildRowsGo shape seed count i0 acc0 = go i0 acc0
   where
     go i acc =
       if i < 0 then acc else go (i - 1) (buildRow shape seed count i :: acc)
 
-buildRows : String -> Int -> Int -> List (Bytes, Cid, Bytes)
+buildRows : String -> Int -> Int -> List RecordRow
 buildRows shape seed count = buildRowsGo shape seed count (count - 1) []
-
-entriesOf : List (Bytes, Cid, Bytes) -> List (Bytes, Cid)
-entriesOf [] = []
-entriesOf ((path, cid, _) :: rest) = (path, cid) :: entriesOf rest
-
-recordBlocksOf : List (Bytes, Cid, Bytes) -> List (Cid, Bytes)
-recordBlocksOf [] = []
-recordBlocksOf ((_, cid, bytes) :: rest) = (cid, bytes) :: recordBlocksOf rest
 
 mustTree : List (Bytes, Cid) -> Mst
 mustTree entries =
@@ -189,19 +176,19 @@ blobBytesFor seed j =
 mimeFor : Int -> String
 mimeFor j = if isEven j then "text/plain" else "application/octet-stream"
 
-buildBlobRowsGo : Int ->
-  Int ->
-  List (Cid, String, Bytes) ->
-  List (Cid, String, Bytes)
+buildBlobRowsGo : Int -> Int -> List BlobRow -> List BlobRow
 buildBlobRowsGo seed j acc =
   if j < 0 then
     acc
   else
     let bytes = blobBytesFor seed j
     let cid = blobCid bytes
-    buildBlobRowsGo seed (j - 1) ((cid, mimeFor j, bytes) :: acc)
+    buildBlobRowsGo
+      seed
+      (j - 1)
+      (BlobRow { cid = cid, mimeType = mimeFor j, bytes = bytes } :: acc)
 
-buildBlobRows : Int -> Int -> List (Cid, String, Bytes)
+buildBlobRows : Int -> Int -> List BlobRow
 buildBlobRows seed blobCount = buildBlobRowsGo seed (blobCount - 1) []
 
 -- ── driver ───────────────────────────────────────────────────────────────────

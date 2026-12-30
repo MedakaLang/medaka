@@ -12,7 +12,7 @@ import lib.car.{Car, carBlocks, carDecode, carEncode, carRoots, carStore}
 import lib.cid.{Cid, cidEqual, cidFromString, cidToBytes}
 import lib.dagcbor.{DagCbor(..), dagCborEncode}
 import lib.multiformats.{uvarintEncode}
-import test.vector_support.{rejectContains}
+import test.vector_support.{rejectContains, sameBlocks}
 
 data Fixture = Fixture String (List Cid) (List (Cid, Bytes)) Bytes
 data FixtureState =
@@ -80,12 +80,6 @@ sameRoots : List Cid -> List Cid -> Bool
 sameRoots [] [] = True
 sameRoots (left :: ls) (right :: rs) = cidEqual left right && sameRoots ls rs
 sameRoots _ _ = False
-
-sameBlocks : List (Cid, Bytes) -> List (Cid, Bytes) -> Bool
-sameBlocks [] [] = True
-sameBlocks ((left, leftBytes) :: ls) ((right, rightBytes) :: rs) =
-  cidEqual left right && leftBytes == rightBytes && sameBlocks ls rs
-sameBlocks _ _ = False
 
 frameHeader : DagCbor -> Bytes
 frameHeader value =

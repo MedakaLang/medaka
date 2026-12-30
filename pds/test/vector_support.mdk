@@ -1,8 +1,25 @@
-{- | Shared hostile-input assertion for the CAR/MST/repo vector mains: a
-   vector operation over an adversarial fixture must fail with the expected
-   route named in its error, not merely fail. -}
+{- | Helpers the vector drivers share: the hostile-input assertion (a vector
+   operation over an adversarial fixture must fail with the expected route
+   named in its error, not merely fail), block-list equality and the tally
+   counter. -}
 
+import array as A
+import bytes.{Bytes}
+import lib.cid.{Cid, cidEqual}
 import string.{contains}
+
+-- | Whether two block lists hold the same blocks in the same order.
+export
+sameBlocks : List (Cid, Bytes) -> List (Cid, Bytes) -> Bool
+sameBlocks [] [] = True
+sameBlocks ((left, leftBytes) :: ls) ((right, rightBytes) :: rs) =
+  cidEqual left right && leftBytes == rightBytes && sameBlocks ls rs
+sameBlocks _ _ = False
+
+-- | Adds one to the count at `i`.
+export
+bump : Array Int -> Int -> Unit
+bump counts i = A.setInPlace i (counts[i] + 1) counts
 
 export
 rejectContains : String -> String -> Result String a -> <IO> Int

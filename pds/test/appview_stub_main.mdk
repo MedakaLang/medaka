@@ -135,12 +135,10 @@ intClaim name claims = match get name claims
 -- ── the request ─────────────────────────────────────────────────────────────
 
 findHeaderValue : String -> List Header -> Option String
-findHeaderValue _ [] = None
-findHeaderValue wanted (header :: rest) =
-  if headerName header == wanted then
-    Some (textOrHex (headerValue header))
-  else
-    findHeaderValue wanted rest
+findHeaderValue wanted headers =
+  map
+    (header => textOrHex (headerValue header))
+    (find (header => headerName header == wanted) headers)
 
 bearerToken : Request -> Result String String
 bearerToken request =

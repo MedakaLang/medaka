@@ -42,7 +42,7 @@ import test.fixture_support.{
   testKey,
   testNonce,
 }
-import test.request_support.{postJson, procedureRequest}
+import test.request_support.{postJson, procedureRequest, updateHandleJson}
 import test.response_support.{bodyText}
 import lib.sign.{Sign}
 
@@ -800,9 +800,6 @@ updateHandleCharge bearer bodyJson =
     handleAnnouncing fullServer testContext (initialStore ()) request
   charge
 
-handleBody : String -> String
-handleBody requested = render (jObject [("handle", JString requested)])
-
 -- The reference charges its per-DID limit after the credential and the
 -- lexicon input check (body shape and handle syntax), and before the
 -- reserved-TLD, slur and DID-document checks.
@@ -810,13 +807,13 @@ test "updateHandle charges the DID once handle syntax passes, and not before" = 
   [
     (
       "no credential",
-      expectEqual None (updateHandleCharge "" (handleBody currentHandle)),
+      expectEqual None (updateHandleCharge "" (updateHandleJson currentHandle)),
     ),
     (
       "a credential that does not verify",
       expectEqual
         None
-        (updateHandleCharge "not-a-token" (handleBody currentHandle)),
+        (updateHandleCharge "not-a-token" (updateHandleJson currentHandle)),
     ),
     ("no handle field", expectEqual None (updateHandleCharge (token ()) "{}")),
     (
@@ -827,25 +824,25 @@ test "updateHandle charges the DID once handle syntax passes, and not before" = 
       "a handle that fails syntax",
       expectEqual
         None
-        (updateHandleCharge (token ()) (handleBody "\{currentHandle}.")),
+        (updateHandleCharge (token ()) (updateHandleJson "\{currentHandle}.")),
     ),
     (
       "a reserved TLD",
       expectEqual
         (Some accountDidText)
-        (updateHandleCharge (token ()) (handleBody "medaka.local")),
+        (updateHandleCharge (token ()) (updateHandleJson "medaka.local")),
     ),
     (
       "another valid handle",
       expectEqual
         (Some accountDidText)
-        (updateHandleCharge (token ()) (handleBody "other.dev")),
+        (updateHandleCharge (token ()) (updateHandleJson "other.dev")),
     ),
     (
       "the current handle",
       expectEqual
         (Some accountDidText)
-        (updateHandleCharge (token ()) (handleBody currentHandle)),
+        (updateHandleCharge (token ()) (updateHandleJson currentHandle)),
     ),
   ]
 

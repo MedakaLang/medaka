@@ -67,6 +67,7 @@ import crypto.sha256
 import string.{contains}
 import int
 import test.fixture_support.{testKey, testNonce}
+import test.record_rows.{RecordRow(..), entriesOf, recordBlocksOf}
 import test.response_support.{firstLineText}
 import lib.jwt.{mintAccessToken}
 
@@ -153,25 +154,18 @@ perfRev =
 -- points at a small distinct record block, built once via `mstFromEntries`
 -- rather than N calls to `mstInsert` — the simplest way to build a corpus
 -- this large in a single call, per `synth_repo_main.mdk`'s own header note.
-perfRowsGo : Int -> Int -> List (Bytes, Cid, Bytes) -> List (Bytes, Cid, Bytes)
+perfRowsGo : Int -> Int -> List RecordRow -> List RecordRow
 perfRowsGo n i acc =
   if i >= n then
     reverse acc
   else
     let bytes = mustBytes (dagCborEncode (DcInt i))
-    perfRowsGo n (i + 1) ((intKey i, cidForDagCbor bytes, bytes) :: acc)
+    let row =
+      RecordRow { path = intKey i, cid = cidForDagCbor bytes, bytes = bytes }
+    perfRowsGo n (i + 1) (row :: acc)
 
-perfRows : Int -> List (Bytes, Cid, Bytes)
+perfRows : Int -> List RecordRow
 perfRows n = perfRowsGo n 0 []
-
-perfEntriesOf : List (Bytes, Cid, Bytes) -> List (Bytes, Cid)
-perfEntriesOf [] = []
-perfEntriesOf ((key, cid, _) :: rest) = (key, cid) :: perfEntriesOf rest
-
-perfRecordBlocksOf : List (Bytes, Cid, Bytes) -> List (Cid, Bytes)
-perfRecordBlocksOf [] = []
-perfRecordBlocksOf ((_, cid, bytes) :: rest) =
-  (cid, bytes) :: perfRecordBlocksOf rest
 
 mustPerfTree : List (Bytes, Cid) -> Mst
 mustPerfTree entries =
@@ -213,13 +207,9 @@ perfSignedCommit dataCid =
 -- The commit-plus-graph block list every route below shares: the record
 -- blocks, the MST node blocks over them, and a signed commit pointing at the
 -- tree's root.
-perfGraphBlocks : List (Bytes, Cid, Bytes) ->
-  Mst ->
-  Cid ->
-  Bytes ->
-  List (Cid, Bytes)
+perfGraphBlocks : List RecordRow -> Mst -> Cid -> Bytes -> List (Cid, Bytes)
 perfGraphBlocks rows tree commitCid signed =
-  (commitCid, signed) :: mstNodeBlocks tree ++ perfRecordBlocksOf rows
+  (commitCid, signed) :: mstNodeBlocks tree ++ recordBlocksOf rows
 
 insertAllGo : Int -> Int -> Mst -> Mst
 insertAllGo n i tree =
@@ -246,7 +236,7 @@ runMstInsert n =
 runExport : Int -> <IO, Sign "commit"> Unit
 runExport n =
   let rows = perfRows n
-  let tree = mustPerfTree (perfEntriesOf rows)
+  let tree = mustPerfTree (entriesOf rows)
   let dataCid = mstRootCid tree
   let (commitCid, signed) = perfSignedCommit dataCid
   let blocks = perfGraphBlocks rows tree commitCid signed
@@ -266,7 +256,7 @@ runExport n =
 runRehydrate : Int -> <IO, Sign "commit"> Unit
 runRehydrate n =
   let rows = perfRows n
-  let tree = mustPerfTree (perfEntriesOf rows)
+  let tree = mustPerfTree (entriesOf rows)
   let dataCid = mstRootCid tree
   let (commitCid, signed) = perfSignedCommit dataCid
   let blocks = perfGraphBlocks rows tree commitCid signed

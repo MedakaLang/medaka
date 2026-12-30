@@ -32,7 +32,7 @@ import test.vector_runner.{
 }
 import env
 import test.{expectNoFindings}
-import test_process.{medakaBin, medakaRoot}
+import test_process.{medakaBin, underRoot}
 
 gate : String
 gate = "pds/test/signing_parity"
@@ -61,9 +61,6 @@ deep () = Env.getOr "SIGNING_DEEP" "0" == "1"
 -- corpus under WasmGC. The nightly job's own timeout is 40 minutes.
 interpretedSeconds : Int
 interpretedSeconds = 2400
-
-under : String -> <IO> String
-under rel = "\{medakaRoot ()}/\{rel}"
 
 -- # Grading
 
@@ -118,7 +115,7 @@ nativeSample : String -> <Exec, IO> (String, List String)
 nativeSample scratch =
   let label = "\{gate} (native sample)"
   let bin = "\{scratch}/sample"
-  let args = ["build", under sampleDriver, "-o", bin]
+  let args = ["build", underRoot sampleDriver, "-o", bin]
   match (spawnFindings
     label
     "medaka build"
@@ -134,7 +131,7 @@ wasmSample : String -> String -> <Exec, IO> List String
 wasmSample scratch native =
   let label = "\{gate} (wasm sample)"
   let wasm = "\{scratch}/sample.wasm"
-  let args = ["build", "--target", "wasm", under sampleDriver, "-o", wasm]
+  let args = ["build", "--target", "wasm", underRoot sampleDriver, "-o", wasm]
   match (spawnFindings
     label
     "medaka build --target wasm"
@@ -155,7 +152,7 @@ wasmSample scratch native =
 evalSample : String -> <Exec, IO> List String
 evalSample native =
   let label = "\{gate} (eval sample)"
-  let args = ["run", "--engine=eval", under sampleDriver]
+  let args = ["run", "--engine=eval", underRoot sampleDriver]
   sameAs
     label
     native
@@ -178,7 +175,7 @@ nativeCorpus : String -> <Exec, IO> (String, List String)
 nativeCorpus scratch =
   let label = "\{gate} (native corpus)"
   let bin = "\{scratch}/corpus"
-  match buildNative label (under fullDriver) bin
+  match buildNative label (underRoot fullDriver) bin
     [] =>
       gradedSpawn
         label
@@ -186,14 +183,14 @@ nativeCorpus scratch =
         (spawnFindings
           label
           "the built corpus driver"
-          (spawn runSeconds [] bin (map under corpus)))
+          (spawn runSeconds [] bin (map underRoot corpus)))
     fs => ("", fs)
 
 wasmCorpus : String -> String -> <Exec, IO> List String
 wasmCorpus scratch native =
   let label = "\{gate} (wasm corpus)"
   let wasm = "\{scratch}/corpus.wasm"
-  let args = ["build", "--target", "wasm", under fullDriver, "-o", wasm]
+  let args = ["build", "--target", "wasm", underRoot fullDriver, "-o", wasm]
   match (spawnFindings
     label
     "medaka build --target wasm"
@@ -208,7 +205,7 @@ wasmCorpus scratch native =
           (spawnFindings
             label
             "node test/wasm/run.js"
-            (runWasm interpretedSeconds wasm (map under corpus))))
+            (runWasm interpretedSeconds wasm (map underRoot corpus))))
     (_, fs) => fs
 
 -- # The tests
