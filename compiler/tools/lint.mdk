@@ -4,7 +4,7 @@
 -- this module re-exports the surface the CLI, MCP server and tests consume.
 
 import tools.lint_fix as LF
-import driver.diagnostics.{ppDiagCliSrc}
+import driver.diag_text.{ppDiagCliSrc}
 import driver.parse_failures.{parseFailureDiags}
 import frontend.ast.{Decl}
 import string.{join}

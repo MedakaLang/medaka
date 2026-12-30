@@ -1,0 +1,149 @@
+-- compiler/driver/main_shape.mdk — whether a program's `main` is one a verb can run.
+
+import driver.diag_text.{ppSeverity, ppDiagCliSrc, displayPath}
+import driver.diagnostic_value.{Severity(..), Diag(..), mkDiag, messageText}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{
+  Decl(..), Expr(..), Loc(..), Pat, UsePath(..), UseMember(..), useMemberLocal
+}
+import support.util.{filterList, joinDot}
+import backend.llvm_symbols as LlvmSymbols
+
+-- ── main shape (0.1.0 audit #3; #1236; #2413) ──────────────────────────────
+-- Every verb forces a zero-arg `main`; none applies one.  A zero-arg VALUE
+-- `main` of a non-Unit type is printed through its `Display` impl
+-- (driver/main_autoprint.mdk), so the only shape left to diagnose is a
+-- FUNCTION `main` (`main () = …` / `main x = …`), visible on the raw
+-- (pre-desugar) Decl as a non-empty param list with no type info needed:
+--   * `check` reports it as a `W-MAIN-SHAPE` warning (`mainShapeWarnings`);
+--   * `run` and `build` refuse it, and a program with no `main` at all, with
+--     one error before anything is forced (`mainEntryError`).  `check` says
+--     nothing about a missing `main`: a library module has none.
+-- All of these are ordinary LOCATED Diags, so every caller (human CLI,
+-- `check --json`, `run --json`, `medaka mcp`) renders/serializes them through
+-- the same pipeline as every other diagnostic.
+
+-- Find a top-level `main` DFunDef among a module's raw decls (skipping @attr
+-- wrappers).  Returns its param list + body so callers can inspect arity and
+-- locate the body's first ELoc span.
+export
+findMainFunDef : List Decl -> Option (List Pat, Expr, Loc)
+-- This is the canonical copy; the twin is entries/playground_main.mdk's, which
+-- keeps its own so the playground entry's module graph stays small enough to
+-- compile to wasm (that file's header states the constraint and suppresses the
+-- rule file-wide). Removing this one is not the fix — the entry's copy is.
+-- lint-disable-next-line rule-duplicate-body
+findMainFunDef [] = None
+findMainFunDef ((DAttrib _ d) :: rest) = findMainFunDef (d :: rest)
+findMainFunDef ((DFunDef _ "main" ps body site _) :: _) = Some (ps, body, site)
+findMainFunDef (_ :: rest) = findMainFunDef rest
+
+-- Best-effort location: the first ELoc span walking the outermost expr spine
+-- (mirrors frontend/desugar.mdk's private `exprLoc`, duplicated here so this
+-- stays self-contained).  #1236: `exprLoc`/the old copy of this function only
+-- descended through `EApp`, so a binop/unary/postfix-headed body (`main = 1 +
+-- 2`, `main = -x`, `main = r.field`) fell through to `<unknown location>` even
+-- though the wrapped leaf operand carries a real span two hops down — descend
+-- through the same "binop/app/unary/postfix levels stay unwrapped" shapes the
+-- parser documents (`parseAtom`'s comment, compiler/frontend/parser.mdk).
+export
+mainBodyLoc : Expr -> Option Loc
+mainBodyLoc (ELoc l _) = Some l
+mainBodyLoc (EApp f _) = mainBodyLoc f
+mainBodyLoc (EBinOp _ a _ _) = mainBodyLoc a
+mainBodyLoc (EUnOp _ a _) = mainBodyLoc a
+mainBodyLoc (EFieldAccess a _ _) = mainBodyLoc a
+mainBodyLoc (EIndex a _) = mainBodyLoc a
+mainBodyLoc (ESlice a _ _ _) = mainBodyLoc a
+mainBodyLoc _ = None
+
+-- Where `main` is reported: at its body, or at its name when the body has no span of
+-- its own, as a block or a `match` has none.
+mainLoc : Expr -> Loc -> Loc
+mainLoc body site = optionOr site (mainBodyLoc body)
+
+export
+mainArityMsg : String
+mainArityMsg =
+  "`main` must be a value, not a function; write `main = ...`, not `main () = ...`"
+
+export
+mainMissingMsg : String
+mainMissingMsg = "no `main` in this file; add `main = ...`"
+
+-- The function shape (`main () = …` / `main x = …`) needs no type info, so it
+-- is safe to call before (or without) any typecheck.
+export
+mainArityWarning : List Decl -> Option Diag
+mainArityWarning decls = match findMainFunDef decls
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevWarning WMainShape mainArityMsg (Some (mainLoc body site)))
+  _ => None
+
+-- `check`'s main-shape report for the entry module.  The three leading
+-- arguments are ignored: the check reads the raw entry decls alone.
+export
+mainShapeWarnings : List Decl ->
+  List Decl ->
+  List (String, List Decl) ->
+  List Decl ->
+  List Diag
+mainShapeWarnings _ _ _ entryDecls = match mainArityWarning entryDecls
+  Some d => [d]
+  None => []
+
+-- What `run` and `build` refuse before forcing anything: a function-shaped
+-- `main` (forcing it would only build a closure) or no `main` at all.  The
+-- codes are the ones the playground's pre-emit guard reports for the same two
+-- programs (entries/playground_main.mdk, `mainShapeError`).
+export
+mainEntryError : List Decl -> Option Diag
+mainEntryError decls = match findMainFunDef decls
+  Some (_ :: _, body, site) =>
+    Some (mkDiag SevError WMainShape mainArityMsg (Some (mainLoc body site)))
+  Some ([], _, _) => None
+  None => Some (missingMainDiag decls)
+
+-- The program's `main` is the entry file's own top-level binding, so a `main`
+-- the entry only imports is refused with a message that says so, located at the
+-- import member.  Only the explicit member form (`import m.{main}`,
+-- `import m.{f as main}`) is visible in the entry's decls; a wildcard import
+-- that happens to bring a `main` gets the generic `mainMissingMsg`.
+export
+missingMainDiag : List Decl -> Diag
+missingMainDiag decls = match importedMainMember decls
+  Some (modName, m) =>
+    mkDiag
+      SevError
+      WMainMissing
+      (mainImportedMsg modName m)
+      (Some (useMemberLoc m))
+  None => mkDiag SevError WMainMissing mainMissingMsg None
+
+mainImportedMsg : String -> UseMember -> String
+mainImportedMsg modName (UseMember origin _ _ alias) =
+  let written = match alias
+    Some a => "\{origin} as \{a}"
+    None => origin
+  "`main` must be defined in the entry file, not imported by `import \{modName}.{\{written}}`; add `main = ...` to this file"
+
+importedMainMember : List Decl -> Option (String, UseMember)
+importedMainMember [] = None
+importedMainMember ((DAttrib _ d) :: rest) = importedMainMember (d :: rest)
+importedMainMember ((DUse _ (UseGroup ns members) _) :: rest) =
+  match filterList (m => useMemberLocal m == "main") members
+    m :: _ => Some (joinDot ns, m)
+    [] => importedMainMember rest
+importedMainMember (_ :: rest) = importedMainMember rest
+
+useMemberLoc : UseMember -> Loc
+useMemberLoc (UseMember _ _ l _) = l
+
+-- The human face of `mainEntryError` for [file] with source [src].  A missing
+-- `main` has no position to point at, so the file itself fills the slot a
+-- `file:L:C:` would occupy rather than `<unknown location>`.
+export
+ppMainEntryError : String -> String -> Diag -> String
+ppMainEntryError _ file (d@(Diag sev _ _ None _ _ _)) =
+  "\{ppSeverity sev}: \{displayPath file}: \{messageText d}"
+ppMainEntryError src file d = ppDiagCliSrc src file d

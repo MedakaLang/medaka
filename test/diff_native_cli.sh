@@ -73,7 +73,7 @@ for f in "$ROOT"/test/diff_fixtures/*.mdk; do
   want="$(cat "$golden")"
   # --types: preserve the full prelude+user scheme dump these goldens capture
   # (bare `check`, since audit #6, filters the dump down to the file's own
-  # bindings — see checkRoute in medaka_cli.mdk).
+  # bindings — see checkRoute in tools/check_verb.mdk).
   got="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check --types "$f" 2>/dev/null | strip_unit | LC_ALL=C sort)"
   if [ "$got" = "$want" ]; then pass=$((pass+1)); printf 'ok   check/%s\n' "$name"
   else fail=$((fail+1)); printf 'FAIL check/%s\n' "$name"
@@ -735,7 +735,7 @@ esac
 
 # ── version provenance (issue #74 W8) ─────────────────────────────────────
 # `--version`/`version` must print version + commit + build date, all from
-# ONE definition (compiler/driver/medaka_cli.mdk's `medakaVersionString`).
+# ONE definition (compiler/driver/version.mdk's `medakaVersionString`).
 # Pin the SHAPE only — "medaka <ver> (<parenthesized commit+date group>)" —
 # never the literal commit/date, which would break on every future commit.
 # Both invocation forms must produce the SAME line.
@@ -755,8 +755,8 @@ esac
 # ── toolchain-missing messages (#2514 review F-4) ─────────────────────────
 # `medaka build` must name a missing clang/libgc and give the platform's
 # install command, never the raw "clang failed compiling ... / No such file
-# or directory" pair a bare exec failure prints (compiler/driver/build_cmd.mdk
-# probeClang/clangMissingError, libgcMissingError). Nothing previously
+# or directory" pair a bare exec failure prints (compiler/driver/clang_flags.mdk
+# probeClang/clangMissingError, find_libgc.mdk libgcMissingError). Nothing previously
 # regression-gated this behavior — a revert was only caught by the source-
 # shape snapshot (test/snapshots/compiler/build_cmd.md), not a behavioral
 # assertion. `CC=<bogus>` and `GC_PREFIX=<bogus>` trigger the two failure
@@ -786,7 +786,7 @@ esac
 # `--keep-ir` copy that failed — reached the plain CLI and vanished from the
 # machine channel.  A directory at `<out>.ll` makes that copy fail
 # deterministically without making the build fail (the note is best-effort by
-# design, see keepIrOutcome in compiler/driver/build_cmd.mdk).  Both arms must
+# design, see keepIrOutcome in compiler/driver/kept_ir.mdk).  Both arms must
 # exit 0: the plain one printing its long-standing wording unchanged, the JSON
 # one carrying the same warning as a W-KEEP-IR-FAILED diagnostic inside the one
 # {"files":[...]} envelope rather than on a second channel.

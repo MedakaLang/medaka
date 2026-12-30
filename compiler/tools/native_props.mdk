@@ -12,10 +12,13 @@ import frontend.ast.{
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetPropLines}
 import driver.package_graph.{entryDirOf}
-import driver.build_cmd.{
-  makeTempDir, ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest,
-  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
-  defaultMedakaRoot
+import driver.install_root.{installedRoot}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.loader.{
   findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
@@ -23,8 +26,8 @@ import driver.loader.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
-  envOr, initList, joinNl, joinWith, setRefName, splitNl, listLen,
-  preludeModuleId, reverseL, startsWith
+  initList, joinNl, joinWith, setRefName, splitNl, listLen, preludeModuleId,
+  reverseL, startsWith
 }
 import tools.doctest.{printedUnder}
 import string.{stripPrefix}
@@ -344,7 +347,7 @@ type ImportSpellings = OrdMap (Result String String)
 -- added roots and dependency names only add reasons to.
 probeImportSpellings : String -> List PlanModule -> <IO> ImportSpellings
 probeImportSpellings target modules =
-  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let stdlibDir = joinPath (installedRoot ()) "stdlib"
   let roots = targetSearchRoots stdlibDir target
   let home = entryDirOf stdlibDir target
   let deps = readDeps (canonicalOrSelf (findProjectRootOrSelf home))

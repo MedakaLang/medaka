@@ -1,0 +1,736 @@
+-- Whether a native gate reads the exit code and output of every process it starts, judged
+-- from the text of the gate's module and of the modules it imports.
+
+import support.path.{hostTextAt, dirOf, joinPath}
+import driver.loader.{
+  entrySearchRoots,
+  findProjectRootOrSelf,
+  moduleFileOf,
+  readDeps,
+}
+import array.{sliceClamped}
+import int.{parse as parseInt}
+import list.{reverse}
+import tools.gate_registry.{
+  Gate,
+}
+import tools.gate_source.{charAtOr, importedModules, stripComments}
+import support.char.{isIdentChar, containsWord}
+import support.ordmap.{omEmpty, omInsert, omKeys}
+import support.util.{
+  anyList,
+  contains,
+  endsWith,
+  escStr,
+  filterList,
+  joinNl,
+  splitNl,
+  splitOnChar,
+  startsWith,
+}
+import string.{
+  contains as strContains,
+  fromChars,
+  split as strSplit,
+  words,
+}
+import char.{isAlphaAscii, isDigit, isLowerAscii}
+
+-- Every current way a `kind = "native"` module can launch a process and get
+-- back its exit code and stderr alongside stdout: the sole `<Exec>`
+-- primitive (`runVerb`/`runCommandOk`, `stdlib/io.mdk`) and the bounded
+-- wrappers built on it (`boundedVerb`/`boundedVerbSeconds`/`boundedInTree`,
+-- `runMedaka`, `checkRunBuild` — `stdlib/test_process.mdk` and
+-- `test/compiler_cli_test_support.mdk`). This is deliberately about the
+-- SPAWN PRIMITIVE, not about `./medaka` specifically — a module that spawns
+-- an oracle binary through the same primitives is exactly as in-scope.
+rawSpawnMarkers : List String
+rawSpawnMarkers = [
+  "runVerb",
+  "runCommandOk",
+  "boundedVerb",
+  "boundedVerbSeconds",
+  "boundedInTree",
+  "runMedaka",
+  "checkRunBuild",
+]
+
+-- Evidence a spawn's exit code or stderr was read, rather than its stdout
+-- alone: a helper whose own contract already grades them (`binaryRanClean`,
+-- `verdictOf`, the `expectCheck*`/`expectVerbExitStartsWith*` family,
+-- `test_process`'s `expectSpawnFails`/`expectSpawnOk*`), an inline
+-- comparison against a code-shaped binding, or the code interpolated into a
+-- signature the gate diffs (the shape `diff_compiler_import_order_test.mdk`
+-- uses, where `\{intToString checkCode}` is what actually gets compared).
+-- A binding of the exit code under any other name is read by `gradesExitName`.
+gradeEvidenceMarkers : List String
+gradeEvidenceMarkers = [
+  "binaryRanClean",
+  "verdictOf",
+  "expectCheckAccept",
+  "expectCheckReject",
+  "expectVerbExitStartsWith",
+  "expectSpawnFails",
+  "expectSpawnOk",
+  "processFailure",
+  "Code /=",
+  "Code ==",
+  "code /=",
+  "code ==",
+  "Code}",
+  "code}",
+  "expectEqual 0 code",
+  "expectEqual 1 code",
+]
+
+anyMarker : List String -> String -> Bool
+anyMarker [] _ = False
+anyMarker (m :: ms) src = strContains m src || anyMarker ms src
+
+{- | Structural grading evidence: a chunk whose text contains a match arm
+   of the shape `Ok (<int literal>, ...) =>` — a spawn result tuple
+   destructured directly on its exit code, with no marker string anywhere
+   in sight (`sqlite/test/oracle_support.mdk`'s spawnRaw, #3261 item 2).
+   Textual markers alone miss this: the code is read, but never through a
+   name or comparison `gradeEvidenceMarkers` recognizes.
+
+   The trailing `=>` is part of the shape, not decoration: without it the
+   same text is a plain `Result` construction (`Ok (0, "", "")`), which
+   grades nothing. And a tuple that fails the shape only rules itself out,
+   so the scan runs to the end of the chunk: a wildcard arm `Ok (_, out, _)
+   => Ok out` textually ahead of the grading one must not answer for it. -}
+hasOkIntTuple : String -> Bool
+hasOkIntTuple text =
+  let cs = stringToChars text
+  okIntTupleAt cs (arrayLength cs) 0
+
+okIntTupleAt : Array Char -> Int -> Int -> Bool
+okIntTupleAt cs n i0 = go i0
+  where
+    go i
+      | i + 4 > n = False
+      | okOpenAt cs i && okIntArmAt cs n i = True
+      | otherwise = go (i + 1)
+
+okOpenAt : Array Char -> Int -> Bool
+okOpenAt cs i =
+  arrayGetUnsafe i cs == 'O'
+    && arrayGetUnsafe (i + 1) cs == 'k'
+    && arrayGetUnsafe (i + 2) cs == ' '
+    && arrayGetUnsafe (i + 3) cs == '('
+
+-- `i` sits at the `O` of a matched `Ok (`: the tuple must open with an
+-- integer literal followed by a comma, and the paren closing it must be
+-- followed by the `=>` that makes the whole thing a match arm.
+okIntArmAt : Array Char -> Int -> Int -> Bool
+okIntArmAt cs n i =
+  intLiteralThenComma cs n (skipLayout cs n (i + 4))
+    && arrowAt cs n (skipLayout cs n (closeParen cs n (i + 4) 0))
+
+-- Blanks and newlines alike: a match arm may be written across two lines,
+-- and a chunk's text carries its newlines. Separate from the shared
+-- `skipBlanks`, whose line-scoped callers must keep stopping at a newline.
+skipLayout : Array Char -> Int -> Int -> Int
+skipLayout cs n i0 = go i0
+  where
+    go i
+      | i < n && (arrayGetUnsafe i cs == ' ' || arrayGetUnsafe i cs == '\n') =
+        go (i + 1)
+      | otherwise = i
+
+arrowAt : Array Char -> Int -> Int -> Bool
+arrowAt cs n i = charAtOr cs n i == '=' && charAtOr cs n (i + 1) == '>'
+
+-- The index just past the paren that closes the tuple whose own open paren
+-- ends at `i`. Nested parens and string literals inside the tuple are
+-- stepped over, so `Ok (127, _, Some (e)) =>` and `Ok (0, ")", "")` both
+-- close where the eye says they do. `n` when the text runs out first.
+closeParen : Array Char -> Int -> Int -> Int -> Int
+closeParen cs n i0 depth0 = go i0 depth0
+  where
+    go i depth
+      | i >= n = n
+      | arrayGetUnsafe i cs == '"' = go (skipStrLit cs n (i + 1)) depth
+      | arrayGetUnsafe i cs == '(' = go (i + 1) (depth + 1)
+      | arrayGetUnsafe i cs /= ')' = go (i + 1) depth
+      | depth == 0 = i + 1
+      | otherwise = go (i + 1) (depth - 1)
+
+-- Index just past the closing `"` of a string literal whose opening quote
+-- has already been consumed; a backslashed character never closes it.
+skipStrLit : Array Char -> Int -> Int -> Int
+skipStrLit cs n i0 = go i0
+  where
+    go i
+      | i >= n = n
+      | arrayGetUnsafe i cs == '\\' = go (i + 2)
+      | arrayGetUnsafe i cs == '"' = i + 1
+      | otherwise = go (i + 1)
+
+-- `i` sits just past `Ok (`, past any blanks: one or more digits followed
+-- by a comma is the exit-code-then-rest-of-tuple shape.
+intLiteralThenComma : Array Char -> Int -> Int -> Bool
+intLiteralThenComma cs n i =
+  i < n && isDigit (arrayGetUnsafe i cs) && afterIntLiteral cs n (i + 1)
+
+afterIntLiteral : Array Char -> Int -> Int -> Bool
+afterIntLiteral cs n i0 = go i0
+  where
+    go i
+      | i < n && isDigit (arrayGetUnsafe i cs) = go (i + 1)
+      | otherwise = i < n && arrayGetUnsafe i cs == ','
+
+{- | Does `text` take a spawn's result apart under some name for the exit code,
+   and compare or interpolate that name? The binding is the first component of
+   the tuple in `Ok (rc, ...) =>`, `f (Ok (rc, ...)) =` or `(rc, ...) <-`; the
+   comparison is `rc ==`, `/= rc`, `expectEqual <int> rc` or `rc}` inside an
+   interpolation. Binding the name alone, or passing it on, grades nothing.
+
+   > gradesExitName "  Ok (rc, out, _) => expectEqual 0 rc"
+   True
+   > gradesExitName "  (st, _, _) <- run ()\n  if st /= 0 then fail out else pass"
+   True
+   > gradesExitName "  Ok (rc, out, err) => Ok (rc, out, err)"
+   False -}
+gradesExitName : String -> Bool
+gradesExitName text =
+  let cs = stringToChars text
+  anyList (comparesName cs) (exitNames cs)
+
+-- Each lowercase name a tuple pattern of [cs] gives its first component, once.
+exitNames : Array Char -> List String
+exitNames cs = omKeys (go 0 omEmpty)
+  where
+    n = arrayLength cs
+    go i seen
+      | i >= n = seen
+      | arrayGetUnsafe i cs == '"' = go (skipStrLit cs n (i + 1)) seen
+      | arrayGetUnsafe i cs == '(' = match exitNameAt cs n i
+        Some name => go (i + 1) (omInsert name () seen)
+        None => go (i + 1) seen
+      | otherwise = go (i + 1) seen
+
+-- The name after the `(` at [i], when the tuple there is a pattern.
+exitNameAt : Array Char -> Int -> Int -> Option String
+exitNameAt cs n i =
+  let start = skipLayout cs n (i + 1)
+  let name = fromChars (identPrefixGo cs n start)
+  let close = closeParen cs n (i + 1) 0
+  if name /= ""
+    && isLowerAscii (arrayGetUnsafe start cs)
+    && charAtOr cs n (start + stringLength name) == ','
+    && bindsTuple cs n (i >= 3 && okOpenAt cs (i - 3)) close then
+    Some name
+  else
+    None
+
+-- What follows a tuple's own `)` when the tuple is a pattern: `<-` always, and
+-- `=>` or a clause's `=` after `Ok (...)`, whose brackets may close first.
+bindsTuple : Array Char -> Int -> Bool -> Int -> Bool
+bindsTuple cs n afterOk close =
+  let i = skipClosers cs n close
+  let c = charAtOr cs n i
+  let next = charAtOr cs n (i + 1)
+  c == '<' && next == '-' || afterOk && c == '=' && next /= '='
+
+skipClosers : Array Char -> Int -> Int -> Int
+skipClosers cs n i0 = go i0
+  where
+    go i =
+      let c = charAtOr cs n i
+      if i < n && (c == ' ' || c == '\n' || c == ')') then go (i + 1) else i
+
+-- Is [name] an operand of `==` or `/=`, the actual of an `expectEqual` whose
+-- expected value is an integer literal, or the end of an interpolation?
+comparesName : Array Char -> String -> Bool
+comparesName cs name = go 0
+  where
+    n = arrayLength cs
+    width = stringLength name
+    go i
+      | i + width > n = False
+      | wordAt i && (comparedAfter (i + width) || comparedBefore i) = True
+      | otherwise = go (i + 1)
+    first = charAtOr (stringToChars name) width 0
+    wordAt i =
+      arrayGetUnsafe i cs == first
+        && textAt cs i width == name
+        && (i == 0 || not (isIdentChar (arrayGetUnsafe (i - 1) cs)))
+        && not (isIdentChar (charAtOr cs n (i + width)))
+    comparedAfter i =
+      charAtOr cs n i == '}'
+        || contains (textAt cs (skipLayout cs n i) 2) ["==", "/="]
+    comparedBefore i = match reverse (words (textAt cs (i - 40) 40))
+      op :: _ if op == "==" || op == "/=" => True
+      expected :: verb :: _ =>
+        isSome (parseInt expected) && endsWith "expectEqual" verb
+      _ => False
+
+-- The characters of [cs] from [i], at most [width], clipped at both ends.
+textAt : Array Char -> Int -> Int -> String
+textAt cs i width = stringFromChars (sliceClamped i (i + width) cs)
+
+-- Grading evidence, in any register: a textual marker, the structural
+-- `Ok (<int>, ...)` shape, or a comparison of the name the exit code was bound
+-- to. The three call sites below all reduce to this one predicate so the
+-- registers can never drift apart between them.
+hasGradingEvidence : String -> Bool
+hasGradingEvidence text =
+  anyMarker gradeEvidenceMarkers text
+    || hasOkIntTuple text
+    || gradesExitName text
+
+{- | One top-level binding of a gate module: the comment-stripped lines from
+   a column-0 identifier down to the next one, with a binding's signature and
+   its several clauses folded back into one chunk.
+
+   `callName` is the name other bindings call this one by. A `test "…"` block
+   is named by its label instead and is called by nothing, so it carries
+   `None` — two adjacent blocks would otherwise share the name `test`, fold
+   into one chunk, and let either one's grading answer for the other's
+   spawn.
+
+   `file` is the module the chunk was read from, tree-root-relative. The
+   analysis spans a gate module and the helper modules it imports, so a chunk
+   no longer implies the gate's own `run` path, and `file` is what a violation
+   message must name for the reader to open the right file. It is also half of
+   a chunk's identity: two modules routinely hold a binding at the same line
+   number. -}
+data GateChunk = GateChunk {
+  file : String,
+  name : String,
+  callName : Option String,
+  line : Int,
+  text : String,
+}
+
+startsChunk : String -> Bool
+startsChunk l =
+  let cs = stringToChars l
+  if arrayLength cs == 0 then
+    False
+  else
+    let c = arrayGetUnsafe 0 cs
+    isAlphaAscii c || c == '_'
+
+identPrefix : String -> String
+identPrefix s =
+  let cs = stringToChars s
+  fromChars (identPrefixGo cs (arrayLength cs) 0)
+
+identPrefixGo : Array Char -> Int -> Int -> List Char
+identPrefixGo cs n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | isIdentChar (arrayGetUnsafe i cs) = arrayGetUnsafe i cs :: go (i + 1)
+      | otherwise = []
+
+testLabel : String -> Option String
+testLabel l = match splitOnChar '"' l
+  _ :: lbl :: _ :: _ => Some lbl
+  _ => None
+
+chunkNames : String -> (String, Option String)
+chunkNames l =
+  let h = identPrefix l
+  if h /= "test" then
+    (h, Some h)
+  else match testLabel l
+    Some lbl => ("test \{escStr lbl}", None)
+    None => (h, Some h)
+
+{- | The chunks of one module: its comment-stripped lines, split into top-level
+   bindings, each stamped with `file` so a violation can name its own module. -}
+gateChunks : String -> List String -> List GateChunk
+gateChunks file ls = foldClauses (rawChunks file ls 1)
+
+rawChunks : String -> List String -> Int -> List GateChunk
+rawChunks _ [] _ = []
+rawChunks file (l :: ls) n
+  | not (startsChunk l) = rawChunks file ls (n + 1)
+  | otherwise = match chunkBody ls (n + 1)
+    (body, rest, n2) => match chunkNames l
+      (nm, cn) =>
+        GateChunk {
+            file = file,
+            name = nm,
+            callName = cn,
+            line = n,
+            text = joinNl (l :: body),
+          }
+          :: rawChunks file rest n2
+
+chunkBody : List String -> Int -> (List String, List String, Int)
+chunkBody [] n = ([], [], n)
+chunkBody (l :: ls) n
+  | startsChunk l = ([], l :: ls, n)
+  | otherwise = match chunkBody ls (n + 1)
+    (body, rest, n2) => (l :: body, rest, n2)
+
+-- A signature and its clauses, or the several clauses of one binding, are
+-- consecutive chunks under one call name: fold them so that a binding is one
+-- chunk. A `test` block has no call name, so two of them never fold.
+foldClauses : List GateChunk -> List GateChunk
+foldClauses [] = []
+foldClauses (c :: cs) = match foldClauses cs
+  [] => [c]
+  d :: rest =>
+    if isSome c.callName && c.callName == d.callName then
+      GateChunk { c | text = "\{c.text}\n\{d.text}" } :: rest
+    else
+      c :: d :: rest
+
+{- | Does `text` hold a spawn whose result is not discarded?
+
+   A spawn bound to the wildcard — `let _ = runVerb "rm" ["-rf", scratch]` —
+   is the scratch-cleanup shape: it asserts nothing, so it has nothing to
+   grade and cannot be the vacuous row this clause exists to catch. -}
+liveSpawn : String -> Bool
+liveSpawn text = anyList liveSpawnLine (splitNl text)
+
+liveSpawnLine : String -> Bool
+liveSpawnLine l = anyList (m => liveSpawnAt m l) rawSpawnMarkers
+
+liveSpawnAt : String -> String -> Bool
+liveSpawnAt m l = match strSplit m l
+  before :: _ :: _ => not (bindsWildcard before)
+  _ => False
+
+{- | True when `prefix` ends in a `let _ = ` binding: the `let` keyword, then
+   a standalone `_`, then `=` (not the `_ =>` of a catch-all match arm).
+   Scoped to `let`-bound wildcards specifically, not any wildcard anywhere in
+   `prefix` — a clause head's own wildcard PARAMETER (`sweepOne _ = match
+   spawn ...`) also puts a `_` ahead of an `=` on the line, but that `=` binds
+   the clause's return value, not the spawn's result, to the wildcard.
+
+   > bindsWildcard "let _ = "
+   True
+
+   > bindsWildcard "sweepOne _ = match "
+   False
+
+   > bindsWildcard "outlet _ = "
+   False
+
+   > bindsWildcard "n = "
+   False -}
+bindsWildcard : String -> Bool
+bindsWildcard prefix =
+  let cs = stringToChars prefix
+  bindsWildcardGo cs (arrayLength cs) 0
+
+bindsWildcardGo : Array Char -> Int -> Int -> Bool
+bindsWildcardGo cs n i0 = go i0
+  where
+    go i
+      | i >= n = False
+      | arrayGetUnsafe i cs /= '_' = go (i + 1)
+      | i > 0 && isIdentChar (arrayGetUnsafe (i - 1) cs) = go (i + 1)
+      | otherwise =
+        let j = skipBlanks cs n (i + 1)
+        if charAtOr cs n j == '='
+          && charAtOr cs n (j + 1) /= '>'
+          && precededByLet cs i then
+          True
+        else
+          go (i + 1)
+
+skipBlanks : Array Char -> Int -> Int -> Int
+skipBlanks cs n i0 = go i0
+  where
+    go i
+      | i < n && arrayGetUnsafe i cs == ' ' = go (i + 1)
+      | otherwise = i
+
+skipBlanksBack : Array Char -> Int -> Int
+skipBlanksBack cs i
+  | i > 0 && arrayGetUnsafe (i - 1) cs == ' ' = skipBlanksBack cs (i - 1)
+  | otherwise = i
+
+-- True when the `let` keyword, as a whole word, immediately precedes
+-- position `i` (blanks allowed between).
+precededByLet : Array Char -> Int -> Bool
+precededByLet cs i =
+  let k = skipBlanksBack cs i
+  k >= 3
+    && arrayGetUnsafe (k - 3) cs == 'l'
+    && arrayGetUnsafe (k - 2) cs == 'e'
+    && arrayGetUnsafe (k - 1) cs == 't'
+    && (k == 3 || not (isIdentChar (arrayGetUnsafe (k - 4) cs)))
+
+{- | The spawn sites in `src` that no grading evidence answers for.
+
+   Per SITE, not per file (#2899 route 3): once several gates share one
+   runner module, a single graded row would otherwise clear every other row
+   in that module — including a row added later that spawns a process and
+   never grades it.
+
+   A spawning chunk is answered for when the evidence sits in the chunk
+   itself, in a chunk it calls, or in a chunk that calls it: the three ways a
+   spawn's exit code legitimately leaves the binding that obtained it (graded
+   here, handed to a grading helper, or returned to a grading caller). One
+   level each way — the point is to see every row, not to chase a call
+   graph.
+
+   `cs` spans the gate module (`gateFile`, its comment-stripped text
+   `gateText`) and the helper modules it imports, so a spawn routed through a
+   helper is seen, and a helper's spawn is answered by the caller that grades
+   it across the file boundary. -}
+ungradedSpawnSites : String -> String -> List GateChunk -> List GateChunk
+ungradedSpawnSites gateFile gateText cs =
+  let sites =
+    filterList (c => spawningChunk c && gateReaches gateFile gateText cs c) cs
+  filterList (c => not (spawnAnswered gateFile cs c)) sites
+
+spawningChunk : GateChunk -> Bool
+spawningChunk c = c.name /= "import" && liveSpawn c.text
+
+{- | Is this spawning chunk one THIS gate answers for?
+
+   Everything in the gate's own module is. A followed helper's binding is
+   when the gate names it — imports it, or calls it — or when the gate names
+   another helper binding that itself names it. One helper serves many gates:
+   `test/compiler_cli_test_support.mdk` serves eighteen, and without the
+   naming requirement a spawn helper that eighteen of them never touch would
+   be eighteen violations, each demanding grading from a gate that cannot
+   reach the binding to grade it.
+
+   The one relay hop mirrors `relaysFor` on the answering side: a helper
+   module routinely exports a thin wrapper and keeps the spawn one call
+   deeper, so a gate importing spawnOut never writes the name spawnRaw
+   and would otherwise never LOOK at the binding that spawns. The relaying
+   chunk must itself be named by the gate, so reach still stops at what the
+   gate wrote; a helper binding no gate names stays out of that gate's
+   report. An `import` chunk is not a relay — its text lists names rather
+   than calling them, so any two names in one import block would vouch for
+   each other. -}
+gateReaches : String -> String -> List GateChunk -> GateChunk -> Bool
+gateReaches gateFile gateText cs c =
+  c.file == gateFile
+    || namedInGateText gateText c
+    || anyList (d => relayReaches gateText c d) cs
+
+namedInGateText : String -> GateChunk -> Bool
+namedInGateText gateText c = match c.callName
+  None => False
+  Some nm => containsWord nm gateText
+
+-- `d` is a binding the gate itself names which in turn names `c`: the gate
+-- reaches `c` through it.
+relayReaches : String -> GateChunk -> GateChunk -> Bool
+relayReaches gateText c d
+  | d.name == "import" = False
+  | d.file == c.file && d.line == c.line = False
+  | otherwise = namedInGateText gateText d && namesOther d c
+
+spawnAnswered : String -> List GateChunk -> GateChunk -> Bool
+spawnAnswered gateFile cs c =
+  hasGradingEvidence c.text
+    || anyList (d => gradesFor c d) cs
+    || c.file /= gateFile && anyList (d => relaysFor cs c d) cs
+
+{- | `d` hands `c`'s spawn on to something that grades it: `d` names `c`, and
+   `d` is itself answered.
+
+   The one extra hop a followed helper earns, and only a followed helper. An
+   import inserts a binding between the spawn primitive and the gate's own
+   code — `boundedInTree` (helper) ← strictly (gate) ← expectWall (gate,
+   grades) — so a helper's spawn sits one level further from its grading than
+   an in-module spawn ever does. Within the gate's own module the rule stays
+   exactly one level each way, so a gate that could report a site before still
+   reports it. -}
+relaysFor : List GateChunk -> GateChunk -> GateChunk -> Bool
+relaysFor cs c d
+  | d.name == "import" = False
+  | d.file == c.file && d.line == c.line = False
+  | not (namesOther d c) = False
+  | hasGradingEvidence d.text = True
+  | otherwise = anyList (e => gradesFor d e) cs
+
+{- | `d` is grading evidence that answers for `c`'s spawn: `d` carries a
+   marker and the two name each other.
+
+   An `import` chunk can never be that `d`. Adjacent import lines fold into
+   one chunk whose text unions every name on the run, so an import block that
+   happens to bring in a marker name — `processFailure`, `expectSpawnFails` —
+   would otherwise "grade" every other name the same block imports, including
+   a spawn helper imported two lines down that nothing grades. The names sit
+   in one block because a module needs both, which is not a code
+   relationship. `spawningChunk` already rules an import chunk out on the `c`
+   side; this is the same exclusion on the answering side. -}
+gradesFor : GateChunk -> GateChunk -> Bool
+gradesFor c d
+  | d.name == "import" = False
+  | d.file == c.file && d.line == c.line = False
+  | not (hasGradingEvidence d.text) = False
+  | otherwise = namesOther c d || namesOther d c
+
+namesOther : GateChunk -> GateChunk -> Bool
+namesOther a b = match b.callName
+  None => False
+  Some nm => containsWord nm a.text
+
+siteError : String -> GateChunk -> String
+siteError name c =
+  "\{name}: \{c.file}:\{intToString c.line}: `\{c.name}` spawns a process (via runVerb/boundedVerb/boundedInTree/runMedaka/checkRunBuild) but neither it, anything it calls, nor anything calling it reads the exit code or stderr that spawn returned — grade them too, e.g. via compiler_cli_test_support's expectCheck*/expectVerbExitStartsWith*/binaryRanClean or test_process's expectSpawnFails/expectSpawnOkLine"
+
+-- ── following a gate module's helper imports ────────────────────────────────
+
+{- | Where one `import` in a gate module leads.
+
+   `Followed` is a project-local module whose source the analysis reads: its
+   spawns are the gate's spawns, and its grading is the gate's grading.
+   `Elsewhere` is the stdlib or a declared dependency — code the gate consumes
+   rather than owns, whose exported names the marker lists already speak for,
+   so reading it would turn every `runVerb` in `stdlib/io.mdk` into a gate's
+   ungraded site. `Unresolvable` is an import that names no module file at
+   all: the analysis cannot see what it does, and saying so is the difference
+   between "nothing to grade" and "nothing was looked at". -}
+data ImportTarget = Followed String String | Elsewhere | Unresolvable
+
+{- | The chunks the grading clause judges for one gate module: its own, plus
+   those of every project-local module it imports, together with a message for
+   each import that could not be followed.
+
+   `resolve` is the seam. The production caller hands it a resolver over the
+   tree; a test hands it a table of fixture sources, which is why the
+   following rules are checkable without a file on disk.
+
+   One level: a followed helper's own imports are read only to recognise a
+   cycle back to the gate, never to pull in a third module. The clause exists
+   to see the spawn a gate reaches by importing one helper, not to close over
+   a program. -}
+gradeChunks : (String -> <IO> ImportTarget) ->
+  String ->
+  List String ->
+  <IO> (List String, List GateChunk)
+gradeChunks resolve file ls =
+  match followImports resolve file (importedModules ls)
+    (errs, helperChunks) => (errs, gateChunks file ls ++ helperChunks)
+
+followImports : (String -> <IO> ImportTarget) ->
+  String ->
+  List String ->
+  <IO> (List String, List GateChunk)
+followImports resolve file xs0 = go xs0
+  where
+    go [] = ([], [])
+    go (m :: ms) = match followOne resolve file m
+      (errs, cs) => match go ms
+        (errs2, cs2) => (errs ++ errs2, cs ++ cs2)
+
+followOne : (String -> <IO> ImportTarget) ->
+  String ->
+  String ->
+  <IO> (List String, List GateChunk)
+followOne resolve file m = match resolve m
+  Elsewhere => ([], [])
+  Unresolvable => (
+    [
+      "imports '\{m}', which names no module file under the gate's own search roots, the stdlib, or a declared dependency — process grading cannot be checked through an import it cannot resolve",
+    ],
+    [],
+  )
+  Followed path src =>
+    let ls = stripComments src
+    if path == file then
+      (
+        [
+          "imports '\{m}', which resolves back to the gate module itself — an import cycle, which the loader rejects before any grading question arises",
+        ],
+        [],
+      )
+    else if importsBack resolve file (importedModules ls) then
+      (
+        [
+          "imports '\{m}', which imports it back — an import cycle, which the loader rejects before any grading question arises",
+        ],
+        [],
+      )
+    else
+      ([], gateChunks path ls)
+
+importsBack : (String -> <IO> ImportTarget) ->
+  String ->
+  List String ->
+  <IO> Bool
+importsBack resolve file mods0 = go mods0
+  where
+    go [] = False
+    go (m :: ms) = match resolve m
+      Followed path _ => path == file || go ms
+      _ => go ms
+
+{- | Resolve one import with the loader's own resolution (`moduleFileOf`) for
+   a module sitting in `roots` (its own directory, then its project root):
+   project-local first, then a `[dependencies]` module or the stdlib, neither
+   of which is followed. -}
+resolveGateImport : String ->
+  List String ->
+  List (String, String) ->
+  String ->
+  <IO> ImportTarget
+resolveGateImport root roots deps m = match moduleFileOf [] roots m
+  Some p => match readFile p
+    Ok src => Followed (relToRoot root p) src
+    Err _ => Unresolvable
+  None =>
+    if isSome (moduleFileOf deps [joinPath root "stdlib"] m) then
+      Elsewhere
+    else
+      Unresolvable
+
+export
+relToRoot : String -> String -> String
+relToRoot root p =
+  let pre = "\{root}/"
+  if startsWith pre p then
+    stringSlice (stringLength pre) (stringLength p) p
+  else
+    p
+
+nativeGradeErrors : String -> Gate -> <IO> List String
+nativeGradeErrors root g
+  | g.kind /= "native" = []
+  | otherwise =
+    let path = joinPath root g.run
+    match readFile path
+      Err m => [
+        "\{g.name}: kind 'native' but its module cannot be read to check process grading: \{g.run}: \{hostTextAt path m}",
+      ]
+      Ok src =>
+        let dir = dirOf path
+        let roots = entrySearchRoots dir
+        let deps = readDeps (findProjectRootOrSelf dir)
+        gradeViolations
+          (m => resolveGateImport root roots deps m)
+          g.name
+          g.run
+          src
+
+{- | Everything the native-grading clause has to say about one gate module,
+   given a way to resolve its imports.
+
+   The resolver is the seam the sibling test drives: a table of fixture
+   sources in place of the tree, so which imports get followed, what a cycle
+   or an unresolvable import says, and whose file:line a violation names are
+   all checkable without a gate on disk. -}
+gradeViolations : (String -> <IO> ImportTarget) ->
+  String ->
+  String ->
+  String ->
+  <IO> List String
+gradeViolations resolve name file src =
+  let ls = stripComments src
+  let gateText = joinNl ls
+  match gradeChunks resolve file ls
+    (errs, cs) =>
+      map (e => "\{name}: \{file}: \{e}") errs
+        ++ map (siteError name) (ungradedSpawnSites file gateText cs)
+
+export
+nativeGradeViolations : String -> List Gate -> <IO> List String
+nativeGradeViolations _ [] = []
+nativeGradeViolations root (g :: gs) =
+  nativeGradeErrors root g ++ nativeGradeViolations root gs

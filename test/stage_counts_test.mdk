@@ -520,8 +520,18 @@ preludeInterfaceFresh core =
 -- Each command exit prints the stage dump through `stageExit`.
 test "stage_counts: no raw exit in the drivers" = expectAll [
   rawExitsIn "compiler/driver/medaka_cli.mdk",
+  rawExitsIn "compiler/driver/cli_args.mdk",
   rawExitsIn "compiler/driver/cli_diagnostics.mdk",
   rawExitsIn "compiler/tools/run_cmd.mdk",
+  rawExitsIn "compiler/tools/snapshot_verb.mdk",
+  rawExitsIn "compiler/tools/lint_verb.mdk",
+  rawExitsIn "compiler/tools/policy_verb.mdk",
+  rawExitsIn "compiler/tools/doc_verb.mdk",
+  rawExitsIn "compiler/tools/test_verb.mdk",
+  rawExitsIn "compiler/tools/build_verb.mdk",
+  rawExitsIn "compiler/tools/codemod_verb.mdk",
+  rawExitsIn "compiler/tools/fmt_verb.mdk",
+  rawExitsIn "compiler/tools/check_verb.mdk",
   rawExitsIn "compiler/entries/entry_support.mdk",
 ]
 

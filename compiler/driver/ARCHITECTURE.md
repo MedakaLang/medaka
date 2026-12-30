@@ -11,18 +11,51 @@ them). It turns argv and a root file into a dependency-ordered module list, runs
 ## Parts
 | Module | Owns | Entry points |
 |---|---|---|
-| `cli_diagnostics.mdk` | Reports prelude freshness, flushes deferred notices on CLI exits and collects located project diagnostics | `takeShippedPrelude`, `flushStaleNoticeProse`, `locatedProjectDiags` |
-| `medaka_cli.mdk` | The native `medaka` dispatcher: one arm per verb (check, fmt, new, fetch, add, build, run, test, snapshot, repl, lsp, mcp, doc, codemod, check-policy, manifest, gate, lint); installs the stage-count dump | `main` |
+| `cli_diagnostics.mdk` | Loads the prelude for a verb and reports its freshness, ends a verb with a message or an exit code, flushes the notices those exits owe, and collects located project diagnostics | `loadCheckPrelude`, `takeShippedPrelude`, `dieMsg`, `locatedProjectDiags` |
+| `cli_args.mdk` | The flag floor every verb shares: argv read by the verb's `ArgSpec`, or the rejection printed and the process ended | `requireArgs` |
+| `staleness_guard.mdk` | Whether this binary was built from the compiler and library sources it would serve, and what it says when it was not | `buildSources`, `checkSourceStaleness` |
+| `medaka_cli.mdk` | The native `medaka` dispatcher: one arm per verb, each calling the verb's module in `tools/` (`<name>_verb.mdk` or `<name>_cmd.mdk`), and the start of the three verbs that serve until end of input (`repl`, `lsp`, `mcp`); installs the stage-count dump | `main` |
 | `loader.mdk` | The module walk: an import to the file the package graph resolves it to, the `ModuleId` minted for that file, topological order, cycle detection, project-root discovery from `medaka.toml`; the word of every load fault, and the override notes the walk carries | `loadProgramE`, `findProjectRoot`, `canonicalPathId`, `moduleFileOf` |
 | `package_graph.mdk` | The packages of one load: the one interpreter of `[dependencies]`, over the lines `support.manifest` reads (a path or a `git+<url>#<commit>` source, whose directory is its cache entry), which root each dependency name means, what each package may import, the requirements the root manifest replaced, every manifest fault as data (no message text), the walk from a directory up to its project's `medaka.toml` (through `..` when the directory is relative), and the one writer of a `[dependencies]` line, beside the interpreter whose section rule it follows | `packageGraphOf`, `contextOf`, `resolveImport`, `gitCacheEntry`, `packageCacheRoot`, `findManifestDir`, `setDependencyLine` |
 | `link_libraries.mdk` | The foreign libraries one native link carries: every package of the build's graph contributes the names of its `[foreign-libraries]` lines, the root manifest alone gives search directories, and a dependency's unsearched directory draws a note; a value that cannot name a directory is a fault naming its manifest | `linkPlanOf` |
 | `diagnostics.mdk` | The accumulating error pipeline: every stage runs without exit-on-first-error and returns a structured `Diag` list with optional spans, plus hints and fixes. `frontEnd` runs a loaded program's raw-tree passes and its one typecheck drive, which the verb supplies (`check`: `checkFrontDrive`; `run`, `check-policy` and `build`'s emitter child: their elaboration; the LSP and `check --json`: `checkReportOf`), and returns the diagnostics in rendered order with the drive's report. Its `FrontPolicy` says how a graph is resolved and what a rejection drives: `NeverDriveRejected` (`check`, `run`, `check-policy`), `DriveUnblocked` (the LSP and the `--json` faces: per-module resolve through the pass caches, and a check drive of the modules a rejection does not block), `DriveUnblockedOf` (`medaka test`'s graph arm: the same verdict and drives over a graph its caller already resolved, with no pass cache), `ResolvedByGate` (the emitter child: it drives the value its gate, or its own one resolve, produced, and resolves nothing again; an ungated child refuses a program that resolve rejected) | `mkDiag`, `diagOfResError`, `frontEnd` |
+| `diagnostic_value.mdk` | The `Diag` every stage reports: severity, code or lint rule, message, span, help, fix and the other places of the mistake | `Diag`, `mkDiag`, `diagIsError`, `anyErrorIn` |
+| `stage_diags.mdk` | Each front-end stage's own finding as a `Diag`: a resolve error, a type error or warning, a derive or guard finding, a replaced requirement | `diagOfResError`, `diagOfTypeError`, `diagOfTypeWarning` |
+| `stdlib_exports.mdk` | Which stdlib modules export a name a program left unbound, for the "did you forget to import" hint | `hintResErrors`, `stdlibExportsReader`, `noStdlibExports` |
+| `pass_cache.mdk` | The per-module resolve verdicts and raw-tree diagnostics one keyed analysis leaves for the next | `servedPass`, `clearProjectPassEntries` |
+| `diag_text.mdk` | A diagnostic as the command line prints it: header, source line with caret, help | `ppDiagCliSrc`, `ppDiagCliLines`, `ppDiagBuckets` |
+| `diag_json.mdk` | Diagnostics as JSON, up to the `{"files":[…]}` envelope | `cjDiagnostic`, `cjFileEntry`, `cjAllToJson` |
+| `diag_report.mdk` | What a project's report shows of its files' diagnostics: their sources, the warnings a reader can act on, the paths they are reported by | `projectWarnings`, `renderTripleErrors`, `emitGateDiags` |
+| `run_envelope.mdk` | The notices a run under `--json` stages, and the one writer of its envelope | `flushRunEnvelope`, `pendingStaleNotice` |
+| `main_shape.mdk` | Whether a program's `main` is one a verb can run | `mainShapeWarnings`, `mainEntryError` |
+| `symbol_diags.mdk` | An emitter's physical-symbol defects as diagnostics | `renderSymbolDefects` |
+| `check_json.mdk` | `check` as a JSON report, from a file or a text, for `check --json` and the MCP server | `checkJsonFileParts`, `checkJsonText` |
+| `emit_child.mdk` | What the process that starts an emitter tells it (the files a scratch build stands for, that its warnings are printed) and the exit code that answers it | `siblingPairsAt`, `standInRows`, `emitDiagExitCode` |
 | `parse_failures.mdk` | The syntax errors of a source that does not parse, one for each declaration at fault, counted past those it lists; and what of the source did parse, with its lines | `parseFailureDiags`, `salvage` |
 | `check_plan.mdk` | What a `check` of one program settles after its load: the modules handed on as their heads, those served from files or from the check store, and what the store keeps once the front end has run | `librariesPlan`, `storePlan`, `planFront` |
 | `errors_beside.mdk` | Which name and type errors of the declarations that parse are reported in a file where another does not: only those that repairing the syntax cannot take away. Every verb that refuses such a file goes through it; the check itself is its parameter, over a text with the broken lines made empty | `errorsBeside` |
 | `judge_text.mdk` | That check for a verb with no session or store of its own | `judgeText` |
 | `source_stamp.mdk` | The source fingerprint the staleness guard compares with the binary's, reused from `<root>/.medaka/source-stamp` while no source file's path, size or modification time has changed | `sourceFingerprint` |
-| `build_cmd.mdk` | `medaka build`: shells out to a fresh emitter process, then clang, the C runtime and Boehm GC; native and wasm targets | `runBuild`, `runBuildNative` |
+| `build_cmd.mdk` | `medaka build`: judges the output path, then runs a native build's steps in order (libraries judged, emitter child, link), and the native entry a test engine's probe is built through | `runBuild`, `runBuildNativeRoots` |
+| `build_request.mdk` | What a build is asked for: its target, the files and programs it touches, its switches | `BuildPaths`, `BuildOptions`, `probeBuildOptions` |
+| `build_report.mdk` | What a build says it did: one human line, and beside it, as data, everything else it learned | `BuildReport`, `ppBuildReport` |
+| `install_root.mdk` | Where this medaka is installed, from its environment or its own executable's directory | `installedRoot`, `installedStdlib` |
+| `prelude_sources.mdk` | The installed `runtime.mdk` and `core.mdk`, read and checked for a verb that needs them | `readPreludeSources` |
+| `scratch_dir.mdk` | A build's private scratch directory: where it is made, how it is removed, the sweep of the ones a killed build left | `makeTempDir`, `cleanupTempDir`, `sweepStaleTempDirs` |
+| `scratch_project.mdk` | The scratch project a native test probe is compiled in: its manifest and the shim package it reaches the stdlib through | `scratchProbeManifest` |
+| `builder_probe.mdk` | The builder of a development tree, and whether it emits a program of that tree | `builderProbe`, `builderOf` |
+| `link_inputs.mdk` | The packages and foreign libraries of a build, judged before its emitter runs | `linkInputsOf`, `linkedLibraries` |
+| `emitter_call.mdk` | Runs the emitter child: the environment it is handed, and what its two streams hold | `runEmitterFor` |
+| `native_abi.mdk` | Whether emitted IR and a tree's runtime header are of the native runtime ABI this compiler links | `nativeIrMatchesAbi` |
+| `clang_flags.mdk` | The C compiler of a native build and the flags its version and the platform call for | `buildCc`, `detectLto`, `resolveProfile` |
+| `find_libgc.mdk` | Boehm GC for a link: its compile flags and its libraries, static where it can be | `detectGC` |
+| `runtime_object.mdk` | The C runtime as an object: the cache every native link reads, and `--emit-rt-obj` | `cachedRtObj`, `emitRtObj` |
+| `prelude_object.mdk` | The prelude as an object of its own: `--emit-prelude-obj`, and the variable that has a build link one | `preludeObjOf`, `emitPreludeObj` |
+| `build_stamp.mdk` | The provenance a binary carries under `--stamp-build`, as an object to link | `provenanceObject` |
+| `clang_link.mdk` | Links a native program: its IR and units, the C runtime, Boehm GC and the libraries | `clangLink` |
+| `wasm_build.mdk` | `medaka build --target wasm`: the emitter's WAT assembled, validated and stripped, and the loaders an edge build writes beside it | `runBuildWasm`, `runBuildWasmRoots` |
+| `build_output.mdk` | Puts what a build made at the path it was asked for: the refusals of a path a build must not take, and files placed whole | `outputPathFault`, `finishedAt`, `writeOutput` |
+| `kept_ir.mdk` | The IR a build keeps beside its output | `effectiveKeepIr`, `keepIrOutcome` |
 | `interface_files.mdk` | Which interface files a process reads for its stdlib modules, their verdicts and stale lines, and the caches they seed; where a module's own file lies, the key of its import closure now and its verdict against the file's header; the seed of the module cache from those files for `check` and a `run` whose drive serves the stdlib | `loadPreludeInterface`, `loadPreludeElab`, `preludeDeclsVerdict`, `staleLine`, `moduleFileKeys`, `moduleFileVerdicts`, `loadsStdlibModule` |
 | `build_vm_runtime.mdk` | Native VM link inputs, archive fallback and atomic cache publication, keyed by compiler, flags and every VM source/header | `linkVmRuntime` |
 | `vm_probe.mdk` | Internal typed scalar value probes: elaborate located source graphs with checked entry manifests and scalar result proofs, then compile, execute or write an Int object for runtime profiling | `compileVmInt`, `compileVmScalar`, `runVmSource`, `runVmModules`, `writeVmIntObject` |
@@ -41,7 +74,7 @@ A stdlib module that `check`, `check --json` and MCP serve from a fresh `.mdki` 
 - `test/arch_boundaries_test.mdk` and `test/arch_goldens/layering.golden`: layering.
 - `test/stage_counts_test.mdk` with `test/arch_goldens/stage_counts.golden`: how many times each stage ran per verb.
 - `test/diff_compiler_cli_reject_floor_test.mdk`: flag rejection across the dispatcher.
-- `compiler/driver/build_cmd_test.mdk` and `diagnostics_test.mdk`: module-local tests.
+- `compiler/driver/clang_flags_test.mdk` and `diagnostics_test.mdk`: module-local tests.
 
 ## Where the design lives
 - `docs/ops/CLI-CONFORMANCE.md` for verb conventions; `compiler/BOOTSTRAP.md` for building.

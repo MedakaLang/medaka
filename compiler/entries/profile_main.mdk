@@ -3,40 +3,34 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
 import backend.wasm_emit.{inputCtorFloatFieldsW}
 import types.typecheck.{checkedFfiExternTypeNamesModules}
--- Single-file per-stage timing driver for the self-hosted front-end.
--- Times each pipeline stage individually so the cost of each is visible
--- rather than buried in a composite (e.g. elaborate = mark + typecheck).
+-- Times each stage of the compiler over one file.
 --
 --   MEDAKA_PERF=1 medaka run compiler/entries/profile_main.mdk \
 --       stdlib/runtime.mdk stdlib/core.mdk <target.mdk>
 --
--- Stages timed:
---   parse-prelude   parse + desugar runtime.mdk + core.mdk (fixed setup cost)
---   parse           lex + parse the target file  (internal: tokenize then parse)
---   desugar         lower surface sugar in the target AST
---   resolve         name resolution (resolveFile; raw prelude, desugared target)
---   mark            method-reference marking (markWithPrelude; desugared core)
---   typecheck       HM type inference (checkOneToLinesWithRuntime; desugared runtime+core)
---   elaborate       elaborateModules + mangleUnitsEv + the install* dict-route
---                   table builders over their output (issue #882)
---   dce             dead-code filter over the elaborated program (dceFilter; #882)
---   mangle          universal per-module private-name de-collision (mangleUnits; #882)
---                   ADDITIVE: run standalone for measurement and DISCARDED — it does
---                   NOT feed lower/emit, so those stages stay byte-unchanged.
---   lower           Core IR lowering (lowerProgramEmitWith over the elaborated program)
---   emit            LLVM text IR emission (emitProgram over the Core IR)
---   wasm-emit       WasmGC text WAT emission (wasm_emit.emitProgram over the SAME Core IR)
---                   ⚠️ OPT-IN: only runs under MEDAKA_PERF_WASM=1 (see wasmStage).
---                   It is ~10x llvm_emit, so it is priced per-shape by the gate rather
---                   than paid on every invocation.
+-- Stages:
+--   parse-prelude   parse and desugar runtime.mdk and core.mdk, a fixed cost
+--   parse           lex and parse the target
+--   exhaust-guards  the guard exhaustiveness pass over the raw tree
+--   desugar         lower the target's surface sugar
+--   resolve         name resolution (resolveFile)
+--   mark            method-reference marking (markWithPrelude)
+--   typecheck       type inference (checkOneToLinesWithRuntime)
+--   elaborate       elaborateModules, mangleUnitsEv and the install* dict-route
+--                   tables over their output
+--   dce             dead-code filter over the elaborated program (dceFilter)
+--   mangle          mangleUnits run alone, its result dropped: the later stages
+--                   do not read it
+--   lower           Core IR lowering (lowerProgramEmitWith)
+--   emit            LLVM text emission (emitProgram)
+--   wasm-emit       WasmGC text emission over the same Core IR, only under
+--                   MEDAKA_PERF_WASM=1 (`wasmStage`): it costs about ten times
+--                   `emit`
+--   lint            the lint rules over the raw tree
 --
--- Without MEDAKA_PERF set the driver exits silently (no useful stdout output —
--- this is a measurement tool, not a pipeline validator).
---
--- For min-of-N timings use test/profile_compiler.sh, which runs this driver N
--- times and reports per-stage minimums.  Complements
--- compiler/entries/profile_modules_main.mdk (which times the full
--- multi-module loader path).
+-- Prints nothing without MEDAKA_PERF.  test/profile_compiler.sh runs it several
+-- times and reports each stage's minimum; profile_modules_main.mdk times the
+-- loader's multi-module path.
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
@@ -144,20 +138,9 @@ runStaged on targetPath rsrc csrc tsrc =
     (allocSnap () - aP0)
     (intToString (listLen raw) ++ " decls")
     (opSnap () - oP0)
-  -- GUARD EXHAUSTIVENESS. This pass was INVISIBLE to this profiler until 2026-07-13,
-  -- and that blind spot is exactly why a quadratic hid in it.
-  --
-  -- It is architecturally easy to miss: AGENTS.md's stage table lists the pipeline as
-  -- lex -> parse -> desugar -> resolve -> mark -> typecheck (with exhaustiveness
-  -- "called from inside typecheck" per EMatch). But `checkGuardExhaustiveness` is a
-  -- SEPARATE STANDALONE PASS over the RAW, PRE-DESUGAR AST — it has to be, because it
-  -- needs the surface `EGuards` shape that desugar has already lowered away. Only the
-  -- CLI ran it, so it appeared in no profiler and in no stage table.
-  --
-  -- Consequence: `medaka check` was ~2.3s slower at N=2000 than the sum of every
-  -- profiled stage, and the gap was unexplained until someone hand-built a probe. The
-  -- quadratic (groupByName, O(n^2) TWICE OVER) was sitting in the one pass nothing
-  -- measured. An unprofiled stage is an unprofilable bug.
+  -- Guard exhaustiveness is a pass of its own over the raw tree, since desugar
+  -- lowers the `EGuards` it reads; the exhaustiveness of a `match` is inside
+  -- `typecheck`.
   let tX0 = now ()
   let aX0 = allocSnap ()
   let oX0 = opSnap ()
@@ -223,47 +206,22 @@ runStaged on targetPath rsrc csrc tsrc =
     (allocSnap () - aT0)
     declsOp
     (opSnap () - oT0)
-  -- BACKEND. History of when these stages were added:
-  -- `compiler/PERF-RESULTS.md` "History note — entries/profile_main.mdk gained backend
-  -- stages". Same lesson as `exhaust-guards` above, one pipeline half later: an
-  -- unprofiled stage is an unprofilable bug.
+  -- The backend, as entries/llvm_emit_typed_main.mdk runs it.  Elaboration is
+  -- typecheck-side work and has a row of its own.
   --
-  -- Mirrors entries/llvm_emit_typed_main.mdk (the typed LLVM driver): elaboration
-  -- stamps dict routes, lowerProgramEmitWith produces Core IR, emitProgram renders the
-  -- textual LLVM IR. The elaboration is deliberately OUTSIDE both timers — it is
-  -- typecheck-side work, and rule 1 of the gate says grade a stage, never a sum.
+  -- What a `lower` or `emit` row says of a real build:
   --
-  -- ⚠️ WHAT THESE STAGES DO AND DO NOT SHARE WITH `medaka build`. Read this before
-  -- quoting a `lower`/`emit` number as a statement about a real build:
+  --   * `dceFilter` has run, as in a build, so a target whose declarations `main`
+  --     does not reach measures the prelude alone.  A fixture for the backend
+  --     must reach its declarations from `main`.
+  --   * The prelude is lowered and emitted in every run and is not subtracted, so
+  --     its fixed cost pulls a ratio between two sizes toward 1.
+  --   * There is no loader, no link of several modules and no clang.
   --
-  --   * DCE IS EXERCISED. `dceFilter` runs here exactly as the real build driver
-  --     runs it (entries/llvm_emit_modules_main.mdk, `half == 0` — every ordinary
-  --     build), and for the same reason: it decides WHAT REACHES THE BACKEND. Its
-  --     roots are `main` + impl/interface bodies, so a fixture whose synthetic
-  --     decls `main` never calls is PRUNED HERE and the backend stages measure
-  --     nothing but the prelude. That is not a gate malfunction — it is what a real
-  --     build of that program does. A fixture meant to exercise the backend must
-  --     thread its decls into `main` (see gen_xref in the perf_scaling gate).
-  --     Without this call the profiler would time decl-processing that no real
-  --     build ever performs, and any ratio drawn from it would describe a scenario
-  --     that cannot occur.
-  --   * The PRELUDE CONSTANT IS NOT SUBTRACTED. core.mdk is lowered and emitted on
-  --     every run (~13 MB / ~28 ms), and the gate's per-stage TIME arm subtracts no
-  --     baseline, so that fixed cost dilutes a `lower`/`emit` ratio DOWNWARD.
-  --   * Single-file only: no loader, no multi-module link, no clang. `medaka build`
-  --     also links (and `--gc-sections` prunes again at the object level).
-  -- elaborate: the dict-route STAMPING pass (issue #882), in the shape every
-  -- production emit driver uses — `elaborateModules`, then `mangleUnitsEv` over its
-  -- output (#2809: entries/entry_support.runEmitWith,
-  -- entries/llvm_emit_typed_main.runEmit, tools/snapshot.emitBoth). The eight
-  -- install* table-builders (methodIfaceTable, …) read those
-  -- MANGLED decls for the same reason those drivers do: a table keyed on the
-  -- pre-elaboration decl names cannot answer a lookup against a module-qualified
-  -- tree, and the miss falls back to the emitter's bare-label first match — issue
-  -- #38's wrong-slot record miscompile, which this driver would then be timing
-  -- instead of the emit a real build performs. Any of these table-builds is a
-  -- candidate List-as-set quadratic; this stage puts the whole block on the CI map
-  -- as ONE [perf] row, and grades elaboration + its mangle, nothing past it.
+  -- elaborate: `elaborateModules`, then `mangleUnitsEv` over its output, as every
+  -- emit driver does.  The install* tables read the mangled declarations, since a
+  -- table keyed by the names before mangling answers no lookup of a
+  -- module-qualified name.  The row covers those tables too.
   let tEl0 = now ()
   let aEl0 = allocSnap ()
   let oEl0 = opSnap ()
@@ -384,27 +342,9 @@ runStaged on targetPath rsrc csrc tsrc =
   let lparsed = parseWithPositions tsrc
   let lprog = fst lparsed
   let lpos = snd lparsed
-  -- The stdlib reference index the rules now take.  DELIBERATELY EMPTY HERE, and
-  -- the one lint call site in the tree that does not get a real one.
-  --
-  -- This driver is run INTERPRETED (`medaka run compiler/entries/profile_main.mdk`
-  -- — its own usage line above, and how `test/profile_compiler.sh` invokes it),
-  -- and `buildStdlibIndexResult` lexes all 29 stdlib files.  Under the tree-walking
-  -- interpreter that blows the 25000-frame depth cap outright:
-  --
-  --   MEDAKA_PERF=1 medaka run compiler/entries/profile_main.mdk \
-  --     stdlib/runtime.mdk stdlib/core.mdk <target>
-  --   -> frontend/lexer.mdk: runtime error [E-STACK-OVERFLOW]
-  --
-  -- so a real index here would not slow this driver down, it would DELETE it.
-  -- (`test/bin/profile_main`, the compiled oracle every perf gate actually uses,
-  -- is unaffected — this is purely the interpreted path.)
-  --
-  -- Costs nothing TODAY: no rule reads the index yet, so `lintProgram` does
-  -- exactly the same work either way and the `lint` stage's number is unchanged.
-  -- ⚠️ THE MOMENT A RULE CONSULTS THE INDEX THIS UNDER-MEASURES IT, and the fix
-  -- is not to swap in `buildStdlibIndexResult` (see above) — it is to give this driver
-  -- an index that does not cost a stdlib lex, or to stop running it interpreted.
+  -- The stdlib index is empty here, so a rule that reads it (`NeedsStdlibIndex`)
+  -- has nothing to look through and its cost is not in this row.  Building the
+  -- index lexes the whole stdlib, which would outweigh the rules.
   let lidx = emptyStdlibIndex
   let tL0 = now ()
   let aL0 = allocSnap ()
@@ -470,22 +410,14 @@ backendStages on targetPath declsOp rDecls outputs facts input live =
   -- input. Full backend-divergence spec: `docs/spec/WASM-SEMANTICS.md` §6.
   wasmStage on (perfWasmEnabled ()) outputs rDecls live cprog declsOp
 
--- The `wasm-emit` stage, OPT-IN on MEDAKA_PERF_WASM (2nd arg). Off => `()`, and the
--- WAT is never rendered.
+-- The `wasm-emit` stage, which runs only when the second argument is True.
 --
--- ⚠️ THIS MUST STAY A CLAUSE, NOT A GUARD ON emitPhaseAO. Medaka is strict: passing
--- `wasmText cprog` as an argument to anything — emitPhaseAO, whenL, a `let _` — RUNS
--- it. Only an unforced clause body actually skips the work. This is AGENTS.md's
--- `whenL False (expensiveCall …)` trap, and the entire ~277 s saving lives or dies on
--- it: get it wrong and the gate still pays in full while printing nothing, which is
--- strictly worse than before (cost with no row).
+-- The switch is a clause and not a guard on `emitPhaseAO`: an argument is
+-- evaluated before the call, so `wasmText cprog` passed to anything would run
+-- whether or not its row is printed.  The caller has forced every argument for an
+-- earlier stage.
 --
--- Every argument is ALREADY FORCED by the caller (cprog from the `lower` stage, live
--- from dceFilter, rDecls from parse-prelude), so passing them costs nothing when off.
---
--- Input construction sits inside the off-switch but outside the timer. Nothing else
--- in this driver reads these Wasm-only indexes, so skipping them cannot perturb the
--- LLVM rows or the total allocation when MEDAKA_PERF_WASM is disabled.
+-- The indexes built here are read by this stage alone and are outside its timer.
 wasmStage : Bool ->
   Bool ->
   DriveOutputs ->

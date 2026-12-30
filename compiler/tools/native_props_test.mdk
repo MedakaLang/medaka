@@ -1,5 +1,5 @@
 import support.ordmap.{omEmpty, omInsert}
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import test.{Expectation, expectAll, expectEqual, expectNone, expectTrue, fail}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}

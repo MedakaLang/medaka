@@ -1,7 +1,7 @@
 # test/lib_stale_warning.sh — shared helper for gates that capture ./medaka's
 # combined stdout+stderr (2>&1) and compare it to a golden. #482: the CLI's
 # source-staleness self-check (checkSourceStaleness, compiler/driver/
-# medaka_cli.mdk) prints a WARNING on stderr on every invocation where the
+# staleness_guard.mdk) prints a WARNING on stderr on every invocation where the
 # binary's baked-in compiler fingerprint no longer matches the sources on
 # disk -- correctly (editing compiler/**/*.mdk without a `make medaka`
 # really does make the binary stale). But a `2>&1` capture folds that
@@ -17,7 +17,7 @@
 # disagreement IS (or contains) the warning, and if so say so in the FAIL
 # message instead of leaving an opaque CRASH/raw-diff to be bisected.
 #
-# The marker is DERIVED from medaka_cli.mdk's own source at test time, not
+# The marker is DERIVED from staleness_guard.mdk's own source at test time, not
 # hand-copied, so a wording change to the sentence does not rot this file --
 # it just changes what gets read out live (and if the source no longer has
 # the expected shape, mdk_stale_marker returns "" rather than a stale
@@ -27,13 +27,13 @@
 
 # mdk_stale_marker
 # Echoes the fixed (non-variable) PREFIX of the staleness warning, read live
-# from compiler/driver/medaka_cli.mdk's:
+# from compiler/driver/staleness_guard.mdk's:
 #   let msg = "warning: this ./medaka was built ... differs from " ++ compilerDir ++ " ..."
 # i.e. everything up to where the variable compilerDir is spliced in. The
 # source is read as one line, so the match does not depend on where `medaka
 # fmt` breaks the expression. Echoes "" if that source no longer has this shape.
 mdk_stale_marker() {
-  _mdk_cli="${MDK_CLI_SRC:-${ROOT:-.}/compiler/driver/medaka_cli.mdk}"
+  _mdk_cli="${MDK_CLI_SRC:-${ROOT:-.}/compiler/driver/staleness_guard.mdk}"
   [ -f "$_mdk_cli" ] || return 0
   tr '\n' ' ' < "$_mdk_cli" |
     sed -n 's/.*let msg = *"\([^"]*\)" *++ *compilerDir.*/\1/p'
@@ -45,7 +45,7 @@ mdk_stale_marker() {
 # empty marker, which is what let a reformat break them unnoticed; a gate that
 # sources this file calls this once so that breakage is a red gate instead.
 mdk_require_marker() {
-  _rm_cli="${MDK_CLI_SRC:-${ROOT:-.}/compiler/driver/medaka_cli.mdk}"
+  _rm_cli="${MDK_CLI_SRC:-${ROOT:-.}/compiler/driver/staleness_guard.mdk}"
   [ -f "$_rm_cli" ] || return 0
   [ -n "$(mdk_stale_marker)" ] && return 0
   printf 'FAIL lib_stale_warning.sh: cannot derive the staleness-warning marker from %s (its `let msg = "…" ++ compilerDir` changed shape)\n' "$_rm_cli"

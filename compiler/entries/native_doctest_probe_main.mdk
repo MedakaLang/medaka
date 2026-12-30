@@ -1,24 +1,13 @@
--- NATIVE DOCTEST probe (#81, Stage 2) — drives `tools.native_doctest` end to end.
+-- `tools.native_doctest` over one file.
 --
 --   medaka build compiler/entries/native_doctest_probe_main.mdk -o <bin>
 --   MEDAKA_ROOT=<repo root> <bin> <file.mdk>
 --
--- Prints the same per-example shape `medaka test` does (`ok`/`FAIL`/`ERROR` +
--- the `<file>: P/T passed` summary), but every result comes from a COMPILED
--- NATIVE binary rather than the interpreter.  Exits 1 if any example failed or
--- errored, so a harness can gate on it.
+-- Prints the rows and the summary `medaka test` prints, from a compiled probe of
+-- the file, and exits 1 if an example failed or errored.
 --
--- ── why this is a committed entry and not a scratch file ────────────────────
--- Stage 2 deliberately wires the engine to NO CLI surface (that is Stage 3), so
--- nothing in the `medaka_cli.mdk` import closure reaches `tools.native_doctest`
--- — and `test/typecheck_compiler_source.sh` only walks that closure plus
--- `compiler/entries/*.mdk`.  Without this entry the new module would be
--- untypechecked by CI from the day it lands, which is exactly how PR #465's
--- `fuzz_gen_main` break shipped 12/12 green.  This entry puts it in the gate.
---
--- ⚠️ `MEDAKA_ROOT` must point at the repo root: the engine shells out to the
--- emitter and the C runtime under it, and the default is derived from the
--- *probe binary's* own directory, which is wherever the harness put it.
+-- `MEDAKA_ROOT` must name the repository: the engine starts the emitter and links
+-- the C runtime under it, and its default is the directory of this binary.
 
 import frontend.parser.{parse}
 import frontend.desugar.{desugar}

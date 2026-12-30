@@ -50,7 +50,7 @@ gate) the **single source of truth** for every gate in the repo. Every current c
 
 ## 2. Entry schema (LANDED)
 
-This is what `test/gates.toml` actually holds and what `compiler/tools/gate_cmd.mdk`
+This is what `test/gates.toml` actually holds and what `compiler/tools/gate_registry.mdk`
 reads. Field names are final; the pilot's eight entries all conform.
 
 ```toml
@@ -219,7 +219,7 @@ Notes on the load-bearing fields:
   blast-radius paths (`stdlib/`, `runtime/`, `compiler/support/`, `compiler/entries/`)
   → FULL, expressed as registry-level policy, not per-gate.
 
-  ⚠️ **Both rules are a SEPARATE code path in `gate_cmd.mdk`, deliberately, and must
+  ⚠️ **Both rules are a SEPARATE code path in `gate_explain.mdk`, deliberately, and must
   stay one.** The tempting shortcut — give every entry a `stdlib/*` source so a stdlib
   change "matches everything" — encodes policy as data, makes every entry's `sources`
   a lie about what that gate reads, and leaves nothing able to answer "is this path
@@ -537,7 +537,7 @@ own place in the bootstrap, for no gain — §5's circularity is unchanged eithe
     be measured on the path CI actually takes, so the producer is that path. Adding
     timing there is behaviour-neutral to the classification: two `date` calls around an
     invocation that is otherwise untouched.
-  * **Schema: `runReportJson`/`resultJson`'s (`compiler/tools/gate_cmd.mdk`), minus
+  * **Schema: `runReportJson`/`resultJson`'s (`compiler/tools/gate_run.mdk`), minus
     `stdout`/`stderr`.** A cost record has no use for a gate's output, and dropping it
     also removes the only place arbitrary gate text could sit inside the document the
     consumer scans. Envelope gains `schema` (`"gate-cost/1"`) and a `provenance` object
@@ -630,7 +630,7 @@ proof at the required tier that does not depend on `ci-gen-drift`'s own tier. On
 workflow scan: every `.github/workflows/*.yml` plus every
 `.github/actions/*/action.yml` composite action (#1961), parsed to `run:`-step
 bodies only (#1969), with `case`-arm mentions excluded. `verify` is text-over-the-
-registry and reads no YAML; folding this in would make `gate_cmd.mdk` a workflow-YAML
+registry and reads no YAML; folding this in would make `gate_verify.mdk` a workflow-YAML
 parser — a genuinely new capability, for no gain over a `run:`-step scan that already
 works.
 
@@ -643,7 +643,7 @@ works.
 | Does ci.yml's matrix still equal what the registry generates? | `medaka gate ci --check` — called by `test/diff_compiler_ci_gen_drift.sh` (required) AND by `test/diff_compiler_ci_shard_coverage.sh` (required) |
 | Is every registry entry actually reachable in CI? | `test/diff_compiler_ci_shard_coverage.sh` |
 | Does a workflow `run:` step name a script no one enrolled? | `test/diff_compiler_ci_shard_coverage.sh` |
-| Do ci.yml's and `gate_cmd.mdk`'s prose allowlists agree? | `test/diff_compiler_prose_classifier.sh` (#2200) |
+| Do ci.yml's and `gate_explain.mdk`'s prose allowlists agree? | `test/diff_compiler_prose_classifier.sh` (#2200) |
 
 **The four states are still all distinguished**, and are now *mutually exclusive*,
 which they were not before. Precedence is: a `shard` naming a matrix row → in that
@@ -665,7 +665,7 @@ EXCEPTIONS entry naming a script that no longer exists reds).
 two-glob rule (`$ROOT/test/<pat>.sh` + `$ROOT/<pat>.sh`): `test/run_gates.sh:173`,
 `test/build_oracles.sh:388`, `test/preflight.sh:1134` and `:1338` (two, not one),
 `test/diff_compiler_ci_shard_coverage.sh` — **removed by S-4** — and, inversely,
-`gate_cmd.mdk`'s `ciCmdBody`, which emits the literal per-gate names the other five
+`gate_ci.mdk`'s `ciCmdBody`, which emits the literal per-gate names the other five
 resolve. Separately, three places re-extract `strategy.matrix.include` from workflow
 YAML: this script (**removed by S-4**), `test/diff_compiler_project_enrolment.sh`'s
 own inline reader, and `ciCmdBody` (which writes it). S-4 collapses one of each,
@@ -675,7 +675,7 @@ of this slice's scope.
 
 ## 9. The prose allowlist (#2200, ci.yml half)
 
-`gate_cmd.mdk`'s `isProsePath` (layer 1b of `medaka gate explain`) is a hand-written
+`gate_explain.mdk`'s `isProsePath` (layer 1b of `medaka gate explain`) is a hand-written
 copy of the `case` block ci.yml's `detect` job runs to decide `docs_only`. Nothing
 tied them together, so a `docs/` arm added to one and not the other would change what
 CI skips with every gate green.

@@ -25,7 +25,8 @@ import args.{
 }
 import list.{zip, unique, unsnoc}
 import string as S
-import driver.build_cmd.{readPreludeFile, defaultMedakaRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeFile}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}
 import driver.interface_files.{
@@ -36,12 +37,14 @@ import driver.interface_files.{
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
-  stdlibExportsReader, analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery,
-  ppDiagCliSrc, diagIsError, chainKeyOf, desugaredModPairs, graphIdOf,
-  GraphId(..), frontEnd, FrontDriveIn(..), FrontInput(..), FrontOutput(..),
-  FrontPolicy(..), FrontProgram(..), ChainSteps(..), preludeDriveInputs,
-  siblingPairsOf, rawPassRows
+  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, diagIsError,
+  chainKeyOf, desugaredModPairs, graphIdOf, GraphId(..), frontEnd,
+  FrontDriveIn(..), FrontInput(..), FrontOutput(..), FrontPolicy(..),
+  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf,
+  rawPassRows
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.diag_text.{ppDiagCliSrc}
 import driver.loader.{
   isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
   dropPathTriple
@@ -52,7 +55,7 @@ import support.ordmap.{
   OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
 }
 import support.stage_count.{failWith, stageExit}
-import support.util.{joinNl, joinWith, lookupAssoc, envOr, preludeModuleId}
+import support.util.{joinNl, joinWith, lookupAssoc, preludeModuleId}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_frame.{KeyGate, noGate}
 import types.module_interface.{
@@ -1241,10 +1244,7 @@ verifyArgs argv = withArgs verifySpec argv (a => match askedModules verifySpec a
 -- every stdlib module below the stdlib directory this binary resolves.
 askedModules : ArgSpec -> Args -> <IO> Result String (List String)
 askedModules sp a = match (flag "--stdlib" a, a.positionals)
-  (True, []) =>
-    Ok
-      (stdlibModulePaths
-        (envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"))
+  (True, []) => Ok (stdlibModulePaths (installedRoot () ++ "/stdlib"))
   (True, extra :: _) =>
     Err "medaka \{sp.verb}: `--stdlib` takes no module, got `\{extra}`"
   (False, []) => Err "usage: medaka \{sp.verb} (<module.mdk>... | --stdlib)"

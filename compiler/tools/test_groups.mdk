@@ -26,7 +26,7 @@ import list.{indexed, partition, reverse, splitAt, zip}
 import int as Int
 import fs.{makeDirAll}
 import frontend.ast.{Expr}
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.package_graph.{entryDirOf}
 import tools.doctest.{Engine(..)}
 import tools.target_parse.{parseTargetResult, targetExamples}

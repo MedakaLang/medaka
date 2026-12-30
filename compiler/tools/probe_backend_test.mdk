@@ -5,7 +5,8 @@
 
 import test.{expectAll, expectEqual, expectFalse, expectTrue}
 import tools.doctest.{Engine(..), engineName}
-import driver.build_cmd.{BuildPaths(..), BuildReport(..)}
+import driver.build_report.{BuildReport(..)}
+import driver.build_request.{BuildPaths(..)}
 import tools.probe_backend.{
   ProbeBackend(..),
   WasmPieces(..),

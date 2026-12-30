@@ -1,33 +1,21 @@
--- Deterministic per-stage OPERATION counter for the self-hosted pipeline.
+-- A count of the operations a stage performs, for the perf gate.
 --
--- WHY THIS EXISTS (issue #884, epic #880). The perf gate's ALLOCATION arm is
--- deterministic and noise-free but BLIND to a pure O(n^2) SCAN — a List used as a
--- set / map, linear-searched once per element, which is the single most common
--- quadratic introduced into this compiler. The gate's TIME arm can see such a scan,
--- but only above a 200ms floor with min-of-K and a pinned heap, and it physically
--- cannot grade the small stages (mark / desugar / exhaust-guards never clear the
--- floor on any shape). An OP-COUNTER is deterministic like allocation AND sees a
--- pure scan, so it needs no floor / no min-of-K / no heap-pin and grades exactly the
--- stages TIME cannot. This mirrors tools/refindex.mdk's `opCnt`.
+-- Allocation is deterministic but does not show a scan that allocates nothing,
+-- such as a list searched once per element, and time shows one only in a stage
+-- long enough to grade.  The count shows it in any stage.
 --
--- LOAD-BEARING INVARIANT: the counter is write-only for compiler passes (identical rule to
--- timer.mdk's `allocBytes` and llvm_emit.mdk's self-table analysis). It is read ONLY by
--- the profiler drivers (profile_main / profile_modules_main, via `opSnap`) and by
--- `medaka run`'s `[perf] eval` row (driver/medaka_cli.mdk `runEvalPerf`), never by a pass.
--- `Ref`/`setRef` are typed PURE in stdlib/runtime.mdk (no effect row), so a global counter
--- mutated inside `contains`/`lookupAssoc` (support/util.mdk) and the evaluator's frame
--- lookups keeps their signatures unchanged and is a pure side channel. No pass reads it, so
--- the emitted IR for any given input is unperturbed. `opCounter` and `opCountOn` are
--- module-PRIVATE so nothing outside this module can even read them.
+-- `opBump` is called where such a scan would be: `contains` and `lookupAssoc`
+-- (support/util.mdk), the evaluator's frame lookups and a few loops of resolve
+-- and the typechecker.  No pass reads the counter, so it cannot change what the
+-- compiler emits: `opCounter` and `opCountOn` are private, and `opSnap` is for
+-- the profile drivers, tests and `medaka run`'s `[perf]` rows.  Writing a `Ref`
+-- has no effect in a type, so a counted function keeps its signature.
 --
--- GATING (Option C, issue #884): `opBump` increments only when `opCountOn` is True,
--- which the driver (a profiler, or `runRunCmd`) flips ONCE at entry via `setOpCounting (perfEnabled ())`. Zero
--- write when off — and no `getEnv` (which is <IO>) ever runs inside the hot scan.
+-- Counting is off until a driver turns it on (`setOpCounting (perfEnabled ())`).
+-- The counter is never reset; a stage's count is the difference of two reads.
 --
--- ACYCLIC: this module imports only the prelude and the stdlib's `u64`, so `util ->
--- opcount` adds no cycle (nothing in util's dependency set imports util). NO reset (unlike refindex's
--- `opCnt := 0`) — per-stage counts are read by snapshot-subtract, so the counter is a
--- single cumulative monotone value.
+-- support/util.mdk imports this module, so it may import nothing that imports
+-- util.
 
 import u64 as U64
 

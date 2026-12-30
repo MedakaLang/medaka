@@ -13,7 +13,7 @@ import frontend.parser.{parseWithPositionsLocated}
 import entries.lint_probe.{lintProbeMain}
 import string.{contains, join, lines}
 import tools.lint.{lintToLines, buildStdlibIndexResult, StdlibIndexError(..)}
-import driver.diagnostics.{ppDiagCliSrc}
+import driver.diag_text.{ppDiagCliSrc}
 import support.stage_count.{stageExit}
 
 export

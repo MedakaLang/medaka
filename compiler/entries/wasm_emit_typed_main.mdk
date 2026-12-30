@@ -73,7 +73,7 @@ import entries.entry_support.{
   driveRuntime, failWith, refuseIllTypedFile, wholeProgramConfigOfEnv
 }
 import ir.core_pass.{PassConfig, asJitted, defaultPassConfig}
-import driver.diagnostics.{renderSymbolDefects}
+import driver.symbol_diags.{renderSymbolDefects}
 import driver.emit_diagnostics.{refuseSymbolDefects}
 import backend.wasm_symbols.{SymbolDefect}
 import support.util.{joinNl}

@@ -1,7 +1,7 @@
 -- Native CLI coverage for the human known-red report. This is separate from
 -- test_pins_report_test so the pure grading controls remain runnable by eval.
 
-import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import fs.{makeDirAll}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectTextContainsAll, fail

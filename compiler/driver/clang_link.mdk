@@ -1,0 +1,232 @@
+-- Links a native program: its IR and units, the C runtime, Boehm GC and the libraries.
+
+import driver.build_report.{BuildReport(..), buildErr}
+import driver.clang_flags.{
+  gcSectionsCflags, gcSectionsLinkFlag, detectLto, plainLinker, ltoCflags,
+  ltoLinkFlags, ltoCacheFlags, BuildProfile(..), resolveProfile
+}
+import driver.find_libgc.{detectGC, gcSharedLibs, libgcMissingError}
+import driver.build_output.{finishedAt}
+import driver.link_inputs.{libLinkFlags}
+import driver.build_stamp.{provenanceObject}
+import driver.prelude_object.{preludeObjOf}
+import driver.runtime_object.{
+  RuntimeCompile(..), runtimeFlags, objCacheDir, cachedRtObj, rtObjNote
+}
+import support.path.{hostTextAt, dirOf, joinPath}
+import support.util.{envOr, splitOnChar}
+import io.{runCommandOk}
+import driver.build_vm_runtime.{linkVmRuntime, runtimeUnitArchive}
+import driver.unit_objects.{unitObjects}
+import support.timer.{perfEnabled, now, emitPhase}
+import driver.link_libraries.{ForeignLib(..)}
+
+-- One clang link: the IR, the C runtime, where the binary goes, and the scratch
+-- dir the probes write into.  `ljInput` is the source entry, named in the
+-- link's messages.
+public export data LinkJob = LinkJob {
+  ljCc : String,
+  ljRtC : String,
+  ljLlPath : String,
+  ljOut : String,
+  ljInput : String,
+  ljTmpDir : String,
+  ljProfile : BuildProfile,
+  -- runs the emitter once more, for the units a damaged store no longer holds;
+  -- whether it wrote them
+  ljEmitAgain : Unit -> <IO> Bool,
+}
+
+-- Links the program: its IR, the C runtime, Boehm GC and the foreign libraries.  The libraries
+-- were looked for before the emitter ran (`foreignLibErr`); their flags stand after the objects,
+-- whose symbols they resolve, and before libgc's.
+export
+clangLink : LinkJob ->
+  String ->
+  List ForeignLib ->
+  Bool ->
+  <IO> Result BuildReport BuildReport
+clangLink job projRoot libs stampBuild =
+  let stamp =
+    if stampBuild then
+      provenanceObject job.ljCc job.ljTmpDir projRoot
+    else
+      Ok ""
+  match stamp
+    Err e => buildErr e
+    Ok provObj => clangLinkGo job (libLinkFlags libs) provObj
+
+-- Starts the clock before `detectGC`, so that its time is in the build's `[perf]` rows.
+clangLinkGo : LinkJob ->
+  List String ->
+  String ->
+  <IO> Result BuildReport BuildReport
+clangLinkGo job libFlags provObj =
+  clangLinkTimed job libFlags provObj (perfEnabled ()) (now ())
+
+clangLinkTimed : LinkJob ->
+  List String ->
+  String ->
+  Bool ->
+  Float ->
+  <IO> Result BuildReport BuildReport
+clangLinkTimed job libFlags provObj perfOn tLink0 =
+  let cc = job.ljCc
+  let rtC = job.ljRtC
+  let llPath = job.ljLlPath
+  let outPath = job.ljOut
+  let inputAbs = job.ljInput
+  let tmpDir = job.ljTmpDir
+  match detectGC cc (dirOf rtC) tmpDir
+    None => buildErr (libgcMissingError ())
+    Some (gcCflags, gcLibs) =>
+      -- `detectGC` starts other programs, so its time has a row of its own.
+      let tGcProbe = now ()
+      emitPhase perfOn "gc-probe" (tGcProbe - tLink0) cc
+      let (optFlag, ltoAllowed) = resolveProfile job.ljProfile
+      let lto = if ltoAllowed then detectLto cc else None
+      -- The runtime is linked from an object: the one MEDAKA_RT_OBJ names (a gate that does hundreds
+      -- of builds makes it once with `--emit-rt-obj`), else the cache's (`cachedRtObj`), else compiled
+      -- here from its source.  The binary is the same bytes each way.  `--emit-rt-obj` writes ThinLTO
+      -- bitcode wherever LTO is detected, which a link whose profile switches LTO off cannot read;
+      -- that link takes the cache and not the named object.
+      let rtObjEnv = if ltoAllowed then envOr "MEDAKA_RT_OBJ" "" else ""
+      let rtCached =
+        if rtObjEnv /= "" && fileExists rtObjEnv then
+          rtObjEnv
+        else
+          cachedRtObj RuntimeCompile {
+            rcCc = cc,
+            rcSource = rtC,
+            rcFlags = runtimeFlags optFlag gcCflags lto,
+          }
+      let rtInput = if rtCached == "" then rtC else rtCached
+      let tRtObj = now ()
+      emitPhase
+        perfOn
+        "rt-obj"
+        (tRtObj - tGcProbe)
+        (rtObjNote rtObjEnv rtCached)
+      -- The prelude from its own object when one is named (`preludeObjOf`): the emitter was then told
+      -- to emit the program alone.  The object defines `@mdk_core__*` and `@mdk_impl_*`, and the
+      -- program's IR its own code, the `@mdk_disp_*` dispatchers and `@mdk_program_main`.
+      let preludeObj = preludeObjOf ()
+      let unitFlags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ gcCflags
+      let cacheDir = objCacheDir ()
+      let runtimeInputs = do
+        process <- runtimeUnitArchive
+          cc
+          (dirOf rtC)
+          "process"
+          unitFlags
+          cacheDir
+          tmpDir
+        stdio <- runtimeUnitArchive
+          cc
+          (dirOf rtC)
+          "stdio"
+          unitFlags
+          cacheDir
+          tmpDir
+        vm <- linkVmRuntime cc (dirOf rtC) unitFlags cacheDir tmpDir
+        -- A linker reads archives left to right, and the VM's extern
+        -- adapters call into the process runtime.
+        Ok (vm ++ [process, stdio])
+      -- The units of a unit build, each as its object when the cache holds or
+      -- can make one.  A link with LTO takes bitcode objects, made under the
+      -- flag that asks for them.
+      let objectsOf units =
+        unitObjects
+          cc
+          (unitFlags ++ ltoCflags lto)
+          (envOr "MEDAKA_NO_OBJ_CACHE" "" == "")
+          units
+      let firstMade = objectsOf (unitInputsBeside llPath)
+      -- A unit found damaged is out of the store, and an emission lowers it to
+      -- the same key: the entry's IR and every other unit stand.
+      let unitMade =
+        if firstMade.uoDamaged > 0 && job.ljEmitAgain () then
+          objectsOf (unitInputsBeside llPath)
+        else
+          firstMade
+      let unitInputs = unitMade.uoInputs
+      let tUnits = now ()
+      if not (isEmpty unitInputs) then
+        emitPhase
+          perfOn
+          "unit-obj"
+          (tUnits - tRtObj)
+          "\{intToString unitMade.uoCompiled} compiled, \{intToString unitMade.uoReused} reused"
+      let objInputs runtimes =
+        if preludeObj == "" then
+          [llPath] ++ unitInputs ++ [rtInput] ++ runtimes
+        else
+          [llPath, preludeObj, rtInput] ++ runtimes
+      -- The stamp's object comes last, over the weak, empty definitions of medaka_rt.c.
+      let linkInputs process =
+        if provObj == "" then
+          objInputs process
+        else
+          objInputs process ++ [provObj]
+      -- The runtime runs the program on a thread whose stack it sizes itself, so no stack flag is
+      -- given; `-pthread` is for that thread, and `-lm` for the math externs.
+      let sectionsLink = gcSectionsLinkFlag ()
+      let plainLd = plainLinker lto cc
+      let argsWith =
+        made process libs =>
+          [optFlag, "-pthread"]
+            ++ ltoLinkFlags lto
+            ++ plainLd
+            ++ ltoCacheFlags lto cacheDir
+            ++ gcSectionsCflags
+            ++ gcCflags
+            ++ linkInputs process
+            ++ libFlags
+            ++ libs
+            ++ [sectionsLink, "-lm", "-o", made]
+      finishedAt tmpDir outPath (made =>
+        let ccRes = do
+          process <- runtimeInputs
+          _ <- linkWithGcFallback cc (argsWith made process) gcLibs
+          programThere cc made outPath
+        let tClang = now ()
+        emitPhase perfOn "clang" (tClang - tUnits) inputAbs
+        match ccRes
+          Err e => Err "error: linking \{inputAbs} failed\n\{e}"
+          Ok _ => Ok "built \{inputAbs} -> \{outPath}")
+
+-- What is wrong with [made], the program for [outPath], after a link [cc]
+-- reported as done: no file there, or an empty one.  The build would otherwise
+-- exit 0 with nothing to run.  A path that is not a regular file
+-- (`-o /dev/null`) is left alone.
+programThere : String -> String -> String -> <IO> Result String Unit
+programThere cc made outPath = match statFile made
+  Err why =>
+    Err
+      "\{cc} exited 0 and left no program at \{outPath}: \{hostTextAt made why}"
+  Ok (0, _, True, _) =>
+    Err
+      "\{cc} exited 0 and left \{outPath} empty (0 bytes); if a second run fails the same way, report the command line."
+  Ok _ => Ok ()
+
+-- A link against libgc.a that fails is retried once against the shared library,
+-- so an archive this toolchain cannot link (non-PIC, or another compiler's LTO
+-- objects) costs a second link instead of the build.  A failed retry reports its
+-- own error, the one a build that never saw the archive would have given.
+linkWithGcFallback : String ->
+  (List String -> List String) ->
+  List String ->
+  <IO> Result String (String, String)
+linkWithGcFallback cc argsWith gcLibs = match runCommandOk cc (argsWith gcLibs)
+  Ok out => Ok out
+  Err e =>
+    let shared = gcSharedLibs gcLibs
+    if shared == gcLibs then Err e else runCommandOk cc (argsWith shared)
+
+-- The units a unit build's emitter wrote for the entry at [llPath], as its
+-- manifest lists them.
+unitInputsBeside : String -> <IO> List String
+unitInputsBeside llPath =
+  match readFile (joinPath (joinPath (dirOf llPath) "units") "manifest")
+    Ok text => filter (/= "") (splitOnChar '\n' text)
+    Err _ => []

@@ -1,0 +1,156 @@
+-- Puts what a build made at the path it was asked for: the refusals of a path a build must
+-- not take, and files placed whole.
+
+import driver.build_report.{BuildReport(..), buildOk, buildErr}
+import support.path.{hostTextAt, dirOf, baseOf, joinPath, canonicalOrSelf}
+import fs.{isDir}
+import path.{dirname}
+import file.{read, withReader}
+import bytes.{toArray}
+import temp.{createDirIn}
+import support.replace_file.{placeFile, placeTexts}
+import string.{endsWith, startsWith}
+
+-- Why a program built from [input] cannot be written to [out], or `None`.  An
+-- entry with no `.mdk` suffix, a script, is its own default output, and a link
+-- step replaces whatever file it is given.  A source named `.mdk` alone has no
+-- default output, and the loader refuses it by its name.
+export
+outputPathFault : String -> String -> <IO> Option String
+outputPathFault input out
+  | baseOf input == ".mdk" = None
+  | canonicalOrSelf out == canonicalOrSelf input =
+    Some
+      "error: the program would replace its own source `\{input}`; name another file with `-o`"
+  | otherwise = outputFault "-o" out
+
+-- Why nothing can be built at [out], the value of [flag], or `None`.
+export
+outputFault : String -> String -> <IO> Option String
+outputFault flag out
+  | out == "" = Some "error: `\{flag}` is empty; give it the name of a file"
+  | isDir out == Ok True =
+    Some
+      "error: cannot write `\{out}`: it is a directory; name a file in it with `\{flag}`"
+  | isDir (dirname out) /= Ok True =
+    Some
+      "error: cannot write `\{out}`: there is no directory `\{dirname out}`; create it, or give `\{flag}` another path"
+  | endsWith ".mdk" out && fileExists out =
+    Some
+      "error: `\{out}` is a source file, which the program would replace; name another file with `\{flag}`"
+  | holdsOtherThanBuilt out =
+    Some
+      "error: `\{out}` exists and is not something `medaka build` made; remove it, or name another file with `\{flag}`"
+  | otherwise = match linkFault out
+    Err why => Some (couldNotWrite out why)
+    Ok _ => None
+
+-- Is there a file at [out] that is neither empty nor a program, an object or a
+-- Wasm module, by its first four bytes?  One that cannot be read is left to the
+-- write itself to judge, and a link gives way to the program while the file it
+-- names stays.
+holdsOtherThanBuilt : String -> <IO> Bool
+holdsOtherThanBuilt out = match statFile out
+  Ok (size, _, True, _) if size > 0
+    && isSymlink out /= Ok True => match withReader out (r => read r 4)
+    Ok head => not (elem (toList (toArray head)) builtHeads)
+    Err _ => False
+  _ => False
+
+-- ELF; Mach-O, thin and universal; a Wasm module; LLVM bitcode, bare and wrapped.
+builtHeads : List (List Int)
+builtHeads = [
+  [0x7f, 0x45, 0x4c, 0x46],
+  [0xcf, 0xfa, 0xed, 0xfe],
+  [0xca, 0xfe, 0xba, 0xbe],
+  [0x00, 0x61, 0x73, 0x6d],
+  [0x42, 0x43, 0xc0, 0xde],
+  [0xde, 0xc0, 0x17, 0x0b],
+]
+
+-- Have [make] build a file in the scratch directory [tmpDir], and put it at
+-- [outPath] once it is whole: a step that fails or is killed leaves what was at
+-- [outPath] as it was.  The file is made under [outPath]'s own base name, which a
+-- linker may record in it.  A pipe or a device is no file to replace, so [make]
+-- is given it to write to.
+export
+finishedAt : String ->
+  String ->
+  (String -> <IO> Result String String) ->
+  <IO> Result BuildReport BuildReport
+finishedAt tmpDir outPath make =
+  let made = if isSpecial outPath then Ok outPath else stagedName tmpDir outPath
+  let result = do
+    path <- mapErr (couldNotWrite outPath) made
+    status <- make path
+    () <- if path == outPath then
+      Ok ()
+    else
+      mapErr (couldNotWrite outPath) (placeFile path outPath)
+    Ok status
+  match result
+    Err why => buildErr why
+    Ok status => buildOk status
+
+-- A new name in [tmpDir] for the file that will be at [outPath].
+stagedName : String -> String -> <IO> Result String String
+stagedName tmpDir outPath = do
+  dir <- mapErr display (createDirIn tmpDir)
+  Ok (joinPath dir (baseOf outPath))
+
+-- Whether something other than a file or a directory has the name [path].
+isSpecial : String -> <IO> Bool
+isSpecial path = match statFile path
+  Ok (_, isDirectory, isFile, _) => not (isDirectory || isFile)
+  Err _ => False
+
+-- Why a build does not take the place of the symbolic link [path].  An output
+-- file is the build's own and takes a link's place.  Written through, a link that
+-- came with a checkout would choose a file outside the output directory for the
+-- build to overwrite.  A link the system keeps stays, and so does a link to a
+-- device, a pipe or a directory: `-o /dev/stdout` names one, whatever the
+-- standard output is, and replacing it would take the name from every other
+-- program.
+linkFault : String -> <IO> Result String Unit
+linkFault path = match isSymlink path
+  Ok True =>
+    if keptBySystem (canonicalOrSelf (dirOf path)) then
+      Err
+        "it is a symbolic link the system keeps, which a build neither writes through nor removes; name a file"
+    else match statFile path
+      Ok (_, _, False, _) =>
+        Err
+          "it is a symbolic link to something other than a file, and a build writes through no link"
+      _ => Ok ()
+  _ => Ok ()
+
+-- Whether the canonical directory [holder] is one whose entries the system
+-- makes: `/dev/stdout` and `/dev/fd/1` are links there.
+keptBySystem : String -> Bool
+keptBySystem holder =
+  any
+    (root => holder == root || startsWith (root ++ "/") holder)
+    ["/dev", "/proc"]
+
+-- [text] at an output path of the build, whole or not at all, and never through a
+-- link.
+export
+writeOutput : String -> String -> <IO> Result String Unit
+writeOutput path text = do
+  linkFault path
+  if isSpecial path then
+    writeFile path text
+  else
+    mapErr snd (placeTexts [(path, text)])
+
+-- The build error for an artifact that could not be written; [what] names it.
+export
+couldNotWrite : String -> String -> String
+couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
+
+export
+firstWriteError : List (String, String) -> <IO> Option String
+firstWriteError [] = None
+firstWriteError ((path, text) :: rest) = match writeOutput path text
+  Err e => Some (couldNotWrite path e)
+  Ok _ => firstWriteError rest

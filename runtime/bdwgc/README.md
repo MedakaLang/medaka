@@ -25,7 +25,7 @@ The compiler's own build (`test/build_native_medaka.sh`, run by `make
 medaka`), the cold bootstrap (`test/bootstrap_from_seed.sh`) and the oracle
 build (`test/build_oracles.sh`) call `build.sh`. `medaka build` looks for
 `runtime/bdwgc/prefix` beside the runtime it compiles (`detectGC` in
-`compiler/driver/build_cmd.mdk`). Each takes `GC_PREFIX` first, when it is
+`compiler/driver/find_libgc.mdk`). Each takes `GC_PREFIX` first, when it is
 set; the system libgc (pkg-config, then Homebrew, then a bare `-lgc`) is the
 fallback when the vendored one is absent or did not build.
 

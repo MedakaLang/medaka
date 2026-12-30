@@ -111,35 +111,18 @@ import support.stage_count.{stageBump, stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  rawPassRows,
-  stdlibExportsReader,
-  CheckJson,
-  Diag,
-  FrontInput(..),
-  FrontDriveIn(..),
-  servingTreeKeys,
-  FrontOutput(..),
-  FrontPolicy(..),
-  ChainSteps(..),
-  FrontProgram(..),
-  GraphId(..),
-  graphIdOf,
-  frontNamedProgram,
-  chainKeyOf,
-  emitDiagExitCode,
-  emitWarnedEnv,
-  emitGateDiags,
-  frontEnd,
-  internalFrontWalk,
-  siblingPairsOf,
-  siblingPairsAt,
-  siblingPairsStanding,
-  siblingStandInsEnv,
-  standInRows,
-  siblingTargetEnv,
-  noStdlibExports,
-  residualOrGeneric,
+  rawPassRows, Diag, FrontInput(..), FrontDriveIn(..), servingTreeKeys,
+  FrontOutput(..), FrontPolicy(..), ChainSteps(..), FrontProgram(..),
+  GraphId(..), graphIdOf, frontNamedProgram, chainKeyOf, frontEnd,
+  internalFrontWalk, siblingPairsOf
 }
+import driver.stdlib_exports.{stdlibExportsReader, noStdlibExports}
+import driver.diag_report.{emitGateDiags, residualOrGeneric}
+import driver.emit_child.{
+  emitDiagExitCode, emitWarnedEnv, siblingPairsAt, siblingPairsStanding,
+  siblingStandInsEnv, standInRows, siblingTargetEnv
+}
+import driver.check_json.{CheckJson}
 import types.target_profile.{
   TargetProfile, selectProfile, selectedProfile, targetProfileEnv
 }

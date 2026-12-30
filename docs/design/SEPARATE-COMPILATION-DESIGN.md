@@ -660,7 +660,7 @@ A development tree already holds those modules as units: its `medaka` is linked 
 them, its builder made them, and the store keeps them. So in such a tree the builder
 emits the probe of a test of a compiler module as well, under the environment the build
 gave it (`.medaka/builder/probe.env`, written by `probe_env_keep` in
-`test/build_native_medaka.sh`; `driver.build_cmd.builderProbe` reads it). Every unit the
+`test/build_native_medaka.sh`; `driver.builder_probe.builderProbe` reads it). Every unit the
 build made is found, with the object the last probe compiled of it, and the emission
 lowers the test's own modules alone.
 
@@ -715,7 +715,7 @@ compiler's own modules: a stage of the compiler behind a `main` that prints what
 stage made. Built whole it costs what a whole emission of the compiler costs, and a
 gate needs it built again after every edit. So in a development tree the script asks
 `medaka build` to hand the oracle to the builder (`MEDAKA_BUILD_BUILDER=1`,
-`driver.build_cmd.builderOf`), under the rules of §7.3: the same builder, the same
+`driver.builder_probe.builderOf`), under the rules of §7.3: the same builder, the same
 environment (`probe.env`), the same store, the same fallback to the tree's own emitter
 when the builder does not build the program, and no builder at all in a tree that
 edits the code generator or the runtime, or in CI.

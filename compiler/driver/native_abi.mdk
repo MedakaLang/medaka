@@ -1,0 +1,33 @@
+-- Whether emitted IR and the runtime header of a tree are both of the native runtime ABI
+-- this compiler links.
+
+import string.{lines, startsWith, words}
+import support.path.{joinPath}
+import backend.runtime_layout.{abiVersion}
+
+nativeAbiDefine : String -> Bool
+nativeAbiDefine line = match words line
+  "#define" :: "MDK_ABI_VERSION" :: _ => True
+  "#" :: "define" :: "MDK_ABI_VERSION" :: _ => True
+  _ => False
+
+export
+nativeHeaderMatchesAbi : String -> <IO> Bool
+nativeHeaderMatchesAbi root =
+  match readFile (joinPath root "runtime/medaka_abi.h")
+    Ok header => match filter nativeAbiDefine (lines header)
+      [definition] =>
+        definition == "#define MDK_ABI_VERSION \{intToString abiVersion}"
+      _ => False
+    Err _ => False
+
+export
+nativeIrMatchesAbi : String -> String -> <IO> Bool
+nativeIrMatchesAbi root ir =
+  startsWith "; mdk-abi-version \{intToString abiVersion}\n" ir
+    && nativeHeaderMatchesAbi root
+
+export
+nativeAbiError : String
+nativeAbiError =
+  "error: emitter output or runtime header does not match native runtime ABI \{intToString abiVersion}; rebuild with `make medaka` and check MEDAKA_ROOT"

@@ -1,0 +1,115 @@
+import test.{Expectation, expectAll, expectEqual, expectFalse, expectTrue, fail}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchManifestText,
+  scratchProbeManifest
+}
+import string.{contains}
+import support.path.{hostText}
+
+test "a scratch manifest with no dependency and no library names only the project" =
+  expectEqual """
+[project]
+name = "p"
+""" (scratchManifestText "p" [] [])
+
+test "a scratch manifest writes a dependency path holding a quote as TOML reads it back" =
+  expectEqual
+    """
+[project]
+name = "p"
+
+[dependencies]
+dep = "/a\\"b"
+"""
+    (scratchManifestText "p" [("dep", "/a\"b")] [])
+
+test "a scratch manifest writes each library with its absolute directory, or an empty one for none" =
+  expectEqual
+    """
+[project]
+name = "p"
+
+[foreign-libraries]
+twice = "/abs/vendor"
+plain = ""
+"""
+    (scratchManifestText "p" [] [("twice", "/abs/vendor"), ("plain", "")])
+
+test "a scratch manifest quotes a library name that is not a bare key" =
+  expectEqual
+    """
+[project]
+name = "p"
+
+[dependencies]
+d = "/d"
+
+[foreign-libraries]
+"stdc++" = "/opt/lib"
+"""
+    (scratchManifestText "p" [("d", "/d")] [("stdc++", "/opt/lib")])
+
+-- A project that declares a library no directory holds, with a target that
+-- never names it.
+withAbsentLibraryTarget : (String -> <IO> Expectation) -> <IO> Expectation
+withAbsentLibraryTarget inspect = match makeTempDir ()
+  Err message => fail message
+  Ok dir =>
+    let written = do
+      _ <- writeFile
+        "\{dir}/medaka.toml"
+        """
+[package]
+name = "t"
+
+[foreign-libraries]
+twice = "vendor"
+"""
+      writeFile "\{dir}/main.mdk" "main = 1\n"
+    let result = match written
+      Err e => fail (hostText e)
+      Ok _ => inspect dir
+    cleanupTempDir dir
+    result
+
+scratchProbeOf : String -> Bool -> ScratchProbe
+scratchProbeOf dir links = ScratchProbe {
+  spName = "p",
+  spTarget = "\{dir}/main.mdk",
+  spRuntimeDep = "np_runtime_dep_fixture",
+  spTmpDir = dir,
+  spLinks = links,
+}
+
+test "a probe that does not link writes no library line for an absent library, and a linked probe refuses it" = withAbsentLibraryTarget
+  (dir =>
+    let unlinked = scratchProbeManifest (scratchProbeOf dir False)
+    let linked = scratchProbeManifest (scratchProbeOf dir True)
+    expectAll [
+      expectEqual (Ok False) (map (contains "foreign-libraries") unlinked),
+      expectTrue (match linked
+        Err (TargetPackages _) => True
+        _ => False),
+    ])
+
+test "the scratch manifest's runtime dependency is a generated package, never the stdlib root" = withAbsentLibraryTarget
+  (dir =>
+    let shimDir = "\{dir}/np_runtime_dep_fixture"
+    match scratchProbeManifest (scratchProbeOf dir False)
+      Err _ => fail "the scratch manifest was refused"
+      Ok manifest => expectAll [
+        expectTrue (contains "np_runtime_dep_fixture = \"" manifest),
+        expectTrue (contains "/np_runtime_dep_fixture\"\n" manifest),
+        expectFalse (contains "stdlib\"" manifest),
+        expectEqual
+          (Ok """
+[package]
+name = "np_runtime_dep_fixture"
+""")
+          (readFile "\{shimDir}/medaka.toml"),
+        expectEqual
+          (Ok "export import runtime.*\n")
+          (readFile "\{shimDir}/rt.mdk"),
+        expectEqual (Ok "export import env.*\n") (readFile "\{shimDir}/sys.mdk"),
+      ])

@@ -375,7 +375,7 @@ detect:
           continue
         fi
         # PROSE-ALLOWLIST:BEGIN — the ONLY copy of this classifier that runs in
-        # CI. `compiler/tools/gate_cmd.mdk`'s `isProsePath` is a second,
+        # CI. `compiler/tools/gate_explain.mdk`'s `isProsePath` is a second,
         # hand-written copy of the SAME allowlist (it is what `medaka gate
         # explain` answers layer 1b with, and preflight-side callers read).
         # `test/diff_compiler_prose_classifier.sh` (#2200) extracts the block
@@ -569,7 +569,7 @@ detect:
       # PREFLIGHT leg both use.
       # ⚠️ NOT the same derivation `medaka gate reach --json` uses: that
       # binary's project universe is the registry's `project` field
-      # (`projectUniverse`, compiler/tools/gate_cmd.mdk), not a manifest
+      # (`projectUniverse`, compiler/tools/gate_reach.mdk), not a manifest
       # scan — two sources, reconciled only by the enrolment gate's REACH
       # leg comparing them, never merged into one. This is also a FOURTH
       # copy of the manifest-scan half, and the enrolment gate does not

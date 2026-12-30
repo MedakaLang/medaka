@@ -3,9 +3,8 @@
 -- causes are read from the tree and the errors a module's check leaves.
 
 import driver.diagnostic_value.{Diag(..), Severity(..), messageText}
-import driver.diagnostics.{
-  analyzeProjectReport, freshLoad, noStdlibExports, openQuery
-}
+import driver.diagnostics.{analyzeProjectReport, freshLoad, openQuery}
+import driver.stdlib_exports.{noStdlibExports}
 import frontend.ast.{Loc(..)}
 import support.util.{joinNl}
 import list.{sort}

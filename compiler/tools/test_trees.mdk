@@ -26,8 +26,8 @@ import frontend.resolve.{
 }
 import frontend.resolve_trust.{ownClasses}
 import driver.loader.{
-  entryFileOf, loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership,
-  fileOwnership, dropPathTriple, modIdToPath
+  JudgedLoad(..), entryFileOf, loadProgramFilesLocatedCachedSourcesJudgedE,
+  stdlibOwnership, fileOwnership, dropPathTriple, modIdToPath
 }
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
@@ -61,11 +61,13 @@ import tools.prop_runner.{hasProps}
 import tools.eval_props.{EvalWorkerRows}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
 import driver.diagnostics.{
-  frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
-  FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
-  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, hintResErrors,
-  stdlibExportsReader, guardedFrontWalk, checkDriveOf, judgedInputs
+  frontEnd, FrontInput(..), FrontDriveIn, FrontPolicy(..), FrontProgram(..),
+  FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf, graphIdOf,
+  savedTreeKeys, desugaredModPairs, diagIsError, guardedFrontWalk, checkDriveOf,
+  judgedInputs
 }
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
 import support.util.{isNonEmptyL, preludeModuleId, reverseL}
 import list.{last}
 import support.stage_count.{failWith}
@@ -248,8 +250,7 @@ singleFileGate prelude target =
       })
   let judged =
     withTargetRefusal
-      prelude.inputs.pnRuntimeSrc
-      prelude.inputs.pnCoreSrc
+      prelude.inputs
       target.path
       (map snd front.foDriven)
       front.foDiags
@@ -391,8 +392,8 @@ prepareMulti request =
   let TestTarget { path, roots, ... } = request.target
   let PreludeInputs { pnStdlibDir = stdlibDir, pnRuntimeSrc, pnCoreSrc, ... } =
     request.prelude.inputs
-  let (loaded, sources) = perfRow "test-load" path (_ =>
-    loadProgramFilesLocatedCachedSourcesNotesE
+  let load = perfRow "test-load" path (_ =>
+    loadProgramFilesLocatedCachedSourcesJudgedE
       (shippedModuleParser
         (msg => reportTestLine (Some msg))
         (shippedTrees request))
@@ -400,8 +401,8 @@ prepareMulti request =
       (_ => None)
       path
       roots)
-  noteTestSources sources
-  match loaded
+  noteTestSources load.jlSources
+  match load.jlResult
     Err le => Err (loadFailure stdlibDir path le)
     Ok (mods, _) =>
       modulePathMap := map modIdToPath mods
@@ -420,7 +421,7 @@ prepareMulti request =
         if request.held && request.treeUse == TreesUnread then
           unlessRefused
             (preparedPair unreadTrees)
-            (resolveGate roots sources mods written)
+            (resolveGate roots load.jlSources mods written)
         else if request.treeUse == TreesUnread && checkedClean path then
           Ok (preparedPair unreadTrees)
         else
@@ -442,7 +443,7 @@ prepareMulti request =
                       stdlibDir
                       (map dropPathTriple mods),
                 }
-                sources
+                load.jlSources
                 mods
                 written
                 (buildSynthDecls batch.bindings)
@@ -511,8 +512,7 @@ gatedDrive request scope sources mods written drive =
       }
   let judged =
     withTargetRefusal
-      inputs.pnRuntimeSrc
-      inputs.pnCoreSrc
+      inputs
       path
       (map
         (_ => checkDriveOf owned mods written front.foReport front.foOutputs)

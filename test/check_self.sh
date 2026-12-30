@@ -13,7 +13,7 @@
 # This script answers ONLY "is the compiler source type-clean" by reusing the
 # `./medaka check` CLI's OWN exit-code contract (it already exits 1 on any
 # ERROR-severity diagnostic anywhere in the loaded project — see
-# `checkRoute`/`locatedProjectDiags` in compiler/driver/medaka_cli.mdk), with
+# `checkRoute`/`locatedProjectDiags` in compiler/tools/check_verb.mdk), with
 # nothing to build beyond `./medaka` itself.
 #
 # A non-exhaustive match, function, guard or binding in the closure also fails, though `check` only

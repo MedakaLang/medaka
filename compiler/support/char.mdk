@@ -1,7 +1,6 @@
--- Shared ASCII Char -> Bool predicates for the self-hosted compiler stages.
--- compiler deliberately avoids the standard library, so the small character
--- classification helpers the lexer/parser/lsp need live here once instead of
--- being re-implemented per file.
+-- The character classes of Medaka's own tokens, over ASCII, for the lexer, the
+-- parser and the tools that read source text.  `stdlib/char.mdk` has the general
+-- ones.
 
 import string.{split}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}

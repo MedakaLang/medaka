@@ -1,6 +1,5 @@
-import driver.diagnostics.{
-  Diag, Severity(..), mkDiag, cjFileEntry, cjAllToJsonWith
-}
+import driver.diagnostic_value.{Diag, Severity(..), mkDiag}
+import driver.diag_json.{cjFileEntry, cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
 import json.{Json, render}

@@ -9,9 +9,8 @@ import frontend.resolve.{
   openWalk, resolveGraph, resolvedCore, resolvedModules, resolvedRuntime
 }
 import types.target_profile.{selectedProfile}
-import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages
-}
+import driver.diagnostics.{siblingPairsOf, preludeDriveInputs}
+import driver.diag_text.{reportErrorMessages}
 import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }

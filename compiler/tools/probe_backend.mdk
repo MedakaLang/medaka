@@ -9,20 +9,13 @@
 -- `node <root>/test/wasm/run.js`, with the same environment assignments ahead
 -- of the command, so the probe reads the same seed and section selector.
 
-import driver.build_cmd.{
-  BuildPaths,
-  BuildOptions,
-  BuildReport,
-  buildErr,
-  buildOk,
-  defaultMedakaRoot,
-  ppBuildReport,
-  runBuildNativeRoots,
-  runBuildWasmRoots,
-  toolReachable,
-  wasmEmitterMissing,
-  wasmEmitterUnset,
-  wasmToolsRemedy,
+import driver.build_cmd.{runBuildNativeRoots}
+import driver.build_report.{BuildReport, buildErr, buildOk, ppBuildReport}
+import driver.install_root.{installedRoot}
+import driver.build_request.{BuildPaths, BuildOptions}
+import driver.wasm_build.{
+  runBuildWasmRoots, toolReachable, wasmEmitterMissing, wasmEmitterUnset,
+  wasmToolsRemedy
 }
 import tools.probe_transcript.{
   Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
@@ -318,7 +311,7 @@ probeBackendReady NativeProbe = Ok ()
 probeBackendReady VmProbe = Ok ()
 probeBackendReady WasmProbe =
   let emitter = envOr "MEDAKA_WASM_EMITTER" ""
-  let script = wasmHostScript (probeRoot ())
+  let script = wasmHostScript (installedRoot ())
   wasmReadiness WasmPieces {
     wpEmitter = if emitter == "" then None else Some emitter,
     wpEmitterFound = fileExists emitter,
@@ -363,6 +356,3 @@ wasmToolsReadiness pieces
 
 wasmHostScript : String -> String
 wasmHostScript root = joinPath root "test/wasm/run.js"
-
-probeRoot : Unit -> <IO> String
-probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())

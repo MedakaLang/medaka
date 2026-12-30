@@ -35,17 +35,14 @@ import support.stage_count.{stageExit}
 import support.util.{endsWith, joinNl, joinWith, splitNl, testFileSuffix}
 import string.{split}
 import int as Int
-import driver.build_cmd.{
-  BuildOptions(..),
-  BuildPaths(..),
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  ppBuildReport,
-  probeBuildOptions,
-  probeBuildPaths,
-  scratchProbeManifest,
+import driver.build_report.{ppBuildReport}
+import driver.build_request.{
+  BuildOptions(..), BuildPaths(..), probeBuildOptions, probeBuildPaths
 }
-import driver.diagnostics.{standInText}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
+}
+import driver.emit_child.{standInText}
 import driver.loader.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{

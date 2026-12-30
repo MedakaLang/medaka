@@ -245,7 +245,7 @@ ln -sfn /opt/pds/releases/$STAMP /opt/pds/current
 Point `pds.service`'s `ExecStart` at `/opt/pds/current/pdsd` rather than at a
 stamp-specific path, so promoting or rolling back a release never edits the
 unit file. `--stamp-build` bakes the commit into the binary
-(`compiler/driver/build_cmd.mdk`, #2960), so `pdsd --version` on the running
+(`compiler/driver/build_stamp.mdk`, #2960), so `pdsd --version` on the running
 binary and `readlink /opt/pds/current` should always name the same commit —
 a mismatch means the symlink was moved without a restart. Build from a clean
 checkout: any untracked or modified file anywhere in the repository at build

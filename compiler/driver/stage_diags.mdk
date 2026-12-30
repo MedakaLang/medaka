@@ -1,0 +1,218 @@
+-- compiler/driver/stage_diags.mdk — each front-end stage's own finding as the `Diag` every
+-- report carries: a resolve error, a type error or warning, a derive or guard finding, a
+-- replaced package requirement.
+
+import driver.diagnostic_value.{
+  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag
+}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{Decl(..), Loc(..)}
+import frontend.resolve_error.{
+  ResError(..), resErrorLoc, resErrorDidYouMean, resErrorAroundName,
+  resErrorIsPrivateName
+}
+import frontend.resolve_error_text.{
+  ppResError, resErrorCode, otherPlaces, repeatsOf, resErrorHelp, resErrorText,
+  spellImports
+}
+import types.publish.{Behind(..)}
+import types.typecheck.{TcDiag(..)}
+import driver.loader.{OverrideNote(..), moduleNameOf}
+import backend.llvm_symbols as LlvmSymbols
+
+-- location, and an edit anchored there would overwrite the wrong text; it gets
+-- a fix only when its span is exactly the misspelled name.  An error placed on
+-- the construct around its name (`resErrorAroundName`) gets none.
+didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
+didYouMeanFix e bad sug (Loc f sl sc el ec) =
+  if resErrorAroundName e
+    || resErrorIsPrivateName e
+      && not (el == sl && ec == sc + stringLength bad) then
+    None
+  else
+    Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
+
+-- Build the (help, fix) pair for a resolve error's structured suggestion.  Only
+-- did-you-mean yields both; an import suggestion is help alone.  `help` is prose
+-- (`resErrorHelp`, the one place the suggestion is written); `fix` replaces the misspelled identifier's OWN
+-- span (its loc start, end = start + name length) with the suggested name — an
+-- exact, single-span, agent-applicable edit.
+export
+resErrorHelpFix : ResError -> (Option String, Option Fix)
+resErrorHelpFix e = match resErrorDidYouMean e
+  Some (bad, sug) =>
+    let fix = do
+      l <- resErrorLoc e
+      didYouMeanFix e bad sug l
+    (resErrorHelp e, fix)
+  None => (resErrorHelp e, None)
+
+-- A resolve error as one text for a verb that prints no caret block: the
+-- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+resDiagText : ResError -> String
+resDiagText e = resErrorText (spellImports moduleNameOf e)
+
+-- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
+export
+diagOfResError : ResError -> Diag
+diagOfResError err =
+  let e = spellImports moduleNameOf err
+  let (help, fix) = resErrorHelpFix e
+  let (reported, places) = match e
+    Repeated first others => (
+      first,
+      AlsoAt (otherPlaces e) (map diagOfRepeat (repeatsOf e)),
+    )
+    _ => (e, Alone)
+  Diag
+    SevError
+    (Coded (resErrorCode e))
+    (ppResError reported)
+    (resErrorLoc e)
+    help
+    fix
+    places
+
+-- [e] at a place that repeats a mistake, with the help of the report.
+diagOfRepeat : (ResError, Option String) -> Diag
+diagOfRepeat (e, help) =
+  let (_, fix) = resErrorHelpFix e
+  Diag
+    SevError
+    (Coded (resErrorCode e))
+    (ppResError e)
+    (resErrorLoc e)
+    help
+    fix
+    Alone
+
+-- A typecheck error as a diagnostic, with the code, help and fix it carries.
+--
+-- The severity is `SevError` whatever the `TcDiag` says.  Everything in the
+-- `typeErrors` channel went through `recordTypeError`, which makes `build` and
+-- `run` stop and is counted by `erredDuring`, whatever its severity, so nothing in
+-- it is a warning.  A warning belongs in `matchWarnings` (`diagOfTypeWarning`).
+export
+diagOfTypeError : TcDiag -> Diag
+diagOfTypeError (TcDiag code _ loc msg help fix behind) =
+  Diag
+    SevError
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
+    (placesOf diagOfTypeError behind)
+
+placesOf : (TcDiag -> Diag) -> Behind -> Places
+placesOf toDiag (TcAlsoAt clause others) = AlsoAt clause (map toDiag others)
+placesOf _ (TcClash _) = Alone
+placesOf _ TcAlone = Alone
+
+fixOfLocRepl : (Loc, String) -> Fix
+fixOfLocRepl (l, r) = Fix l r
+
+-- A diagnostic of the `matchWarnings` channel as a warning: the message without
+-- its "Warning: " lead, under the code its author gave it.  The code is never
+-- worked out from the message text.
+--
+-- A new typecheck warning goes to this channel, since nothing in it stops a build
+-- or steers inference.  It is read in one more place: `hadMatchWarnings` decides
+-- whether a snapshot's `# TYPES` section can be blessed, so a warning that fires
+-- on a corpus file makes that file's snapshot one that cannot.
+export
+diagOfTypeWarning : TcDiag -> Diag
+diagOfTypeWarning (TcDiag code _ loc w help _ _) =
+  Diag SevWarning (Coded code) (stripWarnPrefix w) loc help None Alone
+
+-- An unknown name in a `deriving` clause, which is an error because the clause
+-- generates nothing: the program would fail later, where the missing impl is used.
+export
+deriveErrToDiag : (String, Option Loc) -> Diag
+deriveErrToDiag (msg, loc) = mkDiag SevError RCannotDerive msg loc
+
+export
+guardWarnToDiag : (DiagCode, String, Option Loc) -> Diag
+guardWarnToDiag (code, msg, loc) =
+  mkDiag SevWarning code (stripWarnPrefix msg) loc
+
+-- An interface method with the name of a prelude function, which can then not be
+-- reached by its bare name in this module.  It is located on the method's name.
+--
+-- It carries no `fix`, since a fix replaces one span and renaming the method is an
+-- edit at every call too.  The help names only the recovery that works; the others
+-- are in docs/spec/SHADOW-SEMANTICS.md.
+export
+preludeShadowWarnToDiag : String -> (String, String, Option Loc) -> Diag
+preludeShadowWarnToDiag modName (_, mname, loc) =
+  Diag
+    SevWarning
+    (Coded WPreludeMethodShadow)
+    (stringConcat [
+      "interface method `",
+      mname,
+      "` shadows the prelude function `",
+      mname,
+      "`, which is no longer reachable by its bare name in ",
+      moduleScopeText modName,
+    ])
+    loc
+    (Some (stringConcat ["rename the interface method `", mname, "`"]))
+    None
+    Alone
+
+-- "module 'main'" when the caller knows the module id; "this module" when it
+-- does not (an inline source, the LSP live buffer) — never "module ''".
+moduleScopeText : String -> String
+moduleScopeText "" = "this module"
+moduleScopeText m = stringConcat ["module `", m, "`"]
+
+stripWarnPrefix : String -> String
+stripWarnPrefix s =
+  if stringSlice 0 9 s == "Warning: " then
+    stringSlice 9 (stringLength s) s
+  else
+    s
+
+-- A requirement the root manifest replaced, as the warning of the manifest that
+-- holds it, at the line of the requirement.
+export
+overrideDiag : OverrideNote -> Diag
+overrideDiag n =
+  mkDiag
+    SevWarning
+    WPackageOverride
+    n.onText
+    (Some (Loc n.onFile n.onLine 0 n.onLine 0))
+
+-- A stored row of a module's raw-tree findings carries its severity as `TcDiag` spells
+-- it: 1 for an error, 2 for a warning.
+export
+carriedSeverity : Severity -> Int
+carriedSeverity SevError = 1
+carriedSeverity SevWarning = 2
+
+-- The inverse of `carriedSeverity`: `TcDiag`'s encoding, 1 for an error.
+severityOfCarried : Int -> Severity
+severityOfCarried 1 = SevError
+severityOfCarried _ = SevWarning
+
+export
+carriedFix : Option Fix -> Option (Loc, String)
+carriedFix (Some (Fix l r)) = Some (l, r)
+carriedFix _ = None
+
+-- The `Diag` a carried row stands for.  Unlike `diagOfTypeError`, which always
+-- gives an error, it keeps the row's severity.
+export
+diagOfCarried : TcDiag -> Diag
+diagOfCarried (TcDiag code severity loc msg help fix behind) =
+  Diag
+    (severityOfCarried severity)
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
+    (placesOf diagOfCarried behind)

@@ -3,7 +3,7 @@
    `test/error_quality_fixtures/eval/*.mdk`.
 
    Each fixture must emit a JSON diagnostic envelope through the SAME
-   `driver.diagnostics.cjAllToJson` serializer `medaka check --json` uses —
+   `driver.diag_json.cjAllToJson` serializer `medaka check --json` uses —
    `{"files":[{"file":...,"diagnostics":[{code,kind,message,range,severity,
    source}]}]}` — byte-identical in shape, just carrying the runtime E-*
    code. `panic` (the noreturn C-abort `runtimePanic` hands the JSON string
@@ -72,14 +72,14 @@ declaredFixtureCount : Int
 declaredFixtureCount = 11
 
 {- | The fixed prefix of the source-staleness warning
-   (`checkSourceStaleness`, `compiler/driver/medaka_cli.mdk`), read live from
+   (`checkSourceStaleness`, `compiler/driver/staleness_guard.mdk`), read live from
    that module rather than hand-copied — so a wording change never rots this
    file, only changes what a stale-binary failure message says. `""` when
    that source no longer has this shape, in which case `staleNote` appends
    nothing (never a guess either way). -}
 staleMarker : Unit -> <FileRead, IO> String
 staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/medaka_cli.mdk"
+  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
     Err _ => ""
     Ok src => markerBefore "" (lines src)
 

@@ -6,7 +6,9 @@ import tools.test_walk.{
   childJobsPrefix, childGcMarkersPrefix, childDied, testChildArgs, walkAckLine,
   childAckPrefix, unenteredNote
 }
-import tools.test_options.{PhaseScope(..), TestOptions(..), Report(..)}
+import tools.test_options.{
+  TestRequest(..), PhaseScope(..), TestOptions(..), Report(..)
+}
 import test.{
   expectAll, expectEqual, expectFalse, expectTextContainsAll, expectTrue
 }
@@ -103,24 +105,26 @@ test "GC_MARKERS: caller env beats the concurrent-children default" = expectAll
   ]
 
 -- A whole run of a file under the interpreter alone.
-evalRun : TestOptions
-evalRun = TestOptions {
-  engines = [EngInterp],
-  cases = 100,
-  filter = None,
-  phases = PropsAndTests,
+evalRun : Report -> TestRequest
+evalRun report = TestRequest {
+  rqOptions = TestOptions {
+    engines = [EngInterp],
+    cases = 100,
+    filter = None,
+    phases = PropsAndTests,
+  },
+  rqReport = report,
+  rqSeed = None,
 }
 
 test "a directory child is told --quiet only when the run is quiet" = expectAll
   [
     expectEqual
       0
-      (count (== "--quiet") (testChildArgs evalRun EveryRow None "f.mdk")),
+      (count (== "--quiet") (testChildArgs (evalRun EveryRow) "f.mdk")),
     expectEqual
       1
-      (count
-        (== "--quiet")
-        (testChildArgs evalRun OmitPlainPasses None "f.mdk")),
+      (count (== "--quiet") (testChildArgs (evalRun OmitPlainPasses) "f.mdk")),
   ]
 
 test "a project that was passed over is named, unless a target covers it" = expectAll

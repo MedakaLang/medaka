@@ -160,7 +160,7 @@
 # The wasm CLI path needs a COMPILED wasm emitter (MEDAKA_WASM_EMITTER = test/bin/
 # wasm_emit_modules_main, built by test/wasm/build_wasm_oracle.sh), exactly as the LLVM
 # path needs MEDAKA_EMITTER.  `medaka build --target wasm` runs wasm-tools parse+validate
-# itself (build_cmd.mdk:wasmAssemble), so this gate no longer shells wasm-tools directly —
+# itself (compiler/driver/wasm_build.mdk, wasmAssemble), so this gate no longer shells wasm-tools directly —
 # but wasm-tools must still be on PATH for the CLI to find.
 #
 # ⚠️ The native arm's `-o` basename MUST be unique per fixture.  build_cmd.mdk derives
@@ -241,7 +241,7 @@ case "$ENGINES_EVAL" in
 esac
 VMBIN="${MEDAKA_VM_ORACLE:-$ROOT/test/bin/vm_autoprint_main}"
 # The COMPILED wasm emitter the `medaka build --target wasm` CLI path shells out to
-# (build_cmd.mdk reads it from $MEDAKA_WASM_EMITTER).  This is the real-prelude modules
+# (wasm_build.mdk reads it from $MEDAKA_WASM_EMITTER).  This is the real-prelude modules
 # entry — NOT the prelude-free untyped probe this gate used before 2026-07-14.
 WASMBIN="${MEDAKA_WASM_EMITTER:-$ROOT/test/bin/wasm_emit_modules_main}"
 RUNTIME="$ROOT/stdlib/runtime.mdk"
@@ -1002,7 +1002,7 @@ if [ "${MEDAKA_REQUIRE_WASM:-0}" = 1 ] && [ "$WASM_OK" != 1 ]; then
 fi
 
 [ -x "$EMITTER" ] && export MEDAKA_EMITTER="$EMITTER"
-# `medaka build --target wasm` reads the compiled wasm emitter from here (build_cmd.mdk);
+# `medaka build --target wasm` reads the compiled wasm emitter from here (wasm_build.mdk);
 # without it the CLI falls back to `medaka run`ning the emitter entry, which cannot
 # resolve the `args` extern.  Exactly the MEDAKA_EMITTER contract, one target over.
 [ "$WASM_OK" = 1 ] && export MEDAKA_WASM_EMITTER="$WASMBIN"

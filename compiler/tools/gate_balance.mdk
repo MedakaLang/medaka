@@ -1,0 +1,179 @@
+-- `medaka gate balance` and `medaka gate budget`: the row each gate runs on, and the grade of
+-- its cost, from the recorded costs that `gate_pack` reads.
+
+import tools.gate_answer.{
+  missingValueOverride, registryPath, readRegistry, emit
+}
+import tools.gate_oracles.{balGateOracles, knownOracles, multicallOracles}
+import tools.gate_ci.{ciDiffAt}
+import support.path.{hostTextAt, joinPath}
+import driver.install_root.{installedRoot}
+import support.replace_file.{rewriteSource}
+import args.{
+  ArgSpec,
+  Args,
+  spec,
+  value,
+  withStrictDash,
+  parse,
+  flagValue,
+  unknownFlagMessage,
+}
+import tools.gate_pack.{
+  balNewText,
+  budgetOutput,
+}
+import support.util.{
+  splitNl,
+}
+
+data BalArgs = BalArgs {
+  registry : Option String,
+  baseline : Option String,
+  check : Bool,
+}
+
+parseBalArgs : List String -> BalArgs -> Result String BalArgs
+parseBalArgs [] acc = Ok acc
+parseBalArgs ("--registry" :: p :: rest) acc =
+  parseBalArgs rest BalArgs { acc | registry = Some p }
+parseBalArgs ("--registry" :: []) _ =
+  Err "medaka gate balance: --registry needs a path"
+parseBalArgs ("--baseline" :: p :: rest) acc =
+  parseBalArgs rest BalArgs { acc | baseline = Some p }
+parseBalArgs ("--baseline" :: []) _ =
+  Err "medaka gate balance: --baseline needs a path"
+parseBalArgs ("--check" :: rest) acc =
+  parseBalArgs rest BalArgs { acc | check = True }
+parseBalArgs (a :: _) _ = Err "medaka gate balance: unexpected argument: \{a}"
+
+-- The cost baseline of the installed tree, unless `--baseline` names another.
+balBaselinePath : Option String -> String -> String
+balBaselinePath (Some p) _ = p
+balBaselinePath None root =
+  joinPath (joinPath root "test") "gate_cost_baseline.json"
+
+-- Writes [out], unless the registry already holds it.
+balWrite : String -> String -> String -> String -> <IO> Result String String
+balWrite regPath regSrc out head
+  | out == regSrc =
+    Ok
+      "\{head}medaka gate balance: \{regPath} already balanced — no shard assignment changed\n"
+  | otherwise = match rewriteSource regPath regSrc out
+    Err m =>
+      Err
+        "\{head}medaka gate balance: cannot write \{regPath}: \{hostTextAt regPath m}"
+    Ok _ =>
+      Ok
+        "\{head}medaka gate balance: rewrote the shard assignments in \{regPath}\n"
+
+-- `--check`: whether `balWrite` would write, without writing (see `gate_ci.ciCheckResult`).
+balCheckResult : String -> String -> String -> String -> Result String String
+balCheckResult regPath regSrc out head
+  | out == regSrc =
+    Ok "\{head}medaka gate balance: \{regPath} already balanced\n"
+  | otherwise =
+    Err
+      (stringConcat [
+        head,
+        "medaka gate balance: \{regPath}: the committed shard assignment is not the\n",
+        "one the balancer derives from test/gate_cost_baseline.json.  A `shard` field\n",
+        "is DERIVED DATA (#2178): it is not hand-editable, and a hand edit that keeps\n",
+        "ci.yml self-consistent is exactly what this check exists to catch.  First\n",
+        "differing line:\n",
+        ciDiffAt (splitNl regSrc) (splitNl out) 1,
+        "\nRun 'medaka gate balance' then 'make gen-ci', and commit both.\n",
+      ])
+
+export
+balCmdBody : List String -> <IO> Unit
+balCmdBody argv = match parseBalArgs argv BalArgs {
+  registry = None,
+  baseline = None,
+  check = False,
+}
+  Err m => emit (Err m)
+  Ok a => emit (balOutput a)
+
+balOutput : BalArgs -> <IO> Result String String
+balOutput a = do
+  let root = installedRoot ()
+  let regPath = registryPath a.registry
+  regSrc <- readRegistry "balance" regPath
+  baseSrc <- readBaseline "balance" (balBaselinePath a.baseline root)
+  (head, out) <- balNewText
+    regPath
+    regSrc
+    baseSrc
+    (balGateOracles root regSrc)
+    (knownOracles root)
+    (multicallOracles root)
+  if a.check then
+    balCheckResult regPath regSrc out head
+  else
+    balWrite regPath regSrc out head
+
+-- The text of the cost baseline at [path], or what [verb] says when it cannot be
+-- read.
+readBaseline : String -> String -> <IO> Result String String
+readBaseline verb path =
+  mapErr
+    (m =>
+      "medaka gate \{verb}: cannot read cost baseline \{path}: \{hostTextAt path m}")
+    (readFile path)
+
+data BudgetArgs = BudgetArgs {
+  registry : Option String,
+  baseline : Option String,
+  commitMessage : String,
+}
+
+budgetArgSpec : ArgSpec
+budgetArgSpec =
+  withStrictDash
+    (spec "gate budget" [
+      value ["--registry"] "PATH" "override the gate registry path",
+      value ["--baseline"] "PATH" "override the cost baseline path",
+      value
+        ["--commit-message"]
+        "TEXT"
+        "commit message to scan for a Gate-Budget-Override trailer",
+    ])
+
+budgetMissingValue : List (String, String)
+budgetMissingValue = [
+  ("--registry", "medaka gate budget: --registry needs a path"),
+  ("--baseline", "medaka gate budget: --baseline needs a path"),
+  ("--commit-message", "medaka gate budget: --commit-message needs a value"),
+]
+
+budgetCommitMessage : Args -> String
+budgetCommitMessage a = optionOr "" (flagValue "--commit-message" a)
+
+parseBudgetArgs : List String -> Result String BudgetArgs
+parseBudgetArgs argv = match parse budgetArgSpec argv
+  Err m => Err (missingValueOverride budgetArgSpec budgetMissingValue m)
+  Ok a => match a.positionals
+    [] => Ok BudgetArgs {
+      registry = flagValue "--registry" a,
+      baseline = flagValue "--baseline" a,
+      commitMessage = budgetCommitMessage a,
+    }
+    p :: _ => Err (unknownFlagMessage budgetArgSpec p)
+
+export
+budgetCmdBody : List String -> <IO> Unit
+budgetCmdBody argv = emit (do
+  a <- parseBudgetArgs argv
+  let root = installedRoot ()
+  let regPath = registryPath a.registry
+  regSrc <- readRegistry "budget" regPath
+  baseSrc <- readBaseline "budget" (balBaselinePath a.baseline root)
+  budgetOutput
+    regPath
+    regSrc
+    baseSrc
+    (balGateOracles root regSrc)
+    (knownOracles root)
+    (multicallOracles root)
+    a.commitMessage)

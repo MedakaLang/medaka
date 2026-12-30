@@ -86,7 +86,7 @@ INNER_JOBS="${INNER_JOBS:-3}"
 # script's exit-code CLASSIFICATION — see GATE-REGISTRY-DESIGN.md §7). A cost
 # baseline must be measured on the code path CI actually takes, so the producer
 # is this script. The SCHEMA is `medaka gate run --report`'s
-# (`runReportJson`/`resultJson`, compiler/tools/gate_cmd.mdk) minus the two
+# (`runReportJson`/`resultJson`, compiler/tools/gate_run.mdk) minus the two
 # fields a cost record has no use for, so the day the driver does become the
 # executor the transport is unchanged. See docs/ops/GATE-REGISTRY-DESIGN.md §7.
 #
@@ -659,7 +659,7 @@ printf '\n=== gates: %d passed, %d failed, %d skipped (JOBS=%s) ===\n' "$pass" "
 # what to admit, this script only reports. One gate per LINE, deliberately: the
 # consumer is a shell tool, and a line-oriented record is one it can read
 # without a JSON parser it does not have. Fields are `resultJson`'s
-# (compiler/tools/gate_cmd.mdk), minus `stdout`/`stderr` — a cost record has no
+# (compiler/tools/gate_run.mdk), minus `stdout`/`stderr` — a cost record has no
 # use for a gate's output, and omitting it also removes the one place arbitrary
 # gate text could sit inside the document the consumer scans.
 if [ -n "$GATE_TIMING_JSON" ]; then

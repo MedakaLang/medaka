@@ -385,7 +385,7 @@ badLines ls = filter (l => contains ": FAIL" l || contains ": ERROR" l) ls
 -- # Is the binary stale?
 
 {- | The fixed prefix of the CLI's own staleness warning, read live out of
-   `compiler/driver/medaka_cli.mdk`, or `""` when that source no longer has
+   `compiler/driver/staleness_guard.mdk`, or `""` when that source no longer has
    the shape this looks for.
 
    Read rather than hand-copied, and anchored on the CODE (`++ compilerDir`,
@@ -403,7 +403,7 @@ badLines ls = filter (l => contains ": FAIL" l || contains ": ERROR" l) ls
    appends nothing when the marker is `""`. -}
 staleMarker : Unit -> <FileRead, IO> String
 staleMarker () =
-  match readFile "\{medakaRoot ()}/compiler/driver/medaka_cli.mdk"
+  match readFile "\{medakaRoot ()}/compiler/driver/staleness_guard.mdk"
     Err _ => ""
     Ok src => markerBefore "" (lines src)
 

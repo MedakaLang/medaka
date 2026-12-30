@@ -1,6 +1,7 @@
 import tools.vm_report.{VmReportSpec(..), VmReport(..), prepareVmReport}
 import backend.bc_object.{SourceSite(..)}
-import driver.diagnostics.{mkDiag, Severity(..), cjAllToJsonWith}
+import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diag_json.{cjAllToJsonWith}
 import frontend.ast.{Loc(..)}
 import support.diag_codes.{DiagCode(..)}
 import json.{Json(..), jObject}

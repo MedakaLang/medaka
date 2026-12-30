@@ -1,7 +1,7 @@
 -- Source-keyed memoization of the implicit prelude parse (#2234).
 --
 -- `stdlib/runtime.mdk` + `stdlib/core.mdk` are read once per invocation
--- (`readPreludeSources`, driver/build_cmd.mdk), and two stages need their
+-- (`readPreludeSources`, driver/prelude_sources.mdk), and two stages need their
 -- parse: the desugar cache (frontend/desugar_cache.mdk) and `runCheck`
 -- (tools/check.mdk).  This memo makes them share one parse per source.
 --

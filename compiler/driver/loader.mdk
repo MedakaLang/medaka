@@ -1,14 +1,6 @@
--- Parse a root .mdk file's transitive imports and return
--- them in dependency-first (topological) order.
---
--- Simplifications vs the reference (sufficient for the flat, single-root compiler
--- tree; noted so they're not mistaken for completeness):
---   * Nested module paths ARE supported: a dotted module ID `a.b` maps to the
---     nested file `<root>/a/b.mdk`, and a file path's module ID replaces `/`→`.`
---     (mirrors loader.ml file_of_module_id / module_id_of_path).  Flat bare names
---     (no `.` / no nested `/`) round-trip unchanged.
---   * No LSP buffer-override `read`, no multi-root AmbiguousModule check.
---   * Cycles ARE detected (an in-progress stack) and reported as an Err.
+-- The program an entry file reaches through its imports, its modules in dependency
+-- order with the entry last.  A dotted module id `a.b` is the file `a/b.mdk` below
+-- a search root.  An import cycle is an error.
 
 import support.stage_count.{stageBump}
 import support.region.{RegionSite(..), withRegion}
@@ -122,46 +114,27 @@ lastOr d [] = d
 lastOr _ [x] = x
 lastOr d (_ :: xs) = lastOr d xs
 
--- split a String on a single-char separator (mirrors String.split_on_char).
--- Always returns ≥1 segment; empty input → [""].  No-sep input → [s].
-splitOnChar : String -> String -> List String
-splitOnChar sep s = Str.split sep s
-
--- join segments with "/" (mirrors String.concat "/")
 joinSlash : List String -> String
-joinSlash [] = ""
-joinSlash [x] = x
-joinSlash (x :: xs) = stringConcat [x, "/", joinSlash xs]
+joinSlash xs = Str.join "/" xs
 
--- replace every "/" with "." in a path (mirrors loader.ml module_id_of_path's
--- `String.map (fun c -> if c = '/' then '.' else c)`)
 slashToDot : String -> String
-slashToDot s = joinDot (splitOnChar "/" s)
+slashToDot s = joinDot (Str.split "/" s)
 
 -- ── path / module-id utilities ──
 
-dropPrefix : Int -> String -> String
-dropPrefix k s = stringSlice k (stringLength s) s
-
--- the file path a module ID maps to under a single root (no existence check).
--- A dotted module ID maps to a nested path: split on `.`, join with `/`, append
--- `.mdk` (mirrors loader.ml file_of_module_id).  A flat bare name (no `.`) →
--- `[name]` → `name`, so `<root>/name.mdk` — unchanged from the flat behaviour.
--- Another module asks `moduleFileOf` instead.
+-- The file of the module [modId] under [root], whether or not it is there: a
+-- dotted id is a nested path.  Another module asks `moduleFileOf` instead.
 fileOfModuleId : String -> String -> String
 fileOfModuleId root modId =
-  stringConcat [root, "/", joinSlash (splitOnChar "." modId), ".mdk"]
+  stringConcat [root, "/", joinSlash (Str.split "." modId), ".mdk"]
 
--- the module ID a file path carries: strip the first matching root prefix, then
--- the `.mdk` suffix, then replace `/`→`.` (mirrors loader.ml module_id_of_path).
--- A flat file under the root has no `/` left after stripping → slashToDot is a
--- no-op, so flat behaviour is unchanged.
+-- [path] below the first of the roots that holds it, or [path] itself.
 relUnderRoots : List String -> String -> String
 relUnderRoots [] path = path
 relUnderRoots (r :: rs) path =
   let pre = stringConcat [r, "/"]
   if startsWith pre path then
-    dropPrefix (stringLength pre) path
+    Str.drop (stringLength pre) path
   else
     relUnderRoots rs path
 
@@ -426,22 +399,14 @@ dottedImportOf mid (_ :: rest) = dottedImportOf mid rest
 holdsModules : String -> List String -> <IO> Bool
 holdsModules _ [] = False
 holdsModules mid (root :: rest) =
-  match listDir "\{root}/\{joinSlash (splitOnChar "." mid)}"
+  match listDir "\{root}/\{joinSlash (Str.split "." mid)}"
     Ok _ => True
     Err _ => holdsModules mid rest
 
--- ── F: available-module hint enumeration ────────────────────────────────────
--- List the importable stdlib module ids, which build the "available
--- modules: ..." hint on an `unknown module` error (see diagnostics.mdk loadErrorDiag /
--- runCheckJsonCmd in medaka_cli.mdk).  Enumerates the STDLIB DIRECTORY ONLY
--- (not the project/CWD root): the stdlib set is the stable, canonical "which
--- module did you mean" list, whereas the project root can hold loose `.mdk`
--- files (e.g. sibling test fixtures) that would pollute the suggestion and
--- churn the golden.  A subdirectory contributes dotted ids (`crypto/hmac.mdk`
--- is `crypto.hmac`).  `core`/`runtime` are excluded: they are the implicit
--- prelude, never spelled in an `import`.  Deduped + sorted (`sortUniqS`) so
--- the result is deterministic regardless of `listDir`'s on-disk ordering —
--- required for a stable golden.
+-- The importable modules of the stdlib, sorted, for the "available modules"
+-- help of an unknown module: `crypto/hmac.mdk` is `crypto.hmac`, and `core` and
+-- `runtime` are left out, since no import writes them.  The project's own files
+-- are not listed.
 export
 availableModuleIds : String -> <IO> List String
 availableModuleIds stdlibDir =
@@ -497,11 +462,11 @@ missingModuleHelp projectRoot stdlibDir written =
   let ids = option [] availableModuleIds stdlibDir
   match nearModule projectRoot ids written
     Some near => Some "did you mean `\{near}`?"
-    None => match splitOnChar "." written
+    None => match Str.split "." written
       top :: _ :: _ if isSome projectRoot
         && not (anyList (startsWith "\{top}.") ids) =>
         Some
-          "this project has no file `\{joinSlash (splitOnChar "." written)}.mdk`, and no dependency `\{top}` that holds one"
+          "this project has no file `\{joinSlash (Str.split "." written)}.mdk`, and no dependency `\{top}` that holds one"
       _ => None
 
 -- The nearest module beside the place [written] names in the project, or the
@@ -509,7 +474,7 @@ missingModuleHelp projectRoot stdlibDir written =
 -- or `Data.List`, or nearly.
 nearModule : Option String -> List String -> String -> <IO> Option String
 nearModule projectRoot ids written =
-  let segments = splitOnChar "." written
+  let segments = Str.split "." written
   let bare = plainName (optionOr written (last segments))
   let inside = dropEnd 1 segments
   let entries = root => resultOr [] (listDir (joinSlash (root :: inside)))
@@ -1607,7 +1572,7 @@ loadedHomes mods =
 -- spelling, so adding a stdlib module re-keys a same-named user module.
 
 splitDot : String -> List String
-splitDot s = splitOnChar "." s
+splitDot s = Str.split "." s
 
 -- What a load mints ids against, fixed before the walk so that a file's id
 -- does not depend on which module imported it, how the import spelled it or
@@ -1709,8 +1674,7 @@ segmentsUnder cRoot cPath = segmentsBelow [cRoot] cPath
 
 -- `path` below the first of `roots` containing it as segments, `.mdk` dropped.
 segmentsBelow : List String -> String -> List String
-segmentsBelow roots path =
-  relUnderRoots roots path |> stripMdk |> splitOnChar "/"
+segmentsBelow roots path = relUnderRoots roots path |> stripMdk |> Str.split "/"
 
 -- The id of the file at `path`, which an import resolved under `owningRoot`,
 -- and the canonical root of its home, which trust judges.  The id is read
@@ -2161,7 +2125,7 @@ siblingSubjectId deps roots path =
           Some (canonicalPathId deps roots cSubject)
         else
           None)
-    (siblingSubjectName (dropPrefix (stringLength cDir + 1) cPath))
+    (siblingSubjectName (Str.drop (stringLength cDir + 1) cPath))
 
 -- The graph's test sibling pairs: every module, wherever it
 -- sits in the graph, whose file is the test sibling of a module the graph loaded
@@ -2394,56 +2358,24 @@ joinArrow [] = ""
 joinArrow [x] = x
 joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 
--- ── internal-extern trust signal ──
+-- ── which modules may name an internal extern ───────────────────────────────
 --
--- The modIds among `mods` that are TRUSTED to reference internal-only externs
--- (arrayGetUnsafe, …).  `stdlibRoot` (where core.mdk/runtime.mdk live) is ALWAYS
--- trusted.  Additionally, when the entry belongs to a REAL PROJECT — i.e.
--- `findProjectRoot` from the entry's file (`entryFileOf`) returns `Some`,
--- distinct from `None` ("no medaka.toml found, gave up") — AND that project's
--- manifest carries the `allow-internal = true` opt-in, every module owned by one
--- of the entry's OWN search `roots` (the entry dir + that project root, per
--- `entrySearchRoots`) is trusted: it is part of an entry project that asked for
--- the privilege.  A DECLARED DEPENDENCY resolves to its own root, outside
--- `roots` (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own
--- manifest says.
+-- The ids of the [mods] trusted to refer to internal externs (arrayGetUnsafe, …),
+-- and the class of each of the others, by which its error names the remedy
+-- (`TrustClass`).
 --
--- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
--- that wrote down that it wants unsafe array kernels.  A third-party dep may
--- not, and a LOOSE single file with no `medaka.toml` may not.  The error a
--- module outside the boundary gets names the remedy of where it stands
--- (`TrustClass`): the manifest key, a dependency's never-allowed, a manifest to
--- write.  `--allow-internal` lifts the guard on the verbs that take it.
+-- The stdlib is always trusted.  The modules under the entry's own search `roots`
+-- are too when its project's manifest says `allow-internal = true`.  The key is what
+-- counts and not that there is a manifest, which every project has: the privilege
+-- has to be asked for.  A dependency has a root of its own and is never trusted,
+-- whatever its manifest says, nor is a file outside a project.  The compiler's
+-- manifest has the key, since its sources use the array kernels.
+-- `--allow-internal` lifts the guard on the verbs that take it.
 --
--- [#42] Trusting ONLY `stdlibRoot` is not available: checking or building a
--- compiler-project file would flag its own sibling modules' legitimate kernel
--- calls as errors unless the flag was passed every time.  `compiler/` alone has
--- ~176 real internal-extern references across 25 files, `compiler/support/util.mdk`
--- 11 of them.  Hence the opt-in rather than a removal — `compiler/medaka.toml`
--- carries `allow-internal = true`, and cell 5 of #1713's probe (a bare
--- `medaka check compiler/support/util.mdk`) stays green.
---
--- [#1713] Trusting the entry project UNCONDITIONALLY — i.e. keying on manifest
--- PRESENCE — is also not available: it fails OPEN.  Every real user project has
--- a `medaka.toml`, so the guard evaporated exactly when a scratch file graduated
--- into a project, and `--allow-internal` was a documented no-op on that entire
--- path (the flag had nothing left to override).  Requiring the manifest to SAY
--- so keeps the privilege explicit, auditable, and reviewable in a checked-in
--- file, and restores the flag's meaning.  Note this is a declaration, not a
--- security boundary: a user who wants the kernels can write the key, exactly as
--- they can pass the flag.  The point is that they must do so on purpose.
---
--- Judges the file each module was read from and the root of its home, as the
--- load recorded them (`moduleHomeOf`), against the trusted set — never the
--- name: a user `array.mdk` and the stdlib's `array` are different files, and a
--- dependency inside the project tree is the dependency's whichever spelling
--- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
--- RELATIVE while the physical dir is absolute) so the comparison is
--- spelling-independent.
---
--- Also the class of each module that is not trusted, from the same judgement of
--- its home root: a module of the entry's own roots is the entry's class, a
--- module of any other root is a dependency's.
+-- What is judged is the file a module was read from and the root of its home, as
+-- the load recorded them (`moduleHomeOf`), and never its name: a user's `array.mdk`
+-- is not the stdlib's `array`.  Both sides are compared by real path, since a root
+-- may be relative.
 export
 projectTrust : String ->
   List String ->
@@ -2897,24 +2829,29 @@ data Walked = Walked {
   wkLoaded : List (String, String, List Decl),
 }
 
+-- What every step of one walk reads: how a module's text is parsed, what stands for a file
+-- on disk, how ids are minted, the package graph, and the load's roots.
+data ModuleWalk = ModuleWalk {
+  parseFn : ModuleParser,
+  read : String -> <FileRead> Option String,
+  scope : MintScope,
+  graph : PackageGraph,
+  roots : List String,
+}
+
 -- Visit one import edge of [importer].  The import was resolved, and is judged
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
-visitModF : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModF : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   ImportEdge ->
   <IO> Result LoadError Walked
-visitModF parseFn read scope graph roots stack walked importer edge =
-  match testImportViolation scope.real importer edge
+visitModF walk stack walked importer edge =
+  match testImportViolation walk.scope.real importer edge
     Some e => Err e
-    None =>
-      visitModChecked parseFn read scope graph roots stack walked importer edge
+    None => visitModChecked walk stack walked importer edge
 
 -- What the wording of an import fault reads from the disk: the modules of the
 -- package it names, or the packages involved when the importer does not declare
@@ -2939,16 +2876,12 @@ importNotes stdlib graph importer root (OtherPackage _ boundary) =
   let cBoundary = canonicalOrSelf boundary
   let name = packageNameIn boundary
   let isStdlib = map canonicalOrSelf stdlib == Some cBoundary
+  let reach = ForeignReach { stdlib, graph, root, dir, boundary, name }
   { importerNotes dir |
     inPath = Some (relativeBetween (canonicalOrSelf dir) cBoundary),
     inOwner = if isStdlib then None else Some name,
-    inRename =
-      if isStdlib then None else renameStep stdlib graph root dir boundary name,
-    inRemedy =
-      if isStdlib then
-        NoRemedy
-      else
-        otherRemedy stdlib graph root dir boundary name,
+    inRename = if isStdlib then None else renameStep reach,
+    inRemedy = if isStdlib then NoRemedy else otherRemedy reach,
   }
 importNotes _ _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
@@ -2982,25 +2915,30 @@ importingPackageDir graph importer root =
     else
       found
 
--- What the reader does about a file of the package [name], rooted at
--- [boundary], that the module of the package at [dir] (found under [root])
--- imports.  The first of: the file is [dir]'s own; [dir] declares the package;
+-- An import that reaches a file of another package: the load's stdlib root and graph, the
+-- package at [dir] whose module imports, found under [root], and the package [name] at
+-- [boundary] whose file it is.
+export data ForeignReach = ForeignReach {
+  stdlib : Option String,
+  graph : PackageGraph,
+  root : String,
+  dir : String,
+  boundary : String,
+  name : String,
+}
+
+-- What the reader does about an import that reaches another package's file.  The first of: the file is [dir]'s own; [dir] declares the package;
 -- [dir] is a fetched copy; the package lies in a fetched copy; [dir]'s line is
 -- replaced by the root manifest's; the name is [dir]'s own; the name is no key.
-otherRemedy : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> OtherRemedy
-otherRemedy stdlib graph root dir boundary name =
+otherRemedy : ForeignReach -> <IO> OtherRemedy
+otherRemedy reach =
+  let ForeignReach { graph, root, dir, boundary, name, ... } = reach
   let cBoundary = canonicalOrSelf boundary
   let cDir = canonicalOrSelf dir
   let declared = declaredNamesOf (contextOf graph root)
   let declaredAs = find (kd => canonicalOrSelf (snd kd) == cBoundary) declared
   let cache = map canonicalOrSelf (packageCacheRoot ())
-  let notKey = notKeyReason stdlib graph root dir boundary name
+  let notKey = notKeyReason reach
   if cDir == cBoundary then
     OwnPackage
   else match declaredAs
@@ -3019,17 +2957,10 @@ otherRemedy stdlib graph root dir boundary name =
             None => AddLine
             Some _ => RenamePackage
 
--- Why [name] is no key for the package at [boundary] in the manifest of the
--- package at [dir], whose imports the load of the root [root] reads: the
--- manifest declares it already, or does not accept it (`keyAccepted`).
-notKeyReason : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> Option String
-notKeyReason stdlib graph root dir boundary name =
+-- Why the name of the package reached is no key for it in the importing package's manifest:
+-- the manifest declares it already, or does not accept it (`keyAccepted`).
+notKeyReason : ForeignReach -> <IO> Option String
+notKeyReason (ForeignReach { stdlib, graph, root, dir, boundary, name }) =
   let taken = map fst (declaredNamesOf (contextOf graph root))
   whyNotKey
     stdlib
@@ -3039,20 +2970,15 @@ notKeyReason stdlib graph root dir boundary name =
     name
     taken
 
--- The step that renames the package [name] at [boundary], when [name] is no
--- key the manifest at [dir] takes.  The package is renamed in its own manifest.
-renameStep : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> Option String
-renameStep stdlib graph root dir boundary name =
+-- The step that renames the package reached, in its own manifest, when its name is no key
+-- the importing package's manifest takes.
+renameStep : ForeignReach -> <IO> Option String
+renameStep reach =
+  let ForeignReach { boundary, name, ... } = reach
   map
     (why =>
       "`\{name}` cannot be the key of that line: \{why}. Rename the package `\{name}` in \{boundary}/medaka.toml, then declare it under its new name.")
-    (notKeyReason stdlib graph root dir boundary name)
+    (notKeyReason reach)
 
 -- Whether the canonical directory [c] lies in the package cache [cache].
 inFetchedCache : Option String -> String -> Bool
@@ -3386,20 +3312,17 @@ overrideNote (replaced, chosen) = OverrideNote {
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
-visitModChecked : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModChecked : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   ImportEdge ->
   <IO> Result LoadError Walked
-visitModChecked _ _ _ graph roots _ _ importer (EdgeMissing written root target) =
-  Err (missingImport graph roots importer written root target)
-visitModChecked _ _ _ _ _ _ walked _ EdgeToPrelude = Ok walked
-visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+visitModChecked walk _ _ importer (EdgeMissing written root target) =
+  Err (missingImport walk.graph walk.roots importer written root target)
+visitModChecked _ _ walked _ EdgeToPrelude = Ok walked
+visitModChecked walk stack walked importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+  let ModuleWalk { scope, graph, roots, ... } = walk
   let key = moduleKey id
   if omHasKey key walked.wkSeen then
     Ok walked
@@ -3413,7 +3336,7 @@ visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { w
         importer
         (importSiteOf importer written))
   else do
-    prog <- readModuleAt parseFn read file
+    prog <- readModuleAt walk.parseFn walk.read file
     let _ = noteLoadedHome key file homeRoot
     let _ = noteLoadedName key (projectName scope id)
     let ctx = contextOf graph contextRoot
@@ -3424,16 +3347,7 @@ visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { w
         wkSeen = omInsert key () under.wkSeen,
         wkLoaded = (key, file, prog2) :: under.wkLoaded,
       })
-      (visitModsF
-        parseFn
-        read
-        scope
-        graph
-        roots
-        (id :: stack)
-        walked
-        file
-        edges)
+      (visitModsF walk (id :: stack) walked file edges)
 
 -- The fault of the import [written] of [importer] that resolved to [target]
 -- from the context of [root] rather than to a file.  An import from a module
@@ -3506,26 +3420,21 @@ notImportableFile _ roots m = map (rel => "\{rel}.mdk") (start (splitDot m))
 
 notImportableMessage : String -> String -> String
 notImportableMessage m file =
-  let name = find (Str.contains ".") (splitOnChar "/" (stripMdk file))
+  let name = find (Str.contains ".") (Str.split "/" (stripMdk file))
   "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
-visitModsF : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModsF : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   List ImportEdge ->
   <IO> Result LoadError Walked
-visitModsF parseFn read scope graph roots stack walked0 importer xs0 = go walked0 xs0
+visitModsF walk stack walked0 importer xs0 = go walked0 xs0
   where
     go walked [] = Ok walked
-    go walked (e :: es) =
-      match visitModF parseFn read scope graph roots stack walked importer e
-        Err err => Err err
-        Ok walked2 => go walked2 es
+    go walked (e :: es) = match visitModF walk stack walked importer e
+      Err err => Err err
+      Ok walked2 => go walked2 es
 
 -- The walk from the entry file over [roots]: the load's package graph first,
 -- whose faults fail the load, then the entry's own edge.  The entry is the
@@ -3608,11 +3517,7 @@ walkGraph parseFn read roots entry graph =
   map
     (walked => (reverseL walked.wkLoaded, overrideNotesOf graph))
     (visitModF
-      parseFn
-      read
-      scope
-      graph
-      roots
+      ModuleWalk { parseFn, read, scope, graph, roots }
       []
       Walked { wkSeen = omEmpty, wkLoaded = [] }
       ""
@@ -3753,27 +3658,16 @@ loadProgramFilesUsing parseModule read entry roots =
   stageBump "load.located"
   finishLoad (walkFromEntry parseModule read entry roots)
 
--- ── LSP latency: source-keyed parse memoization (per-keystroke dep reuse) ────
+-- ── the parse memo ──────────────────────────────────────────────────────────
 --
--- The LSP runs this whole loader on EVERY didChange.  Profiling showed the
--- `parseLocated` of the import graph is ~80% of an import-bearing keystroke's
--- cost: a buffer that `import json` re-parses json + list + array + string
--- (~2.3k lines) every keystroke even though ONLY the edited entry buffer
--- changed.  `parseCachedLocated` memoizes `parseLocated` by SOURCE STRING in a
--- session-lived Ref: identical dep source across keystrokes hits the cache, so
--- only the (changed) entry buffer actually re-parses.
---
--- Keying on source content (not path) is correct AND robust: `parseLocated` is a
--- pure function of its input, so equal source ⇒ equal located decls (same ELoc
--- line/col).  An edited buffer has new source ⇒ a miss ⇒ a fresh parse.  A load
--- that returns narrows the memo to that graph's sources (`retainParsed`), so it
--- is bounded by the graph and never evicts a module mid-load.
+-- The language server loads the whole graph at every edit, and most of that is the
+-- parse of modules that did not change.  A memo the session keeps gives the
+-- declarations of a source text it has parsed.  Equal texts have equal located
+-- declarations, so the text is the key.  A load that returns narrows the memo to
+-- its graph's sources (`retainParsed`), so it does not grow with the session.
 
--- memoizing parseLocated: consult the cache by source, else parse + insert.
--- Only SUCCESSES are cached: a failure is cheap (the parse stopped early) and
--- caching it would widen the session-lived cache's type to a Result, which every
--- LSP caller's `Ref (OrdMap (List Decl))` signature would have to follow for
--- no gain.
+-- The declarations of a source, from the memo when it has them.  A failure is not
+-- kept.
 export
 parseCachedLocated : Ref (OrdMap (List Decl)) ->
   String ->
@@ -3807,10 +3701,6 @@ retainedEntries old (src :: rest) = match omLookup src old
   Some decls => (src, decls) :: retainedEntries old rest
   None => retainedEntries old rest
 
--- Like loadProgramFilesLocatedE but parses each module through the source-keyed
--- memo `parseCacheRef`.  Behaviourally identical (same located decls per module);
--- only the cost differs (unchanged deps skip re-parsing).  The LSP threads a
--- session-lived cache so reuse spans didChange events.
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->
@@ -3820,17 +3710,6 @@ finishCachedLoad parseCacheRef (Ok (acc, notes)) =
   retainParsed parseCacheRef (settleLoad acc)
   Ok (acc, notes)
 finishCachedLoad _ (Err e) = Err e
-
-export
-loadProgramFilesLocatedCached : Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> Result String (List (String, String, List Decl))
-loadProgramFilesLocatedCached parseCacheRef read entry roots =
-  mapErr
-    loadErrorMessage
-    (loadProgramFilesLocatedCachedE parseCacheRef read entry roots)
 
 export
 loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
@@ -3866,43 +3745,8 @@ loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
       entry
       roots)
 
-export
-loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
-loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
-  let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
-      (_ src => parseLocatedResult src)
-      parseCacheRef
-      read
-      entry
-      roots
-  (withoutNotes result, sources)
-
--- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
--- the root manifest replaced.
-export
-loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
-  Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
-loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
-  let load =
-    loadProgramFilesLocatedCachedSourcesJudgedE
-      parser
-      parseCacheRef
-      read
-      entry
-      roots
-  (load.jlResult, load.jlSources)
-
--- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
--- of the load's package graph, whatever the module walk then did.
+-- `loadProgramFilesLocatedCachedNotesE` also handing back the sources it read and the
+-- judgement of the load's package graph, whatever the module walk then did.
 export
 loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->

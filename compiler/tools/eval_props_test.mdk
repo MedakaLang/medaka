@@ -2,7 +2,7 @@
 -- asks for both engines: the evaluator must report a typed runtime row when a
 -- property path panics, and the native result must still be present.
 
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import json.{Json, parse, get, asArray, asInt, asString, render}
 import list.{take}
 import string.{unlines, lines}

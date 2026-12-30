@@ -1,0 +1,60 @@
+-- What every `medaka gate` subcommand shares: how it finds and reads the registry, how it
+-- words a bad argument, and the one place it prints its answer and exits.
+
+import support.path.{hostText, joinPath}
+import driver.install_root.{installedRoot}
+import args.{ArgSpec, missingValueMessage}
+import tools.gate_registry.{Selector, parseSelector}
+import string.{trimAscii}
+
+-- [msg], with the library's sentence for a flag with no value replaced by the
+-- subcommand's own, which [custom] gives for each flag of [sp].
+export
+missingValueOverride : ArgSpec -> List (String, String) -> String -> String
+missingValueOverride sp custom msg = go custom
+  where
+    go [] = msg
+    go ((flg, own) :: rest) =
+      if msg == missingValueMessage sp flg then own else go rest
+
+export
+parseSelectors : List String -> Result String (List Selector)
+parseSelectors tokens = traverse parseSelector tokens
+
+-- `test/gates.toml` of the installed tree, unless `--registry` names another.
+export
+registryPath : Option String -> <IO> String
+registryPath (Some p) = p
+registryPath None = joinPath (joinPath (installedRoot ()) "test") "gates.toml"
+
+-- The text of the registry at [path], or what [verb] says when it cannot be read.
+export
+readRegistry : String -> String -> <IO> Result String String
+readRegistry verb path =
+  mapErr
+    (m => "medaka gate \{verb}: cannot read registry: \{hostText m}")
+    (readFile path)
+
+-- The error [r] holds, said by [verb].
+export
+saidBy : String -> Result String a -> Result String a
+saidBy verb r = mapErr (m => "medaka gate \{verb}: \{m}") r
+
+-- Prints a subcommand's answer, or its error and exits 1.  A subcommand builds
+-- its answer as a `Result` and prints it here alone, so no error is printed
+-- without the exit code, or the reverse.
+export
+emit : Result String String -> <IO> Unit
+emit (Err msg) =
+  ePutStrLn msg
+  exit 1
+emit (Ok out) = putStr out
+
+-- [names] as the lines of a message, indented by two.
+export
+indentedNames : List String -> List String
+indentedNames names = map (n => "  \{n}") names
+
+export
+nonBlank : String -> Bool
+nonBlank s = trimAscii s /= ""

@@ -14,7 +14,7 @@ import tools.agent_rename.{
 import tools.agent_symbols.{
   Session, Site(..), Snapshot, snapshotId, snapshotRoot
 }
-import tools.change_check.{Toolchain}
+import driver.interface_files.{PreludeInputs}
 import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.lsp_names.{
   Asked, ProjectDocument, renameTarget, snapshotOfDocument
@@ -45,7 +45,7 @@ renamable asked = do
 {- | The edits of each file that rename what is under the cursor of [document] to [new],
    or why there are none.  Comments that write the name as code follow it. -}
 export
-renameEdits : Toolchain ->
+renameEdits : PreludeInputs ->
   Session ->
   ProjectDocument ->
   Asked ->
