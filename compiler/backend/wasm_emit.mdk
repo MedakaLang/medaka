@@ -28,7 +28,7 @@ import backend.wasm_repr.{
   valueLines, valueRepr
 }
 import backend.wasm_demand.{
-  Env, JsImport(..), WasmDemand(..), WasmDemandPlan, WasmTypeContext, appHead,
+  Env, JsImport(..), WasmDemandPlan, WasmTypeContext, appHead,
   ctorFloatFieldIndex, envBindPat, envBindUnstamped, envEmpty, envHas,
   envRestrict, exprHasFallthrough, hasWasmHelper, isCmpOp, isValBind,
   paramEnvOver, selectWasmBin, wasmTypeContext
@@ -55,7 +55,6 @@ import frontend.ast.{
   Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..), fixedWidthMask,
   hostSymbol, isTaggedFixedHead, noBinderId, noDeclLoc
 }
-import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
@@ -68,7 +67,7 @@ import list.{chunks, drop, get, indexed, partition, range, replicate, zip}
 import map.{values}
 import types.runtime_types.{RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
-  RuntimeExternDomain, WasmFamily(..), WasmUse(..), isWasmExternFamily
+  RuntimeExternDomain, WasmFamily(..), isWasmExternFamily
 }
 import backend.core_validate.{
   coreDefectMessage, findingBinding, isUnprovidedOn, renderExternFinding,
@@ -98,13 +97,13 @@ import backend.emit_support.{
 }
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
-  checkTypeUse, declareSymbol, defineSymbol, elemNames, emptyRegistry,
-  unresolved, unresolvedFunctions
+  checkTypeUse, declareSymbol, defineSymbol, elemNames, unresolved,
+  unresolvedFunctions
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
-  CallCoverage, CoveragePolicy(..), checkCheckedFragment, checkedCall,
-  emptyCoverage, finishCheckedText, isCheckedCall
+  CoveragePolicy(..), checkCheckedFragment, checkedCall, finishCheckedText,
+  isCheckedCall
 }
 import backend.wasm_preamble.{
   checkPlannedHelperUses, closTypeLines, declarePlannedHelpers, jsCrossableHead,
@@ -127,13 +126,13 @@ import backend.wasm_emit_params.{
   codeShapeW, selfClosureW, sourceParams, synthParams, synthWParams,
   syntheticEnv, wParamDecl, wParamId, zipPats
 }
+import backend.wasm_emit_state.{
+  ConstCell(..), WGapMode(..), WasmEmit(..), emitDemandW, freshLamId,
+  freshWasmEmit, gapEventsOfW, physicalPlanW, seedPhysicalW
+}
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
 data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
-
--- Per-emission gap lifecycle. Strict is the normal public path; record mode
--- continues with placeholders while preserving first-observed event order.
-data WGapMode = WGapStrict | WGapRecord
 
 -- Destination-passing TMC context. It is owned by a fresh WasmEmit so nested
 -- and independent emission routes cannot leak loop-local authority.
@@ -149,167 +148,6 @@ data WTrmcCtx =
 -- a fresh WasmEmit (peer of WTrmcCtx) so one emission's group authority cannot reach
 -- another.
 data WDispCtx = WDispOff | WDispOn String String Int (List String) (List String)
-
--- a hoisted immutable global: its name, its reference type and its constant
--- initializer
-data ConstCell = ConstCell { global : String, ty : String, init : String }
-
-data WasmEmit = WasmEmit {
-  physical : Option WasmDemandPlan,
-  externFacts : OrdMap ExternDeclFact,
-  gapMode : WGapMode,
-  gapLog : Ref (List String),
-  stringSegments : Ref (List (Int, List Int)),
-  nextStringSegmentId : Ref Int,
-  -- the segment of each distinct literal payload, keyed by `strSegKey` (an OrdMap,
-  -- so a lookup is O(log n)).  `freshStrSeg` consults it before allocating.
-  strSegIds : Ref (OrdMap Int),
-  nextLambdaId : Ref Int,
-  liftedDefinitions : Ref (List (List String)),
-  liftedDefinitionNames : Ref (OrdMap Unit),
-  -- S-4: the capture-free closure globals this emission hoisted.  `constClosIdx`
-  -- maps an initializer's TEXT to its global name (the dedup key — an OrdMap, not
-  -- a List-as-map, so N distinct cells cost N log N and not N²); `constClosCells`
-  -- keeps them in emission order for the module's global section.  See
-  -- `wConstClos` for the mechanism.
-  constClosIdx : Ref (OrdMap String),
-  constClosCells : Ref (List ConstCell),
-  nextConstClosId : Ref Int,
-  -- the closures this emission made and applied, which the closure runtime serves
-  closureUse : Ref WC.ClosureUse,
-  -- True while a `CStatic` root is being emitted, so a string literal takes the
-  -- constant `array.new_fixed` spelling (`array.new_data` is not a constant expression).
-  inStatic : Ref Bool,
-  -- the module's physical identities so far and the defects found against them,
-  -- latest first (backend/wasm_symbols.mdk).  `closureChecked` is False for the
-  -- gap census, which writes no module: there a use need not find its identity.
-  -- `completionChecked` is False for the input-isolation harness
-  -- (`emitProgramUnchecked`): its mismatched inputs can plan a call whose helper
-  -- the plan leaves out, and its module is never assembled, so only the uses
-  -- still waiting once it is complete go unjudged.
-  symbols : Ref SymbolRegistry,
-  symbolDefects : Ref (List SymbolDefect),
-  callCoverage : Ref CallCoverage,
-  gapSymbols : Ref (List WasmSymbol),
-  closureChecked : Bool,
-  completionChecked : Bool,
-  trapImportNeeded : Ref Bool,
-  trapIntNeeded : Ref Bool,
-  identity : Option IdentityPlan,
-  siteRtUsed : Ref Bool,
-  siteNonexhUsed : Ref Bool,
-  -- coded trap texts: one `$trapmsg_K` helper per DISTINCT text, numbered in
-  -- first-use order.  `trapMsgIds` maps a text to its number (an OrdMap, so a
-  -- lookup is O(log n)); `trapMsgFns` holds the helper definitions latest-first.
-  -- See `trapMsgCall`.
-  trapMsgIds : Ref (OrdMap Int),
-  trapMsgFns : Ref (List String),
-  -- the checked `Int` operators and `Int` shifts this emission called, by helper
-  -- name (`add`, `left`, ...), for `intRuntimeLines` (wasm_preamble.mdk).
-  intRtUsed : Ref (List String),
-  useEPut : Ref Bool,
-  useDivGuard : Ref Bool,
-  useRng : Ref Bool,
-  useHash : Ref Bool,
-  useFloatHash : Ref Bool,
-  useFloatRng : Ref Bool,
-  useFileBytes : Ref Bool,
-  useStrCodec : Ref Bool,
-  useByteBlock : Ref Bool,
-  useValueCmp : Ref Bool,
-  useCharFromCode : Ref Bool,
-  useCharClass : Ref Bool,
-  -- ── lifted from module-level ambient cells (X-W.H) ─────────────────────
-  -- PROGRAM-lifetime: the representation / runtime demand the plan's
-  -- `wasmDemand` seeds (`seedDemandW`), plus the tuple arities and the
-  -- statically-Float top-level globals.  Body emission may turn more on; the
-  -- type / import / runtime sections read them.
-  useStr : Ref Bool,
-  useList : Ref Bool,
-  useArray : Ref Bool,
-  useRefBox : Ref Bool,
-  useStrLeaf : Ref Bool,
-  useFloat : Ref Bool,
-  useU64 : Ref Bool,
-  useI64 : Ref Bool,
-  useStrSearch : Ref Bool,
-  useValueAdd : Ref Bool,
-  useValueSub : Ref Bool,
-  useValueMul : Ref Bool,
-  useValueDiv : Ref Bool,
-  useValueMod : Ref Bool,
-  useValueCmpNum : Ref Bool,
-  useStrToInt : Ref Bool,
-  useStrReverse : Ref Bool,
-  useStrJoin : Ref Bool,
-  tupleArities : Ref (List Int),
-  wDispGroups : Ref (List DispGroup),
-}
-
-freshWasmEmit : WGapMode -> WasmEmit
-freshWasmEmit mode = WasmEmit {
-  physical = None,
-  externFacts = omEmpty,
-  gapMode = mode,
-  gapLog = Ref [],
-  stringSegments = Ref [],
-  nextStringSegmentId = Ref 0,
-  strSegIds = Ref omEmpty,
-  nextLambdaId = Ref 0,
-  liftedDefinitions = Ref [],
-  liftedDefinitionNames = Ref omEmpty,
-  constClosIdx = Ref omEmpty,
-  constClosCells = Ref [],
-  closureUse = Ref WC.noClosureUse,
-  nextConstClosId = Ref 0,
-  inStatic = Ref False,
-  symbols = Ref emptyRegistry,
-  symbolDefects = Ref [],
-  callCoverage = Ref emptyCoverage,
-  gapSymbols = Ref [],
-  closureChecked = True,
-  completionChecked = True,
-  trapImportNeeded = Ref False,
-  trapIntNeeded = Ref False,
-  identity = None,
-  siteRtUsed = Ref False,
-  siteNonexhUsed = Ref False,
-  trapMsgIds = Ref omEmpty,
-  trapMsgFns = Ref [],
-  intRtUsed = Ref [],
-  useEPut = Ref False,
-  useDivGuard = Ref False,
-  useRng = Ref False,
-  useHash = Ref False,
-  useFloatHash = Ref False,
-  useFloatRng = Ref False,
-  useFileBytes = Ref False,
-  useStrCodec = Ref False,
-  useByteBlock = Ref False,
-  useValueCmp = Ref False,
-  useCharFromCode = Ref False,
-  useCharClass = Ref False,
-  useStr = Ref False,
-  useList = Ref False,
-  useArray = Ref False,
-  useRefBox = Ref False,
-  useStrLeaf = Ref False,
-  useFloat = Ref False,
-  useU64 = Ref False,
-  useI64 = Ref False,
-  useStrSearch = Ref False,
-  useValueAdd = Ref False,
-  useValueSub = Ref False,
-  useValueMul = Ref False,
-  useValueDiv = Ref False,
-  useValueMod = Ref False,
-  useValueCmpNum = Ref False,
-  useStrToInt = Ref False,
-  useStrReverse = Ref False,
-  useStrJoin = Ref False,
-  tupleArities = Ref [],
-  wDispGroups = Ref [],
-}
 
 -- Declaration-derived facts are indexed once for each emission.
 
@@ -336,37 +174,6 @@ inputCtorFloatFieldsW (WasmEmitInputData fields _ _) = fields
 
 inputManifestRequirementW : WasmEmitInput -> ManifestRequirement
 inputManifestRequirementW (WasmEmitInputData _ _ requirement) = requirement
-
-physicalPlanW : EmitPlan -> WasmDemandPlan
-physicalPlanW plan =
-  optionOrPanic "internal error: missing-wasm-demand-plan" plan.wasmPhysical
-
-emitDemandW : WasmEmit -> WasmDemandPlan
-emitDemandW emit =
-  optionOrPanic "internal error: missing-wasm-demand-plan" emit.physical
-
-seedPhysicalW : WasmEmit -> WasmDemandPlan -> Unit
-seedPhysicalW emit physical =
-  seedDemandW emit physical.representation
-  forEachU
-    ((name, cell) => cell := hasWasmHelper physical name)
-    [
-      ("strLeafRuntimeLines", emit.useStrLeaf),
-      ("strSearchRuntimeLines", emit.useStrSearch),
-      ("valueEqRuntimeLines", emit.useValueCmp),
-      ("valueCmpNumRuntimeLines", emit.useValueCmpNum),
-      ("valueAddRuntimeLines", emit.useValueAdd),
-      ("valueSubRuntimeLines", emit.useValueSub),
-      ("valueMulRuntimeLines", emit.useValueMul),
-      ("valueDivRuntimeLines", emit.useValueDiv),
-      ("valueModRuntimeLines", emit.useValueMod),
-      ("floatRuntimeLines", emit.useFloat),
-      ("stderrByteImportLines", emit.trapImportNeeded),
-      ("trapIntRuntimeLines", emit.trapIntNeeded),
-    ]
-  emit.intRtUsed := physical.intHelpers
-  emit.siteRtUsed := physical.siteRuntime
-  emit.siteNonexhUsed := physical.nonexhaustiveRuntime
 
 -- ── the program being emitted ────────────────────────────────────────────────
 -- The lookup tables of the program, each built once for the emission.
@@ -771,9 +578,6 @@ canonFn prog n =
   else
     n
 
-gapEventsOfW : WasmEmit -> List String
-gapEventsOfW emit = reverseL !emit.gapLog
-
 -- An event of the gap log: what the census binding of [prog] could not be lowered
 -- for.
 noteGapW : Prog -> String -> Unit
@@ -887,12 +691,6 @@ utf8CountW bytes = listLen (filterList (b => b < 128 || b >= 192) bytes)
 -- empty list spells as "").
 strSegKey : List Int -> String
 strSegKey bytes = joinWith "," (map intToString bytes)
-
-freshLamId : WasmEmit -> Int
-freshLamId emit =
-  let n = !emit.nextLambdaId
-  emit.nextLambdaId := n + 1
-  n
 
 -- Lift the definition [def] of function [name], whose shape is [shape].  The
 -- lifted section is written only for a module with closures, so only there does
@@ -1512,49 +1310,6 @@ fileBoundEnterW prog env d g mode keep =
       "i32.const \{if keep then "1" else "0"}",
       rtCallW prog "mdk_file_bound_enter" 2,
     ]
-
--- ── W6: does the program use strings? ────────────────────────────────────────
--- True if any body contains a String/Char literal, or applies an extern whose
--- catalog wasm family is `WasmStr` (intToString/putStrLn/stringConcat/…).  Any of
--- these forces the §3.3 $str rep + the byte-write runtime + ref-mode.  Detected
--- structurally over every clause body.
--- Local spellings retain legacy mode eligibility; extern binding uses facts.
-seedDemandW : WasmEmit -> WasmDemand -> Unit
-seedDemandW emit d =
-  forEachU (u => noteWasmUse emit u) d.uses
-  if d.refBox then emit.useRefBox := True
-  if d.divGuard then emit.useDivGuard := True
-  emit.tupleArities := reverseL d.tupleArities
-
--- The `WasmEmit` flag that carries one catalog demand.
-noteWasmUse : WasmEmit -> WasmUse -> Unit
-noteWasmUse emit UseStr = emit.useStr := True
-noteWasmUse emit UseStrLeaf = emit.useStrLeaf := True
-noteWasmUse emit UseRng = emit.useRng := True
-noteWasmUse emit UseHash = emit.useHash := True
-noteWasmUse emit UseFloat = emit.useFloat := True
-noteWasmUse emit UseU64 = emit.useU64 := True
-noteWasmUse emit UseI64 = emit.useI64 := True
--- the libm and clock imports are the extern's own host keys (`EmitPlan.hostKeys`)
-noteWasmUse _ UseMath = ()
-noteWasmUse _ UseFloatStr = ()
-noteWasmUse emit UseFloatHash = emit.useFloatHash := True
-noteWasmUse emit UseFloatRng = emit.useFloatRng := True
-noteWasmUse emit UseStrSearch = emit.useStrSearch := True
-noteWasmUse emit UseStrCodec = emit.useStrCodec := True
-noteWasmUse emit UseArray = emit.useArray := True
-noteWasmUse emit UseList = emit.useList := True
-noteWasmUse emit UseCharFromCode = emit.useCharFromCode := True
-noteWasmUse emit UseCharClass = emit.useCharClass := True
-noteWasmUse emit UseEPut = emit.useEPut := True
-noteWasmUse emit UseByteBlock = emit.useByteBlock := True
-noteWasmUse _ UseArgs = ()
-noteWasmUse emit UseFileBytes = emit.useFileBytes := True
-noteWasmUse _ UseStdinBytes = ()
-noteWasmUse _ UseClock = ()
-noteWasmUse emit UseStrToInt = emit.useStrToInt := True
-noteWasmUse emit UseStrReverse = emit.useStrReverse := True
-noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 cFieldExpr : CField -> CExpr
 cFieldExpr (CField _ _ e) = e
 
