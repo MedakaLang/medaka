@@ -1,0 +1,8 @@
+-- MedakaLang/medaka#3501: `p ++ x` kept the authority of a signature's variable.
+readUnder : (p : String) -> String -> <FileRead p> Result String String
+readUnder p suffix = readFile (p ++ suffix)
+
+onlyApp : Unit -> <FileRead "cfg/app.toml"> Result String String
+onlyApp _ = readUnder "cfg/app.toml" ".bak"
+
+main = println (onlyApp ())

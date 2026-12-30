@@ -1,0 +1,83 @@
+#!/bin/sh
+# shell-because: external-harness — the subject is the Lean development under formal/effect-core/, built by Lean's own build tool; none of it is Medaka
+# formal_effect_core.sh — build Effect Core, the model of the effect rules
+# (docs/design/EFFECTS-FORMALIZATION-DESIGN.md), and hold the hole corpus's
+# index to it.
+#
+# 1. The build, with a warning counted as a failure:
+#    * every theorem is proved again by Lean's kernel, and an unfinished proof
+#      anywhere is a warning;
+#    * EffectCore/Audit.lean fails the build when a named theorem rests on an
+#      axiom other than the three of Lean's standard library;
+#    * EffectCore/Corpus.lean fails the build when the checker accepts the hole
+#      of one of its entries or refuses the control.
+# 2. The index: the rows of test/effect_hole_fixtures/INDEX.tsv that claim a
+#    core side are exactly the entries Lean lists, each once, and there are at
+#    least CORE_FLOOR of them.
+#
+# Needs `lake`, from the toolchain formal/effect-core/lean-toolchain names
+# (formal/effect-core/README.md says how to install it). With no `lake` this
+# gate fails: a proof nobody checked is not a pass.
+#
+# Usage:  sh test/formal_effect_core.sh
+# Exit:   0 both steps passed; 1 otherwise, or there is no `lake`.
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIR="$ROOT/formal/effect-core"
+INDEX="$ROOT/test/effect_hole_fixtures/INDEX.tsv"
+# The entries present when this floor was last raised. Lower it only with the
+# reason in the commit: fewer entries means a hole lost its core side.
+CORE_FLOOR=5
+
+LAKE=""
+for cand in "$(command -v lake 2>/dev/null || true)" "${ELAN_HOME:-$HOME/.elan}/bin/lake"; do
+  if [ -n "$cand" ] && [ -x "$cand" ]; then
+    LAKE="$cand"
+    break
+  fi
+done
+if [ -z "$LAKE" ]; then
+  echo "formal_effect_core: FAIL: no \`lake\` on PATH or under \${ELAN_HOME:-\$HOME/.elan}/bin."
+  echo "  Install elan, then: (cd formal/effect-core && elan toolchain install \"\$(cat lean-toolchain)\")"
+  exit 1
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/formal_effect_core.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+if ! (cd "$DIR" && "$LAKE" build --wfail) >"$WORK/build.log" 2>&1; then
+  cat "$WORK/build.log"
+  echo "formal_effect_core: FAIL: \`lake build --wfail\` in formal/effect-core did not succeed."
+  exit 1
+fi
+
+if ! (cd "$DIR" && "$LAKE" env lean --run scripts/CorpusIssues.lean) >"$WORK/entries.raw" 2>"$WORK/entries.err"; then
+  cat "$WORK/entries.err"
+  echo "formal_effect_core: FAIL: could not list the corpus entries."
+  exit 1
+fi
+sort "$WORK/entries.raw" >"$WORK/entries"
+awk -F '\t' '$3 == "yes" { print $1 }' "$INDEX" | sort >"$WORK/rows"
+
+fail=0
+n="$(grep -c . "$WORK/entries" || true)"
+if [ "$n" -lt "$CORE_FLOOR" ]; then
+  echo "formal_effect_core: FAIL: $n corpus entries, fewer than the floor of $CORE_FLOOR."
+  fail=1
+fi
+dup="$(uniq -d "$WORK/entries")"
+if [ -n "$dup" ]; then
+  echo "formal_effect_core: FAIL: an issue has more than one corpus entry: $(echo $dup)"
+  fail=1
+fi
+if ! cmp -s "$WORK/entries" "$WORK/rows"; then
+  echo "formal_effect_core: FAIL: the index and the Lean corpus disagree."
+  echo "  entries of EffectCore/Corpus.lean:           $(tr '\n' ' ' <"$WORK/entries")"
+  echo "  rows of INDEX.tsv with \`yes\` under core:     $(tr '\n' ' ' <"$WORK/rows")"
+  fail=1
+fi
+[ "$fail" -eq 0 ] || exit 1
+
+echo "formal_effect_core: ok ($(tail -n 1 "$WORK/build.log") $n corpus entries, as the index lists)"

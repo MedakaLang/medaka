@@ -1,0 +1,5 @@
+-- The control of MedakaLang/medaka#3496: the row is the pattern `"cfg/*"`.
+readCfg : String -> <FileRead "cfg/*"> Result String String
+readCfg x = readFile ("cfg/" ++ x)
+
+main = println (readCfg "app.toml")

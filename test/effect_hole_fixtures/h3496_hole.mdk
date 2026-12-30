@@ -1,0 +1,5 @@
+-- MedakaLang/medaka#3496: `l ++ r` kept the authority of an exact `l`.
+readCfg : String -> <FileRead "cfg/"> Result String String
+readCfg x = readFile ("cfg/" ++ x)
+
+main = println (readCfg "../etc/passwd")

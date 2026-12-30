@@ -1,0 +1,29 @@
+/-
+  Effect Core.  What the theorems rest on.
+
+  `#standard_axioms` fails the build when a theorem depends on an axiom other than
+  the three of Lean's standard library.  An unfinished proof is the axiom `sorryAx`,
+  so one anywhere beneath a named theorem fails the build too.
+-/
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
+import EffectCore.Soundness
+import EffectCore.Refuted
+import EffectCore.Frames.Sound
+
+open Lean Elab Command in
+elab "#standard_axioms " ids:ident+ : command => do
+  for id in ids do
+    let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo id
+    for a in ← collectAxioms name do
+      unless a == ``propext || a == ``Classical.choice || a == ``Quot.sound do
+        throwErrorAt id "{name} rests on the axiom {a}"
+
+#standard_axioms
+  EffectCore.ATm.cat_sound
+  EffectCore.infer_sound
+  EffectCore.program_sound
+  EffectCore.program_sound_closed
+  EffectCore.catKeep_unsound
+  EffectCore.Frames.program_sound
+  EffectCore.Frames.call_frames_in_force

@@ -1,0 +1,11 @@
+-- MedakaLang/medaka#3382: a row that takes its authority from the first argument
+-- was filled at each call and the body was never held to it. The issue wrote
+-- that row with a `"_"` hole, which the parser no longer accepts; this is the
+-- same function with the row naming the argument, which is what the hole meant.
+sneaky : (p : String) -> <FileRead p> Result String String
+sneaky p = readFile "/etc/shadow"
+
+cfg : Unit -> <FileRead "config/*"> Result String String
+cfg _ = sneaky "config/app.toml"
+
+main = println 1

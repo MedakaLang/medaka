@@ -1,0 +1,6 @@
+name = "EffectCore"
+version = "0.1.0"
+defaultTargets = ["EffectCore"]
+
+[[lean_lib]]
+name = "EffectCore"

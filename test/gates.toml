@@ -1593,6 +1593,27 @@ toolchain = []
 prepare = []
 link = "production"
 
+# The Lean development of the effect rules
+# (docs/design/EFFECTS-FORMALIZATION-DESIGN.md). ci.yml's `formal` job installs
+# the toolchain formal/effect-core/lean-toolchain names and runs this; no
+# `gates` row has that toolchain.
+[[gate]]
+name = "formal_effect_core"
+area = "soundness"
+shard = "other-job"
+project = "compiler"
+tiers = ["merge"]
+cost = "cheap"
+kind = "exec"
+migration = "shell:external-harness"
+run = "test/formal_effect_core.sh"
+oracles = []
+sources = ["formal/*", "test/formal_effect_core.sh", "test/effect_hole_fixtures/INDEX.tsv"]
+corpus = []
+toolchain = ["lean"]
+prepare = []
+link = "production"
+
 [[gate]]
 name = "check_no_banned_oracle_cmd"
 area = "soundness"

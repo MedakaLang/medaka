@@ -370,6 +370,12 @@ inlang-guide-scripts-test:
 inlang-exec-bound-test:
 	./medaka test --native test/exec_bound_test.mdk test/net_bound_test.mdk
 
+## The hole corpus of the effects formalization: the compiler refuses each
+## historical hole of test/effect_hole_fixtures/ and accepts its control.
+## Native: it spawns `medaka`.
+inlang-effect-hole-corpus-test:
+	./medaka test --native test/effect_hole_corpus_test.mdk
+
 ## `MEDAKA_PERF=1 medaka run`'s eval row carries a deterministic op count; the
 ## test runs a regex-census program through the binary and grades the count.
 ## Native: it spawns `medaka`.

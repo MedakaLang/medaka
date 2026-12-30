@@ -113,6 +113,7 @@ Live design docs: **OPEN** = not started, **PARTIAL** = in progress. Read before
 | [`CAPABILITY-PLATFORM.md`](design/CAPABILITY-PLATFORM.md) | The capability platform — runtime/product architecture | OPEN |
 | [`D3-DEFAULTING-DESIGN.md`](design/D3-DEFAULTING-DESIGN.md) | Numeric defaulting at a multi-parameter goal — the D3 rule, determination, and the settle sequence | design pass, 2026-10-03/04 |
 | [`EFFECTS-CONFORMANCE-ROADMAP.md`](design/EFFECTS-CONFORMANCE-ROADMAP.md) | Effect-and-Capability Conformance Roadmap | PARTIAL |
+| [`EFFECTS-FORMALIZATION-DESIGN.md`](design/EFFECTS-FORMALIZATION-DESIGN.md) | Effects formalization: design and first numbers | scope chosen by Val on 2026-12-30: the model, its proofs, the hole corpus and |
 | [`EFFECTS-ISSUE-ARCHITECTURE-REVIEW.md`](design/EFFECTS-ISSUE-ARCHITECTURE-REVIEW.md) | Effects issues against the architecture | REVIEWED |
 | [`EQ-DISPATCH-DESIGN.md`](design/EQ-DISPATCH-DESIGN.md) | `==`/`/=` → `Eq` Dispatch (Option A) — Design + Blast-Radius Census | OPEN |
 | [`FILE-LINKS-DESIGN.md`](design/FILE-LINKS-DESIGN.md) | File links: a stated permission | decided by Val on 2026-12-19 and built |

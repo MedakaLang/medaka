@@ -173,6 +173,13 @@ jobs:
       # EXACTLY the PR that suite must run on (inverted polarity: a fixture that never
       # runs reports as "drained"). Consumed ONLY by `compiler-soundness`.
       soundness_corpora: ${{ steps.classify.outputs.soundness_corpora }}
+      # The `formal` job's OWN list: the Lean development under formal/, the script
+      # that builds it, the index of the hole corpus that script reads, and this
+      # workflow. Unlike the four above it is also scoped on `merge_group`: the
+      # script reads nothing else, so a queue entry that touches none of these
+      # cannot change its result. `true` wherever the diff was not read. Consumed
+      # ONLY by `formal`.
+      formal_touched: ${{ steps.classify.outputs.formal_touched }}
       narrow: ${{ steps.gateset.outputs.narrow }}
       gates: ${{ steps.gateset.outputs.gates }}
       oracle_key: ${{ steps.gateset.outputs.oracle_key }}
@@ -221,6 +228,12 @@ jobs:
           # has to distinguish "no non-docs files" from "the classifier bailed early".
           : > "$RUNNER_TEMP/changed.txt"
           : > "$RUNNER_TEMP/nondocs.txt"
+
+          # `formal_touched` is written ONCE, as this step ends, whichever exit it
+          # takes. It stays `true` until the diff has been read and names no file
+          # of the `formal` job, so every conservative exit below runs that job.
+          formal_touched=true
+          trap 'echo "formal_touched=$formal_touched" >> "$GITHUB_OUTPUT"' EXIT
 
           # #1931/#1932. EVERY conservative early exit below must publish ALL FIVE outputs,
           # not just docs_only. An output a consuming step's `if:` reads and `detect`
@@ -313,6 +326,22 @@ jobs:
 
           # See the job header for why this is an ALLOWLIST, not a **.md denylist.
           printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
+
+          # The `formal` job's list, ahead of the merge_group exit below because it
+          # is scoped on that event too (see the job `outputs:` block). The workflow
+          # and the setup action are in it for the reason `compiler_touched` gives.
+          # It reads a diff of its own, without rename detection: a file renamed out
+          # of formal/ is listed above under its new name only. If that diff cannot
+          # be read the output stays `true`.
+          if git diff --no-renames --name-only "$base" "$head" > "$RUNNER_TEMP/formal-changed.txt"; then
+            formal_touched=false
+            while IFS= read -r f; do
+              case "$f" in
+                formal/*|test/formal_effect_core.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
+                .github/workflows/*|.github/actions/*) formal_touched=true ;;
+              esac
+            done < "$RUNNER_TEMP/formal-changed.txt"
+          fi
 
           # #2179. STOP HERE on merge_group. `changed.txt` is the only thing that
           # arm wants; the classifier below exists solely to compute docs_only and
@@ -427,7 +456,7 @@ jobs:
             # native tests the Makefile's test: target names for them, are not under
             # compiler_touched, so they are listed here too.
             case "$f" in
-              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk)
+              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*)
                 inlang_corpora=true ;;
             esac
 
@@ -2043,6 +2072,58 @@ jobs:
   # passing. A docs-only run skips the step there and passes here, as it did when
   # this job ran the step; when `detect` failed, `docs_only` is empty, `build` ran
   # its steps, and the output is what decides.
+  # ── The effect rules' model, proved (docs/design/EFFECTS-FORMALIZATION-DESIGN.md) ──
+  # Builds formal/effect-core/ with Lean. The build proves every theorem again,
+  # fails when one rests on an axiom outside Lean's standard three (an unfinished
+  # proof is one), and fails when the model's checker accepts a historical hole
+  # or refuses its control. `test/formal_effect_core.sh` is the whole check; this
+  # job only gives it the toolchain, which no other job has.
+  #
+  # NOT a required context: adding one is a ruleset edit, a separate step. It is
+  # written as a required job must be all the same, so that step needs no change
+  # here: no job-level `if:` that can skip it, every step guarded, and each guard
+  # led by `needs.detect.result != 'success'` so that a failed `detect` runs the
+  # build instead of reporting green on nothing.
+  #
+  # The toolchain is not cached. It is about 3 GB unpacked and this job runs only
+  # where `formal_touched` says the diff reaches it (and on the daily full run).
+  # elan is pinned by release and checksum; it installs the Lean release that
+  # formal/effect-core/lean-toolchain names.
+  formal:
+    needs: [detect]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Whether this change reaches the model
+        env:
+          DETECT: ${{ needs.detect.result }}
+          TOUCHED: ${{ needs.detect.outputs.formal_touched }}
+        run: |
+          echo "detect: $DETECT; formal_touched: ${TOUCHED:-unwritten}"
+
+      - uses: actions/checkout@v4
+        if: needs.detect.result != 'success' || needs.detect.outputs.formal_touched == 'true'
+
+      - name: Install elan and the pinned Lean toolchain
+        if: needs.detect.result != 'success' || needs.detect.outputs.formal_touched == 'true'
+        env:
+          ELAN_VERSION: v4.5.0
+          ELAN_SHA256: 797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4
+        run: |
+          set -eu
+          curl -sSfL --retry 3 -o "$RUNNER_TEMP/elan.tar.gz" \
+            "https://github.com/leanprover/elan/releases/download/$ELAN_VERSION/elan-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$ELAN_SHA256  $RUNNER_TEMP/elan.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/elan.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/elan-init" -y --no-modify-path --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install "$(cat formal/effect-core/lean-toolchain)"
+
+      - name: Effect Core builds (theorems, their axioms, the hole corpus)
+        if: needs.detect.result != 'success' || needs.detect.outputs.formal_touched == 'true'
+        run: sh test/formal_effect_core.sh
+
   seed-health:
     needs: [detect, build]
     if: ${{ !cancelled() }}
@@ -2479,7 +2560,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, verified-tree]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2526,7 +2607,7 @@ jobs:
   # of what a record vouches for.
   verified-tree:
     name: record a fully verified tree
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal]
     if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

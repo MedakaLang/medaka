@@ -1,0 +1,40 @@
+# issue	class	core	medaka	code	what
+61	wrong-rule	awaits:references	-	-	a function typed pure gave two answers across a mutation
+782	misapplied	awaits:interfaces	-	-	an effect in an impl method body under a pure interface signature was not refused
+784	misapplied	awaits:interfaces	-	-	an impl performed an effect under a free effect variable in the method result
+803	misapplied	awaits:interfaces	-	-	an impl performed an effect of its own under a method effect variable
+814	misapplied	awaits:interfaces	-	-	an impl filled a polymorphic result with an effectful function
+817	misapplied	awaits:interfaces	-	-	the Async impls took the method row for the container row
+825	misapplied	awaits:interfaces	-	-	an impl stored an effectful callback under a pure arrow
+1028	misapplied	awaits:kinds	-	-	the kind of a row parameter was lost across an opaque export
+1069	misapplied	awaits:kinds	-	-	two modules declaring one type name erased a written effect row
+1094	misapplied	awaits:data	-	-	the effect argument of a type was not compared at unification
+1095	misapplied	awaits:interfaces	-	-	a result index stood in for an argument, so an impl ran a callback at once
+1098	wrong-rule	awaits:references	-	-	mutable containers were not invariant in a parameter that carries a row
+1100	misapplied	awaits:interfaces	-	-	a row argument under an abstract head was never collected
+1103	misapplied	yes	h1103	T-EFFECT-LAUNDER	a label written before a row variable was dropped when both rows named the variable
+1118	misapplied	as:1103	-	-	the task that adopted 1103
+1121	wrong-rule	awaits:data	-	-	a row under a contravariant type parameter widened
+2107	wrong-rule	awaits:data	-	-	a field under a higher-kinded head was taken as covariant
+2111	misapplied	yes	h2111	T-EFFECT-LAUNDER	a label outside the written ones was accepted when the row ended in a variable (callers saw the inferred row)
+2122	misapplied	awaits:data	-	-	the table of guaranteed row labels ignored polarity and reachability
+2557	misapplied	awaits:polymorphism	-	-	two closed rows that differ were unified through a generic function
+3328	misapplied	awaits:lazy-values	-	-	a top-level value dropped the row of its right-hand side
+3382	wrong-rule	yes	h3382	T-AUTHORITY	a row filled from the first argument at each call was trusted and the body never held to it
+3496	wrong-rule	yes	h3496	T-EFFECT-LEAK	an append kept the authority of an exact left operand
+3501	wrong-rule	yes	h3501	T-AUTHORITY	an append kept the authority of a signature's variable
+3502	misapplied	awaits:data	-	-	an unbound authority variable was solved to an exact element after an append
+3523	misapplied	awaits:interfaces	-	-	a repeated variable in an impl head matched whatever its rows and authorities
+3544	misapplied	awaits:domains	-	-	two Product labels were taken for one domain
+3564	wrong-rule	awaits:paths	-	-	a .. segment walked out of a prefix bound
+3626	misapplied	awaits:kinds	-	-	an alias of a row-wrapped type gave no row where it was used
+3636	wrong-rule	awaits:paths	-	-	the prefix order was textual, so data/../x lay within data/*
+4828	misapplied	awaits:kinds	-	-	an effect-kinded interface variable was accepted at the wrong arity
+5292	misapplied	awaits:interfaces	-	-	an impl was chosen without comparing the arrow rows of its head
+5293	misapplied	awaits:interfaces	-	-	an impl head's row variable was not rigid in the method body
+5294	misapplied	awaits:data	-	-	the argument of an applied type variable was taken as covariant
+5318	misapplied	awaits:interfaces	-	-	an instance at an unqualified type answered a goal at a qualified one
+5926	wrong-rule	awaits:data	-	-	a path authority reached a text label of the same spelling under a constructor
+5944	wrong-rule	awaits:externs	-	-	an extern's binding ran on a host its row did not name
+6027	wrong-rule	awaits:paths	-	-	an append took a declared bound's spelling for the value's
+6170	wrong-rule	awaits:paths	-	-	a Net pattern ending in ..* admitted dot segments
