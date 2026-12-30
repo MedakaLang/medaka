@@ -28,6 +28,7 @@ import frontend.lex_token.{Token(..), tokenToString, isLayoutTok}
 import frontend.marker.{localBoundNames}
 import tools.printer.{programToString}
 import test_process.{medakaRoot}
+import backend.emitter_source_test_support_test.{emitterFiles, emitterSource}
 import test.{
   Expectation,
   expectAll,
@@ -232,30 +233,38 @@ neverMentions : String -> String -> Expectation
 neverMentions word text = expectEqual [] (codeLinesMentioning word text)
 
 noRecompute : String -> <IO, FileRead> Expectation
-noRecompute file = match readFile "\{medakaRoot ()}/compiler/backend/\{file}"
-  Err e => expectEqual "readable" "cannot read \{file}: \{e}"
-  Ok text => expectAll [
-    labelFail
-      "\{file} calls eagerReachMap"
-      (neverMentions "eagerReachMap" text),
-    labelFail "\{file} calls trmcEligible" (neverMentions "trmcEligible" text),
-    labelFail
-      "\{file} calls detectDispatchGroups"
-      (neverMentions "detectDispatchGroups" text),
-    labelFail "\{file} calls wasmReachPass" (neverMentions "wasmReachPass" text),
-  ]
+noRecompute target = match emitterSource target
+  Err e => fail "cannot read the \{target} emitter: \{e}"
+  Ok text =>
+    expectEach
+      (map
+        (word => ("\{target} calls \{word}", neverMentions word text))
+        [
+          "eagerReachMap", "trmcEligible", "detectDispatchGroups",
+          "wasmReachPass"
+        ])
 
-test "neither emitter recomputes a plan analysis" = expectAll [
-  noRecompute "llvm_emit.mdk",
-  noRecompute "wasm_emit.mdk",
-]
+test "neither emitter recomputes a plan analysis" =
+  expectAll [noRecompute "llvm", noRecompute "wasm"]
+
+test "an emitter's source is every module it is written in" = match (
+  emitterFiles "llvm",
+  emitterFiles "wasm",
+)
+  (Ok llvm, Ok wasm) => expectAll [
+    hasAll ["llvm_emit.mdk"] llvm,
+    hasAll ["wasm_emit.mdk"] wasm,
+    expectEqual [] (filter (endsWith "_test.mdk") (llvm ++ wasm)),
+  ]
+  (Err e, _) => fail e
+  (_, Err e) => fail e
 
 test "each emitter uses the shared validation gateway and owns no collision sequence" =
   expectEach
     (map
-      (file => (
-        file,
-        match readFile "\{medakaRoot ()}/compiler/backend/\{file}"
+      (target => (
+        target,
+        match emitterSource target
           Err e => fail e
           Ok text => expectEach [
             ("gateway", expectTextContainsAll ["validateForEmission"] text),
@@ -269,7 +278,7 @@ test "each emitter uses the shared validation gateway and owns no collision sequ
             ),
           ],
       ))
-      ["llvm_emit.mdk", "wasm_emit.mdk"])
+      ["llvm", "wasm"])
 
 test "the gateway owns the impl-symbol check before shape checks" =
   match readFile "\{medakaRoot ()}/compiler/backend/core_validate.mdk"
@@ -314,6 +323,23 @@ withBackendCode file check =
     Err e => fail "cannot read compiler/backend/\{file}: \{e}"
     Ok text => check (codeLinesOf text)
 
+-- [check] over each module of both emitters and over each of [others].
+overEmitterCode : List String ->
+  String ->
+  (List String -> Expectation) ->
+  <IO, FileRead> Expectation
+overEmitterCode others complaint check = match (
+  emitterFiles "llvm",
+  emitterFiles "wasm",
+)
+  (Ok llvm, Ok wasm) =>
+    expectAll
+      (map
+        (file => labelFail "\{file} \{complaint}" (withBackendCode file check))
+        (llvm ++ wasm ++ others))
+  (Err e, _) => fail e
+  (_, Err e) => fail e
+
 -- Supplemental partial-name checks retain the earlier spelling-based refusals.
 -- They do not recognize renamed partial restorations.
 partialGroupNames : String -> List String
@@ -339,8 +365,8 @@ partialNameFindings : List String -> String -> List String
 partialNameFindings names text = filter (name => contains name text) names
 
 test "supplemental partial-name checks reject historical spellings" = match (
-  readFile "\{medakaRoot ()}/compiler/backend/llvm_emit.mdk",
-  readFile "\{medakaRoot ()}/compiler/backend/wasm_emit.mdk",
+  emitterSource "llvm",
+  emitterSource "wasm",
   retirementFixture "group-llvm",
 )
   (Ok llvm, Ok wasm, Ok historical) =>
@@ -380,13 +406,13 @@ test "supplemental partial-name checks reject historical spellings" = match (
 -- generic recursive list walk that a target physical adapter may also need.
 retirementFixtures : List (String, String, String)
 retirementFixtures = [
-  ("R-ROSTER LLVM", "roster-llvm", "llvm_emit.mdk"),
-  ("R-ORD LLVM", "ordinal-llvm", "llvm_emit.mdk"),
-  ("R-GROUP LLVM", "group-llvm", "llvm_emit.mdk"),
-  ("R-ROSTER Wasm", "roster-wasm", "wasm_emit.mdk"),
-  ("R-ORD Wasm", "ordinal-wasm", "wasm_emit.mdk"),
-  ("R-GROUP Wasm", "group-wasm", "wasm_emit.mdk"),
-  ("R-VALUSE Wasm", "valuse-wasm", "wasm_emit.mdk"),
+  ("R-ROSTER LLVM", "roster-llvm", "llvm"),
+  ("R-ORD LLVM", "ordinal-llvm", "llvm"),
+  ("R-GROUP LLVM", "group-llvm", "llvm"),
+  ("R-ROSTER Wasm", "roster-wasm", "wasm"),
+  ("R-ORD Wasm", "ordinal-wasm", "wasm"),
+  ("R-GROUP Wasm", "group-wasm", "wasm"),
+  ("R-VALUSE Wasm", "valuse-wasm", "wasm"),
 ]
 
 retirementFixture : String -> <IO, FileRead> Result String String
@@ -542,9 +568,9 @@ expectRetirementRestored : String ->
   <IO, FileRead> Expectation
 expectRetirementRestored fixture renamed =
   match filter ((_, name, _) => name == fixture) retirementFixtures
-    [(family, _, emitter)] => match (
+    [(family, _, target)] => match (
       retirementFixture fixture,
-      readFile "\{medakaRoot ()}/compiler/backend/\{emitter}",
+      emitterSource target,
     )
       (Ok historical, Ok current) =>
         match (if renamed == Renamed then
@@ -607,11 +633,11 @@ test "current target physical adapters contain no historical semantic producer f
     expectAtLeast 4 (length retirementFixtures),
     expectEach
       (map
-        ((family, fixture, emitter) => (
+        ((family, fixture, target) => (
           family,
           match (
             retirementFixture fixture,
-            readFile "\{medakaRoot ()}/compiler/backend/\{emitter}",
+            emitterSource target,
           )
             (Ok historical, Ok current) =>
               expectNoFindings
@@ -720,35 +746,28 @@ test "retirement fingerprints allow independent renaming of shadowed binders" =
       """)
 
 test "no emitter derives declares from emitted text" =
-  expectAll
-    (map
-      (file =>
-        labelFail
-          "\{file} derives declares from text"
-          (withBackendCode file (code =>
-            expectFalse
-              (any
-                (l =>
-                  contains "declareOfDefine" l || contains "emitDeclaresFor" l)
-                code))))
-      ["llvm_emit.mdk", "wasm_emit.mdk", "llvm_preamble.mdk"])
+  overEmitterCode
+    ["llvm_preamble.mdk"]
+    "derives declares from text"
+    (code =>
+      expectFalse
+        (any
+          (l => contains "declareOfDefine" l || contains "emitDeclaresFor" l)
+          code))
 
 test "no emitter counts leading dictionary parameters from their spelling" =
-  expectAll
-    (map
-      (file =>
-        labelFail
-          "\{file} counts dictionary parameters itself"
-          (withBackendCode file (code =>
-            expectFalse
-              (any
-                (l =>
-                  contains "leadingDictPats" l
-                    || contains "wLeadingDictPats" l
-                    || contains "isDictParamName" l
-                    || contains "startsWith \"$dict\"" l)
-                code))))
-      ["llvm_emit.mdk", "wasm_emit.mdk", "trmc_analysis.mdk", "emit_plan.mdk"])
+  overEmitterCode
+    ["trmc_analysis.mdk", "emit_plan.mdk"]
+    "counts dictionary parameters itself"
+    (code =>
+      expectFalse
+        (any
+          (l =>
+            contains "leadingDictPats" l
+              || contains "wLeadingDictPats" l
+              || contains "isDictParamName" l
+              || contains "startsWith \"$dict\"" l)
+          code))
 
 -- Every entry that imports an emitter is a route a program reaches an artifact
 -- through; each builds its plan with `buildEmitPlan*` or `prepareWasmPlan`,

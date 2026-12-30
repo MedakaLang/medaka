@@ -1,14 +1,11 @@
--- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
--- The BACKEND-AGNOSTIC structural analysis that decides whether a function is
--- tail-recursion-modulo-cons eligible.  Lifted out of `llvm_emit.mdk` (WASMGC-TRMC-DESIGN.md
--- §5/§7-Stage-0) so BOTH the LLVM backend (`llvm_emit.mdk`) and the WasmGC backend
--- (`wasm_emit.mdk`, Stage 1+) share one analysis.  The ctor lookups (`isCtor`/`ctorArity`)
--- are PARAMETERIZED as `(ic : String -> Bool)` / `(ar : String -> Int)` so this
--- module carries no backend-specific emit state.  The EMIT (destination-passing loop) stays
--- backend-specific and lives in each emitter.
+-- Which functions are tail-recursive modulo a constructor, so that both emitters
+-- write them as loops (archive/design/TRMC-DESIGN.md): the self-recursive ones, and
+-- the dispatch groups that tail-call each other.  The analysis reads Core alone; it
+-- takes the emitter's constructor lookups (`isCtor`, `ctorArity`) as arguments, and
+-- each emitter writes the loop itself.
 
 import frontend.ast.{Pat(..), Route(..), Addr(..), Lit(..)}
-import ir.core_walk.{foldExpr, patBinders, stmtExpr}
+import ir.core_walk.{foldExpr, foldKids, patBinders, stmtExpr}
 import ir.core_ir.{
   CExpr(..),
   MethodEvidence(..),
@@ -35,10 +32,6 @@ import support.util.{
   isNonEmptyL,
   dedup,
 }
--- #1029: the (b′) dispatch-group detection below indexes its per-member and
--- per-leaf lookups through `OrdMap` (a `List` is not a set and not a map — see
--- compiler/AGENTS.md).  The keys are the fn NAMES already in hand, so no key
--- projection allocates.
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -272,7 +265,7 @@ trmcAnyCons ic ar self arity xs0 = go xs0
 -- leaf, either it is an eligible ctor-tail (`Ctor f… (self-call)`, the LAST field
 -- is the self-call and every other field self-free) or it contains no self-call
 -- at all.  A self-call anywhere else fails.  "Self-free" is SelfRef-directed:
--- `selfFree` (freeVars for SelfByVar; the CMethod-aware `mentionsSelfMethod` walk
+-- `selfFree` (freeVars for SelfByVar; the walk that sees a `CMethod`
 -- for SelfByMethod — `freeVars` is BLIND to the method name, so a dispatched self
 -- recursion outside an eligible tail leaf MUST be caught here, TRMC-DESIGN
 -- §"SAFETY-CRITICAL", or it is silently accepted and MISCOMPILED).
@@ -501,206 +494,23 @@ dictRoutesForwarded ((RDict _) :: rest) = dictRoutesForwarded rest
 dictRoutesForwarded ((RDictFwd _) :: rest) = dictRoutesForwarded rest
 dictRoutesForwarded _ = False
 
--- `ex` contains NO free reference to `self`.  SelfByVar: freeVars (a CVar name)
--- PLUS the CDict-aware walk — `freeVars (CDict f routes)` returns only the route
--- dict names, so a CONSTRAINED define's self-occurrence (`CDict self …`) is as
--- invisible to freeVars as a method name is, and must be caught structurally or
--- a dict-carrying self-recursion outside an eligible tail leaf is silently
--- accepted (the same hazard TRMC-DESIGN §"SAFETY-CRITICAL" records for CMethod).
--- SelfByMethod: the CMethod-aware walk.
+-- Does [ex] make no call of the function itself?  A wrong yes loses a call: the loop
+-- would replace a body that still recurses somewhere other than its tail.  `freeVars`
+-- alone misses two of the ways a function occurs, since it reports the dictionaries
+-- of a `CDict` or `CMethod` and not the name, so those are looked for as nodes.
 export
 selfFree : SelfRef -> CExpr -> Bool
 selfFree (SelfByVar self) ex =
-  not (contains self (freeVars [] ex)) && not (mentionsSelfDict self ex)
-selfFree (SelfByMethod method tag _) ex = not (mentionsSelfMethod method tag ex)
+  not (contains self (freeVars [] ex)) && not (exprHas (isDictOf self) ex)
+selfFree (self@(SelfByMethod _ _ _)) ex = not (exprHas (isSelfHead self) ex)
 
--- does `ex` mention the self-method `method`@`tag` (a `CMethod method (RKey tag)`
--- occurrence) ANYWHERE in its tree?  This is the safety-critical disqualification:
--- `freeVars (CMethod …)` returns only the dict NAMES, so a dispatched self-call in
--- a NON-tail position is invisible to the freeVars-based `selfFree` and would be
--- wrongly accepted as "self-free" → the body TRMC-transformed → the non-tail self
--- recursion DROPPED → silent miscompile.  This full structural walk closes that.
-export
-mentionsSelfMethod : String -> String -> CExpr -> Bool
-mentionsSelfMethod method tag x0 = go x0
-  where
-    go (CMethod m (MethodEvidence _ _ route _ _)) =
-      m == method && instanceWord route == Some tag
-    go (CApp f args _) = go f || anyList (mentionsSelfMethod method tag) args
-    go (CLam _ b) = go b
-    go (CLet _ _ rhs b) = go rhs || go b
-    go (CLetGroup binds b) = mentionsSelfMethodBinds method tag binds || go b
-    go (CBlock stmts) = mentionsSelfMethodStmts method tag stmts
-    go (CIf c t f) = go c || go t || go f
-    go (CBinPrim _ l r _ _) = go l || go r
-    go (CUnOp _ x _ _) = go x
-    go (CMatch s arms) = go s || mentionsSelfMethodArms method tag arms
-    go (CDecision s arms _) = go s || mentionsSelfMethodArms method tag arms
-    go (CTuple xs) = mentionsSelfMethodList method tag xs
-    go (CList xs) = mentionsSelfMethodList method tag xs
-    go (CArray xs) = mentionsSelfMethodList method tag xs
-    go (CRangeList lo hi _) = go lo || go hi
-    go (CRangeArray lo hi _) = go lo || go hi
-    go (CRecord _ fields) = mentionsSelfMethodFields method tag fields
-    go (CFieldAccess ex _ _ _) = go ex
-    go (CRecordUpdate _ base ups) =
-      go base || mentionsSelfMethodFields method tag ups
-    go (CVariantUpdate _ base ups) =
-      go base || mentionsSelfMethodFields method tag ups
-    go (CStatic e) = go e
-    go (CLit _ | CVar _ _ | CDict _ _) = False
+-- Does [ex] or an expression inside it satisfy [p]?
+exprHas : (CExpr -> Bool) -> CExpr -> Bool
+exprHas p ex = p ex || foldKids (found kid => found || exprHas p kid) False ex
 
-export
-mentionsSelfMethodList : String -> String -> List CExpr -> Bool
-mentionsSelfMethodList method tag xs0 = go xs0
-  where
-    go [] = False
-    go (x :: rest) = mentionsSelfMethod method tag x || go rest
-
-export
-mentionsSelfMethodArms : String -> String -> List CArm -> Bool
-mentionsSelfMethodArms method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CArm _ guards body) :: rest) =
-      mentionsSelfMethodGuards method tag guards
-        || mentionsSelfMethod method tag body
-        || go rest
-    go ((CArmAlt _ guards _) :: rest) =
-      mentionsSelfMethodGuards method tag guards || go rest
-
-export
-mentionsSelfMethodGuards : String -> String -> List CGuard -> Bool
-mentionsSelfMethodGuards method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CGBool c) :: rest) = mentionsSelfMethod method tag c || go rest
-    go ((CGBind _ c) :: rest) = mentionsSelfMethod method tag c || go rest
-
-export
-mentionsSelfMethodFields : String -> String -> List CField -> Bool
-mentionsSelfMethodFields method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CField _ _ v) :: rest) = mentionsSelfMethod method tag v || go rest
-
-export
-mentionsSelfMethodStmts : String -> String -> List CStmt -> Bool
-mentionsSelfMethodStmts method tag xs0 = go xs0
-  where
-    go [] = False
-    go (s :: rest) = mentionsSelfMethodStmt method tag s || go rest
-
-export
-mentionsSelfMethodStmt : String -> String -> CStmt -> Bool
-mentionsSelfMethodStmt method tag (CSExpr ex) = mentionsSelfMethod method tag ex
-mentionsSelfMethodStmt method tag (CSLet _ _ ex) =
-  mentionsSelfMethod method tag ex
-mentionsSelfMethodStmt method tag (CSAssign _ ex) =
-  mentionsSelfMethod method tag ex
-
-export
-mentionsSelfMethodBinds : String -> String -> List CBind -> Bool
-mentionsSelfMethodBinds method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CBind _ clauses _ _) :: rest) =
-      mentionsSelfMethodClauses method tag clauses || go rest
-
-export
-mentionsSelfMethodClauses : String -> String -> List CClause -> Bool
-mentionsSelfMethodClauses method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CClause _ body) :: rest) =
-      mentionsSelfMethod method tag body || go rest
-
--- does `ex` mention `self` as a `CDict self …` head ANYWHERE in its tree?  The
--- CDict analog of `mentionsSelfMethod` (same safety-critical role): `freeVars
--- (CDict f routes)` returns only the route dict names, never `f`, so a
--- constrained define's self-occurrence outside an eligible tail leaf is
--- invisible to the freeVars-based walk — this full structural walk closes that.
-export
-mentionsSelfDict : String -> CExpr -> Bool
-mentionsSelfDict self (CDict f _) = f == self
-mentionsSelfDict self (CApp f args _) =
-  mentionsSelfDict self f || anyList (mentionsSelfDict self) args
-mentionsSelfDict self (CLam _ b) = mentionsSelfDict self b
-mentionsSelfDict self (CLet _ _ rhs b) =
-  mentionsSelfDict self rhs || mentionsSelfDict self b
-mentionsSelfDict self (CLetGroup binds b) =
-  mentionsSelfDictBinds self binds || mentionsSelfDict self b
-mentionsSelfDict self (CBlock stmts) = mentionsSelfDictStmts self stmts
-mentionsSelfDict self (CIf c t f) =
-  mentionsSelfDict self c || mentionsSelfDict self t || mentionsSelfDict self f
-mentionsSelfDict self (CBinPrim _ l r _ _) =
-  mentionsSelfDict self l || mentionsSelfDict self r
-mentionsSelfDict self (CUnOp _ x _ _) = mentionsSelfDict self x
-mentionsSelfDict self (CMatch s arms) =
-  mentionsSelfDict self s || mentionsSelfDictArms self arms
-mentionsSelfDict self (CDecision s arms _) =
-  mentionsSelfDict self s || mentionsSelfDictArms self arms
-mentionsSelfDict self (CTuple xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CList xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CArray xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CRangeList lo hi _) =
-  mentionsSelfDict self lo || mentionsSelfDict self hi
-mentionsSelfDict self (CRangeArray lo hi _) =
-  mentionsSelfDict self lo || mentionsSelfDict self hi
-mentionsSelfDict self (CRecord _ fields) = mentionsSelfDictFields self fields
-mentionsSelfDict self (CFieldAccess ex _ _ _) = mentionsSelfDict self ex
-mentionsSelfDict self (CRecordUpdate _ base ups) =
-  mentionsSelfDict self base || mentionsSelfDictFields self ups
-mentionsSelfDict self (CVariantUpdate _ base ups) =
-  mentionsSelfDict self base || mentionsSelfDictFields self ups
-mentionsSelfDict self (CStatic e) = mentionsSelfDict self e
-mentionsSelfDict _ (CLit _ | CVar _ _ | CMethod _ _) = False
-
-mentionsSelfDictList : String -> List CExpr -> Bool
-mentionsSelfDictList _ [] = False
-mentionsSelfDictList self (x :: rest) =
-  mentionsSelfDict self x || mentionsSelfDictList self rest
-
-mentionsSelfDictArms : String -> List CArm -> Bool
-mentionsSelfDictArms _ [] = False
-mentionsSelfDictArms self ((CArm _ guards body) :: rest) =
-  mentionsSelfDictGuards self guards
-    || mentionsSelfDict self body
-    || mentionsSelfDictArms self rest
-mentionsSelfDictArms self ((CArmAlt _ guards _) :: rest) =
-  mentionsSelfDictGuards self guards || mentionsSelfDictArms self rest
-
-mentionsSelfDictGuards : String -> List CGuard -> Bool
-mentionsSelfDictGuards _ [] = False
-mentionsSelfDictGuards self ((CGBool c) :: rest) =
-  mentionsSelfDict self c || mentionsSelfDictGuards self rest
-mentionsSelfDictGuards self ((CGBind _ c) :: rest) =
-  mentionsSelfDict self c || mentionsSelfDictGuards self rest
-
-mentionsSelfDictFields : String -> List CField -> Bool
-mentionsSelfDictFields _ [] = False
-mentionsSelfDictFields self ((CField _ _ v) :: rest) =
-  mentionsSelfDict self v || mentionsSelfDictFields self rest
-
-mentionsSelfDictStmts : String -> List CStmt -> Bool
-mentionsSelfDictStmts _ [] = False
-mentionsSelfDictStmts self (s :: rest) =
-  mentionsSelfDictStmt self s || mentionsSelfDictStmts self rest
-
-mentionsSelfDictStmt : String -> CStmt -> Bool
-mentionsSelfDictStmt self (CSExpr ex) = mentionsSelfDict self ex
-mentionsSelfDictStmt self (CSLet _ _ ex) = mentionsSelfDict self ex
-mentionsSelfDictStmt self (CSAssign _ ex) = mentionsSelfDict self ex
-
-mentionsSelfDictBinds : String -> List CBind -> Bool
-mentionsSelfDictBinds _ [] = False
-mentionsSelfDictBinds self ((CBind _ clauses _ _) :: rest) =
-  mentionsSelfDictClauses self clauses || mentionsSelfDictBinds self rest
-
-mentionsSelfDictClauses : String -> List CClause -> Bool
-mentionsSelfDictClauses _ [] = False
-mentionsSelfDictClauses self ((CClause _ body) :: rest) =
-  mentionsSelfDict self body || mentionsSelfDictClauses self rest
+isDictOf : String -> CExpr -> Bool
+isDictOf self (CDict f _) = f == self
+isDictOf _ _ = False
 
 -- drop the first `n` elements — the emitters use this to skip a dict-carrying
 -- self-call's LOOP-INVARIANT leading dict slots when storing recomputed args
@@ -1443,12 +1253,9 @@ dispGrow cf isFn fa bindIx fnSet claimed root (m :: rest) back accRev accSet par
 -- Drops names already accepted — first-occurrence-wins, matching the `dedup
 -- (filterList …)` it replaces.
 --
--- ⚠️ The `claimed`/`doomed` bail is NOT an extra rejection rule: `dispValidate`'s FIRST
--- check is `anyList (m => omHasKey m claimed) members ⇒ None`, so a group that reaches a
--- claimed fn was ALREADY rejected.  Deciding it here instead of after growing the whole
--- family is what removes the outer factor of the near-cubic (#1029): a long chain of
--- candidate roots would otherwise re-grow the entire remaining family once per root only to
--- have `dispValidate` throw it away on v7.
+-- A claimed or doomed name ends the search: `dispValidate` rejects a group that
+-- holds a claimed function, and stopping here saves growing the family once for each
+-- candidate root of a chain (#1029).
 dispAddNew : List String ->
   OrdMap Unit ->
   OrdMap Unit ->
@@ -1478,25 +1285,13 @@ dispAddNew (n :: rest) claimed doomed m accRev accSet parents addedRev =
       (omInsert n m parents)
       (n :: addedRev)
 
--- WHY THIS IS SOUND, and it is the one inference in this file worth re-deriving before
--- you touch it.  `m` was being scanned when a tail-referenced name turned out to be
--- claimed-or-doomed.  Two facts make the conclusion "no group containing `m` can ever
--- validate" exact rather than a heuristic:
---   (1) `dispMemberTailsOk`'s RETURNED member list is root-independent — the root only
---       ever decides Some-vs-None (dispLeafOk consults it solely through dispCallsRoot /
---       dispLeafIsBase).  So for ANY group G with m ∈ G, growing G either fails outright
---       or must pull in exactly the same names, and therefore reaches the same
---       claimed-or-doomed fn — where v7 rejects it.  Either way: None.
---   (2) `claimed` only ever GROWS, so a verdict recorded here can never be invalidated
---       by a group accepted later.
--- The same argument lifts to every ANCESTOR on the discovery path (each pulled the next
--- one in), which is why `parents` is walked.  It does NOT lift to siblings — a member on
--- a different branch need not reach the claimed fn — so ONLY the path is marked.
--- Under-marking is free (it costs a re-walk, never a wrong answer); over-marking would
--- silently drop a real group, so keep this exact.
---
--- The `already doomed` short-circuit is deliberate: it bounds the walk, and stopping
--- early can only under-mark.
+-- Mark [m] and the members that led to it as doomed: no group that holds one of them
+-- can be accepted.  That is exact.  The members `dispMemberTailsOk` returns do not
+-- depend on the root, so any group holding [m] either fails to grow or reaches the
+-- same claimed function, which `dispValidate` rejects; and `claimed` only grows.  The
+-- same holds of each ancestor on the path of discovery (`parents`), and not of a
+-- sibling, which need not reach that function.  A name left unmarked costs a second
+-- walk; one marked wrongly loses a group.
 dispMarkDoomed : OrdMap String -> String -> OrdMap Unit -> OrdMap Unit
 dispMarkDoomed parents m doomed =
   if omHasKey m doomed then
@@ -1598,7 +1393,7 @@ dispLeafOk cf isFn fa fnSet root e found =
       -- the heads become the cells' lead fields; one that re-enters the root would
       -- run a nested spine build mid-leaf — poison the group.  (Non-root member
       -- references in heads are caught by dispValidate v3.)
-      if anyListM (h => dispCallsRoot cf root h) heads then
+      if anyList (h => dispCallsRoot cf root h) heads then
         None
       else
         Some (f :: found)
@@ -1643,7 +1438,7 @@ dispGroupHasSpineCons : (String -> String) ->
   List String ->
   Bool
 dispGroupHasSpineCons cf isFn fa bindIx memberSet members =
-  anyListM (m => dispMemberHasSpineCons cf isFn fa bindIx memberSet m) members
+  anyList (m => dispMemberHasSpineCons cf isFn fa bindIx memberSet m) members
 
 dispMemberHasSpineCons : (String -> String) ->
   (String -> Bool) ->
@@ -1654,7 +1449,7 @@ dispMemberHasSpineCons : (String -> String) ->
   Bool
 dispMemberHasSpineCons cf isFn fa bindIx memberSet m = match omLookup m bindIx
   Some (CBind _ cs _ _) =>
-    anyListM
+    anyList
       (c =>
         isNonEmptyL (dispExprConsTargets cf isFn fa memberSet (clauseBodyOf c)))
       cs
@@ -1731,11 +1526,6 @@ dispStmtNonTailExprs cf isFn fa memberSet xs0 = go xs0
 
 -- effectful anyList: the spine-cons / call-head walks thread effectful
 -- hooks, so a short-circuiting any over an effectful predicate is needed.
-anyListM : (a -> Bool) -> List a -> Bool
-anyListM _ [] = False
-anyListM p (x :: rest) =
-  let h = p x
-  if h then True else anyListM p rest
 
 -- The self-recursive TRMC verdict.  `eligibleFns` holds every top-level function, and
 -- `eligibleImpls` every impl group (one `(method, key)` pair, its clauses in program

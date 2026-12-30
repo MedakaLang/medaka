@@ -28,8 +28,9 @@ import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{runtimeDomain}
 import backend.llvm_emit.{
-  emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
+  emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
 }
+import backend.llvm_emit_literals.{cStringParts}
 import backend.package_identity.{
   planLibraryIdentity, libraryBase, renderIdentityDefect, packageFileMark
 }

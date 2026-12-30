@@ -23,7 +23,7 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `native_call_plan.mdk` | Validated argument/result conversions for admitted native leaf externs, shared by LLVM and VM; symbols, arities and prototypes come from existing catalogs | `nativeCalls`, `nativeCall`, `buildNativeCalls` |
 | `bc_extern_table.mdk` | Typed C adapters rendered from the shared native-call plan, including VM boundary guards | `renderExternTable` |
 | `trmc_analysis.mdk` | Backend-agnostic tail-recursion-modulo-cons eligibility analysis | `trmcEligible` |
-| `llvm_emit.mdk` | Core IR to textual LLVM IR; shells out to `clang`; the canonical native backend | `emitProgram` |
+| `llvm_emit.mdk` | The driver of the LLVM emission: Core IR to textual LLVM IR, whole or as one half; its parts are the `llvm_emit_*` modules below | `emitProgram` |
 | `llvm_preamble.mdk` | The runtime declarations heading every LLVM module, as a table of `RuntimeDecl` rows: `declareLine` renders a row's text and `declareRuntime` registers its prototype, so a call is checked against the prototype the text declares; order load-bearing | `RuntimeDecl`, `declareLine`, `declareRuntime` |
 | `llvm_symbols.mdk` | Leaf. The per-emission registry of LLVM symbols: each function and global, its prototype, the binding whose emission wrote it; judges a definition, declaration, call or address use against it | `SymbolRegistry`, `declareSymbol`, `defineSymbol`, `declareOnce`, `checkCall`, `checkRef`, `unresolved`, `defectCode` |
 | `wasm_symbols.mdk` | Leaf. The same over Wasm functions, types, globals, data segments and `elem declare` entries | `SymbolRegistry`, `declareSymbol`, `defineSymbol`, `checkCall`, `checkRef`, `checkDeclared`, `checkTypeUse`, `unresolved`, `defectCode` |
@@ -35,6 +35,60 @@ Core IR and the Plan rather than reaching for a mangling module of its own.
 | `wasm_reach.mdk` | The shared reachability as the Wasm modules route's own Core pass, `wasm-reach` | `wasmReachPass`, `buildEmitPlanReached` |
 | `bc_emit.mdk` | Checked Core to bytecode for a module, a closed program or a program linked against package exports | `emitObject`, `emitProgramObject`, `emitProgramObjectLinked` |
 | `wasm_file_grants.mdk` | Wasm file-capability prerequisites on the elaborated AST, shared with the in-browser compiler | `moduleGrantDiags` |
+
+### The LLVM emitter's modules
+
+Each imports only rows above its own. `llvm_emit.mdk` drives them all but the last two,
+which call it.
+
+| Module | Owns |
+|---|---|
+| `llvm_emit_types.mdk` | What a register of the function being emitted can hold (`LTy`), the kinds a raw worker passes and returns (`RawKind`, `RawWorker`), a function's signature, and the local environment that maps a source name to its register. |
+| `llvm_emit_ops.mdk` | The operator tables: which operators are arithmetic, equality or comparison, and the LLVM mnemonic of each on integers and on doubles. |
+| `llvm_emit_unit_facts.mdk` | What one unit tells the others about its definitions (`UnitFacts`), how the facts of several units merge or are cut down to the names one unit reads, and their stored form. |
+| `llvm_emit_input.mdk` | What a caller hands the LLVM emitter besides the lowered program: the declaration-derived tables, the settings, and the unit being emitted when the program is emitted a module at a time. |
+| `llvm_emit_state.mdk` | The state of one LLVM emission (`Emit`) and the contexts it carries while a body is emitted, the questions its settings answer, and what an unsupported construct does: panic in `Strict` mode, log a gap in `Record` mode. |
+| `llvm_emit_text.mdk` | Writing the module's text: fresh names and the scope they are counted in, lines and `define` headers with their linkage, each registered with the symbol registry. |
+| `llvm_emit_calls.mdk` | Direct and indirect `call` lines, checked against the callee's registered prototype and recorded for the text audit, and the bridge from the closure convention to a function of another module. |
+| `llvm_emit_globals.mdk` | Module globals: the registry of top-level values, and the lines that define a global. |
+| `llvm_emit_boxes.mdk` | The words a scalar is held in: tagged integers, boxed doubles and boxed 64-bit cells, their raw forms, and the box a raw double keeps beside its register. |
+| `llvm_emit_sigs.mdk` | The program's functions as a call site reads them: known names, arities, signatures and raw workers. |
+| `llvm_emit_ctors.mdk` | Constructors as the emitter reads them: owner type, ordinal, arity and cell tag, and how the constructors of one type are told apart (`DiscRep`). |
+| `llvm_emit_literals.mdk` | Constants that cost no allocation at run time: string and 64-bit cells, constant data cells, C strings, and the escaping their bytes need. |
+| `llvm_emit_cells.mdk` | Heap cells of constructors, records and tuples: allocating one, reading and storing its fields, the cell-less `Option` words, and reading the discriminant a switch tests. |
+| `llvm_emit_arrays.mdk` | Array cells and list chains built from words already computed, and the indexed load and store of a cell. |
+| `llvm_emit_sites.mdk` | Trap sites: the packed source position a trap reports, the table of files it indexes, and the calls that abort at one. |
+| `llvm_emit_externs.mdk` | How an extern's name is answered: its lowering family in the runtime catalog, its arity, and its signature when a program declared it. |
+| `llvm_emit_shapes.mdk` | Questions about Core shapes that need no emission state. |
+| `llvm_emit_params.mdk` | The parameters of a define: their LLVM declarations, their names, and the environment that binds a clause's patterns to them. |
+| `llvm_emit_raw_exprs.mdk` | Which expressions can be computed raw, as an unboxed `double`, `i64` or `i32`, and which uses of a local need its word. |
+| `llvm_emit_static_types.mdk` | The static type of a binder, a function and an expression, read from the stamps Core carries. |
+| `llvm_emit_vars.mdk` | A local variable as a word: boxing a raw register on the way, and loading what a closure captured. |
+| `llvm_emit_impls.mdk` | The impl entries of the program: grouping by method, narrowing to the entry a site means, and the symbol each one is emitted under. |
+| `llvm_emit_arith.mdk` | Arithmetic and comparison on operands already computed: overflow and zero checks, fixed-width wrapping, value comparison, and folding of double constants. |
+| `llvm_emit_ffi.mdk` | A call of a C function a program declared: marshalling each argument to its C type and the result back. |
+| `llvm_emit_patterns.mdk` | Patterns against a word: binding an irrefutable one, and testing a refutable one with a branch to the next alternative. |
+| `llvm_emit_or_arms.mdk` | The join block an arm shared by several leaves of a decision tree is emitted in once: which leaves share it, and the phis that carry their bindings. |
+| `llvm_emit_closures.mdk` | Closure cells: allocating one, the constant cell of a closure that captures nothing, its vector entry, and the define that wraps a function as a value. |
+| `llvm_emit_apply.mdk` | Applying a callee to words when the arities may differ: exact, partial and over application, and the runtime helper that decides when neither side is known. |
+| `llvm_emit_slots.mdk` | Method slots: the table an instance's dictionary points at, the closure and the wrapper each slot holds, and loading one from a dictionary. |
+| `llvm_emit_dicts.mdk` | Dictionary words: the dictionary of a route, a cell built from others, and the path from a dictionary to a super's. |
+| `llvm_emit_arg_dispatch.mdk` | Choosing a method's impl by the runtime tag of an argument, for a site whose receiver the typechecker left open. |
+| `llvm_emit_methods.mdk` | A method occurrence: the call its route selects, and the closure of a method or a constrained function used as a value. |
+| `llvm_emit_ctor_values.mdk` | A constructor applied to words, partially applied, or used as a function value. |
+| `llvm_emit_vm_transfer.mdk` | Handing a call over to the bytecode VM and taking its result back. |
+| `llvm_emit_dest.mdk` | The pieces of a destination-passing loop that both its header and its leaves name: parameter slots, block labels, and the spine of a grouped tail call. |
+| `llvm_emit_expr.mdk` | The expression emitter. One Core node is lowered at a time, and nearly every construct holds subexpressions, so these functions call each other in one cycle: a construct belongs here when it must emit a subexpression, and what it does with the operands' words belongs in the module that owns them. |
+| `llvm_emit_raw_plan.mdk` | Which functions get a raw worker, a define that takes and returns unboxed numbers: the fixpoint over the program's bodies that settles each parameter and result. |
+| `llvm_emit_trmc.mdk` | Tail recursion modulo constructors: the defines that loop over a destination slot, for one function and for a group that shares a loop. |
+| `llvm_emit_impl_groups.mdk` | The define of each impl group: one function for the clauses of a method at one instance. |
+| `llvm_emit_fns.mdk` | Top-level function definitions, with their clauses and their raw workers. |
+| `llvm_emit_vm_image.mdk` | What a native image registers with the bytecode VM: its static cells, its file ids, and a bridge for each function bytecode may call. |
+| `llvm_emit_exports.mdk` | The export and instance tables of a native library package. |
+| `llvm_emit_main.mdk` | The program's `main`, the module initialisers it runs, the ABI globals the runtime reads, and printing the value of a `main` that is one. |
+| `llvm_emit_setup.mdk` | Building the state of an emission from its input and plan. |
+| `llvm_emit_units.mdk` | Emitting one module of a program as a unit of its own, and the facts it hands to the units that use it. |
+| `llvm_emit_gaps.mdk` | The gap census: which constructs of a program the LLVM emitter does not support. |
 
 ## Laws that bind it
 - **A1** — backend is the top compiler layer below `driver/`; it imports `ir/`, `frontend/`, `support/` and small fact modules from `types/`, never the reverse.
@@ -82,7 +136,7 @@ and phase disposition are tracked by #4604.
 
 | Fact | Producer | Carrier | Validator | Fixture | Deleted duplicate |
 |---|---|---|---|---|---|
-| LLVM symbol identity and prototype | `compiler/backend/llvm_symbols.mdk` | `symbols : Ref SymbolRegistry` in the emission state of `compiler/backend/llvm_emit.mdk` | `checkCall`, `checkRef`, `unresolved` | `compiler/backend/llvm_symbols_test.mdk`, `test/diff_compiler_llvm_symbol_collision.sh` | `declareOfDefine`, `emitDeclaresFor`; ratchet "no emitter derives declares from emitted text" |
+| LLVM symbol identity and prototype | `compiler/backend/llvm_symbols.mdk` | `symbols : Ref SymbolRegistry` in the emission state, `Emit` of `compiler/backend/llvm_emit_state.mdk` | `checkCall`, `checkRef`, `unresolved` | `compiler/backend/llvm_symbols_test.mdk`, `test/diff_compiler_llvm_symbol_collision.sh` | `declareOfDefine`, `emitDeclaresFor`; ratchet "no emitter derives declares from emitted text" |
 | Wasm symbol identity | `compiler/backend/wasm_symbols.mdk` | `symbols : Ref SymbolRegistry` in the emission state of `compiler/backend/wasm_emit.mdk` | `checkCall`, `checkRef`, `checkDeclared`, `checkTypeUse`, `unresolved` | `compiler/backend/wasm_symbols_test.mdk`, `test/wasm/diff_wasm_typed.sh` | `requireHelperW`'s `unplanned-wasm-helper` judge; named calls require checked receipts in finalized output |
 | Symbol origin (binding and position) | `compiler/support/symbol_origin.mdk` | `SymbolOrigin` inside each `SymbolDefect` | `defectOrigin` located by `compiler/driver/diagnostics.mdk` | `compiler/support/symbol_origin_test.mdk` | the per-emitter origin helpers (`bindingOf`, `placeOf` had three identical bodies) |
 | Leading dictionary count | `leadingDictParams` in `compiler/ir/core_ir.mdk` | clause patterns | every consumer reads the one function | `compiler/ir/core_ir_lower_test.mdk` ("leadingDictParams counts only the leading dict witnesses") | `leadingDictPats`, `wLeadingDictPats`, `isDictParamName`; ratchet "no emitter counts leading dictionary parameters from their spelling" |

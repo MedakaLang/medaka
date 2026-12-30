@@ -1,0 +1,290 @@
+-- Closure cells: allocating one, the constant cell of a closure that captures
+-- nothing, its vector entry, and the define that wraps a function as a value.
+
+import backend.llvm_emit_calls.{
+  wordProto, directCallWith, i64Ops, symRef, nativeIndirectCall
+}
+import backend.llvm_emit_cells.{allocCell, storeFields, loadField}
+import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
+import backend.llvm_emit_literals.{constCellKey, noteStaticCell}
+import backend.llvm_emit_params.{implParamDecls, closParam, paramDecls}
+import backend.llvm_emit_sigs.{definedArity}
+import backend.llvm_emit_state.{PackageCallbacks, Emit}
+import backend.llvm_emit_text.{
+  generatedName, withProgramScope, freshReg, liftDefine, emit, DefineSite(..),
+  defineHeader, defineHeaderAs
+}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.llvm_emit_vars.{capTypeOf, capWords}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..)
+}
+import backend.llvm_text_coverage.{CallModifier(..)}
+import backend.runtime_layout.{closureCodeSlot, closureCaptureStart}
+import frontend.ast.{Pat, Addr(..)}
+import ir.core_ir.{CExpr(..)}
+import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
+
+-- shadow-insert a placeholder env entry per run name (word "0", LTClosure) over
+-- `env`, for capture-name computation only — siblings shadow the same name in the
+-- enclosing scope, matching the old `sibEnv ++ env` first-match-wins concat.
+export
+sibPlaceholderEnv : List String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+sibPlaceholderEnv [] env = env
+sibPlaceholderEnv (n :: rest) env =
+  sibPlaceholderEnv rest (omInsert n ("0", LTClosure) env)
+
+-- a knot cell records the binding name, its allocated cell POINTER (for stores),
+-- and its ordered capture-name list (matching the lifted define's field layout).
+public export data KnotCell = KnotCell String String (List String)
+
+-- store each knot cell's real capture words, read from the env that binds every
+-- sibling, into its capture fields
+export
+knotPatch : Emit -> OrdMap (String, LTy) -> List KnotCell -> Unit
+knotPatch e env xs0 = go xs0
+  where
+    go [] = ()
+    go ((KnotCell _ cellPtr captureNames) :: rest) =
+      let words = capWords e env captureNames
+      storeFields e cellPtr words (closureCaptureStart - 1)
+      go rest
+
+-- `emitClosureAlloc` with `nCap` zero capture words, for a cell whose captures are
+-- stored later (`knotPatch`).  Returns the raw cell pointer beside the word.
+export
+emitClosureAllocPatch : Emit -> String -> Int -> Int -> (String, String)
+emitClosureAllocPatch e lamName callArity nCap =
+  emitClosureCell e lamName callArity (zeroWords nCap)
+
+-- Allocate a closure cell: the header is the call arity, and the fields are the code
+-- pointer, the pointer a vector call enters by, and the captured words.
+emitClosureCell : Emit -> String -> Int -> List String -> (String, String)
+emitClosureCell e lamName arity captureWords =
+  let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
+  let vectorPtr = vectorCallPtr e arity
+  allocCell e arity (codePtr :: vectorPtr :: captureWords)
+
+zeroWords : Int -> List String
+zeroWords n = if n <= 0 then [] else "0" :: zeroWords (n - 1)
+
+-- load the `k` captured argument words from %clos fields 1..k (code_ptr is 0).
+export
+loadPapCaptures : Emit -> Int -> Int -> List String
+loadPapCaptures e k i0 = go i0
+  where
+    go i
+      | i >= k = []
+      | otherwise =
+        loadField e "%clos" (i + closureCaptureStart - 1) :: go (i + 1)
+
+-- The runtime calls a borrowed argument vector; native calls retain their
+-- individual word parameters. One adapter per arity bridges those conventions.
+export
+vectorCallPtr : Emit -> Int -> String
+vectorCallPtr e arity =
+  let sym = LN.llvmName (LN.LVectorCall arity)
+  if omHasKey sym !e.sharedCallHelpers then
+    ()
+  else
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    e.vectorArities := arity :: !e.vectorArities
+    withProgramScope e (_ =>
+      emitVectorCallHelper e sym arity CCall NoTailCall
+      emitVectorCallHelper
+        e
+        (LN.llvmName (LN.LVectorTail arity))
+        arity
+        TailCC
+        MustTailCall)
+  "ptrtoint (ptr @\{symRef e sym} to i64)"
+
+emitVectorCallHelper : Emit ->
+  String ->
+  Int ->
+  CallConvention ->
+  CallModifier ->
+  Unit
+emitVectorCallHelper e sym arity convention modifier = liftDefine e (_ =>
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto
+      convention
+      "i64"
+      [closParam, LlvmParam "ptr" "%argv"]
+      " noinline")
+  emit e "entry:"
+  let args = vectorCallArgs e arity 0
+  let code = loadField e "%clos" (closureCodeSlot - 1)
+  emit e "  %callee = inttoptr i64 \{code} to ptr"
+  let call =
+    nativeIndirectCall e modifier "%callee" "i64" (i64Ops ("%clos" :: args))
+  emit e ("  %result = " ++ call)
+  emit e "  ret i64 %result")
+
+vectorCallArgs : Emit -> Int -> Int -> List String
+vectorCallArgs e arity start = go start
+  where
+    go i =
+      if i >= arity then
+        []
+      else
+        let p = freshReg e
+        let w = freshReg e
+        emit e "  \{p} = getelementptr i64, ptr %argv, i64 \{intToString i}"
+        emit e "  \{w} = load i64, ptr \{p}"
+        w :: go (i + 1)
+
+export
+wordNames : String -> Int -> Int -> List String
+wordNames pre n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | otherwise = pre ++ intToString i :: go (i + 1)
+
+-- Allocate a closure cell [ arity | code | vector code | capture0 .. ].  The code
+-- takes the closure word and then `arity` words; the runtime applies the closure
+-- through the vector entry, and decides exact, partial or over-application by the
+-- arity word, which therefore has to equal the define's parameter count.
+export
+emitClosureAlloc : Emit -> String -> Int -> List String -> (String, LTy)
+emitClosureAlloc e lamName arity captureWords =
+  (snd (emitClosureCell e lamName arity captureWords), LTClosure)
+
+-- The cell of a closure that captures nothing: every word is known when the program
+-- is compiled, so it is one `internal constant` global, laid out as
+-- `emitClosureCell` lays out the heap cell, and the word is a constant expression.
+-- A closure cell is written after it is built only by `knotPatch`, and those cells
+-- are allocated (`emitClosureAllocPatch`).
+emitConstClosureCell : Emit -> String -> Int -> String
+emitConstClosureCell e lamName arity =
+  let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
+  let vectorPtr = vectorCallPtr e arity
+  let initBody =
+    "[3 x i64] [i64 \{intToString arity}, i64 \{codePtr}, i64 \{vectorPtr}]"
+  let key = constCellKey e initBody
+  match omLookup key !e.closConstCache
+    Some gname => "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
+    None =>
+      let gname = generatedName e LN.GenCtorCell ""
+      registerGlobal e False gname "[3 x i64]"
+      emitGlobal e "@\{gname} = internal constant \{initBody}"
+      noteStaticCell e gname 3
+      e.closConstCache := omInsert key gname !e.closConstCache
+      "ptrtoint (ptr @" ++ symRef e gname ++ " to i64)"
+
+-- emitConstClosureCell as a closure value: the drop-in replacement for
+-- `emitClosureAlloc e lam arity []`.
+export
+emitConstClosure : Emit -> String -> Int -> (String, LTy)
+emitConstClosure e lamName arity =
+  (emitConstClosureCell e lamName arity, LTClosure)
+
+-- drop every occurrence of a name from a list (the recursive-closure self name is
+-- removed from its own free-variable set before computing the capture set).
+export
+removeStr : String -> List String -> List String
+removeStr _ [] = []
+removeStr x (y :: ys) = if x == y then removeStr x ys else y :: removeStr x ys
+
+-- eta-wrap a NAMED top-level function used as a value into a captureless static
+-- closure whose lifted body forwards every argument to `@mdk_<fname>`.  The arity
+-- is the function's defined parameter count.
+export
+emitEtaClosure : Emit -> String -> (String, LTy)
+emitEtaClosure e fname =
+  let arity = optionOr 0 (definedArity e (CVar fname AGlobal))
+  let lamName = generatedName e LN.GenEta fname
+  emitEtaDefine e lamName fname arity
+  emitConstClosure e lamName arity
+
+-- emit the captureless eta-forwarder `@mdk_etaN(i64 %clos, %arg…) { ret = call
+-- @mdk_fname(%arg…); ret }` into the side buffer (same swap discipline).
+emitEtaDefine : Emit -> String -> String -> Int -> Unit
+emitEtaDefine e lamName fname arity = liftDefine e (_ =>
+  defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
+  emit e "entry:"
+  let r = freshReg e
+  let call =
+    directCallWith
+      e
+      MustTailCall
+      (Generated (LN.llvmName (LN.LUserFunction fname)))
+      "i64"
+      (i64Ops (argNames arity))
+  emit e "  \{r} = \{call}"
+  emit e ("  ret i64 " ++ r))
+
+-- env binding `$eta_argK -> (%argK, LTInt)` for K in [i, arity) — so the
+-- replayed applied-form emitter resolves each synthetic arg to its `%argK` reg.
+export
+etaArgEnv : Int -> Int -> OrdMap (String, LTy)
+etaArgEnv n i =
+  if i >= n then
+    omEmpty
+  else
+    omInsert
+      (etaArgName i)
+      ("%arg" ++ intToString i, LTInt)
+      (etaArgEnv n (i + 1))
+
+-- the synthetic argument exprs `CVar "$eta_argK" AGlobal` for K in [i, arity).
+export
+etaArgVars : Int -> Int -> List CExpr
+etaArgVars n i =
+  if i >= n then [] else CVar (etaArgName i) AGlobal :: etaArgVars n (i + 1)
+
+etaArgName : Int -> String
+etaArgName i = "$eta_arg" ++ intToString i
+
+-- the eta-define's `%arg0..%arg(n-1)` parameter OPERAND words (as raw register
+-- strings), for an eta body that consumes operands directly (emitMethodArgDispatch)
+-- rather than re-emitting CVars through an env.
+export
+argNames : Int -> List String
+argNames n = wordNames "%arg" n 0
+
+export
+closureParamDecls : List Pat -> List LlvmParam
+closureParamDecls pats = closParam :: paramDecls pats 0
+
+-- the eta-forwarder's parameter list: `%clos` then `arity` `%argK`s.
+export
+etaParamDecls : Int -> List LlvmParam
+etaParamDecls n = closParam :: implParamDecls n 0
+
+-- the `%argK` operand names 0..n-1 (the eta-forwarder's call arguments).
+
+-- bind each captured variable by loading `%clos` field i+1 (field 0 is code_ptr).
+export
+loadCaptures : Emit ->
+  OrdMap (String, LTy) ->
+  List String ->
+  Int ->
+  OrdMap (String, LTy)
+loadCaptures e env xs0 i0 = go xs0 i0
+  where
+    go [] _ = omEmpty
+    go (c :: rest) i =
+      let r = loadField e "%clos" (i + closureCaptureStart - 1)
+      omInsert c (r, capTypeOf env c) (go rest (i + 1))
+
+export
+liftedAdapterType : String
+liftedAdapterType = "{ ptr, ptr, i64, ptr }"
+
+-- A function row carries its static closure; a global row the address of the
+-- value's cell, which `mdk_vm_export_init` fills.
+export
+exportClosure : Emit -> PackageCallbacks -> String -> String
+exportClosure e callbacks name = match omLookup name !callbacks.closures
+  Some word => word
+  None =>
+    let (word, _) = emitEtaClosure e name
+    callbacks.closures := omInsert name word !callbacks.closures
+    word

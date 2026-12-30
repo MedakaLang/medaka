@@ -1,4 +1,4 @@
--- Sibling test for `compiler/backend/llvm_emit.mdk`'s or-pattern arms ([P-TEST-SIBLING]).
+-- Sibling test for `compiler/backend/llvm_emit_or_arms.mdk` ([P-TEST-SIBLING]).
 --
 -- An or-pattern arm reaches the emitter as one candidate arm per alternative, all
 -- sharing one body.  The emitter branches every candidate leaf to the arm's one

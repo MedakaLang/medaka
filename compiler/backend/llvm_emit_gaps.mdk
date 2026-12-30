@@ -1,0 +1,102 @@
+-- The gap census: which constructs of a program the LLVM emitter does not support.
+
+import backend.emit_plan.{EmitPlan}
+import backend.llvm_emit.{unprovidedExterns, noteUnprovidedExterns}
+import backend.llvm_emit_expr.{emitExpr}
+import backend.llvm_emit_ffi.{emitFfiDeclares}
+import backend.llvm_emit_fns.{emitFn}
+import backend.llvm_emit_globals.{initGlobalsRegReady, emitGlobalDecls}
+import backend.llvm_emit_impl_groups.{emitGroup}
+import backend.llvm_emit_impls.{groupTag, groupMethodOf, implGroupOrigin}
+import backend.llvm_emit_input.{EmitInput}
+import backend.llvm_emit_main.{emitPreamble}
+import backend.llvm_emit_setup.{EmitStateConfig(..), buildEmitState}
+import backend.llvm_emit_shapes.{fnBinds, valBinds}
+import backend.llvm_emit_sites.{siteTrapDeclares, siteFileTable}
+import backend.llvm_emit_state.{GapMode(..), setGapBind, gapU, Emit, ImplGroup}
+import backend.llvm_emit_text.{setSymOrigin, symbolDefectsL}
+import backend.llvm_emit_types.{LTy}
+import backend.llvm_symbols.{SymbolDefect}
+import backend.llvm_text_coverage.{CoveragePolicy(..), finishCheckedText}
+import backend.runtime_layout.{abiVersion}
+import ir.core_ir.{CBind(..), CClause(..), CProgram(..), CImplEntry}
+import support.ordmap.{OrdMap, omInsert, omEmpty}
+import support.util.{reverseL, joinNl}
+
+-- Every construct of a program the emitter has no lowering for, as
+-- "<binding>\t<reason>" lines: the program is emitted in `Record` mode, without its
+-- `main`, and its text is discarded.
+export
+emitProgramGaps : EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result (List SymbolDefect) (List String)
+emitProgramGaps input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  -- Without dispatch groups every member is emitted, and counted, on its own.
+  let cfg = EmitStateConfig {
+    counter0 = 0,
+    globalsReg0 = initGlobalsRegReady (valBinds groups),
+    gapMode = Record,
+    trmc = plan.trmc,
+    methodResults = plan.methodResults,
+    constructorFacts = plan.constructorFacts,
+    identity = plan.identity,
+    externRequirements = plan.externRequirements,
+    dispGroups = None,
+    implGroups = plan.implGroups,
+    methodTables = plan.methodTables,
+  }
+  let found = unprovidedExterns Record input plan cp
+  let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+  noteUnprovidedExterns e found
+  emitPreamble e
+  emitFfiDeclares e
+  emitGlobalDecls e (valBinds groups)
+  emitFnsGaps e (fnBinds groups)
+  emitImplsGaps e implEntries
+  emitTopBindsGaps e omEmpty (valBinds groups)
+  match symbolDefectsL e False
+    [] =>
+      map
+        (_ => reverseL !e.gapLog)
+        (finishCheckedText
+          (RecordedGaps !e.excusedCalls)
+          !e.symbols
+          !e.coverage
+          (joinNl
+            (["; mdk-abi-version \{intToString abiVersion}"]
+              ++ siteTrapDeclares e
+              ++ (reverseL !e.buf ++ reverseL !e.lams)
+              ++ siteFileTable e)))
+    defects => Err defects
+
+emitFnsGaps : Emit -> List CBind -> Unit
+emitFnsGaps _ [] = ()
+emitFnsGaps e ((CBind name cs site bid) :: rest) =
+  setGapBind e ("fn " ++ name)
+  setSymOrigin e name site
+  emitFn e (CBind name cs site bid)
+  emitFnsGaps e rest
+
+emitImplsGaps : Emit -> List CImplEntry -> Unit
+emitImplsGaps e _ = emitGroupsGaps e !e.implGroups
+
+emitGroupsGaps : Emit -> List ImplGroup -> Unit
+emitGroupsGaps _ [] = ()
+emitGroupsGaps e (g :: rest) =
+  setGapBind e "impl \{groupMethodOf g}@\{groupTag g}"
+  e.symOrigin := implGroupOrigin g
+  emitGroup e g
+  emitGroupsGaps e rest
+
+emitTopBindsGaps : Emit -> OrdMap (String, LTy) -> List CBind -> Unit
+emitTopBindsGaps _ _ [] = ()
+emitTopBindsGaps e env ((CBind name [CClause [] body] site _) :: rest) =
+  setGapBind e ("val " ++ name)
+  setSymOrigin e name site
+  let (v, ty) = emitExpr e env body
+  emitTopBindsGaps e (omInsert name (v, ty) env) rest
+emitTopBindsGaps e env ((CBind name _ _ _) :: rest) =
+  setGapBind e ("val " ++ name)
+  gapU e "non-nullary / multi-clause value binding"
+  emitTopBindsGaps e env rest

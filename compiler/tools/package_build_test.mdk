@@ -21,7 +21,7 @@ import types.program_facts.{ProgramFacts}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
 import string.{contains, startsWith, lines, repeat}
-import backend.llvm_emit.{cStringParts}
+import backend.llvm_emit_literals.{cStringParts}
 import bytes as B
 import list.{sort, last}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}

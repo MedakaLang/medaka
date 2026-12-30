@@ -1,4 +1,4 @@
--- Sibling test for byte literals in `compiler/backend/llvm_emit.mdk` ([P-TEST-SIBLING]).
+-- Sibling test for byte literals in the LLVM emitter ([P-TEST-SIBLING]).
 --
 -- A byte literal `b'a'` is erased to its `U8` word before Core IR, so the emitter
 -- sees the same constant as for the integer literal `(97 : U8)`.  Each program is

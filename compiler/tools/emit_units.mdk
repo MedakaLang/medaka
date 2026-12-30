@@ -73,21 +73,19 @@ import ir.unit_rows.{
   encodeUnitRows,
   renumberUnitRows,
 }
-import backend.llvm_emit.{
+import backend.llvm_emit_unit_facts.{
   UnitFacts,
   mergedUnitFacts,
   decodeUnitFacts,
-  emitUnit,
   encodeUnitFacts,
-  makeEmitInput,
   namedUnitFacts,
   restOfUnitFacts,
   unitFactsAmong,
   unitImplHeads,
-  withNoInlineFns,
-  withProgramProfile,
-  withSelfChecks,
-  withUnit,
+}
+import backend.llvm_emit_units.{emitUnit}
+import backend.llvm_emit_input.{
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
 }
 import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
 import list.{findMap, range, reverse, sort, sortOn, take, zip}

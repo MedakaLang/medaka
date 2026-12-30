@@ -198,7 +198,7 @@ runtimeDecls = [
   fn "i64" "mdk_float_to_fixed" ["i64", "double"],
   fn "i64" "mdk_float_to_significant" ["i64", "double"],
   fn "i64" "llvm.fptosi.sat.i64.f64" ["double"],
-  -- #762: NaN-sign fold barrier.  See fenceFloatOperand in llvm_emit.mdk.
+  -- #762: NaN-sign fold barrier.  See fenceFloatOperand in llvm_emit_arith.mdk.
   fn "double" "llvm.arithmetic.fence.f64" ["double"],
   fn "i64" "mdk_string_concat" ["i64"],
   fn "i64" "mdk_string_append" ["i64", "i64"],

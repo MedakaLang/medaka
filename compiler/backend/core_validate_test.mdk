@@ -47,7 +47,8 @@ import test.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
-import list.{drop, take}
+import backend.emitter_source_test_support_test.{emitterSource}
+import list.{drop, sort, take}
 import string.{endsWith}
 import ir.core_walk.{clauseBody, foldExpr}
 import support.util.{dedup, listLen, joinNl, reverseL}
@@ -115,7 +116,6 @@ import backend.wasm_emit.{
 import backend.wasm_symbols.{SymbolDefect, defectCode}
 import backend.llvm_emit.{
   EmitInput,
-  emitUnit as llvmUnitChecked,
   emitProgram as llvmStrictChecked,
   emitProgramWithStats as llvmStatsChecked,
   emitProgramWithVmBridges as llvmVmBridgesChecked,
@@ -123,9 +123,10 @@ import backend.llvm_emit.{
   emitProgramForVmExports as llvmVmExportsChecked,
   emitPackage as llvmPackageChecked,
   emitProgramRecord as llvmRecordChecked,
-  emitProgramGaps as llvmCensusChecked,
   makeEmitInput,
 }
+import backend.llvm_emit_units.{emitUnit as llvmUnitChecked}
+import backend.llvm_emit_gaps.{emitProgramGaps as llvmCensusChecked}
 import backend.llvm_symbols as LlvmSymbols
 import backend.emit_plan.{EmitPlan(..), buildEmitPlan}
 import backend.wasm_demand as WasmDemand
@@ -2645,7 +2646,7 @@ test "physical demand valid neighbors emit nonempty text and an empty census" =
           ])
 
 -- A renderer's result holds the text it prints: a `String`, or the record a
--- unit's text comes in (`llvm_emit.UnitEmitted`).
+-- unit's text comes in (`llvm_emit_units.UnitEmitted`).
 publicRendererNames : List Decl -> List String
 publicRendererNames [] = []
 publicRendererNames ((DTypeSig True name ty _) :: rest) =
@@ -2695,7 +2696,7 @@ rendererRoute _ = "wasm/emitProgramUnchecked"
 
 publicRendererRoutes : String -> <IO, FileRead> Result String (List String)
 publicRendererRoutes emitter = do
-  src <- readFile (underRoot "compiler/backend/\{emitter}_emit.mdk")
+  src <- emitterSource emitter
   Ok (map (name => "\{emitter}/\{name}") (publicRendererNames (parse src)))
 
 test "renderer discovery reads through named binders, arrows and qualifiers" =
@@ -2708,7 +2709,9 @@ test "renderer discovery reads through named binders, arrows and qualifiers" =
 test "the emission gateway matrix covers every public renderer derived from both emitters" =
   match (publicRendererRoutes "llvm", publicRendererRoutes "wasm")
     (Ok llvm, Ok wasm) =>
-      expectEqual (llvm ++ wasm) (map rendererRoute emissionRoutes)
+      expectEqual
+        (sort (llvm ++ wasm))
+        (sort (map rendererRoute emissionRoutes))
     (Err e, _) => fail e
     (_, Err e) => fail e
 
