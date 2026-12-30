@@ -8,6 +8,7 @@ import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import string.{asciiLowerCode}
 import u8 as U8
+import lib.ascii.{alphaByte, digitByte}
 
 public export data NsidError =
   | NsidTooLong
@@ -20,15 +21,6 @@ public export data NsidError =
   | NsidNameLength
   | NsidNameStart
   | NsidNameCharacters
-
-lowerByte : Int -> Bool
-lowerByte byte = byte >= 97 && byte <= 122
-
-digitByte : Int -> Bool
-digitByte byte = byte >= 48 && byte <= 57
-
-alphaByte : Int -> Bool
-alphaByte byte = lowerByte byte || byte >= 65 && byte <= 90
 
 byteAt : Bytes -> Int -> Int
 byteAt bytes i = U8.toInt bytes[i]
