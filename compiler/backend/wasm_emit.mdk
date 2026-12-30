@@ -12,12 +12,9 @@ import frontend.route.{
   RouteMemo, noteRoute, routeAnswer, routeCount, routeMemo, routeOnce,
   sharedRoutes
 }
-import ir.constructor_facts.{
-  declaredCtorArity, declaredCtorOrdinal, declaredCtorOwner, declaredRuntimeType
-}
+import ir.constructor_facts.{declaredRuntimeType}
 import frontend.runtime_constructors.{
-  RuntimeCtorId(..), RuntimeOwner(..), namedRuntimeCtor, runtimeCtorFact,
-  runtimeCtorName, runtimeOwnerWord, runtimeRoster
+  RuntimeOwner(..), runtimeCtorName, runtimeRoster
 }
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
@@ -75,8 +72,7 @@ import support.ordmap.{
 }
 import support.util.{
   allList, anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith,
-  listLen, lookupAssoc, maxI, minI, reverseL, setRefName, startsWith,
-  u64HalvesHex
+  listLen, lookupAssoc, maxI, reverseL, setRefName, startsWith, u64HalvesHex
 }
 import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
@@ -150,6 +146,13 @@ import backend.wasm_emit_constants.{
 import backend.wasm_emit_lifted.{
   addLifted, addLiftedNamed, closNewW, defineClosureW, emitFnClosWrapper,
   liftCodeW, liftOnceW, needsClosWrapper
+}
+import backend.wasm_emit_ctors.{
+  conHeadInfo, conHeadInfoUnsafe, ctorArity, ctorOrdinal, ctorStructName,
+  ctorsOfType, fieldReadStruct, headCtorStructName, isCtor, isReservedType,
+  ordinalOfHead, reservedCtorArity, rootFieldCount, switchTypeName,
+  syntheticCtorOrdinal, syntheticCtorType, tupleCtorName, typeCtorCount,
+  typeRootName
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -1249,15 +1252,6 @@ emitCtorStruct prog ty ctor =
 
 payloadFieldsW : Int -> String
 payloadFieldsW n = joinWith "" (replicate n " (field (mut (ref eq)))")
-
--- The payload fields the root struct of a type with constructors `ctors` holds: the
--- positions every constructor fills, so a field all of them declare at one position is
--- read without knowing which one built the value.  A type with one constructor needs
--- none, since its reads name that constructor.
-rootFieldCount : Prog -> List String -> Int
-rootFieldCount _ ([] | [_]) = 0
-rootFieldCount prog (c :: rest) =
-  fold (n ctor => minI n (ctorArity prog ctor)) (ctorArity prog c) rest
 
 -- reserved Option/Result/Ordering: declare each type's root + payload structs.
 -- Emitted UNCONDITIONALLY in ref-mode (they are small; unused struct types are
@@ -7868,16 +7862,6 @@ emitFieldAccessRef prog env d ex label recName ord =
         ++ label
         ++ "' (no record ctor in the field-order table)")
 
--- The struct a read of field `ord` casts to: the root of the constructor's type when
--- the root holds that field, else the constructor's own struct.
-fieldReadStruct : Prog -> String -> Int -> String
-fieldReadStruct prog ctor ord =
-  let ty = ctorTypeName prog ctor
-  if ord < rootFieldCount prog (ctorsOfType prog ty) then
-    typeRootName ty
-  else
-    ctorStructName ctor
-
 -- functional update `{ base | f = v … }`: copy the base's struct, overriding the
 -- fields at the stamped ordinals.
 emitRecordUpdateRef : Prog ->
@@ -8792,145 +8776,6 @@ binOpReprW : String -> WasmRepr
 binOpReprW op =
   if contains op ["==", "/=", "<", ">", "<=", ">="] then WBool64 else WInt63
 
--- ── ctor / type info (ref mode) ──────────────────────────────────────────────
-
-isCtor : Prog -> String -> Bool
-isCtor prog name =
-  isSome (omLookup name (progIndex prog).ctor.arities)
-    || isReservedCtor name
-    || isSyntheticCtor name
-
-isReservedCtor : String -> Bool
-isReservedCtor name = match namedRuntimeCtor name
-  Some id => match (runtimeCtorFact id).owner
-    RuntimeOption => True
-    RuntimeResult => True
-    RuntimeOrdering => True
-    _ => False
-  None => False
-
--- ── W7 synthetic ctors (List Cons/Nil, tuple Tup<n>) ─────────────────────────
--- These are not in the user ctor table; they share the W3 ctor machinery so the
--- match tower / construction / field-extract code stays uniform.  A tuple ctor is
--- "Tup<n>" (its own single-ctor synthetic type "$Tuple<n>").  List = Cons/Nil under
--- type "List".
-isSyntheticCtor : String -> Bool
-isSyntheticCtor name = match namedRuntimeCtor name
-  Some id => match (runtimeCtorFact id).owner
-    RuntimeList => True
-    RuntimeBool => True
-    _ => False
-  None => isTupleCtorName name
-
-tupleCtorName : Int -> String
-tupleCtorName n = "Tup" ++ intToString n
-
-isTupleCtorName : String -> Bool
-isTupleCtorName name =
-  startsWith "Tup" name && allDigitsFrom (stringToChars name) 3
-
--- Tuple words below are physical Wasm names; tuple semantics use arity identity.
-syntheticCtorType : String -> String
-syntheticCtorType name = match namedRuntimeCtor name
-  Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
-  None => "$Tuple" ++ intToString (trailingIntOf name)
-
-syntheticCtorOrdinal : String -> Int
-syntheticCtorOrdinal name =
-  optionOr 0 (map (id => (runtimeCtorFact id).ordinal) (namedRuntimeCtor name))
-
-syntheticCtorArity : String -> Int
-syntheticCtorArity name = match namedRuntimeCtor name
-  Some id => (runtimeCtorFact id).arity
-  None => (runtimeCtorFact (RuntimeTupleCtor (trailingIntOf name))).arity
-
-runtimeCtorsOfTypeW : String -> List String
-runtimeCtorsOfTypeW ty =
-  flatMap
-    (owner =>
-      if runtimeOwnerWord owner == Some ty then
-        filterMap runtimeCtorName (runtimeRoster owner)
-      else
-        [])
-    [RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool]
-
-ctorArity : Prog -> String -> Int
-ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
-  Some arity => arity
-  None =>
-    if isSyntheticCtor name then
-      syntheticCtorArity name
-    else
-      reservedCtorArity name
-
--- the physical type a constructor's values have: for a runtime constructor of the
--- program's own `Option`, `Result` or `Ordering`, the reserved type
-ctorTypeName : Prog -> String -> String
-ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
-  Some ty =>
-    if isReservedCtor name then
-      optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
-    else
-      ty
-  None => match namedRuntimeCtor name
-    Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
-    None =>
-      if isTupleCtorName name then
-        syntheticCtorType name
-      else
-        missOr prog ("ref-mode: unknown constructor '" ++ name ++ "'") "0"
-
-ctorOrdinal : Prog -> String -> Int
-ctorOrdinal prog name =
-  if isReservedCtor name then
-    syntheticCtorOrdinal name
-  else match declaredCtorOrdinal (progIndex prog).ctor name
-    Some ordinal => ordinal
-    None => syntheticCtorOrdinal name
-
--- the ordinal to discriminate a decision-tree switch HEAD against.  Built-in list
--- heads keep their reserved ordinal (Cons=0/Nil=1) regardless of a poisoning user
--- ctor of the same name; every other head keys off `ctorOrdinal` (a user `HCon
--- "Cons"` thus gets its declaration-order ordinal).  Distinguished by the CHead
--- (`HCons`/`HNil` vs `HCon`), the only signal that survives the bare-name ctor table.
-ordinalOfHead : Prog -> CHead -> Int
-ordinalOfHead _ HCons = syntheticCtorOrdinal "Cons"
-ordinalOfHead _ HNil = syntheticCtorOrdinal "Nil"
-ordinalOfHead prog h = ctorOrdinal prog (fstConHead prog h)
-
-ctorsOfType : Prog -> String -> List String
-ctorsOfType prog ty = match omLookup ty (progIndex prog).ctor.rosters
-  Some roster => roster
-  None =>
-    if isTupleType ty then
-      [tupleCtorName (tupleTypeArity ty)]
-    else
-      runtimeCtorsOfTypeW ty
-
--- a synthetic tuple type name "$Tuple<n>" and its arity.
-isTupleType : String -> Bool
-isTupleType ty = startsWith "$Tuple" ty
-
-tupleTypeArity : String -> Int
-tupleTypeArity ty = trailingIntOf ty
-
--- the number of ctors a type has (the br_table's slot count).
-typeCtorCount : Prog -> String -> Int
-typeCtorCount prog ty = listLen (ctorsOfType prog ty)
-
--- the type a switch's branches discriminate (all branches share one type — take the
--- first ADT head's ctor's owning type).
-switchTypeName : Prog -> List CTBranch -> String
-switchTypeName prog [] = missOr prog "ref-mode: empty constructor switch" "0"
--- #712: the built-in list heads discriminate type "List" (root `$T_List`) — pin
--- them off the CHead, NOT `ctorTypeName "Cons"`, which the bare-name ctor table
--- would (mis)route to a user type "T" the moment `data T = Cons … | Nil` exists.
-switchTypeName _ ((CTBranch HCons _) :: _) = "List"
-switchTypeName _ ((CTBranch HNil _) :: _) = "List"
-switchTypeName prog ((CTBranch h _) :: rest) = match conHeadInfo h
-  Some (c, _) => ctorTypeName prog c
-  None => switchTypeName prog rest
-
 -- ordinal → the branch that fills that br_table slot, built ONCE per switch (#381).
 -- The tower walks every ordinal slot 0..n-1; re-scanning the whole
 -- branch list per slot (`branchForOrdinal`) calling `ctorOrdinal` per branch is O(slots ×
@@ -8956,100 +8801,6 @@ branchOrdMapGoW prog ((CTBranch h sub) :: rest) m = match conHeadInfo h
 -- the branch whose head's ordinal is k (for the br_table slot).
 branchForOrdinal : OrdMap CTBranch -> Int -> Option CTBranch
 branchForOrdinal bmap k = omLookup (intToString k) bmap
-
--- the name + arity a constructor-LIKE head tests against.  W7 maps the built-in
--- heads to synthetic ctor names so the SAME ctor machinery (ordinal / struct /
--- field-extract) drives them: HCons → ("Cons", 2) / HNil → ("Nil", 0) (type "List",
--- exactly the LLVM names), HTuple n → the per-arity synthetic tuple ctor "Tup<n>".
-conHeadInfo : CHead -> Option (String, Int)
-conHeadInfo (HCon c a) = Some (c, a)
-conHeadInfo HCons = Some ("Cons", 2)
-conHeadInfo HNil = Some ("Nil", 0)
-conHeadInfo (HTuple n) = Some (tupleCtorName n, n)
-conHeadInfo _ = None
-
-conHeadInfoUnsafe : Prog -> CHead -> (String, Int)
-conHeadInfoUnsafe prog h = match conHeadInfo h
-  Some p => p
-  None => gapOr
-    prog
-    "ref-mode: non-constructor head in a constructor switch (HCons/HNil/HTuple are W7)"
-    ("0", 0)
-
--- ── reserved ADTs (Option / Result / Ordering) ───────────────────────────────
--- The lowering names Ordering's ctors `Lt`/`Eq`/`Gt` (capitalized — see
--- llvm_emit.reservedTag).
-isReservedType : String -> Bool
-isReservedType ty =
-  any
-    (owner => runtimeOwnerWord owner == Some ty)
-    [RuntimeOption, RuntimeResult, RuntimeOrdering]
-
-reservedCtorArity : String -> Int
-reservedCtorArity name =
-  optionOr 0 (map (id => (runtimeCtorFact id).arity) (namedRuntimeCtor name))
-
--- ── WAT type-name mangling ───────────────────────────────────────────────────
--- a per-type root struct type name and a per-ctor struct type name.  Prefixed to
--- avoid colliding with the fixed $float / $boxint scaffolding.  The type word
--- carries its module id (`my prog.T`, `café.T`), which need not be a WAT
--- identifier, so it is spelled through `injectiveIdent`.
-typeRootName : String -> String
-typeRootName ty =
-  if ty == "List" || isReservedType ty || startsWith "$Tuple" ty then
-    WD.reservedTypeRootName ty
-  else
-    WN.wasmName (WN.WUserType ty)
-
--- The per-ctor WasmGC struct type identifier.
---
--- #712: a USER constructor whose bare name coincides with a built-in list head
--- (`Cons`/`Nil` — the names the built-in list SYNTAX canonicalises to) would mint
--- the SAME id as the reserved built-in list cons cell (`$C_Cons`), so
--- `data T = Cons Int T | Nil` declares `$C_Cons` TWICE (once `(sub $T_List)` for the
--- built-in list, once `(sub $T_T)` for the user ctor) and wasm-tools rejects the
--- module with "duplicate type identifier".  `Cons`/`Nil` are NOT prelude `data`
--- ctors (they are pure list SYNTAX with no `data` decl), so resolve lets a user
--- reuse them.  Disambiguate the USER ctor with a `U` (user) prefix → `$CU_Cons`,
--- keeping the reserved built-in `$C_Cons` bare.  This mirrors, on the WasmGC side,
--- native's universal-ctor discipline (private_mangle.mdk): the reserved built-in id
--- stays fixed and the user-defined same-name ctor gets a collision-free key.  Native
--- needs no analogue — its LLVM value rep is a uniform boxed cell with no per-ctor
--- NOMINAL struct type, so the two never collide there.
---
--- The remap is keyed on the ctor NAME, so it fires for a USER `Cons`/`Nil` at EVERY
--- construct / match-field-extract / decl site uniformly (they all route through
--- here).  The built-in list's OWN generic paths — the decision-tree switch on an
--- `HCons` head and the TRMC `::`-spine loop — must NOT be remapped (they build the
--- reserved `$C_Cons`); they force the bare id via `headCtorStructName` / the
--- `isBuiltinList` flag rather than calling this with the bare name.
-ctorStructName : String -> String
-ctorStructName ctor
-  | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
-  | otherwise = WN.wasmName (WN.WConstructorType ctor)
-
--- the struct id to `ref.cast` / `struct.get` against for a decision-tree switch
--- HEAD.  The built-in list head `HCons` is the RESERVED `$C_Cons` cell (never the
--- user remap), regardless of whether a user ADT also declares a `Cons` ctor; every
--- other head keys off its ctor name via ctorStructName (so a user `HCon "Cons"`
--- correctly resolves to the remapped `$CU_Cons`).  This is what keeps the built-in
--- list's generic switch/field-extract on `$C_Cons` while the user ctor's is on
--- `$CU_Cons`, the two being distinguished by the CHead (`HCons` vs `HCon "Cons"`),
--- the only signal that survives once the bare-name ctor table maps `Cons` → the
--- user type.
-headCtorStructName : Prog -> CHead -> String
-headCtorStructName _ HCons = "C_Cons"
-headCtorStructName _ HNil = "C_Nil"
-headCtorStructName prog h = ctorStructName (fstConHead prog h)
-
-fstConHead : Prog -> CHead -> String
-fstConHead prog h = match conHeadInfo h
-  Some (c, _) => c
-  None =>
-    missOr
-      prog
-      "ref-mode: non-constructor head where a ctor struct id was needed"
-      "0"
 
 -- ── scratch locals for match scrutinee/focus stashes ─────────────────────────
 -- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`:
@@ -9179,52 +8930,6 @@ branchSub (CTBranch _ sub) = sub
 foldMaxI : List Int -> Int
 foldMaxI [] = 0
 foldMaxI (x :: xs) = maxI x (foldMaxI xs)
-
--- ── small generic helpers ────────────────────────────────────────────────────
-
--- W7 string helpers (no stdlib): trailing-integer parse over the char array.
--- Used only for the synthetic tuple ctor/type names ("Tup<n>" / "$Tuple<n>")
--- whose arity is recovered from the trailing decimal.
---
--- the integer formed by the trailing decimal digits of `s` (e.g. "Tup3" → 3,
--- "$Tuple12" → 12).  Walks from the first digit to the end.
-trailingIntOf : String -> Int
-trailingIntOf s =
-  let cs = stringToChars s
-  trailingIntGo cs (firstDigitIdx cs 0) 0
-
-firstDigitIdx : Array Char -> Int -> Int
-firstDigitIdx cs i =
-  if i >= arrayLength cs then
-    i
-  else if isDigitCh (charCode (arrayGetUnsafe i cs)) then
-    i
-  else
-    firstDigitIdx cs (i + 1)
-
-trailingIntGo : Array Char -> Int -> Int -> Int
-trailingIntGo cs i acc =
-  if i >= arrayLength cs then
-    acc
-  else
-    trailingIntGo cs (i + 1) (acc * 10 + (charCode (arrayGetUnsafe i cs) - 48))
-
-isDigitCh : Int -> Bool
-isDigitCh c = c >= 48 && c <= 57
-
--- True if every char from index `i` to the end is a decimal digit (and there is at
--- least one).  Used to confirm a "Tup<n>" synthetic tuple ctor name.
-allDigitsFrom : Array Char -> Int -> Bool
-allDigitsFrom cs i = if i >= arrayLength cs then False else allDigitsGo cs i
-
-allDigitsGo : Array Char -> Int -> Bool
-allDigitsGo cs i =
-  if i >= arrayLength cs then
-    True
-  else if isDigitCh (charCode (arrayGetUnsafe i cs)) then
-    allDigitsGo cs (i + 1)
-  else
-    False
 
 notIn : List String -> String -> Bool
 notIn xs =
