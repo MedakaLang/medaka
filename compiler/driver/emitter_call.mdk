@@ -6,6 +6,7 @@ import support.path.{dirOf, joinPath}
 import types.target_profile.{selectedProfile, profileName, targetProfileEnv}
 import driver.emitter_stamp.{hearingEmitter}
 import driver.confine_profile.{confineEmitEnv}
+import ir.core_region_sites.{regionFunctionsEnv}
 import driver.front_gate.{
   GateAsk, gateAssignments, noGateAssignments, readDiagJson
 }
@@ -126,6 +127,9 @@ runEmitterFor run diagPath prog args =
   -- that holds itself inherits no request for one.
   let confineSet =
     ["\{confineEmitEnv}=\{if options.boConfine then "1" else ""}"]
+  let regionSet = match options.boRegionFunctions
+    Some names => ["\{regionFunctionsEnv}=\{names}"]
+    None => []
   let ackPath = joinPath (dirOf diagPath) "gate.ack"
   let gateSet = match run.brGate
     Some ask => gateAssignments ask diagPath ackPath
@@ -136,6 +140,7 @@ runEmitterFor run diagPath prog args =
       (siblingSet
         ++ standInSet
         ++ confineSet
+        ++ regionSet
         ++ profileSet
         ++ gateSet
         ++ [stampSet, prog]

@@ -1,0 +1,25 @@
+-- The most a program's heap held (runtime/medaka_rt.c, the census's
+-- `regions-program` line).  `big` builds an array of 64 MB and drops it.  The
+-- collections of the small work after it give the array's pages back, so the
+-- heap holds far less when the program ends than it did.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+big : Int -> Int
+big n = arrayLength (arrayMake n 1)
+
+serve : Int -> Int -> Int
+serve k acc = if k == 0 then acc else serve (k - 1) (acc + total (upto 100) 0)
+
+warm : Int -> Int -> Int
+warm k acc = if k == 0 then acc else warm (k - 1) (acc + serve 3 0)
+
+main =
+  println (big 8000000)
+  println (warm 100000 0)

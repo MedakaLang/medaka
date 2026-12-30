@@ -1,0 +1,29 @@
+-- A program for `medaka regions` to place (compiler/tools/regions_cmd.mdk).
+-- Each function calls itself, so that no pass folds it into its caller and
+-- the profile counts it under its own name.
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+-- Keeps a number of the list it builds.
+sumTo : Int -> List Int -> Int
+sumTo n acc = if n == 0 then total acc 0 else sumTo (n - 1) (n :: acc)
+
+-- Keeps a number too; every cell of a call is one `sumTo` built, so a region
+-- here holds what a region at `sumTo` would.
+both : Int -> Int -> Int
+both k acc = if k == 0 then acc else both (k - 1) (acc + sumTo 1000 [])
+
+-- Keeps all it builds.
+build : Int -> List Int
+build n = if n == 0 then [] else n :: build (n - 1)
+
+rounds : Int -> Int -> Int
+rounds k acc = if k == 0 then acc else rounds (k - 1) (acc + both 2 0)
+
+main =
+  let kept = build 50000
+  println (rounds 400 0)
+  println (total kept 0)

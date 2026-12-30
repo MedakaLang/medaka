@@ -1,0 +1,27 @@
+# Region sites chosen by `medaka regions` from runs of the program below.
+# `medaka build` makes each function below a region site; a region opens there
+# when the built program runs under MEDAKA_REGIONS=1.  Profile the program again
+# when what it allocates has changed.
+version = 1
+program = "scripts/agent/template.mdk"
+arguments = ["."]
+allocated = 433635936
+heap = 76017664
+budget = 9502208
+floor = 1024
+survival = 200
+share = 5
+
+[[site]]
+function = "regex.findAll"
+calls = 14220
+largest = 13008
+held = 16267680
+copied = 910080
+
+[[site]]
+function = "fs.collectEntries"
+calls = 2081
+largest = 3614544
+held = 10292968
+copied = 1790632

@@ -8,11 +8,11 @@ are decided; the table records which cells already obey them and which are open 
 
 ## 0. What this document is, and how to re-derive it
 
-`medaka` is seventeen verbs behind one binary. It is also the highest-frequency first-hour
+`medaka` is twenty verbs behind one binary. It is also the highest-frequency first-hour
 surface in the project: a stranger types four or five `medaka` invocations before reading one
 line of `docs/spec/SYNTAX.md`, and cross-verb drift reads as slop immediately.
 
-This file is the **single normative source** for how those seventeen verbs handle arguments. It
+This file is the **single normative source** for how those twenty verbs handle arguments. It
 ratifies four conventions (§1–§4), tabulates every verb against them (§5), re-derives every
 claim #2301's body made (§6), and records two dispositions so the next agent finds a ruling
 instead of re-deriving one (§7).
@@ -174,7 +174,7 @@ ok.mdk: FAIL no snapshot at ok.md …          # ran normally; --zzz never menti
 
 → **slice S-2** ✅ **DRAINED**, through ONE shared rejection helper (each verb supplies its name
 and its known-flag set; the helper owns the check, the wording and the exit code). Re-verified
-against the current binary: every one of the seventeen verbs now falls in the `REJECT-NAMED`
+against the current binary: every one of the twenty verbs now falls in the `REJECT-NAMED`
 class, **`new` included** — ✅ **DRAINED by S-5**: `runNewCmd`'s arity-mismatch arm (0 or 2+
 args) now scans for a leading-dash token and C2-names it before falling back to the generic
 usage line, so `medaka new --zzz ok.mdk` (the census's own 2-positional probe shape) no longer
@@ -380,6 +380,7 @@ the pre-sprint baseline captured when it was first written; every cell below is 
 | `fetch` | `medaka fetch: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (more than one target) | ✅ |
 | `add` | `medaka add: unrecognized flag '--zzz…' (known: none)` | 1 | stderr | ✅ | 1 (no argument, or more than one) | ✅ |
 | `build` | `medaka build: unrecognized flag '--zzz…' (known: --keep-ir, --allow-internal, --json, …)` | 1 | stderr | ✅ | 1 | ✅ |
+| `regions` | `medaka regions: unrecognized flag '--zzz…' (known: --allow-internal, -o, --budget)` | 1 | stderr | ✅ | 1 (no program, or more than one) | ✅ |
 | `run` | `medaka run: unrecognized flag '--zzz…' (known: --json, --allow-internal, --release, --target)` | 1 | stderr | ✅ | 1 | ✅ |
 | `test` | `medaka test: unrecognized flag '--zzz…' (known: --native, --json, --engines, --filter, --seed, --cases)` | 1 | stderr | ✅ **reference** | 1 | ✅ |
 | `snapshot` | `medaka snapshot: unrecognized flag '--zzz…' (known: --check, --new, --bless, --isolate, --worker, --out, --root, --stages)` | 1 | stderr | ✅ | 1 | ✅ |
@@ -585,8 +586,8 @@ documents it under `--types`.
 
 ### 5d. `--help` (C4) — probe `medaka <verb> --help`
 
-**Every one of the seventeen verbs answers `--help` on stdout with exit 0.** This column is
-fully conforming and is the CLI's best-behaved dimension. `dispatchSub` covers twelve verbs
+**Every one of the twenty verbs answers `--help` on stdout with exit 0.** This column is
+fully conforming and is the CLI's best-behaved dimension. `dispatchSub` covers fifteen verbs
 centrally; `build`, `new`, `repl`, `lsp`, `mcp` special-case it internally (#1348).
 
 ### 5e. Help/parse-arm agreement — derived

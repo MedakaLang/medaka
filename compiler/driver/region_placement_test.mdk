@@ -1,0 +1,308 @@
+-- Sibling test module for `compiler/driver/region_placement.mdk`
+-- ([P-TEST-SIBLING]).
+import driver.region_placement.{
+  PlacedSite(..),
+  Placement(..),
+  placementPathFor,
+  readPlacement,
+  regionFunctionsOf,
+  renderPlacement,
+  symbolNamed,
+  unknownSiteHelp,
+  unknownSites,
+}
+import frontend.ast.{Decl}
+import frontend.desugar.{desugar}
+import frontend.parser.{parse}
+import test.{
+  expectEach, expectEqual, expectErrContains, expectFalse,
+  expectTextContainsAll, expectTrue
+}
+
+site : String -> PlacedSite
+site name = PlacedSite {
+  psFunction = name,
+  psCalls = 400,
+  psLargest = 163840,
+  psHeld = 51200000,
+  psCopied = 640000,
+}
+
+placed : Placement
+placed = Placement {
+  plProgram = "app/main.mdk",
+  plArguments = ["--rounds", "a \"quoted\" one"],
+  plAllocated = 65608032,
+  plHeap = 58658816,
+  plBudget = 7332352,
+  plFloor = 1024,
+  plSurvival = 200,
+  plShare = 5,
+  plSites = [site "lib.server.handle", site "lib.mst.walk/go$lib.mst$walk$0$lb"],
+}
+
+test "a placement reads back as it was written" =
+  expectEqual (Ok placed) (readPlacement "p.toml" (renderPlacement placed))
+
+test "a program's name with a line's end in it is written in no comment" =
+  let odd = { placed | plProgram = "app/nl\nin.mdk" }
+  expectEqual (Ok odd) (readPlacement "p.toml" (renderPlacement odd))
+
+test "a placement with no site reads back with none" =
+  let none = { placed | plSites = [] }
+  expectEqual (Ok none) (readPlacement "p.toml" (renderPlacement none))
+
+test "a file written by hand needs its version and the functions alone" =
+  let text =
+    """
+version = 1
+
+[[site]]
+function = "lib.server.handle"
+
+[[site]]
+function = "lib.mst.walk"
+"""
+  expectEqual
+    (Ok "*lib.server.handle,*lib.mst.walk")
+    (map regionFunctionsOf (readPlacement "p.toml" text))
+
+test "a module whose file's name has a space is named with it" =
+  expectEqual
+    (Ok "*my prog.work")
+    (map
+      regionFunctionsOf
+      (readPlacement
+        "p.toml"
+        "version = 1\n\n[[site]]\nfunction = \"my prog.work\"\n"))
+
+test "what a placement file may not hold" =
+  let refused needle text =
+    expectErrContains needle (readPlacement "p.toml" text)
+  let sited = ("version = 1\n\n[[site]]\n" ++ _)
+  expectEach [
+    ("not TOML", refused "p.toml: not valid TOML" "[[site"),
+    (
+      "a site with no function",
+      refused
+        "[[site]] #2 has no `function` that is a string"
+        (sited "function = \"m.f\"\n\n[[site]]\ncalls = 3\n"),
+    ),
+    (
+      "a function that is no string",
+      refused
+        "[[site]] #1 has no `function` that is a string"
+        (sited "function = 3\n"),
+    ),
+    (
+      "every function is no site of a placement",
+      refused
+        "[[site]] #1: `function` is one function's name"
+        (sited "function = \"*\"\n"),
+    ),
+    (
+      "a name that would be read as every function",
+      refused "is empty, holds a comma" (sited "function = \" \"\n"),
+    ),
+    (
+      "a name with a tab",
+      refused "a tab or a line's end" (sited "function = \"m\\tf.g\"\n"),
+    ),
+    (
+      "a name the build would trim",
+      refused "\" m.f\" is empty, holds" (sited "function = \" m.f\"\n"),
+    ),
+    (
+      "a name that would be read as two",
+      refused "\"m.f,m.g\" is empty, holds" (sited "function = \"m.f,m.g\"\n"),
+    ),
+    (
+      "a name with the mark the build writes itself",
+      refused "is empty, holds a comma" (sited "function = \"*m.f\"\n"),
+    ),
+    ("no name", refused "is empty, holds" (sited "function = \"\"\n")),
+    (
+      "a layout of a later medaka",
+      refused "version 2 of the placement file" "version = 2\n",
+    ),
+    (
+      "a version that is no number",
+      refused
+        "a placement says `version = 1`"
+        "version = \"2\"\n\n[[site]]\nfunction = \"m.f\"\n",
+    ),
+    (
+      "no version",
+      refused "a placement says `version = 1`" "[[site]]\nfunction = \"m.f\"\n",
+    ),
+    (
+      "one bracket for a site",
+      refused
+        "the table `site` is none of a placement's"
+        "version = 1\n\n[site]\nfunction = \"m.f\"\n",
+    ),
+    (
+      "a table of another name",
+      refused
+        "the table `sites.0` is none of a placement's"
+        "version = 1\n\n[[sites]]\nfunction = \"m.f\"\n",
+    ),
+    (
+      "a site with no key, after the last that has one",
+      refused
+        "[[site]] #2 has no `function`"
+        (sited "function = \"m.f\"\n\n[[site]]\n"),
+    ),
+    (
+      "a site with no key, alone",
+      refused "[[site]] #1 has no `function`" (sited ""),
+    ),
+    (
+      "a site written as a key",
+      refused "`site` is no key of a placement" "version = 1\nsite = \"m.f\"\n",
+    ),
+    (
+      "sites written as a list",
+      refused
+        "`sites` is no key of a placement"
+        "version = 1\nsites = [\"m.f\"]\n",
+    ),
+    (
+      "a site written as one table of keys",
+      refused
+        "`site.function` is no key of a placement"
+        "version = 1\nsite = { function = \"m.f\" }\n",
+    ),
+    (
+      "a key of a site that is none of a placement's",
+      refused
+        "`site.0.functions` is no key of a placement"
+        (sited "function = \"m.f\"\nfunctions = \"m.g\"\n"),
+    ),
+    (
+      "a key of the file that is none of a placement's",
+      refused
+        "`progam` is no key of a placement"
+        "version = 1\nprogam = \"app/main.mdk\"\n",
+    ),
+  ]
+
+test "the placement is kept beside the entry" = expectEach [
+  (
+    "an entry",
+    expectEqual "app/main.regions.toml" (placementPathFor "app/main.mdk"),
+  ),
+  ("no extension", expectEqual "tool.regions.toml" (placementPathFor "tool")),
+]
+
+test "each function is handed to the emitter as the passes left it" =
+  expectEqual
+    "*lib.server.handle,*lib.mst.walk/go$lib.mst$walk$0$lb"
+    (regionFunctionsOf placed)
+
+mods : List (String, List Decl)
+mods = [
+  (
+    "lib.mst",
+    desugar (parse """
+walk : Int -> Int
+walk n = n
+data Node = Leaf
+"""),
+  ),
+  ("main", desugar (parse "main = 1\nhelper x = x\n")),
+  -- an entry whose file's name is no module's is named by its path
+  ("/work/a.b.mdk", desugar (parse "work n = n\n")),
+  ("my prog", desugar (parse "work n = n\n")),
+]
+
+test "a name is unknown when no reading of it is a function of the program" =
+  let unknown asked = unknownSites asked mods
+  expectEach [
+    ("a function of a module", expectEqual [] (unknown ["lib.mst.walk"])),
+    ("as the passes left it", expectEqual [] (unknown ["*lib.mst.walk"])),
+    (
+      "a local function lifted out of one",
+      expectEqual [] (unknown ["*lib.mst.walk/go$lib.mst$walk$0$lb"]),
+    ),
+    (
+      "a name with no module, of a function a module has",
+      expectEqual ["helper"] (unknown ["helper"]),
+    ),
+    (
+      "a module named by its file's path",
+      expectEqual [] (unknown ["*/work/a.b.mdk.work"]),
+    ),
+    (
+      "a local function lifted out of a function of it",
+      expectEqual [] (unknown ["/work/a.b.mdk.work/go$/work/a.b.mdk$work$0"]),
+    ),
+    (
+      "a function that module has not",
+      expectEqual ["/work/a.b.mdk.gone"] (unknown ["/work/a.b.mdk.gone"]),
+    ),
+    (
+      "a module with a space in its name",
+      expectEqual [] (unknown ["my prog.work"]),
+    ),
+    ("every function", expectEqual [] (unknown ["*", ""])),
+    (
+      "a function the module has not",
+      expectEqual ["lib.mst.gone"] (unknown ["*lib.mst.gone", "lib.mst.walk"]),
+    ),
+    (
+      "a module the program has not",
+      expectEqual ["lib.gone.walk"] (unknown ["lib.gone.walk"]),
+    ),
+    (
+      "a constructor is no function",
+      expectEqual ["lib.mst.Leaf"] (unknown ["lib.mst.Leaf"]),
+    ),
+    ("a name with no module", expectEqual ["nope"] (unknown ["nope"])),
+    (
+      "a generated symbol is not judged",
+      expectEqual [] (unknown ["*$row20:core::Mappable|List|map"]),
+    ),
+  ]
+
+test "what the warning of an unknown name says to do" = expectEach [
+  (
+    "a name with its module",
+    expectEqual
+      "the placement is older than the program; `medaka regions` writes a new one"
+      (unknownSiteHelp "lib.mst.gone"),
+  ),
+  (
+    "a name with none",
+    expectEqual
+      "a function is named with its module, as `module.function`"
+      (unknownSiteHelp "walk"),
+  ),
+  (
+    "a name with no function",
+    expectEqual
+      "a function is named with its module, as `module.function`"
+      (unknownSiteHelp "lib."),
+  ),
+  (
+    "a module named by its file's path",
+    expectTextContainsAll
+      [
+        "its module is named by its file's path",
+        "written with the file elsewhere"
+      ]
+      (unknownSiteHelp "/work/a.b.mdk.work"),
+  ),
+]
+
+test "a site named by a symbol" = expectEach [
+  (
+    "a method's copy",
+    expectTrue (symbolNamed "$row20:core::Mappable|List|map"),
+  ),
+  ("a function", expectFalse (symbolNamed "lib.mst.walk")),
+  (
+    "a lifted local of a function",
+    expectFalse (symbolNamed "lib.mst.walk/go$lib.mst$walk$0$lb"),
+  ),
+]

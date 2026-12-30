@@ -1,0 +1,37 @@
+#!/bin/sh
+# usage: measure2-cc.sh <out.tsv> <rounds>
+# Interleaved rounds of the compiler's `check` of its own driver, by compilers
+# `medaka build` made of this tree: variant, round, user s, sys s, peak KB,
+# exit code.  Run from the checkout's root.
+#   plain     built with --no-regions
+#   five      the same binary under MEDAKA_REGIONS=1: the five sites its source places
+#   new-off   built with the placement the verb writes now, regions off
+#   new-nine  that binary with regions at the placement's nine functions alone
+#   new-all   that binary under MEDAKA_REGIONS=1: the nine and the five
+#   old-nine  built with the placement of the verb's first rules, regions at its nine alone
+V=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val3
+P=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val
+W=$(pwd)
+OUT=$1; ROUNDS=$2
+names() { sed -n 's/^function = "\(.*\)"$/\1/p' "$1" | paste -sd, -; }
+NEW=$(names "$V/cc.regions.toml")
+OLD=$(names "$P/cc.regions.toml")
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  systemd-run --user --quiet --scope -p MemoryMax=12G -p MemorySwapMax=0 \
+    env MEDAKA_ROOT="$W" MEDAKA_NO_CHECK_STORE=1 "$@" /usr/bin/time -o "$V/c.time" -f "%U\t%S\t%M" \
+    nice "$V/$bin" check compiler/driver/medaka_cli.mdk > "$V/c.$variant.out" 2> "$V/c.$variant.err"
+  rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(tail -1 "$V/c.time")" "$rc" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain cc.plain X=1
+  one five cc.plain MEDAKA_REGIONS=1
+  one new-off cc.new X=1
+  one new-nine cc.new MEDAKA_REGIONS=1 "MEDAKA_REGIONS_SITES=$NEW"
+  one new-all cc.new MEDAKA_REGIONS=1
+  one old-nine cc.old MEDAKA_REGIONS=1 "MEDAKA_REGIONS_SITES=$OLD"
+  r=$((r + 1))
+done

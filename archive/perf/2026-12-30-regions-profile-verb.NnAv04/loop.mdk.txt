@@ -1,0 +1,12 @@
+import env
+data Rec = Rec (Rec -> Int -> Int -> Int)
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+step : Rec -> Int -> Int -> Int
+step (r@(Rec f)) n acc = if n == 0 then acc else f r (n - 1) (acc + length (upto 100))
+
+main = match args ()
+  [n] => println (step (Rec step) (stringLength n * stringLength n * stringLength n) 0)
+  _ => println 0

@@ -1,0 +1,8 @@
+Peak resident memory of single runs of the PDS request driver, 3,000 requests,
+in MiB (the kilobytes /usr/bin/time reports, over 1,024).  Sixteen runs with
+regions on at the placement's nine functions, in two builds of the same
+placement, and the plain build's runs beside them.
+
+regions on, first build:   75.9 81.9 87.1 74.1 74.7 88.8 76.0 88.9
+regions on, second build:  75.5 74.2 74.1 76.0 75.9 76.1 77.8 74.4
+plain, the same sessions:  75.6 to 77.6

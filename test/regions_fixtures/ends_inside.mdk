@@ -1,0 +1,31 @@
+-- A program that ends inside a call (runtime/medaka_rt.c, the census).
+-- `serve` returns from 400 small calls; its last call builds far more than
+-- those and ends the program with `exit`.  The census counts that call with
+-- the others, so the most one call of `serve` took is the last one's.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+-- Builds and drops `turns` lists of 100.
+spend : Int -> Int -> Int
+spend turns acc =
+  if turns == 0 then acc else spend (turns - 1) (acc + total (upto 100) 0)
+
+serve : Bool -> <IO> Int
+serve last =
+  if last then
+    println (spend 10000 0)
+    exit 0
+  else
+    spend 3 0
+
+loop : Int -> Int -> <IO> Int
+loop k acc =
+  if k == 0 then acc + serve True else loop (k - 1) (acc + serve False)
+
+main = println (loop 400 0)

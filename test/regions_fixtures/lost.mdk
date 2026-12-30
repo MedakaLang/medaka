@@ -1,0 +1,35 @@
+-- A chosen function whose regions fall short (compiler/tools/regions_cmd.mdk).
+-- `outer` calls `shared` and `only` and returns a list.  `shared` is also
+-- called outside `outer`, so it is chosen with `outer`, and then takes the
+-- cells that made `outer` worth a region: what `outer` has left it mostly
+-- copies out.  With `outer` no candidate, `only` is one, since no call
+-- around it holds its cells.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+shared : Int -> Int -> Int
+shared k acc = if k == 0 then acc else shared (k - 1) (acc + total (upto 200) 0)
+
+only : Int -> Int -> Int
+only k acc = if k == 0 then acc else only (k - 1) (acc + total (upto 75) 0)
+
+outer : Int -> Int -> List Int
+outer k acc =
+  if k == 0 then acc + shared 2 0 + only 2 0 :: upto 80 else outer (k - 1) acc
+
+loop : Int -> Int -> Int
+loop k acc =
+  if k == 0 then
+    acc
+  else
+    loop
+      (k - 1)
+      (acc + total (outer 1 0) 0 + (if k % 4 == 0 then shared 2 0 else 0))
+
+main = println (loop 4000 0)

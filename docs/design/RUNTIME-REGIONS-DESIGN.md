@@ -8,9 +8,11 @@ Measurements: `archive/perf/2026-12-28-runtime-region-prototype.gTsh43/REPORT.md
 prototype) and §8 (this form).
 
 Since 2026-12-29 a build can also make chosen functions of any program region sites,
-with nothing written in the program's source (§12). That is a tool for testing the
-runtime and for measuring where a region pays. It is not a surface: no program's
-source names a region, and no normal build makes one.
+with nothing written in the program's source (§12), and since 2026-12-30 `medaka
+regions` chooses those functions from runs of the program and writes a placement
+file that `medaka build` reads. That is a tool for testing the runtime and for
+measuring where a region pays. It is not a surface: no program's source names a
+region, and a built program opens one only when it is run under `MEDAKA_REGIONS=1`.
 
 ## 1. The problem
 
@@ -239,9 +241,10 @@ Read once, at the first `regionEnter`:
 | `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12), written without the `*` the build's variable takes. A listed site that no call named has a `regions-listed` line among the counters; a call on another thread than the regions', or after the mode has ended, is not seen |
 | `MEDAKA_REGIONS_EVERY=N` | of the calls that would open a region, every Nth does: for running a program that enters a site very many times under the check |
 | `MEDAKA_REGIONS_CENSUS=1` | without `MEDAKA_REGIONS=1`: no region is opened, and each site's calls and the bytes allocated inside them are counted and printed as the program ends (§12) |
-| `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
+| `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site: its regions, the bytes their arenas handed out, the bytes their exits copied out, "alone", the bytes its calls put in arenas with the regions inside them counted, which is what its own arenas would hand out were no other site open, and "skipped", its calls that opened no region (16 were open, or `MEDAKA_REGIONS_EVERY` or the check passed the call over), which the other figures lack. A region is counted when it closes, so one the program ends inside is in no line |
 | `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened only when regions or the census are asked for: before a built binary holds itself to its effect row, and at the first `regionEnter` of one that does not hold itself. A file that cannot be opened is said on stderr |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
+| `MEDAKA_REGIONS_PROCESS=pid` | the variables above are read by the process of that number alone. A program it starts has its environment, and opens and counts nothing and adds nothing to its file. `medaka regions` sets it for each of its runs (§12) |
 
 The mode needs the vendored libgc (8.2) and stays off without it, whatever the
 environment says. It has run on Linux x86-64 only.
@@ -286,6 +289,36 @@ cells built outside any region, begun at two places in the collector's block. Ea
 of its lines is `False` on one of the two earlier forms of the count.
 `compiler/ir/core_region_sites_test.mdk` tests the pass on Core IR.
 
+For what a profile reads, the same file requires: that a site's "alone" counts the
+regions inside it, and once for a site entered again inside itself, whose
+"deepest" the census gives; that the census counts a call the program ends inside
+(`ends_inside.mdk`) and calls under more than 4,096 open ones, which also open
+regions (`deep.mdk`); that the program's line gives the most the heap held and not
+what it holds at the end (`drops.mdk`); that a process `MEDAKA_REGIONS_PROCESS`
+does not name counts and opens nothing; and that a site's line counts its calls
+that opened no region under 16 others (`chain.mdk`).
+
+The same file profiles `placement.mdk` with `medaka regions` and requires the one
+function its placement should hold, the same output from a build with that
+placement, and the regions the build opened there. It profiles `reentered.mdk`,
+whose loop runs through a function value, and requires that the function on the
+loop is left out and named, and the function it calls placed; `starts.mdk`, and
+requires that the program it starts is not counted; `chain.mdk`, and requires
+the function under 18 others placed; `lost.mdk`, and requires the function a
+dropped site had covered placed; `nested_short.mdk`, and requires the outer of
+two functions that fall short together placed once the inner one is dropped;
+and `unclosed.mdk`, and requires the function the program ends inside named. It
+profiles `placement.mdk` under a file name with a space, and requires that a
+build reads the placement and opens its regions, and under one with a comma,
+and requires the functions named as left out.
+`compiler/tools/regions_cmd_test.mdk` tests the choice on written reports, the
+runs that measure and the rounds that choose among them, and
+`compiler/driver/region_placement_test.mdk` the file and the check of names. What
+`medaka build` does with a placement is in the merge tier, in
+`test/build_cmd_test.mdk`: the file beside the entry, the two flags, the
+environment, the warning, a file it cannot read, where the verb writes, and that
+the heap it records is the program's and not the profiler's.
+
 The nightly job `regions-soak` runs gates of the merge tier that put the compiler's
 verbs over the most inputs with `MEDAKA_REGIONS=1` and the check on in every process
 they start. A red there is read as a cell the exit missed first.
@@ -308,9 +341,14 @@ alone: `medaka run` and a WasmGC build do not read the variable.
 | `*m.f` | `f` as the optimising passes left it: its code is a normal build's, and a call the inliner took opens no region. These are the functions a census counts |
 | `*` | every function the optimising passes left |
 
-Several are separated by commas. The names are not checked: one that no function
-has makes no site, and the build says nothing. The sites a build made are the ones
-its run's counters name.
+Several are separated by commas. A name that no top-level binding of the program
+has makes no site, and the build warns of it (`W-REGION-SITE-UNKNOWN`) and goes on:
+the placement is older than the program. A name with no module is such a name,
+in a program of one file too. The check reads the source. It does not
+see that the inliner took a function, which `*m.f` then makes no site of with no
+warning, and it does not judge a site named by a generated symbol (a name with a
+`$` before any `/`), which no source name stands for. The sites a build made are
+the ones its run's counters name.
 
 The functions are the program's top-level bindings. A method written in an `impl`
 is not one and is never a site; what it allocates is counted at the site that
@@ -341,22 +379,143 @@ are not inside another call of the same site; the bytes the collector handed out
 inside them; the most one call took; and "outermost", the bytes of those of its
 calls that are inside no call of another site `MEDAKA_REGIONS_SITES` lists,
 whatever they call themselves. The outermost figures of the listed sites add up to
-what regions at all of them would hold, with nothing counted twice. A build with `*` runs at
-about half speed, since every call enters and leaves, so it is a build for the
-census and for tests, and the program is built again with the sites chosen.
+what the collector would hand out inside regions at all of them, with nothing
+counted twice. "Deepest" is the most of a site's calls open at one time, over 1
+for a function entered again inside a call of itself. Calls are counted however
+many are open around them, and a call the program ends inside, as the last
+request of a server that ends in `exit`, is counted with what it had allocated.
+A `regions-program` line gives the bytes the program allocated and the most its
+collector's heap held, read as each collection starts and as the program ends,
+and a program built to hold itself to its effect row writes that line though it
+enters no site. A build with `*` runs at about half speed, since every call
+enters and leaves, so it is a build for the census and for tests, and the
+program is built again with the sites chosen.
 
-A placement is read from three runs of a program built with `*`:
+### The profile
+
+`medaka regions <file.mdk> [-- <argument>...]` (`compiler/tools/regions_cmd.mdk`)
+chooses a placement from runs of the program, each with the arguments given and an
+empty standard input. It builds the program twice: with no site, and with `*`.
+
+The build with no site is run once under the census, for the most the program's
+heap holds. The build with `*` is no measure of that. A site holds its
+function's frame until the call returns, so a loop that runs through a function
+value holds a frame a turn there, and each frame keeps alive what its turn had let
+go: a loop of 216,000 turns whose plain build's heap holds 34 MB held 696 MB
+built with `*`. The process's own peak is no measure either: the kernel's
+count of it outlives `execve`, so a small program reports the size of the
+`medaka` that started it. Nor is the heap's size as the program ends: the
+collector gives pages back after a collection, so a program that dropped a large
+structure early ends with a small heap. The census reads the size as each
+collection starts.
+
+The build with `*` is then run for four things:
 
 1. A census. The eligible sites are those no call of which allocated more than a
-   budget, and whose calls allocate more than a floor on average.
-2. A run with regions at the eligible sites, for the bytes each site's exits copied
-   out. A site that returns most of what it builds gains nothing from a region and
-   pays for the copy; the candidates are the eligible sites that copied out less
-   than a fifth of what their calls allocated.
-3. A census with the candidates listed. The placement is the candidates that
-   allocate a share of the program's bytes outside every other candidate.
+   budget, whose calls allocate a floor or more on average, and that were never
+   entered again inside a call of themselves ("deepest" over 1). The last is the
+   guard for the loop the pass does not see: a function entered again through a
+   function value or a method is on such a loop in the profiled run, and a site
+   there would hold a frame a turn in the built program, regions on or off. The
+   verb names the functions it left out for it.
+2. Runs with regions at the eligible sites. The census's bytes are the
+   collector's, and they do not say what a region would hold: a cell that holds
+   no pointer (a String, a Float, the bytes of a file) and a cell the runtime
+   builds for itself (the cells of a list `++` builds, a partial application)
+   are the collector's with a region open too (§3). So these runs read, for
+   each site, the bytes its calls put in arenas, the regions inside them counted
+   with its own ("alone", §9), and the bytes its exits copied out. The
+   candidates are the sites whose regions held the floor or more each, held the
+   share or more of the program's bytes together, and copied out a fifth or less
+   of what they held. A site that returns most of what it builds gains nothing
+   from a region and pays for the copy. A site with no line there closed no
+   region: the program ended inside its calls, and the verb names it. The
+   first run lists every eligible site. At most 16 regions are open at once (§3), so a call with 16 open
+   around it opens none and its site's figures lack it ("skipped", §9). The
+   sites with such a call are listed alone in a further run, where fewer regions
+   are open around their calls, and so on until a run measures no site more, or
+   for eight runs. The verb names the eligible functions no run measured whole.
+   Sites that are each under 16 of the others in some call are measured by no
+   run of this kind, and are among those named.
+3. A census with the candidates listed. The chosen sites are the candidates that
+   allocate the share or more of the program's bytes outside every other
+   candidate, so a function whose cells a caller's region would hold is left out.
+4. A run with regions at the chosen sites alone, for what each site's own
+   arenas held and copied out with the others open. A site whose regions there
+   fall short of step 2's limits is no candidate after all: a site inside it
+   that is also called elsewhere, and so was chosen too, takes its cells. Steps
+   3 and 4 are then made again without it, so that a function its calls had
+   covered can be chosen in its place, until a round drops none. When several
+   fall short in one round, a census with those listed says which have calls
+   inside another of them; those are counted again among themselves, and so
+   on down to the innermost, which goes first: a site around it may have
+   fallen short only because its regions took the cells, and is judged again
+   without it. What the verb prints and the file records of each site are the
+   last run's. After eight rounds the verb writes the sites that held in the
+   eighth and says that its figures are of a run with others open too.
 
-The program is then built with those names, each after `*`.
+A module is named after its file, and only an entry's file can have a name that
+is no module's. A function with a name the placement file cannot hold, one with
+a comma, a `*` or a tab in it, a space at an end, or 511 bytes or more (a report
+cuts a name there), is left out before step 2 and named. Three cases are not
+handled:
+
+- An entry whose file's name holds a `$` has its functions taken for generated
+  symbols, and they are left out with no line.
+- An entry whose file's name holds a dot, or is a library module's (`list.mdk`),
+  is named by the file's whole path, and so are its functions: its placement
+  holds where it was written, and elsewhere the build warns of each name.
+- A function with calls that returned and a call the program ended inside is
+  judged by the regions that closed.
+
+| Limit | Default | Reason |
+|---|---|---|
+| budget | an eighth of the most the program's heap held, and 1 MiB or more; `--budget <bytes>` sets it | the regions open at one time hold what the call of the outermost has allocated and the copies the inner ones left in it; the budget bounds the first, in the profiled runs |
+| floor | 1,024 bytes a call, and a region | a call that allocates less frees less than its region's entry and exit cost |
+| survival | 200 thousandths of what the regions held | step 2 |
+| share | 5 thousandths of the program's bytes, held in step 2 and allocated outside the others in step 3 | a site under it is not worth its wrapper |
+
+Each run must end with status 0. One that does not stops the profile with the
+run's last lines on standard error, and no placement is written. A run of the
+build with `*` that a signal ended is said to be of that build: a program whose
+loop through a function value is long enough runs out of stack, of memory or of
+time there and not when it is built plainly, and such a program cannot be
+profiled (§13).
+Sites the program's source placed by number and sites named by a generated symbol
+are left out: the first are sites already, and a generated symbol is not the same
+from one build to the next. The eligible names are one environment variable, so
+past 120,000 bytes of them the sites that allocate most are kept. Each run names
+its own process (`MEDAKA_REGIONS_PROCESS`, §9), so a Medaka program the profiled
+one starts opens and counts nothing: the profile is of the one program.
+The verb says when two of its censuses allocated amounts a twentieth or more
+apart, since the runs are then not the same run.
+
+The placement is a TOML file, `<file>.regions.toml` beside the entry unless `-o`
+names another (`compiler/driver/region_placement.mdk`): `version = 1`, the program,
+its arguments, the figures and limits of the profile, and a `[[site]]` table for
+each function with its `function`, `calls`, `largest`, `held` and `copied`. A
+reader needs `version` and each `function`, so a placement can be written by
+hand. It refuses another version, a table that is no `[[site]]`, a `[[site]]`
+with no `function`, a key that is none of a placement's, and a `function` that
+is empty, holds a comma or a `*`, or begins or ends with a space, which the
+build's variable would read as other names: each would otherwise be a placement
+with other sites than its writer meant, and no word of it.
+
+`medaka build` reads the placement beside the entry and gives each function to
+the pass after `*`. `--regions <file>` reads another and `--no-regions` reads
+none. `MEDAKA_REGION_FUNCTIONS` in the build's environment stands before the file
+beside the entry, and a flag before both. A placement the build cannot read stops
+the build. The functions are in the key of the build's stored units.
+
+A placement holds for runs like the ones profiled. A budget read from a small
+input lets a site through whose calls hold far more on a large one, and nothing
+at run time bounds what a region holds (§13). So a region still opens only under
+`MEDAKA_REGIONS=1`. Without it a program built with a placement pays a call and a
+test at each site and prints what a plain build prints, and it holds a frame at
+each site as it does with regions on. The profile's guard is of the profiled
+runs: a run that enters a placed function again through a function value, where
+the profiled ones did not, grows the stack by a frame a turn, and so does a
+placement written by hand that names such a function.
 
 ### What it found
 
@@ -402,6 +561,57 @@ what they build: regions at the twelve sites that allocate most copied 41% of th
 bytes back out, and the program ran 18% slower. With the survival ceiling the
 census leaves it three sites and no change in time.
 
+### What the profile chose
+
+Report: `archive/perf/2026-12-30-regions-profile-verb.NnAv04/REPORT.md`. `medaka
+regions` with its defaults, on three programs. CPU seconds and peak memory, the
+mean of five interleaved rounds:
+
+| Program | Sites placed | Held in arenas, of its allocation | Copied out, of what was held | Plain | Placement, regions off | Placement, regions on | Peak memory in MiB, plain and on |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| PDS request driver, 3,000 requests | 9 | 52% | 2% | 3.23 | 3.22 | 2.20 | 73 to 78, 74 to 89 |
+| the compiler's `check` of itself | 9 | 93% | 8% | 26.48 | 26.26 | 15.83 | 1,946, 1,524 |
+| `scripts/agent/template.mdk` over the checkout | 2 | 6% | 10% | 0.39 | 0.37 | 0.38 | 79, 82 |
+
+The PDS driver's peak with regions on differs from run to run, over the range
+given; the other two are means.
+
+The share held is what the arenas of the placement's regions handed out, read
+from the run with regions at the placement's sites. It is not the census's
+figure. The census counts what the collector hands out inside a site's calls, and
+for these three programs that is 96%, 94% and 86% of their allocation at the
+sites a census alone would choose; a first form of the verb chose by it and
+printed it as what the regions hold. The script shows the difference: it reads
+1,795 files and splits them into lines, and the content of a file and a line cut
+from it are Strings, which hold no pointer and are the collector's with a region
+open (§3). Regions at the five functions that form chose held 13% of what the script
+allocated, and the regions of `string.splitLines` copied out three quarters of
+what they held.
+
+For the compiler the verb chose eight of the nine functions the census of "What
+it found" gave by hand. For the PDS driver it chose nine where the first form
+chose 20: the budget, read from the heap of the plain build and not from the
+process's peak, is 8.1 MiB where it was 10.8 MiB, and functions whose regions hold
+a few bytes each because a site inside them takes their cells are dropped. The
+nine run as fast as the 20 (2.20 against 2.26 CPU-s) with a lower peak (84 MiB
+against 91 in the same rounds).
+
+A placement costs nothing measurable with regions off, on all three. In the
+compiler the nine functions and the five sites of its source (§7) together take
+17.47 CPU-s, against 15.83 for the nine alone and 17.24 for the five alone: three
+of the nine enclose three of the five, and each cell that leaves both is copied
+twice. The rounds of those three overlap on a loaded box, so the order is a
+reading and not a result.
+
+The figures the verb prints are of the build with `*`, which allocates more than
+the placed build because a site is a call the optimising passes do not take: the
+PDS driver's nine sites held 432 MB in the verb's run and 408 MB in the build
+with the placement, with the same 50,419 regions and the same bytes copied out.
+
+A build that names every function a census of the PDS driver reported, 774 names,
+draws no warning. The first form of the check warned of all 17 names of the
+prelude, which it did not count among the program's modules.
+
 ## 13. What is not done
 
 - **Default.** Nothing turns regions on. Turning them on for the compiler's verbs,
@@ -415,9 +625,22 @@ census leaves it three sites and no change in time.
   and skip the copy; that is the case for types, and it is open.
 - **macOS**, where the mode has not run, and **threads** other than the program's,
   which never open a region.
-- **Placement by the build.** The three runs of §12 are made by hand, and the
-  thresholds (budget, floor, survival) were set by hand for each program. A build
-  that reads a census and places regions itself is not built.
+- **A profiled program that opens its regions itself.** `medaka regions` chooses
+  the sites and `medaka build` places them (§12), and a region still opens only
+  under `MEDAKA_REGIONS=1`. A program that turned them on for itself would run its
+  placement on inputs the profile never saw. Four things it needs are not built:
+  a bound at run time on what one region holds, past which its cells are the
+  collector's, since the budget is a figure of the profiled runs; a rule for a
+  site whose call reaches foreign code; a site that holds no frame when its
+  function is entered again inside a call of itself, so that a loop through a
+  function value, which the pass does not see and the profile sees only in the
+  runs it was given (§12), costs nothing in the built program and can be
+  profiled at any length; and a run on macOS.
+- **The compiler on its own placement.** The compiler's five sites are written in
+  its source (§7). The profile chooses nine functions for `check`, which are
+  faster alone than with the five (§12). Building `./medaka` from a placement kept
+  in the tree, with the five taken out of the source or left for the verbs the
+  profile did not run, is not done.
 - **Code that parks.** A region is the extent of a call on one thread. A handler
   that returns an `Async` value is over before its work runs, so a region around it
   holds nothing; the per-request region measured in §12 is around a synchronous

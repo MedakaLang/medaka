@@ -1,0 +1,8 @@
+scripts/agent/template.mdk: 433635936 bytes allocated, in a heap that held 76017664 at most
+functions called: 170; with calls of 1024 bytes or more on average and never over 9502208: 38; of those, with regions that held 1024 bytes or more each and 5 thousandths of the program's bytes or more together, and copied out 200 thousandths or less: 3; placed, as the ones that still do with the others open: 2
+          held      copied     calls  largest call  function
+      16267680      910080     14220         13008  regex.findAll
+      10292968     1790632      2081       3614544  fs.collectEntries
+with regions at these the program opened 16301 regions, which held 26560648 of the 433635936 bytes it allocated (61 thousandths) and copied 2700712 out
+held, copied: the bytes in the arenas of the function's regions, and those copied out when they closed; largest call: the most the collector handed one call
+wrote /var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val5/tpl.regions.toml

@@ -21,7 +21,11 @@ import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual, expectFalse,
   expectLessThan, expectTextContainsAll, fail, labelFail, pass
 }
-import string.{contains, split, takeWhile, trim, unwords}
+import string.{
+  contains, split, splitLines, stripPrefix, takeWhile, trim, unwords
+}
+import list.{filterMap}
+import fs.{copyFile}
 import char.{isDigit}
 import int as Int
 
@@ -387,12 +391,16 @@ test "regions: a program run by the VM prints the same" =
 -- compiler wraps each chosen function in a region of its own
 -- (compiler/ir/core_region_sites.mdk), and the fixture names none itself.
 buildSites : String -> String -> <Exec, IO, FileRead> Expectation
-buildSites chosen out =
+buildSites = buildFunctions "function_sites"
+
+-- `build` of the fixture `name` with `MEDAKA_REGION_FUNCTIONS=chosen`.
+buildFunctions : String -> String -> String -> <Exec, IO, FileRead> Expectation
+buildFunctions name chosen out =
   let args = [
     "MEDAKA_REGION_FUNCTIONS=\{chosen}",
     medakaBin (),
     "build",
-    fixture "function_sites",
+    fixture name,
     "-o",
     out,
   ]
@@ -655,3 +663,420 @@ test "regions: allocBytes counts a cell once, where it is built" = withScratchDi
           ("checked", allocBytesAlike bin modeEnv),
         ]),
     ])
+
+-- ── what the profile reads ───────────────────────────────────────────────
+
+-- The number after `field` on the counter line of the site `name`.
+siteCount : String -> String -> String -> Int
+siteCount field name err = match split "regions-site \{name}: " err
+  _ :: rest :: _ => counter field (takeWhile (/= '\n') rest)
+  _ => 0
+
+-- Every cell of a call of `both` is one a call of `sumTo` built, and neither
+-- returns a cell: with regions at the two, `sumTo`'s arenas hold the cells
+-- and `both`'s hold none, and `both` alone would hold what `sumTo`'s do.
+test "regions: a site's bytes alone count the regions inside it" = withScratchDir
+  (w =>
+    let bin = "\{w}/nested"
+    expectAll [
+      buildFunctions "placement" "*placement.both,*placement.sumTo" bin,
+      whereOffered
+        [bin]
+        (_ => withCounters bin modeEnv (err =>
+          let held name = siteCount "arena bytes " "placement.\{name}" err
+          let alone name = siteCount "alone " "placement.\{name}" err
+          expectAll [
+            labelFail
+              "what `sumTo`'s arenas held"
+              (expectAtLeast 12800000 (held "sumTo")),
+            labelFail "what `both`'s held" (expectEqual 0 (held "both")),
+            labelFail
+              "`sumTo` alone"
+              (expectEqual (held "sumTo") (alone "sumTo")),
+            labelFail "`both` alone" (expectEqual (held "sumTo") (alone "both")),
+          ])),
+    ])
+
+-- `step` of the fixture is entered again inside each call of itself and
+-- returns no cell.  Its regions nest, a cell is in the arena of one of them,
+-- and alone the site holds each cell once.  The census says how deep.
+test "regions: a site entered again inside itself is counted once, and the census says how deep" = withScratchDir
+  (w =>
+    let bin = "\{w}/again"
+    let census = ["MEDAKA_REGIONS_CENSUS=1"]
+    expectAll [
+      buildFunctions "reentered" "*reentered.step,*reentered.measure" bin,
+      withCounters bin census (err =>
+        let deepest name = counter "deepest " (censusOf "reentered" name err)
+        expectAll [
+          labelFail "`step`, a call a turn" (expectEqual 61 (deepest "step")),
+          labelFail "`measure`" (expectEqual 1 (deepest "measure")),
+        ]),
+      whereOffered
+        [bin]
+        (_ => withCounters bin (modeEnv
+          ++ ["MEDAKA_REGIONS_SITES=reentered.step"]) (err =>
+          let count field = siteCount field "reentered.step" err
+          expectAll [
+            labelFail
+              "regions inside regions"
+              (expectAtLeast 2 (count "regions ")),
+            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+            labelFail
+              "alone"
+              (expectEqual (count "arena bytes ") (count "alone ")),
+          ])),
+    ])
+
+-- The census's line for the function `name` of the fixture `program`, after
+-- the name.
+censusOf : String -> String -> String -> String
+censusOf program name err =
+  match split "regions-census \{program}.\{name}: " err
+    _ :: rest :: _ => takeWhile (/= '\n') rest
+    _ => ""
+
+-- `serve` of the fixture returns from 400 calls that allocate little, and its
+-- last call allocates 16 MB and more and ends the program.
+test "regions: the census counts a call the program ends inside" = withScratchDir
+  (w =>
+    let bin = "\{w}/ends"
+    expectAll [
+      buildFunctions "ends_inside" "*" bin,
+      withCounters
+        bin
+        ["MEDAKA_REGIONS_CENSUS=1"]
+        (err =>
+          let line = censusOf "ends_inside" "serve" err
+          expectAll [
+            labelFail "calls" (expectEqual 401 (counter "calls " line)),
+            labelFail
+              "the most one call took"
+              (expectAtLeast 16000000 (counter "(largest " line)),
+          ]),
+    ])
+
+-- `down` of the fixture holds 5,000 calls of itself open, and `step` and
+-- `measure` are called under them.
+test "regions: a call under more than 4,096 open ones is counted, and opens a region" = withScratchDir
+  (w =>
+    let bin = "\{w}/deep"
+    expectAll [
+      buildFunctions "deep" "*" bin,
+      withCounters
+        bin
+        ["MEDAKA_REGIONS_CENSUS=1"]
+        (err =>
+          let count field name = counter field (censusOf "deep" name err)
+          expectAll [
+            labelFail "`down`" (expectEqual 5001 (count "deepest " "down")),
+            labelFail
+              "`step`, a call a turn"
+              (expectEqual 61 (count "deepest " "step")),
+            labelFail
+              "calls of `measure`"
+              (expectEqual 60 (count "calls " "measure")),
+          ]),
+      whereOffered
+        [bin]
+        (_ => withCounters bin (modeEnv
+          ++ ["MEDAKA_REGIONS_SITES=deep.measure"]) (err =>
+          let count field = siteCount field "deep.measure" err
+          expectAll [
+            labelFail "regions" (expectEqual 60 (count "regions ")),
+            labelFail "cells" (expectAtLeast 384000 (count "arena bytes ")),
+            labelFail
+              "calls that opened none"
+              (expectEqual 0 (count "skipped ")),
+          ])),
+    ])
+
+-- The fixture drops an array of 64 MB and then runs through some hundreds of
+-- collections, which give its pages back.
+test "regions: the program's line gives the most its heap held, not what it holds at the end" = withScratchDir
+  (w =>
+    let bin = "\{w}/drops"
+    expectAll [
+      build (fixture "drops") bin,
+      withCounters
+        bin
+        ["MEDAKA_REGIONS_CENSUS=1"]
+        (err =>
+          labelFail "the heap" (expectAtLeast 64000000 (counter ", heap " err))),
+    ])
+
+-- `MEDAKA_REGIONS_PROCESS` names the process that reads the other variables.
+-- `sh` gives its own number, and the program takes the shell's place.
+test "regions: the modes are those of the process named, and of no program it starts" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let census = "MEDAKA_REGIONS_CENSUS=1"
+    -- Run when it is asked for, after the build.
+    let named () = boundedVerbSeconds 300 "sh" [
+      "-c",
+      "\{census} MEDAKA_REGIONS_PROCESS=$$ exec \"$0\"",
+      bin,
+    ]
+    expectAll [
+      buildSites "*" bin,
+      withCounters
+        bin
+        [census, "MEDAKA_REGIONS_PROCESS=1"]
+        (err =>
+          labelFail
+            "another process counts nothing"
+            (expectEqual "" (trim err))),
+      withCounters bin (modeEnv ++ ["MEDAKA_REGIONS_PROCESS=1"]) (err =>
+        labelFail "and opens no region" (expectEqual "" (trim err))),
+      match named ()
+        Err e => fail "could not spawn sh: \{e}"
+        Ok (_, _, err) =>
+          labelFail
+            "the process named counts"
+            (expectTextContainsAll
+              [
+                "regions-census function_sites.table: calls 2",
+                "regions-program: "
+              ]
+              err),
+    ])
+
+-- With regions at every function of the fixture, a call of `scratch` has 16
+-- regions open around it and opens none: its line says so, and the bytes it
+-- gives lack those calls.
+test "regions: a site's line counts its calls that opened no region" = withScratchDir
+  (w =>
+    let bin = "\{w}/chain"
+    expectAll [
+      buildFunctions "chain" "*" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          withCounters bin modeEnv (err =>
+            labelFail
+              "under 18 others"
+              (expectEqual
+                (0, 1500)
+                (
+                  siteCount "regions " "chain.scratch" err,
+                  siteCount "skipped " "chain.scratch" err,
+                ))),
+          withCounters bin (modeEnv
+            ++ ["MEDAKA_REGIONS_SITES=chain.scratch"]) (err =>
+            labelFail
+              "listed alone"
+              (expectEqual
+                (1500, 0)
+                (
+                  siteCount "regions " "chain.scratch" err,
+                  siteCount "skipped " "chain.scratch" err,
+                ))),
+        ]),
+    ])
+
+-- ── the profile ──────────────────────────────────────────────────────────
+
+-- `medaka` with `argv`, for a verb that ends with code 0.
+verbOk : String -> List String -> <Exec, IO, FileRead> Expectation
+verbOk what argv = match boundedVerbSeconds 600 (medakaBin ()) argv
+  Err e => fail "could not spawn \{what}: \{e}"
+  Ok (0, _, _) => pass
+  Ok (code, o, e) => fail "\{what} exited \{intToString code}: \{o}\{e}"
+
+-- The functions the placement file at `path` names, as the file writes them.
+placedIn : String -> <FileRead> List String
+placedIn path = match readFile path
+  Err _ => []
+  Ok text => filterMap (stripPrefix "function = ") (splitLines text)
+
+-- `medaka regions` runs the fixture several times: `both` keeps a number of
+-- what each of its 400 calls allocates; `sumTo` does too, inside `both`;
+-- `build` keeps all of it; and the one call of `rounds` allocates more than a
+-- region may hold.  `medaka build` then makes the function it wrote a site.
+test "regions: the profile places the function whose calls keep nothing, outside every other" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    let bin = "\{w}/placed"
+    let entry = fixture "placement"
+    expectAll [
+      verbOk "the profile" ["regions", entry, "-o", file],
+      verbOk "the build" ["build", entry, "--regions", file, "-o", bin],
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          labelFail
+            "the placement"
+            (expectEqual ["\"placement.both\""] (placedIn file)),
+          sameUnder 400 bin [] modeEnv,
+          withCounters bin modeEnv (err =>
+            labelFail
+              "regions of `both`"
+              (expectEqual
+                400
+                (counter "regions-site placement.both: regions " err))),
+        ]),
+    ])
+
+-- `step` of the fixture is entered again inside each call of itself, through
+-- a function value, and a site there holds a stack frame a turn; `measure`,
+-- called once a turn, keeps nothing of what it builds.
+test "regions: the profile leaves out a function entered again inside itself, and says so" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    let entry = fixture "reentered"
+    match boundedVerbSeconds 600 (medakaBin ()) ["regions", entry, "-o", file]
+      Err e => fail "could not spawn the profile: \{e}"
+      Ok (code, out, err) =>
+        if contains "opened no region" err && not (onLinux ()) then
+          pass
+        else
+          expectAll [
+            labelFail "the profile" (expectEqual (0, "") (code, err)),
+            labelFail
+              "the placement"
+              (expectEqual ["\"reentered.measure\""] (placedIn file)),
+            labelFail
+              "what it says of `step`"
+              (expectTextContainsAll
+                [
+                  "left out, entered again inside a call of themselves: reentered.step",
+                ]
+                out),
+          ])
+
+-- The verb's run with `argv`, and `rows` of what it printed.  Where the link
+-- offers no regions the verb says so and there is nothing to grade.
+profiled : List String ->
+  (String -> <Exec, IO, FileRead> Expectation) ->
+  <Exec, IO, FileRead> Expectation
+profiled argv rows =
+  match boundedVerbSeconds 600 (medakaBin ()) ("regions" :: argv)
+    Err e => fail "could not spawn the profile: \{e}"
+    Ok (code, out, err) =>
+      if contains "opened no region" err && not (onLinux ()) then
+        pass
+      else
+        expectAll [
+          labelFail "the profile" (expectEqual (0, "") (code, err)),
+          rows out,
+        ]
+
+-- The number the placement file at `path` gives for `key`, 0 when it gives
+-- none.
+placementNumber : String -> String -> <FileRead> Int
+placementNumber key path = match readFile path
+  Err _ => 0
+  Ok text => counter "\n\{key} = " text
+
+-- The fixture allocates under 1 MB and starts `placement`, which allocates
+-- over 25 MB.
+test "regions: the profile is of the program, and of no program it starts" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    let child = "\{w}/child"
+    expectAll [
+      build (fixture "placement") child,
+      profiled
+        [fixture "starts", "-o", file, "--", child]
+        (_ => expectAll [
+          labelFail
+            "what the program allocated"
+            (expectLessThan 4000000 (placementNumber "allocated" file)),
+          labelFail
+            "the most its heap held"
+            (expectLessThan 8000000 (placementNumber "heap" file)),
+        ]),
+    ])
+
+-- A call of `scratch` has 16 regions open around it in the run that opens
+-- one at every function, so the run that measures it is a later one.
+test "regions: the profile measures a function that is under more than 16 others" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    profiled
+      [fixture "chain", "-o", file]
+      (_ =>
+        labelFail
+          "the placement"
+          (expectEqual ["\"chain.scratch\""] (placedIn file))))
+
+-- `outer` is chosen with `shared`, which then holds what made `outer` worth a
+-- region; `only` is under `outer` in every call.
+test "regions: the profile chooses again when a chosen function's regions fall short" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    profiled
+      [fixture "lost", "-o", file]
+      (_ =>
+        labelFail
+          "the placement"
+          (expectEqual ["\"lost.shared\"", "\"lost.only\""] (placedIn file))))
+
+-- `outer` and `middle` fall short together, with `inner` open inside them.
+-- `middle` is inside `outer`, so it goes first, and the regions of `outer`
+-- then hold what `middle` built.
+test "regions: of two chosen functions that fall short, the profile drops the inner one first" = withScratchDir
+  (w =>
+    let file = "\{w}/placement.toml"
+    profiled
+      [fixture "nested_short", "-o", file]
+      (_ =>
+        labelFail
+          "the placement"
+          (expectEqual
+            ["\"nested_short.outer\"", "\"nested_short.inner\""]
+            (placedIn file))))
+
+-- The program ends inside `run`, whose region is then never closed.
+test "regions: the profile names a function the program ended inside" = withScratchDir
+  (w =>
+    profiled
+      [fixture "unclosed", "-o", "\{w}/placement.toml"]
+      (out =>
+        labelFail
+          "what it says of `run`"
+          (expectTextContainsAll
+            [
+              "left out, with no region closed in the run: the program ended inside their calls, or did not call them there: unclosed.run",
+            ]
+            out)))
+
+-- A module is named after its file, and its functions after it: a space in
+-- the name stands in a placement, and a comma would part one name into two.
+test "regions: the profile of a file whose name a placement can hold, and of one whose name it cannot" = withScratchDir
+  (w =>
+    let spaced = "\{w}/my prog.mdk"
+    let parted = "\{w}/a,b.mdk"
+    let bin = "\{w}/placed"
+    let entry = fixture "placement"
+    match (copyFile entry spaced, copyFile entry parted)
+      (Ok (), Ok ()) => expectAll [
+        profiled
+          [spaced]
+          (_ =>
+            labelFail
+              "the placement beside the entry"
+              (expectEqual
+                ["\"my prog.both\""]
+                (placedIn "\{w}/my prog.regions.toml"))),
+        verbOk "the build that reads it" ["build", spaced, "-o", bin],
+        whereOffered
+          [bin]
+          (_ => withCounters bin modeEnv (err =>
+            labelFail
+              "regions of `both`"
+              (expectEqual
+                400
+                (counter "regions-site my prog.both: regions " err)))),
+        profiled
+          [parted, "-o", "\{w}/parted.toml"]
+          (out =>
+            labelFail
+              "what it says of the names with a comma"
+              (expectTextContainsAll
+                [
+                  "left out, with a name no placement holds (a comma, a `*`, a tab, a space at an end, or 511 bytes or more): a,b.",
+                ]
+                out)),
+      ]
+      _ => fail "could not copy the fixture")

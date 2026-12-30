@@ -1,0 +1,762 @@
+-- Sibling test module for `compiler/tools/regions_cmd.mdk` ([P-TEST-SIBLING]):
+-- what the verb reads from a run's report and how it chooses the sites.  The
+-- verb's own runs are `test/regions_test.mdk`'s.
+import driver.region_placement.{PlacedSite(..), Placement(..)}
+import list.{drop}
+import string.{contains, join, unlines}
+import support.ordmap.{OrdMap, omEmpty, omFromNames, omFromPairs, omLookup}
+import test.{
+  expectAll, expectEach, expectEqual, expectFalse, expectTextContainsAll,
+  expectTrue, fail, labelFail
+}
+import tools.regions_cmd.{
+  CensusRow(..),
+  Limits(..),
+  Measured(..),
+  Profile(..),
+  Settled(..),
+  SiteExit(..),
+  candidateSites,
+  censusRows,
+  chosenSites,
+  copiedShare,
+  differs,
+  eligibleSites,
+  keptSites,
+  limitsFor,
+  measuredExits,
+  namesOf,
+  placedSite,
+  profileLines,
+  programCounts,
+  reenteredSites,
+  settledSites,
+  siteExits,
+  sitesWithin,
+}
+
+-- A census row of a site never entered again inside itself.
+row : String -> Int -> Int -> Int -> Int -> CensusRow
+row site calls bytes largest outermost = CensusRow {
+  crSite = site,
+  crCalls = calls,
+  crBytes = bytes,
+  crLargest = largest,
+  crOutermost = outermost,
+  crDeepest = 1,
+}
+
+exit : Int -> Int -> Int -> Int -> SiteExit
+exit regions arena copied alone = SiteExit {
+  seRegions = regions,
+  seArena = arena,
+  seCopied = copied,
+  seAlone = alone,
+  seSkipped = 0,
+}
+
+report : String
+report =
+  """
+regions-census app.handle: calls 400, bytes 64000000 (largest 163840), outermost 0, deepest 1
+regions-census 4: calls 2, bytes 900 (largest 500), outermost 0, deepest 1
+regions-census $row20:core::Mappable|List|map: calls 9, bytes 9000 (largest 1000), outermost 0, deepest 1
+regions-census app.walk/go$app$walk$0$lb: calls 3, bytes 6000 (largest 2048), outermost 6000, deepest 7
+regions-site app.handle: regions 400, arena bytes 64000000 (largest 160000), copied out 640000, close 0.004 s, alone 70000000, skipped 0
+regions-site app.under: regions 0, arena bytes 0 (largest 0), copied out 0, close 0.000 s, alone 0, skipped 12
+a line of the program's own
+regions-program: allocated 65608032, heap 58658816
+"""
+
+test "a census gives the functions of the source" =
+  expectEqual
+    [
+      row "app.handle" 400 64000000 163840 0,
+      { row "app.walk/go$app$walk$0$lb" 3 6000 2048 6000 | crDeepest = 7 },
+    ]
+    (censusRows report)
+
+test "the program's line" = expectEach [
+  (
+    "what it allocated and the most its heap held",
+    expectEqual (Some (65608032, 58658816)) (programCounts report),
+  ),
+  (
+    "no line",
+    expectEqual
+      None
+      (programCounts
+        "regions-census a.f: calls 1, bytes 2 (largest 2), outermost 2, deepest 1\n"),
+  ),
+]
+
+test "a site's regions, what they held, what their exits copied out, and its calls that opened none" =
+  expectEqual
+    (omFromPairs
+      [
+        ("app.handle", exit 400 64000000 640000 70000000),
+        ("app.under", { exit 0 0 0 0 | seSkipped = 12 }),
+      ]
+      omEmpty)
+    (siteExits report)
+
+test "the budget is an eighth of the heap, and a mebibyte or more" = expectEach
+  [
+    ("a small program", expectEqual 1048576 (limitsFor 4000000).lmBudget),
+    ("a large one", expectEqual 100000000 (limitsFor 800000000).lmBudget),
+  ]
+
+limits : Limits
+limits = Limits {
+  lmBudget = 1000000,
+  lmFloor = 1024,
+  lmSurvival = 200,
+  lmShare = 5,
+}
+
+censused : List CensusRow
+censused = [
+  row "a.fits" 10 20480 4096 0,
+  row "a.atTheLimits" 1 1024 1000000 0,
+  row "a.overTheBudget" 10 20480 1000001 0,
+  row "a.underTheFloor" 10 10230 4096 0,
+  row "a.neverReturned" 0 0 0 0,
+  { row "a.enteredAgain" 10 20480 4096 0 | crDeepest = 2 },
+  { row "a.smallAndEnteredAgain" 10 10230 4096 0 | crDeepest = 900 },
+]
+
+test "a region is tried where calls allocate enough, never too much, and the function was not entered again" =
+  expectEqual
+    ["a.fits", "a.atTheLimits"]
+    (namesOf (eligibleSites limits censused))
+
+test "the functions left out for being entered again are the ones a region would otherwise be tried at" =
+  expectEqual ["a.enteredAgain"] (namesOf (reenteredSites limits censused))
+
+test "the share a site's regions copied out is of what its regions held" = expectEach
+  [
+    (
+      "a tenth",
+      expectEqual
+        (Some 100)
+        (copiedShare limits 1000000 (exit 10 9000 2000 20000)),
+    ),
+    (
+      "more than it held, by regions inside regions",
+      expectEqual
+        (Some 13000)
+        (copiedShare limits 1000000 (exit 10 9000 260000 20000)),
+    ),
+    (
+      "its regions held under the floor each",
+      expectEqual None (copiedShare limits 1000000 (exit 10 9000 0 10230)),
+    ),
+    (
+      "its regions held under the share together",
+      expectEqual None (copiedShare limits 1000000 (exit 2 4999 0 4999)),
+    ),
+    (
+      "at the floor and at the share",
+      expectEqual (Some 0) (copiedShare limits 1000000 (exit 4 5000 0 5000)),
+    ),
+    (
+      "no region opened",
+      expectEqual None (copiedShare limits 1000000 (exit 0 0 0 0)),
+    ),
+  ]
+
+test "a candidate's regions held enough and copied out the survival share or less" =
+  let exits =
+    omFromPairs
+      [
+        ("a.frees", exit 10 20000 4000 20000),
+        ("a.keeps", exit 10 20000 4020 20000),
+        -- the collector handed its calls much, and its arenas held little
+        ("a.largeCells", exit 10 2560 0 2560),
+        ("a.closed", exit 0 0 0 0),
+      ]
+      omEmpty
+  let rows = [
+    row "a.frees" 10 20000 4096 0,
+    row "a.keeps" 10 20000 4096 0,
+    row "a.largeCells" 10 90000000 4096 0,
+    row "a.closed" 10 20000 4096 0,
+    row "a.noLine" 10 20000 4096 0,
+  ]
+  expectEqual ["a.frees"] (namesOf (candidateSites limits 1000000 exits rows))
+
+test "the placement: candidates by what they allocate outside the others" =
+  let candidates = omFromNames ["a.outer", "a.inner", "a.small"] omEmpty
+  let rows = [
+    row "a.small" 5 4999 1000 4999,
+    row "a.inner" 100 500000 6000 0,
+    row "a.outer" 10 600000 70000 600000,
+    row "a.second" 10 5000 500 5000,
+    row "a.notACandidate" 10 900000 90000 900000,
+  ]
+  expectEqual ["a.outer"] (namesOf (chosenSites limits 1000000 candidates rows))
+
+test "the share is of the program's bytes, at the limit and under it; the largest first" =
+  let candidates = omFromNames ["a.at", "a.under", "a.over"] omEmpty
+  let rows = [
+    row "a.under" 1 4999 4999 4999,
+    row "a.at" 1 5000 5000 5000,
+    row "a.over" 1 9000 9000 9000,
+  ]
+  expectEqual
+    ["a.over", "a.at"]
+    (namesOf (chosenSites limits 1000000 candidates rows))
+
+test "a chosen site is kept when its own regions hold enough with the others open" =
+  let exits =
+    omFromPairs
+      [
+        ("a.holds", exit 10 20000 4000 20000),
+        ("a.atTheLimits", exit 4 5000 1000 5000),
+        -- a site inside it takes its cells
+        ("a.emptied", exit 100 5600 4000 900000),
+        ("a.underTheShare", exit 2 4999 0 4999),
+        ("a.keepsTooMuch", exit 10 20000 4020 20000),
+        ("a.closed", exit 0 0 0 0),
+      ]
+      omEmpty
+  let chosen =
+    map
+      (site => row site 10 20000 4096 20000)
+      [
+        "a.holds",
+        "a.atTheLimits",
+        "a.emptied",
+        "a.underTheShare",
+        "a.keepsTooMuch",
+        "a.closed",
+        "a.noLine",
+      ]
+  expectEqual
+    ["a.holds", "a.atTheLimits"]
+    (namesOf (keptSites limits 1000000 exits chosen))
+
+test "a placed site records the census's counts and what its regions held" =
+  let exits = omFromPairs [("a.outer", exit 10 550000 12000 580000)] omEmpty
+  let unopened = placedSite exits (row "a.other" 1 9 9 9)
+  expectEach [
+    (
+      "a site the placement's run opened",
+      expectEqual
+        PlacedSite {
+          psFunction = "a.outer",
+          psCalls = 10,
+          psLargest = 70000,
+          psHeld = 550000,
+          psCopied = 12000,
+        }
+        (placedSite exits (row "a.outer" 10 700000 70000 600000)),
+    ),
+    (
+      "one it did not",
+      expectEqual (0, 0) (unopened.psHeld, unopened.psCopied),
+    ),
+  ]
+
+test "the names of a run are the largest sites that fit" =
+  let rows =
+    [row "a.one" 1 10 1 0, row "a.three" 1 30 1 0, row "a.two" 1 20 1 0]
+  let names limit = namesOf (sitesWithin limit rows)
+  expectEach [
+    ("all", expectEqual ["a.three", "a.two", "a.one"] (names 1000)),
+    ("two", expectEqual ["a.three", "a.two"] (names 14)),
+    ("none", expectEqual [] (names 3)),
+  ]
+
+test "two runs differ at a twentieth" = expectEach [
+  ("the same", expectFalse (differs 1000 1000)),
+  ("under a twentieth", expectFalse (differs 1000 1049)),
+  ("over it", expectTrue (differs 1000 1060)),
+  ("either way round", expectTrue (differs 1060 1000)),
+]
+
+found : List PlacedSite -> Int -> Profile
+found sites again = Profile {
+  pfPlacement = Placement {
+    plProgram = "app/main.mdk",
+    plArguments = [],
+    plAllocated = 1000000,
+    plHeap = 9000000,
+    plBudget = 1125000,
+    plFloor = 1024,
+    plSurvival = 200,
+    plShare = 5,
+    plSites = sites,
+  },
+  pfCalled = 40,
+  pfEligible = 12,
+  pfCandidates = 3,
+  pfReentered = [],
+  pfUnmeasured = [],
+  pfUnnamed = [],
+  pfUnclosed = [],
+  pfShort = [],
+  pfRegions = 400,
+  pfAllocatedAgain = again,
+}
+
+test "what the verb prints" =
+  let site = PlacedSite {
+    psFunction = "app.handle",
+    psCalls = 400,
+    psLargest = 163840,
+    psHeld = 600000,
+    psCopied = 9000,
+  }
+  let lines profile = unlines (profileLines profile "app/main.regions.toml")
+  let text sites again = lines (found sites again)
+  let seven = ["a.a", "a.b", "a.c", "a.d", "a.e", "a.f", "a.g"]
+  expectEach [
+    (
+      "a placement",
+      expectTextContainsAll
+        [
+          "app/main.mdk: 1000000 bytes allocated, in a heap that held 9000000 at most",
+          "functions called: 40; with calls of 1024 bytes or more on average and never over 1125000: 12; of those, with regions that held 1024 bytes or more each",
+          "or less: 3; placed, as the ones that still do with the others open: 1",
+          "        600000        9000       400        163840  app.handle",
+          "opened 400 regions, which held 600000 of the 1000000 bytes it allocated (600 thousandths) and copied 9000 out",
+          "wrote app/main.regions.toml",
+        ]
+        (text [site] 1000000),
+    ),
+    (
+      "no site",
+      expectTextContainsAll
+        ["no function is placed", "wrote app/main.regions.toml"]
+        (text [] 1000000),
+    ),
+    (
+      "runs that differ",
+      expectTextContainsAll
+        [
+          "note: the runs differ: one allocated 1000000 bytes and another 2000000",
+        ]
+        (text [site] 2000000),
+    ),
+    (
+      "runs that agree say nothing of it",
+      expectFalse (contains "note:" (text [site] 1000000)),
+    ),
+    (
+      "functions entered again",
+      expectTextContainsAll
+        [
+          "left out, entered again inside a call of themselves: a.a, a.b, a.c, a.d, a.e and 2 more",
+        ]
+        (lines { found [site] 1000000 | pfReentered = seven }),
+    ),
+    (
+      "functions no run measured",
+      expectTextContainsAll
+        [
+          "left out, not measured, since 16 regions were open around some of their calls in each run that listed them: a.a, a.b",
+        ]
+        (lines { found [site] 1000000 | pfUnmeasured = ["a.a", "a.b"] }),
+    ),
+    (
+      "functions with a name no placement holds",
+      expectTextContainsAll
+        [
+          "left out, with a name no placement holds (a comma, a `*`, a tab, a space at an end, or 511 bytes or more): a,b.work",
+        ]
+        (lines { found [site] 1000000 | pfUnnamed = ["a,b.work"] }),
+    ),
+    (
+      "functions the program ended inside",
+      expectTextContainsAll
+        [
+          "left out, with no region closed in the run: the program ended inside their calls, or did not call them there: a.run",
+        ]
+        (lines { found [site] 1000000 | pfUnclosed = ["a.run"] }),
+    ),
+    (
+      "rounds that did not settle",
+      expectTextContainsAll
+        [
+          "note: the choice did not settle in 8 rounds: the figures above are of a run that also had regions at these, which fell short there, and no function their calls cover was tried: a.a, a.b",
+        ]
+        (lines { found [site] 1000000 | pfShort = ["a.a", "a.b"] }),
+    ),
+    (
+      "none left out says nothing of it",
+      expectFalse (contains "left out" (text [site] 1000000)),
+    ),
+  ]
+
+-- The runs of a profile, written out: the run of round `n` answers with the
+-- `n`-th report when it is asked for the sites written beside it, and fails
+-- when it is asked for others or for a round that is not written.
+scripted : List (List String, String) ->
+  Int ->
+  List CensusRow ->
+  <IO> Result String String
+scripted rounds round sites = match drop (round - 1) rounds
+  (expected, text) :: _ =>
+    if namesOf sites == expected then
+      Ok text
+    else
+      Err "round \{intToString round} was asked for \{join "," (namesOf sites)}"
+  [] => Err "a round \{intToString round} was made"
+
+siteLine : String -> SiteExit -> String
+siteLine site e =
+  let n = intToString
+  "regions-site \{site}: regions \{n e.seRegions}, arena bytes \{n e.seArena} (largest 1), copied out \{n e.seCopied}, close 0.001 s, alone \{n e.seAlone}, skipped \{n e.seSkipped}"
+
+censusLine : String -> Int -> String
+censusLine site outermost =
+  let n = intToString
+  "regions-census \{site}: calls 10, bytes 600000 (largest 4096), outermost \{n outermost}, deepest 1"
+
+eligible : List String -> List CensusRow
+eligible = map (site => row site 10 20000 4096 0)
+
+-- What a profile's measuring runs found: the counts, the sites with a call
+-- no run opened a region for, and the sites that closed none.
+measuredParts : Result String Measured ->
+  Result String (OrdMap SiteExit, List String, List String)
+measuredParts =
+  map ((m : Measured) => (m.meExits, namesOf m.meSkipped, namesOf m.meUnclosed))
+
+test "a site with calls that opened no region is measured in a later run, with the others like it; one with no line closed none" =
+  let outer = exit 10 9000 100 50000
+  let mid = exit 10 10000 0 40000
+  let deep = exit 10 10000 0 10000
+  let rounds = [
+    (
+      ["a.outer", "a.mid", "a.deep", "a.uncalled"],
+      unlines [
+        siteLine "a.outer" outer,
+        siteLine "a.mid" { exit 7 7000 0 30000 | seSkipped = 3 },
+        siteLine "a.deep" { exit 0 0 0 0 | seSkipped = 10 },
+      ],
+    ),
+    (
+      ["a.mid", "a.deep"],
+      unlines [
+        siteLine "a.mid" mid,
+        siteLine "a.deep" { exit 8 8000 0 8000 | seSkipped = 2 },
+      ],
+    ),
+    (["a.deep"], siteLine "a.deep" deep),
+  ]
+  expectEqual
+    (Ok (
+      omFromPairs
+        [("a.outer", outer), ("a.mid", mid), ("a.deep", deep)]
+        omEmpty,
+      [],
+      ["a.uncalled"],
+    ))
+    (measuredParts
+      (measuredExits
+        (scripted rounds)
+        (eligible ["a.outer", "a.mid", "a.deep", "a.uncalled"])))
+
+test "the runs end when one measures no site more, and the sites left are named" =
+  let lacking = { exit 3 3000 0 3000 | seSkipped = 5 }
+  let both = unlines [siteLine "a.deep" lacking, siteLine "a.deeper" lacking]
+  let rounds = [
+    (
+      ["a.outer", "a.deep", "a.deeper"],
+      unlines [siteLine "a.outer" (exit 10 9000 100 50000), both],
+    ),
+    (["a.deep", "a.deeper"], both),
+  ]
+  expectEqual
+    (Ok (
+      omFromPairs [("a.outer", exit 10 9000 100 50000)] omEmpty,
+      ["a.deep", "a.deeper"],
+      [],
+    ))
+    (measuredParts
+      (measuredExits
+        (scripted rounds)
+        (eligible ["a.outer", "a.deep", "a.deeper"])))
+
+-- Ten sites, each measured a round after the one before it.
+test "a profile makes eight runs for its measures at most" =
+  let name i = "a.s\{intToString i}"
+  let round k = (
+    map name [k..=10],
+    unlines
+      (map
+        (i => siteLine (name i) { exit 1 2000 0 2000 |
+          seSkipped = if i == k then 0 else 1,
+        })
+        [k..=10]),
+  )
+  let measured =
+    measuredExits (scripted (map round [1..=8])) (eligible (map name [1..=10]))
+  match measuredParts measured
+    Err why => fail why
+    Ok (_, left, _) => expectEqual ["a.s9", "a.s10"] left
+
+settledNames : Result String Settled -> Result String (List String, Option Int)
+settledNames = map ((s : Settled) => (namesOf s.stSites, s.stAllocated))
+
+test "a chosen site that falls short is no candidate in the next round, and one it covered is chosen" =
+  let listed = scripted [
+    (
+      ["a.outer", "a.shared", "a.only"],
+      unlines [
+        censusLine "a.outer" 600000,
+        censusLine "a.shared" 100000,
+        censusLine "a.only" 0,
+        "regions-program: allocated 1000000, heap 9000000",
+      ],
+    ),
+    (
+      ["a.shared", "a.only"],
+      unlines [
+        censusLine "a.only" 200000,
+        censusLine "a.shared" 400000,
+        "regions-program: allocated 1010000, heap 9000000",
+      ],
+    ),
+  ]
+  let only = exit 10 200000 0 200000
+  let shared = siteLine "a.shared" (exit 30 400000 0 400000)
+  let opened = scripted
+    [
+      (
+        ["a.outer", "a.shared"],
+        -- with `shared` open, `outer` copies out two thirds of what it holds
+        unlines [siteLine "a.outer" (exit 10 300000 200000 300000), shared],
+      ),
+      (["a.shared", "a.only"], unlines [shared, siteLine "a.only" only]),
+    ]
+  let settled =
+    settledSites
+      listed
+      (_ => scripted [])
+      opened
+      limits
+      1000000
+      (eligible ["a.outer", "a.shared", "a.only"])
+  expectAll [
+    labelFail
+      "the sites, and the bytes of the last census"
+      (expectEqual
+        (Ok (["a.shared", "a.only"], Some 1010000))
+        (settledNames settled)),
+    labelFail
+      "the counts are the last run's"
+      (expectEqual
+        (Ok (Some only))
+        (map ((s : Settled) => omLookup "a.only" s.stExits) settled)),
+  ]
+
+test "no run is made without a site to make it for" = expectEach [
+  (
+    "no candidate",
+    expectEqual
+      (Ok ([], None))
+      (settledNames
+        (settledSites
+          (scripted [])
+          (_ => scripted [])
+          (scripted [])
+          limits
+          1000000
+          [])),
+  ),
+  (
+    "candidates that allocate too little outside one another",
+    expectEqual
+      (Ok ([], Some 1000000))
+      (settledNames
+        (settledSites
+          (scripted [
+            (
+              ["a.small"],
+              unlines [
+                censusLine "a.small" 4999,
+                "regions-program: allocated 1000000, heap 9000000",
+              ],
+            ),
+          ])
+          (_ => scripted [])
+          (scripted [])
+          limits
+          1000000
+          (eligible ["a.small"]))),
+  ),
+]
+
+-- A run with regions whose arenas hold under the share at [short] and enough
+-- at [held].
+openedAt : List String -> List String -> String
+openedAt short held =
+  unlines
+    (map (site => siteLine site (exit 10 3000 0 300000)) short
+      ++ map (site => siteLine site (exit 10 400000 0 400000)) held)
+
+program : String
+program = "regions-program: allocated 1000000, heap 9000000"
+
+test "of the sites that fall short in one run, the one inside another goes first, and the outer is judged again" =
+  let listed = scripted
+    [
+      (
+        ["a.outer", "a.middle", "a.inner"],
+        unlines [
+          censusLine "a.outer" 600000,
+          censusLine "a.middle" 200000,
+          censusLine "a.inner" 100000,
+          program,
+        ],
+      ),
+      (
+        ["a.outer", "a.inner"],
+        unlines
+          [censusLine "a.outer" 600000, censusLine "a.inner" 100000, program],
+      ),
+    ]
+  -- `middle` has calls inside `outer`, and `outer` none inside `middle`
+  let inside = scripted [
+    (
+      ["a.outer", "a.middle"],
+      unlines [censusLine "a.outer" 600000, censusLine "a.middle" 200000],
+    ),
+  ]
+  let opened = scripted [
+    (
+      ["a.outer", "a.middle", "a.inner"],
+      openedAt ["a.outer", "a.middle"] ["a.inner"],
+    ),
+    (["a.outer", "a.inner"], openedAt [] ["a.outer", "a.inner"]),
+  ]
+  expectEqual
+    (Ok (["a.outer", "a.inner"], Some 1000000))
+    (settledNames
+      (settledSites
+        listed
+        (_ => inside)
+        opened
+        limits
+        1000000
+        (eligible ["a.outer", "a.middle", "a.inner"])))
+
+test "sites that fall short with no call of one inside another go together" =
+  let listed = scripted [
+    (
+      ["a.x", "a.y", "a.z"],
+      unlines [
+        censusLine "a.x" 300000,
+        censusLine "a.y" 200000,
+        censusLine "a.z" 100000,
+        program,
+      ],
+    ),
+    (["a.z"], unlines [censusLine "a.z" 100000, program]),
+  ]
+  let inside = scripted [
+    (["a.x", "a.y"], unlines [censusLine "a.x" 600000, censusLine "a.y" 600000]),
+  ]
+  let opened = scripted [
+    (["a.x", "a.y", "a.z"], openedAt ["a.x", "a.y"] ["a.z"]),
+    (["a.z"], openedAt [] ["a.z"]),
+  ]
+  expectEqual
+    (Ok (["a.z"], Some 1000000))
+    (settledNames
+      (settledSites
+        listed
+        (_ => inside)
+        opened
+        limits
+        1000000
+        (eligible ["a.x", "a.y", "a.z"])))
+
+-- Ten sites, the first of each round falling short in it.
+test "the rounds end after eight, without the sites that fell short in the eighth" =
+  let name i = "a.s\{intToString i}"
+  let census k = (
+    map name [k..=10],
+    unlines
+      (map (i => censusLine (name i) ((20 - i) * 10000)) [k..=10] ++ [program]),
+  )
+  let run k = (map name [k..=10], openedAt [name k] (map name [k + 1..=10]))
+  let settled =
+    settledSites
+      (scripted (map census [1..=8]))
+      (_ => scripted [])
+      (scripted (map run [1..=8]))
+      limits
+      1000000
+      (eligible (map name [1..=10]))
+  expectEqual
+    (Ok (["a.s9", "a.s10"], ["a.s8"]))
+    (map ((s : Settled) => (namesOf s.stSites, namesOf s.stShort)) settled)
+
+-- `oo` holds `mm`, which holds `ii`, and all three fall short with `jj` open
+-- inside them.  `ii` goes first, then `oo`, which the regions of `mm` empty.
+test "of three sites that fall short one inside another, the innermost goes first" =
+  let listed = scripted
+    [
+      (
+        ["a.oo", "a.mm", "a.ii", "a.jj"],
+        unlines [
+          censusLine "a.oo" 400000,
+          censusLine "a.mm" 300000,
+          censusLine "a.ii" 200000,
+          censusLine "a.jj" 100000,
+          program,
+        ],
+      ),
+      (
+        ["a.oo", "a.mm", "a.jj"],
+        unlines [
+          censusLine "a.oo" 400000,
+          censusLine "a.mm" 300000,
+          censusLine "a.jj" 100000,
+          program,
+        ],
+      ),
+      (
+        ["a.mm", "a.jj"],
+        unlines [censusLine "a.mm" 300000, censusLine "a.jj" 100000, program],
+      ),
+    ]
+  -- The levels of the first round: `mm` and `ii` have calls inside another
+  -- of the three, and of those two `ii` alone has.
+  let levels = scripted [
+    (
+      ["a.oo", "a.mm", "a.ii"],
+      unlines [
+        censusLine "a.oo" 600000,
+        censusLine "a.mm" 200000,
+        censusLine "a.ii" 100000,
+      ],
+    ),
+    (
+      ["a.mm", "a.ii"],
+      unlines [censusLine "a.mm" 600000, censusLine "a.ii" 100000],
+    ),
+  ]
+  let inside round = if round == 1 then levels else scripted []
+  let opened = scripted [
+    (
+      ["a.oo", "a.mm", "a.ii", "a.jj"],
+      openedAt ["a.oo", "a.mm", "a.ii"] ["a.jj"],
+    ),
+    (["a.oo", "a.mm", "a.jj"], openedAt ["a.oo"] ["a.mm", "a.jj"]),
+    (["a.mm", "a.jj"], openedAt [] ["a.mm", "a.jj"]),
+  ]
+  expectEqual
+    (Ok (["a.mm", "a.jj"], Some 1000000))
+    (settledNames
+      (settledSites
+        listed
+        inside
+        opened
+        limits
+        1000000
+        (eligible ["a.oo", "a.mm", "a.ii", "a.jj"])))
