@@ -132,7 +132,7 @@ mergeRanked (x :: xs) (y :: ys) =
 -- a miss, so bumping is always safe and never needs a cache purge.  Shards from
 -- before the sexp codec (version 2, JSON) fail at the first byte.
 cacheFormatVersion : Int
-cacheFormatVersion = 5
+cacheFormatVersion = 7
 
 -- ── content hashing ──────────────────────────────────────────────────────────
 -- The key on which a hit is decided: the 64-bit word-wide digest of the source
@@ -562,7 +562,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 7)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -661,7 +661,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 7)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))

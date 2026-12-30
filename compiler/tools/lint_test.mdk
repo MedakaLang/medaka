@@ -302,7 +302,7 @@ test "lint cache rejects pre-sexp format and mismatched identity" =
   let shard = encodeEntry "s" sampleEntry
   let old =
     "{\"version\":2,\"stamp\":\"s\",\"path\":\"p\",\"hash\":\"h\",\"findings\":[],\"dupOccs\":[],\"directives\":[]}"
-  let nextVersion = replaceFirst "(6 " "(7 " shard
+  let nextVersion = replaceFirst "(7 " "(8 " shard
   expectEach [
     (
       "round trip",
