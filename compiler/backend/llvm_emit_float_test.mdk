@@ -142,6 +142,8 @@ test "a computed Float stored three times is boxed once" =
   expectAll [expectEqual [6.0, 6.0, 6.0] !last, expectLessThan 145.0 bytes]
 
 keepLarger : Float -> List Float -> Float
+-- the tests below measure this self-recursive shape, which `fold` is not
+-- lint-disable-next-line rule-list-recursion
 keepLarger best [] = best
 -- `max` would be a call, which takes both as words
 -- lint-disable-next-line rule-if-max-min
