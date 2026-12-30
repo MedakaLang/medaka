@@ -101,12 +101,10 @@ ptag (PTuple _) = "PTuple (W7)"
 ptag (PCons _ _) = "PCons (list — W7)"
 ptag (PList _) = "PList (list — W7)"
 ptag (PAs _ _ _ _) = "PAs"
--- #380 (first half): without this arm a range-shaped residual gap fell to `_ = "?"` and
--- named no construct — which is why the #379 ledger rows read `… literal): ?`.
 ptag (PRng _ _ _) = "PRng"
 ptag _ = "?"
 
--- the W3 scope wall: any out-of-slice node lands here (an explicit hard stop).
+-- a stop at a construct this emitter has no lowering for
 export
 gap : String -> a
 gap msg = panic ("wasm_emit gap — " ++ msg)

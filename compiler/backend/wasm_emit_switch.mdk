@@ -138,12 +138,8 @@ conSwitchBodies bodies = flatMap ("end" :: _) bodies ++ ["end"]
 export
 switchFieldOccs : Prog -> List String -> CHead -> List (List String)
 switchFieldOccs prog svRead h =
-  -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
-  -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
-  -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
-  --
-  -- `typeNameW` records a use of the type, which a constructor with no fields need not
-  -- have in the module.
+  -- the head names the cell, since a program's own `Cons` shares the list's bare name
+  -- (`headCtorStructName`)
   let field =
     i =>
       let struct = typeNameW prog (headCtorStructName prog h)
@@ -154,12 +150,8 @@ switchFieldOccs prog svRead h =
         ]
   map field (range 0 (snd (conHeadInfoUnsafe prog h)))
 
--- ordinal → the branch that fills that br_table slot, built ONCE per switch (#381).
--- The tower walks every ordinal slot 0..n-1; re-scanning the whole
--- branch list per slot (`branchForOrdinal`) calling `ctorOrdinal` per branch is O(slots ×
--- branches) even with `ctorOrdinal` memoized.  Keyed by the ordinal rendered as a
--- string (`OrdMap` is String-keyed).  The `omHasKey` guard keeps the FIRST branch on
--- a duplicate ordinal, matching the old left-to-right `branchForOrdinal` scan.
+-- each ordinal's branch, the first where two have one; a table, because the tower reads
+-- every ordinal
 export
 branchOrdMapW : Prog -> List CTBranch -> OrdMap CTBranch
 branchOrdMapW prog bs = branchOrdMapGoW prog bs omEmpty
@@ -168,8 +160,6 @@ branchOrdMapGoW : Prog -> List CTBranch -> OrdMap CTBranch -> OrdMap CTBranch
 branchOrdMapGoW _ [] m = m
 branchOrdMapGoW prog ((CTBranch h sub) :: rest) m = match conHeadInfo h
   Some _ =>
-    -- #712/S0: key off the HEAD (ordinalOfHead), so a built-in `HCons`/`HNil` keeps
-    -- its reserved ordinal while a user `HCon "Cons"` gets its declaration-order one.
     let k = intToString (ordinalOfHead prog h)
     branchOrdMapGoW prog rest (if omHasKey k m then
       m

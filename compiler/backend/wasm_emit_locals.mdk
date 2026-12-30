@@ -173,9 +173,8 @@ collectBindLocals : CBind -> List String
 collectBindLocals (CBind _ [CClause _ body] _ _) = collectExprLocals body
 collectBindLocals _ = []
 
--- Wasm requires every local declared in the function header.  Walk the body for
--- every `let`-bound / block-let-bound PVar AND (W3) every PATTERN-bound var in a
--- CDecision arm (the leaf re-match binds them into locals).
+-- The names a body binds, by `let` and by pattern.  A Wasm function declares its locals
+-- in its header.
 export
 collectExprLocals : CExpr -> List String
 collectExprLocals (CLet _ (PVar x _ _) e1 e2) =
@@ -208,12 +207,9 @@ collectExprLocals (CDecision scrut arms _) =
   collectExprLocals scrut ++ flatMap collectArmLocals arms
 collectExprLocals (CMatch scrut arms) =
   collectExprLocals scrut ++ flatMap collectArmLocals arms
--- W9: a CLetGroup's member NAMES are bound as closure locals at the use site (the
--- enclosing fn must declare them); the bindings' own clause locals belong to the
--- LIFTED fns, not here, so only the group body's locals are collected here.
--- P1: a group's FUNCTION members are lambda-lifted (their bodies declare their own
--- locals in their own lifted fn), but a nullary VALUE member's rhs is emitted INLINE at
--- the use site — so its locals must be declared HERE, in the enclosing function.
+-- The members are locals here, and so is what the value of a member without parameters
+-- binds, since that is emitted in line.  A member with parameters is a function of its
+-- own, which declares what it binds.
 collectExprLocals (CLetGroup binds body) =
   map bindName binds
     ++ flatMap collectLgValLocals binds
@@ -231,8 +227,6 @@ collectExprLocals (CLit _ | CVar _ _ | CLam _ _) = []
 collectFieldLocals : CField -> List String
 collectFieldLocals (CField _ _ value) = collectExprLocals value
 
--- P1: the inline-emitted locals of a group's nullary VALUE member (none for a function
--- member — that one is lifted).
 collectLgValLocals : CBind -> List String
 collectLgValLocals (CBind _ [CClause [] rhs] _ _) = collectExprLocals rhs
 collectLgValLocals _ = []
@@ -243,52 +237,48 @@ collectStmtLocals (CSLet _ (PVar x _ _) ex) = x :: collectExprLocals ex
 collectStmtLocals (CSLet _ pat ex) = patBinders pat ++ collectExprLocals ex
 collectStmtLocals (CSAssign _ ex) = collectExprLocals ex
 
--- The range/index/slice/record-update/array-extern/divisor-guard codegen uses
--- depth-keyed scratch locals ($__rli<d> etc.) with specific WAT types (i32 counters,
--- (ref $arr) array temps, (ref eq) accumulators).  Each site names its local through
--- `w7Local`, which records the name in the `w7Used` of the function being emitted,
--- and a function declares exactly the W7 locals its own body recorded.  A local is a
--- stack slot in every frame of its function on some engines (Firefox), so declaring
--- every W7 local in every function multiplied frame sizes and overflowed deep but
--- legitimate recursion (#3882).
+-- Scratch locals: the counters, arrays and accumulators of code that needs more than the
+-- operand stack, one a kind and nesting depth.  A function declares only those its body
+-- named, because a local takes stack in every frame of its function on some engines,
+-- and declaring all of them overflows deep recursion that is legitimate.
 
--- the `$`-prefixed name of the W7 scratch local `stem` at depth suffix `sfx`, recorded
--- as referenced by the function being emitted.
+-- the scratch local of this family at [depth], recorded as used by this function
 export
-w7Local : Prog -> WN.WasmGeneratedFamily -> Int -> String
-w7Local prog family depth =
+scratchLocal : Prog -> WN.WasmGeneratedFamily -> Int -> String
+scratchLocal prog family depth =
   let name = WN.wasmName (WN.WSyntheticLocal family depth)
   let ctx = progFnCtx prog
-  ctx.w7Used := omInsert name depth !ctx.w7Used
+  ctx.scratchUsed := omInsert name depth !ctx.scratchUsed
   "$" ++ name
 
--- The `(local …)` lines for the W7 locals the body emitted with [prog] recorded, in
--- depth-major then `w7LocalKinds` order.
+-- the declarations of the scratch locals the body emitted with [prog] named
 export
-w7LocalDecls : Prog -> List String
-w7LocalDecls prog =
-  let used = (progFnCtx prog).w7Used.value
+scratchLocalDecls : Prog -> List String
+scratchLocalDecls prog =
+  let used = (progFnCtx prog).scratchUsed.value
   if omSize used == 0 then
     []
   else
-    flatMap (d => w7LocalsAtDepth used d) (range 0 (1 + foldMaxI (values used)))
+    flatMap
+      (d => scratchLocalsAtDepth used d)
+      (range 0 (1 + foldMaxI (values used)))
 
-w7LocalsAtDepth : OrdMap Int -> Int -> List String
-w7LocalsAtDepth used d =
+scratchLocalsAtDepth : OrdMap Int -> Int -> List String
+scratchLocalsAtDepth used d =
   flatMap
     ((family, ty) =>
       let name = WN.wasmName (WN.WSyntheticLocal family d)
       if omHasKey name used then ["(local $\{name} \{ty})"] else [])
-    w7LocalKinds
+    scratchLocalKinds
 
 -- the divisor-guard scratch local of a concrete `/`/`%` at depth `d`.
 export
 divrLocal : Prog -> Int -> String
-divrLocal prog d = w7Local prog WN.W7Divr d
+divrLocal prog d = scratchLocal prog WN.W7Divr d
 
--- every W7 scratch local's name stem and WAT type, in declaration order.
-w7LocalKinds : List (WN.WasmGeneratedFamily, String)
-w7LocalKinds = [
+-- every family of scratch local and its type, in the order they are declared
+scratchLocalKinds : List (WN.WasmGeneratedFamily, String)
+scratchLocalKinds = [
   -- the scrutinee or focus a match stashes at its nesting depth, and the value of
   -- a pattern guard.
   (WN.WScratch, "(ref eq)"),
@@ -306,21 +296,19 @@ w7LocalKinds = [
   (WN.W7Sldst, "(ref null $arr)"),
   (WN.W7Sllo, "i32"),
   (WN.W7Sllen, "i32"),
-  -- W10 array-intrinsic-extern scratch (loop counter, size, result array, list cursor,
-  -- closure/init value) for arrayMake/arrayMakeWith/arrayFromList/arraySetUnsafe.
+  -- an array or byte-block extern's (`wasm_emit_extern_arrays.mdk`)
   (WN.W7Aexi, "i32"),
   (WN.W7Aexn, "i32"),
   (WN.W7Aexarr, "(ref null $arr)"),
   (WN.W7Aexlst, "(ref eq)"),
   (WN.W7Aexf, "(ref eq)"),
   (WN.W7Aexv, "(ref eq)"),
-  -- stage-B: i64 bit accumulator for floatToBytes64/bytesToFloat64 reinterpret.
   (WN.W7Aexbits, "i64"),
   -- the record/variant update base (emitUpdateCopy).
   (WN.W7Rub, "(ref eq)"),
   -- the argument array of an application whose head runs after it (emitLateHeadApp).
   (WN.W7Oargs, "(ref null $argarr)"),
-  -- B5: the i64 divisor-guard scratch for a concrete-Int `/`/`%`.
+  -- the divisor of an Int's `/` or `%`, tested before the division
   (WN.W7Divr, "i64"),
   (WN.WTrapOperand, "(ref eq)"),
 ]
@@ -416,7 +404,7 @@ maxIndexAtArm arm d = foldMaxI (map (e => maxIndexAt e d) (armChildren arm))
 -- the deepest switch nesting in a tree (each CTSwitch increments the emit depth by
 -- 1 for its subtrees; an arm body at a leaf is emitted at decision-depth + this).
 -- A constructor switch emits its default subtree inside the same tower as its
--- branches, one level deeper (`emitBrTableTower` at d+1); a literal switch emits
+-- branches, one level deeper (`emitConSwitchW`); a literal switch emits
 -- both at its own depth, so counting the default one level deeper covers both.
 treeSwitchNesting : CTree -> Int
 treeSwitchNesting (CTFail _) = 0
@@ -427,8 +415,8 @@ treeSwitchNesting (CTSwitch branches dft) =
   let bd = foldMaxI (map (b => treeSwitchNesting (branchSub b)) branches)
   1 + maxI bd (treeSwitchNesting dft)
 
--- P1: scratch depth of a group's nullary VALUE member's inline-emitted rhs (a function
--- member contributes nothing here — it is lifted).
+-- the depth of a group's value binding, which is evaluated in place; a function of the
+-- group is lifted and uses none
 maxIndexAtLgVal : CBind -> Int -> Int
 maxIndexAtLgVal (CBind _ [CClause [] rhs] _ _) d = maxIndexAt rhs d
 maxIndexAtLgVal _ d = d - 1

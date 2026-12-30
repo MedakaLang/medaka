@@ -33,11 +33,8 @@ import backend.wasm_emit_constants.{wConstClos}
 import backend.wasm_emit_lifted.{addLiftedNamed}
 import backend.wasm_emit_traps.{wasmTrap}
 
--- #2076: the wasm peer of `llvm_emit.mdk`'s `ffiSigOf`/`isFfiExtern` — the host
--- bindings of `name` when it is a USER-declared FFI extern.  Built from
--- `makeWasmEmitInput`'s rows (empty for every caller of `makeWasmEmitInput`).
--- Consulted by `emitAppRef`/`emitTailCallW`/`emitVarRefPlain` ahead of the
--- runtime extern families, as `DemandScope` resolves a name.
+-- The host binding of a foreign function the user declared.  A program's own name comes
+-- before a runtime extern's, as resolution has it.
 ffiBindsOfW : Prog -> String -> Option (List (String, String))
 ffiBindsOfW prog name = match omLookup name (progEmit prog).externFacts
   Some fact if fact.bindingKind == ForeignBinding => Some fact.hostBindings
@@ -47,11 +44,11 @@ export
 isFfiExternW : Prog -> String -> Bool
 isFfiExternW prog name = isSome (ffiBindsOfW prog name)
 
--- The plan's `jsffi` import for the user extern `name`, or the gap its
--- reference is.  `check --target` refuses a reached extern with no `js`
--- binding (T-TARGET-NO-BINDING), so only a lowering that skipped the target
--- check meets the last gap.  An `Array Int` result has no channel on either target
--- (compiler/FFI-ABI.md section 2.4), so wasm refuses it as native does.
+-- The plan's import for the foreign function [name], or the gap its reference is.
+-- `check --target` refuses one that is reached and has no `js` binding
+-- (T-TARGET-NO-BINDING), so only a lowering without that check meets the last gap.  An
+-- `Array Int` result crosses the boundary on neither target (`compiler/FFI-ABI.md`
+-- section 2.4).
 export
 jsImportForW : Prog -> String -> Result (List String) JsImport
 jsImportForW prog name = match selectedJsImport prog name
@@ -94,8 +91,7 @@ selectedJsImport prog name = match omLookup name (progEmit prog).externFacts
       fact.callableShape
   _ => None
 
--- A user extern named as a value: a captureless closure whose code unpacks its
--- arguments and calls the wrapper (the native peer is `emitFfiEtaClosure`).
+-- a foreign function as a value: a closure whose code calls the wrapper
 export
 emitFfiEtaW : Prog -> String -> List String
 emitFfiEtaW prog name = match jsImportForW prog name

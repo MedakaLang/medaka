@@ -17,7 +17,7 @@ import backend.wasm_emit_state.{WasmEmit(..)}
 import backend.wasm_emit_prog.{Prog(..)}
 import backend.wasm_emit_registry.{registerW}
 import backend.wasm_emit_calls.{CallEndW(..), callFnAtW}
-import backend.wasm_emit_locals.{w7Local}
+import backend.wasm_emit_locals.{scratchLocal}
 import backend.wasm_emit_literals.{strBytesW}
 
 -- the uses of code emitted outside any binding: coded traps and their helpers
@@ -55,15 +55,15 @@ trapOperands : Prog ->
   List String ->
   List String
 trapOperands prog d first second writeFirst =
-  let saved = w7Local prog WN.WTrapOperand d
+  let saved = scratchLocal prog WN.WTrapOperand d
   first
     ++ second
     ++ ["local.set " ++ saved]
     ++ writeFirst
     ++ ["local.get " ++ saved]
 
--- the non-exhaustive-match trap at [site]: one call of the shared helper when
--- located, today's unrolled line when not.
+-- the non-exhaustive-match trap at [site]: one call of the shared helper, or the plain
+-- line where the site is not known
 export
 wasmNonexhTrap : WasmEmit -> Int -> List String
 wasmNonexhTrap emit 0 = wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"
@@ -95,13 +95,9 @@ wasmFailTrap emit (VariantMiss l con) =
       ("variant update expects a value built by constructor " ++ con)
 wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
 
--- The WasmGC peer of the native traps: emit the same coded stderr line the interpreter
--- and medaka_rt.c produce — `runtime error [E-CODE]: <message>\n` — then `unreachable`.
--- The text is written to stderr through `$mdk_write_err_word`, its bytes packed into
--- i64 constants (`textWords`): no $str value, no data segment, no ref-mode
--- dependency, so the SAME helper works in scalar AND ref mode and only the byte
--- import (not the $str runtime) is forced.  `unreachable` is stack-polymorphic, so the
--- sequence validates as any result type (mirroring the bare `unreachable` it replaces).
+-- A coded error: the line `runtime error [E-CODE]: <message>` that every engine writes,
+-- on stderr, then `unreachable`.  The text goes out as i64 constants of packed bytes
+-- (`textWords`), so a trap needs no String of the program's and works in a scalar one.
 export
 trapWordInstr : WasmEmit -> Int -> List String
 trapWordInstr emit word =
@@ -154,12 +150,8 @@ wasmTrap : WasmEmit -> DiagCode -> String -> List String
 wasmTrap emit code msg =
   wasmTrapBytes emit "runtime error [\{code}]: \{msg}\n" ++ ["unreachable"]
 
--- #1787: a coded trap whose message carries a RUNTIME number -- the fixed bytes
--- either side of it are still streamed unrolled, and the value itself goes through
--- $mdk_write_err_int.  `valIns` must leave the number on the stack as a (ref eq)
--- Medaka Int; it is unboxed here.  Sets trapIntNeeded so the decimal runtime is
--- emitted (a fixed-text trap alone must not pull it in -- that would move every
--- existing wasm golden).
+-- A coded error whose message holds a number, which [valIns] leaves on the stack as an
+-- Int.  Only this kind of trap brings the decimal writer into the module.
 export
 wasmTrapNum : WasmEmit ->
   DiagCode ->
@@ -177,11 +169,8 @@ wasmTrapNum emit code before valIns after =
     ++ wasmTrapBytes emit "\{after}\n"
     ++ ["unreachable"]
 
--- B5: guard a concrete-Int div/mod divisor.  Stack in `[dividend:i64, divisor:i64]`;
--- stashes the divisor in `dloc`, traps with the coded [E-DIV-ZERO]/[E-MOD-ZERO] line if
--- it is zero, then restores `[dividend, divisor]` for the following i64.div_s/rem_s.
--- (The `if` has empty block type; the dividend rests untouched beneath it, and the
--- then-branch ends in `unreachable` so the branch is stack-polymorphic.)
+-- A dividend and a divisor are on the stack, and stay there; a divisor of zero stops the
+-- program.  [dloc] is an i64 local to keep the divisor in.
 export
 emitDivZeroGuard : WasmEmit -> String -> String -> Int -> List String
 emitDivZeroGuard emit op dloc site =

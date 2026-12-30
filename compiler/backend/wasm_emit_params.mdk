@@ -49,16 +49,9 @@ codeParamLoadsW : Int -> List String
 codeParamLoadsW arity =
   if WC.isDirectArity arity then [] else flatMap argLoadPosition (range 0 arity)
 
--- synthetic positional parameter names `$__wparg0 $__wparg1 …` (used for multi-clause
--- dispatch and as the uniform fn ABI param names).  The `__wparg` prefix is RESERVED:
--- a source pattern variable in a clause head (e.g. `unifyN (TFun a1 r1 b1) (TFun a2 r2
--- b2)` binds `a1`) must NOT collide with a sibling positional param's wasm local, or
--- its `local.set` clobbers a not-yet-read argument and a later field extract `ref.cast`
--- traps `illegal cast` (layer-11 bug: the second `TFun`'s value was destroyed by the
--- first clause head binding a var literally named `a1` into `$a1`).  Earlier these were
--- `$a0/$a1/…`, which a user var named `a1` aliased directly.  `gname` escapes any user
--- identifier spelled `__wparg<digits>` (mirrors the `self`/`args` reserved-name escape),
--- so the positional params are provably distinct from every clause-bound source var.
+-- A parameter: the source's own name, or a position where the clauses do not agree on
+-- one.  A position is named by a prefix that `gname` escapes in a source name, so no
+-- clause's binder shares a local with an argument that is still to be read.
 -- lint-disable-next-line rule-clone-type
 public export data WParam = WSource String | ParamPosition Int
 

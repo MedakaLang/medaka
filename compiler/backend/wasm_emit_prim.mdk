@@ -41,10 +41,8 @@ firstLineW : List String -> String
 firstLineW [] = ""
 firstLineW (line :: _) = line
 
--- Sign-extend the i64 on the stack from bit 62 — the `(x << 1) >> 1` pair that
--- mirrors native's tag/untag shift.  Only a fixed-width (`U8`/`U16`/`U32`) scalar
--- site still emits it, ahead of its mask, where it cannot change the kept low bits;
--- an `Int` site checks instead of wrapping (`intChkCall`).
+-- The i64 on the stack with bit 62 as its sign, which is an Int's own width.  Only
+-- fixed-width sites wrap this way: an `Int` site stops on overflow (`intChkCall`).
 export
 normInt64 : List String
 normInt64 = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
@@ -169,8 +167,7 @@ valueArithName "/" = "div"
 valueArithName "%" = "mod"
 valueArithName op = panic ("wasm A0: not a value-arith op '" ++ op ++ "'")
 
--- #305: the $mdk_value_* suffix for an ordering op.  Only `<`/`>`/`<=`/`>=` reach
--- the ordering arms — `==`/`/=` are routed to $mdk_value_eq(_num) before them.
+-- the `$mdk_value_*` helper of an ordering operator; `==` and `/=` have their own
 export
 valueRelName : String -> String
 valueRelName "<" = "lt"
@@ -197,16 +194,8 @@ wasmFloatCmp "<=" = "f64.le"
 wasmFloatCmp ">=" = "f64.ge"
 wasmFloatCmp op = panic ("wasm W8b: not a Float compare op '" ++ op ++ "'")
 
--- Ref-mode Int arithmetic/comparison over the box/unbox seam (layer-17 §2.1):
--- i64 throughout, so values outside +/-2^30 no longer truncate.  Division/modulo are
--- i64 signed (i64.div_s/i64.rem_s) — matching native's truncated-toward-zero div and
--- sign-of-dividend rem (medaka_rt.c).
---
--- Why there is no i32 peer: the ordering arms of emitValueCmpRef and
--- emitValueCmpNumRef cannot compare a 3-way -1/0/1 against 0, because that
--- derivation cannot express NaN's unorderedness.  They call the per-op IEEE
--- $mdk_value_lt/le/gt/ge(_num) instead, so every surviving caller is on
--- wasmBinOp64.
+-- The i64 instruction of an Int operator.  Division truncates toward zero and the
+-- remainder has the dividend's sign, as native's do.
 export
 wasmBinOp64 : Prog -> String -> String
 wasmBinOp64 _ "+" = "i64.add"

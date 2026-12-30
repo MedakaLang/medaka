@@ -26,12 +26,10 @@ indentCap = 16
 widestPad : String
 widestPad = joinWith "" (replicate indentCap "    ")
 
--- `indent` applied `d` times, but in ONE pass (#381).  The if/else chain emitters
--- `emitLitSwitchRef` and `emitLitSwitchTail` nest one level per arm, so indenting
--- each level's text as it returns would re-copy every line once per level above
--- it: O(arms²) line copies for one chain.  They thread the depth instead and pad
--- once here.  `indentBy d` is `indent` iterated d times, and `indentBy 0` is the
--- identity.
+-- `indent` applied [d] times in one pass.  A chain of tests nests one level an arm:
+-- indenting each level's text as it returns would copy every line once a level above it,
+-- so a chain (`emitLitSwitchW`) pass their depth down
+-- and pad here.
 export
 indentBy : Int -> List String -> List String
 indentBy d lines =

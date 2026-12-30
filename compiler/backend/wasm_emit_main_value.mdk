@@ -17,8 +17,7 @@ public export data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
 
 export
 printFor : Prog -> WTy -> List String
--- layer-17 §2.1: scalar values are uniformly i64 now.  Int prints directly; Bool is
--- an i64 0/1, so wrap to i32 for $mdk_print_bool.
+-- `$mdk_print_bool` takes an i32
 printFor prog WInt = ["    " ++ rtCallW prog "mdk_print_int" 1]
 printFor prog WBool =
   ["    i32.wrap_i64", "    " ++ rtCallW prog "mdk_print_bool" 1]
@@ -45,21 +44,15 @@ rawPrintKindW WBool64 = WBool
 rawPrintKindW WUnit64 = WUnit
 rawPrintKindW _ = WInt
 
--- W9b: a value main whose head function returns Unit (`println`, `print`, any
--- user/prelude Unit-returning wrapper: the head's return stamp) is a Unit main and
--- must NOT auto-print its result, or the Unit result would go to the Int printer
--- (a trailing `0`).
--- `cafs` maps each top-level nullary value binding still in scope to its body: a
--- reference to an unannotated CAF (`go = println "x"; main = go`) is Unit iff that
--- body is.  Following a CAF removes it from the map, so a cyclic chain ends False.
+-- Whether `main` answers Unit, so that nothing is printed for it: by the return stamp of
+-- the function it applies, or by following a top-level value without parameters ([cafs])
+-- to its body.  A value followed is dropped from the map, so a cycle ends at False.
 export
 mainBodyIsUnit : Prog -> OrdMap CExpr -> CExpr -> Bool
 mainBodyIsUnit prog _ (CApp f _ _) = match appHead f
   CVar fn _ =>
     isUnitExtern (runtimeNameW prog fn)
       || returnStamp prog envEmpty fn == RTUnit
-  -- `println`/`print` are `Display a =>` constrained → the dict-pass rewrites the
-  -- head to a CDict carrying the routes; recover the bare name.
   CDict fn _ => returnStamp prog envEmpty fn == RTUnit
   _ => False
 mainBodyIsUnit prog cafs (CVar fn _) =
@@ -71,13 +64,7 @@ mainBodyIsUnit prog cafs (CVar fn _) =
 mainBodyIsUnit prog _ (CDict fn _) = returnStamp prog envEmpty fn == RTUnit
 mainBodyIsUnit prog cafs (CLet _ pat _ b) =
   mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) b
--- the native branch-(2) equivalent: an UNANNOTATED `main = match … { … }` whose
--- Unit-ness is only knowable from its inferred body type (e.g. check_main's
--- `match args () { [r,c,f] => withFiles … ; _ => ePutStrLn … }`).  Type-erased here,
--- so reason structurally: a match/decision body is Unit iff EVERY tail leaf is Unit
--- (an IO-extern returning Unit, a fn whose declared ret is Unit, or another all-Unit
--- match).  Conservative — a single non-Unit leaf ⇒ False, so a value main is never
--- suppressed.  Block/Let tails recurse to their final expr.
+-- a `main` with no stamp: Unit where every leaf of the match is
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CBlock stmts) = blockTailIsUnit prog cafs stmts
@@ -85,8 +72,7 @@ mainBodyIsUnit prog cafs (CStatic e) = mainBodyIsUnit prog cafs e
 mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
   False
 
--- True iff every match/decision arm body is itself a Unit main body.  Empty ⇒ False
--- (no leaves to prove Unit ⇒ don't suppress).
+-- whether every arm's body is Unit; a match of no arms shows nothing
 allArmsUnit : Prog -> OrdMap CExpr -> List CArm -> Bool
 allArmsUnit _ _ [] = False
 allArmsUnit prog cafs arms = allArmsUnitGo prog cafs arms
@@ -157,9 +143,7 @@ stampPrintKind RTChar = WChar
 stampPrintKind RTUnit = WUnit
 stampPrintKind _ = WInt
 
--- the Unit-RESULT IO externs: a `main = putStrLn …` produces Unit and must NOT be
--- auto-printed (the "Unit main no auto-print" contract — the native oracle prints
--- nothing for a Unit main; the IO side effect IS the output).
+-- the externs whose result is Unit
 isUnitExtern : String -> Bool
 -- Intentional cross-file duplicate of the same helper in llvm_emit.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
 -- lint-disable-next-line rule-duplicate-body
@@ -177,18 +161,12 @@ refPrintFor prog WBool = [
 ]
 refPrintFor prog WStr =
   ["    ref.cast (ref $str)", "    " ++ rtCallW prog "mdk_print_strln" 1]
--- a Char main: an i31 codepoint → encode to a $str via $mdk_char_to_str → print + '\n'
--- (matches the oracle's pp_value, which renders a Char as its glyph).  Forces the
--- $str rep + the char-encode strLeaf runtime (see noteW8MainChar).
 refPrintFor prog WChar = [
   "    ref.cast (ref i31)",
   "    i31.get_u",
   "    " ++ rtCallW prog "mdk_char_to_str" 1,
   "    " ++ rtCallW prog "mdk_print_strln" 1,
 ]
--- W8b: a Float main → unbox the $float → format ($mdk_float_to_str builds a $str)
--- → print + '\n' (matches the oracle's mdk_print_float — shortest-round-trip since #57,
--- + the .0 rule — NOT %.12g; see wasm_preamble.mdk's W8b Float section).
 refPrintFor prog WFloat = [
   "    ref.cast (ref $float)",
   "    struct.get $float 0",

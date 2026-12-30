@@ -41,13 +41,9 @@ public export data WTrmcCtx =
   | WTrmcOff
   | WTrmcOn SelfRef Int (List String) (List (String, Int)) Bool String String
 
--- the active dispatch-group context during a group member's body emit.  `WDispOn root
--- loopLbl rootArity members entries` ⇒ redirect SPINE cons leaves (a peeled cons chain
--- bottoming in a saturated call to a group member) to the dest-passing emit +
--- `return_call` (the inner function of the root or an entry, the member fn itself
--- otherwise), and base leaves to the dest-close.  WDispOff ⇒ ordinary emit.  Owned by
--- a fresh WasmEmit (peer of WTrmcCtx) so one emission's group authority cannot reach
--- another.
+-- A dispatch group's member while its body is emitted: the root, the label of its loop,
+-- its arity, the members and the entries.  Its spine conses are then linked into the
+-- group's destination and its base leaves close it (`wasm_emit_tmc.mdk`).
 public export data WDispCtx =
   | WDispOff
   | WDispOn String String Int (List String) (List String)
@@ -94,7 +90,7 @@ public export data Prog = Prog {
 -- encloser's TMC loop, dispatch group or clause site however it was reached.  A
 -- lifted lambda keeps citing its encloser's binding name, and its gaps count
 -- against its encloser's census binding.  `localSlots`, `localTypes`, `nextLocal`
--- and `w7Used` accumulate over that one body, so each function's `Prog` starts
+-- and `scratchUsed` accumulate over that one body, so each function's `Prog` starts
 -- them empty.
 public export data FnCtx = FnCtx {
   trmc : WTrmcCtx,
@@ -105,9 +101,8 @@ public export data FnCtx = FnCtx {
   localSlots : Ref (OrdMap LocalSlot),
   localTypes : Ref (List WasmRepr),
   nextLocal : Ref Int,
-  -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to
-  -- its depth suffix; see `w7Local`
-  w7Used : Ref (OrdMap Int),
+  -- the scratch locals the body names, each with its depth (`scratchLocal`)
+  scratchUsed : Ref (OrdMap Int),
   -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`)
   censusBinding : String,
   -- arms whose body an or-pattern candidate shares, by index
@@ -137,7 +132,7 @@ freshFnCtx () = FnCtx {
   localSlots = Ref omEmpty,
   localTypes = Ref [],
   nextLocal = Ref 0,
-  w7Used = Ref omEmpty,
+  scratchUsed = Ref omEmpty,
   censusBinding = "?",
   orBlocks = omEmpty,
   selfLoop = None,
@@ -211,7 +206,7 @@ progWithSelfLoop symbol params takesClosure prog = progWithFnCtx
     },
   }
 
--- [prog] with [ctx] as the Stage-1 TMC loop context of the body about to be emitted.
+-- [prog] with [ctx] as the loop its tail leaves are emitted for
 export
 progWithTrmc : WTrmcCtx -> Prog -> Prog
 progWithTrmc ctx prog =
@@ -291,17 +286,9 @@ fnParamCountW prog n =
   else
     -1
 
--- W9: canonicalize a referenced fn name against the defined-fn set, mirroring DCE's
--- canonRef + the LLVM emitter's canonFnName.  Mangling renames prelude defs to
--- `core__<name>` AND rewrites the uses it can see; under the old mangle-first order it
--- ran before the passes that SYNTHESIZE bare prelude references (notably string-interp
--- `\{e}` → `debug`/`debugStringLit` and the list-item display helper, and `/=` → `not`), so such a
--- bare ref did not match its `core__`-mangled def by string equality.  The repair: if
--- the bare name isn't a defined fn but its `core__` form is, use the mangled name.
--- Since #2809 the emit drivers elaborate FIRST and mangle after, so those synthesized
--- references are renamed too.  Accommodation 12 of the census in
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20, and it retires with it —
--- each of the four mirrored copies on its own measurement.
+-- The defined function a name refers to: itself, or its `core__` form where a bare
+-- prelude name was synthesized (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md`, SA-10a
+-- item 20, accommodation 12).
 export
 canonFn : Prog -> String -> String
 canonFn prog n =
@@ -353,8 +340,7 @@ progImplGroups : Prog -> List ImplG
 progImplGroups prog = prog.implGroups
 
 -- the entry of the occurrence's interface [iface] for (method, tag) at the site's
--- arity (mirror of llvm_emit's implForSite): a supplied method, or an inherited
--- default's per-instance body.
+-- arity: a supplied method, or an inherited default's per-instance body
 export
 implForWSite : Prog -> String -> String -> String -> Int -> Option CImplEntry
 implForWSite prog method iface tag siteArity =

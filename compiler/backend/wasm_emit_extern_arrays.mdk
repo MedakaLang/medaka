@@ -14,7 +14,7 @@ import backend.wasm_emit_extern_call.{
   inlineW, runtimeW, unitW
 }
 import backend.wasm_emit_lines.{labelName}
-import backend.wasm_emit_locals.{w7Local}
+import backend.wasm_emit_locals.{scratchLocal}
 import backend.wasm_emit_prog.{Prog(..)}
 import backend.wasm_symbol_names as WN
 
@@ -77,22 +77,22 @@ set local = "local.set " ++ local
 
 arrayGetW : Prog -> Int -> List String
 arrayGetW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let i = w7Local prog WN.W7Aexi d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let i = scratchLocal prog WN.W7Aexi d
   [set arr, set i, get arr, get i, "array.get $arr", "ref.as_non_null"]
 
 arraySetW : Prog -> Int -> List String
 arraySetW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let i = w7Local prog WN.W7Aexi d
-  let v = w7Local prog WN.W7Aexv d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let i = scratchLocal prog WN.W7Aexi d
+  let v = scratchLocal prog WN.W7Aexv d
   [set arr, set v, set i, get arr, get i, get v, "array.set $arr"] ++ unitW
 
 -- the size is checked once the initial value is computed too
 arrayMakeW : Prog -> Int -> List String
 arrayMakeW prog d =
-  let n = w7Local prog WN.W7Aexn d
-  let v = w7Local prog WN.W7Aexv d
+  let n = scratchLocal prog WN.W7Aexn d
+  let v = scratchLocal prog WN.W7Aexv d
   [
     set v,
     rtCallW prog "mdk_array_size" 1,
@@ -111,10 +111,10 @@ addOneW i = [get i, "i32.const 1", "i32.add", set i]
 
 arrayMakeWithW : Prog -> Int -> List String
 arrayMakeWithW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let i = w7Local prog WN.W7Aexi d
-  let n = w7Local prog WN.W7Aexn d
-  let f = w7Local prog WN.W7Aexf d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let i = scratchLocal prog WN.W7Aexi d
+  let n = scratchLocal prog WN.W7Aexn d
+  let f = scratchLocal prog WN.W7Aexf d
   [set f, rtCallW prog "mdk_array_size" 1, set n]
     ++ newArrayW [get n] arr
     ++ ["i32.const 0", set i]
@@ -146,11 +146,11 @@ loopW exit again d done body =
 -- one pass over the list to size the array, and one to fill it
 arrayFromListW : Prog -> Int -> List String
 arrayFromListW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let i = w7Local prog WN.W7Aexi d
-  let n = w7Local prog WN.W7Aexn d
-  let rest = w7Local prog WN.W7Aexlst d
-  let list = w7Local prog WN.W7Aexv d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let i = scratchLocal prog WN.W7Aexi d
+  let n = scratchLocal prog WN.W7Aexn d
+  let rest = scratchLocal prog WN.W7Aexlst d
+  let list = scratchLocal prog WN.W7Aexv d
   let atEnd = [get rest, "ref.test (ref i31)"]
   let consField k =
     [get rest, "ref.cast (ref $C_Cons)", "struct.get $C_Cons " ++ k]
@@ -173,9 +173,9 @@ arrayFromListW prog d =
 
 arrayCopyW : Prog -> Int -> List String
 arrayCopyW prog d =
-  let src = w7Local prog WN.W7Aexarr d
-  let dst = w7Local prog WN.W7Raarr d
-  let n = w7Local prog WN.W7Aexn d
+  let src = scratchLocal prog WN.W7Aexarr d
+  let dst = scratchLocal prog WN.W7Raarr d
+  let n = scratchLocal prog WN.W7Aexn d
   [set src, get src, "ref.as_non_null", "array.len", set n]
     ++ newArrayW [get n] dst
     ++ [
@@ -193,11 +193,11 @@ arrayCopyW prog d =
 
 arrayBlitW : Prog -> Int -> List String
 arrayBlitW prog d =
-  let src = w7Local prog WN.W7Aexarr d
-  let dst = w7Local prog WN.W7Raarr d
-  let srcOff = w7Local prog WN.W7Aexf d
-  let dstOff = w7Local prog WN.W7Aexv d
-  let n = w7Local prog WN.W7Aexn d
+  let src = scratchLocal prog WN.W7Aexarr d
+  let dst = scratchLocal prog WN.W7Raarr d
+  let srcOff = scratchLocal prog WN.W7Aexf d
+  let dstOff = scratchLocal prog WN.W7Aexv d
+  let n = scratchLocal prog WN.W7Aexn d
   [set n, set dstOff]
     ++ ["ref.cast (ref $arr)", set dst, set srcOff]
     ++ ["ref.cast (ref $arr)", set src]
@@ -210,8 +210,8 @@ arrayBlitW prog d =
 
 arrayFillW : Prog -> Int -> List String
 arrayFillW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let v = w7Local prog WN.W7Aexv d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let v = scratchLocal prog WN.W7Aexv d
   [
       set arr,
       set v,
@@ -230,8 +230,8 @@ floatByteIndexes = [0, 1, 2, 3, 4, 5, 6, 7]
 
 floatToBytesW : Prog -> Int -> List String
 floatToBytesW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let bits = w7Local prog WN.W7Aexbits d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let bits = scratchLocal prog WN.W7Aexbits d
   ["i64.reinterpret_f64", set bits]
     ++ newArrayW ["i32.const 8"] arr
     ++ flatMap (storeByteW prog arr bits) floatByteIndexes
@@ -254,10 +254,10 @@ storeByteW prog arr bits i = [
 
 bytesToFloatW : Prog -> Int -> List String
 bytesToFloatW prog d =
-  let arr = w7Local prog WN.W7Aexarr d
-  let off = w7Local prog WN.W7Aexi d
-  let bits = w7Local prog WN.W7Aexbits d
-  let boxedOff = w7Local prog WN.W7Aexv d
+  let arr = scratchLocal prog WN.W7Aexarr d
+  let off = scratchLocal prog WN.W7Aexi d
+  let bits = scratchLocal prog WN.W7Aexbits d
+  let boxedOff = scratchLocal prog WN.W7Aexv d
   [
       set boxedOff,
       "ref.cast (ref $arr)",
@@ -296,8 +296,8 @@ loadByteW prog arr off bits i = [
 
 blockGetW : Prog -> Int -> List String
 blockGetW prog d =
-  let i = w7Local prog WN.W7Aexi d
-  let b = w7Local prog WN.W7Aexv d
+  let i = scratchLocal prog WN.W7Aexi d
+  let b = scratchLocal prog WN.W7Aexv d
   [
     set b,
     set i,
@@ -312,9 +312,9 @@ blockGetW prog d =
 -- nothing: it states what the element is.
 blockSetW : Prog -> Int -> List String
 blockSetW prog d =
-  let i = w7Local prog WN.W7Aexi d
-  let v = w7Local prog WN.W7Aexn d
-  let b = w7Local prog WN.W7Aexv d
+  let i = scratchLocal prog WN.W7Aexi d
+  let v = scratchLocal prog WN.W7Aexn d
+  let b = scratchLocal prog WN.W7Aexv d
   [
       set b,
       set v,
@@ -331,7 +331,7 @@ blockSetW prog d =
 
 blockCopyW : Prog -> Int -> List String
 blockCopyW prog d =
-  let b = w7Local prog WN.W7Aexv d
+  let b = scratchLocal prog WN.W7Aexv d
   [
     set b,
     rtCallW prog "mdk_bb_size" 1,
@@ -344,11 +344,11 @@ blockCopyW prog d =
 -- scratch locals and not three.  `array.copy` answers for blocks that overlap.
 blockBlitW : Prog -> Int -> List String
 blockBlitW prog d =
-  let src = w7Local prog WN.W7Aexv d
-  let dst = w7Local prog WN.W7Aexf d
-  let srcOff = w7Local prog WN.W7Aexlst d
-  let dstOff = w7Local prog WN.W7Aexi d
-  let n = w7Local prog WN.W7Aexn d
+  let src = scratchLocal prog WN.W7Aexv d
+  let dst = scratchLocal prog WN.W7Aexf d
+  let srcOff = scratchLocal prog WN.W7Aexlst d
+  let dstOff = scratchLocal prog WN.W7Aexi d
+  let n = scratchLocal prog WN.W7Aexn d
   [
       set n,
       set dstOff,

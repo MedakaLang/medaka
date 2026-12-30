@@ -132,12 +132,9 @@ routeWitness prog env site = witness
         ["local.get $" ++ gname dpar]
       else
         missLP prog ("wasm W5: forwarded dict '" ++ dpar ++ "' not in scope")
-    -- RNone as a witness is the dictionary for an unconstrained type variable under a
-    -- `requires` (the element of `None : Option a`, the error of `Ok 1 : Result e Int`).
-    -- There is no value of that type for a method to take, so no value-position
-    -- dispatch goes through it: the constructor-only and Display/Eq/Ord shapes never
-    -- call it.  It is the no-op i31 (dict tag 0), mirroring llvm_emit's
-    -- `dictWordOfRoute _ _ RNone = "0"`.
+    -- `RNone` witnesses a type variable that nothing constrains (the element of
+    -- `None : Option a`).  No value of that type exists for a method to take, so it is
+    -- never called through.
     go RNone = ["i32.const 0", "ref.i31"]
     go (RScalar _) = ["i32.const 0", "ref.i31"]
 

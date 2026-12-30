@@ -31,7 +31,7 @@ import backend.wasm_emit_calls.{selfLoopBodyW}
 import backend.wasm_emit_lifted.{emitFnClosWrapper, needsClosWrapper}
 import backend.wasm_emit_locals.{
   clauseLocals, clauseParamNames, installRawParamsW, localDeclRef, notIn,
-  numericDeclsW, rawScratchW, w7LocalDecls
+  numericDeclsW, rawScratchW, scratchLocalDecls
 }
 import backend.wasm_emit_traps.{sitePackedW}
 import backend.wasm_emit_tmc.{
@@ -122,7 +122,7 @@ fnTextW prog sym params own clauses body =
   defineFnW prog sym (FuncParams (listLen params))
   let paramDecls = joinWith "" (map wParamDecl params)
   ["  (func $\{sym}\{paramDecls} (result (ref eq))"]
-    ++ map ("  " ++ _) (own ++ map localDeclRef bound ++ w7LocalDecls prog)
+    ++ map ("  " ++ _) (own ++ map localDeclRef bound ++ scratchLocalDecls prog)
     ++ indent body
     ++ ["  )"]
 

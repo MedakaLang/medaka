@@ -53,10 +53,8 @@ isReservedCtor name = match namedRuntimeCtor name
     _ => False
   None => False
 
--- These are not in the user ctor table; they share the W3 ctor machinery so the
--- match tower / construction / field-extract code stays uniform.  A tuple ctor is
--- "Tup<n>" (its own single-ctor synthetic type "$Tuple<n>").  List = Cons/Nil under
--- type "List".
+-- The list's and Bool's constructors and the tuples, which no user table declares.  A
+-- tuple of n is the one constructor `Tup<n>` of a type `$Tuple<n>`.
 isSyntheticCtor : String -> Bool
 isSyntheticCtor name = match namedRuntimeCtor name
   Some id => match (runtimeCtorFact id).owner
@@ -174,19 +172,16 @@ typeCtorCount prog ty = listLen (ctorsOfType prog ty)
 export
 switchTypeName : Prog -> List CTBranch -> String
 switchTypeName prog [] = missOr prog "ref-mode: empty constructor switch" "0"
--- #712: the built-in list heads discriminate type "List" (root `$T_List`) — pin
--- them off the CHead, NOT `ctorTypeName "Cons"`, which the bare-name ctor table
--- would (mis)route to a user type "T" the moment `data T = Cons … | Nil` exists.
+-- A list head is of the built-in `List` even where the program declares a `Cons` of its
+-- own, whose type is what `ctorTypeName "Cons"` answers.
 switchTypeName _ ((CTBranch HCons _) :: _) = "List"
 switchTypeName _ ((CTBranch HNil _) :: _) = "List"
 switchTypeName prog ((CTBranch h _) :: rest) = match conHeadInfo h
   Some (c, _) => ctorTypeName prog c
   None => switchTypeName prog rest
 
--- the name + arity a constructor-LIKE head tests against.  W7 maps the built-in
--- heads to synthetic ctor names so the SAME ctor machinery (ordinal / struct /
--- field-extract) drives them: HCons → ("Cons", 2) / HNil → ("Nil", 0) (type "List",
--- exactly the LLVM names), HTuple n → the per-arity synthetic tuple ctor "Tup<n>".
+-- The constructor a head tests for, and its arity.  Lists and tuples have the names
+-- `isSyntheticCtor` knows.
 export
 conHeadInfo : CHead -> Option (String, Int)
 conHeadInfo (HCon c a) = Some (c, a)
@@ -230,43 +225,19 @@ typeRootName ty =
   else
     WN.wasmName (WN.WUserType ty)
 
--- The per-ctor WasmGC struct type identifier.
---
--- #712: a USER constructor whose bare name coincides with a built-in list head
--- (`Cons`/`Nil` — the names the built-in list SYNTAX canonicalises to) would mint
--- the SAME id as the reserved built-in list cons cell (`$C_Cons`), so
--- `data T = Cons Int T | Nil` declares `$C_Cons` TWICE (once `(sub $T_List)` for the
--- built-in list, once `(sub $T_T)` for the user ctor) and wasm-tools rejects the
--- module with "duplicate type identifier".  `Cons`/`Nil` are NOT prelude `data`
--- ctors (they are pure list SYNTAX with no `data` decl), so resolve lets a user
--- reuse them.  Disambiguate the USER ctor with a `U` (user) prefix → `$CU_Cons`,
--- keeping the reserved built-in `$C_Cons` bare.  This mirrors, on the WasmGC side,
--- native's universal-ctor discipline (private_mangle.mdk): the reserved built-in id
--- stays fixed and the user-defined same-name ctor gets a collision-free key.  Native
--- needs no analogue — its LLVM value rep is a uniform boxed cell with no per-ctor
--- NOMINAL struct type, so the two never collide there.
---
--- The remap is keyed on the ctor NAME, so it fires for a USER `Cons`/`Nil` at EVERY
--- construct / match-field-extract / decl site uniformly (they all route through
--- here).  The built-in list's OWN generic paths — the decision-tree switch on an
--- `HCons` head and the TRMC `::`-spine loop — must NOT be remapped (they build the
--- reserved `$C_Cons`); they force the bare id via `headCtorStructName` / the
--- `isBuiltinList` flag rather than calling this with the bare name.
+-- The struct type of a constructor's cell.  A program may declare a `Cons` of its own,
+-- since the list's is syntax and not a prelude declaration: a user's constructor is
+-- named through `WConstructorType`, which keeps it apart from the list's `$C_Cons`.
+-- Code that means the list's cell names it by the head (`headCtorStructName`) or by its
+-- own flag, never by the bare name `Cons`.
 export
 ctorStructName : String -> String
 ctorStructName ctor
   | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
   | otherwise = WN.wasmName (WN.WConstructorType ctor)
 
--- the struct id to `ref.cast` / `struct.get` against for a decision-tree switch
--- HEAD.  The built-in list head `HCons` is the RESERVED `$C_Cons` cell (never the
--- user remap), regardless of whether a user ADT also declares a `Cons` ctor; every
--- other head keys off its ctor name via ctorStructName (so a user `HCon "Cons"`
--- correctly resolves to the remapped `$CU_Cons`).  This is what keeps the built-in
--- list's generic switch/field-extract on `$C_Cons` while the user ctor's is on
--- `$CU_Cons`, the two being distinguished by the CHead (`HCons` vs `HCon "Cons"`),
--- the only signal that survives once the bare-name ctor table maps `Cons` → the
--- user type.
+-- the struct type a switch on this head casts to: `HCons` is the list's own cell,
+-- `HCon "Cons"` a user's
 export
 headCtorStructName : Prog -> CHead -> String
 headCtorStructName _ HCons = "C_Cons"
@@ -282,12 +253,7 @@ fstConHead prog h = match conHeadInfo h
       "ref-mode: non-constructor head where a ctor struct id was needed"
       "0"
 
--- W7 string helpers (no stdlib): trailing-integer parse over the char array.
--- Used only for the synthetic tuple ctor/type names ("Tup<n>" / "$Tuple<n>")
--- whose arity is recovered from the trailing decimal.
---
--- the integer formed by the trailing decimal digits of `s` (e.g. "Tup3" → 3,
--- "$Tuple12" → 12).  Walks from the first digit to the end.
+-- the number a tuple's name ends in: 3 for `Tup3`, 12 for `$Tuple12`
 trailingIntOf : String -> Int
 trailingIntOf s =
   let cs = stringToChars s
@@ -312,8 +278,7 @@ trailingIntGo cs i acc =
 isDigitCh : Int -> Bool
 isDigitCh c = c >= 48 && c <= 57
 
--- True if every char from index `i` to the end is a decimal digit (and there is at
--- least one).  Used to confirm a "Tup<n>" synthetic tuple ctor name.
+-- whether [cs] has digits from [i] on, and nothing else
 allDigitsFrom : Array Char -> Int -> Bool
 allDigitsFrom cs i = if i >= arrayLength cs then False else allDigitsGo cs i
 

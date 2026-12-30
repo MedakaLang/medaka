@@ -18,12 +18,10 @@ import backend.wasm_emit_ctors.{
   rootFieldCount, syntheticCtorType, tupleCtorName, typeRootName
 }
 
--- ── §3.4 type section: one rec group with the universal root + per-type roots
--- + per payload-ctor structs.  Each payload struct has an explicit i32 tag field
--- (field 0 — defends against structural-subtyping collapse) then one (ref eq) per
--- payload field.  Nullary ctors need no struct (they are i31 immediates).  The
--- reserved Option/Result/Ordering types are appended (their structs only matter
--- for the payload ctors Some/Ok/Err).
+-- The module's types, in one recursive group.  A type with constructors is a root struct
+-- and one struct a constructor with fields, each holding its constructor's i32 tag
+-- first: without the tag, two constructors with the same fields would be one type.  A
+-- constructor without fields is an i31 and has no struct.
 export
 emitTypeSection : Prog -> WC.ClosureReach -> List String
 emitTypeSection prog reach =
@@ -47,7 +45,7 @@ emitTypeSection prog reach =
         ++ map
           (n => WC.slotTypeName (n + 1))
           (filterList WC.isDirectArity cells))
-  let w7Types = emitW7Types (progEmit prog)
+  let containerTypes = emitContainerTypes (progEmit prog)
   [
       "  ;; ── §3 type section (rec group) — §3.4 ADT structs + §8.6 (ref eq)/i31 ──",
       "  (rec",
@@ -71,7 +69,7 @@ emitTypeSection prog reach =
     ++ closTypes
     ++ userStructs
     ++ reservedStructs
-    ++ w7Types
+    ++ containerTypes
     ++ ["  )"]
 
 -- The declaration of each slot function type the demand plan lists: `$slotN` takes
@@ -86,23 +84,17 @@ slotTypeLines types =
       (n => contains (WC.slotTypeName n) types)
       (range 1 (WD.slotTypeMax + 1)))
 
--- Conditionally emitted by usage (peer to strTypes):
---   List: root $T_List (i32 tag) + cons struct $C_Cons (tag, head, tail); Nil is an
---     i31 immediate (ordinal 1) so it needs no struct.  Matches the §3.3 + LLVM rep.
---   Tuple n: per-arity $T_Tup<n> root + $C_Tup<n> struct (tag + n (ref eq) fields).
---     A tuple is single-shape, but it reuses the W3 ctor machinery (discrimReadOf
---     reads the struct's field-0 tag = ordinal 0), so it carries a leading i32 tag.
---   Array: $arr = (array (mut (ref eq))) — array.len carries the length (§3.3).
---   Ref:   $refbox = a 1-field MUTABLE struct (setRef overwrites the field).
-emitW7Types : WasmEmit -> List String
-emitW7Types emit =
+-- The types of the built-in containers the program uses, each a root and a cell like a
+-- user type's.  `[]` is an i31, so a list has the one struct; a tuple has one
+-- constructor and carries a tag so that it is matched as any other type is.
+emitContainerTypes : WasmEmit -> List String
+emitContainerTypes emit =
   let listT =
     if contains "T_List" (emitDemandW emit).representationTypes then
       [
         "    (type $T_List (sub (struct (field i32))))",
-        -- §3/Stage-0: cons TAIL field (index 2) is `mut` so TRMC destination-passing can
-        -- `struct.set` a freshly-built child into the parent cell.  Head (index 1) stays
-        -- immutable.  `mut` only PERMITS mutation — output is unchanged (nothing writes it yet).
+        -- the tail is `mut`: a loop that builds a list links each cell into the last
+        -- (`wasm_emit_tmc.mdk`)
         "    (type $C_Cons (sub final $T_List (struct (field i32) (field (ref eq)) (field (mut (ref eq))))))",
       ]
     else
@@ -172,11 +164,8 @@ emitCtorStruct prog ty ctor =
   if arity == 0 then
     []
   else
-    -- §3/Stage-0: ctor payload fields are `mut` so a TRMC-destination recursive field
-    -- can be `struct.set` after the parent cell is built.  Field types are uniform
-    -- `(ref eq)` here (no per-field type), so all payload fields are made `mut`; this is
-    -- output-neutral (`mut` only PERMITS mutation — nothing writes them yet), following
-    -- the `$refbox`/`$arr` precedent.
+    -- the fields are `mut` for the loops that link a cell into the one before it
+    -- (`wasm_emit_tmc.mdk`)
     [
       "    (type $\{ctorStructName ctor} (sub final $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
     ]

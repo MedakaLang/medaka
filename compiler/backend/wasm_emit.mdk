@@ -61,7 +61,7 @@ import backend.wasm_emit_constants.{wConstClosGlobalLines}
 import backend.wasm_emit_types.{emitTypeSection}
 import backend.wasm_emit_locals.{
   collectBindLocals, collectExprLocals, localDeclRef, numericDeclsW,
-  rawScratchW, w7LocalDecls
+  rawScratchW, scratchLocalDecls
 }
 import backend.wasm_emit_literals.{
   emitDataSegs, strBytesW, stringGlobalLines, stringInitLines
@@ -111,19 +111,9 @@ emitProgram : WasmEmitInput ->
 emitProgram input plan cp =
   emitProgramWith (freshWasmEmit WGapStrict) input plan cp
 
--- The X-W.H1/H2 same-process input/state-isolation harnesses (`reemitInput` and
--- peers, compiler/entries/wasm_emit_typed_main.mdk) deliberately re-emit ONE
--- lowered `CProgram` under MISMATCHED inputs (P's real program with U's
--- ctor/method tables) specifically to prove each field
--- independently influences the physical plan (`P_NE_CTOR` etc). Such a
--- combination never occurs in a real compile (there sigs/ctors/methods are
--- always derived from the SAME decls as the program), can
--- legitimately desync a gating decision that reads the mismatched table (e.g.
--- a plan forcing a Float auto-print with no Float anywhere in the
--- program's own body), and is never assembled by wasm-tools -- so it is not
--- this check's business, same reasoning as `emitProgramGaps` below. Exported
--- for that harness ONLY; every real caller (build/run, every fixture-driven
--- gate) stays on the checked `emitProgram`.
+-- `emitProgram` without its check of the finished module, for a harness that emits a
+-- program under the tables of another (`compiler/entries/wasm_emit_typed_main.mdk`): the
+-- two disagree on purpose, and the text is never assembled.
 export
 emitProgramUnchecked : WasmEmitInput ->
   EmitPlan ->
@@ -136,8 +126,8 @@ emitProgramUnchecked input plan cp =
     plan
     cp
 
--- Record mode is a complete ordinary emission with a fresh event lifecycle.
--- It is intentionally separate from the all-binding/no-main census below.
+-- the module text with a note for each construct that has no lowering, where
+-- `emitProgram` stops
 export
 emitProgramRecord : WasmEmitInput ->
   EmitPlan ->
@@ -171,8 +161,6 @@ emitCheckedProgram emit input plan (cp@(CProgram groups _ _ _ _ _)) =
   seedPhysicalW emit (physicalPlanW plan)
   emitRefProgram (makeProg emit plan cp) plan groups
 
--- Strict and record modes share one semantic gateway; only target gaps may
--- become record events instead of a refusal.
 refuseUnprovidedExternsW : WasmEmit ->
   WasmEmitInput ->
   EmitPlan ->
@@ -205,14 +193,9 @@ withPlan plan emit = { emit |
   identity = toOption plan.identity,
 }
 
--- ── gap census driver ────────────────────────────────────────────────────────
--- The WasmGC peer of llvm_emit's emitProgramGaps: emit EVERY binding (fns +
--- impls + top-level values) in record mode and return the recorded gap events,
--- WITHOUT requiring a `main`.  Mirrors emitProgram's Prog/state setup (the same
--- W7 scans + Prog build), but forces the ref path (the whole compiler graph is
--- ADT/string/closure-heavy, so ref-mode is the representative path) and never
--- calls the main-requiring emitRefMain.  Each binding is emitted with progWithCensus,
--- so a recorded gap is attributed to its source binding.
+-- The constructs of a program that have no lowering, each under the binding it is in.
+-- Every binding is emitted, whether `main` reaches it or not, and `main` need not be
+-- there.
 export
 emitProgramGaps : WasmEmitInput ->
   EmitPlan ->
@@ -275,10 +258,6 @@ emitValsGapsW prog fragments xs0 = go xs0
       fragments := lines :: !fragments
       go rest
 
--- ════════════════════════════════════════════════════════════════════════════
--- Raw physical values and function-local storage.
--- ════════════════════════════════════════════════════════════════════════════
-
 oneGlobalI32 : String -> String
 oneGlobalI32 n = "  (global $" ++ userGlobalW n ++ " (mut i64) (i64.const 0))"
 
@@ -291,13 +270,9 @@ emitRefProgram prog plan groups =
   let physical = physicalPlanW plan
   let imports = plannedImportLines physical.imports
   let valNames = collectValNames groups
-  -- Stage-2/3 (b′) WASMGC-TRMC: the plan's dispatch-graph TMC groups (the lexer's
-  -- `scan` token spine, the offside-rule layout family, `intersperse`), installed
-  -- BEFORE emitting fns, so emitRefFnBind can route a group member to the
-  -- dest-passing reset-wrapper + inner-loop emit.
+  -- set before any function is emitted, which reads them
   let dispGroups = plan.dispGroups
   (progEmit prog).wDispGroups := dispGroups
-  -- W8: the SplitMix64 seed lives in a mutable i64 global (emitted before the value globals).
   let rngGlobal =
     if (progEmit prog).useRng.value then rngStateGlobalLines else []
   let dispGlobals = flatMap wDispGlobalLines dispGroups
@@ -314,10 +289,7 @@ emitRefProgram prog plan groups =
         [symNameW rngStateW, symNameW rngSeededW])
       ++ flatMap wDispGlobalNames dispGroups
       ++ map userGlobalW valNames)
-  -- emit user fns FIRST (this accumulates lifted lambdas into this WasmEmit).
   let fns = flatMap (emitRefFnBind prog) (userFnBinds groups)
-  -- W5: the typeclass impl functions ($mdk_impl_<tag>_<method>), emitted as ordinary
-  -- (ref eq) functions the RKey direct call / RDict if-chain dispatch into.
   let implFns = emitImplFns prog
   let initLines = emitRefInit prog plan groups
   let startLines = emitRefStart prog plan
@@ -334,7 +306,6 @@ emitRefProgram prog plan groups =
       ]
     else
       emitTypeSection prog reach
-  -- now drain the lifted-lambda defs + the closure-apply runtime + elem-declare.
   let lifted =
     if progUseClos prog then
       flatMap (x => x) (reverseL (progEmit prog).liftedDefinitions.value)
@@ -353,13 +324,8 @@ emitRefProgram prog plan groups =
         ((id, path) => (id, strBytesW path))
         (identityW (progEmit prog)).orderedFiles)
   let dataSegs = emitDataSegs (progEmit prog)
-  -- S-4: the capture-free closure globals (wConstClos), accumulated during fn / impl /
-  -- default / init body emission.  Bound HERE, after every body-emit binding above, for
-  -- the same reason the trap import and data segments are; their LINES are placed with the
-  -- other globals below, which the text format permits independently of binding order.
+  -- read once every body is written, which is what makes them; so are the trap messages
   let constClosGlobals = wConstClosGlobalLines (progEmit prog)
-  -- the `$trapmsg_K` helpers, bound last of all: every coded trap they hold was
-  -- interned during the body emission above.
   let trapMsgRt = trapMsgRuntimeOf (progEmit prog)
   match symbolDefectsW (progEmit prog)
     [] =>
@@ -383,9 +349,8 @@ emitRefProgram prog plan groups =
             ++ [")"]))
     defects => Err defects
 
--- the `(elem declare func …)` line listing every fn `ref.func`'d (lifted lambdas,
--- the PAP code, and any top-level fn used as a value) — required so `ref.func`
--- validates.  Drained from WasmEmit after all bodies are emitted.
+-- the functions whose references the module takes: `ref.func` is only valid of a declared
+-- one
 emitElemDeclare : WasmEmit -> String
 emitElemDeclare emit =
   let names = map ("$" ++ _) (elemNames !emit.symbols)
@@ -394,8 +359,6 @@ emitElemDeclare emit =
 oneGlobalRef : String -> String
 oneGlobalRef n =
   "  (global $" ++ userGlobalW n ++ " (mut (ref null eq)) (ref.null eq))"
-
--- ── ref-mode globals init + main ─────────────────────────────────────────────
 
 -- The program entry, shared by both init shapes.  `mdk_entry_split` marks a
 -- module whose `start` does not run `main`: a host that finds `mdk_main` without
@@ -433,7 +396,7 @@ emitRefInit prog plan groups =
   let mainLocals =
     if rawProgramW prog then [] else flatMap collectExprLocals mainBodies
   let mainLocalDecls = map (l => "  " ++ localDeclRef l) (dedup mainLocals)
-  let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainProg)
+  let mainScratch = map ("  " ++ _) (scratchLocalDecls mainProg)
   -- `start` runs only the value initialisers; `main` is the exported
   -- `mdk_main`, which every host calls after instantiation.  A module
   -- instantiated without that call runs no `main`.  A suspending
@@ -444,7 +407,7 @@ emitRefInit prog plan groups =
     ++ numericDeclsW mainProg
     ++ rawScratchW mainProg
     ++ mainLocalDecls
-    ++ mainW7Decls
+    ++ mainScratch
     ++ mainLines
     ++ ["  )"]
     ++ entryExports
@@ -475,12 +438,12 @@ emitRefModuleInit prog bindMap row =
   let valLocals =
     if rawProgramW prog then [] else flatMap collectBindLocals binds
   let localDecls = map (l => "  " ++ localDeclRef l) (dedup valLocals)
-  let w7Decls = map ("  " ++ _) (w7LocalDecls initProg)
+  let scratch = map ("  " ++ _) (scratchLocalDecls initProg)
   ["  (func $" ++ moduleInitW row.module]
     ++ numericDeclsW initProg
     ++ rawScratchW initProg
     ++ localDecls
-    ++ w7Decls
+    ++ scratch
     ++ valInit
     ++ ["  )"]
 
@@ -497,10 +460,7 @@ emitRefValInit outer (CBind name [CClause [] body] bindLoc _) =
     ++ ["    " ++ globalW prog "global.set" ("$" ++ userGlobalW name)]
 emitRefValInit prog _ = gapLP prog "value binding must be a nullary clause"
 
--- main: compute the body (a (ref eq)), then unbox to i32 and route to the print
--- import by the body's STATIC kind (Int vs Bool — the only printable scalar mains
--- in this slice).  In ref-mode an Int/Bool result is an i31 immediate, so unbox via
--- `i31.get_s` / `i31.get_u`.
+-- `main`, and the print of its value where it has a printable one
 emitRefMain : Prog -> EmitPlan -> List CBind -> List String
 emitRefMain prog plan groups = match findMain prog groups
   Some body =>
@@ -533,8 +493,6 @@ emitBoxedMainW prog plan groups body instrs =
       WFloat
     else
       stampPrintKind (mainPrintStamp prog body)
-  -- a Unit main (a `putStrLn …` etc.) has already produced its IO effect; drop its
-  -- i31-0 result and auto-print NOTHING (the "Unit main no auto-print" contract).
   match k
     WUnit => indent instrs ++ ["    drop"]
     _ => indent instrs ++ refPrintFor prog k

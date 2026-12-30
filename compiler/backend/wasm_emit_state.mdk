@@ -41,11 +41,8 @@ public export data WasmEmit = WasmEmit {
   nextLambdaId : Ref Int,
   liftedDefinitions : Ref (List (List String)),
   liftedDefinitionNames : Ref (OrdMap Unit),
-  -- S-4: the capture-free closure globals this emission hoisted.  `constClosIdx`
-  -- maps an initializer's TEXT to its global name (the dedup key — an OrdMap, not
-  -- a List-as-map, so N distinct cells cost N log N and not N²); `constClosCells`
-  -- keeps them in emission order for the module's global section.  See
-  -- `wConstClos` for the mechanism.
+  -- The constant cells (`wasm_emit_constants.mdk`): the global of each initializer's
+  -- text, and the cells in the order they were made.
   constClosIdx : Ref (OrdMap String),
   constClosCells : Ref (List ConstCell),
   nextConstClosId : Ref Int,
@@ -231,11 +228,7 @@ freshLamId emit =
   emit.nextLambdaId := n + 1
   n
 
--- True if any body contains a String/Char literal, or applies an extern whose
--- catalog wasm family is `WasmStr` (intToString/putStrLn/stringConcat/…).  Any of
--- these forces the §3.3 $str rep + the byte-write runtime + ref-mode.  Detected
--- structurally over every clause body.
--- Local spellings retain legacy mode eligibility; extern binding uses facts.
+-- what the plan's demand asks of the module, before any body is emitted
 seedDemandW : WasmEmit -> WasmDemand -> Unit
 seedDemandW emit d =
   forEachU (u => noteWasmUse emit u) d.uses
