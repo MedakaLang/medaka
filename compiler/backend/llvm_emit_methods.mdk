@@ -1,0 +1,543 @@
+-- A method occurrence: the call its route selects, and the closure of a method or a
+-- constrained function used as a value.
+
+import backend.emit_plan.{interfaceSlots}
+import backend.llvm_emit_apply.{emitCallMode, emitApplyAny}
+import backend.llvm_emit_arg_dispatch.{emitMethodArgDispatch}
+import backend.llvm_emit_arrays.{loadFieldDyn}
+import backend.llvm_emit_calls.{
+  wordProto, directCallWith, wordCall, rtLine, i64Ops
+}
+import backend.llvm_emit_closures.{
+  loadPapCaptures, wordNames, emitClosureAlloc, emitConstClosure, etaArgOps,
+  etaParamDecls, loadCaptures
+}
+import backend.llvm_emit_dicts.{
+  emitDictApp, emitLocalDictApp, dictWordsOf, dictWordOfRoute, dictOperand
+}
+import backend.llvm_emit_impls.{
+  bareMethodDeclaredArity, implEntryIfaceWord, implForSite, implEntryFnName,
+  implGroupsForMethodArity, groupPositionsOf, headGroup, headPos
+}
+import backend.llvm_emit_params.{tagToLTy}
+import backend.llvm_emit_shapes.{maxInt}
+import backend.llvm_emit_sigs.{definedArity, isKnownFn}
+import backend.llvm_emit_slots.{slotFieldWord, slotOf, implRoutesForDefine}
+import backend.llvm_emit_state.{methodReturnsSelf, gapE, Emit, bufRef, lamsRef}
+import backend.llvm_emit_text.{
+  generatedName, withProgramScope, freshReg, beginDefine, endDefine, emit,
+  DefineSite(..), defineHeader, defineHeaderAs, closeDefine
+}
+import backend.llvm_emit_types.{LTy(..), isLocal, dedupS}
+import backend.llvm_emit_vars.{capWords}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..)
+}
+import backend.llvm_text_coverage.{CallModifier(..)}
+import backend.trmc_analysis.{lengthS}
+import frontend.ast.{Route(..)}
+import ir.core_ir.{
+  CExpr(..), MethodEvidence(..), givenNames, isGivenRooted, receiverEvidence,
+  entryTag, CImplEntry(..), CImplBody(..), CallMode(..)
+}
+import ir.core_ir_lower.{callModeFor}
+import support.ordmap.{OrdMap, omInsert, omHasKey}
+
+-- ── typeclass dispatch ────────────────────────────────────────────
+-- Core IR carries the typechecker's resolved dispatch in two structural nodes
+-- (core_ir.mdk): `CMethod name arity route implRoutes methRoutes` (a method occurrence)
+-- and `CDict name routes` (a `=>`-constrained-function occurrence).  Each Route is
+-- RNone | RKey String (List Route) | RDict String | RDictFwd String (ast.mdk).
+--
+-- The KEY TRACTABILITY PROPERTY (the reason the bootstrap is in reach): an RKey
+-- route is STATICALLY resolved — the typechecker already pinned the concrete type
+-- head, so the impl is known at COMPILE time and the site lowers to a DIRECT call
+-- to that impl's lifted `@mdk_impl_<tag>_<method>`, with NO runtime tag inspection.
+-- The self-host compiler dispatches return-position via RKey (archive/design/COMPILER-PORT-LOG.md),
+-- so RKey alone covers the bootstrap.  RDict/RDictFwd read a named dict PARAMETER
+-- at run time, so they lower to a call through the dictionary's slot for the method
+-- (corpus completeness — the dict-passing fixtures).  This
+-- mirrors core_ir_eval's `methodAtNarrow`/`applyDicts`/`narrowMethod` one-to-one,
+-- resolving the same routes in emitted control flow instead of walking VMulti
+-- values.  RNone (D3a: a type-variable arg-position site the front end left
+-- unstamped) falls back to runtime arg-tag dispatch; nested-requires dicts are out
+-- of scope.
+--
+-- SPIKE-REP NOTES (the (j)/(k)/(l) entries in STAGE2-DESIGN §2.4a):
+--   (j) DICTS (GAP 1, Option A — BOXED witness) — a dict witness is a POINTER to a
+--       heap cell `[ i64 head_tag | i64 reqdict_0 | … ]` (via @mdk_alloc, the same
+--       boxed-cell shape ADT ctors use): field 0 = `hashName(impl-head-tag)` (the
+--       header word; LLVM dispatch does not compare it), then the supers, slots and
+--       per-instance `requires` words of the method table (the section below).  RNone ⇒ 0
+--       (no cell).  The rep is UNIFORM: a one-level dict (`RKey k []`) is a 1-word
+--       cell `[ hashName k ]`; a two-level dict (`RKey k [RKey k2 …]`) nests another
+--       cell pointer in field 1.  Consumption: the RKey direct-call path forwards the
+--       boxed pointer as the impl fn's leading dict param; a dictionary-routed call
+--       reads the slot by index and passes the cell on.
+--   (k) IMPL FUNCTIONS — each tagged impl method lowers to a top-level
+--       `@mdk_impl_<tag>_<method>(params…)` (lambda-lift convention of emitFn).  A
+--       nullary return-position impl (`def`/`zero`/`empty`) is a zero-arg function
+--       the use site CALLs for its value; a parameterized impl takes its params.
+--   (l) DISPATCH — RKey ⇒ a direct call (impl chosen at compile time).  RDict/
+--       RDictFwd ⇒ `emitSlotCall`: load the method's slot from the dictionary and call
+--       it with the dictionary, the method-level dict words and the args.  The slot
+--       names no impl; the instance's wrapper, emitted per instance slot, calls the
+--       impl define.  The slot's index is the method's position among its interface's
+--       slots, after the superinterface dicts.
+
+-- a method occurrence.  `argOps` are the already-emitted real-argument words (empty
+-- for a bare nullary method like `def`).  methRoutes/implRoutes apply method-/
+-- instance-level constraint dicts as leading args (D3b-1): on an RKey call into a
+-- parametric `requires` impl, each materializes a one-word dict witness prepended
+-- ahead of the real args, matching dict_pass's leading `$dict_<method>_<slot>`
+-- params.  Both empty for an unconstrained impl ⇒ the plain direct call.
+-- GAP 1: the route's OWN nested `reqs` are now representable (boxed dict cells,
+-- Option A) — the former `ensureNoReqs reqs` guard is gone.  This site's leading
+-- dicts come from the call-site routes (methRoutes ++ implRoutes); each such
+-- route's nested reqs are materialized recursively inside dictWordOfRoute.
+--
+-- [iface] is the `ifaceWordOf` word of the interface the occurrence resolved to:
+-- every lookup below narrows the method's entries to that interface's before it
+-- matches a tag (`narrowImplsByIface`), so two interfaces' same-spelled methods are
+-- never candidates for one another.
+export
+emitMethod : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  String ->
+  Int ->
+  Route ->
+  List Route ->
+  List Route ->
+  List String ->
+  CallMode ->
+  (String, LTy)
+emitMethod e env name iface siteArity (route@(RKey _ tag _ _)) implRoutes methRoutes argOps mode =
+  match implForSite e name iface tag siteArity
+    Some entry =>
+      let dictWords =
+        dictWordsOf
+          e
+          env
+          (staticEntryDictRoutes
+            e
+            name
+            entry
+            (MethodEvidence iface siteArity route implRoutes methRoutes))
+      -- [tag] is the selected instance's canonical key.  For tagToLTy/returns-self
+      -- use the matched entry's head tag; the lifted-fn symbol is the entry's stamp, so
+      -- it matches emitGroup's name.
+      let headTag = entryTag entry
+      let resTy =
+        if methodReturnsSelf e (implEntryIfaceWord entry) name then
+          tagToLTy headTag
+        else
+          LTInt
+      -- the dictionary words count on both sides of the mode, so it holds for the
+      -- call that passes them too
+      emitCallMode
+        e
+        (implEntryFnName e name entry)
+        (dictWords ++ argOps)
+        mode
+        resTy
+    None => gapE e "no impl of method '\{name}' for instance '\{tag}'"
+emitMethod e env name iface _siteArity (RDict d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDict d) methRoutes argOps
+emitMethod e env name iface _siteArity (RDictFwd d) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RDictFwd d) methRoutes argOps
+-- a projected super dictionary dispatches exactly as a dictionary parameter does
+emitMethod e env name iface _siteArity (RProj r path) _implRoutes methRoutes argOps _ =
+  emitMethodDispatch e env name iface (RProj r path) methRoutes argOps
+emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
+  emitMethodArgDispatch e name iface siteArity argOps
+emitMethod e _env name _iface _siteArity (RScalar tag) _implRoutes _methRoutes _argOps _ =
+  gapE e "scalar route \{tag} for method '\{name}'"
+
+-- native backend: a method whose RESULT mentions the interface/self
+-- type variable (map/ap/andThen) returns the CONTAINER; type its
+-- RKey-dispatched result as the impl's own type (tagToLTy tag) so a
+-- downstream `++`/`::` on it dispatches list/string append.  Otherwise
+-- (scalar/element result) keep the LTInt default.
+
+-- Gap #50 (value position) — a bare method occurrence
+-- `CMethod name arity route ..` used
+-- as a FIRST-CLASS VALUE (passed to a HOF, e.g. `applyOp max 3 7`): there are no
+-- applied args, so the saturated call that `emitMethod .. []` would emit
+-- runs the impl/default with ZERO operands (garbage), and the result is then handed
+-- to the HOF as a closure word and INDIRECTLY called → crash.  Instead eta-wrap the
+-- method into a real closure value: a lifted `@mdk_methval_<name>_N(%clos, %arg…)`
+-- whose body re-emits the SATURATED dispatch (emitMethod with the full %argK
+-- operands) under the method's own route.  For an RDict/RDictFwd route the closure
+-- CAPTURES the dict word and rebinds it from `%clos` field 1 in the body, so the
+-- runtime impl switch still reads the caller's dict.  A nullary method (arity 0,
+-- e.g. `def`) is a plain value — keep the immediate `emitMethod .. []`.
+-- S1-RESIDUAL-A (fixed 2026-07-16, issue #410; SHADOW-SEMANTICS.md §6): a VALUE-position
+-- standalone SHADOW (`map size [1,2,3]`) must not miscompile here.  The arity below is
+-- ROUTE-derived (`methodValueArity`), never name-derived, and that is what keeps it
+-- correct: lifting at the interface METHOD's declared arity for a body that calls the
+-- STANDALONE, whose value arity need not match, builds a closure that lies.  When they
+-- differ the closure advertises N args to the HOF but its body forwards them to an M-arg
+-- function, which over-applies the target's SCALAR result ⇒ the built binary SEGFAULTs
+-- (wasm: `illegal cast`) while `check`/`run` both stay green.
+export
+emitMethodValue : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  String ->
+  Int ->
+  Route ->
+  List Route ->
+  List Route ->
+  (String, LTy)
+emitMethodValue e env name iface siteArity route implRoutes methRoutes =
+  let node =
+    CMethod name (MethodEvidence iface siteArity route implRoutes methRoutes)
+  let arity = methodValueArity e node
+  if isGivenRooted route || arity <= 0 then
+    emitMethod
+      e
+      env
+      name
+      iface
+      siteArity
+      route
+      implRoutes
+      methRoutes
+      []
+      (callModeFor (definedArity e node) 0)
+  else
+    -- the lifted body re-dispatches the occurrence and builds its dictionaries,
+    -- so it reads every given dictionary the evidence names
+    let capNames = dedupS (givenNames (route :: implRoutes ++ methRoutes))
+    let capWords = capDictWords e env capNames
+    let lamName = generatedName e LN.GenMethodValue name
+    emitMethodValDefine
+      e
+      env
+      lamName
+      name
+      iface
+      siteArity
+      route
+      implRoutes
+      methRoutes
+      arity
+      capNames
+    emitClosureAlloc e lamName arity capWords
+
+-- the VALUE arity the lifted method-value closure must advertise to a HOF — i.e. the
+-- number of value args the body it wraps actually consumes, which is a property of the
+-- ROUTE, not of the method name (#410): the occurrence's defined arity (the selected
+-- entry's parameters for RKey).  RNone accepts only enough args to expose its runtime receiver before
+-- per-group saturation.  RDict/RDictFwd are dispatched immediately by emitMethodValue
+-- and do not allocate this closure.
+methodValueArity : Emit -> CExpr -> Int
+methodValueArity e (CMethod name (MethodEvidence iface siteArity RNone _ _)) =
+  methodArgDispatchArity e name iface siteArity
+methodValueArity e (node@(CMethod _ (MethodEvidence _ siteArity _ _ _))) =
+  match definedArity e node
+    Some n => maxInt 0 n
+    None => siteArity
+methodValueArity _ _ = 0
+
+-- An RNone value must accept enough arguments to expose the runtime receiver, then
+-- let the selected group decide saturation against its own callable arity.  Using
+-- the interface declaration arity here defers a strict-prefix implementation whose
+-- source clause returns a function (declared arity 2, callable arity 1).
+methodArgDispatchArity : Emit -> String -> String -> Int -> Int
+methodArgDispatchArity e name iface siteArity =
+  match implGroupsForMethodArity e name iface siteArity
+    [] => siteArity
+    groups => headPos (groupPositionsOf (headGroup groups)) + 1
+
+-- the operand words for each captured dict name, looked up in the current emit env.
+capDictWords : Emit -> OrdMap (String, LTy) -> List String -> List String
+capDictWords e env ds = map (dictOperand e env) ds
+
+-- emit the lifted method-value forwarder.  Captures (the dict words) load from
+-- `%clos` fields 1.. and rebind the route's dict name(s); the body re-emits the
+-- SATURATED method dispatch over the `%argK` value operands.
+emitMethodValDefine : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  Route ->
+  List Route ->
+  List Route ->
+  Int ->
+  List String ->
+  Unit
+emitMethodValDefine e env lamName name iface siteArity route implRoutes methRoutes arity capNames =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
+  emit e "entry:"
+  let cenv = loadCaptures e env capNames 0
+  let synArgs = etaArgOps arity 0
+  let mode =
+    callModeFor
+      (definedArity
+        e
+        (CMethod
+          name
+          (MethodEvidence iface siteArity route implRoutes methRoutes)))
+      arity
+  let (r, _) =
+    emitMethod
+      e
+      cenv
+      name
+      iface
+      siteArity
+      route
+      implRoutes
+      methRoutes
+      synArgs
+      mode
+  emit e ("  ret i64 " ++ r)
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
+
+-- CDict in VALUE position (EMITTER-GAPS #18, value facet): a `=>`-constrained
+-- NAMED function used as a FIRST-CLASS value — passed unapplied to a higher-order
+-- combinator (`filter myParity xs`, `map inc xs`, a user HOF `apply isEv 4`).  The
+-- dict_pass-elaborated define `@mdk_<name>` takes `listLen routes` leading dict
+-- PARAMS + the value args; emitDictApp handles the CALL (head) position, but a bare
+-- occurrence used as a value reached emitExpr's catch-all and panicked
+-- "unsupported Core IR node CDict".  Mirror emitMethodValue (the CMethod-as-value
+-- path): build the route dict words at THIS site, capture them in a closure cell,
+-- and emit a forwarder that reloads them and prepends them ahead of the `%argK`
+-- value words when the HOF invokes the closure — yielding a plain closure VALUE with
+-- the ABI filter/map/apply expect (field 0 = code_ptr, fields 1.. = captured dicts).
+-- The forwarder body is a DIRECT `@mdk_<name>` call (vs emitMethodValue's dispatch).
+-- A nullary value arity (the constrained fn takes no value args) degenerates to the
+-- plain saturated dict call.
+export
+emitDictValue : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List Route ->
+  (String, LTy)
+emitDictValue e env name routes =
+  if isLocal env name then
+    emitLocalDictApp e env name routes [] CallDynamic
+  else if isKnownFn e name then
+    let valArity = optionOr 0 (definedArity e (CDict name routes))
+    if valArity <= 0 then
+      emitDictApp e env name routes [] CallExact
+    else
+      let dictWords = dictWordsOf e env routes
+      let lamName = generatedName e LN.GenDictValue name
+      emitDictValDefine e lamName name (lengthS dictWords) valArity
+      emitClosureAlloc e lamName valArity dictWords
+  else
+    gapE e ("CDict head '" ++ name ++ "' is not a known top-level function")
+
+-- emit the lifted constrained-fn value forwarder.  Closure cell layout: field 0 =
+-- code_ptr, fields 1..nDicts = captured dict words.  The forwarder takes `valArity`
+-- fresh `%argK` params, reloads the dict words from %clos fields 1..nDicts, and
+-- calls `@mdk_<name>(dicts.., %arg0.., %arg(valArity-1))` — the same leading-dict-then-
+-- value-arg order emitDictApp / dict_pass use at every direct call site.  valArity
+-- is the define's own parameter count less its dictionaries, so a wrapper is neither
+-- overcalled nor advertised at a larger signature arity.
+emitDictValDefine : Emit -> String -> String -> Int -> Int -> Unit
+emitDictValDefine e lamName name nDicts valArity =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeader e LiftedDefine lamName (wordProto (etaParamDecls valArity))
+  emit e "entry:"
+  let dictOps = loadPapCaptures e nDicts 0
+  let synArgs = dictOps ++ etaArgOps valArity 0
+  let r = freshReg e
+  let call =
+    directCallWith
+      e
+      MustTailCall
+      (Generated (LN.llvmName (LN.LUserFunction name)))
+      "i64"
+      (i64Ops synArgs)
+  emit e "  \{r} = \{call}"
+  emit e ("  ret i64 " ++ r)
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
+
+-- The leading dictionaries a static call to [ent] passes after its method-level
+-- ones.  A supplied method takes the instance's `requires` (#1648: no more than its
+-- define binds); an inherited default takes its RECEIVER, the dictionary of the
+-- selected instance -- built here from the site's word, its `requires` routes and
+-- the supers the typechecker put on the route for exactly this case.
+export
+staticEntryDictRoutes : Emit ->
+  String ->
+  CImplEntry ->
+  MethodEvidence ->
+  List Route
+staticEntryDictRoutes e name ent ev =
+  if isInheritedEntry ent then
+    ev.meContext ++ [receiverEvidence ev]
+  else
+    ev.meContext ++ implRoutesForDefine e name ent ev.meContext ev.mePrereqs
+
+-- an inherited default's per-instance entry
+isInheritedEntry : CImplEntry -> Bool
+isInheritedEntry (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _)) = True
+isInheritedEntry _ = False
+
+-- a runtime method dispatch (RDict/RDictFwd/RProj): the dictionary [dict] denotes
+-- (the enclosing function's dict PARAMETER or a super projected out of one) holds
+-- the method's slot closure, which the call loads and calls (`emitSlotCall`).
+emitMethodDispatch : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  String ->
+  Route ->
+  List Route ->
+  List String ->
+  (String, LTy)
+emitMethodDispatch e env name iface dict methRoutes argOps =
+  emitSlotCall e env name iface dict methRoutes argOps
+
+-- ── method-table dispatch ───────────────────────────────────────────────────
+-- A dictionary is `[hdr | super_0 .. | slot_0 .. | req_0 ..]` (`EmitPlan.
+-- methodTables`).  Slot i of an interface is a constant closure over a
+-- per-(instance, method) wrapper, called as `code(clos, dict, mw.., args..)`.  The
+-- wrapper calls the instance's impl define, reading the instance's `requires` out
+-- of `%dict`, or passing `%dict` itself to an inherited default as its receiver.
+-- It takes as many values as that define does, which is fewer than the method
+-- declares for an eta-short clause, so the define runs as soon as the source
+-- application supplies them.  A dictionary-routed call loads the slot and applies
+-- it, so it names no impl and reaches one the program adds.
+
+-- a dictionary-routed call of [name]: load its slot from the dictionary and call
+-- the slot with the dictionary, the method-level dictionaries and the values
+emitSlotCall : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  String ->
+  Route ->
+  List Route ->
+  List String ->
+  (String, LTy)
+emitSlotCall e env name iface dict methRoutes argOps =
+  let dictPtr = dictWordOfRoute e env dict
+  let methWords = dictWordsOf e env methRoutes
+  match slotOf name (interfaceSlots e.methodTables iface) 0
+    Some (i, _) =>
+      (emitSharedSlotCall e iface name dictPtr i (methWords ++ argOps), LTInt)
+    None => gapE e "method '\{name}' is not a slot of interface '\{iface}'"
+
+-- The call of slot [i] of dictionary [dictPtr] through the shared helper for its
+-- argument count (`slotCallHelper`), passing the slot's field index; the call line
+-- carries the comment naming the slot's method, as `loadSlot`'s null test does.
+emitSharedSlotCall : Emit ->
+  String ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  String
+emitSharedSlotCall e iface method dictPtr i rest =
+  let field = slotFieldWord e iface i
+  let helper = slotCallHelper e (1 + lengthS rest)
+  let r = freshReg e
+  let call = wordCall e helper (dictPtr :: field :: rest)
+  emit e "  \{r} = \{call} ; slot \{iface}.\{method}"
+  r
+
+-- The helper `@mdk.slotcall.<arity>(dict, field, args..)`: the null-dictionary
+-- trap, the load of the slot closure at [field] and its application to the
+-- dictionary and the [arity] - 1 arguments, emitted once per arity so a call site
+-- is one line.  `alwaysinline` puts that code back at every site, where the field
+-- is a constant and the result and argument allocas join the caller's entry block,
+-- so the optimized code is the inline sequence's.
+slotCallHelper : Emit -> Int -> String
+slotCallHelper e arity =
+  let sym = LN.llvmName (LN.LSlotCall arity)
+  if omHasKey sym !e.sharedCallHelpers then
+    sym
+  else
+    e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
+    withProgramScope e (_ => emitSlotCallHelper e sym arity)
+    sym
+
+emitSlotCallHelper : Emit -> String -> Int -> Unit
+emitSlotCallHelper e sym arity =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  let args = wordNames "%arg" (arity - 1) 0
+  defineHeaderAs
+    e
+    "define internal"
+    LiftedDefine
+    sym
+    (FuncProto
+      TailCC
+      "i64"
+      (map (r => LlvmParam "i64" r) ("%dict" :: "%field" :: args))
+      " alwaysinline")
+  emit e "entry:"
+  emit e "  %isnull = icmp eq i64 %dict, 0"
+  emit e "  br i1 %isnull, label %slotnull, label %slotok"
+  emit e "slotnull:"
+  emit e (rtLine e "" "void" "mdk_dispatch_no_impl" [])
+  emit e "  unreachable"
+  emit e "slotok:"
+  let clos = loadFieldDyn e "%dict" "%field"
+  let r = emitApplyAny e clos ("%dict" :: args)
+  emit e ("  ret i64 " ++ r)
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
+
+-- Gap #50 (value position) — an interface METHOD name reaching emitVar as a bare
+-- first-class value (passed to a HOF, e.g. `apply2 max 3 8`).  At a value site the
+-- receiver type is monomorphic but NO route accompanies the bare CVar (routes live
+-- on CMethod, not CVar), so dispatch must fall to the runtime arg-tag path.  Eta-
+-- wrap into a captureless closure whose lifted body REPLAYS emitMethodArgDispatch's
+-- applied-form codegen on the incoming `%argK` operands — byte-consistent with the
+-- saturated `isImplMethod` call site (emitApp).  Arity = the method's declared
+-- arity (`bareMethodDeclaredArity`).
+export
+emitMethodEtaClosure : Emit -> String -> (String, LTy)
+emitMethodEtaClosure e name =
+  let lamName = generatedName e LN.GenEta name
+  let arity = bareMethodDeclaredArity e name
+  emitMethodEtaDefine e lamName name arity
+  emitConstClosure e lamName arity
+
+-- the captureless method-eta forwarder `@mdk_etaN(i64 %clos, %arg…) { <inline
+-- arg-tag dispatch over %arg0..%arg(N-1)>; ret }` (mirror of emitExternEtaDefine).
+emitMethodEtaDefine : Emit -> String -> String -> Int -> Unit
+emitMethodEtaDefine e lamName name arity =
+  let saved = (bufRef e).value
+  bufRef e := []
+  let scope = beginDefine e
+  defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
+  emit e "entry:"
+  let synArgs = etaArgOps arity 0
+  let (r, _) = emitMethodArgDispatch e name "" arity synArgs
+  emit e ("  ret i64 " ++ r)
+  closeDefine e
+  emit e ""
+  let lamLines = (bufRef e).value
+  lamsRef e := lamLines ++ (lamsRef e).value
+  endDefine e scope
+  bufRef e := saved
