@@ -33,11 +33,10 @@ import ir.core_walk.{bindName, patBinders}
 import ir.let_group.{isValue}
 import backend.wasm_let_groups.{LgCycle(..), LgMember(..), planLgCycles}
 import backend.extern_requirements.{requirementFacts}
-import types.extern_source.{ExternBindingKind(..)}
 import backend.emit_target.{Backend(..)}
 import frontend.ast.{
   Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..), fixedWidthMask,
-  hostSymbol, isTaggedFixedHead, noBinderId, noDeclLoc
+  isTaggedFixedHead, noBinderId, noDeclLoc
 }
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
@@ -48,9 +47,7 @@ import ir.core_ir.{
 }
 import list.{chunks, drop, indexed, partition, range, replicate}
 import types.runtime_types.{RuntimeType(..)}
-import backend.extern_catalog.{
-  RuntimeExternDomain, WasmFamily(..), isWasmExternFamily
-}
+import backend.extern_catalog.{RuntimeExternDomain, WasmFamily(..)}
 import backend.core_validate.{
   coreDefectMessage, findingBinding, isUnprovidedOn, renderExternFinding,
   renderExternRefusal, validateForEmission
@@ -59,8 +56,8 @@ import support.ordmap.{
   OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omLookup
 }
 import support.util.{
-  allList, anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith,
-  listLen, lookupAssoc, reverseL, setRefName, startsWith
+  anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith, listLen,
+  reverseL, startsWith
 }
 import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
@@ -73,13 +70,13 @@ import backend.emit_support.{
   isExactCall, isFallthroughSentinel, isTailCall, labelFallthrough,
   moduleInitBinds, siteLiteralLoc
 }
-import backend.wasm_symbols.{SymbolDefect, WasmShape(..), checkRef, elemNames}
+import backend.wasm_symbols.{SymbolDefect, WasmShape(..), elemNames}
 import backend.wasm_text_coverage.{
   CoveragePolicy(..), checkCheckedFragment, finishCheckedText, isCheckedCall
 }
 import backend.wasm_preamble.{
-  jsCrossableHead, jsffiWrapperId, jsffiWrapperLines, plannedHelperLines,
-  plannedImportLines, preambleHeadLines, rngStateGlobalLines, textWords
+  plannedHelperLines, plannedImportLines, preambleHeadLines,
+  rngStateGlobalLines, textWords
 }
 import types.capability_manifest.{ManifestRequirement}
 import backend.wasm_emit_lines.{
@@ -95,8 +92,8 @@ import backend.wasm_emit_params.{
   synthWParams, syntheticEnv, wParamDecl, wParamId
 }
 import backend.wasm_emit_state.{
-  WGapMode(..), WasmEmit(..), emitDemandW, freshLamId, freshWasmEmit,
-  gapEventsOfW, physicalPlanW, seedPhysicalW
+  WGapMode(..), WasmEmit(..), freshLamId, freshWasmEmit, gapEventsOfW,
+  physicalPlanW, seedPhysicalW
 }
 import backend.wasm_emit_or_arms.{
   OrArm(..), orArms, orBlockExit, orBodyEnv, withOrBodies
@@ -115,7 +112,7 @@ import backend.wasm_emit_gaps.{
   ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, unprovidedExternW
 }
 import backend.wasm_emit_registry.{
-  declareClosuresW, defineFnW, globalW, noteFuncRef, registerW, seedSymbolsW,
+  declareClosuresW, defineFnW, globalW, noteFuncRef, seedSymbolsW,
   symbolDefectsW, typeNameW
 }
 import backend.wasm_emit_calls.{
@@ -164,6 +161,10 @@ import backend.wasm_emit_switch.{
 import backend.wasm_emit_pattern.{
   bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
 }
+import backend.wasm_emit_externs.{
+  emitFfiEtaW, externDisplayW, externFamilyW, hasFamilyW, isFfiExternW,
+  isRefSetW, isWasmEtaExtern, jsImportForW, jsffiWrapperW, runtimeNameW
+}
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
 data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
@@ -194,65 +195,6 @@ inputCtorFloatFieldsW (WasmEmitInputData fields _ _) = fields
 inputManifestRequirementW : WasmEmitInput -> ManifestRequirement
 inputManifestRequirementW (WasmEmitInputData _ _ requirement) = requirement
 
--- #2076: the wasm peer of `llvm_emit.mdk`'s `ffiSigOf`/`isFfiExtern` — the host
--- bindings of `name` when it is a USER-declared FFI extern.  Built from
--- `makeWasmEmitInput`'s rows (empty for every caller of `makeWasmEmitInput`).
--- Consulted by `emitAppRef`/`emitTailCallW`/`emitVarRefPlain` ahead of the
--- runtime extern families, as `DemandScope` resolves a name.
-ffiBindsOfW : Prog -> String -> Option (List (String, String))
-ffiBindsOfW prog name = match omLookup name (progEmit prog).externFacts
-  Some fact if fact.bindingKind == ForeignBinding => Some fact.hostBindings
-  _ => None
-
-isFfiExternW : Prog -> String -> Bool
-isFfiExternW prog name = isSome (ffiBindsOfW prog name)
-
--- The plan's `jsffi` import for the user extern `name`, or the gap its
--- reference is.  `check --target` refuses a reached extern with no `js`
--- binding (T-TARGET-NO-BINDING), so only a lowering that skipped the target
--- check meets the last gap.  An `Array Int` result has no channel on either target
--- (compiler/FFI-ABI.md section 2.4), so wasm refuses it as native does.
-jsImportForW : Prog -> String -> Result (List String) JsImport
-jsImportForW prog name = match selectedJsImport prog name
-  Some imp =>
-    if not (allList jsCrossableHead (imp.result :: imp.params)) then
-      Err
-        (gapLP
-          prog
-          "wasm: a non-crossable type reached the lowering of foreign call '\{externDisplayW (progEmit prog) name}' (compiler/FFI-ABI.md section 1)")
-    else if imp.result == "Array" then
-      Err
-        (gapLP
-          prog
-          "wasm: foreign call '\{externDisplayW (progEmit prog) name}' returns 'Array Int', which no FFI target can return (compiler/FFI-ABI.md section 2.4, docs/spec/WASM-SEMANTICS.md section 3.1). Declare the array as a parameter instead and have the binding fill it in place: its elements are copied back after the call returns")
-    else
-      Ok imp
-  None => match ffiBindsOfW prog name
-    Some binds if isSome (hostSymbol "js" binds) =>
-      Err
-        (missLP
-          prog
-          "internal error: the emit plan has no `jsffi` import for the reached extern '\{externDisplayW (progEmit prog) name}'")
-    _ =>
-      Err
-        (missLP
-          prog
-          "wasm: the extern '\{externDisplayW (progEmit prog) name}' has no `js` binding, so the module has nothing to import for it; `check --target` refuses a reached extern with no binding for its target's host (T-TARGET-NO-BINDING)")
-
-selectedJsImport : Prog -> String -> Option JsImport
-selectedJsImport prog name = match omLookup name (progEmit prog).externFacts
-  Some fact if fact.bindingKind == ForeignBinding => do
-    host <- hostSymbol "js" fact.hostBindings
-    map
-      (shape => JsImport {
-        medakaName = name,
-        jsName = host,
-        params = shape.parameterHeads,
-        result = shape.resultHead,
-      })
-      fact.callableShape
-  _ => None
-
 -- A user extern applied: with all its arguments, the arguments and then its
 -- wrapper (`jsffiWrapperLines`); otherwise its eta closure, applied.
 emitFfiAppW : Prog ->
@@ -271,81 +213,6 @@ emitFfiAppW prog env d hd name args end = match jsImportForW prog name
         ++ [callFnW prog end (jsffiWrapperW prog imp) (listLen args)]
     else
       emitIndirectApp prog env d hd args end
-
--- A user extern named as a value: a captureless closure whose code unpacks its
--- arguments and calls the wrapper (the native peer is `emitFfiEtaClosure`).
-emitFfiEtaW : Prog -> String -> List String
-emitFfiEtaW prog name = match jsImportForW prog name
-  Err gap => gap
-  Ok imp =>
-    let arity = listLen imp.params
-    let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WFfi name 0)
-    let params = synthWParams arity
-    let body =
-      codeParamLoadsW arity
-        ++ map (p => "local.get $" ++ wParamId p) params
-        ++ [callFnW prog CallValueW (jsffiWrapperW prog imp) arity, "return"]
-    noteFuncRef prog lamName
-    addLiftedNamed
-      prog
-      lamName
-      (codeShapeW arity)
-      ([codeHeadW lamName arity]
-        ++ map ("    " ++ _) (codeParamLocalsW arity)
-        ++ indent body
-        ++ ["  )"])
-    wConstClos prog lamName arity
-
--- The binding's wrapper, lifted once; its name without the `$`.  Its traps are
--- the native boundary's (compiler/FFI-ABI.md section 2.1a, 2.4).
-jsffiWrapperW : Prog -> JsImport -> String
-jsffiWrapperW prog imp =
-  let emit = progEmit prog
-  let name = jsffiWrapperId imp.medakaName
-  let call = "foreign call '\{imp.jsName}'"
-  let intTrap =
-    if imp.result == "Int" then
-      wasmTrap
-        emit
-        EPanic
-        "\{call} returned a value outside Int's range -4611686018427387904..4611686018427387903 (docs/spec/WASM-SEMANTICS.md section 3.1); declare the result I64 to receive the full 64-bit range"
-    else
-      []
-  let charTrap =
-    if imp.result == "Char" then
-      wasmTrap
-        emit
-        EPanic
-        "\{call} returned a value that is not a valid Char: a Char must be a Unicode scalar, i.e. in 0..1114111 excluding the UTF-16 surrogates 55296..57343 (docs/spec/WASM-SEMANTICS.md section 3.1)"
-    else
-      []
-  let copyTrap =
-    if contains "Array" imp.params then
-      wasmTrap
-        emit
-        EPanic
-        "\{call} wrote a value outside Int's range -4611686018427387904..4611686018427387903 into an Array Int argument (docs/spec/WASM-SEMANTICS.md section 3.1)"
-    else
-      []
-  let _ =
-    if emit.closureChecked then
-      forEachU
-        ((sym, _) => registerW emit (checkRef sym (progFnCtx prog).origin))
-        (WD.jsWrapperUses imp)
-  addLiftedNamed
-    prog
-    ("$" ++ name)
-    (FuncParams (listLen imp.params))
-    (jsffiWrapperLines
-      (target count =>
-        callFnAtW emit (progFnCtx prog).origin CallValueW target count)
-      (target count =>
-        callFnAtW emit (progFnCtx prog).origin CallTailW target count)
-      imp
-      intTrap
-      charTrap
-      copyTrap)
-  name
 
 -- the SplitMix64 state global `rngStateGlobalLines` declares
 rngStateW : String
@@ -544,17 +411,6 @@ emitValsGapsW prog fragments xs0 = go xs0
       let lines = emitRefValInit (progWithCensus ("val " ++ bindName b) prog) b
       fragments := lines :: !fragments
       go rest
-
-externFamilyW : WasmEmit -> String -> Option WasmFamily
-externFamilyW emit name =
-  if name == siteSentinelName then
-    Some WasmLeaf
-  else do
-    f <- lookupAssoc name (emitDemandW emit).catalogFamilies
-    if isWasmExternFamily f then Some f else None
-
-isWasmEtaExtern : WasmEmit -> String -> Bool
-isWasmEtaExtern emit name = isSome (externFamilyW emit name)
 
 execBoundKind : Int
 execBoundKind = 2
@@ -6795,26 +6651,3 @@ patName prog binding _ =
       ++ binding
       ++ "]")
     "0"
-
-runtimeNameW : Prog -> String -> String
-runtimeNameW prog symbol =
-  optionOr "" (externRuntimeKey (progEmit prog).externFacts symbol)
-
--- `setRef` and the name `r := v` desugars to are one ref-cell write.
-isRefSetW : Prog -> String -> Bool
-isRefSetW prog symbol =
-  let name = runtimeNameW prog symbol
-  hasFamilyW prog symbol "ref" && (name == "setRef" || name == setRefName)
-
-externDisplayW : WasmEmit -> String -> String
-externDisplayW emit symbol = match omLookup symbol emit.externFacts
-  Some fact => fact.declaredName
-  None => symbol
-
-hasFamilyW : Prog -> String -> String -> Bool
-hasFamilyW prog symbol tag =
-  match (lookupAssoc
-    (runtimeNameW prog symbol)
-    (emitDemandW (progEmit prog)).catalogFamilies)
-    Some family => WD.wasmFamilyTag family == tag
-    None => False
