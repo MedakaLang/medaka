@@ -199,3 +199,10 @@ pathSegments path = match stringIndexOf "/" path
 keepSegment : String -> List String
 keepSegment "" = []
 keepSegment s = [s]
+
+-- The directory [p] is in.  `dirOf "/x"` is "", which stands for the root.
+export
+parentDir : String -> String
+parentDir p = match dirOf p
+  "" => "/"
+  d => d

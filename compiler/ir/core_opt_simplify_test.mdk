@@ -1769,9 +1769,6 @@ byReader : List CStmt -> Option String
 byReader stmts =
   map (out => sexpOf (CBlock out)) (bindByReader testFacts (Ref 0) stmts)
 
-someOf : CExpr -> CExpr
-someOf e = mkApp (name "Some") [e]
-
 -- `match <x> { None => out; Some <y> => <y> }`
 unwrap : String -> String -> CExpr
 unwrap x y =
@@ -1792,7 +1789,7 @@ test "R8: each decision on a constructor's let takes its arm" =
             ]),
         ])))
     (byReader [
-      letStmt "s" (someOf (name "a")),
+      letStmt "s" (some (name "a")),
       letStmt "n" (name "None"),
       CSExpr (CTuple [unwrap "s" "y", unwrap "n" "y"]),
     ])
@@ -1805,22 +1802,22 @@ test "a block's lets by the statements that read them are the lets in turn" =
       -- A `let` read by a later one, which a decision then reads through.
       same
         [
-          letStmt "s" (someOf (name "a")),
-          letStmt "t" (someOf (unwrap "s" "y")),
-          letStmt "u" (someOf (unwrap "t" "z")),
+          letStmt "s" (some (name "a")),
+          letStmt "t" (some (unwrap "s" "y")),
+          letStmt "u" (some (unwrap "t" "z")),
           CSExpr (CTuple [unwrap "u" "w", name "s"]),
         ],
       -- A field that is a call keeps its `let`.
       same
         [
-          letStmt "s" (someOf (apply1 "g" "a")),
+          letStmt "s" (some (apply1 "g" "a")),
           letStmt "t" (unwrap "s" "y"),
           CSExpr (CTuple [name "t", name "a"]),
         ],
       -- A lambda in a field, and one read once under a binder of a name it reads.
       same
         [
-          letStmt "s" (someOf (lamOf "x" (CTuple [name "x", name "m"]))),
+          letStmt "s" (some (lamOf "x" (CTuple [name "x", name "m"]))),
           letStmt "f" (lamOf "x" (CTuple [name "x", name "m"])),
           CSExpr
             (CTuple
@@ -1831,18 +1828,18 @@ test "a block's lets by the statements that read them are the lets in turn" =
         ],
       -- A dead `let`.
       same [
-        letStmt "s" (someOf (name "a")),
-        letStmt "t" (someOf (name "a")),
+        letStmt "s" (some (name "a")),
+        letStmt "t" (some (name "a")),
         CSExpr (unwrap "t" "y"),
       ],
     ]
 
 test "a block whose statements depend on one another is left to the lets in turn" =
   let last = CSExpr (unwrap "s" "y")
-  let s = letStmt "s" (someOf (name "a"))
+  let s = letStmt "s" (some (name "a"))
   expectAll [
     expectEqual None (byReader [s, CSAssign "a" (int 1), last]),
-    expectEqual None (byReader [s, letStmt "s" (someOf (name "b")), last]),
+    expectEqual None (byReader [s, letStmt "s" (some (name "b")), last]),
     expectEqual None (byReader [letStmt "t" (name "s"), s, last]),
     expectEqual None (byReader [letStmt "a" (name "s"), s, last]),
   ]
@@ -1852,7 +1849,7 @@ manyCells : Int -> List CStmt
 manyCells n =
   flatMap
       (i => [
-        letStmt "s\{i}" (someOf (name "a")),
+        letStmt "s\{i}" (some (name "a")),
         letStmt "t\{i}" (unwrap "s\{i}" "y"),
       ])
       [1..=n]

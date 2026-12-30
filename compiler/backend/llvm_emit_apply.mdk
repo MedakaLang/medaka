@@ -5,7 +5,7 @@ import backend.llvm_emit_calls.{
   wordProto, directCallWith, checkedDirectCall, rtLine, i64Ops, closureCall,
   nativeIndirectCall
 }
-import backend.llvm_emit_cells.{loadHeader, loadField}
+import backend.llvm_emit_cells.{loadField, loadTag}
 import backend.llvm_emit_closures.{
   loadPapCaptures, emitClosureAlloc, etaParamDecls, argNames
 }
@@ -276,7 +276,7 @@ emitTailApplyHelper e sym arity = liftDefine e (_ =>
 -- the vector ABI without interpreting the PAP's saved closure as code.
 emitNativeEntryTest : Emit -> String -> Int -> String
 emitNativeEntryTest e cw n =
-  let hdr = loadHeader e cw
+  let hdr = loadTag e cw
   let arityOk = freshReg e
   emit e "  \{arityOk} = icmp eq i64 \{hdr}, \{intToString n}"
   let cp = loadField e cw (closureCodeSlot - 1)

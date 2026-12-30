@@ -127,12 +127,7 @@ shadowRename preludeMethods prog =
 
 shadowRenames : List String -> List Decl -> List String
 shadowRenames preludeMethods prog =
-  keepNotIn (localBoundNames prog) (keepIn preludeMethods (userValueNames prog))
-
-userValueNames : List Decl -> List String
-userValueNames [] = []
-userValueNames ((DFunDef _ n _ _ _ _) :: rest) = n :: userValueNames rest
-userValueNames (_ :: rest) = userValueNames rest
+  keepNotIn (localBoundNames prog) (keepIn preludeMethods (allFunDefNames prog))
 
 keepIn : List String -> List String -> List String
 keepIn pool xs = filterList (x => contains x pool) xs
@@ -636,7 +631,7 @@ markWith preludeMethods preludeDroppable preludeConstrained prog =
   let prog2 = shadowRename preludeMethods prog
   let methods = preludeMethods ++ interfaceMethodNames prog2
   let methodSet = omFromNames methods omEmpty
-  let shadowed = keepIn preludeDroppable (userValueNames prog2)
+  let shadowed = keepIn preludeDroppable (allFunDefNames prog2)
   let userConstrained = constrainedFnNames prog2
   let toRemove = keepNotIn userConstrained shadowed
   let constrained = keepNotIn toRemove (preludeConstrained ++ userConstrained)

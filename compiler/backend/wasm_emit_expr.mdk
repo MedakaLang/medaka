@@ -582,11 +582,9 @@ emitValueW prog env0 d app0 = go env0 app0
     go env (node@(CRecordUpdate recName base fields)) = refOnlyValueW
       prog
       node
-      (() => emitRecordUpdateRef prog env d recName base fields)
-    go env (node@(CVariantUpdate con base fields)) = refOnlyValueW
-      prog
-      node
-      (() => emitVariantUpdateRef prog env d con base fields)
+      (() => emitUpdateCopy prog env d recName base fields)
+    go env (node@(CVariantUpdate con base fields)) =
+      refOnlyValueW prog node (() => emitUpdateCopy prog env d con base fields)
     go env (CStatic x) =
       if rawProgramW prog then
         go env x
@@ -2223,28 +2221,6 @@ emitFieldAccessRef prog env d ex label recName ord =
       ("ref-mode: CFieldAccess on unknown field '"
         ++ label
         ++ "' (no record ctor in the field-order table)")
-
--- `{ base | f = v }`
-emitRecordUpdateRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  List CField ->
-  List String
-emitRecordUpdateRef prog env d recName base fields =
-  emitUpdateCopy prog env d recName base fields
-
--- `Con { base | f = v }`
-emitVariantUpdateRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  List CField ->
-  List String
-emitVariantUpdateRef prog env d con base fields =
-  emitUpdateCopy prog env d con base fields
 
 -- A copy of the cell [base] with some fields replaced.  The base stays in a scratch local
 -- while the new values are computed, so they are emitted a depth further in: an update

@@ -26,10 +26,11 @@ import frontend.visibility.{
 import frontend.resolve_error.{ResError(..), withResErrorLoc}
 import frontend.resolve_refs.{matchesExport}
 import frontend.resolve_suggest.{suggestExportName}
+import list.{last}
 
 export
 useStubNames : UsePath -> List String
-useStubNames (UseName ns) = [lastOf ns]
+useStubNames (UseName ns) = [optionOr "" (last ns)]
 useStubNames (UseGroup _ ms) = map useMemberLocal ms
 useStubNames (UseWild _) = []
 -- A module alias binds `A.name` per EXPORT, which this single-file stub path cannot
@@ -37,11 +38,6 @@ useStubNames (UseWild _) = []
 -- alone is never a value.  A non-core import in a single file is already reported by
 -- `singleFileImportErrors`, so contributing nothing is right.
 useStubNames (UseAlias _ _) = []
-
-lastOf : List String -> String
-lastOf [] = ""
-lastOf [x] = x
-lastOf (_ :: rest) = lastOf rest
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- Multi-module path.

@@ -14,7 +14,9 @@ import ir.core_ir.{
 }
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{bindNames, clauseArityOf, flattenApp}
-import support.ordmap.{OrdMap, omDelete, omEmpty, omInsert, omLookup, omSize}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omInsert, omLookup, omSize, omDeleteAll
+}
 import support.util.{listLen}
 
 -- Each function binding of [binds] that is used as a closure value, with the
@@ -56,12 +58,13 @@ inExpr i fns found ex = if omSize fns == 0 then found else go found ex
           _ => note i fns acc f
         all applied args
       (hd, args) => all (go acc hd) args
-    go acc (CLam ps b) = inExpr i (hide (flatMap patBinders ps) fns) acc b
+    go acc (CLam ps b) =
+      inExpr i (omDeleteAll (flatMap patBinders ps) fns) acc b
     go acc (CLet recF pat e1 e2) =
-      let inner = hide (patBinders pat) fns
+      let inner = omDeleteAll (patBinders pat) fns
       inExpr i inner (inExpr i (if recF then inner else fns) acc e1) e2
     go acc (CLetGroup binds b) =
-      let inner = hide (bindNames binds) fns
+      let inner = omDeleteAll (bindNames binds) fns
       let inBinds =
         fold
           (acc2 (CBind _ clauses _ _) => fold (inClause i inner) acc2 clauses)
@@ -96,16 +99,17 @@ note i fns found x = match omLookup x fns
   Some _ => omInsert x i found
   None => found
 
-hide : List String -> OrdMap Int -> OrdMap Int
-hide names fns = fold (m n => omDelete n m) fns names
-
 inClause : Int -> OrdMap Int -> OrdMap Int -> CClause -> OrdMap Int
 inClause i fns found (CClause pats body) =
-  inExpr i (hide (flatMap patBinders pats) fns) found body
+  inExpr i (omDeleteAll (flatMap patBinders pats) fns) found body
 
 inArm : Int -> OrdMap Int -> OrdMap Int -> CArm -> OrdMap Int
 inArm i fns found (CArm pat guards body) =
-  inExpr i (hide (patBinders pat) fns) (fold (inGuard i fns) found guards) body
+  inExpr
+    i
+    (omDeleteAll (patBinders pat) fns)
+    (fold (inGuard i fns) found guards)
+    body
 -- a candidate's body is its owner arm's, read there
 inArm i fns found (CArmAlt _ guards _) = fold (inGuard i fns) found guards
 
@@ -117,7 +121,7 @@ inStmts _ _ found [] = found
 inStmts i fns found ((CSExpr e) :: rest) =
   inStmts i fns (inExpr i fns found e) rest
 inStmts i fns found ((CSLet _ pat e) :: rest) =
-  inStmts i (hide (patBinders pat) fns) (inExpr i fns found e) rest
+  inStmts i (omDeleteAll (patBinders pat) fns) (inExpr i fns found e) rest
 -- an assignment to the name replaces the value its call sites reach
 inStmts i fns found ((CSAssign x e) :: rest) =
   inStmts i fns (inExpr i fns (note i fns found x) e) rest

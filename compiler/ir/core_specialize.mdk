@@ -19,7 +19,8 @@ import ir.core_ir.{
 import ir.core_opt_inline.{isSited, raisesUnsited}
 import ir.core_opt_local_functions.{closedKey}
 import ir.core_walk.{
-  bindName, bindPats, foldExpr, isLambda, patBinders, rewriteExprScoped
+  mapBindClauses, bindName, bindPats, foldExpr, isLambda, patBinders,
+  rewriteExprScoped
 }
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
@@ -340,13 +341,10 @@ scanWorkers budget candidates occupied state = go []
         state := { old | workers = [] }
         go (reverse (map scan fresh) ++ done)
     scan w =
-      mapClauses
+      mapBindClauses
         (rewriteClause
           (selectSite WorkerSite budget candidates occupied state (bindName w)))
         w
-
-mapClauses : (CClause -> CClause) -> CBind -> CBind
-mapClauses f (CBind name clauses site bid) = CBind name (map f clauses) site bid
 
 -- Where a call site is: in one of the program's bindings, or in a worker.
 data SiteKind = OriginalSite | WorkerSite deriving (Eq)

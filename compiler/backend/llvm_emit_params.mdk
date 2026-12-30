@@ -136,7 +136,7 @@ chainNextLabel _ [] outer = outer
 chainNextLabel e _ _ = "clause" ++ intToString (freshLocal e)
 
 -- the synthetic scrutinee components of a group: `[a0, a1, …]`.  Emitted through
--- `emitArgs`, so each resolves to the param's operand word — `%argK` for an
+-- `emitOperandWords`, so each resolves to the param's operand word — `%argK` for an
 -- ordinary define, the loop-head reload register under TRMC.
 export
 implScrutVars : Int -> Int -> List CExpr

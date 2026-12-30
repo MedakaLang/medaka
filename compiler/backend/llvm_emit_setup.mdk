@@ -1,6 +1,6 @@
 -- Building the state of an emission from its input and plan.
 
-import backend.emit_plan.{EmitPlan, MethodTables}
+import backend.emit_plan.{EmitPlan, MethodTables, indexImplEntries}
 import backend.emit_support.{bindNameMap}
 import backend.extern_requirements.{
   ExternRequirements, RequirementBinding(..), requirementFacts
@@ -8,8 +8,8 @@ import backend.extern_requirements.{
 import backend.impl_groups.{ImplClauseGroup}
 import backend.llvm_emit_globals.{initGlobalsReg}
 import backend.llvm_emit_impls.{
-  installImplIndex, installImplMethodSet, foreignImplKey, indexImplGroupEntries,
-  resolveImplGroup, numberGroups
+  installImplIndex, installImplMethodSet, foreignImplKey, resolveImplGroup,
+  numberGroups
 }
 import backend.llvm_emit_input.{EmitInput, foreignFacts}
 import backend.llvm_emit_raw_plan.{
@@ -310,7 +310,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     (omMapValues ((fn : ForeignFn) => fn.ffSig) foreign.ufFunctions)
   installImplIndex e implEntries
   installImplMethodSet e implEntries
-  let ordinalEntries = indexImplGroupEntries implEntries 0 omEmpty
+  let ordinalEntries = indexImplEntries implEntries 0 omEmpty
   e.implGroups := map (resolveImplGroup e ordinalEntries) cfg.implGroups
   e.implGroupAt := omFromPairs (numberGroups 0 !e.implGroups) omEmpty
   installDispatchState e cfg.dispGroups (fnBinds groups)

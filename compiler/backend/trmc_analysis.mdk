@@ -23,6 +23,7 @@ import ir.core_ir.{
   leadingDictParams,
 }
 import support.util.{
+  splitLast,
   allList,
   lenKey,
   contains,
@@ -403,21 +404,13 @@ isCtorTail ic ar self arity ex = match flattenApp ex []
 -- saturated self-call (`isSelfSatApp`), every OTHER (leading) field is self-free.
 export
 ctorTailFieldsOk : SelfRef -> Int -> List CExpr -> Bool
-ctorTailFieldsOk self arity fields = match splitLastF fields
+ctorTailFieldsOk self arity fields = match splitLast fields
   Some (lead, last) => allSelfFreeF self lead && isSelfSatApp self arity last
   None => False
 
 export
 allSelfFreeF : SelfRef -> List CExpr -> Bool
 allSelfFreeF self xs = allList (selfFree self) xs
-
--- split a non-empty list into (leading elements, last element).
-export
-splitLastF : List a -> Option (List a, a)
-splitLastF [] = None
-splitLastF [x] = Some ([], x)
-splitLastF (x :: rest) =
-  map ((lead, last) => (x :: lead, last)) (splitLastF rest)
 
 -- `ex` is a SATURATED self-call at the LOWERED `arity`.  SelfByVar: a
 -- `CVar self`-headed spine (`arity` value args), or — F2(b) shape (a) — a
@@ -531,7 +524,7 @@ consTailArgs : CExpr -> List CExpr
 consTailArgs (CBinPrim "::" _ tail _ _) = match flattenApp tail []
   (_, args) => args
 consTailArgs ex = match flattenApp ex []
-  (_, fields) => match splitLastF fields
+  (_, fields) => match splitLast fields
     Some (_, last) => match flattenApp last []
       (_, args) => args
     None => []
@@ -561,7 +554,7 @@ export
 ctorTailLeadFields : CExpr -> List CExpr
 ctorTailLeadFields (CBinPrim "::" head _ _ _) = [head]
 ctorTailLeadFields ex = match flattenApp ex []
-  (_, fields) => match splitLastF fields
+  (_, fields) => match splitLast fields
     Some (lead, _) => lead
     None => []
 

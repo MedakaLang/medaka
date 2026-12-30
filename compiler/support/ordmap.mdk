@@ -91,3 +91,14 @@ omRestrict ids m = omFromPairs (restrictedPairs ids m) omEmpty
 export
 restrictedPairs : List String -> OrdMap a -> List (String, a)
 restrictedPairs ks m = filterMap (k => map (v => (k, v)) (omLookup k m)) ks
+
+-- Whether no name of [names] is in [seen] or repeats among them.
+export
+omDistinct : List String -> OrdMap Unit -> Bool
+omDistinct [] _ = True
+omDistinct (n :: ns) seen =
+  not (omHasKey n seen) && omDistinct ns (omInsert n () seen)
+
+export
+omDeleteAll : List String -> OrdMap a -> OrdMap a
+omDeleteAll names m = fold (acc n => omDelete n acc) m names

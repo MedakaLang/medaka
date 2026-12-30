@@ -21,6 +21,7 @@ import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{reverseL, filterList, anyList, startsWith, dedupBy}
 import ir.instance_symbols.{ImplHead(..)}
+import backend.emit_plan.{implEntryIfaceWord, narrowByIface}
 
 -- The declared arity of a method named by a bare head (a `CVar` naming an interface
 -- method, which arg-tag dispatch serves): the declared arity its impl entries carry.
@@ -29,16 +30,6 @@ bareMethodDeclaredArity : Emit -> String -> Int
 bareMethodDeclaredArity e method = match (methodImpls e method).inOrder
   ent :: _ => implEntryDeclaredArity ent
   [] => 0
-
--- the DECLARATION word of the interface an impl entry implements: the qualified
--- `ifaceWordOf` word both entry kinds carry.  It is also
--- the word a `CMethod` occurrence carries for the interface it resolved to, so the
--- two compare with `==` (`narrowImplsByIface`).
-export
-implEntryIfaceWord : CImplEntry -> String
-implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
-  ifaceWord
 
 noMethodImpls : MethodImpls
 noMethodImpls = MethodImpls { inOrder = [], byKey = omEmpty }
@@ -72,15 +63,6 @@ methodImpls e method = match !e.implsByMethod
   Some m => optionOr noMethodImpls (omLookup method m)
   None => panic "llvm: implsByMethod read before install (internal error)"
 
--- the candidates of the interface a `CMethod` resolved to (`""`: no interface was
--- recorded, and nothing is narrowed).  Two interfaces' same-spelled methods at one
--- head (#1265), or a same-spelled interface beside an inherited default (#1619), are
--- never candidates for one another.
-narrowImplsByIface : String -> List CImplEntry -> List CImplEntry
-narrowImplsByIface "" impls = impls
-narrowImplsByIface iface impls =
-  filterList (ent => implEntryIfaceWord ent == iface) impls
-
 -- #1852: keep only the candidates whose OWN declared arity is the arity the call
 -- site was resolved at.  Two unrelated interfaces may declare the same-spelled
 -- method at DIFFERENT arity on the SAME receiver head
@@ -106,7 +88,7 @@ export
 implForSite : Emit -> String -> String -> String -> Int -> Option CImplEntry
 implForSite e method iface tag siteArity =
   let atKey = optionOr [] (omLookup tag (methodImpls e method).byKey)
-  head (narrowImplsByArity (narrowImplsByIface iface atKey) siteArity)
+  head (narrowImplsByArity (narrowByIface iface atKey) siteArity)
 
 -- the lifted LLVM name of an inherited default's per-instance body:
 -- `mdk_default_<iface>_<method>_<instance key>`.  It is keyed by the interface that
@@ -255,7 +237,7 @@ implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
 siteImpls : Emit -> String -> String -> Int -> List CImplEntry
 siteImpls e name iface siteArity =
   narrowImplsByArity
-    (narrowImplsByIface iface (methodImpls e name).inOrder)
+    (narrowByIface iface (methodImpls e name).inOrder)
     siteArity
 
 export
@@ -364,15 +346,6 @@ export
 implGroupOrigin : ImplGroup -> SymbolOrigin
 implGroupOrigin g =
   SymbolOrigin "impl \{groupMethodOf g} for \{groupTag g}" "" 0 0
-
-export
-indexImplGroupEntries : List CImplEntry ->
-  Int ->
-  OrdMap CImplEntry ->
-  OrdMap CImplEntry
-indexImplGroupEntries [] _ acc = acc
-indexImplGroupEntries (entry :: rest) i acc =
-  indexImplGroupEntries rest (i + 1) (omInsert (intToString i) entry acc)
 
 export
 resolveImplGroup : Emit -> OrdMap CImplEntry -> ImplClauseGroup -> ImplGroup

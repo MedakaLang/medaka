@@ -74,6 +74,7 @@ import support.ordmap.{
   omFromPairs,
 }
 import support.util.{
+  dedup,
   allList,
   anyList,
   listLen,
@@ -1476,7 +1477,7 @@ groupByName : List (String, (List Pat, Expr)) ->
   List (String, List (List Pat, Expr))
 groupByName items =
   let buckets = bucketClauses items omEmpty
-  map (n => (n, reverseL (bucketFor n buckets))) (firstSeenNames items omEmpty)
+  map (n => (n, reverseL (bucketFor n buckets))) (dedup (map fst items))
 
 -- A clause group keyed by function name (the bucket map groupByName folds into).
 type ClauseBuckets = OrdMap (List (List Pat, Expr))
@@ -1492,12 +1493,6 @@ bucketFor : String -> ClauseBuckets -> List (List Pat, Expr)
 bucketFor n acc = match omLookup n acc
   Some cs => cs
   None => []
-
-firstSeenNames : List (String, (List Pat, Expr)) -> OrdMap Unit -> List String
-firstSeenNames [] _ = []
-firstSeenNames ((n, _) :: rest) seen
-  | omHasKey n seen = firstSeenNames rest seen
-  | otherwise = n :: firstSeenNames rest (omInsert n () seen)
 
 -- ── collect where-group (ELetGroup) clause groups from an expr tree ────────
 letGroupWarnings : Oracle -> Expr -> List ExhaustWarning

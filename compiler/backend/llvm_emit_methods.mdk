@@ -1,7 +1,7 @@
 -- A method occurrence: the call its route selects, and the closure of a method or a
 -- constrained function used as a value.
 
-import backend.emit_plan.{interfaceSlots}
+import backend.emit_plan.{interfaceSlots, implEntryIfaceWord}
 import backend.llvm_emit_apply.{emitCallMode, emitApplyAny}
 import backend.llvm_emit_arg_dispatch.{emitMethodArgDispatch}
 import backend.llvm_emit_arrays.{loadFieldDyn}
@@ -16,7 +16,7 @@ import backend.llvm_emit_dicts.{
   emitDictApp, emitLocalDictApp, dictWordsOf, dictWordOfRoute, dictOperand
 }
 import backend.llvm_emit_impls.{
-  bareMethodDeclaredArity, implEntryIfaceWord, implForSite, implEntryFnName,
+  bareMethodDeclaredArity, implForSite, implEntryFnName,
   implGroupsForMethodArity, groupPositionsOf, headGroup, headPos
 }
 import backend.llvm_emit_params.{tagToLTy}

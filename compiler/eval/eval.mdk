@@ -83,6 +83,7 @@ import types.program_facts.{
   emptyFacts,
 }
 import support.util.{
+  dedup,
   preludeModuleId,
   contains,
   listLen,
@@ -279,7 +280,7 @@ renderValue boolText (VTuple vs) =
 renderValue boolText (VList vs) =
   "[" ++ joinWith ", " (map (renderValue boolText) vs) ++ "]"
 renderValue boolText (VArray vs) =
-  "[|" ++ joinWith ", " (map (renderValue boolText) (arrayToListG vs)) ++ "|]"
+  "[|" ++ joinWith ", " (map (renderValue boolText) (toList vs)) ++ "|]"
 -- Opaque: a byte block is a kernel with no rendering surface of its own, and the
 -- native backend cannot print a cell at all (emitPrint panics on LTCon).  A
 -- caller that wants bytes rendered goes through byteBlockToIntArray.
@@ -331,16 +332,6 @@ joinSp : List String -> String
 joinSp xs = joinWith " " xs
 
 -- ── small helpers ─────────────────────────────────────────────────────────
-arrayToListG : Array a -> List a
-arrayToListG arr = arrayToListGo arr 0 (arrayLength arr)
-
-arrayToListGo : Array a -> Int -> Int -> List a
-arrayToListGo arr i0 n = go i0
-  where
-    go i
-      | i >= n = []
-      | otherwise = arrayGetUnsafe i arr :: go (i + 1)
-
 intSeq : Int -> Int -> List Int
 intSeq lo end
   | lo >= end = []
@@ -755,10 +746,10 @@ valueEq (VBool a) (VBool b) = boolEq a b
 valueEq VUnit VUnit = True
 valueEq (VTuple a) (VTuple b) = valueListEq a b
 valueEq (VList a) (VList b) = valueListEq a b
-valueEq (VArray a) (VArray b) = valueListEq (arrayToListG a) (arrayToListG b)
+valueEq (VArray a) (VArray b) = valueListEq (toList a) (toList b)
 -- By CONTENT, not by cell identity -- the native peer is mdk_value_eq's
 -- byte-block arm (runtime/medaka_rt.c), which must give the same answer.
-valueEq (VByteBlock a) (VByteBlock b) = arrayToListG a == arrayToListG b
+valueEq (VByteBlock a) (VByteBlock b) = toList a == toList b
 valueEq (VU64 ah al) (VU64 bh bl) = ah == bh && al == bl
 valueEq (VI64 ah al) (VI64 bh bl) = ah == bh && al == bl
 valueEq (VCon n1 a1) (VCon n2 a2) = n1 == n2 && valueListEq a1 a2
@@ -822,12 +813,10 @@ valueCompare (VChar a) (VChar b) = stringCompare a b
 valueCompare (VBool a) (VBool b) = compare (boolToInt a) (boolToInt b)
 valueCompare VUnit VUnit = Eq
 valueCompare (VList a) (VList b) = compareValueLists a b
-valueCompare (VArray a) (VArray b) =
-  compareValueLists (arrayToListG a) (arrayToListG b)
+valueCompare (VArray a) (VArray b) = compareValueLists (toList a) (toList b)
 -- Lexicographic over the bytes, shorter prefix first -- the native peer is
 -- mdk_value_cmp_raw's byte-block arm.
-valueCompare (VByteBlock a) (VByteBlock b) =
-  compare (arrayToListG a) (arrayToListG b)
+valueCompare (VByteBlock a) (VByteBlock b) = compare (toList a) (toList b)
 valueCompare (VTuple a) (VTuple b) = compareValueLists a b
 valueCompare (VU64 ah al) (VU64 bh bl) = H.compareU64 (ah, al) (bh, bl)
 valueCompare (VI64 ah al) (VI64 bh bl) = H.compareI64 (ah, al) (bh, bl)
@@ -2505,12 +2494,6 @@ letGroupDefs ((LetBind n clauses site _) :: rest) =
 
 clauseDef : String -> Loc -> FunClause -> (String, SitedClause)
 clauseDef n site clause = (n, funClauseToClause site clause)
-
-funGroupNames : List (String, SitedClause) -> OrdMap Unit -> List String
-funGroupNames [] _ = []
-funGroupNames ((n, _) :: rest) seen
-  | omHasKey n seen = funGroupNames rest seen
-  | otherwise = n :: funGroupNames rest (omInsert n () seen)
 
 clausesForName : String -> List (String, SitedClause) -> List SitedClause
 clausesForName name clauses =
@@ -4212,12 +4195,12 @@ pStringConcat _ = panic "stringConcat: not a List"
 
 pStringToChars : Value e -> <e> Value e
 pStringToChars (VString s) =
-  VArray (arrayFromList (map charToVChar (arrayToListG (stringToChars s))))
+  VArray (arrayFromList (map charToVChar (toList (stringToChars s))))
 pStringToChars _ = panic "stringToChars: not a String"
 
 pStringFromChars : Value e -> <e> Value e
 pStringFromChars (VArray vs) =
-  VString (stringFromChars (arrayFromList (map unChar (arrayToListG vs))))
+  VString (stringFromChars (arrayFromList (map unChar (toList vs))))
 pStringFromChars _ = panic "stringFromChars: not an Array"
 
 unInt : Value e -> Int
@@ -4226,12 +4209,12 @@ unInt _ = panic "unInt: not an Int"
 
 pStringToUtf8Bytes : Value e -> <e> Value e
 pStringToUtf8Bytes (VString s) =
-  VArray (arrayFromList (map VInt (arrayToListG (stringToUtf8Bytes s))))
+  VArray (arrayFromList (map VInt (toList (stringToUtf8Bytes s))))
 pStringToUtf8Bytes _ = panic "stringToUtf8Bytes: not a String"
 
 pStringFromUtf8Bytes : Value e -> <e> Value e
 pStringFromUtf8Bytes (VArray vs) =
-  VString (stringFromUtf8Bytes (arrayFromList (map unInt (arrayToListG vs))))
+  VString (stringFromUtf8Bytes (arrayFromList (map unInt (toList vs))))
 pStringFromUtf8Bytes _ = panic "stringFromUtf8Bytes: not an Array"
 
 pFloatRem : Value e -> Value e -> <e> Value e
@@ -4570,12 +4553,12 @@ pByteBlockBlit _ _ _ _ _ = panic "byteBlockBlit: bad operands"
 
 pByteBlockFromIntArray : Value e -> <e> Value e
 pByteBlockFromIntArray (VArray vs) =
-  VByteBlock (arrayFromList (map (v => lowByte (unInt v)) (arrayToListG vs)))
+  VByteBlock (arrayFromList (map (v => lowByte (unInt v)) (toList vs)))
 pByteBlockFromIntArray _ = panic "byteBlockFromIntArray: not an Array"
 
 pByteBlockToIntArray : Value e -> <e> Value e
 pByteBlockToIntArray (VByteBlock b) =
-  VArray (arrayFromList (map VInt (arrayToListG b)))
+  VArray (arrayFromList (map VInt (toList b)))
 pByteBlockToIntArray _ = panic "byteBlockToIntArray: not a ByteBlock"
 
 pByteBlockFromString : Value e -> <e> Value e
@@ -5195,7 +5178,7 @@ concatList xss = flatMap identity xss
 groupsOf : List Decl -> List (String, List SitedClause)
 groupsOf decls =
   let defs = funDefs decls
-  map (mkGroup defs) (funGroupNames defs omEmpty)
+  map (mkGroup defs) (dedup (map fst defs))
 
 -- ── a module's export surface, as an import frame consumes it ───────────────
 -- ONE record rather than two slot-parallel lists (#994): expanding a `T(..)`
@@ -5304,7 +5287,7 @@ reexport coreExports exportsMap path =
 resolveMembers : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
 resolveMembers (UseName ns) (ModExports exports ctorsByType) =
   if listLen ns > 1 then
-    plainBind ctorsByType (selfBind (lastOfList ns)) exports
+    plainBind ctorsByType (selfBind (optionOr "" (last ns))) exports
   else
     []
 resolveMembers (UseGroup _ ms) me = flatMap (memberCells me) ms
@@ -5386,11 +5369,6 @@ useModuleId (UseGroup ns _) = joinDot ns
 useModuleId (UseWild ns) = joinDot ns
 useModuleId (UseAlias ns _) = joinDot ns
 
-lastOfList : List String -> String
-lastOfList [] = ""
-lastOfList [x] = x
-lastOfList (_ :: rest) = lastOfList rest
-
 firstOrEmpty : List String -> String
 firstOrEmpty [] = ""
 firstOrEmpty (x :: _) = x
@@ -5460,10 +5438,10 @@ vStringList : List String -> Value e
 vStringList xs = VList (map VString xs)
 
 vIntArray : Array Int -> Value e
-vIntArray bs = VArray (arrayFromList (map VInt (arrayToListG bs)))
+vIntArray bs = VArray (arrayFromList (map VInt (toList bs)))
 
 unIntArray : Value e -> Array Int
-unIntArray (VArray vs) = arrayFromList (map unInt (arrayToListG vs))
+unIntArray (VArray vs) = arrayFromList (map unInt (toList vs))
 unIntArray _ = panic "expected an Array of Int"
 
 vOptionString : Option String -> Value e
@@ -5964,7 +5942,7 @@ entropyU64 _ =
   fold
     (acc b => U64.bitOr (U64.shiftLeft acc 8) (U64.truncate b))
     0
-    (arrayToListG (osEntropyBytes 8))
+    (toList (osEntropyBytes 8))
 
 runRngDraw : Unit -> <Env, FileWrite, Rand | e> U64
 runRngDraw _ =

@@ -23,12 +23,13 @@ import ir.call_modes.{
   ArityEnv, callModeFor, definedArityOf, isPartialMode, programArities
 }
 import backend.emit_plan.{
-  EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..), interfaceSlots
+  narrowByIface, EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..),
+  interfaceSlots
 }
 import backend.emit_support.{bindingOrigin, implEntryDeclaredArity}
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_emit_impl_entries.{
-  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implSiteKeyW, narrowByIfaceW,
+  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implSiteKeyW,
   orEmptyEntriesW, resolveImplGroupsW
 }
 import backend.wasm_emit_params.{WParam(..), wParamId}
@@ -347,7 +348,7 @@ implForWSite prog method iface tag siteArity =
   findByKeyArityW
     tag
     siteArity
-    (narrowByIfaceW iface (siteEntriesW prog method tag))
+    (narrowByIface iface (siteEntriesW prog method tag))
 
 findByKeyArityW : String -> Int -> List CImplEntry -> Option CImplEntry
 findByKeyArityW tag siteArity xs0 = go xs0
