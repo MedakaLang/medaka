@@ -432,6 +432,49 @@ test "a scope that cancelled its tasks answers its value though its opener is ca
     (None, [])
     (dismissing 0, filter (cut => dismissing cut /= Some 1) [6..=30])
 
+-- The body cancels its scope when the scope's first task has ended, and
+-- then starts one more, which is cancelled from its start and takes twelve
+-- steps to let go.
+dismissingEmpty : Int -> Option Int
+dismissingEmpty cut =
+  run
+    (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn owner (idle 1)
+        idle 4
+        Scope.cancel owner
+        Scope.spawn owner (finally (forever ()) (idle 12))
+        deferPure 1)))
+
+-- From the eighth step on the body has cancelled the scope.  A cut before
+-- that reaches the scope first, and the task started afterwards is cut short
+-- by it.
+test "a scope cancelled while empty keeps its value when a task started afterwards is still ending at the cut" =
+  expectEqual
+    (None, [])
+    (dismissingEmpty 0, filter (cut => dismissingEmpty cut /= Some 1) [8..=30])
+
+-- The scope's one task cancels the scope after two steps, and then takes
+-- twelve steps to let go.
+dismissedByTask : Int -> Option Int
+dismissedByTask cut =
+  run
+    (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn
+          owner
+          (deferThen (idle 2) (_ => deferThen (Scope.cancel owner) (_ =>
+            finally (forever ()) (idle 12))))
+        deferPure 1)))
+
+-- From the fourth step on the task has cancelled the scope.
+test "a scope that its only task cancelled keeps its value though its opener is cancelled while the task ends" =
+  expectEqual
+    (None, [])
+    (dismissedByTask 0, filter (cut => dismissedByTask cut /= Some 1) [4..=30])
+
 test "a scope whose opener is cancelled answers its value when every task ran to its end" =
   let got =
     run
@@ -444,7 +487,9 @@ test "a scope whose opener is cancelled answers its value when every task ran to
 
 -- One racer has the value 1 after three steps; the other waits for good and
 -- takes twelve steps to let go.  The region around the race is cut after
--- `cut` steps.
+-- `cut` steps.  From the tenth on the race has cancelled the other racer; a
+-- cut in the steps between the first value and that ends the race's own wait
+-- for the value, and the race does not answer.
 decided : Int -> Option (Option Int)
 decided cut =
   run
@@ -455,7 +500,7 @@ decided cut =
         finally (deferThen (forever ()) (_ => deferPure 2)) (idle 12),
       ]))
 
-test "a race that has its first value answers it though it is cut while the other racer ends" =
+test "a race that has cancelled its losers answers its first value though it is cut while they end" =
   expectEqual
     (None, [])
     (decided 0, filter (cut => decided cut /= Some (Some 1)) [10..=34])

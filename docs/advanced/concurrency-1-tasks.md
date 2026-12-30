@@ -570,9 +570,8 @@ shielded work never reaches one, so it would run on: begin each round with
 
 ## Tasks that belong to a scope
 
-A task started with `spawn` is on its own: nothing waits for it, and nothing
-stops it when the code that started it is done. A *scope* is the other
-arrangement. `scope` runs a function with a handle, the tasks started through
+The code that starts a task with `spawn` does not wait for it, and does not
+stop it when it is done itself. A *scope* is the other arrangement. `scope` runs a function with a handle, the tasks started through
 the handle belong to the scope, and the scope does not end until every one of
 them has:
 

@@ -386,8 +386,9 @@ wasCancelled : Task a -> Bool
 
 Whether the task was cancelled before it finished.
 
-A task is cancelled when the scope it belongs to is, or the `timeout`
-or `until` it was spawned inside. `finished` answers `None` for such a task, as it does for one still
+A task is cancelled when the scope it belongs to is, or, for one
+started with `spawnTask`, the `timeout` or `until` around it. `finished`
+answers `None` for such a task, as it does for one still
 running.
 
 ### `concurrent`
@@ -551,8 +552,10 @@ Once the trigger is satisfied, the task is cancelled, and with it the
 tasks of the scopes opened inside and those started inside with `spawn`.
 The answer is `None` when one of them was cut short by that, and comes
 after the last of them has ended. It is `Some` with the task's value
-when all of them ran to their end. A task started inside through a
-`Scope` from outside belongs to that scope, and not to the `until`.
+when all of them ran to their end. A task that a scope inside cancelled
+itself, with `Scope.cancel` or as the loser of a `race`, does not make
+the answer `None`. A task started inside through a `Scope` from outside
+belongs to that scope, and not to the `until`.
 
 A cancelled task ends at the next operation that can wait: a `sleep`, an
 `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
@@ -596,8 +599,8 @@ timeout d task
 
 Runs `task` for at most `d`.
 
-The answer is `None` when the time ran out first; the task and those it
-spawned have then been cancelled, as `until` describes.
+The answer is `None` when the time ran out first; the task has then
+been cancelled, and with it what `until` says is cancelled with a task.
 
 ```medaka
 > run (timeout (millis 50) (deferPure 7))
@@ -711,9 +714,10 @@ finish. The rest are cancelled.
 
 The answer comes after the cancelled tasks have ended. A task that
 finishes in the turns before its cancellation arrives has run to its
-end, and its value is dropped. A race that has its first value answers
-it though the task that began the race is cancelled while the others
-end. What a task of the list starts with the bare `spawn` is not the
+end, and its value is dropped. Once a race has its first value and has
+cancelled the others, it answers though the task that began it is
+cancelled while they end. Cancelled in the turns before that, it does
+not answer, and the value is lost. What a task of the list starts with the bare `spawn` is not the
 race's and is not cancelled with the others: such a task starts its
 helpers through a scope it opens. The empty list gives `None` without
 starting anything.
@@ -744,9 +748,10 @@ release that only has to undo a registration does it in one `liftIO`
 step; a release around this one starts in the turn this one ends. A
 release that should not wait for long takes a `timeout` of its own.
 
-A task that `use` spawned is cancelled with it, so a `release` that
-waits for such a task reads it with `async.task.join`: `await` panics on
-a task that was cancelled.
+A task that `use` started with `spawnTask`, or through a scope it
+opened, is cancelled with it, so a `release` that waits for such a task
+reads it with `async.task.join`: `await` panics on a task that was
+cancelled.
 
 `acquire` can be cancelled like any other task, and `release` then does
 not run: an `acquire` that holds something across a wait releases it

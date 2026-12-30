@@ -1,5 +1,5 @@
 # META
-source_lines=506
+source_lines=551
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/async/scope.mdk` and for `async.race`, which is built on
@@ -436,6 +436,49 @@ test "a scope that cancelled its tasks answers its value though its opener is ca
     (None, [])
     (dismissing 0, filter (cut => dismissing cut /= Some 1) [6..=30])
 
+-- The body cancels its scope when the scope's first task has ended, and
+-- then starts one more, which is cancelled from its start and takes twelve
+-- steps to let go.
+dismissingEmpty : Int -> Option Int
+dismissingEmpty cut =
+  run
+    (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn owner (idle 1)
+        idle 4
+        Scope.cancel owner
+        Scope.spawn owner (finally (forever ()) (idle 12))
+        deferPure 1)))
+
+-- From the eighth step on the body has cancelled the scope.  A cut before
+-- that reaches the scope first, and the task started afterwards is cut short
+-- by it.
+test "a scope cancelled while empty keeps its value when a task started afterwards is still ending at the cut" =
+  expectEqual
+    (None, [])
+    (dismissingEmpty 0, filter (cut => dismissingEmpty cut /= Some 1) [8..=30])
+
+-- The scope's one task cancels the scope after two steps, and then takes
+-- twelve steps to let go.
+dismissedByTask : Int -> Option Int
+dismissedByTask cut =
+  run
+    (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn
+          owner
+          (deferThen (idle 2) (_ => deferThen (Scope.cancel owner) (_ =>
+            finally (forever ()) (idle 12))))
+        deferPure 1)))
+
+-- From the fourth step on the task has cancelled the scope.
+test "a scope that its only task cancelled keeps its value though its opener is cancelled while the task ends" =
+  expectEqual
+    (None, [])
+    (dismissedByTask 0, filter (cut => dismissedByTask cut /= Some 1) [4..=30])
+
 test "a scope whose opener is cancelled answers its value when every task ran to its end" =
   let got =
     run
@@ -448,7 +491,9 @@ test "a scope whose opener is cancelled answers its value when every task ran to
 
 -- One racer has the value 1 after three steps; the other waits for good and
 -- takes twelve steps to let go.  The region around the race is cut after
--- `cut` steps.
+-- `cut` steps.  From the tenth on the race has cancelled the other racer; a
+-- cut in the steps between the first value and that ends the race's own wait
+-- for the value, and the race does not answer.
 decided : Int -> Option (Option Int)
 decided cut =
   run
@@ -459,7 +504,7 @@ decided cut =
         finally (deferThen (forever ()) (_ => deferPure 2)) (idle 12),
       ]))
 
-test "a race that has its first value answers it though it is cut while the other racer ends" =
+test "a race that has cancelled its losers answers its first value though it is cut while they end" =
   expectEqual
     (None, [])
     (decided 0, filter (cut => decided cut /= Some (Some 1)) [10..=34])
@@ -564,10 +609,16 @@ test "a race cut from outside cancels every racer and does not answer" =
 (DTypeSig false "dismissing" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "dismissing" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))))))))))))
 (DTest false "a scope that cancelled its tasks answers its value though its opener is cancelled while they end" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissing") (ELit (LInt 0))) (EApp (EApp (EVar "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissing") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 6)) (ELit (LInt 30)) true)))))
+(DTypeSig false "dismissingEmpty" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "dismissingEmpty" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 1))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))))))))))))))
+(DTest false "a scope cancelled while empty keeps its value when a task started afterwards is still ending at the cut" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissingEmpty") (ELit (LInt 0))) (EApp (EApp (EVar "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissingEmpty") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 8)) (ELit (LInt 30)) true)))))
+(DTypeSig false "dismissedByTask" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "dismissedByTask" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))))))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))))))))
+(DTest false "a scope that its only task cancelled keeps its value though its opener is cancelled while the task ends" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissedByTask") (ELit (LInt 0))) (EApp (EApp (EVar "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissedByTask") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 4)) (ELit (LInt 30)) true)))))
 (DTest false "a scope whose opener is cancelled answers its value when every task ran to its end" (EBlock (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (ELit (LInt 6))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "shield") (EApp (EVar "idle") (ELit (LInt 40)))))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 7)))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EVar "got")))))
 (DTypeSig false "decided" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "decided" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "race") (EListLit (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (ELit (LInt 3)))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))) (EApp (EApp (EVar "finally") (EApp (EApp (EVar "deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 2)))))) (EApp (EVar "idle") (ELit (LInt 12)))))))))
-(DTest false "a race that has its first value answers it though it is cut while the other racer ends" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "decided") (ELit (LInt 0))) (EApp (EApp (EVar "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "decided") (EVar "cut")) (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 10)) (ELit (LInt 34)) true)))))
+(DTest false "a race that has cancelled its losers answers its first value though it is cut while they end" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "decided") (ELit (LInt 0))) (EApp (EApp (EVar "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "decided") (EVar "cut")) (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 10)) (ELit (LInt 34)) true)))))
 (DTypeSig false "next" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "next" ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "n")) (EBinOp "+" (EUnOp "!" (EVar "n")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "n")))))
 (DTest false "one race run twice is two races" (EBlock (DoLet false false (PVar "n") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "once") (EApp (EVar "race") (EListLit (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "next") (EVar "n"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))))) (EApp (EVar "run") (EApp (EApp (EVar "deferThen") (EVar "once")) (ELam ((PVar "a")) (EApp (EApp (EVar "deferMap") (ELam ((PVar "b")) (ETuple (EVar "a") (EVar "b")))) (EVar "once")))))))))
@@ -630,10 +681,16 @@ test "a race cut from outside cancels every racer and does not answer" =
 (DTypeSig false "dismissing" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
 (DFunDef false "dismissing" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))))))))))))
 (DTest false "a scope that cancelled its tasks answers its value though its opener is cancelled while they end" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissing") (ELit (LInt 0))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissing") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 6)) (ELit (LInt 30)) true)))))
+(DTypeSig false "dismissingEmpty" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "dismissingEmpty" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "idle") (ELit (LInt 1))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))))))))))))))
+(DTest false "a scope cancelled while empty keeps its value when a task started afterwards is still ending at the cut" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissingEmpty") (ELit (LInt 0))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissingEmpty") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 8)) (ELit (LInt 30)) true)))))
+(DTypeSig false "dismissedByTask" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))
+(DFunDef false "dismissedByTask" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 2)))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "forever") (ELit LUnit))) (EApp (EVar "idle") (ELit (LInt 12)))))))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))))))))
+(DTest false "a scope that its only task cancelled keeps its value though its opener is cancelled while the task ends" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "dismissedByTask") (ELit (LInt 0))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "dismissedByTask") (EVar "cut")) (EApp (EVar "Some") (ELit (LInt 1)))))) (ERangeList (ELit (LInt 4)) (ELit (LInt 30)) true)))))
 (DTest false "a scope whose opener is cancelled answers its value when every task ran to its end" (EBlock (DoLet false false (PVar "got") (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (ELit (LInt 6))) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EVar "shield") (EApp (EVar "idle") (ELit (LInt 40)))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 7)))))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Some") (ELit (LInt 7)))) (EVar "got")))))
 (DTypeSig false "decided" (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "decided" ((PVar "cut")) (EApp (EVar "run") (EApp (EApp (EVar "cutAfter") (EVar "cut")) (EApp (EVar "race") (EListLit (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (ELit (LInt 3)))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))) (EApp (EApp (EVar "finally") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "forever") (ELit LUnit))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 2)))))) (EApp (EVar "idle") (ELit (LInt 12)))))))))
-(DTest false "a race that has its first value answers it though it is cut while the other racer ends" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "decided") (ELit (LInt 0))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "decided") (EVar "cut")) (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 10)) (ELit (LInt 34)) true)))))
+(DTest false "a race that has cancelled its losers answers its first value though it is cut while they end" (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "decided") (ELit (LInt 0))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "cut")) (EBinOp "/=" (EApp (EVar "decided") (EVar "cut")) (EApp (EVar "Some") (EApp (EVar "Some") (ELit (LInt 1))))))) (ERangeList (ELit (LInt 10)) (ELit (LInt 34)) true)))))
 (DTypeSig false "next" (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Int")))
 (DFunDef false "next" ((PVar "n")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "n")) (EBinOp "+" (EUnOp "!" (EVar "n")) (ELit (LInt 1))))) (DoExpr (EUnOp "!" (EVar "n")))))
 (DTest false "one race run twice is two races" (EBlock (DoLet false false (PVar "n") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoLet false false (PVar "once") (EApp (EVar "race") (EListLit (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "next") (EVar "n"))))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EApp (EVar "Some") (ELit (LInt 1))) (EApp (EVar "Some") (ELit (LInt 2))))) (EApp (EVar "run") (EApp (EApp (EMethodRef "deferThen") (EVar "once")) (ELam ((PVar "a")) (EApp (EApp (EMethodRef "deferMap") (ELam ((PVar "b")) (ETuple (EVar "a") (EVar "b")))) (EVar "once")))))))))
