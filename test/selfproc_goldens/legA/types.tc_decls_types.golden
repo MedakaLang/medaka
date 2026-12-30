@@ -4,7 +4,7 @@ aliasDepth : Option AliasUse -> Int
 aliasPartE : ModuleCtx -> SigVars -> List (String, Mono) -> AliasUse -> Ty -> Mono
 aliasPlace : AliasUse -> RowPlace
 aliasRowParamCell : GraphCtx -> EffRow -> Ref Effvar
-aliasScopeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option (SigVars, List (String, Mono), Ty)
+aliasScopeE : ModuleCtx -> SigVars -> List (String, Mono) -> Ty -> Option ScopedTy
 aliasUseOf : ModuleCtx -> SigVars -> TabKey -> String -> Option Loc -> List String -> List Ty -> AliasUse
 aliasedAtomsOf : ModuleCtx -> TabKey -> List EffAtomTy
 anyRowDeclaredType : List Kind -> List Kind -> Bool
@@ -61,7 +61,7 @@ checkWrittenElementCap : ModuleCtx -> List EffAtomTy -> Unit
 ctorsAt : Option Loc -> List (Option Loc) -> List Variant -> List (Variant, Option Loc)
 declaredAuthority : GraphCtx -> (String, Option KindAnn) -> List (String, Param)
 declaresIface : List Decl -> String -> Bool
-dedupLocated : List (String, Option Loc) -> List (String, Option Loc) -> List (String, Option Loc)
+dedupByName : List (String, a) -> List (String, a) -> List (String, a)
 domainClashMsg : String -> Param -> Param -> String
 domainParam : Option String -> Param
 domainParamWith : Option String -> List (String, String) -> Param
@@ -80,7 +80,6 @@ isBinderTy : Ty -> Bool
 isOrdinaryBinder : SigVars -> String -> Bool
 isRowSlotArg : SigVars -> List (String, Mono) -> Ty -> Bool
 isStringTy : Ty -> Bool
-isTypeVariable : Mono -> Bool
 joinDomainProblems : (String -> Option Param) -> Ty -> List (Option Loc, String)
 joinsAuthority : String -> (List EffParamTy, Option Loc) -> Bool
 kauthArgVarNames : GraphCtx -> List Kind -> List Ty -> List (String, Param)
@@ -155,7 +154,7 @@ tyVarTypeOcc : ModuleCtx -> List (String, List Kind) -> String -> Ty -> Bool
 tyVarTypeOccSlots : ModuleCtx -> List (String, List Kind) -> String -> List Kind -> List Ty -> Bool
 typeHeadsOf : Ty -> List TabKey
 underContext : Ty -> Ty
-underRowsE : ModuleCtx -> List EffAtomTy -> List String -> SigVars -> List (String, Mono) -> Ty -> (SigVars, List (String, Mono), Ty)
+underRowsE : ModuleCtx -> List EffAtomTy -> List String -> SigVars -> List (String, Mono) -> Ty -> ScopedTy
 unkindedVarApp : ModuleCtx -> SigVars -> List (String, Mono) -> String -> List Ty -> Ty -> Ty -> Mono
 writesIo : EffAtomTy -> Bool
 writesParam : EffAtomTy -> Bool
@@ -169,4 +168,3 @@ writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
 writtenRowE : ModuleCtx -> SigVars -> List EffAtomTy -> List String -> EffRow
 writtenTermProblems : EffLabel -> Param -> List EffParamTy -> List String
 zipCtorBinders : List Variant -> List (List (String, KindAnn)) -> List (Variant, List (String, KindAnn))
-zipParamKinds : List String -> List (Option KindAnn) -> List (String, Option KindAnn)

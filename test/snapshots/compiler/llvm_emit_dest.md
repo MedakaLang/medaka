@@ -9,11 +9,11 @@ import backend.llvm_emit_cells.{allocCellOf}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshReg, emit}
-import backend.trmc_analysis.{dispSpineParts, lengthS}
+import backend.trmc_analysis.{dispSpineParts}
 import frontend.ast.{Addr(..), Route}
 import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
-import support.util.{contains}
+import support.util.{contains, listLen}
 
 export
 gDispIsFn : Emit -> String -> Bool
@@ -37,7 +37,7 @@ gDispFnArity e n =
 export
 emitDestCell : Emit -> String -> Int -> List String -> Int -> Unit
 emitDestCell e destSlot tag leadVals selfIdx =
-  let (cell, word) = allocCellOf e tag (lengthS leadVals + 1) leadVals
+  let (cell, word) = allocCellOf e tag (listLen leadVals + 1) leadVals
   let d = freshReg e
   emit e "  \{d} = load ptr, ptr \{destSlot}"
   emit e "  store i64 \{word}, ptr \{d}"
@@ -98,17 +98,17 @@ gDispSpine e members ex =
 (DUse false (UseGroup ("backend" "llvm_emit_sigs") ((mem "definedArity" false) (mem "isKnownFn" false) (mem "canonFnName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false) (mem "lengthS" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
 (DTypeSig true "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "gDispIsFn" ((PVar "e") (PVar "n")) (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")))
 (DTypeSig true "gDispFnArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "gDispFnArity" ((PVar "e") (PVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "optionOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "n")) (EVar "AGlobal")))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))
 (DTypeSig true "emitDestCell" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "Unit")))))))
-(DFunDef false "emitDestCell" ((PVar "e") (PVar "destSlot") (PVar "tag") (PVar "leadVals") (PVar "selfIdx")) (EBlock (DoLet false false (PTuple (PVar "cell") (PVar "word")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "tag")) (EBinOp "+" (EApp (EVar "lengthS") (EVar "leadVals")) (ELit (LInt 1)))) (EVar "leadVals"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoLet false false (PVar "next") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "selfIdx") (ELit (LInt 1))))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString "")))))))
+(DFunDef false "emitDestCell" ((PVar "e") (PVar "destSlot") (PVar "tag") (PVar "leadVals") (PVar "selfIdx")) (EBlock (DoLet false false (PTuple (PVar "cell") (PVar "word")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "tag")) (EBinOp "+" (EApp (EVar "listLen") (EVar "leadVals")) (ELit (LInt 1)))) (EVar "leadVals"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoLet false false (PVar "next") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "selfIdx") (ELit (LInt 1))))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString "")))))))
 (DTypeSig true "trmcStoreParamSlots" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "trmcStoreParamSlots" (PWild (PList) PWild) (ELit LUnit))
 (DFunDef false "trmcStoreParamSlots" (PWild PWild (PList)) (ELit LUnit))
@@ -123,17 +123,17 @@ gDispSpine e members ex =
 (DUse false (UseGroup ("backend" "llvm_emit_sigs") ((mem "definedArity" false) (mem "isKnownFn" false) (mem "canonFnName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshReg" false) (mem "emit" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false) (mem "lengthS" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "dispSpineParts" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Addr" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
-(DUse false (UseGroup ("support" "util") ((mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "contains" false) (mem "listLen" false))))
 (DTypeSig true "gDispIsFn" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "gDispIsFn" ((PVar "e") (PVar "n")) (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")))
 (DTypeSig true "gDispFnArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "gDispFnArity" ((PVar "e") (PVar "n")) (EIf (EApp (EApp (EVar "isKnownFn") (EVar "e")) (EVar "n")) (EApp (EApp (EVar "optionOr") (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "n")) (EVar "AGlobal")))) (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))
 (DTypeSig true "emitDestCell" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "Unit")))))))
-(DFunDef false "emitDestCell" ((PVar "e") (PVar "destSlot") (PVar "tag") (PVar "leadVals") (PVar "selfIdx")) (EBlock (DoLet false false (PTuple (PVar "cell") (PVar "word")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "tag")) (EBinOp "+" (EApp (EVar "lengthS") (EVar "leadVals")) (ELit (LInt 1)))) (EVar "leadVals"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoLet false false (PVar "next") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "selfIdx") (ELit (LInt 1))))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString "")))))))
+(DFunDef false "emitDestCell" ((PVar "e") (PVar "destSlot") (PVar "tag") (PVar "leadVals") (PVar "selfIdx")) (EBlock (DoLet false false (PTuple (PVar "cell") (PVar "word")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "tag")) (EBinOp "+" (EApp (EVar "listLen") (EVar "leadVals")) (ELit (LInt 1)))) (EVar "leadVals"))) (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString " = load ptr, ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EVar "word"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "d"))) (ELit (LString ""))))) (DoLet false false (PVar "next") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString " = getelementptr i8, ptr "))) (EApp (EVar "$core.display") (EVar "cell"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "selfIdx") (ELit (LInt 1))))))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 0, ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store ptr ")) (EApp (EVar "$core.display") (EVar "next"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "destSlot"))) (ELit (LString "")))))))
 (DTypeSig true "trmcStoreParamSlots" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "trmcStoreParamSlots" (PWild (PList) PWild) (ELit LUnit))
 (DFunDef false "trmcStoreParamSlots" (PWild PWild (PList)) (ELit LUnit))

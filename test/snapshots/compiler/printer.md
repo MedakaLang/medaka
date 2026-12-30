@@ -1,5 +1,5 @@
 # META
-source_lines=3371
+source_lines=3367
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -2207,12 +2207,8 @@ docHasHardline (FlatAlt _ b) = docHasHardline b
 docHasHardline (Alt a _) = docHasHardline a
 docHasHardline (AltBelow _ a _) = docHasHardline a
 docHasHardline (Hang _ d) = docHasHardline d
-docHasHardline (Fill _ ds) = docsHaveHardline ds
+docHasHardline (Fill _ ds) = any docHasHardline ds
 docHasHardline (Nil | Text _ | Line | Softline) = False
-
-docsHaveHardline : List Doc -> Bool
-docsHaveHardline [] = False
-docsHaveHardline (d :: ds) = docHasHardline d || docsHaveHardline ds
 
 -- An arm's start is its pattern's position, which a bare constructor pattern
 -- (`None =>`) does not carry — the parser records every arm's start position
@@ -4150,11 +4146,8 @@ effAxesDoc axes =
 (DFunDef false "docHasHardline" ((PCon "Alt" (PVar "a") PWild)) (EApp (EVar "docHasHardline") (EVar "a")))
 (DFunDef false "docHasHardline" ((PCon "AltBelow" PWild (PVar "a") PWild)) (EApp (EVar "docHasHardline") (EVar "a")))
 (DFunDef false "docHasHardline" ((PCon "Hang" PWild (PVar "d"))) (EApp (EVar "docHasHardline") (EVar "d")))
-(DFunDef false "docHasHardline" ((PCon "Fill" PWild (PVar "ds"))) (EApp (EVar "docsHaveHardline") (EVar "ds")))
+(DFunDef false "docHasHardline" ((PCon "Fill" PWild (PVar "ds"))) (EApp (EApp (EVar "any") (EVar "docHasHardline")) (EVar "ds")))
 (DFunDef false "docHasHardline" ((POr (PCon "Nil") (PCon "Text" PWild) (PCon "Line") (PCon "Softline"))) (EVar "False"))
-(DTypeSig false "docsHaveHardline" (TyFun (TyApp (TyCon "List") (TyCon "Doc")) (TyCon "Bool")))
-(DFunDef false "docsHaveHardline" ((PList)) (EVar "False"))
-(DFunDef false "docsHaveHardline" ((PCons (PVar "d") (PVar "ds"))) (EBinOp "||" (EApp (EVar "docHasHardline") (EVar "d")) (EApp (EVar "docsHaveHardline") (EVar "ds"))))
 (DTypeSig false "armPiece" (TyFun (TyCon "Arm") (TyCon "Piece")))
 (DFunDef false "armPiece" ((PVar "arm")) (EMatch (EApp (EVar "armSpan") (EVar "arm")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EMatch (EApp (EApp (EApp (EVar "unitStartAt") (ELit (LInt 0))) (EVar "s")) (EVar "sc")) (arm (PTuple (PVar "s2") (PVar "sc2")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s2")) (EVar "sc2")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "matchArmDoc") (EVar "arm")))))))))
 (DTypeSig false "unitStartsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))
@@ -5231,11 +5224,8 @@ effAxesDoc axes =
 (DFunDef false "docHasHardline" ((PCon "Alt" (PVar "a") PWild)) (EApp (EVar "docHasHardline") (EVar "a")))
 (DFunDef false "docHasHardline" ((PCon "AltBelow" PWild (PVar "a") PWild)) (EApp (EVar "docHasHardline") (EVar "a")))
 (DFunDef false "docHasHardline" ((PCon "Hang" PWild (PVar "d"))) (EApp (EVar "docHasHardline") (EVar "d")))
-(DFunDef false "docHasHardline" ((PCon "Fill" PWild (PVar "ds"))) (EApp (EVar "docsHaveHardline") (EVar "ds")))
+(DFunDef false "docHasHardline" ((PCon "Fill" PWild (PVar "ds"))) (EApp (EApp (EDictApp "any") (EVar "docHasHardline")) (EVar "ds")))
 (DFunDef false "docHasHardline" ((POr (PCon "Nil") (PCon "Text" PWild) (PCon "Line") (PCon "Softline"))) (EVar "False"))
-(DTypeSig false "docsHaveHardline" (TyFun (TyApp (TyCon "List") (TyCon "Doc")) (TyCon "Bool")))
-(DFunDef false "docsHaveHardline" ((PList)) (EVar "False"))
-(DFunDef false "docsHaveHardline" ((PCons (PVar "d") (PVar "ds"))) (EBinOp "||" (EApp (EVar "docHasHardline") (EVar "d")) (EApp (EVar "docsHaveHardline") (EVar "ds"))))
 (DTypeSig false "armPiece" (TyFun (TyCon "Arm") (TyCon "Piece")))
 (DFunDef false "armPiece" ((PVar "arm")) (EMatch (EApp (EVar "armSpan") (EVar "arm")) (arm (PTuple (PVar "s") (PVar "sc") (PVar "en") (PVar "ec")) () (EMatch (EApp (EApp (EApp (EVar "unitStartAt") (ELit (LInt 0))) (EVar "s")) (EVar "sc")) (arm (PTuple (PVar "s2") (PVar "sc2")) () (EApp (EApp (EApp (EApp (EApp (EVar "Piece") (EVar "s2")) (EVar "sc2")) (EVar "en")) (EVar "ec")) (ELam (PWild) (EApp (EVar "matchArmDoc") (EVar "arm")))))))))
 (DTypeSig false "unitStartsRef" (TyApp (TyCon "Ref") (TyApp (TyCon "Array") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=189
+source_lines=166
 stages=DESUGAR,MARK
 # SOURCE
 -- The impl entries of a program as the Wasm emitter reads them: their parts, the
@@ -12,15 +12,9 @@ import ir.core_ir.{
   MethodEvidence(..), entryTag, leadingDictParams, receiverEvidence
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{filterList, lenKey, listLen, maxI, reverseL}
+import support.util.{lenKey, listLen, maxI, reverseL}
 import backend.impl_groups.{ImplClauseGroup(..)}
-import backend.emit_plan.{MethodSlot(..), SlotCallee(..)}
-
--- the word of the interface an entry implements, as a `CMethod` occurrence carries it
-implEntryIfaceWordW : CImplEntry -> String
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
-  ifaceWord
+import backend.emit_plan.{MethodSlot(..), SlotCallee(..), indexImplEntries}
 
 implEntryKeyW : CImplEntry -> String
 implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
@@ -34,15 +28,6 @@ implEntryPatsW (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats _)) = pats
 export
 implEntryAnswersW : String -> CImplEntry -> Bool
 implEntryAnswersW word entry = implEntryKeyW entry == word
-
--- the entries of the interface an occurrence resolved to (`""`: none recorded, and
--- nothing is narrowed), so two interfaces' same-spelled methods are never candidates
--- for one another
-export
-narrowByIfaceW : String -> List CImplEntry -> List CImplEntry
-narrowByIfaceW "" entries = entries
-narrowByIfaceW iface entries =
-  filterList (ent => implEntryIfaceWordW ent == iface) entries
 
 -- A dispatch site reads its bucket of this index, which preserves input order.
 -- The separate plan partition supplies the emitted physical groups.
@@ -140,18 +125,10 @@ implFnSymOfTag symTag method = WN.wasmName (WN.WImplMethod symTag method)
 -- type, the instance's key, the arity, the clauses, and the function's name.
 public export data ImplG = ImplG String String String Int (List CClause) String
 
-indexImplGroupEntriesW : List CImplEntry ->
-  Int ->
-  OrdMap CImplEntry ->
-  OrdMap CImplEntry
-indexImplGroupEntriesW [] _ acc = acc
-indexImplGroupEntriesW (entry :: rest) i acc =
-  indexImplGroupEntriesW rest (i + 1) (omInsert (intToString i) entry acc)
-
 export
 resolveImplGroupsW : List CImplEntry -> List ImplClauseGroup -> List ImplG
 resolveImplGroupsW entries groups =
-  let index = indexImplGroupEntriesW entries 0 omEmpty
+  let index = indexImplEntries entries 0 omEmpty
   map (resolveImplGroupW index) groups
 
 resolveImplGroupW : OrdMap CImplEntry -> ImplClauseGroup -> ImplG
@@ -196,12 +173,9 @@ implGroupArity [] = 0
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "entryTag" false) (mem "leadingDictParams" false) (mem "receiverEvidence" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "lenKey" false) (mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" true))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "MethodSlot" true) (mem "SlotCallee" true))))
-(DTypeSig false "implEntryIfaceWordW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "MethodSlot" true) (mem "SlotCallee" true) (mem "indexImplEntries" false))))
 (DTypeSig false "implEntryKeyW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "k") PWild PWild PWild PWild PWild))) (EVar "k"))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "k") PWild PWild PWild PWild))) (EVar "k"))
@@ -210,9 +184,6 @@ implGroupArity [] = 0
 (DFunDef false "implEntryPatsW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
 (DTypeSig true "implEntryAnswersW" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "implEntryAnswersW" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "implEntryKeyW") (EVar "entry")) (EVar "word")))
-(DTypeSig true "narrowByIfaceW" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "narrowByIfaceW" ((PLit (LString "")) (PVar "entries")) (EVar "entries"))
-(DFunDef false "narrowByIfaceW" ((PVar "iface") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWordW") (EVar "ent")) (EVar "iface")))) (EVar "entries")))
 (DTypeSig false "implEntryMethod" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryMethod" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "orEmptyEntriesW" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
@@ -246,11 +217,8 @@ implGroupArity [] = 0
 (DTypeSig false "implFnSymOfTag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnSymOfTag" ((PVar "symTag") (PVar "method")) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "symTag")) (EVar "method"))))
 (DData Public "ImplG" () ((variant "ImplG" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Int") (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "String")))) ())
-(DTypeSig false "indexImplGroupEntriesW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
-(DFunDef false "indexImplGroupEntriesW" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "indexImplGroupEntriesW" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig true "resolveImplGroupsW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "List") (TyCon "ImplG")))))
-(DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "resolveImplGroupW") (EVar "index"))) (EVar "groups")))))
+(DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (EApp (EVar "resolveImplGroupW") (EVar "index"))) (EVar "groups")))))
 (DTypeSig false "resolveImplGroupW" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplG"))))
 (DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
 (DTypeSig false "implBodyExprW" (TyFun (TyCon "CImplBody") (TyCon "CExpr")))
@@ -266,12 +234,9 @@ implGroupArity [] = 0
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CClause" true) (mem "CExpr" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "ImplSym" true) (mem "MethodEvidence" true) (mem "entryTag" false) (mem "leadingDictParams" false) (mem "receiverEvidence" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omMapValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "lenKey" false) (mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "listLen" false) (mem "maxI" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "impl_groups") ((mem "ImplClauseGroup" true))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "MethodSlot" true) (mem "SlotCallee" true))))
-(DTypeSig false "implEntryIfaceWordW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "implEntryIfaceWordW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "MethodSlot" true) (mem "SlotCallee" true) (mem "indexImplEntries" false))))
 (DTypeSig false "implEntryKeyW" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild (PVar "k") PWild PWild PWild PWild PWild))) (EVar "k"))
 (DFunDef false "implEntryKeyW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild (PVar "k") PWild PWild PWild PWild))) (EVar "k"))
@@ -280,9 +245,6 @@ implGroupArity [] = 0
 (DFunDef false "implEntryPatsW" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild PWild (PVar "pats") PWild))) (EVar "pats"))
 (DTypeSig true "implEntryAnswersW" (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Bool"))))
 (DFunDef false "implEntryAnswersW" ((PVar "word") (PVar "entry")) (EBinOp "==" (EApp (EVar "implEntryKeyW") (EVar "entry")) (EVar "word")))
-(DTypeSig true "narrowByIfaceW" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "narrowByIfaceW" ((PLit (LString "")) (PVar "entries")) (EVar "entries"))
-(DFunDef false "narrowByIfaceW" ((PVar "iface") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWordW") (EVar "ent")) (EVar "iface")))) (EVar "entries")))
 (DTypeSig false "implEntryMethod" (TyFun (TyCon "CImplEntry") (TyCon "String")))
 (DFunDef false "implEntryMethod" ((PCon "CImplEntry" (PVar "n") PWild PWild PWild)) (EVar "n"))
 (DTypeSig true "orEmptyEntriesW" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CImplEntry"))) (TyApp (TyCon "List") (TyCon "CImplEntry"))))
@@ -316,11 +278,8 @@ implGroupArity [] = 0
 (DTypeSig false "implFnSymOfTag" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnSymOfTag" ((PVar "symTag") (PVar "method")) (EApp (EVar "WN.wasmName") (EApp (EApp (EVar "WN.WImplMethod") (EVar "symTag")) (EVar "method"))))
 (DData Public "ImplG" () ((variant "ImplG" (ConPos (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "Int") (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "String")))) ())
-(DTypeSig false "indexImplGroupEntriesW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
-(DFunDef false "indexImplGroupEntriesW" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "indexImplGroupEntriesW" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig true "resolveImplGroupsW" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "List") (TyCon "ImplG")))))
-(DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplGroupEntriesW") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveImplGroupW") (EMethodRef "index"))) (EVar "groups")))))
+(DFunDef false "resolveImplGroupsW" ((PVar "entries") (PVar "groups")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "entries")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (EApp (EVar "resolveImplGroupW") (EMethodRef "index"))) (EVar "groups")))))
 (DTypeSig false "resolveImplGroupW" (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplG"))))
 (DFunDef false "resolveImplGroupW" ((PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "wasm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (EApp (EApp (EVar "CClause") (EApp (EVar "implEntryPatsW") (EVar "entry"))) (EApp (EVar "implBodyExprW") (EApp (EVar "implEntryBodyW") (EVar "entry")))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplG") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implGroupArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EVar "implEntrySymW") (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "wasm: empty impl group"))))))))
 (DTypeSig false "implBodyExprW" (TyFun (TyCon "CImplBody") (TyCon "CExpr")))

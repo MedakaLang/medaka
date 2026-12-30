@@ -1,5 +1,5 @@
 # META
-source_lines=116
+source_lines=113
 stages=DESUGAR,MARK
 # SOURCE
 -- Typed bridge bindings for custom `Arbitrary` property parameters.
@@ -9,6 +9,7 @@ stages=DESUGAR,MARK
 -- the ordinary typechecker chooses the matching Arbitrary dictionary; the
 -- property runner then invokes the resulting bindings by their exact names.
 
+import list.{reverse}
 import frontend.ast.{
   noBinderId,
   Decl(..),
@@ -70,7 +71,7 @@ propHelpersFromWords (word :: rest) carriers i helpers decls =
         carriers
         (i + 1)
         (helperForCustom i custom :: helpers)
-        (prependDecls (helperDecls i custom) decls)
+        (reverse (helperDecls i custom) ++ decls)
 
 helperForCustom : Int -> CustomPlan -> PropHelper
 helperForCustom i (CustomPlan _ _ word) =
@@ -106,10 +107,6 @@ helperDecls i (CustomPlan _ carrier _) =
       noBinderId,
   ]
 
-prependDecls : List Decl -> List Decl -> List Decl
-prependDecls [] acc = acc
-prependDecls (decl :: rest) acc = prependDecls rest (decl :: acc)
-
 helperLoc : Int -> Loc
 helperLoc i = Loc "<property-helper:\{intToString i}>" 1 1 1 1
 
@@ -120,6 +117,7 @@ shrinkerName : Int -> String
 shrinkerName i = "$prop_shrink_\{intToString i}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Ty" true) (mem "Loc" true) (mem "UsePath" true) (mem "tyConBuiltin" false) (mem "effAtomBare" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -136,14 +134,11 @@ shrinkerName i = "$prop_shrink_\{intToString i}"
 (DTypeSig false "propHelpersFromWords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CustomPlan")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PropHelpers")))))))
 (DFunDef false "propHelpersFromWords" ((PList) PWild PWild (PList) PWild) (EApp (EApp (EVar "PropHelpers") (EListLit)) (EListLit)))
 (DFunDef false "propHelpersFromWords" ((PList) PWild PWild (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "PropHelpers") (EApp (EVar "reverseL") (EVar "helpers"))) (EBinOp "::" (EVar "coreAliasDecl") (EApp (EVar "reverseL") (EVar "decls")))))
-(DFunDef false "propHelpersFromWords" ((PCons (PVar "word") (PVar "rest")) (PVar "carriers") (PVar "i") (PVar "helpers") (PVar "decls")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "carriers")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "helpers")) (EVar "decls"))) (arm (PCon "Some" (PVar "custom")) () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "helperForCustom") (EVar "i")) (EVar "custom")) (EVar "helpers"))) (EApp (EApp (EVar "prependDecls") (EApp (EApp (EVar "helperDecls") (EVar "i")) (EVar "custom"))) (EVar "decls"))))))
+(DFunDef false "propHelpersFromWords" ((PCons (PVar "word") (PVar "rest")) (PVar "carriers") (PVar "i") (PVar "helpers") (PVar "decls")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "carriers")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "helpers")) (EVar "decls"))) (arm (PCon "Some" (PVar "custom")) () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "helperForCustom") (EVar "i")) (EVar "custom")) (EVar "helpers"))) (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EVar "helperDecls") (EVar "i")) (EVar "custom"))) (EVar "decls"))))))
 (DTypeSig false "helperForCustom" (TyFun (TyCon "Int") (TyFun (TyCon "CustomPlan") (TyCon "PropHelper"))))
 (DFunDef false "helperForCustom" ((PVar "i") (PCon "CustomPlan" PWild PWild (PVar "word"))) (EApp (EApp (EApp (EVar "PropHelper") (EVar "word")) (EApp (EVar "generatorName") (EVar "i"))) (EApp (EVar "shrinkerName") (EVar "i"))))
 (DTypeSig false "helperDecls" (TyFun (TyCon "Int") (TyFun (TyCon "CustomPlan") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "helperDecls" ((PVar "i") (PCon "CustomPlan" PWild (PVar "carrier") PWild)) (EBlock (DoLet false false (PVar "loc") (EApp (EVar "helperLoc") (EVar "i"))) (DoLet false false (PVar "generator") (EApp (EVar "generatorName") (EVar "i"))) (DoLet false false (PVar "shrinker") (EApp (EVar "shrinkerName") (EVar "i"))) (DoLet false false (PVar "unitTy") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Unit"))) (EApp (EVar "Some") (EVar "loc")))) (DoLet false false (PVar "listTy") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "List"))) (EApp (EVar "Some") (EVar "loc")))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "False")) (EVar "generator")) (EApp (EApp (EVar "TyFun") (EVar "unitTy")) (EApp (EApp (EApp (EVar "TyEffect") (EListLit (EApp (EVar "effAtomBare") (ELit (LString "Rand"))))) (EListLit)) (EVar "carrier")))) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "generator")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "$prop_core.arbitrary")))) (EApp (EVar "ELit") (EVar "LUnit"))))) (EVar "loc")) (EVar "noBinderId")) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "False")) (EVar "shrinker")) (EApp (EApp (EVar "TyFun") (EVar "carrier")) (EApp (EApp (EVar "TyApp") (EVar "listTy")) (EVar "carrier")))) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "shrinker")) (EListLit (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$prop_value"))) (EVar "loc")) (EVar "noBinderId")))) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "$prop_core.shrink")))) (EApp (EVar "EVar") (ELit (LString "$prop_value")))))) (EVar "loc")) (EVar "noBinderId"))))))
-(DTypeSig false "prependDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "prependDecls" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependDecls" ((PCons (PVar "decl") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependDecls") (EVar "rest")) (EBinOp "::" (EVar "decl") (EVar "acc"))))
 (DTypeSig false "helperLoc" (TyFun (TyCon "Int") (TyCon "Loc")))
 (DFunDef false "helperLoc" ((PVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))
 (DTypeSig false "generatorName" (TyFun (TyCon "Int") (TyCon "String")))
@@ -152,6 +147,7 @@ shrinkerName i = "$prop_shrink_\{intToString i}"
 (DFunDef false "shrinkerName" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "$prop_shrink_")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "noBinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "Pat" true) (mem "Lit" true) (mem "Ty" true) (mem "Loc" true) (mem "UsePath" true) (mem "tyConBuiltin" false) (mem "effAtomBare" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
@@ -168,14 +164,11 @@ shrinkerName i = "$prop_shrink_\{intToString i}"
 (DTypeSig false "propHelpersFromWords" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CustomPlan")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "PropHelpers")))))))
 (DFunDef false "propHelpersFromWords" ((PList) PWild PWild (PList) PWild) (EApp (EApp (EVar "PropHelpers") (EListLit)) (EListLit)))
 (DFunDef false "propHelpersFromWords" ((PList) PWild PWild (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "PropHelpers") (EApp (EVar "reverseL") (EVar "helpers"))) (EBinOp "::" (EVar "coreAliasDecl") (EApp (EVar "reverseL") (EVar "decls")))))
-(DFunDef false "propHelpersFromWords" ((PCons (PVar "word") (PVar "rest")) (PVar "carriers") (PVar "i") (PVar "helpers") (PVar "decls")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "carriers")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "helpers")) (EVar "decls"))) (arm (PCon "Some" (PVar "custom")) () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "helperForCustom") (EVar "i")) (EVar "custom")) (EVar "helpers"))) (EApp (EApp (EVar "prependDecls") (EApp (EApp (EVar "helperDecls") (EVar "i")) (EVar "custom"))) (EVar "decls"))))))
+(DFunDef false "propHelpersFromWords" ((PCons (PVar "word") (PVar "rest")) (PVar "carriers") (PVar "i") (PVar "helpers") (PVar "decls")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "word")) (EVar "carriers")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "helpers")) (EVar "decls"))) (arm (PCon "Some" (PVar "custom")) () (EApp (EApp (EApp (EApp (EApp (EVar "propHelpersFromWords") (EVar "rest")) (EVar "carriers")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "helperForCustom") (EVar "i")) (EVar "custom")) (EVar "helpers"))) (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EVar "helperDecls") (EVar "i")) (EVar "custom"))) (EVar "decls"))))))
 (DTypeSig false "helperForCustom" (TyFun (TyCon "Int") (TyFun (TyCon "CustomPlan") (TyCon "PropHelper"))))
 (DFunDef false "helperForCustom" ((PVar "i") (PCon "CustomPlan" PWild PWild (PVar "word"))) (EApp (EApp (EApp (EVar "PropHelper") (EVar "word")) (EApp (EVar "generatorName") (EVar "i"))) (EApp (EVar "shrinkerName") (EVar "i"))))
 (DTypeSig false "helperDecls" (TyFun (TyCon "Int") (TyFun (TyCon "CustomPlan") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "helperDecls" ((PVar "i") (PCon "CustomPlan" PWild (PVar "carrier") PWild)) (EBlock (DoLet false false (PVar "loc") (EApp (EVar "helperLoc") (EVar "i"))) (DoLet false false (PVar "generator") (EApp (EVar "generatorName") (EVar "i"))) (DoLet false false (PVar "shrinker") (EApp (EVar "shrinkerName") (EVar "i"))) (DoLet false false (PVar "unitTy") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Unit"))) (EApp (EVar "Some") (EVar "loc")))) (DoLet false false (PVar "listTy") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "List"))) (EApp (EVar "Some") (EVar "loc")))) (DoExpr (EListLit (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "False")) (EVar "generator")) (EApp (EApp (EVar "TyFun") (EVar "unitTy")) (EApp (EApp (EApp (EVar "TyEffect") (EListLit (EApp (EVar "effAtomBare") (ELit (LString "Rand"))))) (EListLit)) (EVar "carrier")))) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "generator")) (EListLit (EApp (EVar "PLit") (EVar "LUnit")))) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "$prop_core.arbitrary")))) (EApp (EVar "ELit") (EVar "LUnit"))))) (EVar "loc")) (EVar "noBinderId")) (EApp (EApp (EApp (EApp (EVar "DTypeSig") (EVar "False")) (EVar "shrinker")) (EApp (EApp (EVar "TyFun") (EVar "carrier")) (EApp (EApp (EVar "TyApp") (EVar "listTy")) (EVar "carrier")))) (EVar "loc")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "DFunDef") (EVar "False")) (EVar "shrinker")) (EListLit (EApp (EApp (EApp (EVar "PVar") (ELit (LString "$prop_value"))) (EVar "loc")) (EVar "noBinderId")))) (EApp (EApp (EVar "ELoc") (EVar "loc")) (EApp (EApp (EVar "EApp") (EApp (EVar "EVar") (ELit (LString "$prop_core.shrink")))) (EApp (EVar "EVar") (ELit (LString "$prop_value")))))) (EVar "loc")) (EVar "noBinderId"))))))
-(DTypeSig false "prependDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "prependDecls" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependDecls" ((PCons (PVar "decl") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependDecls") (EVar "rest")) (EBinOp "::" (EVar "decl") (EVar "acc"))))
 (DTypeSig false "helperLoc" (TyFun (TyCon "Int") (TyCon "Loc")))
 (DFunDef false "helperLoc" ((PVar "i")) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))) (ELit (LInt 1))))
 (DTypeSig false "generatorName" (TyFun (TyCon "Int") (TyCon "String")))

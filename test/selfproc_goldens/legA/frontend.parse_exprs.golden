@@ -48,9 +48,9 @@ branchBlock : ParserE <> Expr
 capitalAfterDotMsg : Option String -> String -> String
 classifyBrace : String -> List (Int, KvItem) -> ParserE <> Expr
 clauseGuardIf : String
-coalesceClauses : List (String, List Pat, Expr, Loc) -> List LetBind
-coalesceGo : String -> Loc -> List FunClause -> List (String, List Pat, Expr, Loc) -> List LetBind
-coalesceStep : String -> Loc -> List FunClause -> String -> List Pat -> Expr -> Loc -> List (String, List Pat, Expr, Loc) -> List LetBind
+coalesceClauses : List BindClause -> List LetBind
+coalesceGo : String -> Loc -> List FunClause -> List BindClause -> List LetBind
+coalesceStep : String -> Loc -> List FunClause -> String -> List Pat -> Expr -> Loc -> List BindClause -> List LetBind
 committedErrorPos : ParseContext -> Int -> Int
 committedExpr : String -> ParserE <> Expr -> ParserE <> Expr
 consLevel : Int
@@ -213,8 +213,8 @@ parseStmt : ParserE <> (List DoStmt)
 parseStmts : ParserE <> (List DoStmt)
 parseUnary : ParserE <> Expr
 parseUpperAtom : String -> ParserE <> Expr
-parseWhereBinding : ParserE <> (String, List Pat, Expr, Loc)
-parseWhereBindings : ParserE <> (List (String, List Pat, Expr, Loc))
+parseWhereBinding : ParserE <> BindClause
+parseWhereBindings : ParserE <> (List BindClause)
 patBefore : ParseContext -> ParseMark -> (Token -> Bool) -> ParserE <> a -> Int -> Result Int (a, Int)
 pathsThrough : String -> List PathAssign -> (List PathAssign, List PathAssign)
 pipeLevel : Int
@@ -248,9 +248,9 @@ upperBrace : String -> ParserE <> Expr
 upperTail : String -> Token -> ParserE <> Expr
 variantUpdateTail : String -> ParserE <> Expr -> ParserE <> Expr
 whereBindRest : String -> List Pat -> Token -> ParserE <> (String, List Pat, Expr)
-whereBindingsCons : ParserE <> (List (String, List Pat, Expr, Loc))
-whereBindingsLoop : ParserE <> (List (String, List Pat, Expr, Loc))
+whereBindingsCons : ParserE <> (List BindClause)
+whereBindingsLoop : ParserE <> (List BindClause)
 whereEol : Expr -> ParserE <> Expr
 whereIndentFor : Token -> ParserE <> Unit
 whereTail : Expr -> ParserE <> Expr
-withBindSite : Loc -> (String, List Pat, Expr) -> (String, List Pat, Expr, Loc)
+withBindSite : Loc -> (String, List Pat, Expr) -> BindClause

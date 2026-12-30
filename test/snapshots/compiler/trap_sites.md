@@ -7,7 +7,7 @@ stages=DESUGAR,MARK
 
 import support.symbol_encoding.{encodePair}
 import frontend.ast.{Lit(..), Loc(..), Expr(..), Addr(..), Decl(..), Route(..)}
-import types.route_key.{evMethodRoutesIn}
+import types.route_key.{evMethodRoutesIn, MethodAnswer(..)}
 import ir.core_ir.{siteSentinelName, LinkedRows(..)}
 import frontend.desugar.{mapProg}
 import types.program_facts.{ProgramFacts(..)}
@@ -112,13 +112,13 @@ indexTwinOf facts twins x0 = go x0
     go (EMethodAt "index" _ ev) =
       let evidence = facts.pfEvidence
       match evMethodRoutesIn evidence ev
-        (_, _, RKey _ key _ _, _, _) => omLookup key twins
+        MethodAnswer { maRoute = (RKey _ key _ _) } => omLookup key twins
         _ => None
     go _ = None
 # DESUGAR
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Expr" true) (mem "Addr" true) (mem "Decl" true) (mem "Route" true))))
-(DUse false (UseGroup ("types" "route_key") ((mem "evMethodRoutesIn" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "evMethodRoutesIn" false) (mem "MethodAnswer" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "siteSentinelName" false) (mem "LinkedRows" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
@@ -157,11 +157,11 @@ indexTwinOf facts twins x0 = go x0
 (DFunDef false "topFunNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "topFunNames") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
 (DFunDef false "topFunNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "topFunNames") (EVar "rest")) (EVar "acc")))
 (DTypeSig false "indexTwinOf" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "indexTwinOf" ((PVar "facts") (PVar "twins") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "h"))) (EApp (EVar "go") (EVar "h"))) (clause ((PCon "EMethodAt" (PLit (LString "index")) PWild (PVar "ev"))) (EBlock (DoLet false false (PVar "evidence") (EFieldAccess (EVar "facts") "pfEvidence")) (DoExpr (EMatch (EApp (EApp (EVar "evMethodRoutesIn") (EVar "evidence")) (EVar "ev")) (arm (PTuple PWild PWild (PCon "RKey" PWild (PVar "key") PWild PWild) PWild PWild) () (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "twins"))) (arm PWild () (EVar "None")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "indexTwinOf" ((PVar "facts") (PVar "twins") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "h"))) (EApp (EVar "go") (EVar "h"))) (clause ((PCon "EMethodAt" (PLit (LString "index")) PWild (PVar "ev"))) (EBlock (DoLet false false (PVar "evidence") (EFieldAccess (EVar "facts") "pfEvidence")) (DoExpr (EMatch (EApp (EApp (EVar "evMethodRoutesIn") (EVar "evidence")) (EVar "ev")) (arm (PRec "MethodAnswer" ((rf "maRoute" (PCon "RKey" PWild (PVar "key") PWild PWild))) false) () (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "twins"))) (arm PWild () (EVar "None")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
 # MARK
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "Loc" true) (mem "Expr" true) (mem "Addr" true) (mem "Decl" true) (mem "Route" true))))
-(DUse false (UseGroup ("types" "route_key") ((mem "evMethodRoutesIn" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "evMethodRoutesIn" false) (mem "MethodAnswer" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "siteSentinelName" false) (mem "LinkedRows" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapProg" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true))))
@@ -200,4 +200,4 @@ indexTwinOf facts twins x0 = go x0
 (DFunDef false "topFunNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "topFunNames") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
 (DFunDef false "topFunNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "topFunNames") (EVar "rest")) (EVar "acc")))
 (DTypeSig false "indexTwinOf" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "String"))))))
-(DFunDef false "indexTwinOf" ((PVar "facts") (PVar "twins") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "h"))) (EApp (EVar "go") (EVar "h"))) (clause ((PCon "EMethodAt" (PLit (LString "index")) PWild (PVar "ev"))) (EBlock (DoLet false false (PVar "evidence") (EFieldAccess (EVar "facts") "pfEvidence")) (DoExpr (EMatch (EApp (EApp (EVar "evMethodRoutesIn") (EVar "evidence")) (EVar "ev")) (arm (PTuple PWild PWild (PCon "RKey" PWild (PVar "key") PWild PWild) PWild PWild) () (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "twins"))) (arm PWild () (EVar "None")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "indexTwinOf" ((PVar "facts") (PVar "twins") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "ELoc" PWild (PVar "h"))) (EApp (EVar "go") (EVar "h"))) (clause ((PCon "EMethodAt" (PLit (LString "index")) PWild (PVar "ev"))) (EBlock (DoLet false false (PVar "evidence") (EFieldAccess (EVar "facts") "pfEvidence")) (DoExpr (EMatch (EApp (EApp (EVar "evMethodRoutesIn") (EVar "evidence")) (EVar "ev")) (arm (PRec "MethodAnswer" ((rf "maRoute" (PCon "RKey" PWild (PVar "key") PWild PWild))) false) () (EApp (EApp (EVar "omLookup") (EVar "key")) (EVar "twins"))) (arm PWild () (EVar "None")))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))

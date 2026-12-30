@@ -1,5 +1,5 @@
 # META
-source_lines=779
+source_lines=775
 stages=DESUGAR,MARK
 # SOURCE
 -- This audits named identities and checked descriptors. It does not reconstruct
@@ -474,15 +474,11 @@ inventory (_ :: rest) context seen types = inventory rest context seen types
 
 gapNames : CoveragePolicy -> SymbolRegistry -> SymbolIndex Unit
 gapNames ClosedOutput _ = omEmpty
-gapNames (RecordedGaps syms) reg = gapsGo syms reg omEmpty
-
-gapsGo : List WasmSymbol ->
-  SymbolRegistry ->
-  SymbolIndex Unit ->
-  SymbolIndex Unit
-gapsGo [] _ acc = acc
-gapsGo (sym :: rest) reg acc =
-  gapsGo rest reg (if isExcused sym reg then symbolInsert sym () acc else acc)
+gapNames (RecordedGaps syms) reg =
+  fold
+    (acc sym => if isExcused sym reg then symbolInsert sym () acc else acc)
+    omEmpty
+    syms
 
 actualCount : WasmShape -> OrdMap Int -> Int
 actualCount (FuncImported n) _ = n
@@ -905,10 +901,7 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DFunDef false "inventory" ((PCons PWild (PVar "rest")) (PVar "context") (PVar "seen") (PVar "types")) (EApp (EApp (EApp (EApp (EVar "inventory") (EVar "rest")) (EVar "context")) (EVar "seen")) (EVar "types")))
 (DTypeSig false "gapNames" (TyFun (TyCon "CoveragePolicy") (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "SymbolIndex") (TyCon "Unit")))))
 (DFunDef false "gapNames" ((PCon "ClosedOutput") PWild) (EVar "omEmpty"))
-(DFunDef false "gapNames" ((PCon "RecordedGaps" (PVar "syms")) (PVar "reg")) (EApp (EApp (EApp (EVar "gapsGo") (EVar "syms")) (EVar "reg")) (EVar "omEmpty")))
-(DTypeSig false "gapsGo" (TyFun (TyApp (TyCon "List") (TyCon "WasmSymbol")) (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "SymbolIndex") (TyCon "Unit")) (TyApp (TyCon "SymbolIndex") (TyCon "Unit"))))))
-(DFunDef false "gapsGo" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "gapsGo" ((PCons (PVar "sym") (PVar "rest")) (PVar "reg") (PVar "acc")) (EApp (EApp (EApp (EVar "gapsGo") (EVar "rest")) (EVar "reg")) (EIf (EApp (EApp (EVar "isExcused") (EVar "sym")) (EVar "reg")) (EApp (EApp (EApp (EVar "symbolInsert") (EVar "sym")) (ELit LUnit)) (EVar "acc")) (EVar "acc"))))
+(DFunDef false "gapNames" ((PCon "RecordedGaps" (PVar "syms")) (PVar "reg")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "sym")) (EIf (EApp (EApp (EVar "isExcused") (EVar "sym")) (EVar "reg")) (EApp (EApp (EApp (EVar "symbolInsert") (EVar "sym")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "syms")))
 (DTypeSig false "actualCount" (TyFun (TyCon "WasmShape") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "actualCount" ((PCon "FuncImported" (PVar "n")) PWild) (EVar "n"))
 (DFunDef false "actualCount" ((PCon "FuncParams" (PVar "n")) PWild) (EVar "n"))
@@ -1088,10 +1081,7 @@ finishCheckedText policy reg (CallCoverage _ entries) text =
 (DFunDef false "inventory" ((PCons PWild (PVar "rest")) (PVar "context") (PVar "seen") (PVar "types")) (EApp (EApp (EApp (EApp (EVar "inventory") (EVar "rest")) (EVar "context")) (EVar "seen")) (EVar "types")))
 (DTypeSig false "gapNames" (TyFun (TyCon "CoveragePolicy") (TyFun (TyCon "SymbolRegistry") (TyApp (TyCon "SymbolIndex") (TyCon "Unit")))))
 (DFunDef false "gapNames" ((PCon "ClosedOutput") PWild) (EVar "omEmpty"))
-(DFunDef false "gapNames" ((PCon "RecordedGaps" (PVar "syms")) (PVar "reg")) (EApp (EApp (EApp (EVar "gapsGo") (EVar "syms")) (EVar "reg")) (EVar "omEmpty")))
-(DTypeSig false "gapsGo" (TyFun (TyApp (TyCon "List") (TyCon "WasmSymbol")) (TyFun (TyCon "SymbolRegistry") (TyFun (TyApp (TyCon "SymbolIndex") (TyCon "Unit")) (TyApp (TyCon "SymbolIndex") (TyCon "Unit"))))))
-(DFunDef false "gapsGo" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "gapsGo" ((PCons (PVar "sym") (PVar "rest")) (PVar "reg") (PVar "acc")) (EApp (EApp (EApp (EVar "gapsGo") (EVar "rest")) (EVar "reg")) (EIf (EApp (EApp (EVar "isExcused") (EVar "sym")) (EVar "reg")) (EApp (EApp (EApp (EVar "symbolInsert") (EVar "sym")) (ELit LUnit)) (EVar "acc")) (EVar "acc"))))
+(DFunDef false "gapNames" ((PCon "RecordedGaps" (PVar "syms")) (PVar "reg")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "sym")) (EIf (EApp (EApp (EVar "isExcused") (EVar "sym")) (EVar "reg")) (EApp (EApp (EApp (EVar "symbolInsert") (EVar "sym")) (ELit LUnit)) (EVar "acc")) (EVar "acc")))) (EVar "omEmpty")) (EVar "syms")))
 (DTypeSig false "actualCount" (TyFun (TyCon "WasmShape") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyCon "Int"))))
 (DFunDef false "actualCount" ((PCon "FuncImported" (PVar "n")) PWild) (EVar "n"))
 (DFunDef false "actualCount" ((PCon "FuncParams" (PVar "n")) PWild) (EVar "n"))

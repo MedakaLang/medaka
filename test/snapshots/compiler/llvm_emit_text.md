@@ -1,5 +1,5 @@
 # META
-source_lines=428
+source_lines=421
 stages=DESUGAR,MARK
 # SOURCE
 -- Writing the module's text: fresh names and the scope they are counted in, lines
@@ -409,23 +409,16 @@ emitAsDeclares e act =
   let walked = optionOr [] !e.hiddenDefines
   e.hiddenDefines := outer
   bufRef e := saved
-  emitDeclares e (reverseL walked)
-
-emitDeclares : Emit -> List (String, Prototype) -> Unit
-emitDeclares _ [] = ()
-emitDeclares e ((sym, proto) :: rest) =
-  emit e ("declare " ++ prototypeText sym proto)
-  emitDeclares e rest
+  each
+    ((sym, proto) => emit e ("declare " ++ prototypeText sym proto))
+    (reverseL walked)
 
 -- emit each constant preamble line in order; the strings live in
 -- backend.llvm_preamble (pure data) so this module's `emit`/`Emit` machinery
 -- stays here without a circular import.
 export
 emitLines : Emit -> List String -> Unit
-emitLines _ [] = ()
-emitLines e (line :: rest) =
-  emit e line
-  emitLines e rest
+emitLines e lines = each (emit e) lines
 
 export
 runtimeName : Emit -> String -> String
@@ -521,13 +514,9 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "defineHeadAt" ((PVar "e") (PCon "LiftedDefine")) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (ELit (LString "define internal")) (EApp (EVar "defineHead") (EVar "e"))))
 (DFunDef false "defineHeadAt" ((PVar "e") (PCon "TopLevelDefine")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "bindLinkage")) (arm (PLit (LString "")) () (EApp (EVar "defineHead") (EVar "e"))) (arm (PVar "head") () (EVar "head"))))
 (DTypeSig true "emitAsDeclares" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "emitAsDeclares" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoLet false false (PVar "outer") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EListLit)))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoLet false false (PVar "walked") (EApp (EApp (EVar "optionOr") (EListLit)) (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EVar "outer"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "emitDeclares") (EVar "e")) (EApp (EVar "reverseL") (EVar "walked"))))))
-(DTypeSig false "emitDeclares" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Prototype"))) (TyCon "Unit"))))
-(DFunDef false "emitDeclares" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitDeclares" ((PVar "e") (PCons (PTuple (PVar "sym") (PVar "proto")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto"))))) (DoExpr (EApp (EApp (EVar "emitDeclares") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitAsDeclares" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoLet false false (PVar "outer") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EListLit)))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoLet false false (PVar "walked") (EApp (EApp (EVar "optionOr") (EListLit)) (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EVar "outer"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "sym") (PVar "proto"))) (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))))) (EApp (EVar "reverseL") (EVar "walked"))))))
 (DTypeSig true "emitLines" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "emitLines" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitLines" ((PVar "e") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EVar "line"))) (DoExpr (EApp (EApp (EVar "emitLines") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitLines" ((PVar "e") (PVar "lines")) (EApp (EApp (EVar "each") (EApp (EVar "emit") (EVar "e"))) (EVar "lines")))
 (DTypeSig true "runtimeName" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "runtimeName" ((PVar "e") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "e") "externFacts")) (EVar "symbol"))))
 # MARK
@@ -621,12 +610,8 @@ runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)
 (DFunDef false "defineHeadAt" ((PVar "e") (PCon "LiftedDefine")) (EIf (EApp (EVar "unitMode") (EFieldAccess (EVar "e") "input")) (ELit (LString "define internal")) (EApp (EVar "defineHead") (EVar "e"))))
 (DFunDef false "defineHeadAt" ((PVar "e") (PCon "TopLevelDefine")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "bindLinkage")) (arm (PLit (LString "")) () (EApp (EVar "defineHead") (EVar "e"))) (arm (PVar "head") () (EVar "head"))))
 (DTypeSig true "emitAsDeclares" (TyFun (TyCon "Emit") (TyFun (TyFun (TyCon "Unit") (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "emitAsDeclares" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoLet false false (PVar "outer") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EListLit)))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoLet false false (PVar "walked") (EApp (EApp (EVar "optionOr") (EListLit)) (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EVar "outer"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved"))) (DoExpr (EApp (EApp (EVar "emitDeclares") (EVar "e")) (EApp (EVar "reverseL") (EVar "walked"))))))
-(DTypeSig false "emitDeclares" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Prototype"))) (TyCon "Unit"))))
-(DFunDef false "emitDeclares" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitDeclares" ((PVar "e") (PCons (PTuple (PVar "sym") (PVar "proto")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto"))))) (DoExpr (EApp (EApp (EVar "emitDeclares") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitAsDeclares" ((PVar "e") (PVar "act")) (EBlock (DoLet false false (PVar "saved") (EFieldAccess (EApp (EVar "bufRef") (EVar "e")) "value")) (DoLet false false (PVar "outer") (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EApp (EVar "Some") (EListLit)))) (DoExpr (EApp (EVar "act") (ELit LUnit))) (DoLet false false (PVar "walked") (EApp (EApp (EVar "optionOr") (EListLit)) (EUnOp "!" (EFieldAccess (EVar "e") "hiddenDefines")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "hiddenDefines")) (EVar "outer"))) (DoExpr (EApp (EApp (EVar "$setRef") (EApp (EVar "bufRef") (EVar "e"))) (EVar "saved"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "sym") (PVar "proto"))) (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "declare ")) (EApp (EApp (EVar "prototypeText") (EVar "sym")) (EVar "proto")))))) (EApp (EVar "reverseL") (EVar "walked"))))))
 (DTypeSig true "emitLines" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "emitLines" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitLines" ((PVar "e") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EVar "line"))) (DoExpr (EApp (EApp (EVar "emitLines") (EVar "e")) (EVar "rest")))))
+(DFunDef false "emitLines" ((PVar "e") (PVar "lines")) (EApp (EApp (EDictApp "each") (EApp (EVar "emit") (EVar "e"))) (EVar "lines")))
 (DTypeSig true "runtimeName" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "runtimeName" ((PVar "e") (PVar "symbol")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "externRuntimeKey") (EFieldAccess (EVar "e") "externFacts")) (EVar "symbol"))))

@@ -1,14 +1,15 @@
 # META
-source_lines=129
+source_lines=115
 stages=DESUGAR,MARK
 # SOURCE
 -- Questions about Core shapes that need no emission state.
 
 import backend.llvm_emit_types.{dedupS}
-import backend.trmc_analysis.{lengthS, freeVarsClauses, bindName}
+import backend.trmc_analysis.{freeVarsClauses}
 import frontend.ast.{Pat(..)}
 import ir.core_ir.{CExpr(..), CBind(..), CClause(..)}
 import support.ordmap.{omInsert, omEmpty}
+import support.util.{listLen, allList, filterList}
 
 -- the operands of a LEFT-nested `++` spine, left to right, given the already
 -- collected `rest` (the right-hand operands of the enclosing nodes).  Descends only
@@ -60,15 +61,8 @@ maxInt : Int -> Int -> Int
 maxInt a b = if a >= b then a else b
 
 export
-listContains : List Int -> Int -> Bool
-listContains [] _ = False
-listContains (x :: rest) v
-  | x == v = True
-  | otherwise = listContains rest v
-
-export
 clauseArity : List (List Pat, CExpr) -> Int
-clauseArity ((pats, _) :: _) = lengthS pats
+clauseArity ((pats, _) :: _) = listLen pats
 clauseArity [] = 0
 
 -- the first clause's patterns (for counting leading dict params); [] when no clause.
@@ -91,8 +85,7 @@ ptag _ = "?"
 -- every clause's params are all plain PVars (the single-clause TRMC ABI shape).
 export
 allClausesPVar : List (List Pat, CExpr) -> Bool
-allClausesPVar [] = True
-allClausesPVar ((pats, _) :: rest) = allPVar pats && allClausesPVar rest
+allClausesPVar clauses = allList ((pats, _) => allPVar pats) clauses
 
 -- the (List Pat, CExpr) clause pairs of a fn-bind, in source order.
 export
@@ -115,15 +108,8 @@ isFnBind (CBind _ ((CClause (_ :: _) _) :: _) _ _) = True
 isFnBind _ = False
 
 export
-collectFns : List CBind -> List String
-collectFns [] = []
-collectFns (b :: rest) =
-  if isFnBind b then bindName b :: collectFns rest else collectFns rest
-
-export
 fnBinds : List CBind -> List CBind
-fnBinds [] = []
-fnBinds (b :: rest) = if isFnBind b then b :: fnBinds rest else fnBinds rest
+fnBinds bs = filterList isFnBind bs
 
 -- the nullary value bindings (non-`main`, no parameters), in source order.
 export
@@ -133,10 +119,11 @@ valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
 valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 # DESUGAR
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "dedupS" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false) (mem "freeVarsClauses" false) (mem "bindName" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "freeVarsClauses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CBind" true) (mem "CClause" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omEmpty" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false))))
 (DTypeSig true "flattenConcat" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "flattenConcat" ((PCon "CBinPrim" (PLit (LString "++")) (PVar "x") (PVar "y") PWild PWild) (PVar "rest")) (EApp (EApp (EVar "flattenConcat") (EVar "x")) (EBinOp "::" (EVar "y") (EVar "rest"))))
 (DFunDef false "flattenConcat" ((PVar "other") (PVar "rest")) (EBinOp "::" (EVar "other") (EVar "rest")))
@@ -159,11 +146,8 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "nthStr" ((PList) PWild) (EApp (EVar "panic") (ELit (LString "llvm: discriminating arg index out of range"))))
 (DTypeSig true "maxInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "maxInt" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
-(DTypeSig true "listContains" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "listContains" ((PList) PWild) (EVar "False"))
-(DFunDef false "listContains" ((PCons (PVar "x") (PVar "rest")) (PVar "v")) (EIf (EBinOp "==" (EVar "x") (EVar "v")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "listContains") (EVar "rest")) (EVar "v")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "clauseArity" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Int")))
-(DFunDef false "clauseArity" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EApp (EVar "lengthS") (EVar "pats")))
+(DFunDef false "clauseArity" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EApp (EVar "listLen") (EVar "pats")))
 (DFunDef false "clauseArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "firstClausePats" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "firstClausePats" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EVar "pats"))
@@ -177,8 +161,7 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "ptag" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LString "PRec")))
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
 (DTypeSig true "allClausesPVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))
-(DFunDef false "allClausesPVar" ((PList)) (EVar "True"))
-(DFunDef false "allClausesPVar" ((PCons (PTuple (PVar "pats") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EApp (EVar "allClausesPVar") (EVar "rest"))))
+(DFunDef false "allClausesPVar" ((PVar "clauses")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "pats") PWild)) (EApp (EVar "allPVar") (EVar "pats")))) (EVar "clauses")))
 (DTypeSig true "clausePairs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))))
 (DFunDef false "clausePairs" ((PList)) (EListLit))
 (DFunDef false "clausePairs" ((PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "pats") (EVar "body")) (EApp (EVar "clausePairs") (EVar "rest"))))
@@ -190,22 +173,19 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "isFnBind" ((PCon "CBind" (PLit (LString "main")) PWild PWild PWild)) (EVar "False"))
 (DFunDef false "isFnBind" ((PCon "CBind" PWild (PCons (PCon "CClause" (PCons PWild PWild) PWild) PWild) PWild PWild)) (EVar "True"))
 (DFunDef false "isFnBind" (PWild) (EVar "False"))
-(DTypeSig true "collectFns" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectFns" ((PList)) (EListLit))
-(DFunDef false "collectFns" ((PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "isFnBind") (EVar "b")) (EBinOp "::" (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "collectFns") (EVar "rest"))) (EApp (EVar "collectFns") (EVar "rest"))))
 (DTypeSig true "fnBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind"))))
-(DFunDef false "fnBinds" ((PList)) (EListLit))
-(DFunDef false "fnBinds" ((PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "isFnBind") (EVar "b")) (EBinOp "::" (EVar "b") (EApp (EVar "fnBinds") (EVar "rest"))) (EApp (EVar "fnBinds") (EVar "rest"))))
+(DFunDef false "fnBinds" ((PVar "bs")) (EApp (EApp (EVar "filterList") (EVar "isFnBind")) (EVar "bs")))
 (DTypeSig true "valBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind"))))
 (DFunDef false "valBinds" ((PList)) (EListLit))
 (DFunDef false "valBinds" ((PCons (PCon "CBind" (PLit (LString "main")) (PVar "_cs") PWild PWild) (PVar "rest"))) (EApp (EVar "valBinds") (EVar "rest")))
 (DFunDef false "valBinds" ((PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "isFnBind") (EVar "b")) (EApp (EVar "valBinds") (EVar "rest")) (EBinOp "::" (EVar "b") (EApp (EVar "valBinds") (EVar "rest")))))
 # MARK
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "dedupS" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false) (mem "freeVarsClauses" false) (mem "bindName" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "freeVarsClauses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CBind" true) (mem "CClause" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omEmpty" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "allList" false) (mem "filterList" false))))
 (DTypeSig true "flattenConcat" (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyApp (TyCon "List") (TyCon "CExpr")))))
 (DFunDef false "flattenConcat" ((PCon "CBinPrim" (PLit (LString "++")) (PVar "x") (PVar "y") PWild PWild) (PVar "rest")) (EApp (EApp (EVar "flattenConcat") (EVar "x")) (EBinOp "::" (EVar "y") (EVar "rest"))))
 (DFunDef false "flattenConcat" ((PVar "other") (PVar "rest")) (EBinOp "::" (EVar "other") (EVar "rest")))
@@ -228,11 +208,8 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "nthStr" ((PList) PWild) (EApp (EVar "panic") (ELit (LString "llvm: discriminating arg index out of range"))))
 (DTypeSig true "maxInt" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "maxInt" ((PVar "a") (PVar "b")) (EIf (EBinOp ">=" (EVar "a") (EVar "b")) (EVar "a") (EVar "b")))
-(DTypeSig true "listContains" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "listContains" ((PList) PWild) (EVar "False"))
-(DFunDef false "listContains" ((PCons (PVar "x") (PVar "rest")) (PVar "v")) (EIf (EBinOp "==" (EVar "x") (EVar "v")) (EVar "True") (EIf (EVar "otherwise") (EApp (EApp (EVar "listContains") (EVar "rest")) (EVar "v")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "clauseArity" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Int")))
-(DFunDef false "clauseArity" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EApp (EVar "lengthS") (EVar "pats")))
+(DFunDef false "clauseArity" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EApp (EVar "listLen") (EVar "pats")))
 (DFunDef false "clauseArity" ((PList)) (ELit (LInt 0)))
 (DTypeSig true "firstClausePats" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyApp (TyCon "List") (TyCon "Pat"))))
 (DFunDef false "firstClausePats" ((PCons (PTuple (PVar "pats") PWild) PWild)) (EVar "pats"))
@@ -246,8 +223,7 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "ptag" ((PCon "PRec" PWild PWild PWild PWild)) (ELit (LString "PRec")))
 (DFunDef false "ptag" (PWild) (ELit (LString "?")))
 (DTypeSig true "allClausesPVar" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyCon "Bool")))
-(DFunDef false "allClausesPVar" ((PList)) (EVar "True"))
-(DFunDef false "allClausesPVar" ((PCons (PTuple (PVar "pats") PWild) (PVar "rest"))) (EBinOp "&&" (EApp (EVar "allPVar") (EVar "pats")) (EApp (EVar "allClausesPVar") (EVar "rest"))))
+(DFunDef false "allClausesPVar" ((PVar "clauses")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "pats") PWild)) (EApp (EVar "allPVar") (EVar "pats")))) (EVar "clauses")))
 (DTypeSig true "clausePairs" (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr")))))
 (DFunDef false "clausePairs" ((PList)) (EListLit))
 (DFunDef false "clausePairs" ((PCons (PCon "CClause" (PVar "pats") (PVar "body")) (PVar "rest"))) (EBinOp "::" (ETuple (EVar "pats") (EVar "body")) (EApp (EVar "clausePairs") (EVar "rest"))))
@@ -259,12 +235,8 @@ valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
 (DFunDef false "isFnBind" ((PCon "CBind" (PLit (LString "main")) PWild PWild PWild)) (EVar "False"))
 (DFunDef false "isFnBind" ((PCon "CBind" PWild (PCons (PCon "CClause" (PCons PWild PWild) PWild) PWild) PWild PWild)) (EVar "True"))
 (DFunDef false "isFnBind" (PWild) (EVar "False"))
-(DTypeSig true "collectFns" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectFns" ((PList)) (EListLit))
-(DFunDef false "collectFns" ((PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "isFnBind") (EVar "b")) (EBinOp "::" (EApp (EVar "bindName") (EVar "b")) (EApp (EVar "collectFns") (EVar "rest"))) (EApp (EVar "collectFns") (EVar "rest"))))
 (DTypeSig true "fnBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind"))))
-(DFunDef false "fnBinds" ((PList)) (EListLit))
-(DFunDef false "fnBinds" ((PCons (PVar "b") (PVar "rest"))) (EIf (EApp (EVar "isFnBind") (EVar "b")) (EBinOp "::" (EVar "b") (EApp (EVar "fnBinds") (EVar "rest"))) (EApp (EVar "fnBinds") (EVar "rest"))))
+(DFunDef false "fnBinds" ((PVar "bs")) (EApp (EApp (EVar "filterList") (EVar "isFnBind")) (EVar "bs")))
 (DTypeSig true "valBinds" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "List") (TyCon "CBind"))))
 (DFunDef false "valBinds" ((PList)) (EListLit))
 (DFunDef false "valBinds" ((PCons (PCon "CBind" (PLit (LString "main")) (PVar "_cs") PWild PWild) (PVar "rest"))) (EApp (EVar "valBinds") (EVar "rest")))

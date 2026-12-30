@@ -1,5 +1,5 @@
 # META
-source_lines=90
+source_lines=87
 stages=DESUGAR,MARK
 # SOURCE
 -- Tarjan's strongly-connected-components algorithm, extracted from
@@ -49,10 +49,7 @@ tarjanSCCs names adj =
   reverseL !tjOut
 
 tarjanAll : List String -> OrdMap (List String) -> Unit
-tarjanAll [] _ = ()
-tarjanAll (v :: rest) adj =
-  tjVisit v adj
-  tarjanAll rest adj
+tarjanAll vs adj = each (v => tjVisit v adj) vs
 
 tjVisit : String -> OrdMap (List String) -> Unit
 tjVisit v adj = match HM.get v !tjIndex
@@ -115,8 +112,7 @@ tjPop v acc = match !tjStack
 (DTypeSig true "tarjanSCCs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "tarjanSCCs" ((PVar "names") (PVar "adj")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjStack")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjIndex")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjLow")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjOn")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjOut")) (EListLit))) (DoExpr (EApp (EApp (EVar "tarjanAll") (EVar "names")) (EVar "adj"))) (DoExpr (EApp (EVar "reverseL") (EUnOp "!" (EVar "tjOut"))))))
 (DTypeSig false "tarjanAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
-(DFunDef false "tarjanAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "tarjanAll" ((PCons (PVar "v") (PVar "rest")) (PVar "adj")) (EBlock (DoExpr (EApp (EApp (EVar "tjVisit") (EVar "v")) (EVar "adj"))) (DoExpr (EApp (EApp (EVar "tarjanAll") (EVar "rest")) (EVar "adj")))))
+(DFunDef false "tarjanAll" ((PVar "vs") (PVar "adj")) (EApp (EApp (EVar "each") (ELam ((PVar "v")) (EApp (EApp (EVar "tjVisit") (EVar "v")) (EVar "adj")))) (EVar "vs")))
 (DTypeSig false "tjVisit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
 (DFunDef false "tjVisit" ((PVar "v") (PVar "adj")) (EMatch (EApp (EApp (EVar "HM.get") (EVar "v")) (EUnOp "!" (EVar "tjIndex"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "strongconnect") (EVar "v")) (EVar "adj")))))
 (DTypeSig false "strongconnect" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
@@ -150,8 +146,7 @@ tjPop v acc = match !tjStack
 (DTypeSig true "tarjanSCCs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "tarjanSCCs" ((PVar "names") (PVar "adj")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjCounter")) (ELit (LInt 0)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjStack")) (EListLit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjIndex")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjLow")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjOn")) (EApp (EVar "HM.new") (ELit LUnit)))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "tjOut")) (EListLit))) (DoExpr (EApp (EApp (EVar "tarjanAll") (EVar "names")) (EVar "adj"))) (DoExpr (EApp (EVar "reverseL") (EUnOp "!" (EVar "tjOut"))))))
 (DTypeSig false "tarjanAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
-(DFunDef false "tarjanAll" ((PList) PWild) (ELit LUnit))
-(DFunDef false "tarjanAll" ((PCons (PVar "v") (PVar "rest")) (PVar "adj")) (EBlock (DoExpr (EApp (EApp (EVar "tjVisit") (EVar "v")) (EVar "adj"))) (DoExpr (EApp (EApp (EVar "tarjanAll") (EVar "rest")) (EVar "adj")))))
+(DFunDef false "tarjanAll" ((PVar "vs") (PVar "adj")) (EApp (EApp (EDictApp "each") (ELam ((PVar "v")) (EApp (EApp (EVar "tjVisit") (EVar "v")) (EVar "adj")))) (EVar "vs")))
 (DTypeSig false "tjVisit" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))
 (DFunDef false "tjVisit" ((PVar "v") (PVar "adj")) (EMatch (EApp (EApp (EVar "HM.get") (EVar "v")) (EUnOp "!" (EVar "tjIndex"))) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "strongconnect") (EVar "v")) (EVar "adj")))))
 (DTypeSig false "strongconnect" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyCon "Unit"))))

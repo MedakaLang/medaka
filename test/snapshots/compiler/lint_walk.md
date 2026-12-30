@@ -1,5 +1,5 @@
 # META
-source_lines=2018
+source_lines=2020
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_walk.mdk — the lint runner: `lintProgram*` and the one
@@ -620,6 +620,7 @@ runDeclHooks ctx d acc0 xs0 = go acc0 xs0
     go acc ((DeclHook i cb) :: rest) = go (pushTagged i (cb ctx d) acc) rest
 
 -- A direct loop, as in `walkDecls`: it runs for every hook on every node.
+-- lint-disable-next-line rule-list-recursion
 pushTagged : Int -> List Finding -> List (Int, Finding) -> List (Int, Finding)
 pushTagged _ [] acc = acc
 pushTagged i (f :: fs) acc = pushTagged i fs ((i, f) :: acc)
@@ -736,6 +737,7 @@ hookWants k (Some kinds) = kindIn k kinds
 
 -- A direct scan, not `elem`: this runs for every hook on every node, and the
 -- `Foldable` dispatch of `elem` measured +193M Ir on `lint compiler/frontend`.
+-- lint-disable-next-line rule-list-recursion
 kindIn : ExprKind -> List ExprKind -> Bool
 kindIn _ [] = False
 kindIn k (x :: xs) = k == x || kindIn k xs

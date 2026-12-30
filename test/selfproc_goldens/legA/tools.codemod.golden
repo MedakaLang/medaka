@@ -14,12 +14,10 @@ codemodSource : (Decl -> (Decl, Bool)) -> String -> Result CodemodFault (Option 
 codemodWarnDecls : Codemod -> List String -> List Decl -> List String
 collectKept : List (Option EffAtomTy, Bool) -> List EffAtomTy
 declEffectWarn : List (String, EffAction) -> Decl -> List String
-declEffectWarns : List (String, EffAction) -> List Decl -> List String
 dedupeAtoms : List EffAtomTy -> List EffAtomTy
 effTyNode : List (String, EffAction) -> Ty -> (Ty, Bool)
 effectLabelsCodemod : Codemod
 findCodemod : String -> Option Codemod
-findCodemodGo : String -> List Codemod -> Option Codemod
 mkEffectLabels : List String -> Result String (Decl -> (Decl, Bool))
 parseEffectArgs : List String -> List (String, EffAction) -> Result String (List (String, EffAction))
 prependDrops : List String -> List (String, EffAction) -> List (String, EffAction)

@@ -22,7 +22,6 @@ stages=DESUGAR,MARK
 
 import types.type_spelling.{TypeScope, qualifyTypes}
 import types.tc_mono.{
-  isUnshaped,
   cohPpPair,
   dedupI,
   findTvName,
@@ -33,9 +32,9 @@ import types.tc_mono.{
   headTyconMono,
   headTyconNameMono,
   isPreludeOrigin,
-  isUnboundTvar,
   recordOwnerModule,
   recordResultMono,
+  isUnboundTvar,
 }
 import frontend.ast.{
   authTermsSurface,
@@ -926,7 +925,7 @@ charHint a b
 -- One side is a `Ref`, the other a value it does not hold a cell of.
 refHint : Mono -> Mono -> Option String
 refHint a b
-  | isRef a /= isRef b && not (isUnshaped a || isUnshaped b) =
+  | isRef a /= isRef b && not (isUnboundTvar a || isUnboundTvar b) =
     Some
       "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"
   | otherwise = None
@@ -944,7 +943,7 @@ functionValueHint a b = match (normalize a, normalize b)
   _ => None
   where
     valueSide d other
-      | isUnshaped other = None
+      | isUnboundTvar other = None
       | builtinHeadIs "Unit" d =
         Some
           "one side is a function that was not called; give it its argument, `()`"
@@ -2643,10 +2642,11 @@ export
 findTupleCand : String ->
   List (Mono, String, Option (Loc, String)) ->
   Option (String, Option (Loc, String))
-findTupleCand _ [] = None
-findTupleCand key ((res, help, fix) :: rest)
-  | ppMono (normalize res) == key = Some (help, fix)
-  | otherwise = findTupleCand key rest
+findTupleCand key cands =
+  findMap
+    ((res, help, fix) =>
+      if ppMono (normalize res) == key then Some (help, fix) else None)
+    cands
 
 -- prepend an optional bare-message diagnostic (code, severity, help) to a TcDiag list.
 prependDiagOpt : DiagCode ->
@@ -2755,7 +2755,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "isUnshaped" false) (mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
@@ -2993,9 +2993,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "charHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "charHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Char"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Char"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "`'a'` is a `Char` and `\"a\"` a `String`; `charToStr c` makes a string of a character"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "refHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "refHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "isRef" (clause ((PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Ref")))))))) (EIf (EBinOp "&&" (EBinOp "/=" (EApp (EVar "isRef") (EVar "a")) (EApp (EVar "isRef") (EVar "b"))) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isUnshaped") (EVar "a")) (EApp (EVar "isUnshaped") (EVar "b"))))) (EApp (EVar "Some") (ELit (LString "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "refHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "isRef" (clause ((PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Ref")))))))) (EIf (EBinOp "&&" (EBinOp "/=" (EApp (EVar "isRef") (EVar "a")) (EApp (EVar "isRef") (EVar "b"))) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isUnboundTvar") (EVar "a")) (EApp (EVar "isUnboundTvar") (EVar "b"))))) (EApp (EVar "Some") (ELit (LString "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "functionValueHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "functionValueHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "valueSide" (clause ((PVar "d") (PVar "other")) (EIf (EApp (EVar "isUnshaped") (EVar "other")) (EVar "None") (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "d")) (EApp (EVar "Some") (ELit (LString "one side is a function that was not called; give it its argument, `()`"))) (EIf (EVar "otherwise") (EApp (EVar "Some") (ELit (LString "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a")) (EApp (EVar "normalize") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "None")) (arm (PTuple (PCon "TFun" (PVar "d") PWild PWild) (PVar "other")) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm (PTuple (PVar "other") (PCon "TFun" (PVar "d") PWild PWild)) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm PWild () (EVar "None")))))
+(DFunDef false "functionValueHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "valueSide" (clause ((PVar "d") (PVar "other")) (EIf (EApp (EVar "isUnboundTvar") (EVar "other")) (EVar "None") (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "d")) (EApp (EVar "Some") (ELit (LString "one side is a function that was not called; give it its argument, `()`"))) (EIf (EVar "otherwise") (EApp (EVar "Some") (ELit (LString "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a")) (EApp (EVar "normalize") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "None")) (arm (PTuple (PCon "TFun" (PVar "d") PWild PWild) (PVar "other")) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm (PTuple (PVar "other") (PCon "TFun" (PVar "d") PWild PWild)) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm PWild () (EVar "None")))))
 (DTypeSig true "shapeOfGoalHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "shapeOfGoalHint" ((PLit (LString "Num")) (PVar "arg")) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "arg")) (EApp (EVar "Some") (ELit (LString "`+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`"))) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "arg")) (EApp (EVar "Some") (ELit (LString "`+` adds numbers; join lists with `++`"))) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "arg")) (EApp (EVar "Some") (EVar "argumentInParens")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "shapeOfGoalHint" ((PLit (LString "Semigroup")) (PVar "arg")) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "arg")) (EApp (EVar "Some") (EVar "argumentInParens")) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -3492,8 +3492,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
 (DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EVar "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")) (EVar "behind")))
 (DTypeSig true "findTupleCand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
-(DFunDef false "findTupleCand" (PWild (PList)) (EVar "None"))
-(DFunDef false "findTupleCand" ((PVar "key") (PCons (PTuple (PVar "res") (PVar "help") (PVar "fix")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "findTupleCand") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "findTupleCand" ((PVar "key") (PVar "cands")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "res") (PVar "help") (PVar "fix"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EVar "None")))) (EVar "cands")))
 (DTypeSig false "prependDiagOpt" (TyFun (TyCon "DiagCode") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
 (DFunDef false "prependDiagOpt" (PWild PWild PWild (PCon "None") (PVar "ds")) (EVar "ds"))
 (DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None")) (EVar "TcAlone"))) (EVar "ds")))
@@ -3530,7 +3529,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "TypeScope" false) (mem "qualifyTypes" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "isUnshaped" false) (mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "isUnboundTvar" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "cohPpPair" false) (mem "dedupI" false) (mem "findTvName" false) (mem "monoUnboundIds" false) (mem "firstIdConflict" false) (mem "headIdConflict" false) (mem "headMonoNode" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "isPreludeOrigin" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "isUnboundTvar" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "authTermsSurface" false) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "Expr" true) (mem "isI64Head" false) (mem "KindAnn" true) (mem "kindAnnSource" false) (mem "Lit" true) (mem "Loc" true) (mem "patternMark" false) (mem "qualifierSource" false) (mem "TabKey" true) (mem "tabKeyName" false) (mem "Ty" true) (mem "TyConOrigin" true))))
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "DeadAlt" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "TypeNames" false) (mem "noTypeNames" false) (mem "typeNameOf" false) (mem "typeNamesOf" false) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "ppAuthority" false) (mem "ppConName" false) (mem "ppEach" false) (mem "ppEffArgFmt" false) (mem "ppEffInsideTy" false) (mem "ppEffAtomTy" false) (mem "ppEffvarName" false) (mem "ppGo" false) (mem "ppMono" false) (mem "ppMonosShared" false) (mem "ppPredArgsShared" false) (mem "ppTy" false) (mem "ppTyAtom" false) (mem "tupleHeadTagTc" false))))
@@ -3768,9 +3767,9 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig false "charHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "charHint" ((PVar "a") (PVar "b")) (EIf (EBinOp "||" (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Char"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "b"))) (EBinOp "&&" (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "a")) (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Char"))) (EVar "b")))) (EApp (EVar "Some") (ELit (LString "`'a'` is a `Char` and `\"a\"` a `String`; `charToStr c` makes a string of a character"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "refHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "refHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "isRef" (clause ((PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Ref")))))))) (EIf (EBinOp "&&" (EBinOp "/=" (EApp (EVar "isRef") (EVar "a")) (EApp (EVar "isRef") (EVar "b"))) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isUnshaped") (EVar "a")) (EApp (EVar "isUnshaped") (EVar "b"))))) (EApp (EVar "Some") (ELit (LString "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "refHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "isRef" (clause ((PVar "t")) (EBinOp "==" (EApp (EVar "headTyconMono") (EVar "t")) (EApp (EVar "Some") (EApp (EApp (EVar "headKeyOfCon") (EVar "OriginBuiltin")) (ELit (LString "Ref")))))))) (EIf (EBinOp "&&" (EBinOp "/=" (EApp (EVar "isRef") (EVar "a")) (EApp (EVar "isRef") (EVar "b"))) (EApp (EVar "not") (EBinOp "||" (EApp (EVar "isUnboundTvar") (EVar "a")) (EApp (EVar "isUnboundTvar") (EVar "b"))))) (EApp (EVar "Some") (ELit (LString "a `Ref` is a cell: `Ref 0` makes one and `!r` reads it, so only a name bound to a `Ref` can be written"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "functionValueHint" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "functionValueHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "valueSide" (clause ((PVar "d") (PVar "other")) (EIf (EApp (EVar "isUnshaped") (EVar "other")) (EVar "None") (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "d")) (EApp (EVar "Some") (ELit (LString "one side is a function that was not called; give it its argument, `()`"))) (EIf (EVar "otherwise") (EApp (EVar "Some") (ELit (LString "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a")) (EApp (EVar "normalize") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "None")) (arm (PTuple (PCon "TFun" (PVar "d") PWild PWild) (PVar "other")) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm (PTuple (PVar "other") (PCon "TFun" (PVar "d") PWild PWild)) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm PWild () (EVar "None")))))
+(DFunDef false "functionValueHint" ((PVar "a") (PVar "b")) (ELetGroup ((lgb "valueSide" (clause ((PVar "d") (PVar "other")) (EIf (EApp (EVar "isUnboundTvar") (EVar "other")) (EVar "None") (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "d")) (EApp (EVar "Some") (ELit (LString "one side is a function that was not called; give it its argument, `()`"))) (EIf (EVar "otherwise") (EApp (EVar "Some") (ELit (LString "one side is a function: a call is missing an argument or has two in the other order, or a definition and its signature take different numbers of parameters"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EMatch (ETuple (EApp (EVar "normalize") (EVar "a")) (EApp (EVar "normalize") (EVar "b"))) (arm (PTuple (PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) () (EVar "None")) (arm (PTuple (PCon "TFun" (PVar "d") PWild PWild) (PVar "other")) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm (PTuple (PVar "other") (PCon "TFun" (PVar "d") PWild PWild)) () (EApp (EApp (EVar "valueSide") (EVar "d")) (EVar "other"))) (arm PWild () (EVar "None")))))
 (DTypeSig true "shapeOfGoalHint" (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "shapeOfGoalHint" ((PLit (LString "Num")) (PVar "arg")) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "String"))) (EVar "arg")) (EApp (EVar "Some") (ELit (LString "`+` adds numbers; join strings with `++`, and put a number in one as `\"total: \\{n}\"`"))) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "List"))) (EVar "arg")) (EApp (EVar "Some") (ELit (LString "`+` adds numbers; join lists with `++`"))) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "arg")) (EApp (EVar "Some") (EVar "argumentInParens")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DFunDef false "shapeOfGoalHint" ((PLit (LString "Semigroup")) (PVar "arg")) (EIf (EApp (EApp (EVar "builtinHeadIs") (ELit (LString "Unit"))) (EVar "arg")) (EApp (EVar "Some") (EVar "argumentInParens")) (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -4267,8 +4266,7 @@ helpedKey msg (Some help) = "\{msg}\t+help\t\{help}"
 (DTypeSig true "writtenDiag" (TyFun (TyCon "TcDiag") (TyCon "TcDiag")))
 (DFunDef false "writtenDiag" ((PCon "TcDiag" (PVar "code") (PVar "sev") (PVar "loc") (PVar "msg") (PVar "help") (PVar "fix") (PVar "behind"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "loc")) (EApp (EVar "writtenNames") (EVar "msg"))) (EApp (EApp (EMethodRef "map") (EVar "writtenNames")) (EVar "help"))) (EVar "fix")) (EVar "behind")))
 (DTypeSig true "findTupleCand" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "Loc") (TyCon "String"))))))))
-(DFunDef false "findTupleCand" (PWild (PList)) (EVar "None"))
-(DFunDef false "findTupleCand" ((PVar "key") (PCons (PTuple (PVar "res") (PVar "help") (PVar "fix")) (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "findTupleCand") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "findTupleCand" ((PVar "key") (PVar "cands")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "res") (PVar "help") (PVar "fix"))) (EIf (EBinOp "==" (EApp (EVar "ppMono") (EApp (EVar "normalize") (EVar "res"))) (EVar "key")) (EApp (EVar "Some") (ETuple (EVar "help") (EVar "fix"))) (EVar "None")))) (EVar "cands")))
 (DTypeSig false "prependDiagOpt" (TyFun (TyCon "DiagCode") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "TcDiag")) (TyApp (TyCon "List") (TyCon "TcDiag"))))))))
 (DFunDef false "prependDiagOpt" (PWild PWild PWild (PCon "None") (PVar "ds")) (EVar "ds"))
 (DFunDef false "prependDiagOpt" ((PVar "code") (PVar "sev") (PVar "help") (PCon "Some" (PVar "msg")) (PVar "ds")) (EBinOp "::" (EApp (EVar "writtenDiag") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "TcDiag") (EVar "code")) (EVar "sev")) (EVar "None")) (EVar "msg")) (EVar "help")) (EVar "None")) (EVar "TcAlone"))) (EVar "ds")))

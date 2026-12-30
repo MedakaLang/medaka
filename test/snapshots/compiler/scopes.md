@@ -6,6 +6,7 @@ stages=DESUGAR,MARK
 -- request-local: every lookup and ancestry query therefore receives the store
 -- that minted the id.
 
+import support.util.{anyList}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.repr.{IfaceRef}
 
@@ -114,8 +115,7 @@ visibleOnChain chain binderScope =
   ordinalOnChain (scopeOrdinal binderScope) chain
 
 ordinalOnChain : Int -> List Int -> Bool
-ordinalOnChain _ [] = False
-ordinalOnChain i (s :: rest) = i == s || ordinalOnChain i rest
+ordinalOnChain i chain = anyList (== i) chain
 
 export
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity
@@ -151,6 +151,7 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
   Some parent => ScopeOpen parent
   None => ScopeClosed
 # DESUGAR
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
 (DData Public "DefaultBodyIdentity" () ((variant "DefaultBodyIdentity" (ConNamed (field "dbiIface" (TyCon "IfaceRef")) (field "dbiMethod" (TyCon "String"))))) ())
@@ -171,8 +172,7 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 (DTypeSig true "visibleOnChain" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))
 (DFunDef false "visibleOnChain" ((PVar "chain") (PVar "binderScope")) (EApp (EApp (EVar "ordinalOnChain") (EApp (EVar "scopeOrdinal") (EVar "binderScope"))) (EVar "chain")))
 (DTypeSig false "ordinalOnChain" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
-(DFunDef false "ordinalOnChain" (PWild (PList)) (EVar "False"))
-(DFunDef false "ordinalOnChain" ((PVar "i") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "i") (EVar "s")) (EApp (EApp (EVar "ordinalOnChain") (EVar "i")) (EVar "rest"))))
+(DFunDef false "ordinalOnChain" ((PVar "i") (PVar "chain")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "chain")))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))
@@ -188,6 +188,7 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 (DFunDef false "closeScopeCursor" (PWild (PCon "ScopeClosed")) (EApp (EVar "panic") (ELit (LString "scope close outside inference"))))
 (DFunDef false "closeScopeCursor" ((PVar "store") (PCon "ScopeOpen" (PVar "sid"))) (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EVar "ScopeOpen") (EVar "parent"))) (arm (PCon "None") () (EVar "ScopeClosed"))))
 # MARK
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
 (DData Public "DefaultBodyIdentity" () ((variant "DefaultBodyIdentity" (ConNamed (field "dbiIface" (TyCon "IfaceRef")) (field "dbiMethod" (TyCon "String"))))) ())
@@ -208,8 +209,7 @@ closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
 (DTypeSig true "visibleOnChain" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))
 (DFunDef false "visibleOnChain" ((PVar "chain") (PVar "binderScope")) (EApp (EApp (EVar "ordinalOnChain") (EApp (EVar "scopeOrdinal") (EVar "binderScope"))) (EVar "chain")))
 (DTypeSig false "ordinalOnChain" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Bool"))))
-(DFunDef false "ordinalOnChain" (PWild (PList)) (EVar "False"))
-(DFunDef false "ordinalOnChain" ((PVar "i") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "i") (EVar "s")) (EApp (EApp (EVar "ordinalOnChain") (EVar "i")) (EVar "rest"))))
+(DFunDef false "ordinalOnChain" ((PVar "i") (PVar "chain")) (EApp (EApp (EVar "anyList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "i")))) (EVar "chain")))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2062
+source_lines=2058
 stages=DESUGAR,MARK
 # SOURCE
 -- A module's export surface, built from its declarations and the surfaces of
@@ -403,10 +403,7 @@ public export data ModuleExports = ModuleExports {
 -- would be quadratic per module on an `export import m.*` chain.
 export
 filterInSet : OrdMap Unit -> List String -> List String
-filterInSet _ [] = []
-filterInSet domain (n :: rest)
-  | omHasKey n domain = n :: filterInSet domain rest
-  | otherwise = filterInSet domain rest
+filterInSet domain names = filterList (n => omHasKey n domain) names
 
 -- #926: `known` is now a Map keyed by module id (was a `List ModuleExports`
 -- scanned linearly, O(N) per import → O(N^2) on a star import that resolves N
@@ -2044,9 +2041,8 @@ reexportOrigins : UsePath -> ModuleExports -> List String
 reexportOrigins path src = map fst (reexportBindings path src)
 
 ifaceMethodPairs : ModuleExports -> List String -> List (String, List String)
-ifaceMethodPairs _ [] = []
-ifaceMethodPairs src (i :: rest) =
-  (i, ifaceMethodsOf i src.expIfaceMethods) :: ifaceMethodPairs src rest
+ifaceMethodPairs src ifaces =
+  map (i => (i, ifaceMethodsOf i src.expIfaceMethods)) ifaces
 
 -- The surface a carried use-path reads, `None` for an unknown module.
 --
@@ -2158,8 +2154,7 @@ reexportSource coreExp known path = match useModId path
 (DImpl true "Debug" ((TyCon "TypeCtors")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TypeCtors" ((rf "tcType" (PVar "$der$a0")) (rf "tcModule" (PVar "$der$a1")) (rf "tcCtors" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TypeCtors {")) (ELit (LString " tcType = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tcModule = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tcCtors = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "ModuleExports" () ((variant "ModuleExports" (ConNamed (field "modId" (TyCon "String")) (field "expValues" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "expAbstractData" (TyApp (TyCon "List") (TyCon "String"))) (field "expCtors" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypeCtors" (TyApp (TyCon "List") (TyCon "TypeCtors"))) (field "expFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "expInterfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "expIfaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expIfaceOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expTypeOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expCtorOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expValueOrigins" (TyCon "ValueOrigins")) (field "expEffects" (TyApp (TyCon "List") (TyCon "String"))) (field "expEffectOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expNewtypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expAbstractCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "unexportedNames" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))) (field "abstractFields" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "nameSet" (TyCon "NameSet")) (field "ctorTypes" (TyApp (TyCon "NameIndex") (TyCon "String"))) (field "ctorSet" (TyCon "NameSet")) (field "typeSet" (TyCon "NameSet")) (field "ifaceSet" (TyCon "NameSet")) (field "ctorDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "typeDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ifaceDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "labelDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorsByType" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "valueSet" (TyCon "NameSet")) (field "ownerSet" (TyCon "NameSet"))))) ())
 (DTypeSig true "filterInSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "filterInSet" (PWild (PList)) (EListLit))
-(DFunDef false "filterInSet" ((PVar "domain") (PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "domain")) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "filterInSet") (EVar "domain")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterInSet") (EVar "domain")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterInSet" ((PVar "domain") (PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "domain")))) (EVar "names")))
 (DTypeSig true "findExports" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "Option") (TyCon "ModuleExports")))))
 (DFunDef false "findExports" ((PVar "mid") (PVar "known")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "known")))
 (DTypeSig true "isPubExp" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2451,8 +2446,7 @@ reexportSource coreExp known path = match useModId path
 (DTypeSig false "reexportOrigins" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reexportOrigins" ((PVar "path") (PVar "src")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))
 (DTypeSig false "ifaceMethodPairs" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ifaceMethodPairs" (PWild (PList)) (EListLit))
-(DFunDef false "ifaceMethodPairs" ((PVar "src") (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "i") (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods"))) (EApp (EApp (EVar "ifaceMethodPairs") (EVar "src")) (EVar "rest"))))
+(DFunDef false "ifaceMethodPairs" ((PVar "src") (PVar "ifaces")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods"))))) (EVar "ifaces")))
 (DTypeSig false "reexportSource" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))))
 (DFunDef false "reexportSource" ((PVar "coreExp") (PVar "known") (PVar "path")) (EMatch (EApp (EVar "useModId") (EVar "path")) (arm (PLit (LString "core")) () (EApp (EVar "Some") (EVar "coreExp"))) (arm (PVar "mid") () (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")))))
 # MARK
@@ -2549,8 +2543,7 @@ reexportSource coreExp known path = match useModId path
 (DImpl true "Debug" ((TyCon "TypeCtors")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "TypeCtors" ((rf "tcType" (PVar "$der$a0")) (rf "tcModule" (PVar "$der$a1")) (rf "tcCtors" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "TypeCtors {")) (ELit (LString " tcType = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", tcModule = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", tcCtors = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
 (DData Public "ModuleExports" () ((variant "ModuleExports" (ConNamed (field "modId" (TyCon "String")) (field "expValues" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypes" (TyApp (TyCon "List") (TyCon "String"))) (field "expAbstractData" (TyApp (TyCon "List") (TyCon "String"))) (field "expCtors" (TyApp (TyCon "List") (TyCon "String"))) (field "expTypeCtors" (TyApp (TyCon "List") (TyCon "TypeCtors"))) (field "expFieldOwners" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String"))))) (field "expInterfaces" (TyApp (TyCon "List") (TyCon "String"))) (field "expIfaceMethods" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) (field "expIfaceOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expTypeOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expCtorOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expValueOrigins" (TyCon "ValueOrigins")) (field "expEffects" (TyApp (TyCon "List") (TyCon "String"))) (field "expEffectOrigins" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expNewtypeCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "expAbstractCtors" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (field "unexportedNames" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))) (field "abstractFields" (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))) (field "nameSet" (TyCon "NameSet")) (field "ctorTypes" (TyApp (TyCon "NameIndex") (TyCon "String"))) (field "ctorSet" (TyCon "NameSet")) (field "typeSet" (TyCon "NameSet")) (field "ifaceSet" (TyCon "NameSet")) (field "ctorDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "typeDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ifaceDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "labelDeclarers" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String")))) (field "ctorsByType" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))) (field "valueSet" (TyCon "NameSet")) (field "ownerSet" (TyCon "NameSet"))))) ())
 (DTypeSig true "filterInSet" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "filterInSet" (PWild (PList)) (EListLit))
-(DFunDef false "filterInSet" ((PVar "domain") (PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "domain")) (EBinOp "::" (EVar "n") (EApp (EApp (EVar "filterInSet") (EVar "domain")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterInSet") (EVar "domain")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterInSet" ((PVar "domain") (PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "domain")))) (EVar "names")))
 (DTypeSig true "findExports" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyApp (TyCon "Option") (TyCon "ModuleExports")))))
 (DFunDef false "findExports" ((PVar "mid") (PVar "known")) (EApp (EApp (EVar "omLookup") (EVar "mid")) (EVar "known")))
 (DTypeSig true "isPubExp" (TyFun (TyCon "ModuleExports") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -2842,7 +2835,6 @@ reexportSource coreExp known path = match useModId path
 (DTypeSig false "reexportOrigins" (TyFun (TyCon "UsePath") (TyFun (TyCon "ModuleExports") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "reexportOrigins" ((PVar "path") (PVar "src")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EApp (EVar "reexportBindings") (EVar "path")) (EVar "src"))))
 (DTypeSig false "ifaceMethodPairs" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "ifaceMethodPairs" (PWild (PList)) (EListLit))
-(DFunDef false "ifaceMethodPairs" ((PVar "src") (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "i") (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods"))) (EApp (EApp (EVar "ifaceMethodPairs") (EVar "src")) (EVar "rest"))))
+(DFunDef false "ifaceMethodPairs" ((PVar "src") (PVar "ifaces")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (ETuple (EVar "i") (EApp (EApp (EVar "ifaceMethodsOf") (EVar "i")) (EFieldAccess (EVar "src") "expIfaceMethods"))))) (EVar "ifaces")))
 (DTypeSig false "reexportSource" (TyFun (TyCon "ModuleExports") (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyCon "ModuleExports"))))))
 (DFunDef false "reexportSource" ((PVar "coreExp") (PVar "known") (PVar "path")) (EMatch (EApp (EVar "useModId") (EVar "path")) (arm (PLit (LString "core")) () (EApp (EVar "Some") (EVar "coreExp"))) (arm (PVar "mid") () (EApp (EApp (EVar "findExports") (EVar "mid")) (EVar "known")))))

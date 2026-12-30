@@ -1,5 +1,5 @@
 # META
-source_lines=1985
+source_lines=1979
 stages=DESUGAR,MARK
 # SOURCE
 {- | A reader for a subset of TOML.
@@ -65,7 +65,7 @@ stages=DESUGAR,MARK
 -- `compiler/support/manifest.mdk`.
 
 import array.{sliceClamped}
-import list.{reverse}
+import list.{lookup, reverse}
 import map.{Map, get, has, insertWith, insert}
 import string.{
   lines,
@@ -1121,12 +1121,12 @@ repeatReason headers entries = orElseWith (orElseWith (repeatedTable
   Map.empty
   Map.empty) (_ =>
   firstRepeat entries Map.empty)) (_ =>
-  keyAsTable headers (keyLines entries Map.empty))
+  keyAsTable headers (keyLines entries))
 
 -- Each key with the line that defines it.
-keyLines : List Entry -> Map String Int -> Map String Int
-keyLines [] seen = seen
-keyLines ((ln, name, _) :: rest) seen = keyLines rest (insert name ln seen)
+keyLines : List Entry -> Map String Int
+keyLines entries =
+  fold (seen (ln, name, _) => insert name ln seen) Map.empty entries
 
 -- A header whose table, or a table that holds it, is also written as a key:
 -- `a = 1` with `[a]`, or with `[a.b]`, which makes `a` a table too.
@@ -1505,12 +1505,6 @@ unescaped arr end = go 1 []
 
 -- # Accessors
 
-lookupKvs : String -> List (String, TomlValue) -> Option TomlValue
-lookupKvs _ [] = None
-lookupKvs key ((k, v) :: rest)
-  | k == key = Some v
-  | otherwise = lookupKvs key rest
-
 -- Private helpers: parse a TOML string and look up one field (used in doctests).
 parseGetStr : String -> String -> Option String
 parseGetStr field src = match parse src
@@ -1553,7 +1547,7 @@ parseTableEntryStr name i field src = match parse src
    None -}
 export
 getString : String -> Toml -> Option String
-getString key (Toml kvs) = match lookupKvs key kvs
+getString key (Toml kvs) = match lookup key kvs
   Some (TString s) => Some s
   _ => None
 
@@ -1571,7 +1565,7 @@ getString key (Toml kvs) = match lookupKvs key kvs
    Some [] -}
 export
 getArray : String -> Toml -> Option (List String)
-getArray key (Toml kvs) = match lookupKvs key kvs
+getArray key (Toml kvs) = match lookup key kvs
   Some (TArray xs) => Some xs
   _ => None
 
@@ -1589,7 +1583,7 @@ getArray key (Toml kvs) = match lookupKvs key kvs
    None -}
 export
 getInt : String -> Toml -> Option Int
-getInt key (Toml kvs) = match lookupKvs key kvs
+getInt key (Toml kvs) = match lookup key kvs
   Some (TInt n) => Some n
   _ => None
 
@@ -1605,7 +1599,7 @@ getInt key (Toml kvs) = match lookupKvs key kvs
    None -}
 export
 getBool : String -> Toml -> Option Bool
-getBool key (Toml kvs) = match lookupKvs key kvs
+getBool key (Toml kvs) = match lookup key kvs
   Some (TBool b) => Some b
   _ => None
 
@@ -1990,7 +1984,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "has" false) (mem "insertWith" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "startsWith" false) (mem "endsWith" false) (mem "take" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "replaceAll" false) (mem "padLeft" false))))
@@ -2168,10 +2162,9 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DFunDef false "parseLinesAcc" ((PVar "ln") (PCons (PVar "l") PWild) PWild PWild PWild PWild) (EMatch (EApp (EVar "commentControl") (EVar "l")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EBinOp "++" (EBinOp "++" (ELit (LString "raw control character ")) (EApp (EVar "$core.display") (EApp (EVar "describeChar") (EVar "c")))) (ELit (LString " in a comment is not allowed in TOML")))))) (arm (PVar "$guard$miss") () (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "parseLinesAcc" ((PVar "ln") (PCons (PVar "l") (PVar "ls")) (PVar "section") (PVar "counts") (PVar "headers") (PVar "acc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "withoutBlanks") (EApp (EVar "stripComment") (EVar "l")))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "section")) (EVar "counts")) (EVar "headers")) (EVar "acc")) (EMatch (EApp (EApp (EVar "parseHeader") (EVar "ln")) (EVar "trimmed")) (arm (PCon "Some" (PCon "Err" (PVar "e"))) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EVar "e")))) (arm (PCon "Some" (PCon "Ok" (PCon "HTable" PWild (PVar "written")))) () (EBlock (DoLet false false (PVar "hdr") (EApp (EApp (EVar "inLastElement") (EVar "written")) (EVar "counts"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "hdr")) (EVar "counts")) (EBinOp "::" (EApp (EApp (EVar "HTable") (EVar "ln")) (EVar "hdr")) (EVar "headers"))) (EVar "acc"))))) (arm (PCon "Some" (PCon "Ok" (PCon "HArrayTable" PWild (PVar "written")))) () (EBlock (DoLet false false (PVar "hdr") (EApp (EApp (EVar "inLastElement") (EVar "written")) (EVar "counts"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "seenCount") (EVar "hdr")) (EVar "counts"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EApp (EVar "stringConcat") (EListLit (EVar "hdr") (ELit (LString ".")) (EApp (EVar "intToString") (EVar "idx"))))) (EApp (EApp (EVar "bumpCount") (EVar "hdr")) (EVar "counts"))) (EBinOp "::" (EApp (EApp (EVar "HArrayTable") (EVar "ln")) (EVar "hdr")) (EVar "headers"))) (EVar "acc"))))) (arm (PCon "None") () (EMatch (EApp (EVar "parseKv") (EVar "trimmed")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EVar "e")))) (arm (PCon "Ok" (PVar "members")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "section")) (EVar "counts")) (EVar "headers")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "rest") (PVar "member")) (EBinOp "::" (ETuple (EVar "ln") (EApp (EApp (EVar "qualifyKey") (EVar "section")) (EApp (EVar "fst") (EVar "member"))) (EApp (EVar "snd") (EVar "member"))) (EVar "rest")))) (EVar "acc")) (EVar "members")))))))))))
 (DTypeSig false "repeatReason" (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "repeatReason" ((PVar "headers") (PVar "entries")) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EApp (EVar "repeatedTable") (EVar "headers")) (EVar "Map.empty")) (EVar "Map.empty")) (EVar "Map.empty"))) (ELam (PWild) (EApp (EApp (EVar "firstRepeat") (EVar "entries")) (EVar "Map.empty"))))) (ELam (PWild) (EApp (EApp (EVar "keyAsTable") (EVar "headers")) (EApp (EApp (EVar "keyLines") (EVar "entries")) (EVar "Map.empty"))))))
-(DTypeSig false "keyLines" (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")))))
-(DFunDef false "keyLines" ((PList) (PVar "seen")) (EVar "seen"))
-(DFunDef false "keyLines" ((PCons (PTuple (PVar "ln") (PVar "name") PWild) (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "keyLines") (EVar "rest")) (EApp (EApp (EApp (EVar "insert") (EVar "name")) (EVar "ln")) (EVar "seen"))))
+(DFunDef false "repeatReason" ((PVar "headers") (PVar "entries")) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EApp (EVar "repeatedTable") (EVar "headers")) (EVar "Map.empty")) (EVar "Map.empty")) (EVar "Map.empty"))) (ELam (PWild) (EApp (EApp (EVar "firstRepeat") (EVar "entries")) (EVar "Map.empty"))))) (ELam (PWild) (EApp (EApp (EVar "keyAsTable") (EVar "headers")) (EApp (EVar "keyLines") (EVar "entries"))))))
+(DTypeSig false "keyLines" (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int"))))
+(DFunDef false "keyLines" ((PVar "entries")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "seen") (PTuple (PVar "ln") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "insert") (EVar "name")) (EVar "ln")) (EVar "seen")))) (EVar "Map.empty")) (EVar "entries")))
 (DTypeSig false "keyAsTable" (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "keyAsTable" ((PList) PWild) (EVar "None"))
 (DFunDef false "keyAsTable" ((PCons (PVar "header") (PVar "rest")) (PVar "keys")) (EBlock (DoLet false false (PTuple (PVar "ln") (PVar "table")) (EApp (EVar "headerAt") (EVar "header"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "keyOnPath") (EApp (EVar "nameSegments") (EVar "table"))) (ELit (LString ""))) (EVar "keys")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "first"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "keyAndTable") (EVar "key")) (EVar "table")) (EVar "first")) (EVar "ln")))) (arm (PCon "None") () (EApp (EApp (EVar "keyAsTable") (EVar "rest")) (EVar "keys")))))))
@@ -2228,9 +2221,6 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DFunDef false "unquotedSegment" ((PVar "seg")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "seg")) (EApp (EApp (EVar "endsWith") (ELit (LString "\""))) (EVar "seg"))) (EBinOp ">=" (EApp (EVar "stringLength") (EVar "seg")) (ELit (LInt 2)))) (EApp (EApp (EVar "unescaped") (EApp (EVar "stringToChars") (EVar "seg"))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "seg")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "seg") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "unescaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "unescaped" ((PVar "arr") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "arr")) (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EListLit))))
-(DTypeSig false "lookupKvs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
-(DFunDef false "lookupKvs" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupKvs" ((PVar "key") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseGetStr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "parseGetStr" ((PVar "field") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "getString") (EVar "field")) (EVar "doc")))))
 (DTypeSig false "parseGetArr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2244,13 +2234,13 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "parseTableEntryStr" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "parseTableEntryStr" ((PVar "name") (PVar "i") (PVar "field") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "tableEntry") (EVar "name")) (EVar "i")) (EVar "doc"))) (ELam ((PVar "e")) (EApp (EApp (EVar "getString") (EVar "field")) (EVar "e")))))))
 (DTypeSig true "getString" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "getString" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getString" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getArray" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "getArray" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TArray" (PVar "xs"))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getArray" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TArray" (PVar "xs"))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getInt" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "getInt" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TInt" (PVar "n"))) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getInt" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TInt" (PVar "n"))) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getBool" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "getBool" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TBool" (PVar "b"))) () (EApp (EVar "Some") (EVar "b"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getBool" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TBool" (PVar "b"))) () (EApp (EVar "Some") (EVar "b"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "tableIdxOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "tableIdxOf" ((PVar "prefix") (PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "drop") (EApp (EVar "stringLength") (EVar "prefix"))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "rest"))) (ELam ((PVar "d")) (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "rest")))))))))
 (DTypeSig false "tableLastGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyFun (TyCon "Int") (TyCon "Int")))))
@@ -2347,7 +2337,7 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("array") ((mem "sliceClamped" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "has" false) (mem "insertWith" false) (mem "insert" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("string") ((mem "lines" false) (mem "startsWith" false) (mem "endsWith" false) (mem "take" false) (mem "drop" false) (mem "indexOf" false) (mem "contains" false) (mem "replaceAll" false) (mem "padLeft" false))))
@@ -2525,10 +2515,9 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DFunDef false "parseLinesAcc" ((PVar "ln") (PCons (PVar "l") PWild) PWild PWild PWild PWild) (EMatch (EApp (EVar "commentControl") (EVar "l")) (arm (PCon "Some" (PVar "c")) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EBinOp "++" (EBinOp "++" (ELit (LString "raw control character ")) (EApp (EVar "$core.display") (EApp (EVar "describeChar") (EVar "c")))) (ELit (LString " in a comment is not allowed in TOML")))))) (arm (PVar "$guard$miss") () (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "parseLinesAcc" ((PVar "ln") (PCons (PVar "l") (PVar "ls")) (PVar "section") (PVar "counts") (PVar "headers") (PVar "acc")) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "withoutBlanks") (EApp (EVar "stripComment") (EVar "l")))) (DoExpr (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "section")) (EVar "counts")) (EVar "headers")) (EVar "acc")) (EMatch (EApp (EApp (EVar "parseHeader") (EVar "ln")) (EVar "trimmed")) (arm (PCon "Some" (PCon "Err" (PVar "e"))) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EVar "e")))) (arm (PCon "Some" (PCon "Ok" (PCon "HTable" PWild (PVar "written")))) () (EBlock (DoLet false false (PVar "hdr") (EApp (EApp (EVar "inLastElement") (EVar "written")) (EVar "counts"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "hdr")) (EVar "counts")) (EBinOp "::" (EApp (EApp (EVar "HTable") (EVar "ln")) (EVar "hdr")) (EVar "headers"))) (EVar "acc"))))) (arm (PCon "Some" (PCon "Ok" (PCon "HArrayTable" PWild (PVar "written")))) () (EBlock (DoLet false false (PVar "hdr") (EApp (EApp (EVar "inLastElement") (EVar "written")) (EVar "counts"))) (DoLet false false (PVar "idx") (EApp (EApp (EVar "seenCount") (EVar "hdr")) (EVar "counts"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EApp (EVar "stringConcat") (EListLit (EVar "hdr") (ELit (LString ".")) (EApp (EVar "intToString") (EVar "idx"))))) (EApp (EApp (EVar "bumpCount") (EVar "hdr")) (EVar "counts"))) (EBinOp "::" (EApp (EApp (EVar "HArrayTable") (EVar "ln")) (EVar "hdr")) (EVar "headers"))) (EVar "acc"))))) (arm (PCon "None") () (EMatch (EApp (EVar "parseKv") (EVar "trimmed")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EApp (EVar "atLine") (EVar "ln")) (EVar "e")))) (arm (PCon "Ok" (PVar "members")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "parseLinesAcc") (EBinOp "+" (EVar "ln") (ELit (LInt 1)))) (EVar "ls")) (EVar "section")) (EVar "counts")) (EVar "headers")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "rest") (PVar "member")) (EBinOp "::" (ETuple (EVar "ln") (EApp (EApp (EVar "qualifyKey") (EVar "section")) (EApp (EVar "fst") (EVar "member"))) (EApp (EVar "snd") (EVar "member"))) (EVar "rest")))) (EVar "acc")) (EVar "members")))))))))))
 (DTypeSig false "repeatReason" (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "repeatReason" ((PVar "headers") (PVar "entries")) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EApp (EVar "repeatedTable") (EVar "headers")) (EVar "Map.empty")) (EVar "Map.empty")) (EVar "Map.empty"))) (ELam (PWild) (EApp (EApp (EVar "firstRepeat") (EVar "entries")) (EVar "Map.empty"))))) (ELam (PWild) (EApp (EApp (EVar "keyAsTable") (EVar "headers")) (EApp (EApp (EVar "keyLines") (EVar "entries")) (EVar "Map.empty"))))))
-(DTypeSig false "keyLines" (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")))))
-(DFunDef false "keyLines" ((PList) (PVar "seen")) (EVar "seen"))
-(DFunDef false "keyLines" ((PCons (PTuple (PVar "ln") (PVar "name") PWild) (PVar "rest")) (PVar "seen")) (EApp (EApp (EVar "keyLines") (EVar "rest")) (EApp (EApp (EApp (EVar "insert") (EVar "name")) (EVar "ln")) (EVar "seen"))))
+(DFunDef false "repeatReason" ((PVar "headers") (PVar "entries")) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EApp (EVar "repeatedTable") (EVar "headers")) (EVar "Map.empty")) (EVar "Map.empty")) (EVar "Map.empty"))) (ELam (PWild) (EApp (EApp (EVar "firstRepeat") (EVar "entries")) (EVar "Map.empty"))))) (ELam (PWild) (EApp (EApp (EVar "keyAsTable") (EVar "headers")) (EApp (EVar "keyLines") (EVar "entries"))))))
+(DTypeSig false "keyLines" (TyFun (TyApp (TyCon "List") (TyCon "Entry")) (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int"))))
+(DFunDef false "keyLines" ((PVar "entries")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "seen") (PTuple (PVar "ln") (PVar "name") PWild)) (EApp (EApp (EApp (EVar "insert") (EVar "name")) (EVar "ln")) (EVar "seen")))) (EVar "Map.empty")) (EVar "entries")))
 (DTypeSig false "keyAsTable" (TyFun (TyApp (TyCon "List") (TyCon "Header")) (TyFun (TyApp (TyApp (TyCon "Map") (TyCon "String")) (TyCon "Int")) (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "keyAsTable" ((PList) PWild) (EVar "None"))
 (DFunDef false "keyAsTable" ((PCons (PVar "header") (PVar "rest")) (PVar "keys")) (EBlock (DoLet false false (PTuple (PVar "ln") (PVar "table")) (EApp (EVar "headerAt") (EVar "header"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "keyOnPath") (EApp (EVar "nameSegments") (EVar "table"))) (ELit (LString ""))) (EVar "keys")) (arm (PCon "Some" (PTuple (PVar "key") (PVar "first"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EVar "keyAndTable") (EVar "key")) (EVar "table")) (EVar "first")) (EVar "ln")))) (arm (PCon "None") () (EApp (EApp (EVar "keyAsTable") (EVar "rest")) (EVar "keys")))))))
@@ -2585,9 +2574,6 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DFunDef false "unquotedSegment" ((PVar "seg")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "\""))) (EVar "seg")) (EApp (EApp (EVar "endsWith") (ELit (LString "\""))) (EVar "seg"))) (EBinOp ">=" (EApp (EVar "stringLength") (EVar "seg")) (ELit (LInt 2)))) (EApp (EApp (EVar "unescaped") (EApp (EVar "stringToChars") (EVar "seg"))) (EBinOp "-" (EApp (EVar "stringLength") (EVar "seg")) (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "seg") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "unescaped" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyCon "String"))))
 (DFunDef false "unescaped" ((PVar "arr") (PVar "end")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EApp (EVar "stringFromChars") (EApp (EVar "arrayFromList") (EApp (EVar "reverse") (EVar "acc")))) (EIf (EBinOp "&&" (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (ELit (LChar "\\"))) (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "end"))) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "arr")) (EVar "acc"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "::" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "arr")) (EVar "acc"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (ELit (LInt 1))) (EListLit))))
-(DTypeSig false "lookupKvs" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyApp (TyCon "Option") (TyCon "TomlValue")))))
-(DFunDef false "lookupKvs" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupKvs" ((PVar "key") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "key")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "parseGetStr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "parseGetStr" ((PVar "field") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "getString") (EVar "field")) (EVar "doc")))))
 (DTypeSig false "parseGetArr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -2601,13 +2587,13 @@ prop "Display Toml renders every entry" (k : String) (n : Int) =
 (DTypeSig false "parseTableEntryStr" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))))))
 (DFunDef false "parseTableEntryStr" ((PVar "name") (PVar "i") (PVar "field") (PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "tableEntry") (EVar "name")) (EVar "i")) (EVar "doc"))) (ELam ((PVar "e")) (EApp (EApp (EVar "getString") (EVar "field")) (EVar "e")))))))
 (DTypeSig true "getString" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "getString" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getString" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TString" (PVar "s"))) () (EApp (EVar "Some") (EVar "s"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getArray" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "getArray" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TArray" (PVar "xs"))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getArray" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TArray" (PVar "xs"))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getInt" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "getInt" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TInt" (PVar "n"))) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getInt" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TInt" (PVar "n"))) () (EApp (EVar "Some") (EVar "n"))) (arm PWild () (EVar "None"))))
 (DTypeSig true "getBool" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyCon "Option") (TyCon "Bool")))))
-(DFunDef false "getBool" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookupKvs") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TBool" (PVar "b"))) () (EApp (EVar "Some") (EVar "b"))) (arm PWild () (EVar "None"))))
+(DFunDef false "getBool" ((PVar "key") (PCon "Toml" (PVar "kvs"))) (EMatch (EApp (EApp (EVar "lookup") (EVar "key")) (EVar "kvs")) (arm (PCon "Some" (PCon "TBool" (PVar "b"))) () (EApp (EVar "Some") (EVar "b"))) (arm PWild () (EVar "None"))))
 (DTypeSig false "tableIdxOf" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "tableIdxOf" ((PVar "prefix") (PVar "key")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key"))) (EVar "None") (EBlock (DoLet false false (PVar "rest") (EApp (EApp (EVar "drop") (EApp (EVar "stringLength") (EVar "prefix"))) (EVar "key"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "."))) (EVar "rest"))) (ELam ((PVar "d")) (EApp (EVar "Int.parse") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "d")) (EVar "rest")))))))))
 (DTypeSig false "tableLastGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TomlValue"))) (TyFun (TyCon "Int") (TyCon "Int")))))

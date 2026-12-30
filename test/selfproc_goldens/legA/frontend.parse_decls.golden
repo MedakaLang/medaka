@@ -72,7 +72,7 @@ implWhereBody : Token -> ParserE <> (List ImplMethod)
 inlineTrailingDerives : Token -> ParserE <> (List DeriveRef)
 isFfiAtom : EffAtomTy -> Bool
 lastCodePos : ParserE <> Int
-letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)
+letRecDeclClause : ParserE <> BindClause
 missingWhereIfaceMsg : ParseDiagnosticKind
 missingWhereImplMsg : ParseDiagnosticKind
 mkAttr : Int -> String -> Option String -> ParserE <> Attr

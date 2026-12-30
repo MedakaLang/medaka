@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=134
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/cli_targets.mdk — the shared CLI TARGET walk.
@@ -21,7 +21,7 @@ stages=DESUGAR,MARK
 -- caller shipped before the walk was shared; changing it would change bytes.
 
 import support.path.{pathFailure}
-import support.util.{endsWith, sortUniqS, startsWith}
+import support.util.{endsWith, sortUniqS, startsWith, filterList}
 
 -- Refuses targets that are neither a directory nor a file that can be read.
 -- `expandLintTarget` keeps such a target as a path and `readFileSafe` reads it as
@@ -135,14 +135,11 @@ walkEntry reach above dir name =
 
 -- Drop dot-entries (dotfiles and dot-directories) from a listDir result.
 filterNonDot : List String -> List String
-filterNonDot [] = []
-filterNonDot (n :: rest)
-  | startsWith "." n = filterNonDot rest
-  | otherwise = n :: filterNonDot rest
+filterNonDot names = filterList (n => not (startsWith "." n)) names
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "pathFailure" false))))
-(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "sortUniqS" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "filterList" false))))
 (DTypeSig true "lintTargetExists" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "lintTargetExists" ((PVar "t")) (EMatch (EApp (EVar "listDir") (EVar "t")) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EVar "fileExists") (EVar "t")))))
 (DTypeSig true "expandLintTarget" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
@@ -164,12 +161,11 @@ filterNonDot (n :: rest)
 (DTypeSig false "walkEntry" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Walked"))))))))
 (DFunDef false "walkEntry" ((PVar "reach") (PVar "above") (PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "isProject") (EApp (EVar "fileExists") (EApp (EApp (EVar "lintPathJoin") (EVar "full")) (ELit (LString "medaka.toml"))))) (DoExpr (EMatch (EVar "reach") (arm (PCon "InsideProject") ((GBool (EVar "isProject"))) (EListLit (EApp (EVar "Unentered") (EVar "full")))) (arm (PCon "OutsideProjects") ((GBool (EVar "isProject"))) (EApp (EApp (EApp (EVar "walkDir") (EVar "InsideProject")) (EVar "above")) (EVar "full"))) (arm PWild () (EApp (EApp (EApp (EVar "walkDir") (EVar "reach")) (EVar "above")) (EVar "full"))))))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EApp (EVar "Source") (EVar "full"))) (EListLit)))))))
 (DTypeSig false "filterNonDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "filterNonDot" ((PList)) (EListLit))
-(DFunDef false "filterNonDot" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "filterNonDot") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "filterNonDot") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterNonDot" ((PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n"))))) (EVar "names")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "pathFailure" false))))
-(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "sortUniqS" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "endsWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "filterList" false))))
 (DTypeSig true "lintTargetExists" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "lintTargetExists" ((PVar "t")) (EMatch (EApp (EVar "listDir") (EVar "t")) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EVar "fileExists") (EVar "t")))))
 (DTypeSig true "expandLintTarget" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
@@ -191,5 +187,4 @@ filterNonDot (n :: rest)
 (DTypeSig false "walkEntry" (TyFun (TyCon "Reach") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "Walked"))))))))
 (DFunDef false "walkEntry" ((PVar "reach") (PVar "above") (PVar "dir") (PVar "name")) (EBlock (DoLet false false (PVar "full") (EApp (EApp (EVar "lintPathJoin") (EVar "dir")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "listDir") (EVar "full")) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "isProject") (EApp (EVar "fileExists") (EApp (EApp (EVar "lintPathJoin") (EVar "full")) (ELit (LString "medaka.toml"))))) (DoExpr (EMatch (EVar "reach") (arm (PCon "InsideProject") ((GBool (EVar "isProject"))) (EListLit (EApp (EVar "Unentered") (EVar "full")))) (arm (PCon "OutsideProjects") ((GBool (EVar "isProject"))) (EApp (EApp (EApp (EVar "walkDir") (EVar "InsideProject")) (EVar "above")) (EVar "full"))) (arm PWild () (EApp (EApp (EApp (EVar "walkDir") (EVar "reach")) (EVar "above")) (EVar "full"))))))) (arm (PCon "Err" PWild) () (EIf (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "name")) (EListLit (EApp (EVar "Source") (EVar "full"))) (EListLit)))))))
 (DTypeSig false "filterNonDot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "filterNonDot" ((PList)) (EListLit))
-(DFunDef false "filterNonDot" ((PCons (PVar "n") (PVar "rest"))) (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n")) (EApp (EVar "filterNonDot") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "n") (EApp (EVar "filterNonDot") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterNonDot" ((PVar "names")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "."))) (EVar "n"))))) (EVar "names")))

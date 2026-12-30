@@ -15,14 +15,14 @@ builtinOracleCache : Ref (Option Oracle)
 builtinTypeCtors : List (TabKey, List String)
 charsPrefixTuple : Array Char -> Bool
 charsSuffixUnder : Array Char -> Int -> Bool
-checkGroup : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
-checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
-checkGroupCoverage : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
-checkGroupCovered : Oracle -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
+checkGroup : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
+checkGroupClauses : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
+checkGroupCoverage : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
+checkGroupCovered : Oracle -> List (List Pat, Expr) -> List ExhaustWarning
 checkGuardExhaustiveness : List Decl -> List String
-checkGuardExhaustivenessWith : (Unit -> Bool) -> (String -> Bool) -> List Decl -> List Decl -> List (DiagCode, String, Option Loc)
-checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
-checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List (DiagCode, String, Option Loc)
+checkGuardExhaustivenessWith : (Unit -> Bool) -> (String -> Bool) -> List Decl -> List Decl -> List ExhaustWarning
+checkLetBind : Oracle -> LetBind -> List ExhaustWarning
+checkNamedGroup : Oracle -> (String, List (List Pat, Expr)) -> List ExhaustWarning
 clauseBodyLoc : Expr -> Option Loc
 clauseGuardsTotal : Oracle -> (List Pat, Expr) -> Bool
 clauseIsGuardedPartial : Oracle -> (List Pat, Expr) -> Bool
@@ -40,7 +40,7 @@ dataArity : Decl -> List (String, Int)
 dataCtorFields : Decl -> List (String, List String)
 dataSiblings : Decl -> List (String, List String)
 dataTypeCtors : Decl -> List (TabKey, List String)
-declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
+declBodyWarnings : Oracle -> Decl -> List ExhaustWarning
 declRunName : Decl -> List (Option String)
 declSpellings : Decl -> List (String, String)
 declaredCtorName : String -> String
@@ -58,7 +58,6 @@ expandOrHeads : Oracle -> List (List Pat) -> List (List Pat)
 expandOrRows : List (List Pat) -> List (List Pat)
 fieldAssignBinds : FieldAssign -> List LetBind
 firstMissing : List String -> Map String (List (List Pat)) -> Option String
-firstSeenNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String
 firstWitnessBranch : (List (List Pat) -> Int -> Bool) -> Oracle -> List String -> (String -> List (List Pat)) -> Int -> Option (List Pat)
 funClauseBinds : FunClause -> List LetBind
 funClauseToClause : FunClause -> (List Pat, Expr)
@@ -81,10 +80,10 @@ headCtors : List (List Pat) -> List String
 headKey : Pat -> Option String
 holdsRejectedCtor : Oracle -> Pat -> Bool
 ifaceDefaultClauses : List IfaceMethod -> List (String, (List Pat, Expr))
-ifaceMethodWarnings : Oracle -> IfaceMethod -> List (DiagCode, String, Option Loc)
+ifaceMethodWarnings : Oracle -> IfaceMethod -> List ExhaustWarning
 implClauses : List ImplMethod -> List (String, (List Pat, Expr))
-implMethodBodyWarnings : Oracle -> ImplMethod -> List (DiagCode, String, Option Loc)
-inOneRun : Map String Unit -> String -> List (DiagCode, String, Option Loc) -> List (DiagCode, String, Option Loc)
+implMethodBodyWarnings : Oracle -> ImplMethod -> List ExhaustWarning
+inOneRun : Map String Unit -> String -> List ExhaustWarning -> List ExhaustWarning
 interpBinds : InterpPart -> List LetBind
 isEmptyArgs : List Pat -> Bool
 isIrrefutablePat : Oracle -> Pat -> Bool
@@ -93,11 +92,11 @@ keyedByName : Decl -> Decl
 knownFields : Oracle -> (TyConOrigin, String) -> Bool
 leftmostLoc : Expr -> Option Loc
 letBindClauses : LetBind -> List (String, (List Pat, Expr))
-letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
+letGroupWarnings : Oracle -> Expr -> List ExhaustWarning
 listConsCtor : String
 listNilCtor : String
 litEq : Lit -> Lit -> Bool
-locatedAt : (Unit -> Option Loc) -> (DiagCode, String, Option Loc) -> (DiagCode, String, Option Loc)
+locatedAt : (Unit -> Option Loc) -> ExhaustWarning -> ExhaustWarning
 lookupRecField : Oracle -> Map String (Option Pat) -> String -> Pat
 missingCtorPat : Oracle -> List String -> Map String (List (List Pat)) -> Pat
 newtypeArity : Decl -> List (String, Int)
@@ -156,7 +155,7 @@ underWhere : Expr -> Expr
 unitCtor : String
 unreachableAlts : Oracle -> Option TabKey -> List (List Pat) -> Bool -> Pat -> List (DeadAlt, Option Loc)
 unreachableClauseMsg : String -> String
-unreachableClauses : Oracle -> String -> List (List Pat, Expr) -> List (DiagCode, String, Option Loc)
+unreachableClauses : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
 useful : Oracle -> Option TabKey -> List (List Pat) -> List Pat -> Bool
 usefulBranch : Oracle -> List (List Pat) -> List Pat -> String -> Bool
 usefulBranchIn : Oracle -> Map String (List (List Pat)) -> List Pat -> String -> Bool
@@ -169,7 +168,7 @@ usefulWildCtors : Oracle -> Option (List String) -> List (List Pat) -> List Pat 
 usefulWitness : Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)
 variantCtorFields : TyConOrigin -> Variant -> List (String, List String)
 variantKeys : TyConOrigin -> List Variant -> List String
-warningMessage : (DiagCode, String, Option Loc) -> String
+warningMessage : ExhaustWarning -> String
 withSpellings : List Decl -> Oracle -> Oracle
 witnessBranch : (List (List Pat) -> Int -> Bool) -> Oracle -> String -> List (List Pat) -> Int -> Option (List Pat)
 witnessIn : (List (List Pat) -> Int -> Bool) -> Oracle -> Option TabKey -> List (List Pat) -> Int -> Option (List Pat)

@@ -1,5 +1,5 @@
 # META
-source_lines=392
+source_lines=383
 stages=DESUGAR,MARK
 # SOURCE
 -- Constructors as the emitter reads them: owner type, ordinal, arity and cell tag,
@@ -23,6 +23,7 @@ import support.symbol_encoding.{hashName}
 import support.util.{
   listLen, contains, filterList, allList, anyList, isNonEmptyL
 }
+import list.{findMap}
 
 -- The declared field type-head names of a constructor (`Rect Float Float` gives
 -- ["Float", "Float"]), or [] if unknown.  A field access is not a binder, so no
@@ -176,7 +177,7 @@ reservedRosterOf name = do
 -- CTSwitch's own branches test) already accounts for every constructor of
 -- the type owning them, so that switch's own default arm — a CTFail lowering
 -- to the `@mdk_nonexhaustive_match` abort — is provably unreachable.
--- The roster MUST come from `resolveRoster`: a lookup that answers
+-- The roster MUST come from `unambiguousRoster`: a lookup that answers
 -- `reservedRosterOf` first would test a user type reusing a reserved spelling
 -- (`data Doc = Nil | Cons Int Int | Text Int`) against the LIST roster and read
 -- `["Cons","Nil"]` as fully covered.  Trying every covered name also makes the
@@ -187,7 +188,7 @@ reservedRosterOf name = do
 export
 switchIsExhaustive : Emit -> List String -> Bool
 switchIsExhaustive _ [] = False
-switchIsExhaustive e covered = match resolveRoster e covered
+switchIsExhaustive e covered = match findMap (unambiguousRoster e) covered
   Some roster =>
     isNonEmptyL roster.roNames
       && coveredBy (omFromNames covered omEmpty) roster.roNames
@@ -319,16 +320,6 @@ unambiguousRoster e name =
   else
     map (rosterOf e) (reservedRosterOf name)
 
--- The roster of the type a constructor test is testing, taken from the first
--- covered ctor name that determines one.  Trying every covered name (not just
--- the head) is what keeps a `Nil`-first list switch on the fast path: `Nil` is
--- ambiguous, `Cons` is not, and either one identifies the same type.
-resolveRoster : Emit -> List String -> Option Roster
-resolveRoster _ [] = None
-resolveRoster e (c :: rest) = match unambiguousRoster e c
-  Some r => Some r
-  None => resolveRoster e rest
-
 -- classify the scrutinee of a constructor test from one head constructor `name`
 -- (arity `a`) plus the full set of ctor names the test's own branches cover.
 -- The covered set is a SOUNDNESS guard, not an optimisation: the roster is looked
@@ -339,7 +330,7 @@ discRepOfHead : Emit -> String -> Int -> List String -> DiscRep
 discRepOfHead e name _ covered
   | any isOptionCtor (name :: covered) =
     if all isOptionCtor (name :: covered) then RepOption else mixedOptionTest e
-discRepOfHead e name a covered = match resolveRoster e covered
+discRepOfHead e name a covered = match findMap (unambiguousRoster e) covered
   Some roster =>
     if coveredBy roster.roSet covered then roster.roRep else RepMixed
   -- No roster: two constructor sets live entirely outside the ctor table, and
@@ -405,6 +396,7 @@ ctag _ = "?"
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "anyList" false) (mem "isNonEmptyL" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DTypeSig true "ctorFieldTypeNamesOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ctorFieldTypeNamesOf" ((PVar "e") (PVar "con")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "con")) (EFieldAccess (EFieldAccess (EVar "e") "input") "ctorFieldIndex")) (arm (PCon "Some" (PVar "names")) () (EVar "names")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "isCtor" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -441,7 +433,7 @@ ctag _ = "?"
 (DFunDef false "reservedRosterOf" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "namedRuntimeCtor") (EVar "name"))) (ELam ((PVar "id")) (EMatch (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner") (arm (PCon "RuntimeBool") () (EVar "None")) (arm (PVar "owner") () (EApp (EVar "Some") (EApp (EApp (EVar "filterMap") (EVar "runtimeCtorName")) (EApp (EVar "runtimeRoster") (EVar "owner")))))))))
 (DTypeSig true "switchIsExhaustive" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "switchIsExhaustive" (PWild (PList)) (EVar "False"))
-(DFunDef false "switchIsExhaustive" ((PVar "e") (PVar "covered")) (EMatch (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "roster") "roNames")) (EApp (EApp (EVar "coveredBy") (EApp (EApp (EVar "omFromNames") (EVar "covered")) (EVar "omEmpty"))) (EFieldAccess (EVar "roster") "roNames")))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "switchIsExhaustive" ((PVar "e") (PVar "covered")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "unambiguousRoster") (EVar "e"))) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "roster") "roNames")) (EApp (EApp (EVar "coveredBy") (EApp (EApp (EVar "omFromNames") (EVar "covered")) (EVar "omEmpty"))) (EFieldAccess (EVar "roster") "roNames")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "coveredCtorNames" (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coveredCtorNames" ((PList)) (EListLit))
 (DFunDef false "coveredCtorNames" ((PCons (PCon "CTBranch" (PVar "h") PWild) (PVar "rest"))) (EMatch (EApp (EVar "conHeadInfo") (EVar "h")) (arm (PCon "Some" (PTuple (PVar "c") PWild)) () (EBinOp "::" (EVar "c") (EApp (EVar "coveredCtorNames") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "coveredCtorNames") (EVar "rest")))))
@@ -467,12 +459,9 @@ ctag _ = "?"
 (DFunDef false "rosterOwnedBy" ((PVar "e") (PVar "ty") (PVar "roster")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EMatch (EApp (EApp (EVar "ctorTypeOf") (EVar "e")) (EVar "r")) (arm (PCon "Some" (PVar "t")) () (EBinOp "/=" (EVar "t") (EVar "ty"))) (arm (PCon "None") () (EVar "True"))))) (EVar "roster"))))
 (DTypeSig false "unambiguousRoster" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Roster")))))
 (DFunDef false "unambiguousRoster" ((PVar "e") (PVar "name")) (EIf (EApp (EApp (EVar "isCtor") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "ctorTypeOf") (EVar "e")) (EVar "name"))) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "typeRoster") (EVar "e")) (EVar "ty"))) (ELam ((PVar "t")) (EMatch (EApp (EVar "reservedRosterOf") (EVar "name")) (arm (PCon "None") () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EVar "sameRoster") (EVar "r")) (EVar "t")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))))))) (EApp (EApp (EVar "map") (EApp (EVar "rosterOf") (EVar "e"))) (EApp (EVar "reservedRosterOf") (EVar "name")))))
-(DTypeSig false "resolveRoster" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Roster")))))
-(DFunDef false "resolveRoster" (PWild (PList)) (EVar "None"))
-(DFunDef false "resolveRoster" ((PVar "e") (PCons (PVar "c") (PVar "rest"))) (EMatch (EApp (EApp (EVar "unambiguousRoster") (EVar "e")) (EVar "c")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "rest")))))
 (DTypeSig true "discRepOfHead" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DiscRep"))))))
 (DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") PWild (PVar "covered")) (EIf (EApp (EApp (EVar "any") (EVar "isOptionCtor")) (EBinOp "::" (EVar "name") (EVar "covered"))) (EIf (EApp (EApp (EVar "all") (EVar "isOptionCtor")) (EBinOp "::" (EVar "name") (EVar "covered"))) (EVar "RepOption") (EApp (EVar "mixedOptionTest") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") (PVar "a") (PVar "covered")) (EMatch (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EIf (EApp (EApp (EVar "coveredBy") (EFieldAccess (EVar "roster") "roSet")) (EVar "covered")) (EFieldAccess (EVar "roster") "roRep") (EVar "RepMixed"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "$tuple"))) (EBinOp ">=" (EVar "a") (ELit (LInt 1)))) (EApp (EApp (EVar "allList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "$tuple"))))) (EVar "covered"))) (EVar "RepAllBox") (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "True")) (ELit (LString "False")))) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "True"))) (EBinOp "==" (EVar "c") (ELit (LString "False")))))) (EVar "covered"))) (EVar "RepAllImm") (EVar "RepMixed"))))))
+(DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") (PVar "a") (PVar "covered")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "unambiguousRoster") (EVar "e"))) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EIf (EApp (EApp (EVar "coveredBy") (EFieldAccess (EVar "roster") "roSet")) (EVar "covered")) (EFieldAccess (EVar "roster") "roRep") (EVar "RepMixed"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "$tuple"))) (EBinOp ">=" (EVar "a") (ELit (LInt 1)))) (EApp (EApp (EVar "allList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "$tuple"))))) (EVar "covered"))) (EVar "RepAllBox") (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "True")) (ELit (LString "False")))) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "True"))) (EBinOp "==" (EVar "c") (ELit (LString "False")))))) (EVar "covered"))) (EVar "RepAllImm") (EVar "RepMixed"))))))
 (DTypeSig false "mixedOptionTest" (TyFun (TyCon "Emit") (TyCon "DiscRep")))
 (DFunDef false "mixedOptionTest" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "gapU") (EVar "e")) (ELit (LString "a constructor test covers `Some` or `None` beside another type's constructor")))) (DoExpr (EVar "RepOption"))))
 (DTypeSig true "switchDiscRep" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyCon "DiscRep"))))
@@ -507,6 +496,7 @@ ctag _ = "?"
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "hashName" false))))
 (DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "contains" false) (mem "filterList" false) (mem "allList" false) (mem "anyList" false) (mem "isNonEmptyL" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DTypeSig true "ctorFieldTypeNamesOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "ctorFieldTypeNamesOf" ((PVar "e") (PVar "con")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "con")) (EFieldAccess (EFieldAccess (EVar "e") "input") "ctorFieldIndex")) (arm (PCon "Some" (PVar "names")) () (EVar "names")) (arm (PCon "None") () (EListLit))))
 (DTypeSig true "isCtor" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
@@ -543,7 +533,7 @@ ctag _ = "?"
 (DFunDef false "reservedRosterOf" ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "namedRuntimeCtor") (EVar "name"))) (ELam ((PVar "id")) (EMatch (EFieldAccess (EApp (EVar "runtimeCtorFact") (EVar "id")) "owner") (arm (PCon "RuntimeBool") () (EVar "None")) (arm (PVar "owner") () (EApp (EVar "Some") (EApp (EApp (EMethodRef "filterMap") (EVar "runtimeCtorName")) (EApp (EVar "runtimeRoster") (EVar "owner")))))))))
 (DTypeSig true "switchIsExhaustive" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
 (DFunDef false "switchIsExhaustive" (PWild (PList)) (EVar "False"))
-(DFunDef false "switchIsExhaustive" ((PVar "e") (PVar "covered")) (EMatch (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "roster") "roNames")) (EApp (EApp (EVar "coveredBy") (EApp (EApp (EVar "omFromNames") (EVar "covered")) (EVar "omEmpty"))) (EFieldAccess (EVar "roster") "roNames")))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "switchIsExhaustive" ((PVar "e") (PVar "covered")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "unambiguousRoster") (EVar "e"))) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EBinOp "&&" (EApp (EVar "isNonEmptyL") (EFieldAccess (EVar "roster") "roNames")) (EApp (EApp (EVar "coveredBy") (EApp (EApp (EVar "omFromNames") (EVar "covered")) (EVar "omEmpty"))) (EFieldAccess (EVar "roster") "roNames")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "coveredCtorNames" (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "coveredCtorNames" ((PList)) (EListLit))
 (DFunDef false "coveredCtorNames" ((PCons (PCon "CTBranch" (PVar "h") PWild) (PVar "rest"))) (EMatch (EApp (EVar "conHeadInfo") (EVar "h")) (arm (PCon "Some" (PTuple (PVar "c") PWild)) () (EBinOp "::" (EVar "c") (EApp (EVar "coveredCtorNames") (EVar "rest")))) (arm (PCon "None") () (EApp (EVar "coveredCtorNames") (EVar "rest")))))
@@ -569,12 +559,9 @@ ctag _ = "?"
 (DFunDef false "rosterOwnedBy" ((PVar "e") (PVar "ty") (PVar "roster")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "r")) (EMatch (EApp (EApp (EVar "ctorTypeOf") (EVar "e")) (EVar "r")) (arm (PCon "Some" (PVar "t")) () (EBinOp "/=" (EVar "t") (EVar "ty"))) (arm (PCon "None") () (EVar "True"))))) (EVar "roster"))))
 (DTypeSig false "unambiguousRoster" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Roster")))))
 (DFunDef false "unambiguousRoster" ((PVar "e") (PVar "name")) (EIf (EApp (EApp (EVar "isCtor") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "ctorTypeOf") (EVar "e")) (EVar "name"))) (ELam ((PVar "ty")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "typeRoster") (EVar "e")) (EVar "ty"))) (ELam ((PVar "t")) (EMatch (EApp (EVar "reservedRosterOf") (EVar "name")) (arm (PCon "None") () (EApp (EVar "Some") (EVar "t"))) (arm (PCon "Some" (PVar "r")) () (EIf (EApp (EApp (EVar "sameRoster") (EVar "r")) (EVar "t")) (EApp (EVar "Some") (EVar "t")) (EVar "None")))))))) (EApp (EApp (EMethodRef "map") (EApp (EVar "rosterOf") (EVar "e"))) (EApp (EVar "reservedRosterOf") (EVar "name")))))
-(DTypeSig false "resolveRoster" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Roster")))))
-(DFunDef false "resolveRoster" (PWild (PList)) (EVar "None"))
-(DFunDef false "resolveRoster" ((PVar "e") (PCons (PVar "c") (PVar "rest"))) (EMatch (EApp (EApp (EVar "unambiguousRoster") (EVar "e")) (EVar "c")) (arm (PCon "Some" (PVar "r")) () (EApp (EVar "Some") (EVar "r"))) (arm (PCon "None") () (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "rest")))))
 (DTypeSig true "discRepOfHead" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "DiscRep"))))))
 (DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") PWild (PVar "covered")) (EIf (EApp (EApp (EDictApp "any") (EVar "isOptionCtor")) (EBinOp "::" (EVar "name") (EVar "covered"))) (EIf (EApp (EApp (EDictApp "all") (EVar "isOptionCtor")) (EBinOp "::" (EVar "name") (EVar "covered"))) (EVar "RepOption") (EApp (EVar "mixedOptionTest") (EVar "e"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") (PVar "a") (PVar "covered")) (EMatch (EApp (EApp (EVar "resolveRoster") (EVar "e")) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EIf (EApp (EApp (EVar "coveredBy") (EFieldAccess (EVar "roster") "roSet")) (EVar "covered")) (EFieldAccess (EVar "roster") "roRep") (EVar "RepMixed"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "$tuple"))) (EBinOp ">=" (EVar "a") (ELit (LInt 1)))) (EApp (EApp (EVar "allList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "$tuple"))))) (EVar "covered"))) (EVar "RepAllBox") (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "True")) (ELit (LString "False")))) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "True"))) (EBinOp "==" (EVar "c") (ELit (LString "False")))))) (EVar "covered"))) (EVar "RepAllImm") (EVar "RepMixed"))))))
+(DFunDef false "discRepOfHead" ((PVar "e") (PVar "name") (PVar "a") (PVar "covered")) (EMatch (EApp (EApp (EVar "findMap") (EApp (EVar "unambiguousRoster") (EVar "e"))) (EVar "covered")) (arm (PCon "Some" (PVar "roster")) () (EIf (EApp (EApp (EVar "coveredBy") (EFieldAccess (EVar "roster") "roSet")) (EVar "covered")) (EFieldAccess (EVar "roster") "roRep") (EVar "RepMixed"))) (arm (PCon "None") () (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "name") (ELit (LString "$tuple"))) (EBinOp ">=" (EVar "a") (ELit (LInt 1)))) (EApp (EApp (EVar "allList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (ELit (LString "$tuple"))))) (EVar "covered"))) (EVar "RepAllBox") (EIf (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EListLit (ELit (LString "True")) (ELit (LString "False")))) (EApp (EApp (EVar "allList") (ELam ((PVar "c")) (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LString "True"))) (EBinOp "==" (EVar "c") (ELit (LString "False")))))) (EVar "covered"))) (EVar "RepAllImm") (EVar "RepMixed"))))))
 (DTypeSig false "mixedOptionTest" (TyFun (TyCon "Emit") (TyCon "DiscRep")))
 (DFunDef false "mixedOptionTest" ((PVar "e")) (EBlock (DoExpr (EApp (EApp (EVar "gapU") (EVar "e")) (ELit (LString "a constructor test covers `Some` or `None` beside another type's constructor")))) (DoExpr (EVar "RepOption"))))
 (DTypeSig true "switchDiscRep" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyCon "DiscRep"))))

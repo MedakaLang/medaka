@@ -1,12 +1,11 @@
 # META
-source_lines=219
+source_lines=213
 stages=DESUGAR,MARK
 # SOURCE
 -- The parameters of a define: their LLVM declarations, their names, and the
 -- environment that binds a clause's patterns to them.
 
 import backend.emit_support.{labelFallthrough}
-import backend.llvm_emit_shapes.{listContains}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshLocal}
 import backend.llvm_emit_types.{LTy(..), dedupS}
@@ -22,17 +21,12 @@ import support.ordmap.{OrdMap, omInsert, omEmpty}
 export
 selfFnParamNames : List (List Pat, CExpr) -> List Int -> List String
 selfFnParamNames clauses positions =
-  dedupS (concatMapClausePVars clauses positions)
-
-concatMapClausePVars : List (List Pat, CExpr) -> List Int -> List String
-concatMapClausePVars [] _ = []
-concatMapClausePVars ((pats, _) :: rest) positions =
-  pvarsAtPositions pats positions 0 ++ concatMapClausePVars rest positions
+  dedupS (flatMap ((pats, _) => pvarsAtPositions pats positions 0) clauses)
 
 pvarsAtPositions : List Pat -> List Int -> Int -> List String
 pvarsAtPositions [] _ _ = []
 pvarsAtPositions ((PVar x _ _) :: rest) positions i
-  | listContains positions i = x :: pvarsAtPositions rest positions (i + 1)
+  | elem i positions = x :: pvarsAtPositions rest positions (i + 1)
   | otherwise = pvarsAtPositions rest positions (i + 1)
 pvarsAtPositions (_ :: rest) positions i =
   pvarsAtPositions rest positions (i + 1)
@@ -104,7 +98,7 @@ implParamEnvByPos tag positions n i0 = go i0
     go i
       | i >= n = omEmpty
     go i =
-      let ty = if listContains positions i then tagToLTy tag else LTInt
+      let ty = if elem i positions then tagToLTy tag else LTInt
       omInsert (clauseParamName i) ("%arg" ++ intToString i, ty) (go (i + 1))
 
 -- build a LTy list of length n, typed as tagToLTy tag at positions ∈ positions,
@@ -116,7 +110,7 @@ patPosTys tag positions n i0 = go i0
     go i
       | i >= n = []
       | otherwise =
-        let ty = if listContains positions i then tagToLTy tag else LTInt
+        let ty = if elem i positions then tagToLTy tag else LTInt
         ty :: go (i + 1)
 
 -- bind PVar params to their %argK operands at the given LTy list.
@@ -146,7 +140,7 @@ chainNextLabel _ [] outer = outer
 chainNextLabel e _ _ = "clause" ++ intToString (freshLocal e)
 
 -- the synthetic scrutinee components of a group: `[a0, a1, …]`.  Emitted through
--- `emitArgs`, so each resolves to the param's operand word — `%argK` for an
+-- `emitOperandWords`, so each resolves to the param's operand word — `%argK` for an
 -- ordinary define, the loop-head reload register under TRMC.
 export
 implScrutVars : Int -> Int -> List CExpr
@@ -223,7 +217,6 @@ paramEnv (PWild :: rest) [] i = paramEnv rest [] (i + 1)
 paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 # DESUGAR
 (DUse false (UseGroup ("backend" "emit_support") ((mem "labelFallthrough" false))))
-(DUse false (UseGroup ("backend" "llvm_emit_shapes") ((mem "listContains" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshLocal" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "dedupS" false))))
@@ -233,13 +226,10 @@ paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 (DUse false (UseGroup ("ir" "match_tree") ((mem "canonPat" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omEmpty" false))))
 (DTypeSig true "selfFnParamNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "selfFnParamNames" ((PVar "clauses") (PVar "positions")) (EApp (EVar "dedupS") (EApp (EApp (EVar "concatMapClausePVars") (EVar "clauses")) (EVar "positions"))))
-(DTypeSig false "concatMapClausePVars" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "concatMapClausePVars" ((PList) PWild) (EListLit))
-(DFunDef false "concatMapClausePVars" ((PCons (PTuple (PVar "pats") PWild) (PVar "rest")) (PVar "positions")) (EBinOp "++" (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "pats")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EVar "concatMapClausePVars") (EVar "rest")) (EVar "positions"))))
+(DFunDef false "selfFnParamNames" ((PVar "clauses") (PVar "positions")) (EApp (EVar "dedupS") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "pats") PWild)) (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "pats")) (EVar "positions")) (ELit (LInt 0))))) (EVar "clauses"))))
 (DTypeSig false "pvarsAtPositions" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "pvarsAtPositions" ((PList) PWild PWild) (EListLit))
-(DFunDef false "pvarsAtPositions" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PVar "positions") (PVar "i")) (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "pvarsAtPositions" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PVar "positions") (PVar "i")) (EIf (EApp (EApp (EVar "elem") (EVar "i")) (EVar "positions")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "pvarsAtPositions" ((PCons PWild (PVar "rest")) (PVar "positions") (PVar "i")) (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))
 (DTypeSig true "implParamDecls" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "LlvmParam")))))
 (DFunDef false "implParamDecls" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "argParam") (EVar "i")) (EApp (EApp (EVar "implParamDecls") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -263,9 +253,9 @@ paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 (DFunDef false "tagToLTy" ((PLit (LString "I64"))) (EVar "LTI64"))
 (DFunDef false "tagToLTy" ((PVar "t")) (EIf (EApp (EVar "isTaggedFixedHead") (EVar "t")) (EVar "LTInt") (EVar "LTCon")))
 (DTypeSig true "implParamEnvByPos" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))))
-(DFunDef false "implParamEnvByPos" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i")) (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "clauseParamName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "implParamEnvByPos" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i")) (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "elem") (EVar "i")) (EVar "positions")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "clauseParamName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "patPosTys" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "LTy")))))))
-(DFunDef false "patPosTys" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EBinOp "::" (EVar "ty") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "patPosTys" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "elem") (EVar "i")) (EVar "positions")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EBinOp "::" (EVar "ty") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "paramEnvByPos" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "paramEnvByPos" ((PList) PWild PWild) (EVar "omEmpty"))
 (DFunDef false "paramEnvByPos" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PCons (PVar "ty") (PVar "tys")) (PVar "i")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EApp (EApp (EVar "paramEnvByPos") (EVar "rest")) (EVar "tys")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))
@@ -306,7 +296,6 @@ paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 (DFunDef false "paramEnv" (PWild PWild PWild) (EApp (EVar "panic") (ELit (LString "llvm: function parameters must be plain variables"))))
 # MARK
 (DUse false (UseGroup ("backend" "emit_support") ((mem "labelFallthrough" false))))
-(DUse false (UseGroup ("backend" "llvm_emit_shapes") ((mem "listContains" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "Emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "freshLocal" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "dedupS" false))))
@@ -316,13 +305,10 @@ paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 (DUse false (UseGroup ("ir" "match_tree") ((mem "canonPat" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omEmpty" false))))
 (DTypeSig true "selfFnParamNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "selfFnParamNames" ((PVar "clauses") (PVar "positions")) (EApp (EVar "dedupS") (EApp (EApp (EVar "concatMapClausePVars") (EVar "clauses")) (EVar "positions"))))
-(DTypeSig false "concatMapClausePVars" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "CExpr"))) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "concatMapClausePVars" ((PList) PWild) (EListLit))
-(DFunDef false "concatMapClausePVars" ((PCons (PTuple (PVar "pats") PWild) (PVar "rest")) (PVar "positions")) (EBinOp "++" (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "pats")) (EVar "positions")) (ELit (LInt 0))) (EApp (EApp (EVar "concatMapClausePVars") (EVar "rest")) (EVar "positions"))))
+(DFunDef false "selfFnParamNames" ((PVar "clauses") (PVar "positions")) (EApp (EVar "dedupS") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "pats") PWild)) (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "pats")) (EVar "positions")) (ELit (LInt 0))))) (EVar "clauses"))))
 (DTypeSig false "pvarsAtPositions" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "pvarsAtPositions" ((PList) PWild PWild) (EListLit))
-(DFunDef false "pvarsAtPositions" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PVar "positions") (PVar "i")) (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "pvarsAtPositions" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PVar "positions") (PVar "i")) (EIf (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "positions")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "pvarsAtPositions" ((PCons PWild (PVar "rest")) (PVar "positions") (PVar "i")) (EApp (EApp (EApp (EVar "pvarsAtPositions") (EVar "rest")) (EVar "positions")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))
 (DTypeSig true "implParamDecls" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "LlvmParam")))))
 (DFunDef false "implParamDecls" ((PVar "n") (PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EVar "argParam") (EVar "i")) (EApp (EApp (EVar "implParamDecls") (EVar "n")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
@@ -346,9 +332,9 @@ paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 (DFunDef false "tagToLTy" ((PLit (LString "I64"))) (EVar "LTI64"))
 (DFunDef false "tagToLTy" ((PVar "t")) (EIf (EApp (EVar "isTaggedFixedHead") (EVar "t")) (EVar "LTInt") (EVar "LTCon")))
 (DTypeSig true "implParamEnvByPos" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))))
-(DFunDef false "implParamEnvByPos" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i")) (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "clauseParamName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "implParamEnvByPos" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "omEmpty") (EApp (EVar "$fallthrough") (ELit LUnit)))) (clause ((PVar "i")) (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "positions")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "clauseParamName") (EVar "i"))) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "patPosTys" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "LTy")))))))
-(DFunDef false "patPosTys" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EVar "listContains") (EVar "positions")) (EVar "i")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EBinOp "::" (EVar "ty") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
+(DFunDef false "patPosTys" ((PVar "tag") (PVar "positions") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "ty") (EIf (EApp (EApp (EDictApp "elem") (EVar "i")) (EVar "positions")) (EApp (EVar "tagToLTy") (EVar "tag")) (EVar "LTInt"))) (DoExpr (EBinOp "::" (EVar "ty") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig true "paramEnvByPos" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "LTy")) (TyFun (TyCon "Int") (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "paramEnvByPos" ((PList) PWild PWild) (EVar "omEmpty"))
 (DFunDef false "paramEnvByPos" ((PCons (PCon "PVar" (PVar "x") PWild PWild) (PVar "rest")) (PCons (PVar "ty") (PVar "tys")) (PVar "i")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ETuple (EBinOp "++" (ELit (LString "%arg")) (EApp (EVar "intToString") (EVar "i"))) (EVar "ty"))) (EApp (EApp (EApp (EVar "paramEnvByPos") (EVar "rest")) (EVar "tys")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))))

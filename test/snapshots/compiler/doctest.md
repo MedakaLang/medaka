@@ -1,5 +1,5 @@
 # META
-source_lines=828
+source_lines=805
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted doctest extraction + running.
@@ -26,6 +26,7 @@ stages=DESUGAR,MARK
 -- compiler/frontend/lexer.mdk (`collectComments`), the run drivers (single/multi) from
 -- compiler/tools/test_cmd.mdk.
 
+import list.{zipWith}
 import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{
   Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified
@@ -186,10 +187,8 @@ doctestFailSuffix result
 
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
-printDoctestDetails _ [] = ()
-printDoctestDetails target ((ex, res) :: rest) =
-  printDoctestOne target ex res
-  printDoctestDetails target rest
+printDoctestDetails target details =
+  each ((ex, res) => printDoctestOne target ex res) details
 
 printDoctestOne : String -> Example -> ExResult -> <IO> Unit
 printDoctestOne target ex res =
@@ -249,10 +248,6 @@ codePointAt cs k
 slen : String -> Int
 slen s = stringLength s
 
--- substring [a, b)
-substr3 : Int -> Int -> String -> String
-substr3 a b s = stringSlice a b s
-
 -- startsWith → support/util.mdk (imported above).
 -- trim → string.trimAscii (imported above).
 
@@ -287,7 +282,7 @@ inputBody : (Int, String) -> String
 inputBody c =
   let t = clText c
   match find inputLineRe t
-    Some m => substr3 m.end (slen t) t
+    Some m => stringSlice m.end (slen t) t
     None => ""
 
 isExpectedLine : (Int, String) -> Bool
@@ -299,7 +294,7 @@ expectedBody : (Int, String) -> String
 expectedBody c =
   let t = clText c
   match find expectedLineRe t
-    Some m => substr3 m.end (slen t) t
+    Some m => stringSlice m.end (slen t) t
     None => ""
 
 isBlankComment : (Int, String) -> Bool
@@ -324,7 +319,7 @@ expandBlock : (Int, String) -> List (Int, String)
 expandBlock c =
   let t = clText c
   let n = slen t
-  let inner = if n >= 4 then substr3 2 (n - 2) t else ""
+  let inner = if n >= 4 then stringSlice 2 (n - 2) t else ""
   expandLines (clLine c) 0 (splitNl inner)
 
 expandLines : Int -> Int -> List String -> List (Int, String)
@@ -414,7 +409,7 @@ export
 extractExamples : List Comment -> List Example
 extractExamples comments =
   let pairs = map commentToPair comments
-  let expanded = concatMapC pairs
+  let expanded = expandBlockComments pairs
   flatMap extractFromBlock (splitIntoBlocks expanded)
 
 -- A comment line that has an example's shape and is not one: its source line and
@@ -430,7 +425,7 @@ notRunExamples : List Comment -> List NotRun
 notRunExamples comments =
   flatMap
     (notRunIn False)
-    (splitIntoBlocks (concatMapC (map commentToPair comments)))
+    (splitIntoBlocks (expandBlockComments (map commentToPair comments)))
 
 notRunIn : Bool -> List (Int, String) -> List NotRun
 notRunIn inExample0 block = go inExample0 block
@@ -449,13 +444,16 @@ resultFollows (c :: _) =
   text /= "" && not (startsWith ">" text)
 
 commentLineText : (Int, String) -> String
-commentLineText c = trimAscii (substr3 2 (slen (clText c)) (clText c))
+commentLineText c = trimAscii (stringSlice 2 (slen (clText c)) (clText c))
 
 -- [c]'s text without a doc comment's `| `; a line of code may begin with `|>`.
 inputText : (Int, String) -> String
 inputText c =
   let text = commentLineText c
-  if startsWith "| " text then trimAscii (substr3 1 (slen text) text) else text
+  if startsWith "| " text then
+    trimAscii (stringSlice 1 (slen text) text)
+  else
+    text
 
 -- `> e` with any blank after the `>`, or `>e` where `e` begins as a name, a literal in
 -- quotes or a bracket: prose writes `>6` and `>=`.
@@ -469,10 +467,9 @@ readsAsInput c = match stringToChars (inputText c)
 commentToPair : Comment -> (Int, String)
 commentToPair c = (commentLine c, commentText c)
 
-concatMapC : List (Int, String) -> List (Int, String)
-concatMapC [] = []
-concatMapC (c :: rest) =
-  (if isBlockComment c then blockWithFences c else [c]) ++ concatMapC rest
+expandBlockComments : List (Int, String) -> List (Int, String)
+expandBlockComments comments =
+  flatMap (c => if isBlockComment c then blockWithFences c else [c]) comments
 
 -- A block comment ends on its own line, so an adjacent `--` comment would
 -- otherwise read as a continuation of the block's last expected line. Bare `--`
@@ -716,26 +713,13 @@ detailsGoFrom : Result String (List (Result String String)) ->
   List (Result String (List Decl)) ->
   List Example ->
   List (Example, ExResult)
+-- Whole-file error: every example is Errored with that message, unless its own
+-- synth failed (a parse error, or a name error `withLineErrors` folded in): that
+-- failure is reported at its own location, never as the whole-file failure.
 detailsGoFrom (Err msg) synthResults examples =
-  detailsGoErr msg synthResults examples
+  zipWith (ex sr => (ex, oneResultErr msg sr)) examples synthResults
 detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
-
--- Whole-file error: every example is Errored with that message, UNLESS its
--- own synth failed (a parse error, or a name error `withLineErrors` folded in)
--- — that failure is reported at its own location and never conflated with the
--- whole-file failure.
-detailsGoErr : String ->
-  List (Result String (List Decl)) ->
-  List Example ->
-  List (Example, ExResult)
-detailsGoErr _ _ [] = []
-detailsGoErr msg (sr :: srRest) (ex :: rest) =
-  (ex, oneResultErr msg sr) :: detailsGoErr msg srRest rest
-detailsGoErr _ [] (_ :: _) = []
--- (the [] / (_::_) fallback only fires if synthResults and examples somehow
--- desync in length — buildSynthResults always produces one entry per
--- example, so this is unreachable in practice; kept for exhaustiveness.)
 
 oneResultErr : String -> Result String (List Decl) -> ExResult
 oneResultErr _ (Err synthMsg) = Errored synthMsg
@@ -811,18 +795,11 @@ isErrored (Errored _) = True
 isErrored _ = False
 
 countResult : (ExResult -> Bool) -> List (Example, ExResult) -> Int
-countResult _ [] = 0
-countResult p ((_, r) :: rest)
-  | p r = 1 + countResult p rest
-  | otherwise = countResult p rest
+countResult p details = count ((_, r) => p r) details
 
 export
 hasUseDecls : List Decl -> Bool
-hasUseDecls decls = anyUse decls
-
-anyUse : List Decl -> Bool
-anyUse [] = False
-anyUse (d :: rest) = isUse d || anyUse rest
+hasUseDecls decls = any isUse decls
 
 -- Desugar's `import core as $core` binds the prelude every program already
 -- has, so it brings no module graph; only an import the source wrote does.
@@ -832,6 +809,7 @@ isUse (DUse _ _ _) = True
 isUse _ = False
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
@@ -889,8 +867,7 @@ isUse _ = False
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
 (DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "printDoctestDetails" (PWild (PList)) (ELit LUnit))
-(DFunDef false "printDoctestDetails" ((PVar "target") (PCons (PTuple (PVar "ex") (PVar "res")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res"))) (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EVar "rest")))))
+(DFunDef false "printDoctestDetails" ((PVar "target") (PVar "details")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "ex") (PVar "res"))) (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res")))) (EVar "details")))
 (DTypeSig false "printDoctestOne" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg"))))))))))
 (DTypeSig true "printNotRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -904,8 +881,6 @@ isUse _ = False
 (DFunDef false "codePointAt" ((PVar "cs") (PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LString "the end")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "digits") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "toStringRadix") (ELit (LInt 16))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs")))))) (DoExpr (EBinOp "++" (ELit (LString "U+")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "toUpper") (EVar "digits")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "slen" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "slen" ((PVar "s")) (EApp (EVar "stringLength") (EVar "s")))
-(DTypeSig false "substr3" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "substr3" ((PVar "a") (PVar "b") (PVar "s")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "a")) (EVar "b")) (EVar "s")))
 (DTypeSig false "clText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
 (DFunDef false "clText" ((PTuple PWild (PVar "t"))) (EVar "t"))
 (DTypeSig false "clLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Int")))
@@ -917,11 +892,11 @@ isUse _ = False
 (DTypeSig false "isInputLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isInputLine" ((PVar "c")) (EApp (EApp (EVar "isMatch") (EVar "inputLineRe")) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "inputBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "inputBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "inputLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "substr3") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
+(DFunDef false "inputBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "inputLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig false "isExpectedLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isExpectedLine" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "isMatch") (EVar "expectedLineRe")) (EVar "t")) (EApp (EVar "not") (EApp (EVar "isInputLine") (EVar "c")))))))
 (DTypeSig false "expectedBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "expectedBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "expectedLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "substr3") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
+(DFunDef false "expectedBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EVar "find") (EVar "expectedLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig false "isBlankComment" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isBlankComment" ((PVar "c")) (EBinOp "==" (EApp (EVar "clText") (EVar "c")) (ELit (LString "--"))))
 (DTypeSig false "isBlockComment" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
@@ -929,7 +904,7 @@ isUse _ = False
 (DTypeSig false "isLintDirective" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isLintDirective" ((PVar "c")) (EApp (EApp (EVar "startsWith") (ELit (LString "-- lint-disable-"))) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "expandBlock" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
-(DFunDef false "expandBlock" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoLet false false (PVar "n") (EApp (EVar "slen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandLines") (EApp (EVar "clLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))))
+(DFunDef false "expandBlock" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoLet false false (PVar "n") (EApp (EVar "slen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandLines") (EApp (EVar "clLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))))
 (DTypeSig false "expandLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))
 (DFunDef false "expandLines" (PWild PWild (PList)) (EListLit))
 (DFunDef false "expandLines" ((PVar "baseLine") (PVar "i") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PVar "text") (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit (LString "--")) (EBinOp "++" (ELit (LString "-- ")) (EVar "trimmed")))) (DoExpr (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "expandLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
@@ -950,28 +925,27 @@ isUse _ = False
 (DFunDef false "extractGo" ((PVar "examples") (PVar "curInput") (PVar "expectedRev") (PList)) (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples")))))
 (DFunDef false "extractGo" ((PVar "examples") (PVar "curInput") (PVar "expectedRev") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "isInputLine") (EVar "c")) (EMatch (EApp (EApp (EApp (EVar "continued") (EVar "curInput")) (EVar "expectedRev")) (EApp (EVar "inputBody") (EVar "c"))) (arm (PCon "Some" (PVar "longer")) () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EApp (EVar "Some") (EVar "longer"))) (EListLit)) (EVar "rest"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "examples2") (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples2")) (EApp (EVar "Some") (ETuple (EApp (EVar "inputBody") (EVar "c")) (EApp (EVar "clLine") (EVar "c"))))) (EListLit)) (EVar "rest")))))) (EIf (EApp (EVar "isExpectedLine") (EVar "c")) (EMatch (EVar "curInput") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EVar "None")) (EListLit)) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EVar "curInput")) (EBinOp "::" (EApp (EVar "expectedBody") (EVar "c")) (EVar "expectedRev"))) (EVar "rest")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "examples2") (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples2")) (EVar "None")) (EListLit)) (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "extractExamples" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Example"))))
-(DFunDef false "extractExamples" ((PVar "comments")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (EVar "commentToPair")) (EVar "comments"))) (DoLet false false (PVar "expanded") (EApp (EVar "concatMapC") (EVar "pairs"))) (DoExpr (EApp (EApp (EVar "flatMap") (EVar "extractFromBlock")) (EApp (EVar "splitIntoBlocks") (EVar "expanded"))))))
+(DFunDef false "extractExamples" ((PVar "comments")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EVar "map") (EVar "commentToPair")) (EVar "comments"))) (DoLet false false (PVar "expanded") (EApp (EVar "expandBlockComments") (EVar "pairs"))) (DoExpr (EApp (EApp (EVar "flatMap") (EVar "extractFromBlock")) (EApp (EVar "splitIntoBlocks") (EVar "expanded"))))))
 (DData Public "NotRun" () ((variant "NotRun" (ConPos (TyCon "Int") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "NotRun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotRun" (PVar "$der$a0") (PVar "$der$a1")) (PCon "NotRun" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "NotRun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotRun" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NotRun ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig true "notRunExamples" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "NotRun"))))
-(DFunDef false "notRunExamples" ((PVar "comments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notRunIn") (EVar "False"))) (EApp (EVar "splitIntoBlocks") (EApp (EVar "concatMapC") (EApp (EApp (EVar "map") (EVar "commentToPair")) (EVar "comments"))))))
+(DFunDef false "notRunExamples" ((PVar "comments")) (EApp (EApp (EVar "flatMap") (EApp (EVar "notRunIn") (EVar "False"))) (EApp (EVar "splitIntoBlocks") (EApp (EVar "expandBlockComments") (EApp (EApp (EVar "map") (EVar "commentToPair")) (EVar "comments"))))))
 (DTypeSig false "notRunIn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "NotRun")))))
 (DFunDef false "notRunIn" ((PVar "inExample0") (PVar "block")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "inExample") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "isInputLine") (EVar "c")) (EApp (EApp (EVar "go") (EVar "True")) (EVar "rest")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "inExample")) (EApp (EVar "readsAsInput") (EVar "c"))) (EApp (EVar "resultFollows") (EVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "NotRun") (EApp (EVar "clLine") (EVar "c"))) (EApp (EVar "inputText") (EVar "c"))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "&&" (EVar "inExample") (EApp (EVar "isExpectedLine") (EVar "c")))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "inExample0")) (EVar "block"))))
 (DTypeSig false "resultFollows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Bool")))
 (DFunDef false "resultFollows" ((PList)) (EVar "False"))
 (DFunDef false "resultFollows" ((PCons (PVar "c") PWild)) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "text") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString ">"))) (EVar "text")))))))
 (DTypeSig false "commentLineText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "commentLineText" ((PVar "c")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 2))) (EApp (EVar "slen") (EApp (EVar "clText") (EVar "c")))) (EApp (EVar "clText") (EVar "c")))))
+(DFunDef false "commentLineText" ((PVar "c")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "slen") (EApp (EVar "clText") (EVar "c")))) (EApp (EVar "clText") (EVar "c")))))
 (DTypeSig false "inputText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "inputText" ((PVar "c")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "| "))) (EVar "text")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 1))) (EApp (EVar "slen") (EVar "text"))) (EVar "text"))) (EVar "text")))))
+(DFunDef false "inputText" ((PVar "c")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "| "))) (EVar "text")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "slen") (EVar "text"))) (EVar "text"))) (EVar "text")))))
 (DTypeSig false "readsAsInput" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "readsAsInput" ((PVar "c")) (EMatch (EApp (EVar "stringToChars") (EApp (EVar "inputText") (EVar "c"))) (arm (PVar "cs") ((GBool (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar ">")))))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "cs"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isSpace") (EVar "next")) (EApp (EVar "isAlphaAscii") (EVar "next"))) (EApp (EApp (EVar "contains") (EApp (EVar "charToStr") (EVar "next"))) (ELit (LString "_([{\"'"))))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "commentToPair" (TyFun (TyCon "Comment") (TyTuple (TyCon "Int") (TyCon "String"))))
 (DFunDef false "commentToPair" ((PVar "c")) (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "commentText") (EVar "c"))))
-(DTypeSig false "concatMapC" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
-(DFunDef false "concatMapC" ((PList)) (EListLit))
-(DFunDef false "concatMapC" ((PCons (PVar "c") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))) (EApp (EVar "concatMapC") (EVar "rest"))))
+(DTypeSig false "expandBlockComments" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "expandBlockComments" ((PVar "comments")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))))) (EVar "comments")))
 (DTypeSig false "blockWithFences" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "blockWithFences" ((PVar "c")) (EBinOp "::" (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--"))) (EBinOp "++" (EApp (EVar "expandBlock") (EVar "c")) (EListLit (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--")))))))
 (DTypeSig true "synthSrcNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String")))))
@@ -1016,12 +990,8 @@ isUse _ = False
 (DTypeSig true "runResultOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "RunResult")))
 (DFunDef false "runResultOf" ((PVar "details")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "details"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "synthResults")) (EVar "examples")))
+(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))
-(DTypeSig false "detailsGoErr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoErr" (PWild PWild (PList)) (EListLit))
-(DFunDef false "detailsGoErr" ((PVar "msg") (PCons (PVar "sr") (PVar "srRest")) (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "srRest")) (EVar "rest"))))
-(DFunDef false "detailsGoErr" (PWild (PList) (PCons PWild PWild)) (EListLit))
 (DTypeSig false "oneResultErr" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
 (DFunDef false "oneResultErr" (PWild (PCon "Err" (PVar "synthMsg"))) (EApp (EVar "Errored") (EVar "synthMsg")))
 (DFunDef false "oneResultErr" ((PVar "msg") (PCon "Ok" PWild)) (EApp (EVar "Errored") (EVar "msg")))
@@ -1050,19 +1020,16 @@ isUse _ = False
 (DFunDef false "isErrored" ((PCon "Errored" PWild)) (EVar "True"))
 (DFunDef false "isErrored" (PWild) (EVar "False"))
 (DTypeSig false "countResult" (TyFun (TyFun (TyCon "ExResult") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "Int"))))
-(DFunDef false "countResult" (PWild (PList)) (ELit (LInt 0)))
-(DFunDef false "countResult" ((PVar "p") (PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EIf (EApp (EVar "p") (EVar "r")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "countResult") (EVar "p")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "countResult") (EVar "p")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "countResult" ((PVar "p") (PVar "details")) (EApp (EApp (EVar "count") (ELam ((PTuple PWild (PVar "r"))) (EApp (EVar "p") (EVar "r")))) (EVar "details")))
 (DTypeSig true "hasUseDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasUseDecls" ((PVar "decls")) (EApp (EVar "anyUse") (EVar "decls")))
-(DTypeSig false "anyUse" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "anyUse" ((PList)) (EVar "False"))
-(DFunDef false "anyUse" ((PCons (PVar "d") (PVar "rest"))) (EBinOp "||" (EApp (EVar "isUse") (EVar "d")) (EApp (EVar "anyUse") (EVar "rest"))))
+(DFunDef false "hasUseDecls" ((PVar "decls")) (EApp (EApp (EVar "any") (EVar "isUse")) (EVar "decls")))
 (DTypeSig false "isUse" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isUse" ((PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "alias")) PWild)) (EBinOp "/=" (EVar "alias") (EVar "preludeAlias")))
 (DFunDef false "isUse" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isUse" (PWild) (EVar "False"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "zipWith" false))))
 (DUse false (UseGroup ("frontend" "lexer") ((mem "Comment" false) (mem "commentLine" false) (mem "commentText" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" true) (mem "UsePath" true) (mem "preludeAlias" false) (mem "preludeQualified" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseLocatedResult" false) (mem "parseErrorMessage" false))))
@@ -1120,8 +1087,7 @@ isUse _ = False
 (DTypeSig true "doctestFailSuffix" (TyFun (TyCon "RunResult") (TyCon "String")))
 (DFunDef false "doctestFailSuffix" ((PVar "result")) (EIf (EBinOp "||" (EBinOp ">" (EApp (EVar "runFailed") (EVar "result")) (ELit (LInt 0))) (EBinOp ">" (EApp (EVar "runErrors") (EVar "result")) (ELit (LInt 0)))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString " (")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runFailed") (EVar "result"))))) (ELit (LString " failed, "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "runErrors") (EVar "result"))))) (ELit (LString " errors)"))) (EIf (EVar "otherwise") (ELit (LString "")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "printDoctestDetails" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "printDoctestDetails" (PWild (PList)) (ELit LUnit))
-(DFunDef false "printDoctestDetails" ((PVar "target") (PCons (PTuple (PVar "ex") (PVar "res")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res"))) (DoExpr (EApp (EApp (EVar "printDoctestDetails") (EVar "target")) (EVar "rest")))))
+(DFunDef false "printDoctestDetails" ((PVar "target") (PVar "details")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "ex") (PVar "res"))) (EApp (EApp (EApp (EVar "printDoctestOne") (EVar "target")) (EVar "ex")) (EVar "res")))) (EVar "details")))
 (DTypeSig false "printDoctestOne" (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyFun (TyCon "ExResult") (TyEffect ("IO") None (TyCon "Unit"))))))
 (DFunDef false "printDoctestOne" ((PVar "target") (PVar "ex") (PVar "res")) (EBlock (DoLet false false (PVar "loc") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "exampleLine") (EVar "ex"))))) (ELit (LString "")))) (DoExpr (EMatch (EVar "res") (arm (PCon "Pass" PWild PWild) () (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ok   ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (arm (PCon "Fail" PWild (PVar "expected") (PVar "actual")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  FAIL ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "       expected: ")) (EVar "expected")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "         actual: ")) (EVar "actual")))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "     differs at: ")) (EApp (EApp (EVar "firstDifference") (EVar "expected")) (EVar "actual"))))))) (arm (PCon "Errored" (PVar "msg")) () (EBlock (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ERROR ")) (EApp (EVar "$core.display") (EVar "loc"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "exampleLabel") (EVar "ex")))) (ELit (LString ""))))) (DoExpr (EApp (EVar "putStrLn") (EBinOp "++" (ELit (LString "        ")) (EVar "msg"))))))))))
 (DTypeSig true "printNotRun" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "NotRun")) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -1135,8 +1101,6 @@ isUse _ = False
 (DFunDef false "codePointAt" ((PVar "cs") (PVar "k")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LString "the end")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "digits") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "toStringRadix") (ELit (LInt 16))) (EApp (EVar "charCode") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs")))))) (DoExpr (EBinOp "++" (ELit (LString "U+")) (EApp (EApp (EApp (EVar "padLeft") (ELit (LInt 4))) (ELit (LChar "0"))) (EApp (EVar "toUpper") (EVar "digits")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "slen" (TyFun (TyCon "String") (TyCon "Int")))
 (DFunDef false "slen" ((PVar "s")) (EApp (EVar "stringLength") (EVar "s")))
-(DTypeSig false "substr3" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyCon "String")))))
-(DFunDef false "substr3" ((PVar "a") (PVar "b") (PVar "s")) (EApp (EApp (EApp (EVar "stringSlice") (EVar "a")) (EVar "b")) (EVar "s")))
 (DTypeSig false "clText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
 (DFunDef false "clText" ((PTuple PWild (PVar "t"))) (EVar "t"))
 (DTypeSig false "clLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Int")))
@@ -1148,11 +1112,11 @@ isUse _ = False
 (DTypeSig false "isInputLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isInputLine" ((PVar "c")) (EApp (EApp (EVar "isMatch") (EVar "inputLineRe")) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "inputBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "inputBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "inputLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "substr3") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
+(DFunDef false "inputBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "inputLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig false "isExpectedLine" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isExpectedLine" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "isMatch") (EVar "expectedLineRe")) (EVar "t")) (EApp (EVar "not") (EApp (EVar "isInputLine") (EVar "c")))))))
 (DTypeSig false "expectedBody" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "expectedBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "expectedLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "substr3") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
+(DFunDef false "expectedBody" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoExpr (EMatch (EApp (EApp (EDictApp "find") (EVar "expectedLineRe")) (EVar "t")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EApp (EVar "stringSlice") (EFieldAccess (EVar "m") "end")) (EApp (EVar "slen") (EVar "t"))) (EVar "t"))) (arm (PCon "None") () (ELit (LString "")))))))
 (DTypeSig false "isBlankComment" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isBlankComment" ((PVar "c")) (EBinOp "==" (EApp (EVar "clText") (EVar "c")) (ELit (LString "--"))))
 (DTypeSig false "isBlockComment" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
@@ -1160,7 +1124,7 @@ isUse _ = False
 (DTypeSig false "isLintDirective" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "isLintDirective" ((PVar "c")) (EApp (EApp (EVar "startsWith") (ELit (LString "-- lint-disable-"))) (EApp (EVar "clText") (EVar "c"))))
 (DTypeSig false "expandBlock" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
-(DFunDef false "expandBlock" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoLet false false (PVar "n") (EApp (EVar "slen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandLines") (EApp (EVar "clLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))))
+(DFunDef false "expandBlock" ((PVar "c")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "clText") (EVar "c"))) (DoLet false false (PVar "n") (EApp (EVar "slen") (EVar "t"))) (DoLet false false (PVar "inner") (EIf (EBinOp ">=" (EVar "n") (ELit (LInt 4))) (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EBinOp "-" (EVar "n") (ELit (LInt 2)))) (EVar "t")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EVar "expandLines") (EApp (EVar "clLine") (EVar "c"))) (ELit (LInt 0))) (EApp (EVar "splitNl") (EVar "inner"))))))
 (DTypeSig false "expandLines" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))))
 (DFunDef false "expandLines" (PWild PWild (PList)) (EListLit))
 (DFunDef false "expandLines" ((PVar "baseLine") (PVar "i") (PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "trimmed") (EApp (EVar "trimAscii") (EVar "line"))) (DoLet false false (PVar "text") (EIf (EBinOp "==" (EVar "trimmed") (ELit (LString ""))) (ELit (LString "--")) (EBinOp "++" (ELit (LString "-- ")) (EVar "trimmed")))) (DoExpr (EBinOp "::" (ETuple (EBinOp "+" (EVar "baseLine") (EVar "i")) (EVar "text")) (EApp (EApp (EApp (EVar "expandLines") (EVar "baseLine")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest"))))))
@@ -1181,28 +1145,27 @@ isUse _ = False
 (DFunDef false "extractGo" ((PVar "examples") (PVar "curInput") (PVar "expectedRev") (PList)) (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples")))))
 (DFunDef false "extractGo" ((PVar "examples") (PVar "curInput") (PVar "expectedRev") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "isInputLine") (EVar "c")) (EMatch (EApp (EApp (EApp (EVar "continued") (EVar "curInput")) (EVar "expectedRev")) (EApp (EVar "inputBody") (EVar "c"))) (arm (PCon "Some" (PVar "longer")) () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EApp (EVar "Some") (EVar "longer"))) (EListLit)) (EVar "rest"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "examples2") (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples2")) (EApp (EVar "Some") (ETuple (EApp (EVar "inputBody") (EVar "c")) (EApp (EVar "clLine") (EVar "c"))))) (EListLit)) (EVar "rest")))))) (EIf (EApp (EVar "isExpectedLine") (EVar "c")) (EMatch (EVar "curInput") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EVar "None")) (EListLit)) (EVar "rest"))) (arm (PCon "Some" PWild) () (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples")) (EVar "curInput")) (EBinOp "::" (EApp (EVar "expectedBody") (EVar "c")) (EVar "expectedRev"))) (EVar "rest")))) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "examples2") (EMatch (EApp (EApp (EVar "sealExample") (EVar "curInput")) (EVar "expectedRev")) (arm (PCon "None") () (EVar "examples")) (arm (PCon "Some" (PVar "ex")) () (EBinOp "::" (EVar "ex") (EVar "examples"))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "extractGo") (EVar "examples2")) (EVar "None")) (EListLit)) (EVar "rest")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "extractExamples" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "Example"))))
-(DFunDef false "extractExamples" ((PVar "comments")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EVar "commentToPair")) (EVar "comments"))) (DoLet false false (PVar "expanded") (EApp (EVar "concatMapC") (EVar "pairs"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EVar "extractFromBlock")) (EApp (EVar "splitIntoBlocks") (EVar "expanded"))))))
+(DFunDef false "extractExamples" ((PVar "comments")) (EBlock (DoLet false false (PVar "pairs") (EApp (EApp (EMethodRef "map") (EVar "commentToPair")) (EVar "comments"))) (DoLet false false (PVar "expanded") (EApp (EVar "expandBlockComments") (EVar "pairs"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EVar "extractFromBlock")) (EApp (EVar "splitIntoBlocks") (EVar "expanded"))))))
 (DData Public "NotRun" () ((variant "NotRun" (ConPos (TyCon "Int") (TyCon "String")))) ())
 (DImpl true "Eq" ((TyCon "NotRun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "NotRun" (PVar "$der$a0") (PVar "$der$a1")) (PCon "NotRun" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))))))))
 (DImpl true "Debug" ((TyCon "NotRun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "NotRun" (PVar "$der$a0") (PVar "$der$a1")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "NotRun ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))) (ELit (LString " "))) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a1")))))))))
 (DTypeSig true "notRunExamples" (TyFun (TyApp (TyCon "List") (TyCon "Comment")) (TyApp (TyCon "List") (TyCon "NotRun"))))
-(DFunDef false "notRunExamples" ((PVar "comments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notRunIn") (EVar "False"))) (EApp (EVar "splitIntoBlocks") (EApp (EVar "concatMapC") (EApp (EApp (EMethodRef "map") (EVar "commentToPair")) (EVar "comments"))))))
+(DFunDef false "notRunExamples" ((PVar "comments")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "notRunIn") (EVar "False"))) (EApp (EVar "splitIntoBlocks") (EApp (EVar "expandBlockComments") (EApp (EApp (EMethodRef "map") (EVar "commentToPair")) (EVar "comments"))))))
 (DTypeSig false "notRunIn" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "NotRun")))))
 (DFunDef false "notRunIn" ((PVar "inExample0") (PVar "block")) (ELetGroup ((lgb "go" (clause (PWild (PList)) (EListLit)) (clause ((PVar "inExample") (PCons (PVar "c") (PVar "rest"))) (EIf (EApp (EVar "isInputLine") (EVar "c")) (EApp (EApp (EVar "go") (EVar "True")) (EVar "rest")) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EVar "inExample")) (EApp (EVar "readsAsInput") (EVar "c"))) (EApp (EVar "resultFollows") (EVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "NotRun") (EApp (EVar "clLine") (EVar "c"))) (EApp (EVar "inputText") (EVar "c"))) (EApp (EApp (EVar "go") (EVar "False")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "&&" (EVar "inExample") (EApp (EVar "isExpectedLine") (EVar "c")))) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "inExample0")) (EVar "block"))))
 (DTypeSig false "resultFollows" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyCon "Bool")))
 (DFunDef false "resultFollows" ((PList)) (EVar "False"))
 (DFunDef false "resultFollows" ((PCons (PVar "c") PWild)) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EBinOp "&&" (EBinOp "/=" (EVar "text") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString ">"))) (EVar "text")))))))
 (DTypeSig false "commentLineText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "commentLineText" ((PVar "c")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 2))) (EApp (EVar "slen") (EApp (EVar "clText") (EVar "c")))) (EApp (EVar "clText") (EVar "c")))))
+(DFunDef false "commentLineText" ((PVar "c")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 2))) (EApp (EVar "slen") (EApp (EVar "clText") (EVar "c")))) (EApp (EVar "clText") (EVar "c")))))
 (DTypeSig false "inputText" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "String")))
-(DFunDef false "inputText" ((PVar "c")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "| "))) (EVar "text")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "substr3") (ELit (LInt 1))) (EApp (EVar "slen") (EVar "text"))) (EVar "text"))) (EVar "text")))))
+(DFunDef false "inputText" ((PVar "c")) (EBlock (DoLet false false (PVar "text") (EApp (EVar "commentLineText") (EVar "c"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "| "))) (EVar "text")) (EApp (EVar "trimAscii") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EApp (EVar "slen") (EVar "text"))) (EVar "text"))) (EVar "text")))))
 (DTypeSig false "readsAsInput" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "readsAsInput" ((PVar "c")) (EMatch (EApp (EVar "stringToChars") (EApp (EVar "inputText") (EVar "c"))) (arm (PVar "cs") ((GBool (EBinOp "&&" (EBinOp ">" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 1))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs")) (ELit (LChar ">")))))) (EBlock (DoLet false false (PVar "next") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "cs"))) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EVar "isSpace") (EVar "next")) (EApp (EVar "isAlphaAscii") (EVar "next"))) (EApp (EApp (EVar "contains") (EApp (EVar "charToStr") (EVar "next"))) (ELit (LString "_([{\"'"))))))) (arm PWild () (EVar "False"))))
 (DTypeSig false "commentToPair" (TyFun (TyCon "Comment") (TyTuple (TyCon "Int") (TyCon "String"))))
 (DFunDef false "commentToPair" ((PVar "c")) (ETuple (EApp (EVar "commentLine") (EVar "c")) (EApp (EVar "commentText") (EVar "c"))))
-(DTypeSig false "concatMapC" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
-(DFunDef false "concatMapC" ((PList)) (EListLit))
-(DFunDef false "concatMapC" ((PCons (PVar "c") (PVar "rest"))) (EBinOp "++" (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))) (EApp (EVar "concatMapC") (EVar "rest"))))
+(DTypeSig false "expandBlockComments" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
+(DFunDef false "expandBlockComments" ((PVar "comments")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EIf (EApp (EVar "isBlockComment") (EVar "c")) (EApp (EVar "blockWithFences") (EVar "c")) (EListLit (EVar "c"))))) (EVar "comments")))
 (DTypeSig false "blockWithFences" (TyFun (TyTuple (TyCon "Int") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String")))))
 (DFunDef false "blockWithFences" ((PVar "c")) (EBinOp "::" (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--"))) (EBinOp "++" (EApp (EVar "expandBlock") (EVar "c")) (EListLit (ETuple (EApp (EVar "clLine") (EVar "c")) (ELit (LString "--")))))))
 (DTypeSig true "synthSrcNamed" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Example") (TyCon "String")))))
@@ -1247,12 +1210,8 @@ isUse _ = False
 (DTypeSig true "runResultOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "RunResult")))
 (DFunDef false "runResultOf" ((PVar "details")) (EBlock (DoLet false false (PVar "passed") (EApp (EApp (EVar "countResult") (EVar "isPass")) (EVar "details"))) (DoLet false false (PVar "failed") (EApp (EApp (EVar "countResult") (EVar "isFail")) (EVar "details"))) (DoLet false false (PVar "errors") (EApp (EApp (EVar "countResult") (EVar "isErrored")) (EVar "details"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (EApp (EVar "listLen") (EVar "details"))) (EVar "passed")) (EVar "failed")) (EVar "errors")) (EVar "details")))))
 (DTypeSig false "detailsGoFrom" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))) (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "synthResults")) (EVar "examples")))
+(DFunDef false "detailsGoFrom" ((PCon "Err" (PVar "msg")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "ex") (PVar "sr")) (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))))) (EVar "examples")) (EVar "synthResults")))
 (DFunDef false "detailsGoFrom" ((PCon "Ok" (PVar "rendered")) (PVar "synthResults") (PVar "examples")) (EApp (EApp (EApp (EVar "detailsGoOk") (EVar "rendered")) (EVar "synthResults")) (EVar "examples")))
-(DTypeSig false "detailsGoErr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "Example")) (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult")))))))
-(DFunDef false "detailsGoErr" (PWild PWild (PList)) (EListLit))
-(DFunDef false "detailsGoErr" ((PVar "msg") (PCons (PVar "sr") (PVar "srRest")) (PCons (PVar "ex") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "ex") (EApp (EApp (EVar "oneResultErr") (EVar "msg")) (EVar "sr"))) (EApp (EApp (EApp (EVar "detailsGoErr") (EVar "msg")) (EVar "srRest")) (EVar "rest"))))
-(DFunDef false "detailsGoErr" (PWild (PList) (PCons PWild PWild)) (EListLit))
 (DTypeSig false "oneResultErr" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Decl"))) (TyCon "ExResult"))))
 (DFunDef false "oneResultErr" (PWild (PCon "Err" (PVar "synthMsg"))) (EApp (EVar "Errored") (EVar "synthMsg")))
 (DFunDef false "oneResultErr" ((PVar "msg") (PCon "Ok" PWild)) (EApp (EVar "Errored") (EVar "msg")))
@@ -1281,13 +1240,9 @@ isUse _ = False
 (DFunDef false "isErrored" ((PCon "Errored" PWild)) (EVar "True"))
 (DFunDef false "isErrored" (PWild) (EVar "False"))
 (DTypeSig false "countResult" (TyFun (TyFun (TyCon "ExResult") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Example") (TyCon "ExResult"))) (TyCon "Int"))))
-(DFunDef false "countResult" (PWild (PList)) (ELit (LInt 0)))
-(DFunDef false "countResult" ((PVar "p") (PCons (PTuple PWild (PVar "r")) (PVar "rest"))) (EIf (EApp (EVar "p") (EVar "r")) (EBinOp "+" (ELit (LInt 1)) (EApp (EApp (EVar "countResult") (EVar "p")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "countResult") (EVar "p")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "countResult" ((PVar "p") (PVar "details")) (EApp (EApp (EDictApp "count") (ELam ((PTuple PWild (PVar "r"))) (EApp (EVar "p") (EVar "r")))) (EVar "details")))
 (DTypeSig true "hasUseDecls" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "hasUseDecls" ((PVar "decls")) (EApp (EVar "anyUse") (EVar "decls")))
-(DTypeSig false "anyUse" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool")))
-(DFunDef false "anyUse" ((PList)) (EVar "False"))
-(DFunDef false "anyUse" ((PCons (PVar "d") (PVar "rest"))) (EBinOp "||" (EApp (EVar "isUse") (EVar "d")) (EApp (EVar "anyUse") (EVar "rest"))))
+(DFunDef false "hasUseDecls" ((PVar "decls")) (EApp (EApp (EDictApp "any") (EVar "isUse")) (EVar "decls")))
 (DTypeSig false "isUse" (TyFun (TyCon "Decl") (TyCon "Bool")))
 (DFunDef false "isUse" ((PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "alias")) PWild)) (EBinOp "/=" (EVar "alias") (EVar "preludeAlias")))
 (DFunDef false "isUse" ((PCon "DUse" PWild PWild PWild)) (EVar "True"))

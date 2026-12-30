@@ -1,5 +1,5 @@
 # META
-source_lines=623
+source_lines=622
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
@@ -279,8 +279,7 @@ scopedFaults binders sc loc body acc =
   walk (insertBinders binders sc) loc body (sharedFaults binders loc acc)
 
 insertBinders : List (String, BinderId) -> Scope -> Scope
-insertBinders [] sc = sc
-insertBinders (nb :: rest) sc = insertBinders rest (bindIn nb sc)
+insertBinders binders scope = fold (acc nb => bindIn nb acc) scope binders
 
 -- One fault per binder that repeats an earlier binder's id.
 sharedFaults : List (String, BinderId) ->
@@ -709,8 +708,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig false "scopedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "scopedFaults" ((PVar "binders") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyCon "Scope"))))
-(DFunDef false "insertBinders" ((PList) (PVar "sc")) (EVar "sc"))
-(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "sc"))))
+(DFunDef false "insertBinders" ((PVar "binders") (PVar "scope")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "nb")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "acc")))) (EVar "scope")) (EVar "binders")))
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))
@@ -911,8 +909,7 @@ optKindsOrigins ks acc = kindsOrigins (filterMap (k => k) ks) acc
 (DTypeSig false "scopedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))))
 (DFunDef false "scopedFaults" ((PVar "binders") (PVar "sc") (PVar "loc") (PVar "body") (PVar "acc")) (EApp (EApp (EApp (EApp (EVar "walk") (EApp (EApp (EVar "insertBinders") (EVar "binders")) (EVar "sc"))) (EVar "loc")) (EVar "body")) (EApp (EApp (EApp (EVar "sharedFaults") (EVar "binders")) (EVar "loc")) (EVar "acc"))))
 (DTypeSig false "insertBinders" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyCon "Scope") (TyCon "Scope"))))
-(DFunDef false "insertBinders" ((PList) (PVar "sc")) (EVar "sc"))
-(DFunDef false "insertBinders" ((PCons (PVar "nb") (PVar "rest")) (PVar "sc")) (EApp (EApp (EVar "insertBinders") (EVar "rest")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "sc"))))
+(DFunDef false "insertBinders" ((PVar "binders") (PVar "scope")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "nb")) (EApp (EApp (EVar "bindIn") (EVar "nb")) (EVar "acc")))) (EVar "scope")) (EVar "binders")))
 (DTypeSig false "sharedFaults" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "BinderId"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "RefFault")) (TyApp (TyCon "List") (TyCon "RefFault"))))))
 (DFunDef false "sharedFaults" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "sharedFaults" ((PList PWild) PWild (PVar "acc")) (EVar "acc"))

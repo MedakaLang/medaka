@@ -17,8 +17,6 @@ applyTyped : String -> String -> List Int -> Int -> Value e -> Value e -> <e> Op
 applyValue : Value e -> Value e -> <e> Value e
 applyValues : Value e -> List (Value e) -> <e> Value e
 applyVariantUpdates : List (String, Value e) -> List String -> List (Value e) -> List (Value e)
-arrayToListG : Array a -> List a
-arrayToListGo : Array a -> Int -> Int -> List a
 asEvaluator : (Unit -> <e> a) -> <FileWrite | e> a
 authorities : Bool -> List String -> <FileRead | e> List Authority
 awaitsArgs : Value e -> Bool
@@ -58,10 +56,10 @@ charToVChar : Char -> Value e
 charUpper : String -> String -> Bool -> Bool
 checkArgTagDecidable : List (Value e) -> Value e -> Unit
 checkedInt : String -> Int -> Int -> Option Int -> Value e
-clauseClosure : EvalEnv (Value e) -> Loc -> (List Pat, Expr, Loc) -> Value e
-clauseDef : String -> Loc -> FunClause -> (String, (List Pat, Expr, Loc))
-clausesForName : String -> List (String, (List Pat, Expr, Loc)) -> List (List Pat, Expr, Loc)
-clausesValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
+clauseClosure : EvalEnv (Value e) -> Loc -> SitedClause -> Value e
+clauseDef : String -> Loc -> FunClause -> (String, SitedClause)
+clausesForName : String -> List (String, SitedClause) -> List SitedClause
+clausesValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
 closedStream : Value <IO> -> Value <IO> -> Value <IO>
 coalesceImpls : List (String, (Int, Value e)) -> List (String, Value e)
 coalesceOne : String -> List (String, (Int, Value e)) -> Value e
@@ -71,17 +69,16 @@ compareValueLists : List (Value e) -> List (Value e) -> Ordering
 composeBwd : Value e -> Value e -> Value e
 composeFwd : Value e -> Value e -> Value e
 concatList : List (List a) -> List a
-confineCanonical : String -> Bool -> Bool -> List String -> String -> <FileRead | e> Option String
-confineEnclosing : String -> Bool -> Bool -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
+confineCanonical : String -> Bool -> Leaf -> List String -> String -> <FileRead | e> Option String
+confineEnclosing : String -> Bool -> Leaf -> String -> List (Bool, List String, List ElementForm, List Held) -> <FileRead | e> Option String
 confineEntry : Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
-confineFileBounds : Bool -> Bool -> List String -> String -> <FileRead, FileWrite | e> Confined
+confineFileBounds : Bool -> Leaf -> List String -> String -> <FileRead, FileWrite | e> Confined
 confineForms : String -> Bool -> List String -> List ElementForm -> String -> <FileRead | e> Option String
 confinePath : String -> Bool -> List String -> String -> <FileRead | e> Option String
 confined : Bool -> Confine -> Value <IO> -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
-confinedAs : Bool -> Bool -> List String -> String -> Judged -> <FileRead | e> Confined
+confinedAs : Bool -> Leaf -> List String -> String -> Judged -> <FileRead | e> Confined
 confinedBy : Bool -> Confine -> List (Value <IO>) -> Value <IO> -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>
 consVal : Value e -> Value e -> Value e
-containsInt : Int -> List Int -> Bool
 coreAliasCells : UsePath -> ModExports (Value e) -> List (String, Ref (Value e))
 coreImportExports : List (String, Ref (Value e)) -> List (String, Ref (Value e)) -> List Decl -> CoreSurface (Value e)
 ctorEntry : Variant -> (String, Value e)
@@ -127,7 +124,7 @@ evalLetGroup : EvalEnv (Value e) -> List LetBind -> Expr -> <e> Value e
 evalMain : List Decl -> String
 evalMatch : Loc -> EvalEnv (Value e) -> Value e -> List Arm -> <e> Value e
 evalMethodAt : EvalEnv (Value e) -> String -> String -> Route -> List Route -> List Route -> <e> Value e
-evalMethodAtEv : EvalEnv (Value e) -> String -> (String, Int, Route, List Route, List Route) -> <e> Value e
+evalMethodAtEv : EvalEnv (Value e) -> String -> MethodAnswer -> <e> Value e
 evalModulesOutputFacts : ProgramFacts -> List Decl -> List (String, List Decl) -> String
 evalModulesOutputRunFacts : ProgramFacts -> List Decl -> List (String, List Decl) -> <IO> String
 evalModulesRootEnvFacts : ProgramFacts -> List (String, Value e) -> List Decl -> List (String, List Decl) -> <e> List (String, Value e)
@@ -170,9 +167,8 @@ foreignCells : String -> List Decl -> List (String, Ref (Value e))
 formAdmits : Bool -> String -> ElementForm -> Bool
 frameAtDepth : List (EnvFrame (Value e)) -> Int -> String -> EnvFrame (Value e)
 frameCells : EnvFrame a -> List (String, Ref a)
-funClauseToClause : Loc -> FunClause -> (List Pat, Expr, Loc)
-funDefs : List Decl -> List (String, (List Pat, Expr, Loc))
-funGroupNames : List (String, (List Pat, Expr, Loc)) -> Map String Unit -> List String
+funClauseToClause : Loc -> FunClause -> SitedClause
+funDefs : List Decl -> List (String, SitedClause)
 funNamesOf : List Decl -> List String
 getByte64 : Int -> Array (Value e) -> Int -> Int
 globalFramesWith : List (String, Ref (Value e)) -> EnvFrame (Value e) -> List (EnvFrame (Value e))
@@ -186,13 +182,13 @@ grantedOpen : Bool -> (Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedPair : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStream : Bool -> (Value <IO> -> Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
 grantedStreamClose : (Value <IO> -> Value <IO> -> <IO> Value <IO>) -> Value <IO>
-groupInit : EvalEnv (Value e) -> List (String, Ref (Value e)) -> (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value e), Unit -> <e> Value e))
-groupInits : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List (List Pat, Expr, Loc)) -> List (String, (Ref (Value e), Unit -> <e> Value e))
-groupSite : List (List Pat, Expr, Loc) -> Loc
-groupValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
-groupsNamedIn : List String -> List (String, List (List Pat, Expr, Loc)) -> List (String, List (List Pat, Expr, Loc))
-groupsNotNamedIn : List String -> List (String, List (List Pat, Expr, Loc)) -> List (String, List (List Pat, Expr, Loc))
-groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
+groupInit : EvalEnv (Value e) -> List (String, Ref (Value e)) -> (String, List SitedClause) -> List (String, (Ref (Value e), Unit -> <e> Value e))
+groupInits : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List SitedClause) -> List (String, (Ref (Value e), Unit -> <e> Value e))
+groupSite : List SitedClause -> Loc
+groupValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
+groupsNamedIn : List String -> List (String, List SitedClause) -> List (String, List SitedClause)
+groupsNotNamedIn : List String -> List (String, List SitedClause) -> List (String, List SitedClause)
+groupsOf : List Decl -> List (String, List SitedClause)
 hasFunSite : Value e -> Bool
 hasKey : String -> Value e -> Bool
 hasLaterSlot : Value e -> Bool
@@ -225,7 +221,7 @@ installCtorFieldOrders : List Decl -> Unit
 installDispatchTables : Option DispositionTable -> List Decl -> List ((String, String, String), List Int)
 installFrameConsts : EnvFrame (Value e) -> List (String, Value e) -> <e> Unit
 installGroup : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List LetBind -> <e> Unit
-installGroups : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List (List Pat, Expr, Loc)) -> <e> Unit
+installGroups : EvalEnv (Value e) -> List (String, Ref (Value e)) -> List (String, List SitedClause) -> <e> Unit
 installModGroups : List (ModInfo (Value e)) -> <e> Unit
 intOverflow : String -> Value e
 intSeq : Int -> Int -> List Int
@@ -246,10 +242,10 @@ joinComponents : Bool -> List String -> String
 joinSp : List String -> String
 keepCand : String -> Value e -> Bool
 keepOrAll : List (Value e) -> List (Value e) -> List (Value e)
-lastOfList : List String -> String
 leadingImplDictPats : List Pat -> Int
+leafOf : Bool -> Leaf
 letBindCell : LetBind -> (String, Ref (Value e))
-letGroupDefs : List LetBind -> List (String, (List Pat, Expr, Loc))
+letGroupDefs : List LetBind -> List (String, SitedClause)
 letRefuted : Loc -> a
 lookupAtAddr : EvalEnv (Value e) -> String -> Addr -> <e> Value e
 lookupBinding : String -> List (String, Value e) -> Option (Value e)
@@ -288,7 +284,7 @@ methodCellsOf : List (String, Ref (Value e)) -> Map String Unit -> List Decl -> 
 methodReqCountIndex : List ((String, String), Int) -> Map String (Map String Int)
 methodReqCountIndexGo : List ((String, String), Int) -> Map String (Map String Int) -> Map String (Map String Int)
 methodReqCountRef : Ref (Map String (Map String Int))
-mkGroup : List (String, (List Pat, Expr, Loc)) -> String -> (String, List (List Pat, Expr, Loc))
+mkGroup : List (String, SitedClause) -> String -> (String, List SitedClause)
 modImplEntries : ProgramFacts -> List ((String, String, String), List Int) -> ModInfo (Value e) -> List (String, (Int, Value e))
 moduleCoreExports : CoreSurface (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
 moduleExports : ExportView -> ModExports (Value e) -> List (String, ModExports (Value e)) -> EnvFrame (Value e) -> List (String, Ref (Value e)) -> List Decl -> ModExports (Value e)
@@ -316,8 +312,8 @@ oneOrMultiV : List (Value e) -> List (Value e) -> Value e
 openedOutside : Bool -> Value <IO> -> Value <IO> -> <FileRead, FileWrite | e> Option String
 openedStream : Value <IO> -> Value <IO> -> <IO> Value <IO>
 optionToValue : Option (Value e) -> Value e
-orClause : (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
-orClauses : List (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
+orClause : SitedClause -> List SitedClause
+orClauses : List SitedClause -> List SitedClause
 orMethod : ImplMethod -> List ImplMethod
 ordGt : Ordering -> Bool
 ordLt : Ordering -> Bool
@@ -622,8 +618,8 @@ stripResolved : Value e -> <e> Value e
 subClampZero : Int -> Int -> Int
 testCapableExterns : Unit -> List (String, Value <IO>)
 tokenErr : String -> String -> Value e
-topClausesValue : EvalEnv (Value e) -> String -> List (List Pat, Expr, Loc) -> Value e
-topGroupValue : EvalEnv (Value e) -> String -> List (List Pat, Expr, Loc) -> Value e
+topClausesValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
+topGroupValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
 twoDistinctKeys : List (Value e) -> List (String, String) -> Bool
 u64Finalize : U64 -> U64
 u64Golden : U64
@@ -653,4 +649,3 @@ variantUpdateMiss : Loc -> String -> a
 withCallFile : EvalEnv (Value e) -> (Unit -> <e> Value e) -> <e> Value e
 withSubjectFull : List SiblingPair -> String -> ModExports (Value e) -> List (String, ModExports (Value e)) -> List (String, ModExports (Value e))
 workingDir : Unit -> <FileRead | e> Option String
-zipFieldOrder : List String -> List (Value e) -> List (String, Value e)

@@ -1,5 +1,5 @@
 # META
-source_lines=2792
+source_lines=2788
 stages=DESUGAR,MARK
 # SOURCE
 -- Medaka AST — the surface (pre-desugar) nodes,
@@ -11,6 +11,7 @@ stages=DESUGAR,MARK
 -- pat, ty, and decl variants are added per slice.
 
 import string.{join}
+import list.{findMap, lookup}
 
 public export data Lit =
   | LInt Int
@@ -292,16 +293,14 @@ tabKeyEq _ _ = False
 -- The value of the first row [k] matches, so a row put in front shadows.
 export
 lookupTab : TabKey -> List (TabKey, v) -> Option v
-lookupTab _ [] = None
-lookupTab k ((k2, v) :: rest) =
-  if tabKeyEq k k2 then Some v else lookupTab k rest
+lookupTab k rows =
+  findMap ((k2, v) => if tabKeyEq k k2 then Some v else None) rows
 
 -- Whether some row carries the name [n], under any identity.  It returns no row, so it
 -- cannot stand in for a lookup.
 export
 tabHasName : String -> List (TabKey, v) -> Bool
-tabHasName _ [] = False
-tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
+tabHasName n rows = any ((k, _) => tabKeyName k == n) rows
 
 -- ── comparing two type heads ──────────────────────────────────────────────
 -- Whether two type heads are the same type: the one rule for unification, coherence and
@@ -1916,10 +1915,7 @@ externBindings d = match d.edBinds
 -- a declaration's call goes to.
 export
 hostSymbol : String -> List (String, String) -> Option String
-hostSymbol _ [] = None
-hostSymbol host ((h, sym) :: rest)
-  | h == host = Some sym
-  | otherwise = hostSymbol host rest
+hostSymbol host binds = lookup host binds
 
 -- The rows with a binding for `host`, each carrying that binding's symbol.  A
 -- declaration with no binding for `host` has no row, so it reaches no import
@@ -1928,10 +1924,10 @@ export
 hostRows : String ->
   List (String, (List (String, String), a)) ->
   List (String, (String, a))
-hostRows _ [] = []
-hostRows host ((n, (binds, sig)) :: rest) = match hostSymbol host binds
-  Some sym => (n, (sym, sig)) :: hostRows host rest
-  None => hostRows host rest
+hostRows host rows =
+  filterMap
+    ((n, (binds, sig)) => map (sym => (n, (sym, sig))) (hostSymbol host binds))
+    rows
 
 public export data Decl =
   -- pub? name type site.  The site is the name token, where a signature with
@@ -2797,6 +2793,7 @@ unopMethod _ = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "join" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
 (DData Public "Lit" () ((variant "LInt" (ConPos (TyCon "Int"))) (variant "LFloat" (ConPos (TyCon "Float"))) (variant "LU64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "LI64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "LString" (ConPos (TyCon "String"))) (variant "LChar" (ConPos (TyCon "String"))) (variant "LByte" (ConPos (TyCon "Int"))) (variant "LBool" (ConPos (TyCon "Bool"))) (variant "LUnit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Lit")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LInt" (PVar "$der$a0")) (PCon "LInt" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LFloat" (PVar "$der$a0")) (PCon "LFloat" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LU64" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LU64" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "LI64" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LI64" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "LString" (PVar "$der$a0")) (PCon "LString" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LChar" (PVar "$der$a0")) (PCon "LChar" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LByte" (PVar "$der$a0")) (PCon "LByte" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LBool" (PVar "$der$a0")) (PCon "LBool" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LUnit") (PCon "LUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Loc" () ((variant "Loc" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -2874,11 +2871,9 @@ unopMethod _ = None
 (DFunDef false "tabKeyEq" ((PCon "TkBare" (PVar "ns1") (PVar "n1")) (PCon "TkBare" (PVar "ns2") (PVar "n2"))) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EBinOp "==" (EVar "ns1") (EVar "ns2"))))
 (DFunDef false "tabKeyEq" (PWild PWild) (EVar "False"))
 (DTypeSig true "lookupTab" (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "lookupTab" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupTab" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupTab") (EVar "k")) (EVar "rest"))))
+(DFunDef false "lookupTab" ((PVar "k") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "k2") (PVar "v"))) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 (DTypeSig true "tabHasName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyCon "Bool"))))
-(DFunDef false "tabHasName" (PWild (PList)) (EVar "False"))
-(DFunDef false "tabHasName" ((PVar "n") (PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "tabKeyName") (EVar "k")) (EVar "n")) (EApp (EApp (EVar "tabHasName") (EVar "n")) (EVar "rest"))))
+(DFunDef false "tabHasName" ((PVar "n") (PVar "rows")) (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "k") PWild)) (EBinOp "==" (EApp (EVar "tabKeyName") (EVar "k")) (EVar "n")))) (EVar "rows")))
 (DTypeSig true "sameTyConHead" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))))
 (DFunDef false "sameTyConHead" ((PVar "n1") (PVar "o1") (PVar "n2") (PVar "o2")) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EApp (EVar "not") (EApp (EApp (EVar "tyConIdsConflict") (EVar "o1")) (EVar "o2")))))
 (DTypeSig false "tyConIdsConflict" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
@@ -3331,11 +3326,9 @@ unopMethod _ = None
 (DTypeSig true "externBindings" (TyFun (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "ExternBind"))))
 (DFunDef false "externBindings" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EListLit (ERecordCreate "ExternBind" ((fa "ebHost" (ELit (LString "c"))) (fa "ebSymbol" (EFieldAccess (EVar "d") "edName")) (fa "ebLoc" (EFieldAccess (EVar "d") "edLoc")))))) (arm (PVar "bs") () (EVar "bs"))))
 (DTypeSig true "hostSymbol" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "hostSymbol" (PWild (PList)) (EVar "None"))
-(DFunDef false "hostSymbol" ((PVar "host") (PCons (PTuple (PVar "h") (PVar "sym")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "h") (EVar "host")) (EApp (EVar "Some") (EVar "sym")) (EIf (EVar "otherwise") (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "hostSymbol" ((PVar "host") (PVar "binds")) (EApp (EApp (EVar "lookup") (EVar "host")) (EVar "binds")))
 (DTypeSig true "hostRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "hostRows" (PWild (PList)) (EListLit))
-(DFunDef false "hostRows" ((PVar "host") (PCons (PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig"))) (PVar "rest"))) (EMatch (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds")) (arm (PCon "Some" (PVar "sym")) () (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))) (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))))
+(DFunDef false "hostRows" ((PVar "host") (PVar "rows")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig")))) (EApp (EApp (EVar "map") (ELam ((PVar "sym")) (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))))) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds"))))) (EVar "rows")))
 (DData Public "Decl" () ((variant "DTypeSig" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Ty") (TyCon "Loc"))) (variant "DExtern" (ConPos (TyCon "ExternDecl"))) (variant "DFunDef" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc") (TyCon "BinderId"))) (variant "DData" (ConNamed (field "dataVis" (TyCon "DataVis")) (field "dataName" (TyCon "String")) (field "dataParams" (TyApp (TyCon "List") (TyCon "String"))) (field "dataParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "dataCtors" (TyApp (TyCon "List") (TyCon "Variant"))) (field "dataCtorBinders" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))))) (field "dataDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "dataOrigin" (TyCon "TyConOrigin")) (field "dataExtern" (TyCon "Bool")) (field "dataNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "dataCtorLocs" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc")))))) (variant "DUse" (ConPos (TyCon "Bool") (TyCon "UsePath") (TyCon "Loc"))) (variant "DEffect" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "DProp" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Loc") (TyCon "Expr"))) (variant "DTest" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Loc") (TyCon "Expr"))) (variant "DInterface" (ConNamed (field "pub" (TyCon "Bool")) (field "def" (TyCon "Bool")) (field "name" (TyCon "String")) (field "typarams" (TyApp (TyCon "List") (TyCon "String"))) (field "typaramKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "supers" (TyApp (TyCon "List") (TyCon "Super"))) (field "methods" (TyApp (TyCon "List") (TyCon "IfaceMethod"))) (field "ifaceOrigin" (TyCon "TyConOrigin")) (field "ifaceNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DImpl" (ConNamed (field "pub" (TyCon "Bool")) (field "iface" (TyCon "String")) (field "tys" (TyApp (TyCon "List") (TyCon "Ty"))) (field "reqs" (TyApp (TyCon "List") (TyCon "Require"))) (field "methods" (TyApp (TyCon "List") (TyCon "ImplMethod"))) (field "implOrigin" (TyCon "TyConOrigin")) (field "implSource" (TyCon "ImplSource")))) (variant "DTypeAlias" (ConNamed (field "tyAliasPub" (TyCon "Bool")) (field "tyAliasName" (TyCon "String")) (field "tyAliasParams" (TyApp (TyCon "List") (TyCon "String"))) (field "tyAliasParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "tyAliasRhs" (TyCon "Ty")) (field "tyAliasOrigin" (TyCon "TyConOrigin")) (field "tyAliasNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DNewtype" (ConNamed (field "newtypePub" (TyCon "Bool")) (field "newtypeName" (TyCon "String")) (field "newtypeParams" (TyApp (TyCon "List") (TyCon "String"))) (field "newtypeParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "newtypeCtor" (TyCon "String")) (field "newtypeCtorBinders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn")))) (field "newtypeFieldTy" (TyCon "Ty")) (field "newtypeDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "newtypeOrigin" (TyCon "TyConOrigin")) (field "newtypeNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DLetGroup" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "LetBind")))) (variant "DAttrib" (ConPos (TyApp (TyCon "List") (TyCon "Attr")) (TyCon "Decl")))) ())
 (DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))
@@ -3570,6 +3563,7 @@ unopMethod _ = None
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("string") ((mem "join" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false))))
 (DData Public "Lit" () ((variant "LInt" (ConPos (TyCon "Int"))) (variant "LFloat" (ConPos (TyCon "Float"))) (variant "LU64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "LI64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "LString" (ConPos (TyCon "String"))) (variant "LChar" (ConPos (TyCon "String"))) (variant "LByte" (ConPos (TyCon "Int"))) (variant "LBool" (ConPos (TyCon "Bool"))) (variant "LUnit" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Lit")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "LInt" (PVar "$der$a0")) (PCon "LInt" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LFloat" (PVar "$der$a0")) (PCon "LFloat" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LU64" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LU64" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "LI64" (PVar "$der$a0") (PVar "$der$a1")) (PCon "LI64" (PVar "$der$b0") (PVar "$der$b1"))) () (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1")))) (arm (PTuple (PCon "LString" (PVar "$der$a0")) (PCon "LString" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LChar" (PVar "$der$a0")) (PCon "LChar" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LByte" (PVar "$der$a0")) (PCon "LByte" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LBool" (PVar "$der$a0")) (PCon "LBool" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "LUnit") (PCon "LUnit")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DData Public "Loc" () ((variant "Loc" (ConPos (TyCon "String") (TyCon "Int") (TyCon "Int") (TyCon "Int") (TyCon "Int")))) ())
@@ -3647,11 +3641,9 @@ unopMethod _ = None
 (DFunDef false "tabKeyEq" ((PCon "TkBare" (PVar "ns1") (PVar "n1")) (PCon "TkBare" (PVar "ns2") (PVar "n2"))) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EBinOp "==" (EVar "ns1") (EVar "ns2"))))
 (DFunDef false "tabKeyEq" (PWild PWild) (EVar "False"))
 (DTypeSig true "lookupTab" (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "lookupTab" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupTab" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupTab") (EVar "k")) (EVar "rest"))))
+(DFunDef false "lookupTab" ((PVar "k") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "k2") (PVar "v"))) (EIf (EApp (EApp (EVar "tabKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 (DTypeSig true "tabHasName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyCon "Bool"))))
-(DFunDef false "tabHasName" (PWild (PList)) (EVar "False"))
-(DFunDef false "tabHasName" ((PVar "n") (PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EApp (EVar "tabKeyName") (EVar "k")) (EVar "n")) (EApp (EApp (EVar "tabHasName") (EVar "n")) (EVar "rest"))))
+(DFunDef false "tabHasName" ((PVar "n") (PVar "rows")) (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "k") PWild)) (EBinOp "==" (EApp (EVar "tabKeyName") (EVar "k")) (EVar "n")))) (EVar "rows")))
 (DTypeSig true "sameTyConHead" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))))
 (DFunDef false "sameTyConHead" ((PVar "n1") (PVar "o1") (PVar "n2") (PVar "o2")) (EBinOp "&&" (EBinOp "==" (EVar "n1") (EVar "n2")) (EApp (EVar "not") (EApp (EApp (EVar "tyConIdsConflict") (EVar "o1")) (EVar "o2")))))
 (DTypeSig false "tyConIdsConflict" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "TyConOrigin") (TyCon "Bool"))))
@@ -4104,11 +4096,9 @@ unopMethod _ = None
 (DTypeSig true "externBindings" (TyFun (TyCon "ExternDecl") (TyApp (TyCon "List") (TyCon "ExternBind"))))
 (DFunDef false "externBindings" ((PVar "d")) (EMatch (EFieldAccess (EVar "d") "edBinds") (arm (PList) () (EListLit (ERecordCreate "ExternBind" ((fa "ebHost" (ELit (LString "c"))) (fa "ebSymbol" (EFieldAccess (EVar "d") "edName")) (fa "ebLoc" (EFieldAccess (EVar "d") "edLoc")))))) (arm (PVar "bs") () (EVar "bs"))))
 (DTypeSig true "hostSymbol" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "hostSymbol" (PWild (PList)) (EVar "None"))
-(DFunDef false "hostSymbol" ((PVar "host") (PCons (PTuple (PVar "h") (PVar "sym")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "h") (EVar "host")) (EApp (EVar "Some") (EVar "sym")) (EIf (EVar "otherwise") (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "hostSymbol" ((PVar "host") (PVar "binds")) (EApp (EApp (EVar "lookup") (EVar "host")) (EVar "binds")))
 (DTypeSig true "hostRows" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyVar "a")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyVar "a")))))))
-(DFunDef false "hostRows" (PWild (PList)) (EListLit))
-(DFunDef false "hostRows" ((PVar "host") (PCons (PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig"))) (PVar "rest"))) (EMatch (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds")) (arm (PCon "Some" (PVar "sym")) () (EBinOp "::" (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))) (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "hostRows") (EVar "host")) (EVar "rest")))))
+(DFunDef false "hostRows" ((PVar "host") (PVar "rows")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "n") (PTuple (PVar "binds") (PVar "sig")))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "sym")) (ETuple (EVar "n") (ETuple (EVar "sym") (EVar "sig"))))) (EApp (EApp (EVar "hostSymbol") (EVar "host")) (EVar "binds"))))) (EVar "rows")))
 (DData Public "Decl" () ((variant "DTypeSig" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Ty") (TyCon "Loc"))) (variant "DExtern" (ConPos (TyCon "ExternDecl"))) (variant "DFunDef" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc") (TyCon "BinderId"))) (variant "DData" (ConNamed (field "dataVis" (TyCon "DataVis")) (field "dataName" (TyCon "String")) (field "dataParams" (TyApp (TyCon "List") (TyCon "String"))) (field "dataParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "dataCtors" (TyApp (TyCon "List") (TyCon "Variant"))) (field "dataCtorBinders" (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn"))))) (field "dataDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "dataOrigin" (TyCon "TyConOrigin")) (field "dataExtern" (TyCon "Bool")) (field "dataNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))) (field "dataCtorLocs" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Loc")))))) (variant "DUse" (ConPos (TyCon "Bool") (TyCon "UsePath") (TyCon "Loc"))) (variant "DEffect" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "TyConOrigin") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "DProp" (ConPos (TyCon "Bool") (TyCon "String") (TyApp (TyCon "List") (TyCon "PropParam")) (TyCon "Loc") (TyCon "Expr"))) (variant "DTest" (ConPos (TyCon "Bool") (TyCon "String") (TyCon "Loc") (TyCon "Expr"))) (variant "DInterface" (ConNamed (field "pub" (TyCon "Bool")) (field "def" (TyCon "Bool")) (field "name" (TyCon "String")) (field "typarams" (TyApp (TyCon "List") (TyCon "String"))) (field "typaramKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "supers" (TyApp (TyCon "List") (TyCon "Super"))) (field "methods" (TyApp (TyCon "List") (TyCon "IfaceMethod"))) (field "ifaceOrigin" (TyCon "TyConOrigin")) (field "ifaceNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DImpl" (ConNamed (field "pub" (TyCon "Bool")) (field "iface" (TyCon "String")) (field "tys" (TyApp (TyCon "List") (TyCon "Ty"))) (field "reqs" (TyApp (TyCon "List") (TyCon "Require"))) (field "methods" (TyApp (TyCon "List") (TyCon "ImplMethod"))) (field "implOrigin" (TyCon "TyConOrigin")) (field "implSource" (TyCon "ImplSource")))) (variant "DTypeAlias" (ConNamed (field "tyAliasPub" (TyCon "Bool")) (field "tyAliasName" (TyCon "String")) (field "tyAliasParams" (TyApp (TyCon "List") (TyCon "String"))) (field "tyAliasParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "tyAliasRhs" (TyCon "Ty")) (field "tyAliasOrigin" (TyCon "TyConOrigin")) (field "tyAliasNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DNewtype" (ConNamed (field "newtypePub" (TyCon "Bool")) (field "newtypeName" (TyCon "String")) (field "newtypeParams" (TyApp (TyCon "List") (TyCon "String"))) (field "newtypeParamKinds" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (field "newtypeCtor" (TyCon "String")) (field "newtypeCtorBinders" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "KindAnn")))) (field "newtypeFieldTy" (TyCon "Ty")) (field "newtypeDerives" (TyApp (TyCon "List") (TyCon "DeriveRef"))) (field "newtypeOrigin" (TyCon "TyConOrigin")) (field "newtypeNameLoc" (TyApp (TyCon "Option") (TyCon "Loc"))))) (variant "DLetGroup" (ConPos (TyCon "Bool") (TyApp (TyCon "List") (TyCon "LetBind")))) (variant "DAttrib" (ConPos (TyApp (TyCon "List") (TyCon "Attr")) (TyCon "Decl")))) ())
 (DTypeSig true "bareDecl" (TyFun (TyCon "Decl") (TyCon "Decl")))
 (DFunDef false "bareDecl" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "bareDecl") (EVar "d")))

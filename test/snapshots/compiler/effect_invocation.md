@@ -1,5 +1,5 @@
 # META
-source_lines=276
+source_lines=278
 stages=DESUGAR,MARK
 # SOURCE
 -- The invocation summary: the effects a host can make an entry perform.
@@ -252,10 +252,12 @@ openHead ops pol applied h args (Walk atoms open done) =
       (Walk atoms open (M.insert key () done))
 
 authorityArgs : List Mono -> List String
-authorityArgs [] = []
-authorityArgs (a :: rest) = match normalize a
-  TAuth q => ppMono (TAuth q) :: authorityArgs rest
-  _ => authorityArgs rest
+authorityArgs args =
+  filterMap
+    (a => match normalize a
+      TAuth q => Some (ppMono (TAuth q))
+      _ => None)
+    args
 
 varianceAt : List Variance -> Int -> Variance
 varianceAt [] _ = VInv
@@ -328,8 +330,7 @@ varianceTag VInv = "="
 (DTypeSig false "openHead" (TyFun (TyCon "InvocationOps") (TyFun (TyCon "Variance") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "openHead" ((PVar "ops") (PVar "pol") (PVar "applied") (PVar "h") (PVar "args") (PCon "Walk" (PVar "atoms") (PVar "open") (PVar "done"))) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "ops") "headKey") (EVar "h")))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EApp (EVar "varianceTag") (EVar "pol")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "authorityArgs") (EVar "args"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "done")) (EApp (EApp (EApp (EVar "Walk") (EVar "atoms")) (EVar "open")) (EVar "done")) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "pol")) (EApp (EFieldAccess (EVar "ops") "appliedFields") (EVar "applied"))) (EApp (EApp (EApp (EVar "Walk") (EVar "atoms")) (EVar "open")) (EApp (EApp (EApp (EVar "M.insert") (EVar "key")) (ELit LUnit)) (EVar "done"))))))))
 (DTypeSig false "authorityArgs" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "authorityArgs" ((PList)) (EListLit))
-(DFunDef false "authorityArgs" ((PCons (PVar "a") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TAuth" (PVar "q")) () (EBinOp "::" (EApp (EVar "ppMono") (EApp (EVar "TAuth") (EVar "q"))) (EApp (EVar "authorityArgs") (EVar "rest")))) (arm PWild () (EApp (EVar "authorityArgs") (EVar "rest")))))
+(DFunDef false "authorityArgs" ((PVar "args")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "Some") (EApp (EVar "ppMono") (EApp (EVar "TAuth") (EVar "q"))))) (arm PWild () (EVar "None"))))) (EVar "args")))
 (DTypeSig false "varianceAt" (TyFun (TyApp (TyCon "List") (TyCon "Variance")) (TyFun (TyCon "Int") (TyCon "Variance"))))
 (DFunDef false "varianceAt" ((PList) PWild) (EVar "VInv"))
 (DFunDef false "varianceAt" ((PCons (PVar "v") (PVar "rest")) (PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EVar "v") (EApp (EApp (EVar "varianceAt") (EVar "rest")) (EBinOp "-" (EVar "i") (ELit (LInt 1))))))
@@ -397,8 +398,7 @@ varianceTag VInv = "="
 (DTypeSig false "openHead" (TyFun (TyCon "InvocationOps") (TyFun (TyCon "Variance") (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyCon "Walk") (TyCon "Walk"))))))))
 (DFunDef false "openHead" ((PVar "ops") (PVar "pol") (PVar "applied") (PVar "h") (PVar "args") (PCon "Walk" (PVar "atoms") (PVar "open") (PVar "done"))) (EBlock (DoLet false false (PVar "key") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EFieldAccess (EVar "ops") "headKey") (EVar "h")))) (ELit (LString "@"))) (EApp (EVar "$core.display") (EApp (EVar "varianceTag") (EVar "pol")))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ","))) (EApp (EVar "authorityArgs") (EVar "args"))))) (ELit (LString "")))) (DoExpr (EIf (EApp (EApp (EVar "M.has") (EVar "key")) (EVar "done")) (EApp (EApp (EApp (EVar "Walk") (EVar "atoms")) (EVar "open")) (EVar "done")) (EApp (EApp (EApp (EApp (EVar "reachAll") (EVar "ops")) (EVar "pol")) (EApp (EFieldAccess (EVar "ops") "appliedFields") (EVar "applied"))) (EApp (EApp (EApp (EVar "Walk") (EVar "atoms")) (EVar "open")) (EApp (EApp (EApp (EVar "M.insert") (EVar "key")) (ELit LUnit)) (EVar "done"))))))))
 (DTypeSig false "authorityArgs" (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "authorityArgs" ((PList)) (EListLit))
-(DFunDef false "authorityArgs" ((PCons (PVar "a") (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TAuth" (PVar "q")) () (EBinOp "::" (EApp (EVar "ppMono") (EApp (EVar "TAuth") (EVar "q"))) (EApp (EVar "authorityArgs") (EVar "rest")))) (arm PWild () (EApp (EVar "authorityArgs") (EVar "rest")))))
+(DFunDef false "authorityArgs" ((PVar "args")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "a")) (EMatch (EApp (EVar "normalize") (EVar "a")) (arm (PCon "TAuth" (PVar "q")) () (EApp (EVar "Some") (EApp (EVar "ppMono") (EApp (EVar "TAuth") (EVar "q"))))) (arm PWild () (EVar "None"))))) (EVar "args")))
 (DTypeSig false "varianceAt" (TyFun (TyApp (TyCon "List") (TyCon "Variance")) (TyFun (TyCon "Int") (TyCon "Variance"))))
 (DFunDef false "varianceAt" ((PList) PWild) (EVar "VInv"))
 (DFunDef false "varianceAt" ((PCons (PVar "v") (PVar "rest")) (PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EVar "v") (EApp (EApp (EVar "varianceAt") (EVar "rest")) (EBinOp "-" (EVar "i") (ELit (LInt 1))))))

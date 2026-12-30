@@ -1,5 +1,5 @@
 # META
-source_lines=137
+source_lines=136
 stages=DESUGAR,MARK
 # SOURCE
 -- The program's functions as a call site reads them: known names, arities,
@@ -12,12 +12,11 @@ import backend.llvm_emit_types.{
   runtimeLTy
 }
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr(..)}
 import ir.call_modes.{definedArityOf}
 import support.ordmap.{OrdMap, omLookup, omFromNames, omFromPairs, omEmpty}
 import support.symbol_encoding.{encodePair}
-import support.util.{reverseL}
+import support.util.{reverseL, listLen}
 import types.runtime_types.{RuntimeType(..)}
 
 -- The names of the functions the program defines, over those of other units in
@@ -135,7 +134,7 @@ tailWorker e env self ex = match appParts ex
     if isExactCall mode && not (isLocal env f) then
       map
         ((sym, w) => (sym, w, args))
-        (rawWorkerReturning e f (lengthS args) (tailDefineRet self))
+        (rawWorkerReturning e f (listLen args) (tailDefineRet self))
     else
       None
   _ => None
@@ -145,12 +144,11 @@ tailWorker e env self ex = match appParts ex
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TailDefine" false) (mem "Emit" false) (mem "tailDefineRet" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" false) (mem "FnSig" true) (mem "isLocal" false) (mem "RawKind" false) (mem "RawWorker" true) (mem "isRaw32" false) (mem "sameRawKind" false) (mem "runtimeLTy" false))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "definedArityOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig true "installKnownFnMap" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Unit")))))
 (DFunDef false "installKnownFnMap" ((PVar "e") (PVar "fns") (PVar "foreign")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "knownFnMap")) (EApp (EVar "Some") (EApp (EApp (EVar "omFromNames") (EVar "fns")) (EVar "foreign")))))
@@ -175,19 +173,18 @@ tailWorker e env self ex = match appParts ex
 (DTypeSig true "rawWorkerReturning32" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RawWorker")))))))
 (DFunDef false "rawWorkerReturning32" ((PVar "e") (PVar "f") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rawWorkerCall") (EVar "e")) (EVar "f")) (EVar "n"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sym") (PVar "w")) () (EIf (EApp (EVar "isRaw32") (EApp (EVar "rawWorkerRet") (EVar "w"))) (EApp (EVar "Some") (ETuple (EVar "sym") (EVar "w"))) (EVar "None")))))))
 (DTypeSig true "tailWorker" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "TailDefine") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RawWorker") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
-(DFunDef false "tailWorker" ((PVar "e") (PVar "env") (PVar "self") (PVar "ex")) (EMatch (EApp (EVar "appParts") (EVar "ex")) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "mode")) () (EIf (EBinOp "&&" (EApp (EVar "isExactCall") (EVar "mode")) (EApp (EVar "not") (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sym") (PVar "w"))) (ETuple (EVar "sym") (EVar "w") (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "lengthS") (EVar "args"))) (EApp (EVar "tailDefineRet") (EVar "self")))) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DFunDef false "tailWorker" ((PVar "e") (PVar "env") (PVar "self") (PVar "ex")) (EMatch (EApp (EVar "appParts") (EVar "ex")) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "mode")) () (EIf (EBinOp "&&" (EApp (EVar "isExactCall") (EVar "mode")) (EApp (EVar "not") (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")))) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "sym") (PVar "w"))) (ETuple (EVar "sym") (EVar "w") (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "tailDefineRet") (EVar "self")))) (EVar "None"))) (arm PWild () (EVar "None"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "appParts" false) (mem "isExactCall" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_state") ((mem "TailDefine" false) (mem "Emit" false) (mem "tailDefineRet" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" false) (mem "FnSig" true) (mem "isLocal" false) (mem "RawKind" false) (mem "RawWorker" true) (mem "isRaw32" false) (mem "sameRawKind" false) (mem "runtimeLTy" false))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "definedArityOf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig true "installKnownFnMap" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Unit")))))
 (DFunDef false "installKnownFnMap" ((PVar "e") (PVar "fns") (PVar "foreign")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "knownFnMap")) (EApp (EVar "Some") (EApp (EApp (EVar "omFromNames") (EVar "fns")) (EVar "foreign")))))
@@ -212,4 +209,4 @@ tailWorker e env self ex = match appParts ex
 (DTypeSig true "rawWorkerReturning32" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RawWorker")))))))
 (DFunDef false "rawWorkerReturning32" ((PVar "e") (PVar "f") (PVar "n")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "rawWorkerCall") (EVar "e")) (EVar "f")) (EVar "n"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "sym") (PVar "w")) () (EIf (EApp (EVar "isRaw32") (EApp (EVar "rawWorkerRet") (EVar "w"))) (EApp (EVar "Some") (ETuple (EVar "sym") (EVar "w"))) (EVar "None")))))))
 (DTypeSig true "tailWorker" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "TailDefine") (TyFun (TyCon "CExpr") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "RawWorker") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
-(DFunDef false "tailWorker" ((PVar "e") (PVar "env") (PVar "self") (PVar "ex")) (EMatch (EApp (EVar "appParts") (EVar "ex")) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "mode")) () (EIf (EBinOp "&&" (EApp (EVar "isExactCall") (EVar "mode")) (EApp (EVar "not") (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sym") (PVar "w"))) (ETuple (EVar "sym") (EVar "w") (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "lengthS") (EVar "args"))) (EApp (EVar "tailDefineRet") (EVar "self")))) (EVar "None"))) (arm PWild () (EVar "None"))))
+(DFunDef false "tailWorker" ((PVar "e") (PVar "env") (PVar "self") (PVar "ex")) (EMatch (EApp (EVar "appParts") (EVar "ex")) (arm (PTuple (PCon "CVar" (PVar "f") PWild) (PVar "args") (PVar "mode")) () (EIf (EBinOp "&&" (EApp (EVar "isExactCall") (EVar "mode")) (EApp (EVar "not") (EApp (EApp (EVar "isLocal") (EVar "env")) (EVar "f")))) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "sym") (PVar "w"))) (ETuple (EVar "sym") (EVar "w") (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "rawWorkerReturning") (EVar "e")) (EVar "f")) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "tailDefineRet") (EVar "self")))) (EVar "None"))) (arm PWild () (EVar "None"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=608
+source_lines=610
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_solve_givens: the given and assumption store of the solver: registering, scoping and answering
@@ -69,10 +69,12 @@ import map as Map
 -- known vectors are derived on demand, so they cannot disagree.
 export
 predicateSlotIds : List PredicateSlot -> List Int
-predicateSlotIds [] = []
-predicateSlotIds (s :: rest) = match s.psBoundIds
-  [] => predicateSlotIds rest
-  id :: _ => id :: predicateSlotIds rest
+predicateSlotIds slots =
+  filterMap
+    (s => match s.psBoundIds
+      [] => None
+      id :: _ => Some id)
+    slots
 
 -- `idx` is the first-wins index `funPredicateSlotsIdxRef` mirrors from `funPredicateSlotsRef`.
 export
@@ -631,8 +633,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "predicateSlotIds" ((PList)) (EListLit))
-(DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
+(DFunDef false "predicateSlotIds" ((PVar "slots")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EVar "None")) (arm (PCons (PVar "id") PWild) () (EApp (EVar "Some") (EVar "id")))))) (EVar "slots")))
 (DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
 (DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "k")) (EVar "idx")))
 (DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "List") (TyCon "Int")))))
@@ -749,8 +750,7 @@ knownPredicateSlot iface args = PredicateSlot {
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
 (DUse false (UseAlias ("map") "Map"))
 (DTypeSig true "predicateSlotIds" (TyFun (TyApp (TyCon "List") (TyCon "PredicateSlot")) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "predicateSlotIds" ((PList)) (EListLit))
-(DFunDef false "predicateSlotIds" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EApp (EVar "predicateSlotIds") (EVar "rest"))) (arm (PCons (PVar "id") PWild) () (EBinOp "::" (EVar "id") (EApp (EVar "predicateSlotIds") (EVar "rest"))))))
+(DFunDef false "predicateSlotIds" ((PVar "slots")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "s")) (EMatch (EFieldAccess (EVar "s") "psBoundIds") (arm (PList) () (EVar "None")) (arm (PCons (PVar "id") PWild) () (EApp (EVar "Some") (EVar "id")))))) (EVar "slots")))
 (DTypeSig true "lookupPredicateSlots" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PredicateSlot"))))))
 (DFunDef false "lookupPredicateSlots" ((PVar "k") (PVar "idx")) (EApp (EApp (EVar "predicateSlotIndexLookup") (EVar "k")) (EVar "idx")))
 (DTypeSig true "predicateSlotIdsAt" (TyFun (TyCon "String") (TyFun (TyCon "PredicateSlotIndex") (TyApp (TyCon "List") (TyCon "Int")))))

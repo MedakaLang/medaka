@@ -1,5 +1,5 @@
 # META
-source_lines=376
+source_lines=363
 stages=DESUGAR,MARK
 # SOURCE
 -- Heap cells of constructors, records and tuples: allocating one, reading and
@@ -28,17 +28,8 @@ import backend.llvm_emit_state.{gapU, Emit}
 import backend.llvm_emit_text.{withProgramScope, freshLocal, freshReg, emit}
 import backend.llvm_emit_types.{LTy(..), DiscRep(..)}
 import backend.runtime_layout.{optionNoneWord, optionWordStep}
-import backend.trmc_analysis.{lengthS}
-
--- load the header word (field 0, offset 0 — the closure arity) of a boxed cell.
-export
-loadHeader : Emit -> String -> String
-loadHeader e ptrWord =
-  let p = freshReg e
-  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
-  let f = freshReg e
-  emit e "  \{f} = load i64, ptr \{p}"
-  f
+import support.util.{listLen}
+import list.{lookup}
 
 -- allocate a constructor cell {tag, field…}; the field words are already emitted.
 -- Result is the cell pointer as an i64 word, typed LTCon.  A NULLARY constructor
@@ -60,7 +51,7 @@ emitCtorAlloc e name fields = (snd (allocCell e (cellTag e name) fields), LTCon)
 -- Returns the raw pointer, for a later store, and the word.
 export
 allocCell : Emit -> Int -> List String -> (String, String)
-allocCell e header fields = allocCellOf e header (lengthS fields) fields
+allocCell e header fields = allocCellOf e header (listLen fields) fields
 
 -- `allocCell` of a cell of [n] fields of which only the first are given.  The caller
 -- stores the rest: `@mdk_alloc_fields` leaves them unspecified.
@@ -157,7 +148,8 @@ storeFields e p fields0 i0 = go fields0 i0
       emit e "  store i64 \{f}, ptr \{fp}"
       go rest (i + 1)
 
--- load a cell's tag (header word at offset 0) given the cell's pointer word.
+-- load a cell's header word (its tag, or a closure's arity) given the cell's
+-- pointer word.
 export
 loadTag : Emit -> String -> String
 loadTag e ptrWord =
@@ -369,15 +361,10 @@ buildUpdateWords e bw n updates i0 = go i0
       if i >= n then
         []
       else
-        let w = match lookupOrdinal i updates
+        let w = match lookup i updates
           Some newWord => newWord
           None => loadField e bw i
         w :: go (i + 1)
-
-lookupOrdinal : Int -> List (Int, String) -> Option String
-lookupOrdinal _ [] = None
-lookupOrdinal i ((o, w) :: rest) =
-  if o == i then Some w else lookupOrdinal i rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_emit_calls") ((mem "rtLine" false) (mem "i64Ops" false) (mem "symRef" false))))
@@ -387,16 +374,15 @@ lookupOrdinal i ((o, w) :: rest) =
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "withProgramScope" false) (mem "freshLocal" false) (mem "freshReg" false) (mem "emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "DiscRep" true))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "optionNoneWord" false) (mem "optionWordStep" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
-(DTypeSig true "loadHeader" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "loadHeader" ((PVar "e") (PVar "ptrWord")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "ptrWord"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "f") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))) (DoExpr (EVar "f"))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DTypeSig true "emitCtorAlloc" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitCtorAlloc" (PWild (PLit (LString "None")) (PList)) (ETuple (EVar "noneWord") (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PLit (LString "Some")) (PList (PVar "x"))) (ETuple (EApp (EApp (EVar "emitSomeWord") (EVar "e")) (EVar "x")) (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PVar "name") (PList)) (ETuple (EApp (EVar "intToString") (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name")) (ELit (LInt 2))) (ELit (LInt 1)))) (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PVar "name") (PVar "fields")) (ETuple (EApp (EVar "snd") (EApp (EApp (EApp (EVar "allocCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name"))) (EVar "fields"))) (EVar "LTCon")))
 (DTypeSig true "allocCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "allocCell" ((PVar "e") (PVar "header") (PVar "fields")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "header")) (EApp (EVar "lengthS") (EVar "fields"))) (EVar "fields")))
+(DFunDef false "allocCell" ((PVar "e") (PVar "header") (PVar "fields")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "header")) (EApp (EVar "listLen") (EVar "fields"))) (EVar "fields")))
 (DTypeSig true "allocCellOf" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "allocCellOf" ((PVar "e") (PVar "header") (PVar "n") (PVar "fields")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "p")) (ELit (LString "ptr"))) (ELit (LString "mdk_alloc_fields"))) (EApp (EVar "i64Ops") (EListLit (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "header")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFields") (EVar "e")) (EVar "p")) (EVar "fields")) (ELit (LInt 0)))) (DoLet false false (PVar "w") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString " = ptrtoint ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EVar "p") (EVar "w")))))
 (DTypeSig false "noneWord" (TyCon "String"))
@@ -450,10 +436,7 @@ lookupOrdinal i ((o, w) :: rest) =
 (DTypeSig true "emitStoreBarrier" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "emitStoreBarrier" ((PVar "e") (PVar "cell") (PVar "word")) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_gc_wb_val"))) (EListLit (ETuple (ELit (LString "ptr")) (EVar "cell")) (ETuple (ELit (LString "i64")) (EVar "word"))))))
 (DTypeSig true "buildUpdateWords" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "buildUpdateWords" ((PVar "e") (PVar "bw") (PVar "n") (PVar "updates") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "w") (EMatch (EApp (EApp (EVar "lookupOrdinal") (EVar "i")) (EVar "updates")) (arm (PCon "Some" (PVar "newWord")) () (EVar "newWord")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "bw")) (EVar "i"))))) (DoExpr (EBinOp "::" (EVar "w") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "lookupOrdinal" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "lookupOrdinal" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupOrdinal" ((PVar "i") (PCons (PTuple (PVar "o") (PVar "w")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "o") (EVar "i")) (EApp (EVar "Some") (EVar "w")) (EApp (EApp (EVar "lookupOrdinal") (EVar "i")) (EVar "rest"))))
+(DFunDef false "buildUpdateWords" ((PVar "e") (PVar "bw") (PVar "n") (PVar "updates") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "w") (EMatch (EApp (EApp (EVar "lookup") (EVar "i")) (EVar "updates")) (arm (PCon "Some" (PVar "newWord")) () (EVar "newWord")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "bw")) (EVar "i"))))) (DoExpr (EBinOp "::" (EVar "w") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "i0"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "llvm_emit_calls") ((mem "rtLine" false) (mem "i64Ops" false) (mem "symRef" false))))
@@ -463,16 +446,15 @@ lookupOrdinal i ((o, w) :: rest) =
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "withProgramScope" false) (mem "freshLocal" false) (mem "freshReg" false) (mem "emit" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "DiscRep" true))))
 (DUse false (UseGroup ("backend" "runtime_layout") ((mem "optionNoneWord" false) (mem "optionWordStep" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
-(DTypeSig true "loadHeader" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "String"))))
-(DFunDef false "loadHeader" ((PVar "e") (PVar "ptrWord")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = inttoptr i64 "))) (EApp (EVar "$core.display") (EVar "ptrWord"))) (ELit (LString " to ptr"))))) (DoLet false false (PVar "f") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "f"))) (ELit (LString " = load i64, ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))) (DoExpr (EVar "f"))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false))))
 (DTypeSig true "emitCtorAlloc" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitCtorAlloc" (PWild (PLit (LString "None")) (PList)) (ETuple (EVar "noneWord") (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PLit (LString "Some")) (PList (PVar "x"))) (ETuple (EApp (EApp (EVar "emitSomeWord") (EVar "e")) (EVar "x")) (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PVar "name") (PList)) (ETuple (EApp (EVar "intToString") (EBinOp "+" (EBinOp "*" (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name")) (ELit (LInt 2))) (ELit (LInt 1)))) (EVar "LTCon")))
 (DFunDef false "emitCtorAlloc" ((PVar "e") (PVar "name") (PVar "fields")) (ETuple (EApp (EVar "snd") (EApp (EApp (EApp (EVar "allocCell") (EVar "e")) (EApp (EApp (EVar "cellTag") (EVar "e")) (EVar "name"))) (EVar "fields"))) (EVar "LTCon")))
 (DTypeSig true "allocCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String"))))))
-(DFunDef false "allocCell" ((PVar "e") (PVar "header") (PVar "fields")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "header")) (EApp (EVar "lengthS") (EVar "fields"))) (EVar "fields")))
+(DFunDef false "allocCell" ((PVar "e") (PVar "header") (PVar "fields")) (EApp (EApp (EApp (EApp (EVar "allocCellOf") (EVar "e")) (EVar "header")) (EApp (EVar "listLen") (EVar "fields"))) (EVar "fields")))
 (DTypeSig true "allocCellOf" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))))
 (DFunDef false "allocCellOf" ((PVar "e") (PVar "header") (PVar "n") (PVar "fields")) (EBlock (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "p")) (ELit (LString "ptr"))) (ELit (LString "mdk_alloc_fields"))) (EApp (EVar "i64Ops") (EListLit (EApp (EVar "intToString") (EBinOp "*" (ELit (LInt 8)) (EBinOp "+" (EVar "n") (ELit (LInt 1)))))))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  store i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "header")))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFields") (EVar "e")) (EVar "p")) (EVar "fields")) (ELit (LInt 0)))) (DoLet false false (PVar "w") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "w"))) (ELit (LString " = ptrtoint ptr "))) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " to i64"))))) (DoExpr (ETuple (EVar "p") (EVar "w")))))
 (DTypeSig false "noneWord" (TyCon "String"))
@@ -526,7 +508,4 @@ lookupOrdinal i ((o, w) :: rest) =
 (DTypeSig true "emitStoreBarrier" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "emitStoreBarrier" ((PVar "e") (PVar "cell") (PVar "word")) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_gc_wb_val"))) (EListLit (ETuple (ELit (LString "ptr")) (EVar "cell")) (ETuple (ELit (LString "i64")) (EVar "word"))))))
 (DTypeSig true "buildUpdateWords" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))))
-(DFunDef false "buildUpdateWords" ((PVar "e") (PVar "bw") (PVar "n") (PVar "updates") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "w") (EMatch (EApp (EApp (EVar "lookupOrdinal") (EVar "i")) (EVar "updates")) (arm (PCon "Some" (PVar "newWord")) () (EVar "newWord")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "bw")) (EVar "i"))))) (DoExpr (EBinOp "::" (EVar "w") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "i0"))))
-(DTypeSig false "lookupOrdinal" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "lookupOrdinal" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupOrdinal" ((PVar "i") (PCons (PTuple (PVar "o") (PVar "w")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "o") (EVar "i")) (EApp (EVar "Some") (EVar "w")) (EApp (EApp (EVar "lookupOrdinal") (EVar "i")) (EVar "rest"))))
+(DFunDef false "buildUpdateWords" ((PVar "e") (PVar "bw") (PVar "n") (PVar "updates") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EListLit) (EBlock (DoLet false false (PVar "w") (EMatch (EApp (EApp (EVar "lookup") (EVar "i")) (EVar "updates")) (arm (PCon "Some" (PVar "newWord")) () (EVar "newWord")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "bw")) (EVar "i"))))) (DoExpr (EBinOp "::" (EVar "w") (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1))))))))))) (EApp (EVar "go") (EVar "i0"))))

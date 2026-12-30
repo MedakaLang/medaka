@@ -1,5 +1,5 @@
 # META
-source_lines=540
+source_lines=545
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/call_modes.mdk - how each application calls its head: the arity a
@@ -151,8 +151,7 @@ bindPatScope pat s = fold (acc n => omInsert n None acc) s (patBinders pat)
 
 export
 bindPatsScope : List Pat -> CallScope -> CallScope
-bindPatsScope [] s = s
-bindPatsScope (p :: rest) s = bindPatsScope rest (bindPatScope p s)
+bindPatsScope pats scope = fold (acc p => bindPatScope p acc) scope pats
 
 -- A let group's functions, each at its clause pattern count.
 export
@@ -194,7 +193,8 @@ data EtaEnv = EtaEnv {
 -- leaves them different, none of them is expanded.
 export
 etaSaturateProgram : Bool -> CProgram -> CProgram
-etaSaturateProgram = etaSaturateWith False
+etaSaturateProgram whole =
+  etaSaturateWith EtaPass { named = False, whole = whole }
 
 -- The eta pass ahead of the optimising ones, a tail headed by a top-level
 -- function included.  `total = foldl add 0` then takes its container, so a call
@@ -204,15 +204,20 @@ etaSaturateProgram = etaSaturateWith False
 export
 takeTailParams : Bool -> CProgram -> CProgram
 takeTailParams whole prog =
-  etaSaturateWith True whole (etaSaturateWith True whole prog)
+  let pass = EtaPass { named = True, whole = whole }
+  etaSaturateWith pass (etaSaturateWith pass prog)
 
-etaSaturateWith : Bool -> Bool -> CProgram -> CProgram
-etaSaturateWith named whole (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
+-- [named] also expands a tail headed by a top-level function, and [whole] says
+-- the program is a whole one
+data EtaPass = EtaPass { named : Bool, whole : Bool }
+
+etaSaturateWith : EtaPass -> CProgram -> CProgram
+etaSaturateWith pass (prog@(CProgram groups ctors ctorTypes impls mctx facts)) =
   let env = EtaEnv {
     etaArities = programArities prog,
     etaWork = occurrenceWork prog,
-    etaNamed = named,
-    etaWhole = whole,
+    etaNamed = pass.named,
+    etaWhole = pass.whole,
   }
   let expanded = map (ent => (ent, etaEntry env ent)) impls
   let split = splitEntryGroups (map snd expanded) omEmpty omEmpty
@@ -589,18 +594,18 @@ tailStmts tl (st :: rest) = mapStmt (tailExpr False) st :: tailStmts tl rest
 (DTypeSig true "bindPatScope" (TyFun (TyCon "Pat") (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindPatScope" ((PVar "pat") (PVar "s")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "None")) (EVar "acc")))) (EVar "s")) (EApp (EVar "patBinders") (EVar "pat"))))
 (DTypeSig true "bindPatsScope" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
-(DFunDef false "bindPatsScope" ((PList) (PVar "s")) (EVar "s"))
-(DFunDef false "bindPatsScope" ((PCons (PVar "p") (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindPatsScope") (EVar "rest")) (EApp (EApp (EVar "bindPatScope") (EVar "p")) (EVar "s"))))
+(DFunDef false "bindPatsScope" ((PVar "pats") (PVar "scope")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "bindPatScope") (EVar "p")) (EVar "acc")))) (EVar "scope")) (EVar "pats")))
 (DTypeSig true "bindGroupScope" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindGroupScope" ((PList) (PVar "s")) (EVar "s"))
 (DFunDef false "bindGroupScope" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindGroupScope") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "Some") (EApp (EVar "clausesArity") (EVar "clauses")))) (EVar "s"))))
 (DData Private "EtaEnv" () ((variant "EtaEnv" (ConNamed (field "etaArities" (TyCon "ArityEnv")) (field "etaWork" (TyCon "OccurrenceWork")) (field "etaNamed" (TyCon "Bool")) (field "etaWhole" (TyCon "Bool"))))) ())
 (DTypeSig true "etaSaturateProgram" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "etaSaturateProgram" () (EApp (EVar "etaSaturateWith") (EVar "False")))
+(DFunDef false "etaSaturateProgram" ((PVar "whole")) (EApp (EVar "etaSaturateWith") (ERecordCreate "EtaPass" ((fa "named" (EVar "False")) (fa "whole" (EVar "whole"))))))
 (DTypeSig true "takeTailParams" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "takeTailParams" ((PVar "whole") (PVar "prog")) (EApp (EApp (EApp (EVar "etaSaturateWith") (EVar "True")) (EVar "whole")) (EApp (EApp (EApp (EVar "etaSaturateWith") (EVar "True")) (EVar "whole")) (EVar "prog"))))
-(DTypeSig false "etaSaturateWith" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "etaSaturateWith" ((PVar "named") (PVar "whole") (PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog"))) (fa "etaNamed" (EVar "named")) (fa "etaWhole" (EVar "whole"))))) (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EVar "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
+(DFunDef false "takeTailParams" ((PVar "whole") (PVar "prog")) (EBlock (DoLet false false (PVar "pass") (ERecordCreate "EtaPass" ((fa "named" (EVar "True")) (fa "whole" (EVar "whole"))))) (DoExpr (EApp (EApp (EVar "etaSaturateWith") (EVar "pass")) (EApp (EApp (EVar "etaSaturateWith") (EVar "pass")) (EVar "prog"))))))
+(DData Private "EtaPass" () ((variant "EtaPass" (ConNamed (field "named" (TyCon "Bool")) (field "whole" (TyCon "Bool"))))) ())
+(DTypeSig false "etaSaturateWith" (TyFun (TyCon "EtaPass") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "etaSaturateWith" ((PVar "pass") (PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog"))) (fa "etaNamed" (EFieldAccess (EVar "pass") "named")) (fa "etaWhole" (EFieldAccess (EVar "pass") "whole"))))) (DoLet false false (PVar "expanded") (EApp (EApp (EVar "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EVar "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EVar "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig true "takeLambdaParams" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "takeLambdaParams" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "canMiss") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EVar "map") (EApp (EVar "takeBindLambda") (EVar "canMiss"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EVar "impls")) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "takeBindLambda" (TyFun (TyFun (TyCon "Pat") (TyCon "Bool")) (TyFun (TyCon "CBind") (TyCon "CBind"))))
@@ -759,18 +764,18 @@ tailStmts tl (st :: rest) = mapStmt (tailExpr False) st :: tailStmts tl rest
 (DTypeSig true "bindPatScope" (TyFun (TyCon "Pat") (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindPatScope" ((PVar "pat") (PVar "s")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "None")) (EVar "acc")))) (EVar "s")) (EApp (EVar "patBinders") (EVar "pat"))))
 (DTypeSig true "bindPatsScope" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
-(DFunDef false "bindPatsScope" ((PList) (PVar "s")) (EVar "s"))
-(DFunDef false "bindPatsScope" ((PCons (PVar "p") (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindPatsScope") (EVar "rest")) (EApp (EApp (EVar "bindPatScope") (EVar "p")) (EVar "s"))))
+(DFunDef false "bindPatsScope" ((PVar "pats") (PVar "scope")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "bindPatScope") (EVar "p")) (EVar "acc")))) (EVar "scope")) (EVar "pats")))
 (DTypeSig true "bindGroupScope" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyCon "CallScope") (TyCon "CallScope"))))
 (DFunDef false "bindGroupScope" ((PList) (PVar "s")) (EVar "s"))
 (DFunDef false "bindGroupScope" ((PCons (PCon "CBind" (PVar "name") (PVar "clauses") PWild PWild) (PVar "rest")) (PVar "s")) (EApp (EApp (EVar "bindGroupScope") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EVar "Some") (EApp (EVar "clausesArity") (EVar "clauses")))) (EVar "s"))))
 (DData Private "EtaEnv" () ((variant "EtaEnv" (ConNamed (field "etaArities" (TyCon "ArityEnv")) (field "etaWork" (TyCon "OccurrenceWork")) (field "etaNamed" (TyCon "Bool")) (field "etaWhole" (TyCon "Bool"))))) ())
 (DTypeSig true "etaSaturateProgram" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "etaSaturateProgram" () (EApp (EVar "etaSaturateWith") (EVar "False")))
+(DFunDef false "etaSaturateProgram" ((PVar "whole")) (EApp (EVar "etaSaturateWith") (ERecordCreate "EtaPass" ((fa "named" (EVar "False")) (fa "whole" (EVar "whole"))))))
 (DTypeSig true "takeTailParams" (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
-(DFunDef false "takeTailParams" ((PVar "whole") (PVar "prog")) (EApp (EApp (EApp (EVar "etaSaturateWith") (EVar "True")) (EVar "whole")) (EApp (EApp (EApp (EVar "etaSaturateWith") (EVar "True")) (EVar "whole")) (EVar "prog"))))
-(DTypeSig false "etaSaturateWith" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "CProgram") (TyCon "CProgram")))))
-(DFunDef false "etaSaturateWith" ((PVar "named") (PVar "whole") (PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog"))) (fa "etaNamed" (EVar "named")) (fa "etaWhole" (EVar "whole"))))) (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
+(DFunDef false "takeTailParams" ((PVar "whole") (PVar "prog")) (EBlock (DoLet false false (PVar "pass") (ERecordCreate "EtaPass" ((fa "named" (EVar "True")) (fa "whole" (EVar "whole"))))) (DoExpr (EApp (EApp (EVar "etaSaturateWith") (EVar "pass")) (EApp (EApp (EVar "etaSaturateWith") (EVar "pass")) (EVar "prog"))))))
+(DData Private "EtaPass" () ((variant "EtaPass" (ConNamed (field "named" (TyCon "Bool")) (field "whole" (TyCon "Bool"))))) ())
+(DTypeSig false "etaSaturateWith" (TyFun (TyCon "EtaPass") (TyFun (TyCon "CProgram") (TyCon "CProgram"))))
+(DFunDef false "etaSaturateWith" ((PVar "pass") (PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "env") (ERecordCreate "EtaEnv" ((fa "etaArities" (EApp (EVar "programArities") (EVar "prog"))) (fa "etaWork" (EApp (EVar "occurrenceWork") (EVar "prog"))) (fa "etaNamed" (EFieldAccess (EVar "pass") "named")) (fa "etaWhole" (EFieldAccess (EVar "pass") "whole"))))) (DoLet false false (PVar "expanded") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ent")) (ETuple (EVar "ent") (EApp (EApp (EVar "etaEntry") (EVar "env")) (EVar "ent"))))) (EVar "impls"))) (DoLet false false (PVar "split") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "expanded"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoLet false false (PVar "merged") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "pickMerged") (EVar "env")) (EVar "split"))) (EVar "expanded"))) (DoLet false false (PVar "stillSplit") (EApp (EApp (EApp (EVar "splitEntryGroups") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "merged"))) (EVar "omEmpty")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "etaBind") (EVar "env"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EApp (EApp (EMethodRef "map") (EApp (EVar "keepWholeGroup") (EVar "stillSplit"))) (EVar "merged"))) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig true "takeLambdaParams" (TyFun (TyCon "CProgram") (TyCon "CProgram")))
 (DFunDef false "takeLambdaParams" ((PAs "prog" (PCon "CProgram" (PVar "groups") (PVar "ctors") (PVar "ctorTypes") (PVar "impls") (PVar "mctx") (PVar "facts")))) (EBlock (DoLet false false (PVar "canMiss") (EApp (EVar "patCanMiss") (EApp (EVar "planConstructors") (EVar "prog")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CProgram") (EApp (EApp (EMethodRef "map") (EApp (EVar "takeBindLambda") (EVar "canMiss"))) (EVar "groups"))) (EVar "ctors")) (EVar "ctorTypes")) (EVar "impls")) (EVar "mctx")) (EVar "facts")))))
 (DTypeSig false "takeBindLambda" (TyFun (TyFun (TyCon "Pat") (TyCon "Bool")) (TyFun (TyCon "CBind") (TyCon "CBind"))))

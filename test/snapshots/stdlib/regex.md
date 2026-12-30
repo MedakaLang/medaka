@@ -1,5 +1,5 @@
 # META
-source_lines=2232
+source_lines=2207
 stages=DESUGAR,MARK
 # SOURCE
 {- | Regular expressions, matched in linear time.
@@ -78,7 +78,7 @@ import string.{
   sliceClamped,
   toChars,
 }
-import char.{isDigit}
+import char.{isDigit, toDigit}
 import u8 as U8
 
 -- # Types
@@ -380,43 +380,38 @@ skip2 st v =
 
 -- Leading (?ims) groups, read before parsing because the flags they set are
 -- fixed for the whole pattern.  Returns the offset the pattern proper starts
--- at plus the three flags.
-scanFlags : Array Char -> Int -> Bool -> Bool -> Bool -> (Int, Bool, Bool, Bool)
-scanFlags cs i fold multi dotAll =
+-- at plus the flags.
+data Flags = Flags { fold : Bool, multi : Bool, dotAll : Bool }
+
+scanFlags : Array Char -> Int -> Flags -> (Int, Flags)
+scanFlags cs i flags =
   if i + 2 < arrayLength cs
     && arrayGetUnsafe i cs == '('
     && arrayGetUnsafe (i + 1) cs == '?'
     && isFlagChar
-      (arrayGetUnsafe
-        (i + 2)
-        cs) then match scanFlagChars cs (i + 2) fold multi dotAll
-    None => (i, fold, multi, dotAll)
-    Some (j, f2, m2, s2) => scanFlags cs j f2 m2 s2
+      (arrayGetUnsafe (i + 2) cs) then match scanFlagChars cs (i + 2) flags
+    None => (i, flags)
+    Some (j, more) => scanFlags cs j more
   else
-    (i, fold, multi, dotAll)
+    (i, flags)
 
 isFlagChar : Char -> Bool
 isFlagChar c = c == 'i' || c == 'm' || c == 's'
 
-scanFlagChars : Array Char ->
-  Int ->
-  Bool ->
-  Bool ->
-  Bool ->
-  Option (Int, Bool, Bool, Bool)
-scanFlagChars cs k fold multi dotAll =
+scanFlagChars : Array Char -> Int -> Flags -> Option (Int, Flags)
+scanFlagChars cs k flags =
   if k >= arrayLength cs then
     None
   else
     let c = arrayGetUnsafe k cs
     if c == 'i' then
-      scanFlagChars cs (k + 1) True multi dotAll
+      scanFlagChars cs (k + 1) Flags { flags | fold = True }
     else if c == 'm' then
-      scanFlagChars cs (k + 1) fold True dotAll
+      scanFlagChars cs (k + 1) Flags { flags | multi = True }
     else if c == 's' then
-      scanFlagChars cs (k + 1) fold multi True
+      scanFlagChars cs (k + 1) Flags { flags | dotAll = True }
     else if c == ')' then
-      Some (k + 1, fold, multi, dotAll)
+      Some (k + 1, flags)
     else
       None
 
@@ -721,25 +716,13 @@ hexGo st n acc =
     None =>
       failAt st "incomplete hexadecimal escape"
       None
-    Some c => match hexValue c
+    Some c => match toDigit c
       None =>
         failAt st "incomplete hexadecimal escape"
         None
       Some v =>
         advance st
         hexGo st (n - 1) (acc * 16 + v)
-
-hexValue : Char -> Option Int
-hexValue c =
-  let n = charCode c
-  if n >= 48 && n <= 57 then
-    Some (n - 48)
-  else if n >= 97 && n <= 102 then
-    Some (n - 87)
-  else if n >= 65 && n <= 70 then
-    Some (n - 55)
-  else
-    None
 
 -- `\u{HEX}`, and `\x{HEX}` as RE2 spells it; [letter] names the escape in
 -- the messages.
@@ -774,7 +757,7 @@ braceHexGo st letter = go
         None =>
           failAt st "\\\{letter}{ is missing its closing brace"
           None
-        Some c => match hexValue c
+        Some c => match toDigit c
           None =>
             failAt st "\\\{letter}{ is missing its closing brace"
             None
@@ -1237,22 +1220,17 @@ flagSet rs negated flags =
 codesOf : String -> Array Char
 codesOf s = toChars s
 
+-- Whether a match may be any span of the subject, or must be all of it.
+data Anchoring = Anywhere | Whole deriving (Eq)
+
 searchFrom : Regex ->
   Array Char ->
   Int ->
-  Bool ->
-  Bool ->
+  Anchoring ->
   Ref Int ->
   Option (Array Int)
-searchFrom re codes startAt anchorStart anchorEnd steps =
-  searchWindow
-    re
-    codes
-    (0, arrayLength codes)
-    startAt
-    anchorStart
-    anchorEnd
-    steps
+searchFrom re codes startAt anchoring steps =
+  searchWindow re codes (0, arrayLength codes) startAt anchoring steps
 
 -- `^`, `$` and `\b` mean the ends of the WINDOW, not of the buffer, so a
 -- slice grades the same as that slice standing alone.
@@ -1260,15 +1238,14 @@ searchWindow : Regex ->
   Array Char ->
   (Int, Int) ->
   Int ->
-  Bool ->
-  Bool ->
+  Anchoring ->
   Ref Int ->
   Option (Array Int)
-searchWindow re codes window startAt anchorStart anchorEnd steps =
+searchWindow re codes window startAt anchoring steps =
   vmSearch
-    (newVm re codes window anchorEnd steps)
+    (newVm re codes window (anchoring == Whole) steps)
     startAt
-    (anchorStart || startsAtBol re)
+    (anchoring == Whole || startsAtBol re)
 
 newVm : Regex -> Array Char -> (Int, Int) -> Bool -> Ref Int -> Vm
 newVm re codes (lo, hi) anchorEnd steps =
@@ -1436,7 +1413,7 @@ atOffsets offsets slots = arrayMakeWith (arrayLength slots) (i =>
 findSteps : Regex -> String -> Int
 findSteps re s =
   let steps = Ref 0
-  match searchFrom re (codesOf s) 0 False False steps
+  match searchFrom re (codesOf s) 0 Anywhere steps
     -- Only the count threaded through `steps` matters, found or not.
     None => !steps
     Some _ => !steps
@@ -1491,14 +1468,12 @@ lacksRequiredBytes re bytes start end = lacksFrom start re.requiredBytes
       None => True
       Some at => lacksFrom (at + B.length lit) rest
 
-matchOnce : Regex -> String -> Int -> Bool -> Bool -> Option Match
-matchOnce re s startAt anchorStart anchorEnd =
+matchOnce : Regex -> String -> Int -> Anchoring -> Option Match
+matchOnce re s startAt anchoring =
   if lacksRequired re s then
     None
   else
-    map
-      (mkMatch re s)
-      (searchFrom re (codesOf s) startAt anchorStart anchorEnd (Ref 0))
+    map (mkMatch re s) (searchFrom re (codesOf s) startAt anchoring (Ref 0))
 
 -- # Compiling a pattern
 
@@ -1512,7 +1487,8 @@ export
 compile : String -> Result RegexError Regex
 compile pattern =
   let cs = toChars pattern
-  let (start, fold, multi, dotAll) = scanFlags cs 0 False False False
+  let noFlags = Flags { fold = False, multi = False, dotAll = False }
+  let (start, Flags { fold, multi, dotAll }) = scanFlags cs 0 noFlags
   let st = PState {
     pat = cs,
     pos = Ref start,
@@ -1666,7 +1642,7 @@ export
 isMatch : Regex -> String -> Bool
 isMatch re s =
   not (lacksRequired re s)
-    && isSome (searchFrom re (codesOf s) 0 False False (Ref 0))
+    && isSome (searchFrom re (codesOf s) 0 Anywhere (Ref 0))
 
 {- | Whether the pattern matches the whole subject.
 
@@ -1680,8 +1656,7 @@ isMatch re s =
 export
 isFullMatch : Regex -> String -> Bool
 isFullMatch re s =
-  not (lacksRequired re s)
-    && isSome (searchFrom re (codesOf s) 0 True True (Ref 0))
+  not (lacksRequired re s) && isSome (searchFrom re (codesOf s) 0 Whole (Ref 0))
 
 {- | The leftmost match, or `None` when the pattern does not match.
 
@@ -1691,7 +1666,7 @@ isFullMatch re s =
    None -}
 export
 find : Regex -> String -> Option Match
-find re s = matchOnce re s 0 False False
+find re s = matchOnce re s 0 Anywhere
 
 -- Leftmost-first, not leftmost-longest: the alternation's order decides.
 -- > map (m => (m : Match).text) (find (compileOrPanic "a|ab") "ab")
@@ -1758,7 +1733,7 @@ searchGrowing re s n lo skip w0 = go w0
    None -}
 export
 fullMatch : Regex -> String -> Option Match
-fullMatch re s = matchOnce re s 0 True True
+fullMatch re s = matchOnce re s 0 Whole
 
 {- | Every match, left to right, none of them overlapping.
 
@@ -1841,7 +1816,7 @@ isFullMatchBytes start end re bytes =
   else
     let (lo, hi) = clampWindow (B.length bytes) start end
     let (codes, _) = windowCodes bytes lo hi hi
-    isSome (searchWindow re codes (0, arrayLength codes) 0 True True (Ref 0))
+    isSome (searchWindow re codes (0, arrayLength codes) 0 Whole (Ref 0))
 
 -- An out-of-range window is shorter, never a panic, and an empty one matches
 -- only a pattern that can match nothing.
@@ -2240,7 +2215,7 @@ spansOrdered (m :: rest) floor =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
-(DUse false (UseGroup ("char") ((mem "isDigit" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "toDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Regex" () ((variant "Regex" (ConNamed (field "src" (TyCon "String")) (field "prog" (TyApp (TyCon "Array") (TyCon "Inst"))) (field "ngroups" (TyCon "Int")) (field "multiline" (TyCon "Bool")) (field "required" (TyApp (TyCon "List") (TyCon "String"))) (field "requiredBytes" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "leading" (TyApp (TyCon "Array") (TyCon "Bool")))))) ())
 (DData Public "RegexError" () ((variant "RegexError" (ConNamed (field "message" (TyCon "String")) (field "position" (TyCon "Int"))))) ())
@@ -2362,12 +2337,13 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "failAt" ((PVar "st") (PVar "message")) (EMatch (EUnOp "!" (EFieldAccess (EVar "st") "perr")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "perr")) (EApp (EVar "Some") (ERecordCreate "RegexError" ((fa "message" (EVar "message")) (fa "position" (EUnOp "!" (EFieldAccess (EVar "st") "pos"))))))))))
 (DTypeSig false "skip2" (TyFun (TyCon "PState") (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "skip2" ((PVar "st") (PVar "v")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "v"))))
-(DTypeSig false "scanFlags" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Bool"))))))))
-(DFunDef false "scanFlags" ((PVar "cs") (PVar "i") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "(")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "?")))) (EApp (EVar "isFlagChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "fold")) (EVar "multi")) (EVar "dotAll")) (arm (PCon "None") () (ETuple (EVar "i") (EVar "fold") (EVar "multi") (EVar "dotAll"))) (arm (PCon "Some" (PTuple (PVar "j") (PVar "f2") (PVar "m2") (PVar "s2"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (EVar "j")) (EVar "f2")) (EVar "m2")) (EVar "s2")))) (ETuple (EVar "i") (EVar "fold") (EVar "multi") (EVar "dotAll"))))
+(DData Private "Flags" () ((variant "Flags" (ConNamed (field "fold" (TyCon "Bool")) (field "multi" (TyCon "Bool")) (field "dotAll" (TyCon "Bool"))))) ())
+(DTypeSig false "scanFlags" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Flags") (TyTuple (TyCon "Int") (TyCon "Flags"))))))
+(DFunDef false "scanFlags" ((PVar "cs") (PVar "i") (PVar "flags")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "(")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "?")))) (EApp (EVar "isFlagChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EMatch (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "flags")) (arm (PCon "None") () (ETuple (EVar "i") (EVar "flags"))) (arm (PCon "Some" (PTuple (PVar "j") (PVar "more"))) () (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (EVar "j")) (EVar "more")))) (ETuple (EVar "i") (EVar "flags"))))
 (DTypeSig false "isFlagChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isFlagChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EBinOp "==" (EVar "c") (ELit (LChar "m")))) (EBinOp "==" (EVar "c") (ELit (LChar "s")))))
-(DTypeSig false "scanFlagChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Bool")))))))))
-(DFunDef false "scanFlagChars" ((PVar "cs") (PVar "k") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "None") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "True")) (EVar "multi")) (EVar "dotAll")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "m"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "fold")) (EVar "True")) (EVar "dotAll")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "fold")) (EVar "multi")) (EVar "True")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "fold") (EVar "multi") (EVar "dotAll"))) (EVar "None")))))))))
+(DTypeSig false "scanFlagChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Flags") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Flags")))))))
+(DFunDef false "scanFlagChars" ((PVar "cs") (PVar "k") (PVar "flags")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "None") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "fold" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "m"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "multi" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "dotAll" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "flags"))) (EVar "None")))))))))
 (DTypeSig false "parseAlt" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseAlt" ((PVar "st")) (EApp (EApp (EVar "parseAltMore") (EVar "st")) (EApp (EVar "parseCat") (EVar "st"))))
 (DTypeSig false "parseAltMore" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyCon "Node"))))
@@ -2423,13 +2399,11 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "hexCode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "hexCode" ((PVar "st") (PVar "n")) (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EVar "n")) (ELit (LInt 0))))
 (DTypeSig false "hexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
-(DTypeSig false "hexValue" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "hexValue" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EVar "None")))))))
+(DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "toDigit") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
 (DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "braceHexCode" ((PVar "st") (PVar "letter")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString " must be followed by a braced hexadecimal codepoint"))))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EVar "letter")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
 (DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
+(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "toDigit") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
 (DTypeSig false "parseSet" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EApp (EVar "leadingBracket") (EVar "st")))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
 (DTypeSig false "setNegated" (TyFun (TyCon "PState") (TyCon "Bool")))
@@ -2508,10 +2482,12 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "flagSet" ((PVar "rs") (PVar "negated") (PVar "flags")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "c")) (EIf (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EVar "c")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "c")) (EVar "True")) (EVar "flags")) (ELit LUnit)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 127)) true))) (DoExpr (EIf (EBinOp "||" (EVar "negated") (EApp (EApp (EVar "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "rs"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 128))) (EVar "True")) (EVar "flags")) (ELit LUnit)))))
 (DTypeSig false "codesOf" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DFunDef false "codesOf" ((PVar "s")) (EApp (EVar "toChars") (EVar "s")))
-(DTypeSig false "searchFrom" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
-(DFunDef false "searchFrom" ((PVar "re") (PVar "codes") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd") (PVar "steps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "startAt")) (EVar "anchorStart")) (EVar "anchorEnd")) (EVar "steps")))
-(DTypeSig false "searchWindow" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))))))
-(DFunDef false "searchWindow" ((PVar "re") (PVar "codes") (PVar "window") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd") (PVar "steps")) (EApp (EApp (EApp (EVar "vmSearch") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (EVar "window")) (EVar "anchorEnd")) (EVar "steps"))) (EVar "startAt")) (EBinOp "||" (EVar "anchorStart") (EApp (EVar "startsAtBol") (EVar "re")))))
+(DData Private "Anchoring" () ((variant "Anywhere" (ConPos)) (variant "Whole" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Anchoring")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Anywhere") (PCon "Anywhere")) () (EVar "True")) (arm (PTuple (PCon "Whole") (PCon "Whole")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "searchFrom" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))))
+(DFunDef false "searchFrom" ((PVar "re") (PVar "codes") (PVar "startAt") (PVar "anchoring") (PVar "steps")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "startAt")) (EVar "anchoring")) (EVar "steps")))
+(DTypeSig false "searchWindow" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
+(DFunDef false "searchWindow" ((PVar "re") (PVar "codes") (PVar "window") (PVar "startAt") (PVar "anchoring") (PVar "steps")) (EApp (EApp (EApp (EVar "vmSearch") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (EVar "window")) (EBinOp "==" (EVar "anchoring") (EVar "Whole"))) (EVar "steps"))) (EVar "startAt")) (EBinOp "||" (EBinOp "==" (EVar "anchoring") (EVar "Whole")) (EApp (EVar "startsAtBol") (EVar "re")))))
 (DTypeSig false "newVm" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Vm")))))))
 (DFunDef false "newVm" ((PVar "re") (PVar "codes") (PTuple (PVar "lo") (PVar "hi")) (PVar "anchorEnd") (PVar "steps")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EFieldAccess (EVar "re") "prog"))) (DoExpr (ERecordCreate "Vm" ((fa "prog" (EFieldAccess (EVar "re") "prog")) (fa "codes" (EVar "codes")) (fa "subjStart" (EVar "lo")) (fa "subjEnd" (EVar "hi")) (fa "multi" (EFieldAccess (EVar "re") "multiline")) (fa "anchorEnd" (EVar "anchorEnd")) (fa "steps" (EVar "steps")) (fa "found" (EApp (EVar "Ref") (EVar "None"))) (fa "leading" (EFieldAccess (EVar "re") "leading")) (fa "blank" (EApp (EApp (EVar "arrayMake") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EFieldAccess (EVar "re") "ngroups") (ELit (LInt 1))))) (EUnOp "-" (ELit (LInt 1))))) (fa "current" (EApp (EVar "newThreads") (EVar "n"))) (fa "next" (EApp (EVar "newThreads") (EVar "n"))) (fa "reachedEnd" (EApp (EVar "Ref") (EVar "False"))))))))
 (DTypeSig false "startsAtBol" (TyFun (TyCon "Regex") (TyCon "Bool")))
@@ -2545,7 +2521,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "atOffsets" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "atOffsets" ((PVar "offsets") (PVar "slots")) (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "slots"))) (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "slot") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "slots"))) (DoExpr (EIf (EBinOp "<" (EVar "slot") (ELit (LInt 0))) (EVar "slot") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "slot")) (EVar "offsets"))))))))
 (DTypeSig false "findSteps" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "findSteps" ((PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "steps") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EVar "steps")) (arm (PCon "None") () (EUnOp "!" (EVar "steps"))) (arm (PCon "Some" PWild) () (EUnOp "!" (EVar "steps")))))))
+(DFunDef false "findSteps" ((PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "steps") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Anywhere")) (EVar "steps")) (arm (PCon "None") () (EUnOp "!" (EVar "steps"))) (arm (PCon "Some" PWild) () (EUnOp "!" (EVar "steps")))))))
 (DTypeSig false "mkMatchWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatchWith" ((PVar "textOf") (PVar "re") (PVar "slots")) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoExpr (ERecordCreate "Match" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi"))) (fa "groups" (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (ELit (LInt 1)))))))))
 (DTypeSig false "groupsOfWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))))))))
@@ -2556,10 +2532,10 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "lacksRequired" ((PVar "re") (PVar "s")) (EApp (EApp (EVar "any") (ELam ((PVar "lit")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "lit")) (EVar "s"))))) (EFieldAccess (EVar "re") "required")))
 (DTypeSig false "lacksRequiredBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "lacksRequiredBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (ELetGroup ((lgb "lacksFrom" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "from") (PCons (PVar "lit") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (EVar "from")) (EVar "end")) (EVar "lit")) (EVar "bytes")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EVar "lacksFrom") (EBinOp "+" (EVar "at") (EApp (EVar "B.length") (EVar "lit")))) (EVar "rest"))))))) (EApp (EApp (EVar "lacksFrom") (EVar "start")) (EFieldAccess (EVar "re") "requiredBytes"))))
-(DTypeSig false "matchOnce" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Match"))))))))
-(DFunDef false "matchOnce" ((PVar "re") (PVar "s") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EVar "None") (EApp (EApp (EVar "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (EVar "startAt")) (EVar "anchorStart")) (EVar "anchorEnd")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DTypeSig false "matchOnce" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyApp (TyCon "Option") (TyCon "Match")))))))
+(DFunDef false "matchOnce" ((PVar "re") (PVar "s") (PVar "startAt") (PVar "anchoring")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EVar "None") (EApp (EApp (EVar "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (EVar "startAt")) (EVar "anchoring")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "compile" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "RegexError")) (TyCon "Regex"))))
-(DFunDef false "compile" ((PVar "pattern")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "toChars") (EVar "pattern"))) (DoLet false false (PTuple (PVar "start") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EVar "False"))) (DoLet false false (PVar "st") (ERecordCreate "PState" ((fa "pat" (EVar "cs")) (fa "pos" (EApp (EVar "Ref") (EVar "start"))) (fa "ngroups" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "perr" (EApp (EVar "Ref") (EVar "None"))) (fa "fold" (EVar "fold")) (fa "dotAll" (EVar "dotAll"))))) (DoLet false false (PVar "node") (EApp (EVar "parseAlt") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "finishCompile") (EVar "st")) (EVar "node")) (EVar "pattern")) (EVar "multi")))))
+(DFunDef false "compile" ((PVar "pattern")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "toChars") (EVar "pattern"))) (DoLet false false (PVar "noFlags") (ERecordCreate "Flags" ((fa "fold" (EVar "False")) (fa "multi" (EVar "False")) (fa "dotAll" (EVar "False"))))) (DoLet false false (PTuple (PVar "start") (PRec "Flags" ((rf "fold" None) (rf "multi" None) (rf "dotAll" None)) false)) (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (ELit (LInt 0))) (EVar "noFlags"))) (DoLet false false (PVar "st") (ERecordCreate "PState" ((fa "pat" (EVar "cs")) (fa "pos" (EApp (EVar "Ref") (EVar "start"))) (fa "ngroups" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "perr" (EApp (EVar "Ref") (EVar "None"))) (fa "fold" (EVar "fold")) (fa "dotAll" (EVar "dotAll"))))) (DoLet false false (PVar "node") (EApp (EVar "parseAlt") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "finishCompile") (EVar "st")) (EVar "node")) (EVar "pattern")) (EVar "multi")))))
 (DTypeSig false "finishCompile" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "RegexError")) (TyCon "Regex")))))))
 (DFunDef false "finishCompile" ((PVar "st") (PVar "node") (PVar "pattern") (PVar "multi")) (EMatch (EUnOp "!" (EFieldAccess (EVar "st") "perr")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EIf (EApp (EVar "not") (EApp (EVar "atEnd") (EVar "st"))) (EApp (EVar "Err") (ERecordCreate "RegexError" ((fa "message" (ELit (LString "unbalanced closing )"))) (fa "position" (EUnOp "!" (EFieldAccess (EVar "st") "pos")))))) (EBlock (DoLet false false (PVar "insts") (EBinOp "++" (EApp (EApp (EVar "compileNode") (EVar "node")) (ELit (LInt 0))) (EListLit (EVar "IMatch")))) (DoExpr (EIf (EBinOp ">" (EApp (EVar "length") (EVar "insts")) (EVar "progCap")) (EApp (EVar "Err") (ERecordCreate "RegexError" ((fa "message" (ELit (LString "pattern compiles to more than 20000 instructions"))) (fa "position" (ELit (LInt 0)))))) (EBlock (DoLet false false (PVar "runs") (EApp (EVar "requiredRuns") (EVar "node"))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "Regex" ((fa "src" (EVar "pattern")) (fa "prog" (EApp (EVar "arrayFromList") (EVar "insts"))) (fa "ngroups" (EUnOp "!" (EFieldAccess (EVar "st") "ngroups"))) (fa "multiline" (EVar "multi")) (fa "required" (EApp (EApp (EVar "filterMap") (EVar "requiredAsString")) (EVar "runs"))) (fa "requiredBytes" (EApp (EApp (EVar "filterMap") (EVar "requiredAsBytes")) (EVar "runs"))) (fa "leading" (EApp (EVar "leadingCodes") (EApp (EVar "arrayFromList") (EVar "insts"))))))))))))))))
 (DTypeSig true "compileOrPanic" (TyFun (TyCon "String") (TyCon "Regex")))
@@ -2573,11 +2549,11 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "isMeta" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isMeta" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "*")))) (EBinOp "==" (EVar "c") (ELit (LChar "?")))) (EBinOp "==" (EVar "c") (ELit (LChar "(")))) (EBinOp "==" (EVar "c") (ELit (LChar ")")))) (EBinOp "==" (EVar "c") (ELit (LChar "|")))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EBinOp "==" (EVar "c") (ELit (LChar "^")))) (EBinOp "==" (EVar "c") (ELit (LChar "$")))))
 (DTypeSig true "isMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "isMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Anywhere")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "isFullMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isFullMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "isFullMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Whole")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "find" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
-(DFunDef false "find" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "False")) (EVar "False")))
+(DFunDef false "find" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "Anywhere")))
 (DTypeSig true "findFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match"))))))
 (DFunDef false "findFrom" ((PVar "from") (PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "at") (EApp (EApp (EVar "max") (ELit (LInt 0))) (EApp (EApp (EVar "min") (EVar "from")) (EVar "n")))) (DoExpr (EIf (EApp (EApp (EVar "any") (ELam ((PVar "lit")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "at")) (EVar "lit")) (EVar "s"))))) (EFieldAccess (EVar "re") "required")) (EVar "None") (EIf (EBinOp "==" (EVar "at") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchGrowing") (EVar "re")) (EVar "s")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "firstWindow")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchGrowing") (EVar "re")) (EVar "s")) (EVar "n")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (ELit (LInt 1))) (EVar "firstWindow")))))))
 (DTypeSig false "firstWindow" (TyCon "Int"))
@@ -2585,13 +2561,13 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "searchGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))
 (DFunDef false "searchGrowing" ((PVar "re") (PVar "s") (PVar "n") (PVar "lo") (PVar "skip") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EVar "min") (EVar "n")) (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "skip")) (EVar "w")))) (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "s")))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "skip")) (EApp (EVar "startsAtBol") (EVar "re")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "hi") (EVar "n")) (EUnOp "!" (EFieldAccess (EVar "vm") "reachedEnd"))) (EApp (EVar "go") (EBinOp "*" (ELit (LInt 2)) (EVar "w"))) (EApp (EApp (EVar "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "shiftSlots") (EVar "lo")) (EVar "slots"))))) (EVar "found")))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig true "fullMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
-(DFunDef false "fullMatch" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "True")) (EVar "True")))
+(DFunDef false "fullMatch" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "Whole")))
 (DTypeSig true "findAll" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Match")))))
 (DFunDef false "findAll" ((PVar "re") (PVar "s")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EListLit) (EBlock (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EVar "s"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))
 (DTypeSig false "findAllGo" (TyFun (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")) (TyFun (TyCon "Vm") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyApp (TyCon "List") (TyCon "Match")))))))))
 (DFunDef false "findAllGo" ((PVar "build") (PVar "vm") (PVar "anchorStart") (PVar "pos0") (PVar "prevEnd0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "prevEnd") (PVar "acc")) (EIf (EBinOp ">" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EVar "acc") (EMatch (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "pos")) (EVar "anchorStart")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "slots")) () (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoLet false false (PVar "keep") (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "==" (EVar "lo") (EVar "prevEnd"))))) (DoLet false false (PVar "next") (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))) (EVar "hi"))) (DoLet false false (PVar "acc2") (EIf (EVar "keep") (EBinOp "::" (EApp (EVar "build") (EVar "slots")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "hi")) (EVar "acc2")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "prevEnd0")) (EVar "acc0"))))
 (DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyCon "Bool"))))))
-(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
+(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "Whole")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
 (DTypeSig true "findBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match")))))))
 (DFunDef false "findBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
 (DTypeSig false "searchBytesGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))
@@ -2641,7 +2617,7 @@ spansOrdered (m :: rest) floor =
 (DUse false (UseAlias ("bytes") "B"))
 (DUse false (UseGroup ("list") ((mem "get" false) (mem "reverse" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "fromChars" false) (mem "fromUtf8" false) (mem "indexOfFrom" false) (mem "repeat" false) (mem "sliceClamped" false) (mem "toChars" false))))
-(DUse false (UseGroup ("char") ((mem "isDigit" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false) (mem "toDigit" false))))
 (DUse false (UseAlias ("u8") "U8"))
 (DData Abstract "Regex" () ((variant "Regex" (ConNamed (field "src" (TyCon "String")) (field "prog" (TyApp (TyCon "Array") (TyCon "Inst"))) (field "ngroups" (TyCon "Int")) (field "multiline" (TyCon "Bool")) (field "required" (TyApp (TyCon "List") (TyCon "String"))) (field "requiredBytes" (TyApp (TyCon "List") (TyCon "Bytes"))) (field "leading" (TyApp (TyCon "Array") (TyCon "Bool")))))) ())
 (DData Public "RegexError" () ((variant "RegexError" (ConNamed (field "message" (TyCon "String")) (field "position" (TyCon "Int"))))) ())
@@ -2763,12 +2739,13 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "failAt" ((PVar "st") (PVar "message")) (EMatch (EUnOp "!" (EFieldAccess (EVar "st") "perr")) (arm (PCon "Some" PWild) () (ELit LUnit)) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "st") "perr")) (EApp (EVar "Some") (ERecordCreate "RegexError" ((fa "message" (EVar "message")) (fa "position" (EUnOp "!" (EFieldAccess (EVar "st") "pos"))))))))))
 (DTypeSig false "skip2" (TyFun (TyCon "PState") (TyFun (TyVar "a") (TyVar "a"))))
 (DFunDef false "skip2" ((PVar "st") (PVar "v")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EVar "v"))))
-(DTypeSig false "scanFlags" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Bool"))))))))
-(DFunDef false "scanFlags" ((PVar "cs") (PVar "i") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "(")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "?")))) (EApp (EVar "isFlagChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EMethodRef "fold")) (EVar "multi")) (EVar "dotAll")) (arm (PCon "None") () (ETuple (EVar "i") (EMethodRef "fold") (EVar "multi") (EVar "dotAll"))) (arm (PCon "Some" (PTuple (PVar "j") (PVar "f2") (PVar "m2") (PVar "s2"))) () (EApp (EApp (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (EVar "j")) (EVar "f2")) (EVar "m2")) (EVar "s2")))) (ETuple (EVar "i") (EMethodRef "fold") (EVar "multi") (EVar "dotAll"))))
+(DData Private "Flags" () ((variant "Flags" (ConNamed (field "fold" (TyCon "Bool")) (field "multi" (TyCon "Bool")) (field "dotAll" (TyCon "Bool"))))) ())
+(DTypeSig false "scanFlags" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Flags") (TyTuple (TyCon "Int") (TyCon "Flags"))))))
+(DFunDef false "scanFlags" ((PVar "cs") (PVar "i") (PVar "flags")) (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "<" (EBinOp "+" (EVar "i") (ELit (LInt 2))) (EApp (EVar "arrayLength") (EVar "cs"))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs")) (ELit (LChar "(")))) (EBinOp "==" (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "cs")) (ELit (LChar "?")))) (EApp (EVar "isFlagChar") (EApp (EApp (EVar "arrayGetUnsafe") (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "cs")))) (EMatch (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "i") (ELit (LInt 2)))) (EVar "flags")) (arm (PCon "None") () (ETuple (EVar "i") (EVar "flags"))) (arm (PCon "Some" (PTuple (PVar "j") (PVar "more"))) () (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (EVar "j")) (EVar "more")))) (ETuple (EVar "i") (EVar "flags"))))
 (DTypeSig false "isFlagChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isFlagChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EBinOp "==" (EVar "c") (ELit (LChar "m")))) (EBinOp "==" (EVar "c") (ELit (LChar "s")))))
-(DTypeSig false "scanFlagChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Bool") (TyCon "Bool") (TyCon "Bool")))))))))
-(DFunDef false "scanFlagChars" ((PVar "cs") (PVar "k") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "None") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVar "True")) (EVar "multi")) (EVar "dotAll")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "m"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EMethodRef "fold")) (EVar "True")) (EVar "dotAll")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EMethodRef "fold")) (EVar "multi")) (EVar "True")) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EMethodRef "fold") (EVar "multi") (EVar "dotAll"))) (EVar "None")))))))))
+(DTypeSig false "scanFlagChars" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Flags") (TyApp (TyCon "Option") (TyTuple (TyCon "Int") (TyCon "Flags")))))))
+(DFunDef false "scanFlagChars" ((PVar "cs") (PVar "k") (PVar "flags")) (EIf (EBinOp ">=" (EVar "k") (EApp (EVar "arrayLength") (EVar "cs"))) (EVar "None") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "k")) (EVar "cs"))) (DoExpr (EIf (EBinOp "==" (EVar "c") (ELit (LChar "i"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "fold" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "m"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "multi" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar "s"))) (EApp (EApp (EApp (EVar "scanFlagChars") (EVar "cs")) (EBinOp "+" (EVar "k") (ELit (LInt 1)))) (EVariantUpdate "Flags" (EVar "flags") ((fa "dotAll" (EVar "True"))))) (EIf (EBinOp "==" (EVar "c") (ELit (LChar ")"))) (EApp (EVar "Some") (ETuple (EBinOp "+" (EVar "k") (ELit (LInt 1))) (EVar "flags"))) (EVar "None")))))))))
 (DTypeSig false "parseAlt" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseAlt" ((PVar "st")) (EApp (EApp (EVar "parseAltMore") (EVar "st")) (EApp (EVar "parseCat") (EVar "st"))))
 (DTypeSig false "parseAltMore" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyCon "Node"))))
@@ -2824,13 +2801,11 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "hexCode" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "hexCode" ((PVar "st") (PVar "n")) (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EVar "n")) (ELit (LInt 0))))
 (DTypeSig false "hexGo" (TyFun (TyCon "PState") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
-(DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
-(DTypeSig false "hexValue" (TyFun (TyCon "Char") (TyApp (TyCon "Option") (TyCon "Int"))))
-(DFunDef false "hexValue" ((PVar "c")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "charCode") (EVar "c"))) (DoExpr (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 48))) (EBinOp "<=" (EVar "n") (ELit (LInt 57)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 48)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 97))) (EBinOp "<=" (EVar "n") (ELit (LInt 102)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 87)))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 65))) (EBinOp "<=" (EVar "n") (ELit (LInt 70)))) (EApp (EVar "Some") (EBinOp "-" (EVar "n") (ELit (LInt 55)))) (EVar "None")))))))
+(DFunDef false "hexGo" ((PVar "st") (PVar "n") (PVar "acc")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "Some") (EVar "acc")) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "toDigit") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "incomplete hexadecimal escape")))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EVar "hexGo") (EVar "st")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))
 (DTypeSig false "braceHexCode" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "braceHexCode" ((PVar "st") (PVar "letter")) (EIf (EApp (EVar "not") (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "{")))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString " must be followed by a braced hexadecimal codepoint"))))) (DoExpr (EVar "None"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "braceHexGo") (EVar "st")) (EVar "letter")) (ELit (LInt 0))) (ELit (LInt 0)))) (ELam ((PVar "code")) (EIf (EBinOp ">" (EVar "code") (EVar "maxCode")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "codepoint is above the Unicode maximum")))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "code")))))))))
 (DTypeSig false "braceHexGo" (TyFun (TyCon "PState") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "hexValue") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
+(DFunDef false "braceHexGo" ((PVar "st") (PVar "letter")) (ELetGroup ((lgb "go" (clause ((PVar "seen") (PVar "acc")) (EIf (EApp (EApp (EVar "isAt") (EVar "st")) (ELit (LChar "}"))) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EIf (EBinOp "==" (EVar "seen") (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{} needs at least one hexadecimal digit"))))) (DoExpr (EVar "None"))) (EApp (EVar "Some") (EVar "acc"))))) (EMatch (EApp (EApp (EVar "peekAt") (EVar "st")) (ELit (LInt 0))) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "c")) () (EMatch (EApp (EVar "toDigit") (EVar "c")) (arm (PCon "None") () (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (EBinOp "++" (EBinOp "++" (ELit (LString "\\")) (EApp (EVar "$core.display") (EVar "letter"))) (ELit (LString "{ is missing its closing brace"))))) (DoExpr (EVar "None")))) (arm (PCon "Some" (PVar "v")) () (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoExpr (EApp (EApp (EVar "go") (EBinOp "+" (EVar "seen") (ELit (LInt 1)))) (EIf (EBinOp ">" (EVar "acc") (EVar "maxCode")) (EVar "acc") (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 16))) (EVar "v")))))))))))))) (EVar "go")))
 (DTypeSig false "parseSet" (TyFun (TyCon "PState") (TyCon "Node")))
 (DFunDef false "parseSet" ((PVar "st")) (EBlock (DoExpr (EApp (EVar "advance") (EVar "st"))) (DoLet false false (PVar "negated") (EApp (EVar "setNegated") (EVar "st"))) (DoLet false false (PVar "rs") (EApp (EApp (EVar "setItems") (EVar "st")) (EApp (EVar "leadingBracket") (EVar "st")))) (DoExpr (EIf (EApp (EVar "hasErr") (EVar "st")) (EVar "NEmpty") (EIf (EApp (EVar "isEmptyRanges") (EVar "rs")) (EBlock (DoExpr (EApp (EApp (EVar "failAt") (EVar "st")) (ELit (LString "empty character class")))) (DoExpr (EVar "NEmpty"))) (EBlock (DoLet false false (PVar "folded") (EIf (EFieldAccess (EVar "st") "fold") (EApp (EVar "foldRanges") (EVar "rs")) (EVar "rs"))) (DoExpr (EApp (EApp (EVar "NSet") (EApp (EVar "flattenRanges") (EVar "folded"))) (EVar "negated")))))))))
 (DTypeSig false "setNegated" (TyFun (TyCon "PState") (TyCon "Bool")))
@@ -2909,10 +2884,12 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "flagSet" ((PVar "rs") (PVar "negated") (PVar "flags")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "c")) (EIf (EApp (EApp (EApp (EVar "setMatches") (EVar "rs")) (EVar "negated")) (EVar "c")) (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "c")) (EVar "True")) (EVar "flags")) (ELit LUnit)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 127)) true))) (DoExpr (EIf (EBinOp "||" (EVar "negated") (EApp (EApp (EDictApp "any") (ELam ((PVar "$sec$s")) (EBinOp ">=" (EVar "$sec$s") (ELit (LInt 128))))) (EVar "rs"))) (EApp (EApp (EApp (EVar "arraySetUnsafe") (ELit (LInt 128))) (EVar "True")) (EVar "flags")) (ELit LUnit)))))
 (DTypeSig false "codesOf" (TyFun (TyCon "String") (TyApp (TyCon "Array") (TyCon "Char"))))
 (DFunDef false "codesOf" ((PVar "s")) (EApp (EVar "toChars") (EVar "s")))
-(DTypeSig false "searchFrom" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
-(DFunDef false "searchFrom" ((PVar "re") (PVar "codes") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd") (PVar "steps")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "startAt")) (EVar "anchorStart")) (EVar "anchorEnd")) (EVar "steps")))
-(DTypeSig false "searchWindow" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))))))
-(DFunDef false "searchWindow" ((PVar "re") (PVar "codes") (PVar "window") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd") (PVar "steps")) (EApp (EApp (EApp (EVar "vmSearch") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (EVar "window")) (EVar "anchorEnd")) (EVar "steps"))) (EVar "startAt")) (EBinOp "||" (EVar "anchorStart") (EApp (EVar "startsAtBol") (EVar "re")))))
+(DData Private "Anchoring" () ((variant "Anywhere" (ConPos)) (variant "Whole" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "Anchoring")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Anywhere") (PCon "Anywhere")) () (EVar "True")) (arm (PTuple (PCon "Whole") (PCon "Whole")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "searchFrom" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int")))))))))
+(DFunDef false "searchFrom" ((PVar "re") (PVar "codes") (PVar "startAt") (PVar "anchoring") (PVar "steps")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "startAt")) (EVar "anchoring")) (EVar "steps")))
+(DTypeSig false "searchWindow" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Option") (TyApp (TyCon "Array") (TyCon "Int"))))))))))
+(DFunDef false "searchWindow" ((PVar "re") (PVar "codes") (PVar "window") (PVar "startAt") (PVar "anchoring") (PVar "steps")) (EApp (EApp (EApp (EVar "vmSearch") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (EVar "window")) (EBinOp "==" (EVar "anchoring") (EVar "Whole"))) (EVar "steps"))) (EVar "startAt")) (EBinOp "||" (EBinOp "==" (EVar "anchoring") (EVar "Whole")) (EApp (EVar "startsAtBol") (EVar "re")))))
 (DTypeSig false "newVm" (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int")) (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyCon "Int")) (TyCon "Vm")))))))
 (DFunDef false "newVm" ((PVar "re") (PVar "codes") (PTuple (PVar "lo") (PVar "hi")) (PVar "anchorEnd") (PVar "steps")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "arrayLength") (EFieldAccess (EVar "re") "prog"))) (DoExpr (ERecordCreate "Vm" ((fa "prog" (EFieldAccess (EVar "re") "prog")) (fa "codes" (EVar "codes")) (fa "subjStart" (EVar "lo")) (fa "subjEnd" (EVar "hi")) (fa "multi" (EFieldAccess (EVar "re") "multiline")) (fa "anchorEnd" (EVar "anchorEnd")) (fa "steps" (EVar "steps")) (fa "found" (EApp (EVar "Ref") (EVar "None"))) (fa "leading" (EFieldAccess (EVar "re") "leading")) (fa "blank" (EApp (EApp (EVar "arrayMake") (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EFieldAccess (EVar "re") "ngroups") (ELit (LInt 1))))) (EUnOp "-" (ELit (LInt 1))))) (fa "current" (EApp (EVar "newThreads") (EVar "n"))) (fa "next" (EApp (EVar "newThreads") (EVar "n"))) (fa "reachedEnd" (EApp (EVar "Ref") (EVar "False"))))))))
 (DTypeSig false "startsAtBol" (TyFun (TyCon "Regex") (TyCon "Bool")))
@@ -2946,7 +2923,7 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "atOffsets" (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyApp (TyCon "Array") (TyCon "Int")))))
 (DFunDef false "atOffsets" ((PVar "offsets") (PVar "slots")) (EApp (EApp (EVar "arrayMakeWith") (EApp (EVar "arrayLength") (EVar "slots"))) (ELam ((PVar "i")) (EBlock (DoLet false false (PVar "slot") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "slots"))) (DoExpr (EIf (EBinOp "<" (EVar "slot") (ELit (LInt 0))) (EVar "slot") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "slot")) (EVar "offsets"))))))))
 (DTypeSig false "findSteps" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "findSteps" ((PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "steps") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EVar "steps")) (arm (PCon "None") () (EUnOp "!" (EVar "steps"))) (arm (PCon "Some" PWild) () (EUnOp "!" (EVar "steps")))))))
+(DFunDef false "findSteps" ((PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "steps") (EApp (EVar "Ref") (ELit (LInt 0)))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Anywhere")) (EVar "steps")) (arm (PCon "None") () (EUnOp "!" (EVar "steps"))) (arm (PCon "Some" PWild) () (EUnOp "!" (EVar "steps")))))))
 (DTypeSig false "mkMatchWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")))))
 (DFunDef false "mkMatchWith" ((PVar "textOf") (PVar "re") (PVar "slots")) (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoExpr (ERecordCreate "Match" ((fa "start" (EVar "lo")) (fa "end" (EVar "hi")) (fa "text" (EApp (EApp (EVar "textOf") (EVar "lo")) (EVar "hi"))) (fa "groups" (EApp (EApp (EApp (EApp (EVar "groupsOfWith") (EVar "textOf")) (EVar "re")) (EVar "slots")) (ELit (LInt 1)))))))))
 (DTypeSig false "groupsOfWith" (TyFun (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String"))) (TyFun (TyCon "Regex") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Group"))))))))
@@ -2957,10 +2934,10 @@ spansOrdered (m :: rest) floor =
 (DFunDef false "lacksRequired" ((PVar "re") (PVar "s")) (EApp (EApp (EDictApp "any") (ELam ((PVar "lit")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "lit")) (EVar "s"))))) (EFieldAccess (EVar "re") "required")))
 (DTypeSig false "lacksRequiredBytes" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool"))))))
 (DFunDef false "lacksRequiredBytes" ((PVar "re") (PVar "bytes") (PVar "start") (PVar "end")) (ELetGroup ((lgb "lacksFrom" (clause (PWild (PList)) (EVar "False")) (clause ((PVar "from") (PCons (PVar "lit") (PVar "rest"))) (EMatch (EApp (EApp (EApp (EApp (EVar "B.indexOfWithin") (EVar "from")) (EVar "end")) (EVar "lit")) (EVar "bytes")) (arm (PCon "None") () (EVar "True")) (arm (PCon "Some" (PVar "at")) () (EApp (EApp (EVar "lacksFrom") (EBinOp "+" (EVar "at") (EApp (EVar "B.length") (EVar "lit")))) (EVar "rest"))))))) (EApp (EApp (EVar "lacksFrom") (EVar "start")) (EFieldAccess (EVar "re") "requiredBytes"))))
-(DTypeSig false "matchOnce" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Match"))))))))
-(DFunDef false "matchOnce" ((PVar "re") (PVar "s") (PVar "startAt") (PVar "anchorStart") (PVar "anchorEnd")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EVar "None") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (EVar "startAt")) (EVar "anchorStart")) (EVar "anchorEnd")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DTypeSig false "matchOnce" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Anchoring") (TyApp (TyCon "Option") (TyCon "Match")))))))
+(DFunDef false "matchOnce" ((PVar "re") (PVar "s") (PVar "startAt") (PVar "anchoring")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EVar "None") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (EVar "startAt")) (EVar "anchoring")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "compile" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "RegexError")) (TyCon "Regex"))))
-(DFunDef false "compile" ((PVar "pattern")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "toChars") (EVar "pattern"))) (DoLet false false (PTuple (PVar "start") (PVar "fold") (PVar "multi") (PVar "dotAll")) (EApp (EApp (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EVar "False"))) (DoLet false false (PVar "st") (ERecordCreate "PState" ((fa "pat" (EVar "cs")) (fa "pos" (EApp (EVar "Ref") (EVar "start"))) (fa "ngroups" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "perr" (EApp (EVar "Ref") (EVar "None"))) (fa "fold" (EMethodRef "fold")) (fa "dotAll" (EVar "dotAll"))))) (DoLet false false (PVar "node") (EApp (EVar "parseAlt") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "finishCompile") (EVar "st")) (EVar "node")) (EVar "pattern")) (EVar "multi")))))
+(DFunDef false "compile" ((PVar "pattern")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "toChars") (EVar "pattern"))) (DoLet false false (PVar "noFlags") (ERecordCreate "Flags" ((fa "fold" (EVar "False")) (fa "multi" (EVar "False")) (fa "dotAll" (EVar "False"))))) (DoLet false false (PTuple (PVar "start") (PRec "Flags" ((rf "fold" None) (rf "multi" None) (rf "dotAll" None)) false)) (EApp (EApp (EApp (EVar "scanFlags") (EVar "cs")) (ELit (LInt 0))) (EVar "noFlags"))) (DoLet false false (PVar "st") (ERecordCreate "PState" ((fa "pat" (EVar "cs")) (fa "pos" (EApp (EVar "Ref") (EVar "start"))) (fa "ngroups" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "perr" (EApp (EVar "Ref") (EVar "None"))) (fa "fold" (EMethodRef "fold")) (fa "dotAll" (EVar "dotAll"))))) (DoLet false false (PVar "node") (EApp (EVar "parseAlt") (EVar "st"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "finishCompile") (EVar "st")) (EVar "node")) (EVar "pattern")) (EVar "multi")))))
 (DTypeSig false "finishCompile" (TyFun (TyCon "PState") (TyFun (TyCon "Node") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyApp (TyApp (TyCon "Result") (TyCon "RegexError")) (TyCon "Regex")))))))
 (DFunDef false "finishCompile" ((PVar "st") (PVar "node") (PVar "pattern") (PVar "multi")) (EMatch (EUnOp "!" (EFieldAccess (EVar "st") "perr")) (arm (PCon "Some" (PVar "e")) () (EApp (EVar "Err") (EVar "e"))) (arm (PCon "None") () (EIf (EApp (EVar "not") (EApp (EVar "atEnd") (EVar "st"))) (EApp (EVar "Err") (ERecordCreate "RegexError" ((fa "message" (ELit (LString "unbalanced closing )"))) (fa "position" (EUnOp "!" (EFieldAccess (EVar "st") "pos")))))) (EBlock (DoLet false false (PVar "insts") (EBinOp "++" (EApp (EApp (EVar "compileNode") (EVar "node")) (ELit (LInt 0))) (EListLit (EVar "IMatch")))) (DoExpr (EIf (EBinOp ">" (EApp (EMethodRef "length") (EVar "insts")) (EVar "progCap")) (EApp (EVar "Err") (ERecordCreate "RegexError" ((fa "message" (ELit (LString "pattern compiles to more than 20000 instructions"))) (fa "position" (ELit (LInt 0)))))) (EBlock (DoLet false false (PVar "runs") (EApp (EVar "requiredRuns") (EVar "node"))) (DoExpr (EApp (EVar "Ok") (ERecordCreate "Regex" ((fa "src" (EVar "pattern")) (fa "prog" (EApp (EVar "arrayFromList") (EVar "insts"))) (fa "ngroups" (EUnOp "!" (EFieldAccess (EVar "st") "ngroups"))) (fa "multiline" (EVar "multi")) (fa "required" (EApp (EApp (EMethodRef "filterMap") (EVar "requiredAsString")) (EVar "runs"))) (fa "requiredBytes" (EApp (EApp (EMethodRef "filterMap") (EVar "requiredAsBytes")) (EVar "runs"))) (fa "leading" (EApp (EVar "leadingCodes") (EApp (EVar "arrayFromList") (EVar "insts"))))))))))))))))
 (DTypeSig true "compileOrPanic" (TyFun (TyCon "String") (TyCon "Regex")))
@@ -2974,11 +2951,11 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "isMeta" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isMeta" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "\\"))) (EBinOp "==" (EVar "c") (ELit (LChar ".")))) (EBinOp "==" (EVar "c") (ELit (LChar "+")))) (EBinOp "==" (EVar "c") (ELit (LChar "*")))) (EBinOp "==" (EVar "c") (ELit (LChar "?")))) (EBinOp "==" (EVar "c") (ELit (LChar "(")))) (EBinOp "==" (EVar "c") (ELit (LChar ")")))) (EBinOp "==" (EVar "c") (ELit (LChar "|")))) (EBinOp "==" (EVar "c") (ELit (LChar "[")))) (EBinOp "==" (EVar "c") (ELit (LChar "]")))) (EBinOp "==" (EVar "c") (ELit (LChar "{")))) (EBinOp "==" (EVar "c") (ELit (LChar "}")))) (EBinOp "==" (EVar "c") (ELit (LChar "^")))) (EBinOp "==" (EVar "c") (ELit (LChar "$")))))
 (DTypeSig true "isMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "False")) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "isMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Anywhere")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "isFullMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "isFullMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
+(DFunDef false "isFullMatch" ((PVar "re") (PVar "s")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s"))) (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EVar "searchFrom") (EVar "re")) (EApp (EVar "codesOf") (EVar "s"))) (ELit (LInt 0))) (EVar "Whole")) (EApp (EVar "Ref") (ELit (LInt 0)))))))
 (DTypeSig true "find" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
-(DFunDef false "find" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "False")) (EVar "False")))
+(DFunDef false "find" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "Anywhere")))
 (DTypeSig true "findFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match"))))))
 (DFunDef false "findFrom" ((PVar "from") (PVar "re") (PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoLet false false (PVar "at") (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EApp (EApp (EMethodRef "min") (EVar "from")) (EVar "n")))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (ELam ((PVar "lit")) (EApp (EVar "isNone") (EApp (EApp (EApp (EVar "indexOfFrom") (EVar "at")) (EVar "lit")) (EVar "s"))))) (EFieldAccess (EVar "re") "required")) (EVar "None") (EIf (EBinOp "==" (EVar "at") (ELit (LInt 0))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchGrowing") (EVar "re")) (EVar "s")) (EVar "n")) (ELit (LInt 0))) (ELit (LInt 0))) (EVar "firstWindow")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchGrowing") (EVar "re")) (EVar "s")) (EVar "n")) (EBinOp "-" (EVar "at") (ELit (LInt 1)))) (ELit (LInt 1))) (EVar "firstWindow")))))))
 (DTypeSig false "firstWindow" (TyCon "Int"))
@@ -2986,13 +2963,13 @@ spansOrdered (m :: rest) floor =
 (DTypeSig false "searchGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))
 (DFunDef false "searchGrowing" ((PVar "re") (PVar "s") (PVar "n") (PVar "lo") (PVar "skip") (PVar "w0")) (ELetGroup ((lgb "go" (clause ((PVar "w")) (EBlock (DoLet false false (PVar "hi") (EApp (EApp (EMethodRef "min") (EVar "n")) (EBinOp "+" (EBinOp "+" (EVar "lo") (EVar "skip")) (EVar "w")))) (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "lo")) (EVar "hi")) (EVar "s")))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoLet false false (PVar "found") (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "skip")) (EApp (EVar "startsAtBol") (EVar "re")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "<" (EVar "hi") (EVar "n")) (EUnOp "!" (EFieldAccess (EVar "vm") "reachedEnd"))) (EApp (EVar "go") (EBinOp "*" (ELit (LInt 2)) (EVar "w"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "slots")) (EApp (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s")) (EApp (EApp (EVar "shiftSlots") (EVar "lo")) (EVar "slots"))))) (EVar "found")))))))) (EApp (EVar "go") (EVar "w0"))))
 (DTypeSig true "fullMatch" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Match")))))
-(DFunDef false "fullMatch" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "True")) (EVar "True")))
+(DFunDef false "fullMatch" ((PVar "re") (PVar "s")) (EApp (EApp (EApp (EApp (EVar "matchOnce") (EVar "re")) (EVar "s")) (ELit (LInt 0))) (EVar "Whole")))
 (DTypeSig true "findAll" (TyFun (TyCon "Regex") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Match")))))
 (DFunDef false "findAll" ((PVar "re") (PVar "s")) (EIf (EApp (EApp (EVar "lacksRequired") (EVar "re")) (EVar "s")) (EListLit) (EBlock (DoLet false false (PVar "codes") (EApp (EVar "codesOf") (EVar "s"))) (DoLet false false (PVar "vm") (EApp (EApp (EApp (EApp (EApp (EVar "newVm") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (EVar "False")) (EApp (EVar "Ref") (ELit (LInt 0))))) (DoExpr (EApp (EVar "reverse") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "findAllGo") (EApp (EApp (EVar "mkMatch") (EVar "re")) (EVar "s"))) (EVar "vm")) (EApp (EVar "startsAtBol") (EVar "re"))) (ELit (LInt 0))) (EUnOp "-" (ELit (LInt 1)))) (EListLit)))))))
 (DTypeSig false "findAllGo" (TyFun (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyCon "Match")) (TyFun (TyCon "Vm") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Match")) (TyApp (TyCon "List") (TyCon "Match")))))))))
 (DFunDef false "findAllGo" ((PVar "build") (PVar "vm") (PVar "anchorStart") (PVar "pos0") (PVar "prevEnd0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "pos") (PVar "prevEnd") (PVar "acc")) (EIf (EBinOp ">" (EVar "pos") (EFieldAccess (EVar "vm") "subjEnd")) (EVar "acc") (EMatch (EApp (EApp (EApp (EVar "vmSearch") (EVar "vm")) (EVar "pos")) (EVar "anchorStart")) (arm (PCon "None") () (EVar "acc")) (arm (PCon "Some" (PVar "slots")) () (EBlock (DoLet false false (PVar "lo") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "slots"))) (DoLet false false (PVar "hi") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 1))) (EVar "slots"))) (DoLet false false (PVar "keep") (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "==" (EVar "lo") (EVar "prevEnd"))))) (DoLet false false (PVar "next") (EIf (EBinOp "==" (EVar "hi") (EVar "lo")) (EBinOp "+" (EVar "lo") (ELit (LInt 1))) (EVar "hi"))) (DoLet false false (PVar "acc2") (EIf (EVar "keep") (EBinOp "::" (EApp (EVar "build") (EVar "slots")) (EVar "acc")) (EVar "acc"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "next")) (EVar "hi")) (EVar "acc2")))))))))) (EApp (EApp (EApp (EVar "go") (EVar "pos0")) (EVar "prevEnd0")) (EVar "acc0"))))
 (DTypeSig true "isFullMatchBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyCon "Bool"))))))
-(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "True")) (EVar "True")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
+(DFunDef false "isFullMatchBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "False") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoLet false false (PTuple (PVar "codes") PWild) (EApp (EApp (EApp (EApp (EVar "windowCodes") (EVar "bytes")) (EVar "lo")) (EVar "hi")) (EVar "hi"))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchWindow") (EVar "re")) (EVar "codes")) (ETuple (ELit (LInt 0)) (EApp (EVar "arrayLength") (EVar "codes")))) (ELit (LInt 0))) (EVar "Whole")) (EApp (EVar "Ref") (ELit (LInt 0)))))))))
 (DTypeSig true "findBytes" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyApp (TyCon "Option") (TyCon "Match")))))))
 (DFunDef false "findBytes" ((PVar "start") (PVar "end") (PVar "re") (PVar "bytes")) (EIf (EApp (EApp (EApp (EApp (EVar "lacksRequiredBytes") (EVar "re")) (EVar "bytes")) (EVar "start")) (EVar "end")) (EVar "None") (EBlock (DoLet false false (PTuple (PVar "lo") (PVar "hi")) (EApp (EApp (EApp (EVar "clampWindow") (EApp (EVar "B.length") (EVar "bytes"))) (EVar "start")) (EVar "end"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "searchBytesGrowing") (EVar "re")) (EVar "bytes")) (EVar "lo")) (EVar "hi")) (ELit (LInt 0))) (EVar "firstWindow"))))))
 (DTypeSig false "searchBytesGrowing" (TyFun (TyCon "Regex") (TyFun (TyCon "Bytes") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Match")))))))))

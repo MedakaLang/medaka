@@ -1,5 +1,5 @@
 # META
-source_lines=1233
+source_lines=1241
 stages=DESUGAR,MARK
 # SOURCE
 -- The lowering of the elaborated AST to Core IR (`core_ir.mdk`): surface operators
@@ -30,7 +30,7 @@ import frontend.ast.{
 -- impl's own `implOrigin`.
 import types.route_key.{
   implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, evSiteHeadIn,
-  evSiteScalarIn
+  evSiteScalarIn, MethodAnswer(..)
 }
 import ir.core_walk.{mapChildren}
 import ir.core_ir.{
@@ -77,9 +77,16 @@ composeVar = "$cf"
 
 -- ── expressions ────────────────────────────────────────────────────────────
 -- The published answer for a method occurrence, as the IR node carries it.
-cmethodOf : String -> (String, Int, Route, List Route, List Route) -> CExpr
-cmethodOf name (iface, arity, route, implRoutes, methodRoutes) =
-  CMethod name (MethodEvidence iface arity route implRoutes methodRoutes)
+cmethodOf : String -> MethodAnswer -> CExpr
+cmethodOf name m =
+  CMethod
+    name
+    (MethodEvidence
+      m.maIface
+      m.maArity
+      m.maRoute
+      m.maImplRoutes
+      m.maMethodRoutes)
 
 lower : ProgramFacts -> Expr -> CExpr
 -- A byte literal is its `U8` word: the same constant an in-range `(97 : U8)`
@@ -917,16 +924,17 @@ positionsIndex rows = positionsIndexGo rows (PositionsIndex omEmpty omEmpty)
 positionsIndexGo : List ((String, String, String), List Int) ->
   PositionsIndex ->
   PositionsIndex
-positionsIndexGo [] acc = acc
-positionsIndexGo (((ident, iface, m), p) :: rest) acc =
-  positionsIndexGo
-    rest
-    (PositionsIndex
-      (if ident == "" then
-        acc.pxIdentity
-      else
-        insertFirst "\{ident}#\{m}" p acc.pxIdentity)
-      (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+positionsIndexGo rows start =
+  fold
+    (acc ((ident, iface, m), p) =>
+      PositionsIndex
+        (if ident == "" then
+          acc.pxIdentity
+        else
+          insertFirst "\{ident}#\{m}" p acc.pxIdentity)
+        (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+    start
+    rows
 
 insertFirst : String -> List Int -> OrdMap (List Int) -> OrdMap (List Int)
 insertFirst k p m = match omLookup k m
@@ -1244,7 +1252,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "variantArity" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "Ty" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armHasOr" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false) (mem "MethodAnswer" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "mapChildren" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "noLinkedRows" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "ifaceSuperCount" false) (mem "inheritorsOf" false))))
@@ -1264,8 +1272,8 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "trap_sites") ((mem "siteTrapCalls" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
-(DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "CExpr"))))
-(DFunDef false "cmethodOf" ((PVar "name") (PTuple (PVar "iface") (PVar "arity") (PVar "route") (PVar "implRoutes") (PVar "methodRoutes"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "arity")) (EVar "route")) (EVar "implRoutes")) (EVar "methodRoutes"))))
+(DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyCon "MethodAnswer") (TyCon "CExpr"))))
+(DFunDef false "cmethodOf" ((PVar "name") (PVar "m")) (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EFieldAccess (EVar "m") "maIface")) (EFieldAccess (EVar "m") "maArity")) (EFieldAccess (EVar "m") "maRoute")) (EFieldAccess (EVar "m") "maImplRoutes")) (EFieldAccess (EVar "m") "maMethodRoutes"))))
 (DTypeSig false "lower" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Expr") (TyCon "CExpr"))))
 (DFunDef false "lower" (PWild (PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "CLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "lower" (PWild (PCon "ELit" (PVar "l"))) (EApp (EVar "CLit") (EVar "l")))
@@ -1488,8 +1496,7 @@ nodeTag _ = "?"
 (DTypeSig false "positionsIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyCon "PositionsIndex")))
 (DFunDef false "positionsIndex" ((PVar "rows")) (EApp (EApp (EVar "positionsIndexGo") (EVar "rows")) (EApp (EApp (EVar "PositionsIndex") (EVar "omEmpty")) (EVar "omEmpty"))))
 (DTypeSig false "positionsIndexGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyCon "PositionsIndex") (TyCon "PositionsIndex"))))
-(DFunDef false "positionsIndexGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "positionsIndexGo" ((PCons (PTuple (PTuple (PVar "ident") (PVar "iface") (PVar "m")) (PVar "p")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "positionsIndexGo") (EVar "rest")) (EApp (EApp (EVar "PositionsIndex") (EIf (EBinOp "==" (EVar "ident") (ELit (LString ""))) (EFieldAccess (EVar "acc") "pxIdentity") (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxIdentity")))) (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxSpelling")))))
+(DFunDef false "positionsIndexGo" ((PVar "rows") (PVar "start")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PTuple (PVar "ident") (PVar "iface") (PVar "m")) (PVar "p"))) (EApp (EApp (EVar "PositionsIndex") (EIf (EBinOp "==" (EVar "ident") (ELit (LString ""))) (EFieldAccess (EVar "acc") "pxIdentity") (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxIdentity")))) (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxSpelling"))))) (EVar "start")) (EVar "rows")))
 (DTypeSig false "insertFirst" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "insertFirst" ((PVar "k") (PVar "p") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" PWild) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "p")) (EVar "m")))))
 (DTypeSig false "positionsOf" (TyFun (TyCon "PositionsIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))))
@@ -1563,7 +1570,7 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "core_specialize") ((mem "specializeWithReport" false) (mem "defaultSpecializeBudget" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "CorePass" true) (mem "PassConfig" true) (mem "PassRun" true) (mem "defaultPassConfig" false) (mem "runPasses" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "variantArity" false) (mem "noBinderId" false) (mem "BinderId" true) (mem "Lit" true) (mem "Loc" true) (mem "noDeclLoc" false) (mem "Pat" true) (mem "Expr" true) (mem "Arm" true) (mem "Guard" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "LetBind" true) (mem "FunClause" true) (mem "Addr" true) (mem "Decl" true) (mem "Ty" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "OpPlace" true) (mem "Route" true) (mem "TyConOrigin" true) (mem "ifaceIdentity" false) (mem "defaultReceiverDict" false) (mem "patHasOr" false) (mem "orCandidates" false) (mem "paramCandidates" false) (mem "armHasOr" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false))))
+(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "evSiteHeadIn" false) (mem "evSiteScalarIn" false) (mem "MethodAnswer" true))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "mapChildren" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "ifaceWordOfKey" false) (mem "CArm" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "noImplSym" false) (mem "CProgram" true) (mem "noDeclFacts" false) (mem "CallMode" true) (mem "CallSite" true) (mem "mkApp" false) (mem "leadingDictParams" false) (mem "FailSite" true) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "noLinkedRows" false))))
 (DUse false (UseGroup ("types" "disposition") ((mem "DispositionTable" false) (mem "ifaceSuperCount" false) (mem "inheritorsOf" false))))
@@ -1583,8 +1590,8 @@ nodeTag _ = "?"
 (DUse false (UseGroup ("ir" "trap_sites") ((mem "siteTrapCalls" false))))
 (DTypeSig false "composeVar" (TyCon "String"))
 (DFunDef false "composeVar" () (ELit (LString "$cf")))
-(DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))) (TyCon "CExpr"))))
-(DFunDef false "cmethodOf" ((PVar "name") (PTuple (PVar "iface") (PVar "arity") (PVar "route") (PVar "implRoutes") (PVar "methodRoutes"))) (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EVar "iface")) (EVar "arity")) (EVar "route")) (EVar "implRoutes")) (EVar "methodRoutes"))))
+(DTypeSig false "cmethodOf" (TyFun (TyCon "String") (TyFun (TyCon "MethodAnswer") (TyCon "CExpr"))))
+(DFunDef false "cmethodOf" ((PVar "name") (PVar "m")) (EApp (EApp (EVar "CMethod") (EVar "name")) (EApp (EApp (EApp (EApp (EApp (EVar "MethodEvidence") (EFieldAccess (EVar "m") "maIface")) (EFieldAccess (EVar "m") "maArity")) (EFieldAccess (EVar "m") "maRoute")) (EFieldAccess (EVar "m") "maImplRoutes")) (EFieldAccess (EVar "m") "maMethodRoutes"))))
 (DTypeSig false "lower" (TyFun (TyCon "ProgramFacts") (TyFun (TyCon "Expr") (TyCon "CExpr"))))
 (DFunDef false "lower" (PWild (PCon "ELit" (PCon "LByte" (PVar "n")))) (EApp (EVar "CLit") (EApp (EVar "LInt") (EVar "n"))))
 (DFunDef false "lower" (PWild (PCon "ELit" (PVar "l"))) (EApp (EVar "CLit") (EVar "l")))
@@ -1807,8 +1814,7 @@ nodeTag _ = "?"
 (DTypeSig false "positionsIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyCon "PositionsIndex")))
 (DFunDef false "positionsIndex" ((PVar "rows")) (EApp (EApp (EVar "positionsIndexGo") (EVar "rows")) (EApp (EApp (EVar "PositionsIndex") (EVar "omEmpty")) (EVar "omEmpty"))))
 (DTypeSig false "positionsIndexGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))) (TyFun (TyCon "PositionsIndex") (TyCon "PositionsIndex"))))
-(DFunDef false "positionsIndexGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "positionsIndexGo" ((PCons (PTuple (PTuple (PVar "ident") (PVar "iface") (PVar "m")) (PVar "p")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "positionsIndexGo") (EVar "rest")) (EApp (EApp (EVar "PositionsIndex") (EIf (EBinOp "==" (EVar "ident") (ELit (LString ""))) (EFieldAccess (EVar "acc") "pxIdentity") (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxIdentity")))) (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxSpelling")))))
+(DFunDef false "positionsIndexGo" ((PVar "rows") (PVar "start")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PTuple (PVar "ident") (PVar "iface") (PVar "m")) (PVar "p"))) (EApp (EApp (EVar "PositionsIndex") (EIf (EBinOp "==" (EVar "ident") (ELit (LString ""))) (EFieldAccess (EVar "acc") "pxIdentity") (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ident"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxIdentity")))) (EApp (EApp (EApp (EVar "insertFirst") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "iface"))) (ELit (LString "#"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString "")))) (EVar "p")) (EFieldAccess (EVar "acc") "pxSpelling"))))) (EVar "start")) (EVar "rows")))
 (DTypeSig false "insertFirst" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Int")))))))
 (DFunDef false "insertFirst" ((PVar "k") (PVar "p") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" PWild) () (EVar "m")) (arm (PCon "None") () (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "p")) (EVar "m")))))
 (DTypeSig false "positionsOf" (TyFun (TyCon "PositionsIndex") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")))))))

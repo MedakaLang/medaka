@@ -3,14 +3,14 @@ admittedRowFor : ModuleCtx -> String -> Registry MethodSchemeRow -> Option Metho
 aliasConstraintEntries : (String -> List (String, (String, String))) -> List Decl -> QualTable a -> List (String, a)
 aliasEntriesFor : (String -> List (String, (String, String))) -> String -> UsePath -> QualTable a -> List (String, a)
 aliasKeyIn : GraphCtx -> String -> String -> AliasKeyBinding
-aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, Ident)) -> List String -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasMethodKeyApply : ModuleCtx -> String -> Map String (List (String, String, Ident)) -> List String -> Map String MethodEntry -> Map String MethodEntry
 aliasMethodKeyCands : GraphCtx -> String -> List Decl -> List (String, String, Ident)
-aliasMethodKeyEntry : ModuleCtx -> String -> List (String, String, Ident) -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasMethodKeyEntry : ModuleCtx -> String -> List (String, String, Ident) -> Map String MethodEntry -> Map String MethodEntry
 aliasMethodKeyGroup : List (String, String, Ident) -> Map String (List (String, String, Ident)) -> Map String (List (String, String, Ident))
 aliasMethodKeysFor : GraphCtx -> String -> String -> String -> List (String, String, Ident)
 aliasMethodNames : List Decl -> List String -> List String
 aliasMethodSpellings : GraphCtx -> String -> List Decl -> List (String, String)
-aliasQualifiedMethodEntries : ModuleCtx -> String -> List Decl -> Map String (IfaceRef, List String, Ty, List (String, List Kind)) -> Map String (IfaceRef, List String, Ty, List (String, List Kind))
+aliasQualifiedMethodEntries : ModuleCtx -> String -> List Decl -> Map String MethodEntry -> Map String MethodEntry
 aliasQualifiers : List Decl -> List String
 aliasRowIdents : List (String, String, Ident) -> List Ident -> List Ident
 aliasRowKept : AliasKeyBinding -> (String, String, Ident) -> Bool
@@ -21,7 +21,7 @@ aliasUseBinding : ModuleCtx -> String -> AliasKeyBinding
 aliasWitnessesMethod : GraphCtx -> String -> List AliasSite -> String -> Ident -> Bool
 ambiguousAdmitted : (String -> Bool) -> UsePath -> List (String, List String) -> List (String, List String)
 annotateImportedMethodRows : TcEnv -> List String -> Map String Unit -> Registry MethodSchemeRow -> TcEnv
-anyUsePathBinds : GraphCtx -> String -> List Decl -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+anyUsePathBinds : GraphCtx -> String -> List Decl -> NameReach -> String -> (Ident, MethodEntry) -> Bool
 argDispatchOf : ModuleCtx -> String -> Option Int
 carriedValueNames : Map String (List (String, Unit)) -> List UsePath -> List String
 coreImportLocals : Decl -> List String
@@ -54,10 +54,10 @@ memberSchemeOblEntry : String -> QualTable (List VecObl) -> UseMember -> List (S
 methodAdmissionHere : ModuleCtx -> String -> Option (List IfaceRef)
 methodAdmittedHere : ModuleCtx -> String -> List IfaceRef
 methodAliasedScope : GraphCtx -> String -> List Decl -> String -> List MethodRow -> MethodScope
-methodCandAdmitted : GraphCtx -> String -> List Decl -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
-methodCandImported : GraphCtx -> String -> List Decl -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+methodCandAdmitted : GraphCtx -> String -> List Decl -> String -> (Ident, MethodEntry) -> Bool
+methodCandImported : GraphCtx -> String -> List Decl -> String -> (Ident, MethodEntry) -> Bool
 methodCandsAt : String -> Int -> MethodEnv -> List MethodRow
-methodEntryHere : ModuleCtx -> String -> Option (IfaceRef, List String, Ty, List (String, List Kind))
+methodEntryHere : ModuleCtx -> String -> Option MethodEntry
 methodIfaceHere : ModuleCtx -> String -> Option IfaceRef
 methodImportedScope : GraphCtx -> String -> Bool -> List Decl -> String -> List MethodRow -> MethodScope
 methodMembersOf : List String -> Loc -> List UseMember
@@ -94,5 +94,5 @@ standaloneValueHere : ModuleCtx -> String -> Bool
 useKeyCands : (UsePath -> List (String, String, Ident)) -> List Decl -> List (String, String, Ident)
 usePathAdmitsDecl : UsePath -> NameReach -> String -> IfaceRef -> Bool
 usePathBindsName : UsePath -> String -> Bool
-usePathWitnesses : GraphCtx -> String -> UsePath -> NameReach -> String -> (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) -> Bool
+usePathWitnesses : GraphCtx -> String -> UsePath -> NameReach -> String -> (Ident, MethodEntry) -> Bool
 withoutAliasRows : List Decl -> List (String, a) -> List (String, a)

@@ -1,5 +1,5 @@
 # META
-source_lines=296
+source_lines=294
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/types/effect_policy.mdk — does an entry's invocation summary fit a
@@ -85,8 +85,8 @@ collectEVars (EApp f x) = collectEVars f ++ collectEVars x
 collectEVars (ELam _ body) = collectEVars body
 collectEVars (ELet _ _ _ v body) = collectEVars v ++ collectEVars body
 collectEVars (ELetGroup binds body) =
-  concatMapCP collectBind binds ++ collectEVars body
-collectEVars (EMatch e arms) = collectEVars e ++ concatMapCP collectArm arms
+  flatMap collectBind binds ++ collectEVars body
+collectEVars (EMatch e arms) = collectEVars e ++ flatMap collectArm arms
 collectEVars (EIf c t f) = collectEVars c ++ collectEVars t ++ collectEVars f
 collectEVars (EBinOp _ a b _) = collectEVars a ++ collectEVars b
 collectEVars (EUnOp _ e _) = collectEVars e
@@ -95,33 +95,33 @@ collectEVars (EAnnot e _) = collectEVars e
 collectEVars (EDoOrigin _ e) = collectEVars e
 collectEVars (EHeadAnnot e _) = collectEVars e
 collectEVars (EFieldAccess e _ _) = collectEVars e
-collectEVars (ERecordCreate _ _ flds) = concatMapCP collectFieldAssign flds
+collectEVars (ERecordCreate _ _ flds) = flatMap collectFieldAssign flds
 collectEVars (ERecordUpdate e flds _) =
-  collectEVars e ++ concatMapCP collectFieldAssign flds
+  collectEVars e ++ flatMap collectFieldAssign flds
 collectEVars (EVariantUpdate _ _ e flds) =
-  collectEVars e ++ concatMapCP collectFieldAssign flds
-collectEVars (ETuple es) = concatMapCP collectEVars es
-collectEVars (EListLit es) = concatMapCP collectEVars es
-collectEVars (EArrayLit es) = concatMapCP collectEVars es
+  collectEVars e ++ flatMap collectFieldAssign flds
+collectEVars (ETuple es) = flatMap collectEVars es
+collectEVars (EListLit es) = flatMap collectEVars es
+collectEVars (EArrayLit es) = flatMap collectEVars es
 collectEVars (ERangeList a b _) = collectEVars a ++ collectEVars b
 collectEVars (ERangeArray a b _) = collectEVars a ++ collectEVars b
 collectEVars (ESlice a b c _) =
   collectEVars a ++ collectEVars b ++ collectEVars c
 collectEVars (EIndex a b) = collectEVars a ++ collectEVars b
-collectEVars (EBlock stmts) = concatMapCP collectStmt stmts
-collectEVars (EDo _ stmts) = concatMapCP collectStmt stmts
+collectEVars (EBlock stmts) = flatMap collectStmt stmts
+collectEVars (EDo _ stmts) = flatMap collectStmt stmts
 collectEVars (ELit _ | ESection _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectBind : LetBind -> List String
-collectBind (LetBind _ clauses _ _) = concatMapCP collectClause clauses
+collectBind (LetBind _ clauses _ _) = flatMap collectClause clauses
 
 collectClause : FunClause -> List String
 collectClause (FunClause _ body) = collectEVars body
 
 collectArm : Arm -> List String
 collectArm (Arm _ guards body) =
-  concatMapCP collectGuard guards ++ collectEVars body
+  flatMap collectGuard guards ++ collectEVars body
 
 collectGuard : Guard -> List String
 collectGuard (GBool e) = collectEVars e
@@ -135,10 +135,6 @@ collectStmt (DoExpr e) = collectEVars e
 collectStmt (DoBind _ e) = collectEVars e
 collectStmt (DoLet _ _ _ e _) = collectEVars e
 collectStmt (DoAssign _ e) = collectEVars e
-
-concatMapCP : (a -> List b) -> List a -> List b
-concatMapCP _ [] = []
-concatMapCP f (x :: xs) = f x ++ concatMapCP f xs
 
 -- The names a declaration puts at the top level: a function, an extern, or an
 -- interface's methods.
@@ -169,7 +165,7 @@ buildCallGraph tops decls =
   let addClause graph (n, refs) =
     let calls = filterList (r => omHasKey r tops) refs
     omInsert n (calls ++ optionOr [] (omLookup n graph)) graph
-  fold addClause omEmpty (concatMapCP clauseBodies decls)
+  fold addClause omEmpty (flatMap clauseBodies decls)
 
 -- ── effectful callees ───────────────────────────────────────────────────────
 -- (name, effect-atoms) for every fn whose CALL performs a non-empty effect set:
@@ -180,10 +176,12 @@ fnEffectsTable : List (String, Scheme) -> EffectTable
 fnEffectsTable schemes = omFromPairs (reverseL (effectfulPairs schemes)) omEmpty
 
 effectfulPairs : List (String, Scheme) -> List (String, List Atom)
-effectfulPairs [] = []
-effectfulPairs ((name, sch) :: rest) = match callPerformed sch
-  [] => effectfulPairs rest
-  effs => (name, effs) :: effectfulPairs rest
+effectfulPairs schemes =
+  filterMap
+    ((name, sch) => match callPerformed sch
+      [] => None
+      effs => Some (name, effs))
+    schemes
 
 -- What applying a binding performs: its forcing row and the rows along its
 -- result spine, an effect index returned included.
@@ -326,8 +324,8 @@ fst3 (a, _, _) = a
 (DFunDef false "collectEVars" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "f")) (EApp (EVar "collectEVars") (EVar "x"))))
 (DFunDef false "collectEVars" ((PCon "ELam" PWild (PVar "body"))) (EApp (EVar "collectEVars") (EVar "body")))
 (DFunDef false "collectEVars" ((PCon "ELet" PWild PWild PWild (PVar "v") (PVar "body"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "v")) (EApp (EVar "collectEVars") (EVar "body"))))
-(DFunDef false "collectEVars" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "concatMapCP") (EVar "collectBind")) (EVar "binds")) (EApp (EVar "collectEVars") (EVar "body"))))
-(DFunDef false "collectEVars" ((PCon "EMatch" (PVar "e") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectArm")) (EVar "arms"))))
+(DFunDef false "collectEVars" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "collectBind")) (EVar "binds")) (EApp (EVar "collectEVars") (EVar "body"))))
+(DFunDef false "collectEVars" ((PCon "EMatch" (PVar "e") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "flatMap") (EVar "collectArm")) (EVar "arms"))))
 (DFunDef false "collectEVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectEVars") (EVar "c")) (EApp (EVar "collectEVars") (EVar "t"))) (EApp (EVar "collectEVars") (EVar "f"))))
 (DFunDef false "collectEVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "EUnOp" PWild (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
@@ -336,25 +334,25 @@ fst3 (a, _, _) = a
 (DFunDef false "collectEVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectEVars" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectEVars" ((PCon "EFieldAccess" (PVar "e") PWild PWild)) (EApp (EVar "collectEVars") (EVar "e")))
-(DFunDef false "collectEVars" ((PCon "ERecordCreate" PWild PWild (PVar "flds"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds")))
-(DFunDef false "collectEVars" ((PCon "ERecordUpdate" (PVar "e") (PVar "flds") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds"))))
-(DFunDef false "collectEVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "flds"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds"))))
-(DFunDef false "collectEVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
-(DFunDef false "collectEVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
-(DFunDef false "collectEVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "ERecordCreate" PWild PWild (PVar "flds"))) (EApp (EApp (EVar "flatMap") (EVar "collectFieldAssign")) (EVar "flds")))
+(DFunDef false "collectEVars" ((PCon "ERecordUpdate" (PVar "e") (PVar "flds") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "flatMap") (EVar "collectFieldAssign")) (EVar "flds"))))
+(DFunDef false "collectEVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "flds"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "flatMap") (EVar "collectFieldAssign")) (EVar "flds"))))
+(DFunDef false "collectEVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "flatMap") (EVar "collectEVars")) (EVar "es")))
 (DFunDef false "collectEVars" ((PCon "ERangeList" (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "ERangeArray" (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "ESlice" (PVar "a") (PVar "b") (PVar "c") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))) (EApp (EVar "collectEVars") (EVar "c"))))
 (DFunDef false "collectEVars" ((PCon "EIndex" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
-(DFunDef false "collectEVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectStmt")) (EVar "stmts")))
-(DFunDef false "collectEVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectStmt")) (EVar "stmts")))
+(DFunDef false "collectEVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "collectStmt")) (EVar "stmts")))
+(DFunDef false "collectEVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "flatMap") (EVar "collectStmt")) (EVar "stmts")))
 (DFunDef false "collectEVars" ((POr (PCon "ELit" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectBind" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "concatMapCP") (EVar "collectClause")) (EVar "clauses")))
+(DFunDef false "collectBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "flatMap") (EVar "collectClause")) (EVar "clauses")))
 (DTypeSig false "collectClause" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectClause" ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "collectEVars") (EVar "body")))
 (DTypeSig false "collectArm" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectArm" ((PCon "Arm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "concatMapCP") (EVar "collectGuard")) (EVar "guards")) (EApp (EVar "collectEVars") (EVar "body"))))
+(DFunDef false "collectArm" ((PCon "Arm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EVar "collectGuard")) (EVar "guards")) (EApp (EVar "collectEVars") (EVar "body"))))
 (DTypeSig false "collectGuard" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectGuard" ((PCon "GBool" (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectGuard" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
@@ -365,9 +363,6 @@ fst3 (a, _, _) = a
 (DFunDef false "collectStmt" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectStmt" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectStmt" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
-(DTypeSig false "concatMapCP" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))
-(DFunDef false "concatMapCP" (PWild (PList)) (EListLit))
-(DFunDef false "concatMapCP" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EVar "concatMapCP") (EVar "f")) (EVar "xs"))))
 (DTypeSig true "topNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "topNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "topNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EListLit (EVar "n")))
@@ -381,12 +376,11 @@ fst3 (a, _, _) = a
 (DFunDef false "clauseBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "clauseBodies") (EVar "d")))
 (DFunDef false "clauseBodies" (PWild) (EListLit))
 (DTypeSig true "buildCallGraph" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CallGraph"))))
-(DFunDef false "buildCallGraph" ((PVar "tops") (PVar "decls")) (EBlock (DoLet false true (PVar "addClause") (ELam ((PVar "graph")) (ELam ((PTuple (PVar "n") (PVar "refs"))) (EBlock (DoLet false false (PVar "calls") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "calls") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "graph"))))) (EVar "graph"))))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (EVar "addClause")) (EVar "omEmpty")) (EApp (EApp (EVar "concatMapCP") (EVar "clauseBodies")) (EVar "decls"))))))
+(DFunDef false "buildCallGraph" ((PVar "tops") (PVar "decls")) (EBlock (DoLet false true (PVar "addClause") (ELam ((PVar "graph")) (ELam ((PTuple (PVar "n") (PVar "refs"))) (EBlock (DoLet false false (PVar "calls") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "calls") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "graph"))))) (EVar "graph"))))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (EVar "addClause")) (EVar "omEmpty")) (EApp (EApp (EVar "flatMap") (EVar "clauseBodies")) (EVar "decls"))))))
 (DTypeSig true "fnEffectsTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "EffectTable")))
 (DFunDef false "fnEffectsTable" ((PVar "schemes")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "effectfulPairs") (EVar "schemes")))) (EVar "omEmpty")))
 (DTypeSig false "effectfulPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "effectfulPairs" ((PList)) (EListLit))
-(DFunDef false "effectfulPairs" ((PCons (PTuple (PVar "name") (PVar "sch")) (PVar "rest"))) (EMatch (EApp (EVar "callPerformed") (EVar "sch")) (arm (PList) () (EApp (EVar "effectfulPairs") (EVar "rest"))) (arm (PVar "effs") () (EBinOp "::" (ETuple (EVar "name") (EVar "effs")) (EApp (EVar "effectfulPairs") (EVar "rest"))))))
+(DFunDef false "effectfulPairs" ((PVar "schemes")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "name") (PVar "sch"))) (EMatch (EApp (EVar "callPerformed") (EVar "sch")) (arm (PList) () (EVar "None")) (arm (PVar "effs") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "effs"))))))) (EVar "schemes")))
 (DTypeSig false "callPerformed" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "callPerformed" ((PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "resultSpineRows") (EVar "mono"))))
 (DTypeSig false "resultSpineRows" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Atom"))))
@@ -436,8 +430,8 @@ fst3 (a, _, _) = a
 (DFunDef false "collectEVars" ((PCon "EApp" (PVar "f") (PVar "x"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "f")) (EApp (EVar "collectEVars") (EVar "x"))))
 (DFunDef false "collectEVars" ((PCon "ELam" PWild (PVar "body"))) (EApp (EVar "collectEVars") (EVar "body")))
 (DFunDef false "collectEVars" ((PCon "ELet" PWild PWild PWild (PVar "v") (PVar "body"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "v")) (EApp (EVar "collectEVars") (EVar "body"))))
-(DFunDef false "collectEVars" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "concatMapCP") (EVar "collectBind")) (EVar "binds")) (EApp (EVar "collectEVars") (EVar "body"))))
-(DFunDef false "collectEVars" ((PCon "EMatch" (PVar "e") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectArm")) (EVar "arms"))))
+(DFunDef false "collectEVars" ((PCon "ELetGroup" (PVar "binds") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "collectBind")) (EVar "binds")) (EApp (EVar "collectEVars") (EVar "body"))))
+(DFunDef false "collectEVars" ((PCon "EMatch" (PVar "e") (PVar "arms"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EVar "collectArm")) (EVar "arms"))))
 (DFunDef false "collectEVars" ((PCon "EIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectEVars") (EVar "c")) (EApp (EVar "collectEVars") (EVar "t"))) (EApp (EVar "collectEVars") (EVar "f"))))
 (DFunDef false "collectEVars" ((PCon "EBinOp" PWild (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "EUnOp" PWild (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
@@ -446,25 +440,25 @@ fst3 (a, _, _) = a
 (DFunDef false "collectEVars" ((PCon "EDoOrigin" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectEVars" ((PCon "EHeadAnnot" (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectEVars" ((PCon "EFieldAccess" (PVar "e") PWild PWild)) (EApp (EVar "collectEVars") (EVar "e")))
-(DFunDef false "collectEVars" ((PCon "ERecordCreate" PWild PWild (PVar "flds"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds")))
-(DFunDef false "collectEVars" ((PCon "ERecordUpdate" (PVar "e") (PVar "flds") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds"))))
-(DFunDef false "collectEVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "flds"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EVar "concatMapCP") (EVar "collectFieldAssign")) (EVar "flds"))))
-(DFunDef false "collectEVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
-(DFunDef false "collectEVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
-(DFunDef false "collectEVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "ERecordCreate" PWild PWild (PVar "flds"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectFieldAssign")) (EVar "flds")))
+(DFunDef false "collectEVars" ((PCon "ERecordUpdate" (PVar "e") (PVar "flds") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EVar "collectFieldAssign")) (EVar "flds"))))
+(DFunDef false "collectEVars" ((PCon "EVariantUpdate" PWild PWild (PVar "e") (PVar "flds"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "e")) (EApp (EApp (EDictApp "flatMap") (EVar "collectFieldAssign")) (EVar "flds"))))
+(DFunDef false "collectEVars" ((PCon "ETuple" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "EListLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectEVars")) (EVar "es")))
+(DFunDef false "collectEVars" ((PCon "EArrayLit" (PVar "es"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectEVars")) (EVar "es")))
 (DFunDef false "collectEVars" ((PCon "ERangeList" (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "ERangeArray" (PVar "a") (PVar "b") PWild)) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
 (DFunDef false "collectEVars" ((PCon "ESlice" (PVar "a") (PVar "b") (PVar "c") PWild)) (EBinOp "++" (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))) (EApp (EVar "collectEVars") (EVar "c"))))
 (DFunDef false "collectEVars" ((PCon "EIndex" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EVar "collectEVars") (EVar "a")) (EApp (EVar "collectEVars") (EVar "b"))))
-(DFunDef false "collectEVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectStmt")) (EVar "stmts")))
-(DFunDef false "collectEVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EVar "concatMapCP") (EVar "collectStmt")) (EVar "stmts")))
+(DFunDef false "collectEVars" ((PCon "EBlock" (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectStmt")) (EVar "stmts")))
+(DFunDef false "collectEVars" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EApp (EDictApp "flatMap") (EVar "collectStmt")) (EVar "stmts")))
 (DFunDef false "collectEVars" ((POr (PCon "ELit" PWild) (PCon "ESection" PWild) (PCon "EStringInterp" PWild) (PCon "EGuards" PWild) (PCon "EMapLit" PWild PWild) (PCon "ESetLit" PWild PWild) (PCon "EAsPat" PWild PWild) (PCon "EOrPat" PWild) (PCon "EVarAt" PWild PWild) (PCon "ERef" PWild PWild) (PCon "EMethodAt" PWild PWild PWild) (PCon "EDictAt" PWild PWild PWild) (PCon "ENumLit" PWild PWild PWild) (PCon "EWideLit" PWild PWild PWild PWild))) (EListLit))
 (DTypeSig false "collectBind" (TyFun (TyCon "LetBind") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EVar "concatMapCP") (EVar "collectClause")) (EVar "clauses")))
+(DFunDef false "collectBind" ((PCon "LetBind" PWild (PVar "clauses") PWild PWild)) (EApp (EApp (EDictApp "flatMap") (EVar "collectClause")) (EVar "clauses")))
 (DTypeSig false "collectClause" (TyFun (TyCon "FunClause") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectClause" ((PCon "FunClause" PWild (PVar "body"))) (EApp (EVar "collectEVars") (EVar "body")))
 (DTypeSig false "collectArm" (TyFun (TyCon "Arm") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "collectArm" ((PCon "Arm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EVar "concatMapCP") (EVar "collectGuard")) (EVar "guards")) (EApp (EVar "collectEVars") (EVar "body"))))
+(DFunDef false "collectArm" ((PCon "Arm" PWild (PVar "guards") (PVar "body"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EVar "collectGuard")) (EVar "guards")) (EApp (EVar "collectEVars") (EVar "body"))))
 (DTypeSig false "collectGuard" (TyFun (TyCon "Guard") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "collectGuard" ((PCon "GBool" (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectGuard" ((PCon "GBind" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
@@ -475,9 +469,6 @@ fst3 (a, _, _) = a
 (DFunDef false "collectStmt" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectStmt" ((PCon "DoLet" PWild PWild PWild (PVar "e") PWild)) (EApp (EVar "collectEVars") (EVar "e")))
 (DFunDef false "collectStmt" ((PCon "DoAssign" PWild (PVar "e"))) (EApp (EVar "collectEVars") (EVar "e")))
-(DTypeSig false "concatMapCP" (TyFun (TyFun (TyVar "a") (TyApp (TyCon "List") (TyVar "b"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "b")))))
-(DFunDef false "concatMapCP" (PWild (PList)) (EListLit))
-(DFunDef false "concatMapCP" ((PVar "f") (PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EApp (EVar "f") (EVar "x")) (EApp (EApp (EVar "concatMapCP") (EVar "f")) (EVar "xs"))))
 (DTypeSig true "topNames" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "topNames" ((PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild)) (EListLit (EVar "n")))
 (DFunDef false "topNames" ((PCon "DExtern" (PRec "ExternDecl" ((rf "edName" (PVar "n"))) true))) (EListLit (EVar "n")))
@@ -491,12 +482,11 @@ fst3 (a, _, _) = a
 (DFunDef false "clauseBodies" ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "clauseBodies") (EVar "d")))
 (DFunDef false "clauseBodies" (PWild) (EListLit))
 (DTypeSig true "buildCallGraph" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CallGraph"))))
-(DFunDef false "buildCallGraph" ((PVar "tops") (PVar "decls")) (EBlock (DoLet false true (PVar "addClause") (ELam ((PVar "graph")) (ELam ((PTuple (PVar "n") (PVar "refs"))) (EBlock (DoLet false false (PVar "calls") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "calls") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "graph"))))) (EVar "graph"))))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (EVar "addClause")) (EVar "omEmpty")) (EApp (EApp (EVar "concatMapCP") (EVar "clauseBodies")) (EVar "decls"))))))
+(DFunDef false "buildCallGraph" ((PVar "tops") (PVar "decls")) (EBlock (DoLet false true (PVar "addClause") (ELam ((PVar "graph")) (ELam ((PTuple (PVar "n") (PVar "refs"))) (EBlock (DoLet false false (PVar "calls") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "omHasKey") (EVar "r")) (EVar "tops")))) (EVar "refs"))) (DoExpr (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EBinOp "++" (EVar "calls") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "graph"))))) (EVar "graph"))))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (EVar "addClause")) (EVar "omEmpty")) (EApp (EApp (EDictApp "flatMap") (EVar "clauseBodies")) (EVar "decls"))))))
 (DTypeSig true "fnEffectsTable" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyCon "EffectTable")))
 (DFunDef false "fnEffectsTable" ((PVar "schemes")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "reverseL") (EApp (EVar "effectfulPairs") (EVar "schemes")))) (EVar "omEmpty")))
 (DTypeSig false "effectfulPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Scheme"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Atom"))))))
-(DFunDef false "effectfulPairs" ((PList)) (EListLit))
-(DFunDef false "effectfulPairs" ((PCons (PTuple (PVar "name") (PVar "sch")) (PVar "rest"))) (EMatch (EApp (EVar "callPerformed") (EVar "sch")) (arm (PList) () (EApp (EVar "effectfulPairs") (EVar "rest"))) (arm (PVar "effs") () (EBinOp "::" (ETuple (EVar "name") (EVar "effs")) (EApp (EVar "effectfulPairs") (EVar "rest"))))))
+(DFunDef false "effectfulPairs" ((PVar "schemes")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "name") (PVar "sch"))) (EMatch (EApp (EVar "callPerformed") (EVar "sch")) (arm (PList) () (EVar "None")) (arm (PVar "effs") () (EApp (EVar "Some") (ETuple (EVar "name") (EVar "effs"))))))) (EVar "schemes")))
 (DTypeSig false "callPerformed" (TyFun (TyCon "Scheme") (TyApp (TyCon "List") (TyCon "Atom"))))
 (DFunDef false "callPerformed" ((PCon "Forall" PWild PWild PWild PWild (PVar "force") (PVar "mono"))) (EApp (EApp (EVar "atomsUnion") (EApp (EVar "effrowLabels") (EVar "force"))) (EApp (EVar "resultSpineRows") (EVar "mono"))))
 (DTypeSig false "resultSpineRows" (TyFun (TyCon "Mono") (TyApp (TyCon "List") (TyCon "Atom"))))

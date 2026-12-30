@@ -59,7 +59,6 @@ exprLoc : Expr -> Option Loc
 fieldAssignEVars : FieldAssign -> List String
 fileGoalVars : Map Int (List (List Int)) -> List Int -> Map Int (List (List Int))
 filterNonSelf : String -> List String -> List String
-fixedSibling : Int -> List (Int, String) -> Option String
 followRequireGoal : ModuleCtx -> RequireWalk -> (UObligation, ReqWalk) -> List (UObligation, ReqWalk)
 freeArmEVars : Map String Unit -> Arm -> List String -> List String
 freeEVars : Map String Unit -> Expr -> List String -> List String
@@ -87,7 +86,6 @@ groupNames : List (String, (List Pat, Expr)) -> Map String Unit -> List String
 groupRefs : List (List Pat, Expr) -> List String
 guardArmEVars : GuardArm -> List String
 guardEVars : Guard -> List String
-idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 identIsValue : ModuleCtx -> Map String Unit -> Ident -> Bool
 ifaceDefault : String -> String -> Decl -> Option (List FunClause)
 ifaceMethodEVars : IfaceMethod -> List String

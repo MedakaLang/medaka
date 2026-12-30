@@ -1,5 +1,5 @@
 # META
-source_lines=490
+source_lines=486
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lsp_harness.mdk — a Medaka-native test harness that drives the
@@ -372,17 +372,13 @@ lenTokensShareType len minCount toks =
   match matching
     [] => False
     (DecTok _ _ _ ty0) :: _ =>
-      countToks matching >= minCount && allSameType ty0 matching
+      length matching >= minCount && allSameType ty0 matching
 
 filterLen : Int -> List DecTok -> List DecTok
 filterLen _ [] = []
 filterLen len ((DecTok l c ln ty) :: rest)
   | ln == len = DecTok l c ln ty :: filterLen len rest
   | otherwise = filterLen len rest
-
-countToks : List DecTok -> Int
-countToks [] = 0
-countToks (_ :: rest) = 1 + countToks rest
 
 allSameType : Int -> List DecTok -> Bool
 allSameType _ [] = True
@@ -571,13 +567,10 @@ summary total =
 (DFunDef false "decodeGo" ((PVar "prevLine") (PVar "prevChar") (PCons (PVar "dl") (PCons (PVar "dc") (PCons (PVar "len") (PCons (PVar "ty") (PCons (PVar "_mod") (PVar "rest"))))))) (EBlock (DoLet false false (PVar "line") (EBinOp "+" (EVar "prevLine") (EVar "dl"))) (DoLet false false (PVar "ch") (EIf (EBinOp "==" (EVar "dl") (ELit (LInt 0))) (EBinOp "+" (EVar "prevChar") (EVar "dc")) (EVar "dc"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DecTok") (EVar "line")) (EVar "ch")) (EVar "len")) (EVar "ty")) (EApp (EApp (EApp (EVar "decodeGo") (EVar "line")) (EVar "ch")) (EVar "rest"))))))
 (DFunDef false "decodeGo" (PWild PWild PWild) (EListLit))
 (DTypeSig true "lenTokensShareType" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Bool")))))
-(DFunDef false "lenTokensShareType" ((PVar "len") (PVar "minCount") (PVar "toks")) (EBlock (DoLet false false (PVar "matching") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "toks"))) (DoExpr (EMatch (EVar "matching") (arm (PList) () (EVar "False")) (arm (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty0")) PWild) () (EBinOp "&&" (EBinOp ">=" (EApp (EVar "countToks") (EVar "matching")) (EVar "minCount")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "matching"))))))))
+(DFunDef false "lenTokensShareType" ((PVar "len") (PVar "minCount") (PVar "toks")) (EBlock (DoLet false false (PVar "matching") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "toks"))) (DoExpr (EMatch (EVar "matching") (arm (PList) () (EVar "False")) (arm (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty0")) PWild) () (EBinOp "&&" (EBinOp ">=" (EApp (EVar "length") (EVar "matching")) (EVar "minCount")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "matching"))))))))
 (DTypeSig false "filterLen" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyApp (TyCon "List") (TyCon "DecTok")))))
 (DFunDef false "filterLen" (PWild (PList)) (EListLit))
 (DFunDef false "filterLen" ((PVar "len") (PCons (PCon "DecTok" (PVar "l") (PVar "c") (PVar "ln") (PVar "ty")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "ln") (EVar "len")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DecTok") (EVar "l")) (EVar "c")) (EVar "ln")) (EVar "ty")) (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "countToks" (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Int")))
-(DFunDef false "countToks" ((PList)) (ELit (LInt 0)))
-(DFunDef false "countToks" ((PCons PWild (PVar "rest"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countToks") (EVar "rest"))))
 (DTypeSig false "allSameType" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Bool"))))
 (DFunDef false "allSameType" (PWild (PList)) (EVar "True"))
 (DFunDef false "allSameType" ((PVar "ty0") (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "&&" (EBinOp "==" (EVar "ty") (EVar "ty0")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "rest"))))
@@ -688,13 +681,10 @@ summary total =
 (DFunDef false "decodeGo" ((PVar "prevLine") (PVar "prevChar") (PCons (PVar "dl") (PCons (PVar "dc") (PCons (PVar "len") (PCons (PVar "ty") (PCons (PVar "_mod") (PVar "rest"))))))) (EBlock (DoLet false false (PVar "line") (EBinOp "+" (EVar "prevLine") (EVar "dl"))) (DoLet false false (PVar "ch") (EIf (EBinOp "==" (EVar "dl") (ELit (LInt 0))) (EBinOp "+" (EVar "prevChar") (EVar "dc")) (EVar "dc"))) (DoExpr (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DecTok") (EVar "line")) (EVar "ch")) (EVar "len")) (EVar "ty")) (EApp (EApp (EApp (EVar "decodeGo") (EVar "line")) (EVar "ch")) (EVar "rest"))))))
 (DFunDef false "decodeGo" (PWild PWild PWild) (EListLit))
 (DTypeSig true "lenTokensShareType" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Bool")))))
-(DFunDef false "lenTokensShareType" ((PVar "len") (PVar "minCount") (PVar "toks")) (EBlock (DoLet false false (PVar "matching") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "toks"))) (DoExpr (EMatch (EVar "matching") (arm (PList) () (EVar "False")) (arm (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty0")) PWild) () (EBinOp "&&" (EBinOp ">=" (EApp (EVar "countToks") (EVar "matching")) (EVar "minCount")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "matching"))))))))
+(DFunDef false "lenTokensShareType" ((PVar "len") (PVar "minCount") (PVar "toks")) (EBlock (DoLet false false (PVar "matching") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "toks"))) (DoExpr (EMatch (EVar "matching") (arm (PList) () (EVar "False")) (arm (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty0")) PWild) () (EBinOp "&&" (EBinOp ">=" (EApp (EMethodRef "length") (EVar "matching")) (EVar "minCount")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "matching"))))))))
 (DTypeSig false "filterLen" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyApp (TyCon "List") (TyCon "DecTok")))))
 (DFunDef false "filterLen" (PWild (PList)) (EListLit))
 (DFunDef false "filterLen" ((PVar "len") (PCons (PCon "DecTok" (PVar "l") (PVar "c") (PVar "ln") (PVar "ty")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "ln") (EVar "len")) (EBinOp "::" (EApp (EApp (EApp (EApp (EVar "DecTok") (EVar "l")) (EVar "c")) (EVar "ln")) (EVar "ty")) (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterLen") (EVar "len")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "countToks" (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Int")))
-(DFunDef false "countToks" ((PList)) (ELit (LInt 0)))
-(DFunDef false "countToks" ((PCons PWild (PVar "rest"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countToks") (EVar "rest"))))
 (DTypeSig false "allSameType" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "DecTok")) (TyCon "Bool"))))
 (DFunDef false "allSameType" (PWild (PList)) (EVar "True"))
 (DFunDef false "allSameType" ((PVar "ty0") (PCons (PCon "DecTok" PWild PWild PWild (PVar "ty")) (PVar "rest"))) (EBinOp "&&" (EBinOp "==" (EVar "ty") (EVar "ty0")) (EApp (EApp (EVar "allSameType") (EVar "ty0")) (EVar "rest"))))

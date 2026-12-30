@@ -1,5 +1,5 @@
 # META
-source_lines=605
+source_lines=540
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache`:
@@ -54,8 +54,7 @@ import driver.diagnostics.{Severity(..)}
 import path.{dirname}
 import u64 as U64
 import tools.lint_core.{
-  Finding(..), Directive(..), DirScope(..), Summary(..), TwinCall(..),
-  TwinFun(..), noFix
+  Finding(..), Directive(..), DirScope(..), Summary(..), noFix
 }
 import tools.lint_index.{
   Answer(..), makeStagingDir, stageAndRename, lintCacheBaseOf
@@ -133,7 +132,7 @@ mergeRanked (x :: xs) (y :: ys) =
 -- a miss, so bumping is always safe and never needs a cache purge.  Shards from
 -- before the sexp codec (version 2, JSON) fail at the first byte.
 cacheFormatVersion : Int
-cacheFormatVersion = 6
+cacheFormatVersion = 5
 
 -- ── content hashing ──────────────────────────────────────────────────────────
 -- The key on which a hit is decided: the 64-bit word-wide digest of the source
@@ -260,28 +259,13 @@ encNamedSummary (rule, summary) = "(\{atomText rule} \{encSummary summary})"
 encSummary : Summary -> String
 encSummary (DupOccs occs) =
   "(\{summaryTag (DupOccs occs)} \{listText encOcc occs})"
-encSummary (TwinFuns canon funs) =
-  "(\{summaryTag (TwinFuns canon funs)} \{atomText canon} \{listText encTwinFun funs})"
 
 summaryTag : Summary -> String
 summaryTag (DupOccs _) = "d"
-summaryTag (TwinFuns _ _) = "t"
 
 encOcc : (Int, String, String) -> String
 encOcc (line, name, key) =
   "(\{intToString line} \{atomText name} \{atomText key})"
-
-encTwinFun : TwinFun -> String
-encTwinFun f =
-  "(\{atomText f.tfName} \{intToString f.tfLine} \{atomText f.tfShape} \{atomText f.tfTypes} \{atomText f.tfLocals} \{listText encTwinCall f.tfCalls} \{encFlag f.tfPlain} \{encFlag f.tfExported})"
-
-encTwinCall : TwinCall -> String
-encTwinCall (CallsOwn name) = "(o \{atomText name})"
-encTwinCall (CallsImport modName name) =
-  "(i \{atomText modName} \{atomText name})"
-
-encFlag : Bool -> String
-encFlag flag = if flag then "1" else "0"
 
 encDirective : Directive -> String
 encDirective (Directive line scope names) =
@@ -436,8 +420,6 @@ readSummary cur =
   let summary =
     if tag == 100 then
       DupOccs (cursorList readOcc cur)
-    else if tag == 116 then
-      readTwinFuns cur
     else
       cursorFail cur (DupOccs [])
   cursorClose cur
@@ -451,53 +433,6 @@ readOcc cur =
   let key = cursorAtom cur
   cursorClose cur
   (line, name, key)
-
-readTwinFuns : SexpCursor -> Summary
-readTwinFuns cur =
-  let canon = cursorAtom cur
-  TwinFuns canon (cursorList readTwinFun cur)
-
-readTwinFun : SexpCursor -> TwinFun
-readTwinFun cur =
-  cursorOpen cur
-  let name = cursorAtom cur
-  let line = cursorInt cur
-  let shape = cursorAtom cur
-  let types = cursorAtom cur
-  let locals = cursorAtom cur
-  let calls = cursorList readTwinCall cur
-  let plain = cursorInt cur == 1
-  let exported = cursorInt cur == 1
-  cursorClose cur
-  TwinFun {
-    tfName = name,
-    tfLine = line,
-    tfShape = shape,
-    tfTypes = types,
-    tfLocals = locals,
-    tfCalls = calls,
-    tfPlain = plain,
-    tfExported = exported,
-  }
-
-readTwinCall : SexpCursor -> TwinCall
-readTwinCall cur =
-  cursorOpen cur
-  let tag = cursorChar cur
-  let call =
-    if tag == 111 then
-      CallsOwn (cursorAtom cur)
-    else if tag == 105 then
-      readImportCall cur
-    else
-      cursorFail cur (CallsOwn "")
-  cursorClose cur
-  call
-
-readImportCall : SexpCursor -> TwinCall
-readImportCall cur =
-  let modName = cursorAtom cur
-  CallsImport modName (cursorAtom cur)
 
 readSpan : SexpCursor -> DirScope
 readSpan cur =
@@ -613,7 +548,7 @@ ensureCacheDir cacheDir =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseAlias ("u64") "U64"))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "TwinCall" true) (mem "TwinFun" true) (mem "noFix" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false) (mem "lintCacheBaseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
@@ -627,7 +562,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 6)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -662,19 +597,10 @@ ensureCacheDir cacheDir =
 (DFunDef false "encNamedSummary" ((PTuple (PVar "rule") (PVar "summary"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "rule")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encSummary") (EVar "summary")))) (ELit (LString ")"))))
 (DTypeSig false "encSummary" (TyFun (TyCon "Summary") (TyCon "String")))
 (DFunDef false "encSummary" ((PCon "DupOccs" (PVar "occs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "summaryTag") (EApp (EVar "DupOccs") (EVar "occs"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encOcc")) (EVar "occs")))) (ELit (LString ")"))))
-(DFunDef false "encSummary" ((PCon "TwinFuns" (PVar "canon") (PVar "funs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "summaryTag") (EApp (EApp (EVar "TwinFuns") (EVar "canon")) (EVar "funs"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "canon")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encTwinFun")) (EVar "funs")))) (ELit (LString ")"))))
 (DTypeSig false "summaryTag" (TyFun (TyCon "Summary") (TyCon "String")))
 (DFunDef false "summaryTag" ((PCon "DupOccs" PWild)) (ELit (LString "d")))
-(DFunDef false "summaryTag" ((PCon "TwinFuns" PWild PWild)) (ELit (LString "t")))
 (DTypeSig false "encOcc" (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "encOcc" ((PTuple (PVar "line") (PVar "name") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "key")))) (ELit (LString ")"))))
-(DTypeSig false "encTwinFun" (TyFun (TyCon "TwinFun") (TyCon "String")))
-(DFunDef false "encTwinFun" ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfName")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "f") "tfLine")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfShape")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfTypes")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfLocals")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encTwinCall")) (EFieldAccess (EVar "f") "tfCalls")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encFlag") (EFieldAccess (EVar "f") "tfPlain")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encFlag") (EFieldAccess (EVar "f") "tfExported")))) (ELit (LString ")"))))
-(DTypeSig false "encTwinCall" (TyFun (TyCon "TwinCall") (TyCon "String")))
-(DFunDef false "encTwinCall" ((PCon "CallsOwn" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(o ")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString ")"))))
-(DFunDef false "encTwinCall" ((PCon "CallsImport" (PVar "modName") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(i ")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "modName")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString ")"))))
-(DTypeSig false "encFlag" (TyFun (TyCon "Bool") (TyCon "String")))
-(DFunDef false "encFlag" ((PVar "flag")) (EIf (EVar "flag") (ELit (LString "1")) (ELit (LString "0"))))
 (DTypeSig false "encDirective" (TyFun (TyCon "Directive") (TyCon "String")))
 (DFunDef false "encDirective" ((PCon "Directive" (PVar "line") (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
 (DTypeSig false "encScope" (TyFun (TyCon "DirScope") (TyCon "String")))
@@ -696,17 +622,9 @@ ensureCacheDir cacheDir =
 (DTypeSig false "readNamedSummary" (TyFun (TyCon "SexpCursor") (TyTuple (TyCon "String") (TyCon "Summary"))))
 (DFunDef false "readNamedSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "rule") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "summary") (EApp (EVar "readSummary") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ETuple (EVar "rule") (EVar "summary")))))
 (DTypeSig false "readSummary" (TyFun (TyCon "SexpCursor") (TyCon "Summary")))
-(DFunDef false "readSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "summary") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 100))) (EApp (EVar "DupOccs") (EApp (EApp (EVar "cursorList") (EVar "readOcc")) (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 116))) (EApp (EVar "readTwinFuns") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "DupOccs") (EListLit)))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "summary"))))
+(DFunDef false "readSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "summary") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 100))) (EApp (EVar "DupOccs") (EApp (EApp (EVar "cursorList") (EVar "readOcc")) (EVar "cur"))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "DupOccs") (EListLit))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "summary"))))
 (DTypeSig false "readOcc" (TyFun (TyCon "SexpCursor") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))
 (DFunDef false "readOcc" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "name") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "key") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ETuple (EVar "line") (EVar "name") (EVar "key")))))
-(DTypeSig false "readTwinFuns" (TyFun (TyCon "SexpCursor") (TyCon "Summary")))
-(DFunDef false "readTwinFuns" ((PVar "cur")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "TwinFuns") (EVar "canon")) (EApp (EApp (EVar "cursorList") (EVar "readTwinFun")) (EVar "cur"))))))
-(DTypeSig false "readTwinFun" (TyFun (TyCon "SexpCursor") (TyCon "TwinFun")))
-(DFunDef false "readTwinFun" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "name") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "shape") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "types") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "locals") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "calls") (EApp (EApp (EVar "cursorList") (EVar "readTwinCall")) (EVar "cur"))) (DoLet false false (PVar "plain") (EBinOp "==" (EApp (EVar "cursorInt") (EVar "cur")) (ELit (LInt 1)))) (DoLet false false (PVar "exported") (EBinOp "==" (EApp (EVar "cursorInt") (EVar "cur")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ERecordCreate "TwinFun" ((fa "tfName" (EVar "name")) (fa "tfLine" (EVar "line")) (fa "tfShape" (EVar "shape")) (fa "tfTypes" (EVar "types")) (fa "tfLocals" (EVar "locals")) (fa "tfCalls" (EVar "calls")) (fa "tfPlain" (EVar "plain")) (fa "tfExported" (EVar "exported")))))))
-(DTypeSig false "readTwinCall" (TyFun (TyCon "SexpCursor") (TyCon "TwinCall")))
-(DFunDef false "readTwinCall" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "call") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 111))) (EApp (EVar "CallsOwn") (EApp (EVar "cursorAtom") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 105))) (EApp (EVar "readImportCall") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "CallsOwn") (ELit (LString ""))))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "call"))))
-(DTypeSig false "readImportCall" (TyFun (TyCon "SexpCursor") (TyCon "TwinCall")))
-(DFunDef false "readImportCall" ((PVar "cur")) (EBlock (DoLet false false (PVar "modName") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "CallsImport") (EVar "modName")) (EApp (EVar "cursorAtom") (EVar "cur"))))))
 (DTypeSig false "readSpan" (TyFun (TyCon "SexpCursor") (TyCon "DirScope")))
 (DFunDef false "readSpan" ((PVar "cur")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "cursorInt") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DScopeSpan") (EVar "first")) (EApp (EVar "cursorInt") (EVar "cur"))))))
 (DTypeSig false "readDirective" (TyFun (TyCon "SexpCursor") (TyCon "Directive")))
@@ -729,7 +647,7 @@ ensureCacheDir cacheDir =
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "Severity" true))))
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseAlias ("u64") "U64"))
-(DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "TwinCall" true) (mem "TwinFun" true) (mem "noFix" false))))
+(DUse false (UseGroup ("tools" "lint_core") ((mem "Finding" true) (mem "Directive" true) (mem "DirScope" true) (mem "Summary" true) (mem "noFix" false))))
 (DUse false (UseGroup ("tools" "lint_index") ((mem "Answer" true) (mem "makeStagingDir" false) (mem "stageAndRename" false) (mem "lintCacheBaseOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinWith" false) (mem "listLen" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isAlnum" false))))
@@ -743,7 +661,7 @@ ensureCacheDir cacheDir =
 (DFunDef false "mergeRanked" ((PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeRanked" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<" (EApp (EVar "fst") (EVar "y")) (EApp (EVar "fst") (EVar "x"))) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeRanked") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeRanked") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys"))))))
 (DTypeSig false "cacheFormatVersion" (TyCon "Int"))
-(DFunDef false "cacheFormatVersion" () (ELit (LInt 6)))
+(DFunDef false "cacheFormatVersion" () (ELit (LInt 5)))
 (DTypeSig false "contentHashOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "contentHashOf" ((PVar "src")) (EApp (EVar "hashStringHex") (EVar "src")))
 (DTypeSig true "shardKeyOf" (TyFun (TyCon "Bool") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String")))))
@@ -778,19 +696,10 @@ ensureCacheDir cacheDir =
 (DFunDef false "encNamedSummary" ((PTuple (PVar "rule") (PVar "summary"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "rule")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encSummary") (EVar "summary")))) (ELit (LString ")"))))
 (DTypeSig false "encSummary" (TyFun (TyCon "Summary") (TyCon "String")))
 (DFunDef false "encSummary" ((PCon "DupOccs" (PVar "occs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "summaryTag") (EApp (EVar "DupOccs") (EVar "occs"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encOcc")) (EVar "occs")))) (ELit (LString ")"))))
-(DFunDef false "encSummary" ((PCon "TwinFuns" (PVar "canon") (PVar "funs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "summaryTag") (EApp (EApp (EVar "TwinFuns") (EVar "canon")) (EVar "funs"))))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "canon")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encTwinFun")) (EVar "funs")))) (ELit (LString ")"))))
 (DTypeSig false "summaryTag" (TyFun (TyCon "Summary") (TyCon "String")))
 (DFunDef false "summaryTag" ((PCon "DupOccs" PWild)) (ELit (LString "d")))
-(DFunDef false "summaryTag" ((PCon "TwinFuns" PWild PWild)) (ELit (LString "t")))
 (DTypeSig false "encOcc" (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "String")))
 (DFunDef false "encOcc" ((PTuple (PVar "line") (PVar "name") (PVar "key"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "key")))) (ELit (LString ")"))))
-(DTypeSig false "encTwinFun" (TyFun (TyCon "TwinFun") (TyCon "String")))
-(DFunDef false "encTwinFun" ((PVar "f")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfName")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "f") "tfLine")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfShape")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfTypes")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EFieldAccess (EVar "f") "tfLocals")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "encTwinCall")) (EFieldAccess (EVar "f") "tfCalls")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encFlag") (EFieldAccess (EVar "f") "tfPlain")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encFlag") (EFieldAccess (EVar "f") "tfExported")))) (ELit (LString ")"))))
-(DTypeSig false "encTwinCall" (TyFun (TyCon "TwinCall") (TyCon "String")))
-(DFunDef false "encTwinCall" ((PCon "CallsOwn" (PVar "name"))) (EBinOp "++" (EBinOp "++" (ELit (LString "(o ")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString ")"))))
-(DFunDef false "encTwinCall" ((PCon "CallsImport" (PVar "modName") (PVar "name"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(i ")) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "modName")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "atomText") (EVar "name")))) (ELit (LString ")"))))
-(DTypeSig false "encFlag" (TyFun (TyCon "Bool") (TyCon "String")))
-(DFunDef false "encFlag" ((PVar "flag")) (EIf (EVar "flag") (ELit (LString "1")) (ELit (LString "0"))))
 (DTypeSig false "encDirective" (TyFun (TyCon "Directive") (TyCon "String")))
 (DFunDef false "encDirective" ((PCon "Directive" (PVar "line") (PVar "scope") (PVar "names"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "(")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "line")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "encScope") (EVar "scope")))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "listText") (EVar "atomText")) (EVar "names")))) (ELit (LString ")"))))
 (DTypeSig false "encScope" (TyFun (TyCon "DirScope") (TyCon "String")))
@@ -812,17 +721,9 @@ ensureCacheDir cacheDir =
 (DTypeSig false "readNamedSummary" (TyFun (TyCon "SexpCursor") (TyTuple (TyCon "String") (TyCon "Summary"))))
 (DFunDef false "readNamedSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "rule") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "summary") (EApp (EVar "readSummary") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ETuple (EVar "rule") (EVar "summary")))))
 (DTypeSig false "readSummary" (TyFun (TyCon "SexpCursor") (TyCon "Summary")))
-(DFunDef false "readSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "summary") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 100))) (EApp (EVar "DupOccs") (EApp (EApp (EVar "cursorList") (EVar "readOcc")) (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 116))) (EApp (EVar "readTwinFuns") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "DupOccs") (EListLit)))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "summary"))))
+(DFunDef false "readSummary" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "summary") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 100))) (EApp (EVar "DupOccs") (EApp (EApp (EVar "cursorList") (EVar "readOcc")) (EVar "cur"))) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "DupOccs") (EListLit))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "summary"))))
 (DTypeSig false "readOcc" (TyFun (TyCon "SexpCursor") (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String"))))
 (DFunDef false "readOcc" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "name") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "key") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ETuple (EVar "line") (EVar "name") (EVar "key")))))
-(DTypeSig false "readTwinFuns" (TyFun (TyCon "SexpCursor") (TyCon "Summary")))
-(DFunDef false "readTwinFuns" ((PVar "cur")) (EBlock (DoLet false false (PVar "canon") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "TwinFuns") (EVar "canon")) (EApp (EApp (EVar "cursorList") (EVar "readTwinFun")) (EVar "cur"))))))
-(DTypeSig false "readTwinFun" (TyFun (TyCon "SexpCursor") (TyCon "TwinFun")))
-(DFunDef false "readTwinFun" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "name") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "line") (EApp (EVar "cursorInt") (EVar "cur"))) (DoLet false false (PVar "shape") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "types") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "locals") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoLet false false (PVar "calls") (EApp (EApp (EVar "cursorList") (EVar "readTwinCall")) (EVar "cur"))) (DoLet false false (PVar "plain") (EBinOp "==" (EApp (EVar "cursorInt") (EVar "cur")) (ELit (LInt 1)))) (DoLet false false (PVar "exported") (EBinOp "==" (EApp (EVar "cursorInt") (EVar "cur")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (ERecordCreate "TwinFun" ((fa "tfName" (EVar "name")) (fa "tfLine" (EVar "line")) (fa "tfShape" (EVar "shape")) (fa "tfTypes" (EVar "types")) (fa "tfLocals" (EVar "locals")) (fa "tfCalls" (EVar "calls")) (fa "tfPlain" (EVar "plain")) (fa "tfExported" (EVar "exported")))))))
-(DTypeSig false "readTwinCall" (TyFun (TyCon "SexpCursor") (TyCon "TwinCall")))
-(DFunDef false "readTwinCall" ((PVar "cur")) (EBlock (DoExpr (EApp (EVar "cursorOpen") (EVar "cur"))) (DoLet false false (PVar "tag") (EApp (EVar "cursorChar") (EVar "cur"))) (DoLet false false (PVar "call") (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 111))) (EApp (EVar "CallsOwn") (EApp (EVar "cursorAtom") (EVar "cur"))) (EIf (EBinOp "==" (EVar "tag") (ELit (LInt 105))) (EApp (EVar "readImportCall") (EVar "cur")) (EApp (EApp (EVar "cursorFail") (EVar "cur")) (EApp (EVar "CallsOwn") (ELit (LString ""))))))) (DoExpr (EApp (EVar "cursorClose") (EVar "cur"))) (DoExpr (EVar "call"))))
-(DTypeSig false "readImportCall" (TyFun (TyCon "SexpCursor") (TyCon "TwinCall")))
-(DFunDef false "readImportCall" ((PVar "cur")) (EBlock (DoLet false false (PVar "modName") (EApp (EVar "cursorAtom") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "CallsImport") (EVar "modName")) (EApp (EVar "cursorAtom") (EVar "cur"))))))
 (DTypeSig false "readSpan" (TyFun (TyCon "SexpCursor") (TyCon "DirScope")))
 (DFunDef false "readSpan" ((PVar "cur")) (EBlock (DoLet false false (PVar "first") (EApp (EVar "cursorInt") (EVar "cur"))) (DoExpr (EApp (EApp (EVar "DScopeSpan") (EVar "first")) (EApp (EVar "cursorInt") (EVar "cur"))))))
 (DTypeSig false "readDirective" (TyFun (TyCon "SexpCursor") (TyCon "Directive")))

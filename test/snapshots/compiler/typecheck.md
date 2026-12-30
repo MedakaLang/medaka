@@ -1,5 +1,5 @@
 # META
-source_lines=2873
+source_lines=2872
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -726,8 +726,7 @@ checkedFfiExternTypeNamesModule o (mid, decls) =
 -- Render accumulated type errors as `TYPE ERROR: <msg>` lines (in order of
 -- occurrence — typeErrors accumulates newest-first, so reverse).
 typeErrorLines : List String -> List String
-typeErrorLines [] = []
-typeErrorLines (e :: rest) = "TYPE ERROR: " ++ e :: typeErrorLines rest
+typeErrorLines errors = map ("TYPE ERROR: " ++ _) errors
 
 -- The first row for a name wins, unless a second import on the same rung
 -- supplies a different declaration of the same name: then the occurrence is the
@@ -2983,8 +2982,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "checkedFfiExternTypeNamesModule" (PWild (PTuple (PLit (LString "runtime")) PWild)) (EListLit))
 (DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "aliases")) (EVar "decls")))))
 (DTypeSig false "typeErrorLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "typeErrorLines" ((PList)) (EListLit))
-(DFunDef false "typeErrorLines" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "e")) (EApp (EVar "typeErrorLines") (EVar "rest"))))
+(DFunDef false "typeErrorLines" ((PVar "errors")) (EApp (EApp (EVar "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "$sec$s")))) (EVar "errors")))
 (DTypeSig false "importedBindingWinners" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))))
 (DFunDef false "importedBindingWinners" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
 (DFunDef false "importedBindingWinners" ((PVar "mctx") (PCons (PTuple (PVar "name") (PTuple PWild (PVar "binding"))) (PVar "rest")) (PVar "seen") (PVar "ambiguous")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "rest")) (EVar "seen")) (EVar "ambiguous")) (EBlock (DoLet false false (PVar "chosen") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "ambiguous")) (EApp (EApp (EVar "ambiguousImportBinding") (EVar "mctx")) (ELit LUnit)) (EVar "binding"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EVar "chosen")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (EVar "ambiguous")))))))
@@ -3339,8 +3337,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "checkedFfiExternTypeNamesModule" (PWild (PTuple (PLit (LString "runtime")) PWild)) (EListLit))
 (DFunDef false "checkedFfiExternTypeNamesModule" ((PVar "o") (PTuple (PVar "mid") (PVar "decls"))) (EBlock (DoLet false false (PVar "cur") (EApp (EApp (EVar "ordOfIndex") (EVar "mid")) (EFieldAccess (EVar "o") "doOrdIndex"))) (DoLet false false (PVar "aliases") (EBinOp "++" (EApp (EApp (EVar "aliasOwnAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")) (EApp (EApp (EVar "aliasUniverseAt") (EVar "cur")) (EFieldAccess (EVar "o") "doFfiAliases")))) (DoExpr (EApp (EApp (EVar "ffiExternTypeRowsWith") (EVar "aliases")) (EVar "decls")))))
 (DTypeSig false "typeErrorLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "typeErrorLines" ((PList)) (EListLit))
-(DFunDef false "typeErrorLines" ((PCons (PVar "e") (PVar "rest"))) (EBinOp "::" (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "e")) (EApp (EVar "typeErrorLines") (EVar "rest"))))
+(DFunDef false "typeErrorLines" ((PVar "errors")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "$sec$s")) (EBinOp "++" (ELit (LString "TYPE ERROR: ")) (EVar "$sec$s")))) (EVar "errors")))
 (DTypeSig false "importedBindingWinners" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyCon "ExportBinding")))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ExportBinding"))))))))
 (DFunDef false "importedBindingWinners" ((PVar "_mctx") (PList) PWild PWild) (EListLit))
 (DFunDef false "importedBindingWinners" ((PVar "mctx") (PCons (PTuple (PVar "name") (PTuple PWild (PVar "binding"))) (PVar "rest")) (PVar "seen") (PVar "ambiguous")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "rest")) (EVar "seen")) (EVar "ambiguous")) (EBlock (DoLet false false (PVar "chosen") (EIf (EApp (EApp (EVar "omHasKey") (EVar "name")) (EVar "ambiguous")) (EApp (EApp (EVar "ambiguousImportBinding") (EVar "mctx")) (ELit LUnit)) (EVar "binding"))) (DoExpr (EBinOp "::" (ETuple (EVar "name") (EVar "chosen")) (EApp (EApp (EApp (EApp (EVar "importedBindingWinners") (EVar "mctx")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (ELit LUnit)) (EVar "seen"))) (EVar "ambiguous")))))))

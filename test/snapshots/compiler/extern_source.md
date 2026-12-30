@@ -1,8 +1,8 @@
 # META
-source_lines=147
+source_lines=141
 stages=DESUGAR,MARK
 # SOURCE
-import frontend.ast.{Decl(..), ExternDecl(..), externBindings}
+import frontend.ast.{Decl(..), ExternDecl(..), externBindings, externDecls}
 import types.runtime_abi_types.{CallableShape(..)}
 import types.runtime_abi.{runtimeAbi, sourceShape}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
@@ -77,7 +77,7 @@ sourceExterns provenance mid heads decls =
         sourceAbi = Some abi,
         sourceProvenance = provenance,
       })
-    (externRecords decls)
+    (externDecls decls)
 
 -- The built-in an extern of [mid] declares: a row of the module `runtime`, the
 -- catalog itself.  An extern of any other module is a foreign declaration,
@@ -87,12 +87,6 @@ catalogRowOf : ExternProvenance -> String -> String -> Option CallableShape
 catalogRowOf RawSource _ name = runtimeAbi name
 catalogRowOf _ "runtime" name = runtimeAbi name
 catalogRowOf _ _ _ = None
-
-externRecords : List Decl -> List ExternDecl
-externRecords [] = []
-externRecords ((DExtern ed) :: rest) = ed :: externRecords rest
-externRecords ((DAttrib _ inner) :: rest) = externRecords (inner :: rest)
-externRecords (_ :: rest) = externRecords rest
 
 export
 externSourceHeadRows : List ExternSource -> ExternHeadRows
@@ -151,7 +145,7 @@ readLenDigits bytes i n
       None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "externBindings" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false) (mem "sourceShape" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
@@ -175,16 +169,11 @@ readLenDigits bytes i n
 (DTypeSig true "sourceExternSymbol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "sourceExternSymbol" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$extern$u")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "mid")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString ""))))
 (DTypeSig true "sourceExterns" (TyFun (TyCon "ExternProvenance") (TyFun (TyCon "String") (TyFun (TyCon "ExternHeadRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternSource")))))))
-(DFunDef false "sourceExterns" ((PVar "provenance") (PVar "mid") (PVar "heads") (PVar "decls")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EVar "heads")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "shape") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "ed") "edName")) (EVar "index")) (arm (PCon "Some" (PTuple PWild (PTuple (PVar "params") (PVar "ret")))) () (ERecordUpdate (EVar "raw") ((fa "writtenValueArity" (EApp (EVar "listLen") (EVar "params"))) (fa "loweredCoreArity" (EApp (EVar "listLen") (EVar "params"))) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret"))))) (arm (PCon "None") () (EVar "raw")))) (DoLet false false (PTuple (PVar "kind") (PVar "abi")) (EMatch (EApp (EApp (EApp (EVar "catalogRowOf") (EVar "provenance")) (EVar "mid")) (EFieldAccess (EVar "ed") "edName")) (arm (PCon "Some" (PVar "canonical")) () (ETuple (EApp (EVar "RuntimeBinding") (EFieldAccess (EVar "ed") "edName")) (EVar "canonical"))) (arm (PCon "None") () (ETuple (EVar "ForeignBinding") (EVar "shape"))))) (DoExpr (ERecordCreate "ExternSource" ((fa "sourceSymbol" (EApp (EApp (EVar "sourceExternSymbol") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (fa "sourceModule" (EVar "mid")) (fa "sourceName" (EFieldAccess (EVar "ed") "edName")) (fa "sourceBinding" (EVar "kind")) (fa "sourceHosts" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "ed")))) (fa "sourceAbi" (EApp (EVar "Some") (EVar "abi"))) (fa "sourceProvenance" (EVar "provenance")))))))) (EApp (EVar "externRecords") (EVar "decls"))))))
+(DFunDef false "sourceExterns" ((PVar "provenance") (PVar "mid") (PVar "heads") (PVar "decls")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EVar "heads")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "ed")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "shape") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "ed") "edName")) (EVar "index")) (arm (PCon "Some" (PTuple PWild (PTuple (PVar "params") (PVar "ret")))) () (ERecordUpdate (EVar "raw") ((fa "writtenValueArity" (EApp (EVar "listLen") (EVar "params"))) (fa "loweredCoreArity" (EApp (EVar "listLen") (EVar "params"))) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret"))))) (arm (PCon "None") () (EVar "raw")))) (DoLet false false (PTuple (PVar "kind") (PVar "abi")) (EMatch (EApp (EApp (EApp (EVar "catalogRowOf") (EVar "provenance")) (EVar "mid")) (EFieldAccess (EVar "ed") "edName")) (arm (PCon "Some" (PVar "canonical")) () (ETuple (EApp (EVar "RuntimeBinding") (EFieldAccess (EVar "ed") "edName")) (EVar "canonical"))) (arm (PCon "None") () (ETuple (EVar "ForeignBinding") (EVar "shape"))))) (DoExpr (ERecordCreate "ExternSource" ((fa "sourceSymbol" (EApp (EApp (EVar "sourceExternSymbol") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (fa "sourceModule" (EVar "mid")) (fa "sourceName" (EFieldAccess (EVar "ed") "edName")) (fa "sourceBinding" (EVar "kind")) (fa "sourceHosts" (EApp (EApp (EVar "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "ed")))) (fa "sourceAbi" (EApp (EVar "Some") (EVar "abi"))) (fa "sourceProvenance" (EVar "provenance")))))))) (EApp (EVar "externDecls") (EVar "decls"))))))
 (DTypeSig false "catalogRowOf" (TyFun (TyCon "ExternProvenance") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))))
 (DFunDef false "catalogRowOf" ((PCon "RawSource") PWild (PVar "name")) (EApp (EVar "runtimeAbi") (EVar "name")))
 (DFunDef false "catalogRowOf" (PWild (PLit (LString "runtime")) (PVar "name")) (EApp (EVar "runtimeAbi") (EVar "name")))
 (DFunDef false "catalogRowOf" (PWild PWild PWild) (EVar "None"))
-(DTypeSig false "externRecords" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
-(DFunDef false "externRecords" ((PList)) (EListLit))
-(DFunDef false "externRecords" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBinOp "::" (EVar "ed") (EApp (EVar "externRecords") (EVar "rest"))))
-(DFunDef false "externRecords" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "externRecords") (EBinOp "::" (EVar "inner") (EVar "rest"))))
-(DFunDef false "externRecords" ((PCons PWild (PVar "rest"))) (EApp (EVar "externRecords") (EVar "rest")))
 (DTypeSig true "externSourceHeadRows" (TyFun (TyApp (TyCon "List") (TyCon "ExternSource")) (TyCon "ExternHeadRows")))
 (DFunDef false "externSourceHeadRows" ((PVar "sources")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "s")) (EMatch (ETuple (EFieldAccess (EVar "s") "sourceBinding") (EFieldAccess (EVar "s") "sourceAbi")) (arm (PTuple (PCon "ForeignBinding") (PCon "Some" (PVar "shape"))) () (EListLit (ETuple (EFieldAccess (EVar "s") "sourceSymbol") (ETuple (EFieldAccess (EVar "s") "sourceHosts") (ETuple (EFieldAccess (EVar "shape") "parameterHeads") (EFieldAccess (EVar "shape") "resultHead")))))) (arm PWild () (EListLit))))) (EVar "sources")))
 (DTypeSig true "externSourceName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
@@ -197,7 +186,7 @@ readLenDigits bytes i n
 (DFunDef false "readLenDigits" ((PVar "bytes") (PVar "i") (PVar "n")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "bytes"))) (EVar "None") (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "b") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "bytes"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "b") (ELit (LInt 58))) (EBinOp ">" (EVar "i") (ELit (LInt 0)))) (EBinOp "<=" (EVar "n") (EBinOp "-" (EBinOp "-" (EApp (EVar "arrayLength") (EVar "bytes")) (EVar "i")) (ELit (LInt 1))))) (EApp (EVar "Some") (ETuple (EApp (EVar "stringFromUtf8Bytes") (EApp (EApp (EApp (EVar "A.sliceClamped") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EVar "bytes"))) (EApp (EApp (EVar "A.drop") (EBinOp "+" (EBinOp "+" (EVar "i") (ELit (LInt 1))) (EVar "n"))) (EVar "bytes")))) (EIf (EBinOp "&&" (EBinOp ">=" (EVar "b") (ELit (LInt 48))) (EBinOp "<=" (EVar "b") (ELit (LInt 57)))) (EApp (EApp (EApp (EVar "readLenDigits") (EVar "bytes")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "-" (EBinOp "+" (EBinOp "*" (EVar "n") (ELit (LInt 10))) (EVar "b")) (ELit (LInt 48)))) (EVar "None"))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "externBindings" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "externDecls" false))))
 (DUse false (UseGroup ("types" "runtime_abi_types") ((mem "CallableShape" true))))
 (DUse false (UseGroup ("types" "runtime_abi") ((mem "runtimeAbi" false) (mem "sourceShape" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
@@ -221,16 +210,11 @@ readLenDigits bytes i n
 (DTypeSig true "sourceExternSymbol" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "sourceExternSymbol" ((PVar "mid") (PVar "name")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$extern$u")) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "mid")))) (ELit (LString ""))) (EApp (EVar "$core.display") (EApp (EVar "lenKey") (EVar "name")))) (ELit (LString ""))))
 (DTypeSig true "sourceExterns" (TyFun (TyCon "ExternProvenance") (TyFun (TyCon "String") (TyFun (TyCon "ExternHeadRows") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternSource")))))))
-(DFunDef false "sourceExterns" ((PVar "provenance") (PVar "mid") (PVar "heads") (PVar "decls")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EVar "heads")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "shape") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "ed") "edName")) (EMethodRef "index")) (arm (PCon "Some" (PTuple PWild (PTuple (PVar "params") (PVar "ret")))) () (ERecordUpdate (EVar "raw") ((fa "writtenValueArity" (EApp (EVar "listLen") (EVar "params"))) (fa "loweredCoreArity" (EApp (EVar "listLen") (EVar "params"))) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret"))))) (arm (PCon "None") () (EVar "raw")))) (DoLet false false (PTuple (PVar "kind") (PVar "abi")) (EMatch (EApp (EApp (EApp (EVar "catalogRowOf") (EVar "provenance")) (EVar "mid")) (EFieldAccess (EVar "ed") "edName")) (arm (PCon "Some" (PVar "canonical")) () (ETuple (EApp (EVar "RuntimeBinding") (EFieldAccess (EVar "ed") "edName")) (EVar "canonical"))) (arm (PCon "None") () (ETuple (EVar "ForeignBinding") (EVar "shape"))))) (DoExpr (ERecordCreate "ExternSource" ((fa "sourceSymbol" (EApp (EApp (EVar "sourceExternSymbol") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (fa "sourceModule" (EVar "mid")) (fa "sourceName" (EFieldAccess (EVar "ed") "edName")) (fa "sourceBinding" (EVar "kind")) (fa "sourceHosts" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "ed")))) (fa "sourceAbi" (EApp (EVar "Some") (EVar "abi"))) (fa "sourceProvenance" (EVar "provenance")))))))) (EApp (EVar "externRecords") (EVar "decls"))))))
+(DFunDef false "sourceExterns" ((PVar "provenance") (PVar "mid") (PVar "heads") (PVar "decls")) (EBlock (DoLet false false (PVar "index") (EApp (EApp (EVar "omFromPairs") (EVar "heads")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "ed")) (EBlock (DoLet false false (PVar "raw") (EApp (EVar "sourceShape") (EFieldAccess (EVar "ed") "edTy"))) (DoLet false false (PVar "shape") (EMatch (EApp (EApp (EVar "omLookup") (EFieldAccess (EVar "ed") "edName")) (EMethodRef "index")) (arm (PCon "Some" (PTuple PWild (PTuple (PVar "params") (PVar "ret")))) () (ERecordUpdate (EVar "raw") ((fa "writtenValueArity" (EApp (EVar "listLen") (EVar "params"))) (fa "loweredCoreArity" (EApp (EVar "listLen") (EVar "params"))) (fa "parameterHeads" (EVar "params")) (fa "resultHead" (EVar "ret"))))) (arm (PCon "None") () (EVar "raw")))) (DoLet false false (PTuple (PVar "kind") (PVar "abi")) (EMatch (EApp (EApp (EApp (EVar "catalogRowOf") (EVar "provenance")) (EVar "mid")) (EFieldAccess (EVar "ed") "edName")) (arm (PCon "Some" (PVar "canonical")) () (ETuple (EApp (EVar "RuntimeBinding") (EFieldAccess (EVar "ed") "edName")) (EVar "canonical"))) (arm (PCon "None") () (ETuple (EVar "ForeignBinding") (EVar "shape"))))) (DoExpr (ERecordCreate "ExternSource" ((fa "sourceSymbol" (EApp (EApp (EVar "sourceExternSymbol") (EVar "mid")) (EFieldAccess (EVar "ed") "edName"))) (fa "sourceModule" (EVar "mid")) (fa "sourceName" (EFieldAccess (EVar "ed") "edName")) (fa "sourceBinding" (EVar "kind")) (fa "sourceHosts" (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (ETuple (EFieldAccess (EVar "b") "ebHost") (EFieldAccess (EVar "b") "ebSymbol")))) (EApp (EVar "externBindings") (EVar "ed")))) (fa "sourceAbi" (EApp (EVar "Some") (EVar "abi"))) (fa "sourceProvenance" (EVar "provenance")))))))) (EApp (EVar "externDecls") (EVar "decls"))))))
 (DTypeSig false "catalogRowOf" (TyFun (TyCon "ExternProvenance") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "CallableShape"))))))
 (DFunDef false "catalogRowOf" ((PCon "RawSource") PWild (PVar "name")) (EApp (EVar "runtimeAbi") (EVar "name")))
 (DFunDef false "catalogRowOf" (PWild (PLit (LString "runtime")) (PVar "name")) (EApp (EVar "runtimeAbi") (EVar "name")))
 (DFunDef false "catalogRowOf" (PWild PWild PWild) (EVar "None"))
-(DTypeSig false "externRecords" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ExternDecl"))))
-(DFunDef false "externRecords" ((PList)) (EListLit))
-(DFunDef false "externRecords" ((PCons (PCon "DExtern" (PVar "ed")) (PVar "rest"))) (EBinOp "::" (EVar "ed") (EApp (EVar "externRecords") (EVar "rest"))))
-(DFunDef false "externRecords" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "externRecords") (EBinOp "::" (EVar "inner") (EVar "rest"))))
-(DFunDef false "externRecords" ((PCons PWild (PVar "rest"))) (EApp (EVar "externRecords") (EVar "rest")))
 (DTypeSig true "externSourceHeadRows" (TyFun (TyApp (TyCon "List") (TyCon "ExternSource")) (TyCon "ExternHeadRows")))
 (DFunDef false "externSourceHeadRows" ((PVar "sources")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "s")) (EMatch (ETuple (EFieldAccess (EVar "s") "sourceBinding") (EFieldAccess (EVar "s") "sourceAbi")) (arm (PTuple (PCon "ForeignBinding") (PCon "Some" (PVar "shape"))) () (EListLit (ETuple (EFieldAccess (EVar "s") "sourceSymbol") (ETuple (EFieldAccess (EVar "s") "sourceHosts") (ETuple (EFieldAccess (EVar "shape") "parameterHeads") (EFieldAccess (EVar "shape") "resultHead")))))) (arm PWild () (EListLit))))) (EVar "sources")))
 (DTypeSig true "externSourceName" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))

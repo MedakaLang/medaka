@@ -1,5 +1,5 @@
 # META
-source_lines=221
+source_lines=215
 stages=DESUGAR,MARK
 # SOURCE
 -- Replacing a file's text: the text goes to a new file beside it, at the file's
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 -- A symbolic link is followed: the file it names is replaced and the link stays.
 
 import fs.{copyFile, errCode}
-import support.path.{baseName, canonicalOrSelf, dirOf, hostTextAt, joinPath}
+import support.path.{baseName, canonicalOrSelf, hostTextAt, joinPath, parentDir}
 import temp.{createFileIn}
 
 -- Replace the source file [path], whose text [seen] was read, with [text], as
@@ -42,15 +42,9 @@ replaceWith : String ->
 replaceWith file text ready = do
   mode <- fileMode file
   staged <- mapErr
-    (display >> hostTextAt (parentOf file))
-    (createFileIn (parentOf file))
+    (display >> hostTextAt (parentDir file))
+    (createFileIn (parentDir file))
   tidy staged (mapErr (hostTextAt staged) (staging file text ready mode staged))
-
--- The directory [file] is in.
-parentOf : String -> String
-parentOf file = match dirOf file
-  "" => "/"
-  dir => dir
 
 -- [result] of staging in [staged], and when it failed that file removed.
 tidy : String -> Result String Unit -> <IO> Result String Unit
@@ -70,7 +64,7 @@ staging file text ready mode staged = do
   () <- fsync staged
   () <- ready ()
   () <- rename staged file
-  Ok (syncDir (parentOf file))
+  Ok (syncDir (parentDir file))
 
 -- Cleanup is best effort: the write's own result stands.
 dropFile : String -> <IO> Unit
@@ -226,21 +220,19 @@ moveFile st =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "errCode" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseName" false) (mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostTextAt" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseName" false) (mem "canonicalOrSelf" false) (mem "hostTextAt" false) (mem "joinPath" false) (mem "parentDir" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "rewriteSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "rewriteSource" ((PVar "path") (PVar "seen") (PVar "text")) (ELet false (PVar "file") (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "appendFile") (EVar "file")) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "replaceWith") (EVar "file")) (EVar "text")) (ELam (PWild) (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))))))))))
 (DTypeSig false "unchanged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "unchanged" ((PVar "file") (PVar "seen")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "file"))) (ELam ((PVar "now")) (EIf (EBinOp "==" (EVar "now") (EVar "seen")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (ELit (LString "changed since it was read; nothing was written")))))))
 (DTypeSig true "replaceWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceWith" ((PVar "file") (PVar "text") (PVar "ready")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp ">>" (EVar "display") (EApp (EVar "hostTextAt") (EApp (EVar "parentOf") (EVar "file"))))) (EApp (EVar "createFileIn") (EApp (EVar "parentOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EVar "mapErr") (EApp (EVar "hostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "text")) (EVar "ready")) (EVar "mode")) (EVar "staged")))))))))
-(DTypeSig false "parentOf" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "parentOf" ((PVar "file")) (EMatch (EApp (EVar "dirOf") (EVar "file")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "dir") () (EVar "dir"))))
+(DFunDef false "replaceWith" ((PVar "file") (PVar "text") (PVar "ready")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp ">>" (EVar "display") (EApp (EVar "hostTextAt") (EApp (EVar "parentDir") (EVar "file"))))) (EApp (EVar "createFileIn") (EApp (EVar "parentDir") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EVar "mapErr") (EApp (EVar "hostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "text")) (EVar "ready")) (EVar "mode")) (EVar "staged")))))))))
 (DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))
 (DTypeSig false "staging" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))
-(DFunDef false "staging" ((PVar "file") (PVar "text") (PVar "ready") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ready") (ELit LUnit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "parentOf") (EVar "file")))))))))))))))))))))
+(DFunDef false "staging" ((PVar "file") (PVar "text") (PVar "ready") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ready") (ELit LUnit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "parentDir") (EVar "file")))))))))))))))))))))
 (DTypeSig false "dropFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "dropFile" ((PVar "path")) (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
 (DTypeSig false "syncDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
@@ -276,21 +268,19 @@ moveFile st =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "copyFile" false) (mem "errCode" false))))
-(DUse false (UseGroup ("support" "path") ((mem "baseName" false) (mem "canonicalOrSelf" false) (mem "dirOf" false) (mem "hostTextAt" false) (mem "joinPath" false))))
+(DUse false (UseGroup ("support" "path") ((mem "baseName" false) (mem "canonicalOrSelf" false) (mem "hostTextAt" false) (mem "joinPath" false) (mem "parentDir" false))))
 (DUse false (UseGroup ("temp") ((mem "createFileIn" false))))
 (DTypeSig true "rewriteSource" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
 (DFunDef false "rewriteSource" ((PVar "path") (PVar "seen") (PVar "text")) (ELet false (PVar "file") (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "appendFile") (EVar "file")) (ELit (LString "")))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EApp (EVar "replaceWith") (EVar "file")) (EVar "text")) (ELam (PWild) (EApp (EApp (EVar "unchanged") (EVar "file")) (EVar "seen"))))))))))
 (DTypeSig false "unchanged" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "unchanged" ((PVar "file") (PVar "seen")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readFile") (EVar "file"))) (ELam ((PVar "now")) (EIf (EBinOp "==" (EVar "now") (EVar "seen")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (ELit (LString "changed since it was read; nothing was written")))))))
 (DTypeSig true "replaceWith" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "replaceWith" ((PVar "file") (PVar "text") (PVar "ready")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp ">>" (EMethodRef "display") (EApp (EVar "hostTextAt") (EApp (EVar "parentOf") (EVar "file"))))) (EApp (EVar "createFileIn") (EApp (EVar "parentOf") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EVar "mapErr") (EApp (EVar "hostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "text")) (EVar "ready")) (EVar "mode")) (EVar "staged")))))))))
-(DTypeSig false "parentOf" (TyFun (TyCon "String") (TyCon "String")))
-(DFunDef false "parentOf" ((PVar "file")) (EMatch (EApp (EVar "dirOf") (EVar "file")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "dir") () (EVar "dir"))))
+(DFunDef false "replaceWith" ((PVar "file") (PVar "text") (PVar "ready")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fileMode") (EVar "file"))) (ELam ((PVar "mode")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EBinOp ">>" (EMethodRef "display") (EApp (EVar "hostTextAt") (EApp (EVar "parentDir") (EVar "file"))))) (EApp (EVar "createFileIn") (EApp (EVar "parentDir") (EVar "file"))))) (ELam ((PVar "staged")) (EApp (EApp (EVar "tidy") (EVar "staged")) (EApp (EApp (EVar "mapErr") (EApp (EVar "hostTextAt") (EVar "staged"))) (EApp (EApp (EApp (EApp (EApp (EVar "staging") (EVar "file")) (EVar "text")) (EVar "ready")) (EVar "mode")) (EVar "staged")))))))))
 (DTypeSig false "tidy" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DFunDef false "tidy" ((PVar "staged") (PCon "Err" (PVar "why"))) (EBlock (DoExpr (EApp (EVar "dropFile") (EVar "staged"))) (DoExpr (EApp (EVar "Err") (EVar "why")))))
 (DFunDef false "tidy" (PWild (PVar "done")) (EVar "done"))
 (DTypeSig false "staging" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))))
-(DFunDef false "staging" ((PVar "file") (PVar "text") (PVar "ready") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ready") (ELit LUnit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "parentOf") (EVar "file")))))))))))))))))))))
+(DFunDef false "staging" ((PVar "file") (PVar "text") (PVar "ready") (PVar "mode") (PVar "staged")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "writeFileMode") (EVar "staged")) (EVar "mode")) (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "fsync") (EVar "staged"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "ready") (ELit LUnit))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "rename") (EVar "staged")) (EVar "file"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PLit LUnit) () (EApp (EVar "Ok") (EApp (EVar "syncDir") (EApp (EVar "parentDir") (EVar "file")))))))))))))))))))))
 (DTypeSig false "dropFile" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "dropFile" ((PVar "path")) (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (ELit LUnit))))
 (DTypeSig false "syncDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))

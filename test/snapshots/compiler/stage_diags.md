@@ -1,5 +1,5 @@
 # META
-source_lines=218
+source_lines=220
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/stage_diags.mdk — each front-end stage's own finding as the `Diag` every
@@ -23,6 +23,8 @@ import types.publish.{Behind(..)}
 import types.typecheck.{TcDiag(..)}
 import driver.loader.{OverrideNote(..), moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
+import frontend.exhaust.{ExhaustWarning(..)}
+import frontend.marker.{ShadowedMethod(..)}
 
 -- location, and an edit anchored there would overwrite the wrong text; it gets
 -- a fix only when its span is exactly the misspelled name.  An error placed on
@@ -137,8 +139,8 @@ deriveErrToDiag : (String, Option Loc) -> Diag
 deriveErrToDiag (msg, loc) = mkDiag SevError RCannotDerive msg loc
 
 export
-guardWarnToDiag : (DiagCode, String, Option Loc) -> Diag
-guardWarnToDiag (code, msg, loc) =
+guardWarnToDiag : ExhaustWarning -> Diag
+guardWarnToDiag (ExhaustWarning code msg loc) =
   mkDiag SevWarning code (stripWarnPrefix msg) loc
 
 -- An interface method with the name of a prelude function, which can then not be
@@ -148,8 +150,8 @@ guardWarnToDiag (code, msg, loc) =
 -- edit at every call too.  The help names only the recovery that works; the others
 -- are in docs/spec/SHADOW-SEMANTICS.md.
 export
-preludeShadowWarnToDiag : String -> (String, String, Option Loc) -> Diag
-preludeShadowWarnToDiag modName (_, mname, loc) =
+preludeShadowWarnToDiag : String -> ShadowedMethod -> Diag
+preludeShadowWarnToDiag modName (ShadowedMethod _ mname loc) =
   Diag
     SevWarning
     (Coded WPreludeMethodShadow)
@@ -231,6 +233,8 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "OverrideNote" true) (mem "moduleNameOf" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "ExhaustWarning" true))))
+(DUse false (UseGroup ("frontend" "marker") ((mem "ShadowedMethod" true))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
@@ -253,10 +257,10 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DFunDef false "diagOfTypeWarning" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "w") (PVar "help") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "stripWarnPrefix") (EVar "w"))) (EVar "loc")) (EVar "help")) (EVar "None")) (EVar "Alone")))
 (DTypeSig true "deriveErrToDiag" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag")))
 (DFunDef false "deriveErrToDiag" ((PTuple (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RCannotDerive")) (EVar "msg")) (EVar "loc")))
-(DTypeSig true "guardWarnToDiag" (TyFun (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag")))
-(DFunDef false "guardWarnToDiag" ((PTuple (PVar "code") (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "code")) (EApp (EVar "stripWarnPrefix") (EVar "msg"))) (EVar "loc")))
-(DTypeSig true "preludeShadowWarnToDiag" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag"))))
-(DFunDef false "preludeShadowWarnToDiag" ((PVar "modName") (PTuple PWild (PVar "mname") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "WPreludeMethodShadow"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "interface method `")) (EVar "mname") (ELit (LString "` shadows the prelude function `")) (EVar "mname") (ELit (LString "`, which is no longer reachable by its bare name in ")) (EApp (EVar "moduleScopeText") (EVar "modName"))))) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "stringConcat") (EListLit (ELit (LString "rename the interface method `")) (EVar "mname") (ELit (LString "`")))))) (EVar "None")) (EVar "Alone")))
+(DTypeSig true "guardWarnToDiag" (TyFun (TyCon "ExhaustWarning") (TyCon "Diag")))
+(DFunDef false "guardWarnToDiag" ((PCon "ExhaustWarning" (PVar "code") (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "code")) (EApp (EVar "stripWarnPrefix") (EVar "msg"))) (EVar "loc")))
+(DTypeSig true "preludeShadowWarnToDiag" (TyFun (TyCon "String") (TyFun (TyCon "ShadowedMethod") (TyCon "Diag"))))
+(DFunDef false "preludeShadowWarnToDiag" ((PVar "modName") (PCon "ShadowedMethod" PWild (PVar "mname") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "WPreludeMethodShadow"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "interface method `")) (EVar "mname") (ELit (LString "` shadows the prelude function `")) (EVar "mname") (ELit (LString "`, which is no longer reachable by its bare name in ")) (EApp (EVar "moduleScopeText") (EVar "modName"))))) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "stringConcat") (EListLit (ELit (LString "rename the interface method `")) (EVar "mname") (ELit (LString "`")))))) (EVar "None")) (EVar "Alone")))
 (DTypeSig false "moduleScopeText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleScopeText" ((PLit (LString ""))) (ELit (LString "this module")))
 (DFunDef false "moduleScopeText" ((PVar "m")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "module `")) (EVar "m") (ELit (LString "`")))))
@@ -286,6 +290,8 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DUse false (UseGroup ("types" "typecheck") ((mem "TcDiag" true))))
 (DUse false (UseGroup ("driver" "loader") ((mem "OverrideNote" true) (mem "moduleNameOf" false))))
 (DUse false (UseAlias ("backend" "llvm_symbols") "LlvmSymbols"))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "ExhaustWarning" true))))
+(DUse false (UseGroup ("frontend" "marker") ((mem "ShadowedMethod" true))))
 (DTypeSig false "didYouMeanFix" (TyFun (TyCon "ResError") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Loc") (TyApp (TyCon "Option") (TyCon "Fix")))))))
 (DFunDef false "didYouMeanFix" ((PVar "e") (PVar "bad") (PVar "sug") (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (EIf (EBinOp "||" (EApp (EVar "resErrorAroundName") (EVar "e")) (EBinOp "&&" (EApp (EVar "resErrorIsPrivateName") (EVar "e")) (EApp (EVar "not") (EBinOp "&&" (EBinOp "==" (EVar "el") (EVar "sl")) (EBinOp "==" (EVar "ec") (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad")))))))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "Fix") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "sl")) (EBinOp "+" (EVar "sc") (EApp (EVar "stringLength") (EVar "bad"))))) (EVar "sug")))))
 (DTypeSig true "resErrorHelpFix" (TyFun (TyCon "ResError") (TyTuple (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Fix")))))
@@ -308,10 +314,10 @@ diagOfCarried (TcDiag code severity loc msg help fix behind) =
 (DFunDef false "diagOfTypeWarning" ((PCon "TcDiag" (PVar "code") PWild (PVar "loc") (PVar "w") (PVar "help") PWild PWild)) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "code"))) (EApp (EVar "stripWarnPrefix") (EVar "w"))) (EVar "loc")) (EVar "help")) (EVar "None")) (EVar "Alone")))
 (DTypeSig true "deriveErrToDiag" (TyFun (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag")))
 (DFunDef false "deriveErrToDiag" ((PTuple (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevError")) (EVar "RCannotDerive")) (EVar "msg")) (EVar "loc")))
-(DTypeSig true "guardWarnToDiag" (TyFun (TyTuple (TyCon "DiagCode") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag")))
-(DFunDef false "guardWarnToDiag" ((PTuple (PVar "code") (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "code")) (EApp (EVar "stripWarnPrefix") (EVar "msg"))) (EVar "loc")))
-(DTypeSig true "preludeShadowWarnToDiag" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))) (TyCon "Diag"))))
-(DFunDef false "preludeShadowWarnToDiag" ((PVar "modName") (PTuple PWild (PVar "mname") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "WPreludeMethodShadow"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "interface method `")) (EVar "mname") (ELit (LString "` shadows the prelude function `")) (EVar "mname") (ELit (LString "`, which is no longer reachable by its bare name in ")) (EApp (EVar "moduleScopeText") (EVar "modName"))))) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "stringConcat") (EListLit (ELit (LString "rename the interface method `")) (EVar "mname") (ELit (LString "`")))))) (EVar "None")) (EVar "Alone")))
+(DTypeSig true "guardWarnToDiag" (TyFun (TyCon "ExhaustWarning") (TyCon "Diag")))
+(DFunDef false "guardWarnToDiag" ((PCon "ExhaustWarning" (PVar "code") (PVar "msg") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "mkDiag") (EVar "SevWarning")) (EVar "code")) (EApp (EVar "stripWarnPrefix") (EVar "msg"))) (EVar "loc")))
+(DTypeSig true "preludeShadowWarnToDiag" (TyFun (TyCon "String") (TyFun (TyCon "ShadowedMethod") (TyCon "Diag"))))
+(DFunDef false "preludeShadowWarnToDiag" ((PVar "modName") (PCon "ShadowedMethod" PWild (PVar "mname") (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "Diag") (EVar "SevWarning")) (EApp (EVar "Coded") (EVar "WPreludeMethodShadow"))) (EApp (EVar "stringConcat") (EListLit (ELit (LString "interface method `")) (EVar "mname") (ELit (LString "` shadows the prelude function `")) (EVar "mname") (ELit (LString "`, which is no longer reachable by its bare name in ")) (EApp (EVar "moduleScopeText") (EVar "modName"))))) (EVar "loc")) (EApp (EVar "Some") (EApp (EVar "stringConcat") (EListLit (ELit (LString "rename the interface method `")) (EVar "mname") (ELit (LString "`")))))) (EVar "None")) (EVar "Alone")))
 (DTypeSig false "moduleScopeText" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "moduleScopeText" ((PLit (LString ""))) (ELit (LString "this module")))
 (DFunDef false "moduleScopeText" ((PVar "m")) (EApp (EVar "stringConcat") (EListLit (ELit (LString "module `")) (EVar "m") (ELit (LString "`")))))

@@ -1,5 +1,5 @@
 # META
-source_lines=2146
+source_lines=2142
 stages=DESUGAR,MARK
 # SOURCE
 -- The packages of one load and what each may import.
@@ -1374,12 +1374,8 @@ present : LineFact -> Bool
 present lf = lf.lfOnDisk == ADirectory
 
 lineTargets : List LineFact -> List (String, String)
-lineTargets [] = []
-lineTargets (lf :: rest) =
-  if present lf then
-    (lf.lfCanon, lf.lfLine.dlRoot) :: lineTargets rest
-  else
-    lineTargets rest
+lineTargets lines =
+  map (lf => (lf.lfCanon, lf.lfLine.dlRoot)) (filter present lines)
 
 -- The top-level module or directory named [name] in the declaring package's
 -- directory [dir], else in the root package's directory [rootDir], else in the
@@ -2428,8 +2424,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "present" (TyFun (TyCon "LineFact") (TyCon "Bool")))
 (DFunDef false "present" ((PVar "lf")) (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "ADirectory")))
 (DTypeSig false "lineTargets" (TyFun (TyApp (TyCon "List") (TyCon "LineFact")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "lineTargets" ((PList)) (EListLit))
-(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EApp (EVar "present") (EVar "lf")) (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
+(DFunDef false "lineTargets" ((PVar "lines")) (EApp (EApp (EVar "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")))) (EApp (EApp (EVar "filter") (EVar "present")) (EVar "lines"))))
 (DTypeSig true "shadowedBy" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed")))))))))
 (DFunDef false "shadowedBy" ((PVar "roots") (PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "name")) (EApp (EApp (EApp (EVar "firstEntry") (EVar "roots")) (EVar "name")) (EBinOp "++" (EListLit (ETuple (EVar "DeclaringPackage") (EVar "dir")) (ETuple (EVar "RootPackage") (EVar "rootDir"))) (EApp (EApp (EVar "map") (ELam ((PVar "s")) (ETuple (EVar "StdlibPackage") (EVar "s")))) (EApp (EVar "toList") (EVar "stdlib"))))))
 (DTypeSig false "firstEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ShadowOwner") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed")))))))
@@ -2854,8 +2849,7 @@ modulePath root segs = stringConcat [root, "/", joinWith "/" segs, ".mdk"]
 (DTypeSig false "present" (TyFun (TyCon "LineFact") (TyCon "Bool")))
 (DFunDef false "present" ((PVar "lf")) (EBinOp "==" (EFieldAccess (EVar "lf") "lfOnDisk") (EVar "ADirectory")))
 (DTypeSig false "lineTargets" (TyFun (TyApp (TyCon "List") (TyCon "LineFact")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "lineTargets" ((PList)) (EListLit))
-(DFunDef false "lineTargets" ((PCons (PVar "lf") (PVar "rest"))) (EIf (EApp (EVar "present") (EVar "lf")) (EBinOp "::" (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")) (EApp (EVar "lineTargets") (EVar "rest"))) (EApp (EVar "lineTargets") (EVar "rest"))))
+(DFunDef false "lineTargets" ((PVar "lines")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "lf")) (ETuple (EFieldAccess (EVar "lf") "lfCanon") (EFieldAccess (EFieldAccess (EVar "lf") "lfLine") "dlRoot")))) (EApp (EApp (EMethodRef "filter") (EVar "present")) (EVar "lines"))))
 (DTypeSig true "shadowedBy" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed")))))))))
 (DFunDef false "shadowedBy" ((PVar "roots") (PVar "dir") (PVar "rootDir") (PVar "stdlib") (PVar "name")) (EApp (EApp (EApp (EVar "firstEntry") (EVar "roots")) (EVar "name")) (EBinOp "++" (EListLit (ETuple (EVar "DeclaringPackage") (EVar "dir")) (ETuple (EVar "RootPackage") (EVar "rootDir"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "s")) (ETuple (EVar "StdlibPackage") (EVar "s")))) (EApp (EMethodRef "toList") (EVar "stdlib"))))))
 (DTypeSig false "firstEntry" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "ShadowOwner") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "Shadowed")))))))

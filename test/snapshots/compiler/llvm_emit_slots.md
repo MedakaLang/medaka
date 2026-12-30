@@ -1,5 +1,5 @@
 # META
-source_lines=361
+source_lines=360
 stages=DESUGAR,MARK
 # SOURCE
 -- Method slots: the table an instance's dictionary points at, the closure and the
@@ -30,7 +30,6 @@ import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{LlvmParam(..), LlvmSymbol(..)}
 import backend.llvm_text_coverage.{CallModifier(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Pat(..), Route}
 import ir.core_ir.{CImplEntry, leadingDictParams, ifaceWordOfKey}
 import list.{drop}
@@ -244,7 +243,7 @@ emitSlotBody : Emit ->
   (String, LTy)
 emitSlotBody e iface slot callee g values =
   let args = slotGroupArguments e iface slot callee g values
-  if lengthS args == groupArity g then
+  if listLen args == groupArity g then
     let r = freshReg e
     let call =
       directCallWith
@@ -306,12 +305,12 @@ implReqCount _e _name ent = leadingDictParams (implPats ent)
 -- slot wrapper and false of this static RKey path, which is #1648.  Same formula, so
 -- the three now agree by construction: `implReqCount` counts the entry's own leading
 -- `$dict_*` patterns DIRECTLY (`leadingDictParams (implPats ent)`) — the define's own
--- leading parameters — of which the first `lengthS methRoutes` are the METHOD-level dicts,
+-- leading parameters — of which the first `listLen methRoutes` are the METHOD-level dicts,
 -- leaving this impl's own share.  (It was briefly a SUBTRACTION — clause pattern count
 -- less value arity — which is a DIFFERENT quantity for a POINT-FREE clause and reopened
 -- #1648 for exactly that shape; see `implReqCount`'s own comment.)  The `maxInt 0`
 -- below is vacuous for the count itself (a direct dict count is never negative) and
--- now only guards the `- lengthS methRoutes` subtraction.
+-- now only guards the `- listLen methRoutes` subtraction.
 -- An impl method that DOES read its
 -- dict declares the param, so `implReqCount` covers every stamped route and the list is
 -- returned whole: byte-identical for every impl outside this exact skew.
@@ -324,7 +323,7 @@ implRoutesForDefine : Emit ->
   List Route
 implRoutesForDefine e name ent methRoutes implRoutes =
   takeRoutes
-    (maxInt 0 (implReqCount e name ent - lengthS methRoutes))
+    (maxInt 0 (implReqCount e name ent - listLen methRoutes))
     implRoutes
 
 -- The first `n` routes ([] for n <= 0, all of a shorter list).  Exact peer of wasm_emit's
@@ -382,7 +381,6 @@ defaultReceiverOf e g =
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmParam" true) (mem "LlvmSymbol" true))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" false) (mem "leadingDictParams" false) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false))))
@@ -418,13 +416,13 @@ defaultReceiverOf e g =
 (DTypeSig true "slotParamNames" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "slotParamNames" ((PVar "dicts") (PVar "values")) (EBinOp "::" (ELit (LString "%dict")) (EBinOp "++" (EApp (EApp (EApp (EVar "wordNames") (ELit (LString "%mw"))) (EVar "dicts")) (ELit (LInt 0))) (EApp (EVar "argNames") (EVar "values")))))
 (DTypeSig false "emitSlotBody" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "MethodSlot") (TyFun (TyCon "SlotCallee") (TyFun (TyCon "ImplGroup") (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
-(DFunDef false "emitSlotBody" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "slotGroupArguments") (EVar "e")) (EVar "iface")) (EVar "slot")) (EVar "callee")) (EVar "g")) (EVar "values"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "lengthS") (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EApp (EVar "groupFnName") (EVar "g")))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "args")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt")))) (EApp (EApp (EApp (EApp (EApp (EVar "emitArityCall") (EVar "e")) (EApp (EVar "groupFnName") (EVar "g"))) (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EVar "LTInt"))))))
+(DFunDef false "emitSlotBody" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "slotGroupArguments") (EVar "e")) (EVar "iface")) (EVar "slot")) (EVar "callee")) (EVar "g")) (EVar "values"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EApp (EVar "groupFnName") (EVar "g")))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "args")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt")))) (EApp (EApp (EApp (EApp (EApp (EVar "emitArityCall") (EVar "e")) (EApp (EVar "groupFnName") (EVar "g"))) (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EVar "LTInt"))))))
 (DTypeSig true "slotGroupArguments" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "MethodSlot") (TyFun (TyCon "SlotCallee") (TyFun (TyCon "ImplGroup") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "slotGroupArguments" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "base") (EBinOp "+" (EApp (EApp (EVar "superCountOf") (EVar "e")) (EVar "iface")) (EApp (EVar "listLen") (EApp (EApp (EVar "interfaceSlots") (EFieldAccess (EVar "e") "methodTables")) (EVar "iface"))))) (DoLet false false (PVar "cellDicts") (EIf (EFieldAccess (EVar "callee") "inherited") (EListLit (ELit (LString "%dict"))) (EApp (EApp (EApp (EApp (EVar "loadReqDicts") (EVar "e")) (ELit (LString "%dict"))) (EBinOp "+" (EVar "base") (EApp (EApp (EVar "slotReqCount") (EVar "slot")) (EVar "g")))) (EVar "base")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "wordNames") (ELit (LString "%mw"))) (EFieldAccess (EVar "slot") "contextDicts")) (ELit (LInt 0))) (EVar "cellDicts")) (EApp (EVar "argNames") (EVar "values"))))))
 (DTypeSig false "implReqCount" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Int")))))
 (DFunDef false "implReqCount" ((PVar "_e") (PVar "_name") (PVar "ent")) (EApp (EVar "leadingDictParams") (EApp (EVar "implPats") (EVar "ent"))))
 (DTypeSig true "implRoutesForDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "implRoutesForDefine" ((PVar "e") (PVar "name") (PVar "ent") (PVar "methRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeRoutes") (EApp (EApp (EVar "maxInt") (ELit (LInt 0))) (EBinOp "-" (EApp (EApp (EApp (EVar "implReqCount") (EVar "e")) (EVar "name")) (EVar "ent")) (EApp (EVar "lengthS") (EVar "methRoutes"))))) (EVar "implRoutes")))
+(DFunDef false "implRoutesForDefine" ((PVar "e") (PVar "name") (PVar "ent") (PVar "methRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeRoutes") (EApp (EApp (EVar "maxInt") (ELit (LInt 0))) (EBinOp "-" (EApp (EApp (EApp (EVar "implReqCount") (EVar "e")) (EVar "name")) (EVar "ent")) (EApp (EVar "listLen") (EVar "methRoutes"))))) (EVar "implRoutes")))
 (DTypeSig false "takeRoutes" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
 (DFunDef false "takeRoutes" ((PVar "n") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "::" (EVar "r") (EApp (EApp (EVar "takeRoutes") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "takeRoutes" (PWild PWild) (EListLit))
@@ -451,7 +449,6 @@ defaultReceiverOf e g =
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "LlvmParam" true) (mem "LlvmSymbol" true))))
 (DUse false (UseGroup ("backend" "llvm_text_coverage") ((mem "CallModifier" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CImplEntry" false) (mem "leadingDictParams" false) (mem "ifaceWordOfKey" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false))))
@@ -487,13 +484,13 @@ defaultReceiverOf e g =
 (DTypeSig true "slotParamNames" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "slotParamNames" ((PVar "dicts") (PVar "values")) (EBinOp "::" (ELit (LString "%dict")) (EBinOp "++" (EApp (EApp (EApp (EVar "wordNames") (ELit (LString "%mw"))) (EVar "dicts")) (ELit (LInt 0))) (EApp (EVar "argNames") (EVar "values")))))
 (DTypeSig false "emitSlotBody" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "MethodSlot") (TyFun (TyCon "SlotCallee") (TyFun (TyCon "ImplGroup") (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))))
-(DFunDef false "emitSlotBody" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "slotGroupArguments") (EVar "e")) (EVar "iface")) (EVar "slot")) (EVar "callee")) (EVar "g")) (EVar "values"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "lengthS") (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EApp (EVar "groupFnName") (EVar "g")))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "args")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt")))) (EApp (EApp (EApp (EApp (EApp (EVar "emitArityCall") (EVar "e")) (EApp (EVar "groupFnName") (EVar "g"))) (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EVar "LTInt"))))))
+(DFunDef false "emitSlotBody" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "args") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "slotGroupArguments") (EVar "e")) (EVar "iface")) (EVar "slot")) (EVar "callee")) (EVar "g")) (EVar "values"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EBlock (DoLet false false (PVar "r") (EApp (EVar "freshReg") (EVar "e"))) (DoLet false false (PVar "call") (EApp (EApp (EApp (EApp (EApp (EVar "directCallWith") (EVar "e")) (EVar "MustTailCall")) (EApp (EVar "Generated") (EApp (EVar "groupFnName") (EVar "g")))) (ELit (LString "i64"))) (EApp (EVar "i64Ops") (EVar "args")))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "r"))) (ELit (LString " = "))) (EApp (EVar "$core.display") (EVar "call"))) (ELit (LString ""))))) (DoExpr (ETuple (EVar "r") (EVar "LTInt")))) (EApp (EApp (EApp (EApp (EApp (EVar "emitArityCall") (EVar "e")) (EApp (EVar "groupFnName") (EVar "g"))) (EVar "args")) (EApp (EVar "groupArity") (EVar "g"))) (EVar "LTInt"))))))
 (DTypeSig true "slotGroupArguments" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "MethodSlot") (TyFun (TyCon "SlotCallee") (TyFun (TyCon "ImplGroup") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))))))
 (DFunDef false "slotGroupArguments" ((PVar "e") (PVar "iface") (PVar "slot") (PVar "callee") (PVar "g") (PVar "values")) (EBlock (DoLet false false (PVar "base") (EBinOp "+" (EApp (EApp (EVar "superCountOf") (EVar "e")) (EVar "iface")) (EApp (EVar "listLen") (EApp (EApp (EVar "interfaceSlots") (EFieldAccess (EVar "e") "methodTables")) (EVar "iface"))))) (DoLet false false (PVar "cellDicts") (EIf (EFieldAccess (EVar "callee") "inherited") (EListLit (ELit (LString "%dict"))) (EApp (EApp (EApp (EApp (EVar "loadReqDicts") (EVar "e")) (ELit (LString "%dict"))) (EBinOp "+" (EVar "base") (EApp (EApp (EVar "slotReqCount") (EVar "slot")) (EVar "g")))) (EVar "base")))) (DoExpr (EBinOp "++" (EBinOp "++" (EApp (EApp (EApp (EVar "wordNames") (ELit (LString "%mw"))) (EFieldAccess (EVar "slot") "contextDicts")) (ELit (LInt 0))) (EVar "cellDicts")) (EApp (EVar "argNames") (EVar "values"))))))
 (DTypeSig false "implReqCount" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyCon "Int")))))
 (DFunDef false "implReqCount" ((PVar "_e") (PVar "_name") (PVar "ent")) (EApp (EVar "leadingDictParams") (EApp (EVar "implPats") (EVar "ent"))))
 (DTypeSig true "implRoutesForDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "CImplEntry") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))))
-(DFunDef false "implRoutesForDefine" ((PVar "e") (PVar "name") (PVar "ent") (PVar "methRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeRoutes") (EApp (EApp (EVar "maxInt") (ELit (LInt 0))) (EBinOp "-" (EApp (EApp (EApp (EVar "implReqCount") (EVar "e")) (EVar "name")) (EVar "ent")) (EApp (EVar "lengthS") (EVar "methRoutes"))))) (EVar "implRoutes")))
+(DFunDef false "implRoutesForDefine" ((PVar "e") (PVar "name") (PVar "ent") (PVar "methRoutes") (PVar "implRoutes")) (EApp (EApp (EVar "takeRoutes") (EApp (EApp (EVar "maxInt") (ELit (LInt 0))) (EBinOp "-" (EApp (EApp (EApp (EVar "implReqCount") (EVar "e")) (EVar "name")) (EVar "ent")) (EApp (EVar "listLen") (EVar "methRoutes"))))) (EVar "implRoutes")))
 (DTypeSig false "takeRoutes" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
 (DFunDef false "takeRoutes" ((PVar "n") (PCons (PVar "r") (PVar "rest"))) (EIf (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EBinOp "::" (EVar "r") (EApp (EApp (EVar "takeRoutes") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))
 (DFunDef false "takeRoutes" (PWild PWild) (EListLit))

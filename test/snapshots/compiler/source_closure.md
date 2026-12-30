@@ -1,5 +1,5 @@
 # META
-source_lines=275
+source_lines=270
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/source_closure.mdk — a digest of the part of a compiler's
@@ -24,7 +24,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew
 }
-import list.{sort}
+import list.{dropEnd, sort}
 import string.{
   endsWith, join, lines, split, startsWith, stripPrefix, takeWhile, trim
 }
@@ -262,7 +262,7 @@ importedFiles line =
       let whole = filter (/= "") named
       flatMap
         (segments => map (dir => "\{dir}/\{join "/" segments}.mdk") searchRoots)
-        (filter (/= []) [whole, dropLast whole]))
+        (filter (/= []) [whole, dropEnd 1 whole]))
     (toList rest)
 
 isModuleChar : Char -> Bool
@@ -272,17 +272,12 @@ isModuleChar c =
     || c >= 'a' && c <= 'z'
     || c >= 'A' && c <= 'Z'
     || c >= '0' && c <= '9'
-
-dropLast : List a -> List a
-dropLast [] = []
-dropLast [_] = []
-dropLast (x :: rest) = x :: dropLast rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "isSource" false) (mem "maxDepth" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("list") ((mem "dropEnd" false) (mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "takeWhile" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
@@ -331,19 +326,15 @@ dropLast (x :: rest) = x :: dropLast rest
 (DTypeSig false "visit" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "visit" ((PVar "byPath") (PVar "seen") (PVar "path")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "seen"))) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "text")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EVar "visit") (EVar "byPath")) (EVar "seen"))) (EApp (EApp (EVar "flatMap") (EVar "importedFiles")) (EApp (EVar "lines") (EVar "text")))))))) (ELit LUnit)))
 (DTypeSig false "importedFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedFiles" ((PVar "line")) (EBlock (DoLet false false (PVar "rest") (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "export import "))) (EVar "line")) (arm (PCon "Some" (PVar "after")) () (EApp (EVar "Some") (EVar "after"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (ELit (LString "import "))) (EVar "line"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "after")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "split") (ELit (LString "."))) (EApp (EApp (EVar "takeWhile") (EVar "isModuleChar")) (EApp (EVar "trim") (EVar "after"))))) (DoLet false false (PVar "whole") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "named"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "segments")) (EApp (EApp (EVar "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "/"))) (EVar "segments")))) (ELit (LString ".mdk"))))) (EVar "searchRoots")))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EListLit)))) (EListLit (EVar "whole") (EApp (EVar "dropLast") (EVar "whole"))))))))) (EApp (EVar "toList") (EVar "rest"))))))
+(DFunDef false "importedFiles" ((PVar "line")) (EBlock (DoLet false false (PVar "rest") (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "export import "))) (EVar "line")) (arm (PCon "Some" (PVar "after")) () (EApp (EVar "Some") (EVar "after"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (ELit (LString "import "))) (EVar "line"))))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "after")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "split") (ELit (LString "."))) (EApp (EApp (EVar "takeWhile") (EVar "isModuleChar")) (EApp (EVar "trim") (EVar "after"))))) (DoLet false false (PVar "whole") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "named"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "segments")) (EApp (EApp (EVar "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "/"))) (EVar "segments")))) (ELit (LString ".mdk"))))) (EVar "searchRoots")))) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EListLit)))) (EListLit (EVar "whole") (EApp (EApp (EVar "dropEnd") (ELit (LInt 1))) (EVar "whole"))))))))) (EApp (EVar "toList") (EVar "rest"))))))
 (DTypeSig false "isModuleChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isModuleChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "."))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "A"))) (EBinOp "<=" (EVar "c") (ELit (LChar "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))))
-(DTypeSig false "dropLast" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "dropLast" ((PList)) (EListLit))
-(DFunDef false "dropLast" ((PList PWild)) (EListLit))
-(DFunDef false "dropLast" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLast") (EVar "rest"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "source_stamp") ((mem "isSource" false) (mem "maxDepth" false))))
 (DUse false (UseGroup ("fs") ((mem "makeDirAll" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "entries" false "hmEntries") (mem "get" false "hmGet") (mem "insertInPlace" false "hmSet") (mem "new" false "hmNew"))))
-(DUse false (UseGroup ("list") ((mem "sort" false))))
+(DUse false (UseGroup ("list") ((mem "dropEnd" false) (mem "sort" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "startsWith" false) (mem "stripPrefix" false) (mem "takeWhile" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "content_digest") ((mem "sha256Hex" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
@@ -392,10 +383,6 @@ dropLast (x :: rest) = x :: dropLast rest
 (DTypeSig false "visit" (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Unit")))))
 (DFunDef false "visit" ((PVar "byPath") (PVar "seen") (PVar "path")) (EIf (EApp (EVar "isNone") (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "seen"))) (EMatch (EApp (EApp (EVar "hmGet") (EVar "path")) (EVar "byPath")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "text")) () (EBlock (DoExpr (EApp (EApp (EApp (EVar "hmSet") (EVar "path")) (ELit LUnit)) (EVar "seen"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EVar "visit") (EVar "byPath")) (EVar "seen"))) (EApp (EApp (EDictApp "flatMap") (EVar "importedFiles")) (EApp (EVar "lines") (EVar "text")))))))) (ELit LUnit)))
 (DTypeSig false "importedFiles" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "importedFiles" ((PVar "line")) (EBlock (DoLet false false (PVar "rest") (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "export import "))) (EVar "line")) (arm (PCon "Some" (PVar "after")) () (EApp (EVar "Some") (EVar "after"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (ELit (LString "import "))) (EVar "line"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "after")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "split") (ELit (LString "."))) (EApp (EApp (EVar "takeWhile") (EVar "isModuleChar")) (EApp (EVar "trim") (EVar "after"))))) (DoLet false false (PVar "whole") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "named"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "segments")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "/"))) (EVar "segments")))) (ELit (LString ".mdk"))))) (EVar "searchRoots")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EListLit)))) (EListLit (EVar "whole") (EApp (EVar "dropLast") (EVar "whole"))))))))) (EApp (EMethodRef "toList") (EVar "rest"))))))
+(DFunDef false "importedFiles" ((PVar "line")) (EBlock (DoLet false false (PVar "rest") (EMatch (EApp (EApp (EVar "stripPrefix") (ELit (LString "export import "))) (EVar "line")) (arm (PCon "Some" (PVar "after")) () (EApp (EVar "Some") (EVar "after"))) (arm (PCon "None") () (EApp (EApp (EVar "stripPrefix") (ELit (LString "import "))) (EVar "line"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "after")) (EBlock (DoLet false false (PVar "named") (EApp (EApp (EVar "split") (ELit (LString "."))) (EApp (EApp (EVar "takeWhile") (EVar "isModuleChar")) (EApp (EVar "trim") (EVar "after"))))) (DoLet false false (PVar "whole") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EVar "named"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "segments")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "dir")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EApp (EVar "join") (ELit (LString "/"))) (EVar "segments")))) (ELit (LString ".mdk"))))) (EVar "searchRoots")))) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EListLit)))) (EListLit (EVar "whole") (EApp (EApp (EVar "dropEnd") (ELit (LInt 1))) (EVar "whole"))))))))) (EApp (EMethodRef "toList") (EVar "rest"))))))
 (DTypeSig false "isModuleChar" (TyFun (TyCon "Char") (TyCon "Bool")))
 (DFunDef false "isModuleChar" ((PVar "c")) (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "c") (ELit (LChar "."))) (EBinOp "==" (EVar "c") (ELit (LChar "_")))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "a"))) (EBinOp "<=" (EVar "c") (ELit (LChar "z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "A"))) (EBinOp "<=" (EVar "c") (ELit (LChar "Z"))))) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9"))))))
-(DTypeSig false "dropLast" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))
-(DFunDef false "dropLast" ((PList)) (EListLit))
-(DFunDef false "dropLast" ((PList PWild)) (EListLit))
-(DFunDef false "dropLast" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EVar "dropLast") (EVar "rest"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=573
+source_lines=555
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_pins.mdk -- the typed known-red ledger shared by test
@@ -94,10 +94,6 @@ headerOk line =
   let t = trim line
   if startsWith "[" t then startsWith "[[pin]]" t else True
 
-headersOk : List String -> Bool
-headersOk [] = True
-headersOk (line :: rest) = headerOk line && headersOk rest
-
 pinHeaderCount : List String -> Int
 pinHeaderCount [] = 0
 pinHeaderCount (line :: rest) =
@@ -105,17 +101,7 @@ pinHeaderCount (line :: rest) =
   (if startsWith "[[pin]]" t then 1 else 0) + pinHeaderCount rest
 
 sourceHeadersBad : String -> Bool
-sourceHeadersBad src = not (headersOk (lines src))
-
-rootKeysOk : List (String, a) -> Bool
-rootKeysOk [] = True
-rootKeysOk ((key, _) :: rest) =
-  (allowedRootKey key || startsWith "pin." key) && rootKeysOk rest
-
-rootVersionCount : List (String, a) -> Int
-rootVersionCount [] = 0
-rootVersionCount ((key, _) :: rest) =
-  (if key == "version" then 1 else 0) + rootVersionCount rest
+sourceHeadersBad src = not (all headerOk (lines src))
 
 fieldNames : Toml -> List String
 fieldNames (Toml fields) = map fst fields
@@ -123,10 +109,6 @@ fieldNames (Toml fields) = map fst fields
 hasDuplicate : List String -> Bool
 hasDuplicate [] = False
 hasDuplicate (x :: xs) = contains x xs || hasDuplicate xs
-
-hasOnly : List String -> List String -> Bool
-hasOnly [] _ = True
-hasOnly (field :: rest) allowed = contains field allowed && hasOnly rest allowed
 
 requiredString : Int -> String -> Toml -> Result String String
 requiredString i field entry = match getString field entry
@@ -152,17 +134,13 @@ requiredLines i entry = match getArray "detail_lines" entry
 validPathPart : String -> Bool
 validPathPart part = part /= "" && part /= "." && part /= ".."
 
-validPathParts : List String -> Bool
-validPathParts [] = True
-validPathParts (part :: rest) = validPathPart part && validPathParts rest
-
 validPinFile : String -> Bool
 validPinFile file =
   file /= ""
     && not (startsWith "/" file)
     && not (stringContains "\\" file)
     && endsWith ".mdk" file
-    && validPathParts (split "/" file)
+    && all validPathPart (split "/" file)
 
 validKind : String -> Bool
 validKind kind = kind == "prop" || kind == "test"
@@ -188,7 +166,10 @@ validateFields i kind entry =
   if hasDuplicate fields then
     Err "\{rowPrefix i}: duplicate field"
   else if not
-    (hasOnly fields (if kind == "prop" then propFields else testFields)) then
+    (all
+      (field =>
+        contains field (if kind == "prop" then propFields else testFields))
+      fields) then
     Err "\{rowPrefix i}: unknown or disallowed field"
   else
     Ok ()
@@ -353,9 +334,10 @@ parsePinsHeaders False src = match parseKeepingRepeats src
 parsePinsDoc : String -> Toml -> Result String (List TestPin)
 parsePinsDoc src (Toml fields) =
   let doc = Toml fields
-  if not (rootKeysOk fields) then
+  if not
+    (all ((key, _) => allowedRootKey key || startsWith "pin." key) fields) then
     Err "\{pinOrigin}: unknown top-level key or table"
-  else if rootVersionCount fields /= 1 then
+  else if count ((key, _) => key == "version") fields /= 1 then
     Err "\{pinOrigin}: exactly one integer version field is required"
   else match getInt "version" doc
     Some 1 =>
@@ -608,28 +590,16 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "allowedRootKey" (PWild) (EVar "False"))
 (DTypeSig false "headerOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "headerOk" ((PVar "line")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "t")) (EApp (EApp (EVar "startsWith") (ELit (LString "[[pin]]"))) (EVar "t")) (EVar "True")))))
-(DTypeSig false "headersOk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "headersOk" ((PList)) (EVar "True"))
-(DFunDef false "headersOk" ((PCons (PVar "line") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "headerOk") (EVar "line")) (EApp (EVar "headersOk") (EVar "rest"))))
 (DTypeSig false "pinHeaderCount" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "pinHeaderCount" ((PList)) (ELit (LInt 0)))
 (DFunDef false "pinHeaderCount" ((PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "line"))) (DoExpr (EBinOp "+" (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "[[pin]]"))) (EVar "t")) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "pinHeaderCount") (EVar "rest"))))))
 (DTypeSig false "sourceHeadersBad" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "sourceHeadersBad" ((PVar "src")) (EApp (EVar "not") (EApp (EVar "headersOk") (EApp (EVar "lines") (EVar "src")))))
-(DTypeSig false "rootKeysOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyCon "Bool")))
-(DFunDef false "rootKeysOk" ((PList)) (EVar "True"))
-(DFunDef false "rootKeysOk" ((PCons (PTuple (PVar "key") PWild) (PVar "rest"))) (EBinOp "&&" (EBinOp "||" (EApp (EVar "allowedRootKey") (EVar "key")) (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EApp (EVar "rootKeysOk") (EVar "rest"))))
-(DTypeSig false "rootVersionCount" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyCon "Int")))
-(DFunDef false "rootVersionCount" ((PList)) (ELit (LInt 0)))
-(DFunDef false "rootVersionCount" ((PCons (PTuple (PVar "key") PWild) (PVar "rest"))) (EBinOp "+" (EIf (EBinOp "==" (EVar "key") (ELit (LString "version"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "rootVersionCount") (EVar "rest"))))
+(DFunDef false "sourceHeadersBad" ((PVar "src")) (EApp (EVar "not") (EApp (EApp (EVar "all") (EVar "headerOk")) (EApp (EVar "lines") (EVar "src")))))
 (DTypeSig false "fieldNames" (TyFun (TyCon "Toml") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldNames" ((PCon "Toml" (PVar "fields"))) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields")))
 (DTypeSig false "hasDuplicate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "hasDuplicate" ((PList)) (EVar "False"))
 (DFunDef false "hasDuplicate" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "x")) (EVar "xs")) (EApp (EVar "hasDuplicate") (EVar "xs"))))
-(DTypeSig false "hasOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "hasOnly" ((PList) PWild) (EVar "True"))
-(DFunDef false "hasOnly" ((PCons (PVar "field") (PVar "rest")) (PVar "allowed")) (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "field")) (EVar "allowed")) (EApp (EApp (EVar "hasOnly") (EVar "rest")) (EVar "allowed"))))
 (DTypeSig false "requiredString" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "requiredString" ((PVar "i") (PVar "field") (PVar "entry")) (EMatch (EApp (EApp (EVar "getString") (EVar "field")) (EVar "entry")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing string field '"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "'")))))))
 (DTypeSig false "requiredInt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
@@ -638,11 +608,8 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "requiredLines" ((PVar "i") (PVar "entry")) (EMatch (EApp (EApp (EVar "getArray") (ELit (LString "detail_lines"))) (EVar "entry")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing string-array field 'detail_lines'")))))))
 (DTypeSig false "validPathPart" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "validPathPart" ((PVar "part")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "part") (ELit (LString ""))) (EBinOp "/=" (EVar "part") (ELit (LString ".")))) (EBinOp "/=" (EVar "part") (ELit (LString "..")))))
-(DTypeSig false "validPathParts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "validPathParts" ((PList)) (EVar "True"))
-(DFunDef false "validPathParts" ((PCons (PVar "part") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "validPathPart") (EVar "part")) (EApp (EVar "validPathParts") (EVar "rest"))))
 (DTypeSig false "validPinFile" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "validPinFile" ((PVar "file")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "file") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "file")))) (EApp (EVar "not") (EApp (EApp (EVar "stringContains") (ELit (LString "\\"))) (EVar "file")))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "file"))) (EApp (EVar "validPathParts") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "file")))))
+(DFunDef false "validPinFile" ((PVar "file")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "file") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "file")))) (EApp (EVar "not") (EApp (EApp (EVar "stringContains") (ELit (LString "\\"))) (EVar "file")))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "file"))) (EApp (EApp (EVar "all") (EVar "validPathPart")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "file")))))
 (DTypeSig false "validKind" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "validKind" ((PVar "kind")) (EBinOp "||" (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EBinOp "==" (EVar "kind") (ELit (LString "test")))))
 (DTypeSig false "validEngine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -656,7 +623,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DTypeSig false "rowPrefix" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "rowPrefix" ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "validateFields" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "validateFields" ((PVar "i") (PVar "kind") (PVar "entry")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "fieldNames") (EVar "entry"))) (DoExpr (EIf (EApp (EVar "hasDuplicate") (EVar "fields")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": duplicate field")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "hasOnly") (EVar "fields")) (EIf (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EVar "propFields") (EVar "testFields")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": unknown or disallowed field")))) (EApp (EVar "Ok") (ELit LUnit)))))))
+(DFunDef false "validateFields" ((PVar "i") (PVar "kind") (PVar "entry")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "fieldNames") (EVar "entry"))) (DoExpr (EIf (EApp (EVar "hasDuplicate") (EVar "fields")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": duplicate field")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PVar "field")) (EApp (EApp (EVar "contains") (EVar "field")) (EIf (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EVar "propFields") (EVar "testFields"))))) (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": unknown or disallowed field")))) (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig false "validateBase" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "validateBase" ((PVar "i") (PVar "file") (PVar "name") (PVar "engine") (PVar "issue")) (EIf (EApp (EVar "not") (EApp (EVar "validPinFile") (EVar "file"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": invalid project-relative .mdk file '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "'")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": name must not be empty")))) (EIf (EApp (EVar "not") (EApp (EVar "validEngine") (EVar "engine"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": engine must be 'eval' or 'native'")))) (EIf (EBinOp "<=" (EVar "issue") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": issue must be positive")))) (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig false "readPropPin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "TestPin")))))))))
@@ -682,7 +649,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "parsePinsHeaders" ((PCon "True") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": only [[pin]] tables are allowed")))))
 (DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
 (DTypeSig false "parsePinsDoc" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
-(DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "rootKeysOk") (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EVar "rootVersionCount") (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
+(DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "all") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "||" (EApp (EVar "allowedRootKey") (EVar "key")) (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))))) (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EApp (EVar "count") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "==" (EVar "key") (ELit (LString "version"))))) (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
 (DTypeSig false "selectorKey" (TyFun (TyCon "String") (TyFun (TyCon "PinKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "selectorKey" ((PVar "file") (PVar "kind") (PVar "name") (PVar "engine")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "file")) (EApp (EVar "lenKey") (EApp (EVar "pinKindKey") (EVar "kind")))) (EApp (EVar "lenKey") (EVar "name"))) (EApp (EVar "lenKey") (EVar "engine"))))
 (DTypeSig false "pinKindKey" (TyFun (TyCon "PinKind") (TyCon "String")))
@@ -769,28 +736,16 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "allowedRootKey" (PWild) (EVar "False"))
 (DTypeSig false "headerOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "headerOk" ((PVar "line")) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "line"))) (DoExpr (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "["))) (EVar "t")) (EApp (EApp (EVar "startsWith") (ELit (LString "[[pin]]"))) (EVar "t")) (EVar "True")))))
-(DTypeSig false "headersOk" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "headersOk" ((PList)) (EVar "True"))
-(DFunDef false "headersOk" ((PCons (PVar "line") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "headerOk") (EVar "line")) (EApp (EVar "headersOk") (EVar "rest"))))
 (DTypeSig false "pinHeaderCount" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int")))
 (DFunDef false "pinHeaderCount" ((PList)) (ELit (LInt 0)))
 (DFunDef false "pinHeaderCount" ((PCons (PVar "line") (PVar "rest"))) (EBlock (DoLet false false (PVar "t") (EApp (EVar "trim") (EVar "line"))) (DoExpr (EBinOp "+" (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "[[pin]]"))) (EVar "t")) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "pinHeaderCount") (EVar "rest"))))))
 (DTypeSig false "sourceHeadersBad" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "sourceHeadersBad" ((PVar "src")) (EApp (EVar "not") (EApp (EVar "headersOk") (EApp (EVar "lines") (EVar "src")))))
-(DTypeSig false "rootKeysOk" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyCon "Bool")))
-(DFunDef false "rootKeysOk" ((PList)) (EVar "True"))
-(DFunDef false "rootKeysOk" ((PCons (PTuple (PVar "key") PWild) (PVar "rest"))) (EBinOp "&&" (EBinOp "||" (EApp (EVar "allowedRootKey") (EVar "key")) (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))) (EApp (EVar "rootKeysOk") (EVar "rest"))))
-(DTypeSig false "rootVersionCount" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyCon "Int")))
-(DFunDef false "rootVersionCount" ((PList)) (ELit (LInt 0)))
-(DFunDef false "rootVersionCount" ((PCons (PTuple (PVar "key") PWild) (PVar "rest"))) (EBinOp "+" (EIf (EBinOp "==" (EVar "key") (ELit (LString "version"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "rootVersionCount") (EVar "rest"))))
+(DFunDef false "sourceHeadersBad" ((PVar "src")) (EApp (EVar "not") (EApp (EApp (EDictApp "all") (EVar "headerOk")) (EApp (EVar "lines") (EVar "src")))))
 (DTypeSig false "fieldNames" (TyFun (TyCon "Toml") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "fieldNames" ((PCon "Toml" (PVar "fields"))) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "fields")))
 (DTypeSig false "hasDuplicate" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
 (DFunDef false "hasDuplicate" ((PList)) (EVar "False"))
 (DFunDef false "hasDuplicate" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "x")) (EVar "xs")) (EApp (EVar "hasDuplicate") (EVar "xs"))))
-(DTypeSig false "hasOnly" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "hasOnly" ((PList) PWild) (EVar "True"))
-(DFunDef false "hasOnly" ((PCons (PVar "field") (PVar "rest")) (PVar "allowed")) (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "field")) (EVar "allowed")) (EApp (EApp (EVar "hasOnly") (EVar "rest")) (EVar "allowed"))))
 (DTypeSig false "requiredString" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "requiredString" ((PVar "i") (PVar "field") (PVar "entry")) (EMatch (EApp (EApp (EVar "getString") (EVar "field")) (EVar "entry")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing string field '"))) (EApp (EVar "$core.display") (EVar "field"))) (ELit (LString "'")))))))
 (DTypeSig false "requiredInt" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int"))))))
@@ -799,11 +754,8 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "requiredLines" ((PVar "i") (PVar "entry")) (EMatch (EApp (EApp (EVar "getArray") (ELit (LString "detail_lines"))) (EVar "entry")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ": missing string-array field 'detail_lines'")))))))
 (DTypeSig false "validPathPart" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "validPathPart" ((PVar "part")) (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "part") (ELit (LString ""))) (EBinOp "/=" (EVar "part") (ELit (LString ".")))) (EBinOp "/=" (EVar "part") (ELit (LString "..")))))
-(DTypeSig false "validPathParts" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))
-(DFunDef false "validPathParts" ((PList)) (EVar "True"))
-(DFunDef false "validPathParts" ((PCons (PVar "part") (PVar "rest"))) (EBinOp "&&" (EApp (EVar "validPathPart") (EVar "part")) (EApp (EVar "validPathParts") (EVar "rest"))))
 (DTypeSig false "validPinFile" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "validPinFile" ((PVar "file")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "file") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "file")))) (EApp (EVar "not") (EApp (EApp (EVar "stringContains") (ELit (LString "\\"))) (EVar "file")))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "file"))) (EApp (EVar "validPathParts") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "file")))))
+(DFunDef false "validPinFile" ((PVar "file")) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "/=" (EVar "file") (ELit (LString ""))) (EApp (EVar "not") (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "file")))) (EApp (EVar "not") (EApp (EApp (EVar "stringContains") (ELit (LString "\\"))) (EVar "file")))) (EApp (EApp (EVar "endsWith") (ELit (LString ".mdk"))) (EVar "file"))) (EApp (EApp (EDictApp "all") (EVar "validPathPart")) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "file")))))
 (DTypeSig false "validKind" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "validKind" ((PVar "kind")) (EBinOp "||" (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EBinOp "==" (EVar "kind") (ELit (LString "test")))))
 (DTypeSig false "validEngine" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -817,7 +769,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DTypeSig false "rowPrefix" (TyFun (TyCon "Int") (TyCon "String")))
 (DFunDef false "rowPrefix" ((PVar "i")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": [[pin]] #"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ""))))
 (DTypeSig false "validateFields" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "validateFields" ((PVar "i") (PVar "kind") (PVar "entry")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "fieldNames") (EVar "entry"))) (DoExpr (EIf (EApp (EVar "hasDuplicate") (EVar "fields")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": duplicate field")))) (EIf (EApp (EVar "not") (EApp (EApp (EVar "hasOnly") (EVar "fields")) (EIf (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EVar "propFields") (EVar "testFields")))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": unknown or disallowed field")))) (EApp (EVar "Ok") (ELit LUnit)))))))
+(DFunDef false "validateFields" ((PVar "i") (PVar "kind") (PVar "entry")) (EBlock (DoLet false false (PVar "fields") (EApp (EVar "fieldNames") (EVar "entry"))) (DoExpr (EIf (EApp (EVar "hasDuplicate") (EVar "fields")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": duplicate field")))) (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PVar "field")) (EApp (EApp (EVar "contains") (EVar "field")) (EIf (EBinOp "==" (EVar "kind") (ELit (LString "prop"))) (EVar "propFields") (EVar "testFields"))))) (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": unknown or disallowed field")))) (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig false "validateBase" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))))
 (DFunDef false "validateBase" ((PVar "i") (PVar "file") (PVar "name") (PVar "engine") (PVar "issue")) (EIf (EApp (EVar "not") (EApp (EVar "validPinFile") (EVar "file"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": invalid project-relative .mdk file '"))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString "'")))) (EIf (EBinOp "==" (EVar "name") (ELit (LString ""))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": name must not be empty")))) (EIf (EApp (EVar "not") (EApp (EVar "validEngine") (EVar "engine"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": engine must be 'eval' or 'native'")))) (EIf (EBinOp "<=" (EVar "issue") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowPrefix") (EVar "i")))) (ELit (LString ": issue must be positive")))) (EApp (EVar "Ok") (ELit LUnit)))))))
 (DTypeSig false "readPropPin" (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "TestPin")))))))))
@@ -843,7 +795,7 @@ pinVerdictDetail (PinChanged issue detail) =
 (DFunDef false "parsePinsHeaders" ((PCon "True") PWild) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": only [[pin]] tables are allowed")))))
 (DFunDef false "parsePinsHeaders" ((PCon "False") (PVar "src")) (EMatch (EApp (EVar "parseKeepingRepeats") (EVar "src")) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": not valid TOML: "))) (EApp (EVar "$core.display") (EVar "err"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EApp (EApp (EVar "parsePinsDoc") (EVar "src")) (EVar "doc")))))
 (DTypeSig false "parsePinsDoc" (TyFun (TyCon "String") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "TestPin"))))))
-(DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EVar "rootKeysOk") (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EVar "rootVersionCount") (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
+(DFunDef false "parsePinsDoc" ((PVar "src") (PCon "Toml" (PVar "fields"))) (EBlock (DoLet false false (PVar "doc") (EApp (EVar "Toml") (EVar "fields"))) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EDictApp "all") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "||" (EApp (EVar "allowedRootKey") (EVar "key")) (EApp (EApp (EVar "startsWith") (ELit (LString "pin."))) (EVar "key"))))) (EVar "fields"))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": unknown top-level key or table")))) (EIf (EBinOp "/=" (EApp (EApp (EDictApp "count") (ELam ((PTuple (PVar "key") PWild)) (EBinOp "==" (EVar "key") (ELit (LString "version"))))) (EVar "fields")) (ELit (LInt 1))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))) (EMatch (EApp (EApp (EVar "getInt") (ELit (LString "version"))) (EVar "doc")) (arm (PCon "Some" (PLit (LInt 1))) () (EBlock (DoLet false false (PVar "n") (EApp (EVar "pinHeaderCount") (EApp (EVar "lines") (EVar "src")))) (DoExpr (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EApp (EVar "readPinsGo") (EApp (EVar "pinRows") (EVar "fields"))) (ELit (LInt 0))) (EVar "n")) (EListLit))) (ELam ((PVar "pins")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "pins"))) (EApp (EVar "buildPinIndex") (EVar "pins")))))))) (arm (PCon "Some" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": version must be 1"))))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "pinOrigin"))) (ELit (LString ": exactly one integer version field is required")))))))))))
 (DTypeSig false "selectorKey" (TyFun (TyCon "String") (TyFun (TyCon "PinKind") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))))
 (DFunDef false "selectorKey" ((PVar "file") (PVar "kind") (PVar "name") (PVar "engine")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EApp (EVar "lenKey") (EVar "file")) (EApp (EVar "lenKey") (EApp (EVar "pinKindKey") (EVar "kind")))) (EApp (EVar "lenKey") (EVar "name"))) (EApp (EVar "lenKey") (EVar "engine"))))
 (DTypeSig false "pinKindKey" (TyFun (TyCon "PinKind") (TyCon "String")))

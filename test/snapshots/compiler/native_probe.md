@@ -1,5 +1,5 @@
 # META
-source_lines=477
+source_lines=471
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/native_probe.mdk — one native probe build for all the native
@@ -449,14 +449,8 @@ armAlone backend target tsrc (PropArm plan modules) =
   PropOut (runNativePropPlan backend target tsrc modules plan)
 
 -- Every arm output `pick` accepts, in arm order.
-armOuts : (ArmOut -> Option a) -> List ArmOut -> List a
-armOuts _ [] = []
-armOuts pick (out :: rest) = match pick out
-  Some x => x :: armOuts pick rest
-  None => armOuts pick rest
-
 doctestOut : List ArmOut -> RunResult
-doctestOut outs = match armOuts docResult outs
+doctestOut outs = match filterMap docResult outs
   result :: _ => result
   [] => RunResult 0 0 0 0 []
 
@@ -465,14 +459,14 @@ docResult (DocOut result) = Some result
 docResult _ = None
 
 testOuts : List ArmOut -> List (List ExResult)
-testOuts outs = armOuts testResult outs
+testOuts outs = filterMap testResult outs
 
 testResult : ArmOut -> Option (List ExResult)
 testResult (TestOut results) = Some results
 testResult _ = None
 
 propOut : List ArmOut -> List PropResult
-propOut outs = match armOuts propResult outs
+propOut outs = match filterMap propResult outs
   rows :: _ => rows
   [] => []
 
@@ -570,21 +564,18 @@ propResult _ = None
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "plan"))))
-(DTypeSig false "armOuts" (TyFun (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "armOuts" (PWild (PList)) (EListLit))
-(DFunDef false "armOuts" ((PVar "pick") (PCons (PVar "out") (PVar "rest"))) (EMatch (EApp (EVar "pick") (EVar "out")) (arm (PCon "Some" (PVar "x")) () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "armOuts") (EVar "pick")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "armOuts") (EVar "pick")) (EVar "rest")))))
 (DTypeSig false "doctestOut" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyCon "RunResult")))
-(DFunDef false "doctestOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "armOuts") (EVar "docResult")) (EVar "outs")) (arm (PCons (PVar "result") PWild) () (EVar "result")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))))
+(DFunDef false "doctestOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "filterMap") (EVar "docResult")) (EVar "outs")) (arm (PCons (PVar "result") PWild) () (EVar "result")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))))
 (DTypeSig false "docResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyCon "RunResult"))))
 (DFunDef false "docResult" ((PCon "DocOut" (PVar "result"))) (EApp (EVar "Some") (EVar "result")))
 (DFunDef false "docResult" (PWild) (EVar "None"))
 (DTypeSig false "testOuts" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))
-(DFunDef false "testOuts" ((PVar "outs")) (EApp (EApp (EVar "armOuts") (EVar "testResult")) (EVar "outs")))
+(DFunDef false "testOuts" ((PVar "outs")) (EApp (EApp (EVar "filterMap") (EVar "testResult")) (EVar "outs")))
 (DTypeSig false "testResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ExResult")))))
 (DFunDef false "testResult" ((PCon "TestOut" (PVar "results"))) (EApp (EVar "Some") (EVar "results")))
 (DFunDef false "testResult" (PWild) (EVar "None"))
 (DTypeSig false "propOut" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyCon "PropResult"))))
-(DFunDef false "propOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "armOuts") (EVar "propResult")) (EVar "outs")) (arm (PCons (PVar "rows") PWild) () (EVar "rows")) (arm (PList) () (EListLit))))
+(DFunDef false "propOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "filterMap") (EVar "propResult")) (EVar "outs")) (arm (PCons (PVar "rows") PWild) () (EVar "rows")) (arm (PList) () (EListLit))))
 (DTypeSig false "propResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "propResult" ((PCon "PropOut" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "propResult" (PWild) (EVar "None"))
@@ -679,21 +670,18 @@ propResult _ = None
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "DocArm" (PVar "batch"))) (EApp (EVar "DocOut") (EApp (EApp (EApp (EApp (EVar "runNativeDoctests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "batch"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "TestArm" PWild (PVar "tests"))) (EApp (EVar "TestOut") (EApp (EApp (EApp (EApp (EVar "runNativeTests") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "tests"))))
 (DFunDef false "armAlone" ((PVar "backend") (PVar "target") (PVar "tsrc") (PCon "PropArm" (PVar "plan") (PVar "modules"))) (EApp (EVar "PropOut") (EApp (EApp (EApp (EApp (EApp (EVar "runNativePropPlan") (EVar "backend")) (EVar "target")) (EVar "tsrc")) (EVar "modules")) (EVar "plan"))))
-(DTypeSig false "armOuts" (TyFun (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "armOuts" (PWild (PList)) (EListLit))
-(DFunDef false "armOuts" ((PVar "pick") (PCons (PVar "out") (PVar "rest"))) (EMatch (EApp (EVar "pick") (EVar "out")) (arm (PCon "Some" (PVar "x")) () (EBinOp "::" (EVar "x") (EApp (EApp (EVar "armOuts") (EVar "pick")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "armOuts") (EVar "pick")) (EVar "rest")))))
 (DTypeSig false "doctestOut" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyCon "RunResult")))
-(DFunDef false "doctestOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "armOuts") (EVar "docResult")) (EVar "outs")) (arm (PCons (PVar "result") PWild) () (EVar "result")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))))
+(DFunDef false "doctestOut" ((PVar "outs")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "docResult")) (EVar "outs")) (arm (PCons (PVar "result") PWild) () (EVar "result")) (arm (PList) () (EApp (EApp (EApp (EApp (EApp (EVar "RunResult") (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (EListLit)))))
 (DTypeSig false "docResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyCon "RunResult"))))
 (DFunDef false "docResult" ((PCon "DocOut" (PVar "result"))) (EApp (EVar "Some") (EVar "result")))
 (DFunDef false "docResult" (PWild) (EVar "None"))
 (DTypeSig false "testOuts" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "ExResult")))))
-(DFunDef false "testOuts" ((PVar "outs")) (EApp (EApp (EVar "armOuts") (EVar "testResult")) (EVar "outs")))
+(DFunDef false "testOuts" ((PVar "outs")) (EApp (EApp (EMethodRef "filterMap") (EVar "testResult")) (EVar "outs")))
 (DTypeSig false "testResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "ExResult")))))
 (DFunDef false "testResult" ((PCon "TestOut" (PVar "results"))) (EApp (EVar "Some") (EVar "results")))
 (DFunDef false "testResult" (PWild) (EVar "None"))
 (DTypeSig false "propOut" (TyFun (TyApp (TyCon "List") (TyCon "ArmOut")) (TyApp (TyCon "List") (TyCon "PropResult"))))
-(DFunDef false "propOut" ((PVar "outs")) (EMatch (EApp (EApp (EVar "armOuts") (EVar "propResult")) (EVar "outs")) (arm (PCons (PVar "rows") PWild) () (EVar "rows")) (arm (PList) () (EListLit))))
+(DFunDef false "propOut" ((PVar "outs")) (EMatch (EApp (EApp (EMethodRef "filterMap") (EVar "propResult")) (EVar "outs")) (arm (PCons (PVar "rows") PWild) () (EVar "rows")) (arm (PList) () (EListLit))))
 (DTypeSig false "propResult" (TyFun (TyCon "ArmOut") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "PropResult")))))
 (DFunDef false "propResult" ((PCon "PropOut" (PVar "rows"))) (EApp (EVar "Some") (EVar "rows")))
 (DFunDef false "propResult" (PWild) (EVar "None"))

@@ -1,5 +1,5 @@
 # META
-source_lines=909
+source_lines=901
 stages=DESUGAR,MARK
 # SOURCE
 -- The type REPRESENTATION of the typechecker and its renderers: the monotype
@@ -164,14 +164,6 @@ vecOblTypes : VecObl -> List Mono
 vecOblTypes o = match o.voArgs
   [] => map (id => TVar (Ref (Unbound id 0))) o.voIds
   args => args
-
--- ── small helpers ─────────────────────────────────────────────────────────
-export
-lookupAssocI : Int -> List (Int, b) -> Option b
-lookupAssocI _ [] = None
-lookupAssocI k ((k2, v) :: rest)
-  | k == k2 = Some v
-  | otherwise = lookupAssocI k rest
 
 -- ── union-find core ───────────────────────────────────────────────────────
 -- PERF (issue #115): this is a union-find FIND, and it PATH-COMPRESSES.  Without
@@ -929,9 +921,6 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DData Public "VecObl" () ((variant "VecObl" (ConNamed (field "voIface" (TyCon "IfaceRef")) (field "voIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "voArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DTypeSig true "vecOblTypes" (TyFun (TyCon "VecObl") (TyApp (TyCon "List") (TyCon "Mono"))))
 (DFunDef false "vecOblTypes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "voArgs") (arm (PList) () (EApp (EApp (EVar "map") (ELam ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))) (EFieldAccess (EVar "o") "voIds"))) (arm (PVar "args") () (EVar "args"))))
-(DTypeSig true "lookupAssocI" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "b"))) (TyApp (TyCon "Option") (TyVar "b")))))
-(DFunDef false "lookupAssocI" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "normalize" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
 (DTypeSig true "isTextType" (TyFun (TyCon "Mono") (TyCon "Bool")))
@@ -1121,9 +1110,6 @@ ppConstraint (Constraint { constraintHead = iface, constraintArgs = tys }) =
 (DData Public "VecObl" () ((variant "VecObl" (ConNamed (field "voIface" (TyCon "IfaceRef")) (field "voIds" (TyApp (TyCon "List") (TyCon "Int"))) (field "voArgs" (TyApp (TyCon "List") (TyCon "Mono")))))) ())
 (DTypeSig true "vecOblTypes" (TyFun (TyCon "VecObl") (TyApp (TyCon "List") (TyCon "Mono"))))
 (DFunDef false "vecOblTypes" ((PVar "o")) (EMatch (EFieldAccess (EVar "o") "voArgs") (arm (PList) () (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (EApp (EVar "TVar") (EApp (EVar "Ref") (EApp (EApp (EVar "Unbound") (EVar "id")) (ELit (LInt 0))))))) (EFieldAccess (EVar "o") "voIds"))) (arm (PVar "args") () (EVar "args"))))
-(DTypeSig true "lookupAssocI" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyVar "b"))) (TyApp (TyCon "Option") (TyVar "b")))))
-(DFunDef false "lookupAssocI" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupAssocI" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupAssocI") (EVar "k")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "normalize" (TyFun (TyCon "Mono") (TyCon "Mono")))
 (DFunDef false "normalize" ((PVar "m")) (EMatch (EVar "m") (arm (PCon "TVar" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Link" (PVar "t")) () (EApp (EApp (EVar "normalizeLink") (EVar "cell")) (EVar "t"))) (arm (PCon "Unbound" PWild PWild) () (EVar "m")))) (arm PWild () (EVar "m"))))
 (DTypeSig true "isTextType" (TyFun (TyCon "Mono") (TyCon "Bool")))

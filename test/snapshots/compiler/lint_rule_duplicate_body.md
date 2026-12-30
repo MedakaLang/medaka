@@ -1,5 +1,5 @@
 # META
-source_lines=64
+source_lines=63
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-duplicate-body: a top-level function body structurally identical to one in another file (cross-file copy-paste).
@@ -61,7 +61,6 @@ evaluateDuplicateBody _ files = dupJoin (flatMap occsOfFile files)
 
 occsOfFile : (String, Summary) -> List DupOcc
 occsOfFile (path, DupOccs occs) = map (withPath path) occs
-occsOfFile (_, TwinFuns _ _) = []
 
 withPath : String -> (Int, String, String) -> DupOcc
 withPath path (line, name, key) =
@@ -84,7 +83,6 @@ withPath path (line, name, key) =
 (DFunDef false "evaluateDuplicateBody" (PWild (PVar "files")) (EApp (EVar "dupJoin") (EApp (EApp (EVar "flatMap") (EVar "occsOfFile")) (EVar "files"))))
 (DTypeSig false "occsOfFile" (TyFun (TyTuple (TyCon "String") (TyCon "Summary")) (TyApp (TyCon "List") (TyCon "DupOcc"))))
 (DFunDef false "occsOfFile" ((PTuple (PVar "path") (PCon "DupOccs" (PVar "occs")))) (EApp (EApp (EVar "map") (EApp (EVar "withPath") (EVar "path"))) (EVar "occs")))
-(DFunDef false "occsOfFile" ((PTuple PWild (PCon "TwinFuns" PWild PWild))) (EListLit))
 (DTypeSig false "withPath" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "DupOcc"))))
 (DFunDef false "withPath" ((PVar "path") (PTuple (PVar "line") (PVar "name") (PVar "key"))) (ERecordCreate "DupOcc" ((fa "occFile" (EVar "path")) (fa "occLine" (EVar "line")) (fa "occName" (EVar "name")) (fa "occKey" (EVar "key")))))
 # MARK
@@ -105,6 +103,5 @@ withPath path (line, name, key) =
 (DFunDef false "evaluateDuplicateBody" (PWild (PVar "files")) (EApp (EVar "dupJoin") (EApp (EApp (EDictApp "flatMap") (EVar "occsOfFile")) (EVar "files"))))
 (DTypeSig false "occsOfFile" (TyFun (TyTuple (TyCon "String") (TyCon "Summary")) (TyApp (TyCon "List") (TyCon "DupOcc"))))
 (DFunDef false "occsOfFile" ((PTuple (PVar "path") (PCon "DupOccs" (PVar "occs")))) (EApp (EApp (EMethodRef "map") (EApp (EVar "withPath") (EVar "path"))) (EVar "occs")))
-(DFunDef false "occsOfFile" ((PTuple PWild (PCon "TwinFuns" PWild PWild))) (EListLit))
 (DTypeSig false "withPath" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Int") (TyCon "String") (TyCon "String")) (TyCon "DupOcc"))))
 (DFunDef false "withPath" ((PVar "path") (PTuple (PVar "line") (PVar "name") (PVar "key"))) (ERecordCreate "DupOcc" ((fa "occFile" (EVar "path")) (fa "occLine" (EVar "line")) (fa "occName" (EVar "name")) (fa "occKey" (EVar "key")))))

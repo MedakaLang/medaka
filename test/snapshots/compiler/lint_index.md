@@ -1272,7 +1272,7 @@ indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 -- The project root a file belongs to, as the index read it.  Abstract: the
 -- only way to have one is `fileRootOf`, which logs the question, so every
 -- root-scope question in a log is about a root the log names.
-export data FileRoot = FileRoot String deriving (Eq)
+export data FileRoot = FileRoot String
 
 -- The project root of the index that the file at canonical `path` belongs to;
 -- the root "" when the index read none it lies under.  The answer is logged, so
@@ -1644,7 +1644,6 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
 (DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "FileRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FileRoot" (PVar "$der$a0")) (PCon "FileRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
 (DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
 (DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))
@@ -1983,7 +1982,6 @@ localModOfKey key = match readQuery "" key
 (DTypeSig true "indexKnowsModule" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "indexKnowsModule" ((PVar "ix") (PVar "modId")) (EApp (EApp (EVar "yesAsked") (EVar "ix")) (EApp (EVar "QKnows") (EVar "modId"))))
 (DData Abstract "FileRoot" () ((variant "FileRoot" (ConPos (TyCon "String")))) ())
-(DImpl true "Eq" ((TyCon "FileRoot")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "FileRoot" (PVar "$der$a0")) (PCon "FileRoot" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")))))))
 (DTypeSig true "fileRootOf" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "String") (TyCon "FileRoot"))))
 (DFunDef false "fileRootOf" ((PVar "ix") (PVar "path")) (EApp (EVar "FileRoot") (EApp (EApp (EVar "textAsked") (EVar "ix")) (EApp (EVar "QOwner") (EVar "path")))))
 (DTypeSig true "rootRowsNamed" (TyFun (TyCon "ProjectIndex") (TyFun (TyCon "FileRoot") (TyFun (TyCon "Ns") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "IndexRow")))))))

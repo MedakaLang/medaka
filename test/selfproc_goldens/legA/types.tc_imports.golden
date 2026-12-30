@@ -10,13 +10,15 @@ importedCtorTypeDecls : List Decl -> Int -> DeclEnvs -> List Decl
 importedSchemeOblEntries : List Decl -> QualTable (List VecObl) -> List (String, List VecObl)
 memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
 memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
+noOverlayCandidates : OverlayCandidates
 originRowsOf : List (String, (String, String)) -> List (String, String)
 overlayCachedRows : SpellingPop Scheme -> SpellingPop RecordInfo -> Decl -> Option ServedData
-overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
+overlayChoice : Bool -> OverlayCandidates -> Option Decl
+overlayDecided : Bool -> OverlayCandidates -> Bool
 overlayHitVisible : Int -> OverlayHit -> Bool
-overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
-overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
-overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+overlayHits : String -> String -> Bool -> Int -> OverlayCandidates -> List OverlayHit -> OverlayCandidates
+overlayNote : String -> String -> String -> TyConOrigin -> Decl -> OverlayCandidates -> OverlayCandidates
+overlayScanOne : String -> String -> OverlayCandidates -> Decl -> OverlayCandidates
 preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
 registerCachedRecord : ModuleCtx -> TyConOrigin -> String -> String -> RecordInfo -> Unit
 registerCachedRows : TcEnv -> ServedData -> TcEnv

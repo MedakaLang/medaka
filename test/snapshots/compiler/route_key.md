@@ -1,5 +1,5 @@
 # META
-source_lines=738
+source_lines=749
 stages=DESUGAR,MARK
 # SOURCE
 -- Route words: how a selected impl is named to the engines, and the evidence index that
@@ -429,15 +429,26 @@ siteHeadResultIn idx ev
 -- publishes every one of them, so an id with no entry can only mean the index
 -- held is not the one this node's elaboration published, surfaced instead of
 -- answered with an unrouted dispatch.
+public export data MethodAnswer = MethodAnswer {
+  maIface : String,
+  maArity : Int,
+  maRoute : Route,
+  maImplRoutes : List Route,
+  maMethodRoutes : List Route,
+}
+
 export
-evMethodRoutesIn : EvIndex ->
-  EvId ->
-  (String, Int, Route, List Route, List Route)
+evMethodRoutesIn : EvIndex -> EvId -> MethodAnswer
 evMethodRoutesIn idx ev = evMethodOf (answerIn idx "method occurrence" ev)
 
-evMethodOf : EvVal -> (String, Int, Route, List Route, List Route)
-evMethodOf (EvMethod iface arity r impls meths) =
-  (iface, arity, r, impls, meths)
+evMethodOf : EvVal -> MethodAnswer
+evMethodOf (EvMethod iface arity r impls meths) = MethodAnswer {
+  maIface = iface,
+  maArity = arity,
+  maRoute = r,
+  maImplRoutes = impls,
+  maMethodRoutes = meths,
+}
 evMethodOf _ =
   panic
     "evidence table: a method occurrence answered by a dictionary application"
@@ -832,10 +843,11 @@ rkTyList =
 (DFunDef false "evSiteHeadIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "siteHeadResultIn") (EVar "idx")) (EVar "ev")) (arm (PCon "Ok" (PVar "head")) () (EVar "head")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig false "siteHeadResultIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "siteHeadResultIn" ((PVar "idx") (PVar "ev")) (EIf (EApp (EVar "isUnminted") (EVar "ev")) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (ELit (LString "record-head site"))) (EVar "ev")) (arm (PCon "Ok" (PCon "EvHead" (PVar "h"))) () (EApp (EVar "Ok") (EVar "h"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (ELit (LString "evidence table: a record-head site answered by another kind of entry")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "evMethodRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DData Public "MethodAnswer" () ((variant "MethodAnswer" (ConNamed (field "maIface" (TyCon "String")) (field "maArity" (TyCon "Int")) (field "maRoute" (TyCon "Route")) (field "maImplRoutes" (TyApp (TyCon "List") (TyCon "Route"))) (field "maMethodRoutes" (TyApp (TyCon "List") (TyCon "Route")))))) ())
+(DTypeSig true "evMethodRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "MethodAnswer"))))
 (DFunDef false "evMethodRoutesIn" ((PVar "idx") (PVar "ev")) (EApp (EVar "evMethodOf") (EApp (EApp (EApp (EVar "answerIn") (EVar "idx")) (ELit (LString "method occurrence"))) (EVar "ev"))))
-(DTypeSig false "evMethodOf" (TyFun (TyCon "EvVal") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
-(DFunDef false "evMethodOf" ((PCon "EvMethod" (PVar "iface") (PVar "arity") (PVar "r") (PVar "impls") (PVar "meths"))) (ETuple (EVar "iface") (EVar "arity") (EVar "r") (EVar "impls") (EVar "meths")))
+(DTypeSig false "evMethodOf" (TyFun (TyCon "EvVal") (TyCon "MethodAnswer")))
+(DFunDef false "evMethodOf" ((PCon "EvMethod" (PVar "iface") (PVar "arity") (PVar "r") (PVar "impls") (PVar "meths"))) (ERecordCreate "MethodAnswer" ((fa "maIface" (EVar "iface")) (fa "maArity" (EVar "arity")) (fa "maRoute" (EVar "r")) (fa "maImplRoutes" (EVar "impls")) (fa "maMethodRoutes" (EVar "meths")))))
 (DFunDef false "evMethodOf" (PWild) (EApp (EVar "panic") (ELit (LString "evidence table: a method occurrence answered by a dictionary application"))))
 (DTypeSig true "ifaceWordOf" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceWordOf" ((PVar "o") (PVar "name")) (EMatch (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "name")) (arm (PLit (LString "")) () (EVar "name")) (arm (PVar "ident") () (EVar "ident"))))
@@ -986,10 +998,11 @@ rkTyList =
 (DFunDef false "evSiteHeadIn" ((PVar "idx") (PVar "ev")) (EMatch (EApp (EApp (EVar "siteHeadResultIn") (EVar "idx")) (EVar "ev")) (arm (PCon "Ok" (PVar "head")) () (EVar "head")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "panic") (EVar "message")))))
 (DTypeSig false "siteHeadResultIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "siteHeadResultIn" ((PVar "idx") (PVar "ev")) (EIf (EApp (EVar "isUnminted") (EVar "ev")) (EApp (EVar "Ok") (ELit (LString ""))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EApp (EVar "evidenceLookup") (EApp (EVar "Some") (EVar "idx"))) (ELit (LString "record-head site"))) (EVar "ev")) (arm (PCon "Ok" (PCon "EvHead" (PVar "h"))) () (EApp (EVar "Ok") (EVar "h"))) (arm (PCon "Ok" PWild) () (EApp (EVar "Err") (ELit (LString "evidence table: a record-head site answered by another kind of entry")))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Err") (EVar "message")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "evMethodRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route"))))))
+(DData Public "MethodAnswer" () ((variant "MethodAnswer" (ConNamed (field "maIface" (TyCon "String")) (field "maArity" (TyCon "Int")) (field "maRoute" (TyCon "Route")) (field "maImplRoutes" (TyApp (TyCon "List") (TyCon "Route"))) (field "maMethodRoutes" (TyApp (TyCon "List") (TyCon "Route")))))) ())
+(DTypeSig true "evMethodRoutesIn" (TyFun (TyCon "EvIndex") (TyFun (TyCon "EvId") (TyCon "MethodAnswer"))))
 (DFunDef false "evMethodRoutesIn" ((PVar "idx") (PVar "ev")) (EApp (EVar "evMethodOf") (EApp (EApp (EApp (EVar "answerIn") (EVar "idx")) (ELit (LString "method occurrence"))) (EVar "ev"))))
-(DTypeSig false "evMethodOf" (TyFun (TyCon "EvVal") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "Route") (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
-(DFunDef false "evMethodOf" ((PCon "EvMethod" (PVar "iface") (PVar "arity") (PVar "r") (PVar "impls") (PVar "meths"))) (ETuple (EVar "iface") (EVar "arity") (EVar "r") (EVar "impls") (EVar "meths")))
+(DTypeSig false "evMethodOf" (TyFun (TyCon "EvVal") (TyCon "MethodAnswer")))
+(DFunDef false "evMethodOf" ((PCon "EvMethod" (PVar "iface") (PVar "arity") (PVar "r") (PVar "impls") (PVar "meths"))) (ERecordCreate "MethodAnswer" ((fa "maIface" (EVar "iface")) (fa "maArity" (EVar "arity")) (fa "maRoute" (EVar "r")) (fa "maImplRoutes" (EVar "impls")) (fa "maMethodRoutes" (EVar "meths")))))
 (DFunDef false "evMethodOf" (PWild) (EApp (EVar "panic") (ELit (LString "evidence table: a method occurrence answered by a dictionary application"))))
 (DTypeSig true "ifaceWordOf" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "ifaceWordOf" ((PVar "o") (PVar "name")) (EMatch (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "name")) (arm (PLit (LString "")) () (EVar "name")) (arm (PVar "ident") () (EVar "ident"))))

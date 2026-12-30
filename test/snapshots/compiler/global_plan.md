@@ -1,5 +1,5 @@
 # META
-source_lines=477
+source_lines=473
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Lit(..)}
@@ -30,8 +30,8 @@ import backend.emit_support.{
 import support.scc.{tarjanSCCs}
 import support.symbol_encoding.{encodePair}
 import support.ordmap.{
-  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames, omKeys,
-  omMapValues
+  omDistinct, OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames,
+  omKeys, omMapValues
 }
 import support.util.{reverseL, filterList, isNonEmptyL, dedup, preludeModuleId}
 import list.{mapWithIndex, zip}
@@ -167,10 +167,6 @@ sourceModules facts names =
     (m => ModuleInit { module = m, values = lookup [] m grouped })
     (dedup modules)
 
-unique : List String -> OrdMap Unit -> Bool
-unique [] _ = True
-unique (n :: ns) seen = not (omHasKey n seen) && unique ns (omInsert n () seen)
-
 malformedValue : CBind -> Bool
 malformedValue (CBind _ clauses _ _) = match clauses
   [] => True
@@ -190,7 +186,7 @@ export
 validateGlobalInit : CProgram -> GlobalInitPlan -> List String
 validateGlobalInit prog candidate =
   let (CProgram binds _ _ _ _ _) = prog
-  if not (unique (map nameOf binds) omEmpty) then
+  if not (omDistinct (map nameOf binds) omEmpty) then
     ["global init: duplicate binding"]
   else if any malformedValue binds then
     ["global init: membership"]
@@ -486,7 +482,7 @@ untypedRefusal v w reachOfW
 (DUse false (UseGroup ("backend" "emit_support") ((mem "Mention" true) (mem "bindMentions" false) (mem "eagerReachMap" false) (mem "exprMentions" false) (mem "implMentions" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDistinct" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "zip" false))))
 (DData Public "GlobalInitPlan" () ((variant "GlobalInitPlan" (ConNamed (field "moduleOrder" (TyApp (TyCon "List") (TyCon "ModuleInit")))))) ())
@@ -521,16 +517,13 @@ untypedRefusal v w reachOfW
 (DFunDef false "moduleOrderOf" ((PVar "facts") (PVar "values")) (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "present") (EApp (EApp (EVar "omFromNames") (EVar "values")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "m") (PVar "names"))) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "present")))) (EVar "names"))))))) (EVar "rows"))))) (arm (PCon "None") () (EApp (EApp (EVar "sourceModules") (EVar "facts")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "unplaced") (EVar "facts")) (EVar "n"))))) (EVar "values"))))))
 (DTypeSig false "sourceModules" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))
 (DFunDef false "sourceModules" ((PVar "facts") (PVar "names")) (EBlock (DoLet false false (PVar "modules") (EApp (EApp (EVar "map") (EApp (EVar "originModule") (EVar "facts"))) (EVar "names"))) (DoLet false false (PVar "owners") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "mid"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "mid")) (EVar "m")))) (EVar "omEmpty")) (EApp (EApp (EVar "zip") (EVar "names")) (EVar "modules")))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "sourceMembers") (EVar "owners")) (EVar "names"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "m")) (EVar "grouped"))))))) (EApp (EVar "dedup") (EVar "modules"))))))
-(DTypeSig false "unique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "unique" ((PList) PWild) (EVar "True"))
-(DFunDef false "unique" ((PCons (PVar "n") (PVar "ns")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen"))) (EApp (EApp (EVar "unique") (EVar "ns")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))
 (DTypeSig false "malformedValue" (TyFun (TyCon "CBind") (TyCon "Bool")))
 (DFunDef false "malformedValue" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EMatch (EVar "clauses") (arm (PList) () (EVar "True")) (arm (PList (PCon "CClause" (PList) PWild)) () (EVar "False")) (arm PWild () (EApp (EApp (EVar "any") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "CClause" (PList) PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "clauses")))))
 (DTypeSig false "rankNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))))
 (DFunDef false "rankNames" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "rankNames" ((PCons (PVar "n") (PVar "ns")) (PVar "rank") (PVar "acc")) (EApp (EApp (EApp (EVar "rankNames") (EVar "ns")) (EBinOp "+" (EVar "rank") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "rank")) (EVar "acc"))))
 (DTypeSig true "validateGlobalInit" (TyFun (TyCon "CProgram") (TyFun (TyCon "GlobalInitPlan") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "validateGlobalInit" ((PVar "prog") (PVar "candidate")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "nameOf")) (EVar "binds"))) (EVar "omEmpty"))) (EListLit (ELit (LString "global init: duplicate binding"))) (EIf (EApp (EApp (EVar "any") (EVar "malformedValue")) (EVar "binds")) (EListLit (ELit (LString "global init: membership"))) (EApp (EApp (EVar "validateModuleOrder") (EVar "prog")) (EFieldAccess (EVar "candidate") "moduleOrder")))))))
+(DFunDef false "validateGlobalInit" ((PVar "prog") (PVar "candidate")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "omDistinct") (EApp (EApp (EVar "map") (EVar "nameOf")) (EVar "binds"))) (EVar "omEmpty"))) (EListLit (ELit (LString "global init: duplicate binding"))) (EIf (EApp (EApp (EVar "any") (EVar "malformedValue")) (EVar "binds")) (EListLit (ELit (LString "global init: membership"))) (EApp (EApp (EVar "validateModuleOrder") (EVar "prog")) (EFieldAccess (EVar "candidate") "moduleOrder")))))))
 (DTypeSig false "validateModuleOrder" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ModuleInit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateModuleOrder" ((PVar "prog") (PVar "order")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")) (EVar "prog")) (DoLet false false (PVar "values") (EApp (EApp (EVar "map") (EVar "nameOf")) (EApp (EApp (EVar "filterList") (EVar "isValue")) (EVar "binds")))) (DoLet false false (PVar "placed") (EApp (EApp (EVar "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "values"))) (EVar "order"))) (DoLet false false (PVar "ranks") (EApp (EApp (EApp (EVar "rankNames") (EVar "placed")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "untyped") (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "untypedDefects") (EVar "binds")) (EVar "placed")) (EVar "ranks"))))))) (DoExpr (EApp (EVar "firstDefect") (EBinOp "++" (EBinOp "++" (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "placementDefects") (EVar "facts")) (EVar "values")) (EVar "placed"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "contiguityDefects") (EVar "facts")) (EVar "order")))) (EVar "untyped")) (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "dependencyDefects") (EVar "prog")) (EVar "placed")) (EVar "ranks")))))))))
 (DTypeSig false "firstDefect" (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String"))))
@@ -587,7 +580,7 @@ untypedRefusal v w reachOfW
 (DUse false (UseGroup ("backend" "emit_support") ((mem "Mention" true) (mem "bindMentions" false) (mem "eagerReachMap" false) (mem "exprMentions" false) (mem "implMentions" false))))
 (DUse false (UseGroup ("support" "scc") ((mem "tarjanSCCs" false))))
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDistinct" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omKeys" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "isNonEmptyL" false) (mem "dedup" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("list") ((mem "mapWithIndex" false) (mem "zip" false))))
 (DData Public "GlobalInitPlan" () ((variant "GlobalInitPlan" (ConNamed (field "moduleOrder" (TyApp (TyCon "List") (TyCon "ModuleInit")))))) ())
@@ -622,16 +615,13 @@ untypedRefusal v w reachOfW
 (DFunDef false "moduleOrderOf" ((PVar "facts") (PVar "values")) (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" (PVar "rows")) () (EBlock (DoLet false false (PVar "present") (EApp (EApp (EVar "omFromNames") (EVar "values")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "m") (PVar "names"))) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "present")))) (EVar "names"))))))) (EVar "rows"))))) (arm (PCon "None") () (EApp (EApp (EVar "sourceModules") (EVar "facts")) (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EApp (EVar "not") (EApp (EApp (EVar "unplaced") (EVar "facts")) (EVar "n"))))) (EVar "values"))))))
 (DTypeSig false "sourceModules" (TyFun (TyCon "DeclFacts") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "ModuleInit")))))
 (DFunDef false "sourceModules" ((PVar "facts") (PVar "names")) (EBlock (DoLet false false (PVar "modules") (EApp (EApp (EMethodRef "map") (EApp (EVar "originModule") (EVar "facts"))) (EVar "names"))) (DoLet false false (PVar "owners") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "m") (PTuple (PVar "n") (PVar "mid"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "mid")) (EVar "m")))) (EVar "omEmpty")) (EApp (EApp (EVar "zip") (EVar "names")) (EVar "modules")))) (DoLet false false (PVar "grouped") (EApp (EApp (EVar "sourceMembers") (EVar "owners")) (EVar "names"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ERecordCreate "ModuleInit" ((fa "module" (EVar "m")) (fa "values" (EApp (EApp (EApp (EVar "lookup") (EListLit)) (EVar "m")) (EVar "grouped"))))))) (EApp (EVar "dedup") (EVar "modules"))))))
-(DTypeSig false "unique" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "unique" ((PList) PWild) (EVar "True"))
-(DFunDef false "unique" ((PCons (PVar "n") (PVar "ns")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen"))) (EApp (EApp (EVar "unique") (EVar "ns")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))
 (DTypeSig false "malformedValue" (TyFun (TyCon "CBind") (TyCon "Bool")))
 (DFunDef false "malformedValue" ((PCon "CBind" PWild (PVar "clauses") PWild PWild)) (EMatch (EVar "clauses") (arm (PList) () (EVar "True")) (arm (PList (PCon "CClause" (PList) PWild)) () (EVar "False")) (arm PWild () (EApp (EApp (EDictApp "any") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "CClause" (PList) PWild) () (EVar "True")) (arm PWild () (EVar "False"))))) (EVar "clauses")))))
 (DTypeSig false "rankNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyApp (TyCon "OrdMap") (TyCon "Int"))))))
 (DFunDef false "rankNames" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "rankNames" ((PCons (PVar "n") (PVar "ns")) (PVar "rank") (PVar "acc")) (EApp (EApp (EApp (EVar "rankNames") (EVar "ns")) (EBinOp "+" (EVar "rank") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (EVar "rank")) (EVar "acc"))))
 (DTypeSig true "validateGlobalInit" (TyFun (TyCon "CProgram") (TyFun (TyCon "GlobalInitPlan") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "validateGlobalInit" ((PVar "prog") (PVar "candidate")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "nameOf")) (EVar "binds"))) (EVar "omEmpty"))) (EListLit (ELit (LString "global init: duplicate binding"))) (EIf (EApp (EApp (EDictApp "any") (EVar "malformedValue")) (EVar "binds")) (EListLit (ELit (LString "global init: membership"))) (EApp (EApp (EVar "validateModuleOrder") (EVar "prog")) (EFieldAccess (EVar "candidate") "moduleOrder")))))))
+(DFunDef false "validateGlobalInit" ((PVar "prog") (PVar "candidate")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild PWild) (EVar "prog")) (DoExpr (EIf (EApp (EVar "not") (EApp (EApp (EVar "omDistinct") (EApp (EApp (EMethodRef "map") (EVar "nameOf")) (EVar "binds"))) (EVar "omEmpty"))) (EListLit (ELit (LString "global init: duplicate binding"))) (EIf (EApp (EApp (EDictApp "any") (EVar "malformedValue")) (EVar "binds")) (EListLit (ELit (LString "global init: membership"))) (EApp (EApp (EVar "validateModuleOrder") (EVar "prog")) (EFieldAccess (EVar "candidate") "moduleOrder")))))))
 (DTypeSig false "validateModuleOrder" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ModuleInit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "validateModuleOrder" ((PVar "prog") (PVar "order")) (EBlock (DoLet false false (PCon "CProgram" (PVar "binds") PWild PWild PWild PWild (PVar "facts")) (EVar "prog")) (DoLet false false (PVar "values") (EApp (EApp (EMethodRef "map") (EVar "nameOf")) (EApp (EApp (EVar "filterList") (EVar "isValue")) (EVar "binds")))) (DoLet false false (PVar "placed") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "m")) (EFieldAccess (EVar "m") "values"))) (EVar "order"))) (DoLet false false (PVar "ranks") (EApp (EApp (EApp (EVar "rankNames") (EVar "placed")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PVar "untyped") (EMatch (EFieldAccess (EVar "facts") "factInitOrder") (arm (PCon "Some" PWild) () (EListLit)) (arm (PCon "None") () (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "untypedDefects") (EVar "binds")) (EVar "placed")) (EVar "ranks"))))))) (DoExpr (EApp (EVar "firstDefect") (EBinOp "++" (EBinOp "++" (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "placementDefects") (EVar "facts")) (EVar "values")) (EVar "placed"))) (ELam ((PLit LUnit)) (EApp (EApp (EVar "contiguityDefects") (EVar "facts")) (EVar "order")))) (EVar "untyped")) (EListLit (ELam ((PLit LUnit)) (EApp (EApp (EApp (EVar "dependencyDefects") (EVar "prog")) (EVar "placed")) (EVar "ranks")))))))))
 (DTypeSig false "firstDefect" (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String"))))

@@ -1,5 +1,5 @@
 # META
-source_lines=1187
+source_lines=1184
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_state: mints, copies and carries of the state records (including the check-run and
@@ -603,10 +603,7 @@ wRestore w snap =
 -- the per-module inference path (compiler/AGENTS.md's hot-helper rule).
 export
 wPushAll : Windowed a -> List a -> Unit
-wPushAll _ [] = ()
-wPushAll w (x :: rest) =
-  wPush w x
-  wPushAll w rest
+wPushAll w xs = each (x => wPush w x) xs
 
 -- #11 soundness (native obligation hole, ALWAYS-ON, independent of the dict-
 -- elaboration machinery): per top-level binding, the deferred impl obligations it
@@ -1285,8 +1282,7 @@ mintGraphCtx inputs =
 (DTypeSig true "wRestore" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "<=" (EFieldAccess (EVar "r") "rsTo") (EApp (EVar "snd") (EVar "snap"))))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value"))))))
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
-(DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))
+(DFunDef false "wPushAll" ((PVar "w") (PVar "xs")) (EApp (EApp (EVar "each") (ELam ((PVar "x")) (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x")))) (EVar "xs")))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
 (DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "storedReadsRef" (EApp (EVar "Ref") (EVar "emptyStored"))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
@@ -1445,8 +1441,7 @@ mintGraphCtx inputs =
 (DTypeSig true "wRestore" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyTuple (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")) (TyCon "Unit"))))
 (DFunDef false "wRestore" ((PVar "w") (PVar "snap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "items")) (EApp (EVar "fst") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "n")) (EApp (EVar "snd") (EVar "snap")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "w") "resting")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "<=" (EFieldAccess (EVar "r") "rsTo") (EApp (EVar "snd") (EVar "snap"))))) (EFieldAccess (EFieldAccess (EVar "w") "resting") "value"))))))
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
-(DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
-(DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))
+(DFunDef false "wPushAll" ((PVar "w") (PVar "xs")) (EApp (EApp (EDictApp "each") (ELam ((PVar "x")) (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x")))) (EVar "xs")))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
 (DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "storedReadsRef" (EApp (EVar "Ref") (EVar "emptyStored"))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))

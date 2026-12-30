@@ -1,5 +1,5 @@
 # META
-source_lines=203
+source_lines=204
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_env.mdk - the names a module's checks look up: `Env`,
@@ -93,10 +93,11 @@ buildFieldOwnerIndex pairs =
 indexOwners : List (String, (String, String)) ->
   HM.HashMap String (List (String, String)) ->
   Unit
-indexOwners [] _ = ()
-indexOwners ((f, owner) :: rest) table =
-  HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table
-  indexOwners rest table
+indexOwners fields table =
+  each
+    ((f, owner) =>
+      HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table)
+    fields
 
 -- the owners registered for a field name in the field-owner multimap.
 -- One index probe (see `buildFieldOwnerIndex`), NOT the per-mention
@@ -222,8 +223,7 @@ public export data SugPool = SugPool TypoIndex (Ref (OrdMap (Option String)))
 (DTypeSig true "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "indexOwners") (EApp (EVar "reverseL") (EVar "pairs"))) (EVar "table"))) (DoExpr (EVar "table"))))
 (DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Unit"))))
-(DFunDef false "indexOwners" ((PList) PWild) (ELit LUnit))
-(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "table")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table"))) (DoExpr (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EVar "table")))))
+(DFunDef false "indexOwners" ((PVar "fields") (PVar "table")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "f") (PVar "owner"))) (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table")))) (EVar "fields")))
 (DTypeSig true "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "HM.get") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
 (DData Public "Scope" () ((variant "Scope" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())
@@ -271,8 +271,7 @@ public export data SugPool = SugPool TypoIndex (Ref (OrdMap (Option String)))
 (DTypeSig true "buildFieldOwnerIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "buildFieldOwnerIndex" ((PVar "pairs")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "HM.new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "indexOwners") (EApp (EVar "reverseL") (EVar "pairs"))) (EVar "table"))) (DoExpr (EVar "table"))))
 (DTypeSig false "indexOwners" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "String") (TyCon "String")))) (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyCon "Unit"))))
-(DFunDef false "indexOwners" ((PList) PWild) (ELit LUnit))
-(DFunDef false "indexOwners" ((PCons (PTuple (PVar "f") (PVar "owner")) (PVar "rest")) (PVar "table")) (EBlock (DoExpr (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table"))) (DoExpr (EApp (EApp (EVar "indexOwners") (EVar "rest")) (EVar "table")))))
+(DFunDef false "indexOwners" ((PVar "fields") (PVar "table")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "f") (PVar "owner"))) (EApp (EApp (EApp (EVar "HM.insertInPlace") (EVar "f")) (EBinOp "::" (EVar "owner") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "HM.get") (EVar "f")) (EVar "table"))))) (EVar "table")))) (EVar "fields")))
 (DTypeSig true "ownersOf" (TyFun (TyCon "String") (TyFun (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "ownersOf" ((PVar "field") (PVar "idx")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoExpr (EMatch (EApp (EApp (EVar "HM.get") (EVar "field")) (EVar "idx")) (arm (PCon "Some" (PVar "owners")) () (EVar "owners")) (arm (PCon "None") () (EListLit))))))
 (DData Public "Scope" () ((variant "Scope" (ConPos (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))) ())

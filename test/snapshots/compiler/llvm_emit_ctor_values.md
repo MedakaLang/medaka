@@ -26,7 +26,7 @@ import backend.llvm_emit_text.{
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
+import support.util.{listLen}
 
 -- #35: an APPLIED constructor, dispatched on saturation.  This is the arity check
 -- that the emitVar-side comment below has always ASSUMED but which emitApp did not
@@ -46,8 +46,8 @@ import backend.trmc_analysis.{lengthS}
 export
 emitCtorApp : Emit -> String -> List String -> Int -> (String, LTy)
 emitCtorApp e name argOps arity
-  | lengthS argOps < arity = emitCtorPap e name argOps arity
-  | lengthS argOps > arity =
+  | listLen argOps < arity = emitCtorPap e name argOps arity
+  | listLen argOps > arity =
     let (cw, _) = emitCtorAlloc e name (take arity argOps)
     (emitApplyAny e cw (drop arity argOps), LTInt)
   | otherwise = emitCtorAlloc e name argOps
@@ -61,9 +61,9 @@ emitCtorApp e name argOps arity
 -- generalised to k > 0 supplied args.
 emitCtorPap : Emit -> String -> List String -> Int -> (String, LTy)
 emitCtorPap e name argOps arity =
-  let remaining = arity - lengthS argOps
+  let remaining = arity - listLen argOps
   let lamName = generatedName e LN.GenCtorPap name
-  emitCtorPapDefine e lamName name arity (lengthS argOps)
+  emitCtorPapDefine e lamName name arity (listLen argOps)
   emitClosureAlloc e lamName remaining argOps
 
 -- emit the under-applied-ctor PAP forwarder.  Closure cell layout: field 0 =
@@ -116,11 +116,11 @@ emitCtorEtaDefine e lamName name arity = liftDefine e (_ =>
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "generatedName" false) (mem "liftDefine" false) (mem "emit" false) (mem "DefineSite" true) (mem "defineHeader" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DTypeSig true "emitCtorApp" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitCtorApp" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EIf (EBinOp "<" (EApp (EVar "lengthS") (EVar "argOps")) (EVar "arity")) (EApp (EApp (EApp (EApp (EVar "emitCtorPap") (EVar "e")) (EVar "name")) (EVar "argOps")) (EVar "arity")) (EIf (EBinOp ">" (EApp (EVar "lengthS") (EVar "argOps")) (EVar "arity")) (EBlock (DoLet false false (PTuple (PVar "cw") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "take") (EVar "arity")) (EVar "argOps")))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "emitApplyAny") (EVar "e")) (EVar "cw")) (EApp (EApp (EVar "drop") (EVar "arity")) (EVar "argOps"))) (EVar "LTInt")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EVar "argOps")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "emitCtorApp" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "argOps")) (EVar "arity")) (EApp (EApp (EApp (EApp (EVar "emitCtorPap") (EVar "e")) (EVar "name")) (EVar "argOps")) (EVar "arity")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "argOps")) (EVar "arity")) (EBlock (DoLet false false (PTuple (PVar "cw") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "take") (EVar "arity")) (EVar "argOps")))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "emitApplyAny") (EVar "e")) (EVar "cw")) (EApp (EApp (EVar "drop") (EVar "arity")) (EVar "argOps"))) (EVar "LTInt")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EVar "argOps")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "emitCtorPap" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitCtorPap" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EApp (EVar "lengthS") (EVar "argOps")))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorPap")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCtorPapDefine") (EVar "e")) (EVar "lamName")) (EVar "name")) (EVar "arity")) (EApp (EVar "lengthS") (EVar "argOps")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "remaining")) (EVar "argOps")))))
+(DFunDef false "emitCtorPap" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EApp (EVar "listLen") (EVar "argOps")))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorPap")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCtorPapDefine") (EVar "e")) (EVar "lamName")) (EVar "name")) (EVar "arity")) (EApp (EVar "listLen") (EVar "argOps")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "remaining")) (EVar "argOps")))))
 (DTypeSig false "emitCtorPapDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "emitCtorPapDefine" ((PVar "e") (PVar "lamName") (PVar "name") (PVar "arity") (PVar "supplied")) (EApp (EApp (EVar "liftDefine") (EVar "e")) (ELam (PWild) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EVar "supplied"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "lamName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "suppliedOps") (EApp (EApp (EApp (EVar "loadPapCaptures") (EVar "e")) (EVar "supplied")) (ELit (LInt 0)))) (DoLet false false (PTuple (PVar "w") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EBinOp "++" (EVar "suppliedOps") (EApp (EVar "argNames") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "w"))))))))
 (DTypeSig true "emitCtorEtaClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
@@ -138,11 +138,11 @@ emitCtorEtaDefine e lamName name arity = liftDefine e (_ =>
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "generatedName" false) (mem "liftDefine" false) (mem "emit" false) (mem "DefineSite" true) (mem "defineHeader" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true))))
 (DUse false (UseAlias ("backend" "llvm_symbol_names") "LN"))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DTypeSig true "emitCtorApp" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitCtorApp" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EIf (EBinOp "<" (EApp (EVar "lengthS") (EVar "argOps")) (EVar "arity")) (EApp (EApp (EApp (EApp (EVar "emitCtorPap") (EVar "e")) (EVar "name")) (EVar "argOps")) (EVar "arity")) (EIf (EBinOp ">" (EApp (EVar "lengthS") (EVar "argOps")) (EVar "arity")) (EBlock (DoLet false false (PTuple (PVar "cw") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "take") (EVar "arity")) (EVar "argOps")))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "emitApplyAny") (EVar "e")) (EVar "cw")) (EApp (EApp (EVar "drop") (EVar "arity")) (EVar "argOps"))) (EVar "LTInt")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EVar "argOps")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "emitCtorApp" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EIf (EBinOp "<" (EApp (EVar "listLen") (EVar "argOps")) (EVar "arity")) (EApp (EApp (EApp (EApp (EVar "emitCtorPap") (EVar "e")) (EVar "name")) (EVar "argOps")) (EVar "arity")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "argOps")) (EVar "arity")) (EBlock (DoLet false false (PTuple (PVar "cw") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EApp (EApp (EVar "take") (EVar "arity")) (EVar "argOps")))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "emitApplyAny") (EVar "e")) (EVar "cw")) (EApp (EApp (EVar "drop") (EVar "arity")) (EVar "argOps"))) (EVar "LTInt")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EVar "argOps")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "emitCtorPap" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy")))))))
-(DFunDef false "emitCtorPap" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EApp (EVar "lengthS") (EVar "argOps")))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorPap")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCtorPapDefine") (EVar "e")) (EVar "lamName")) (EVar "name")) (EVar "arity")) (EApp (EVar "lengthS") (EVar "argOps")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "remaining")) (EVar "argOps")))))
+(DFunDef false "emitCtorPap" ((PVar "e") (PVar "name") (PVar "argOps") (PVar "arity")) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EApp (EVar "listLen") (EVar "argOps")))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorPap")) (EVar "name"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "emitCtorPapDefine") (EVar "e")) (EVar "lamName")) (EVar "name")) (EVar "arity")) (EApp (EVar "listLen") (EVar "argOps")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitClosureAlloc") (EVar "e")) (EVar "lamName")) (EVar "remaining")) (EVar "argOps")))))
 (DTypeSig false "emitCtorPapDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Unit")))))))
 (DFunDef false "emitCtorPapDefine" ((PVar "e") (PVar "lamName") (PVar "name") (PVar "arity") (PVar "supplied")) (EApp (EApp (EVar "liftDefine") (EVar "e")) (ELam (PWild) (EBlock (DoLet false false (PVar "remaining") (EBinOp "-" (EVar "arity") (EVar "supplied"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "defineHeader") (EVar "e")) (EVar "LiftedDefine")) (EVar "lamName")) (EApp (EVar "wordProto") (EApp (EVar "etaParamDecls") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (ELit (LString "entry:")))) (DoLet false false (PVar "suppliedOps") (EApp (EApp (EApp (EVar "loadPapCaptures") (EVar "e")) (EVar "supplied")) (ELit (LInt 0)))) (DoLet false false (PTuple (PVar "w") PWild) (EApp (EApp (EApp (EVar "emitCtorAlloc") (EVar "e")) (EVar "name")) (EBinOp "++" (EVar "suppliedOps") (EApp (EVar "argNames") (EVar "remaining"))))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (ELit (LString "  ret i64 ")) (EVar "w"))))))))
 (DTypeSig true "emitCtorEtaClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))

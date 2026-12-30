@@ -1,5 +1,5 @@
 # META
-source_lines=671
+source_lines=661
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted method_marker stage.
@@ -54,7 +54,7 @@ import frontend.ast.{
 }
 import frontend.desugar.{mapExpr, mapDecl}
 import frontend.visibility.{directIn, nsValues}
-import support.util.{anyList, contains}
+import support.util.{anyList, contains, filterList}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
 -- ── Name-set collection ───────────────────────────────────────────────────
@@ -131,18 +131,10 @@ shadowRename preludeMethods prog =
 
 shadowRenames : List String -> List Decl -> List String
 shadowRenames preludeMethods prog =
-  keepNotIn (localBoundNames prog) (keepIn preludeMethods (userValueNames prog))
-
-userValueNames : List Decl -> List String
-userValueNames [] = []
-userValueNames ((DFunDef _ n _ _ _ _) :: rest) = n :: userValueNames rest
-userValueNames (_ :: rest) = userValueNames rest
+  keepNotIn (localBoundNames prog) (keepIn preludeMethods (allFunDefNames prog))
 
 keepIn : List String -> List String -> List String
-keepIn _ [] = []
-keepIn pool (x :: xs)
-  | contains x pool = x :: keepIn pool xs
-  | otherwise = keepIn pool xs
+keepIn pool xs = filterList (x => contains x pool) xs
 
 applyRenames : List String -> List Decl -> List Decl
 applyRenames [] prog = prog
@@ -186,10 +178,7 @@ allFunDefNames (_ :: rest) = allFunDefNames rest
 
 -- keep the names in the second list that are NOT in the first
 keepNotIn : List String -> List String -> List String
-keepNotIn _ [] = []
-keepNotIn pool (x :: xs)
-  | contains x pool = keepNotIn pool xs
-  | otherwise = x :: keepNotIn pool xs
+keepNotIn pool xs = filterList (x => not (contains x pool)) xs
 
 -- ── #1375 clause (b): interface method shadows a prelude standalone ───────
 -- The INVERSE direction of Phase 78b's `shadowRename` rule above.  78b is about
@@ -210,13 +199,16 @@ keepNotIn pool (x :: xs)
 -- a `contains` over a `List` — every quadratic found in this tree so far was a
 -- `List` used as a set.
 --
--- Yields (interfaceName, methodName, methodNameLoc) per collision, in
+-- Yields one `ShadowedMethod` per collision, in
 -- declaration order.  A module with no collision yields `[]`, so its output is
 -- byte-identical to before.
+
+-- an interface method named like a prelude function: its interface, its name and
+-- the name's location
+public export data ShadowedMethod = ShadowedMethod String String (Option Loc)
+
 export
-preludeStandaloneShadows : List Decl ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadows : List Decl -> List Decl -> List ShadowedMethod
 preludeStandaloneShadows prelude prog =
   preludeStandaloneShadowsWith (preludeStandaloneSet prelude) prog
 
@@ -232,9 +224,7 @@ preludeStandaloneSet prelude =
     omEmpty
 
 export
-preludeStandaloneShadowsWith : OrdMap Unit ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadowsWith : OrdMap Unit -> List Decl -> List ShadowedMethod
 preludeStandaloneShadowsWith _ [] = []
 preludeStandaloneShadowsWith pool ((DInterface { name, methods, ... }) :: rest) =
   shadowedMethodsOf pool name methods ++ preludeStandaloneShadowsWith pool rest
@@ -247,12 +237,12 @@ preludeStandaloneShadowsWith pool (_ :: rest) =
 shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
-  List (String, String, Option Loc)
+  List ShadowedMethod
 shadowedMethodsOf pool iface methods = go methods
   where
     go [] = []
     go ((IfaceMethod n _ _ mloc) :: rest)
-      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | omHasKey n pool = ShadowedMethod iface n mloc :: go rest
       | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
@@ -645,7 +635,7 @@ markWith preludeMethods preludeDroppable preludeConstrained prog =
   let prog2 = shadowRename preludeMethods prog
   let methods = preludeMethods ++ interfaceMethodNames prog2
   let methodSet = omFromNames methods omEmpty
-  let shadowed = keepIn preludeDroppable (userValueNames prog2)
+  let shadowed = keepIn preludeDroppable (allFunDefNames prog2)
   let userConstrained = constrainedFnNames prog2
   let toRemove = keepNotIn userConstrained shadowed
   let constrained = keepNotIn toRemove (preludeConstrained ++ userConstrained)
@@ -677,7 +667,7 @@ markerFor preludeProg =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ifaceMethodName" false) (mem "patBindings" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Route" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Loc" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false) (mem "mapDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DTypeSig false "interfaceMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interfaceMethodNames" ((PList)) (EListLit))
@@ -705,14 +695,9 @@ markerFor preludeProg =
 (DTypeSig false "shadowRename" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "shadowRename" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "applyRenames") (EApp (EApp (EVar "shadowRenames") (EVar "preludeMethods")) (EVar "prog"))) (EVar "prog")))
 (DTypeSig false "shadowRenames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "shadowRenames" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "localBoundNames") (EVar "prog"))) (EApp (EApp (EVar "keepIn") (EVar "preludeMethods")) (EApp (EVar "userValueNames") (EVar "prog")))))
-(DTypeSig false "userValueNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "userValueNames" ((PList)) (EListLit))
-(DFunDef false "userValueNames" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "userValueNames") (EVar "rest"))))
-(DFunDef false "userValueNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "userValueNames") (EVar "rest")))
+(DFunDef false "shadowRenames" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "localBoundNames") (EVar "prog"))) (EApp (EApp (EVar "keepIn") (EVar "preludeMethods")) (EApp (EVar "allFunDefNames") (EVar "prog")))))
 (DTypeSig false "keepIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepIn" (PWild (PList)) (EListLit))
-(DFunDef false "keepIn" ((PVar "pool") (PCons (PVar "x") (PVar "xs"))) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "keepIn") (EVar "pool")) (EVar "xs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "keepIn") (EVar "pool")) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "keepIn" ((PVar "pool") (PVar "xs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")))) (EVar "xs")))
 (DTypeSig false "applyRenames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "applyRenames" ((PList) (PVar "prog")) (EVar "prog"))
 (DFunDef false "applyRenames" ((PVar "renames") (PVar "prog")) (EApp (EApp (EVar "map") (EApp (EVar "renameDecl") (EVar "renames"))) (EVar "prog")))
@@ -734,19 +719,19 @@ markerFor preludeProg =
 (DFunDef false "allFunDefNames" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "allFunDefNames") (EVar "rest"))))
 (DFunDef false "allFunDefNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "allFunDefNames") (EVar "rest")))
 (DTypeSig false "keepNotIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepNotIn" (PWild (PList)) (EListLit))
-(DFunDef false "keepNotIn" ((PVar "pool") (PCons (PVar "x") (PVar "xs"))) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")) (EApp (EApp (EVar "keepNotIn") (EVar "pool")) (EVar "xs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EApp (EVar "keepNotIn") (EVar "pool")) (EVar "xs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "keepNotIn" ((PVar "pool") (PVar "xs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool"))))) (EVar "xs")))
+(DData Public "ShadowedMethod" () ((variant "ShadowedMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ShadowedMethod")))))
 (DFunDef false "preludeStandaloneShadows" ((PVar "prelude") (PVar "prog")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EApp (EVar "preludeStandaloneSet") (EVar "prelude"))) (EVar "prog")))
 (DTypeSig true "preludeStandaloneSet" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "prelude"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "preludePlainFnNames") (EVar "prelude")))) (EVar "omEmpty")))))
-(DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ShadowedMethod")))))
 (DFunDef false "preludeStandaloneShadowsWith" (PWild (PList)) (EListLit))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "name")) (EVar "methods")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
-(DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
+(DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ShadowedMethod"))))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (EApp (EApp (EApp (EVar "ShadowedMethod") (EVar "iface")) (EVar "n")) (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -983,7 +968,7 @@ markerFor preludeProg =
 (DTypeSig false "mapLitPairBinds" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Bool"))))
 (DFunDef false "mapLitPairBinds" ((PVar "name") (PTuple (PVar "k") (PVar "v"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "k")) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "v"))))
 (DTypeSig false "markWith" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "markWith" ((PVar "preludeMethods") (PVar "preludeDroppable") (PVar "preludeConstrained") (PVar "prog")) (EBlock (DoLet false false (PVar "prog2") (EApp (EApp (EVar "shadowRename") (EVar "preludeMethods")) (EVar "prog"))) (DoLet false false (PVar "methods") (EBinOp "++" (EVar "preludeMethods") (EApp (EVar "interfaceMethodNames") (EVar "prog2")))) (DoLet false false (PVar "methodSet") (EApp (EApp (EVar "omFromNames") (EVar "methods")) (EVar "omEmpty"))) (DoLet false false (PVar "shadowed") (EApp (EApp (EVar "keepIn") (EVar "preludeDroppable")) (EApp (EVar "userValueNames") (EVar "prog2")))) (DoLet false false (PVar "userConstrained") (EApp (EVar "constrainedFnNames") (EVar "prog2"))) (DoLet false false (PVar "toRemove") (EApp (EApp (EVar "keepNotIn") (EVar "userConstrained")) (EVar "shadowed"))) (DoLet false false (PVar "constrained") (EApp (EApp (EVar "keepNotIn") (EVar "toRemove")) (EBinOp "++" (EVar "preludeConstrained") (EVar "userConstrained")))) (DoLet false false (PVar "constrainedSet") (EApp (EApp (EVar "omFromNames") (EVar "constrained")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "markProgram") (EVar "methodSet")) (EVar "constrainedSet")) (EVar "prog2")))))
+(DFunDef false "markWith" ((PVar "preludeMethods") (PVar "preludeDroppable") (PVar "preludeConstrained") (PVar "prog")) (EBlock (DoLet false false (PVar "prog2") (EApp (EApp (EVar "shadowRename") (EVar "preludeMethods")) (EVar "prog"))) (DoLet false false (PVar "methods") (EBinOp "++" (EVar "preludeMethods") (EApp (EVar "interfaceMethodNames") (EVar "prog2")))) (DoLet false false (PVar "methodSet") (EApp (EApp (EVar "omFromNames") (EVar "methods")) (EVar "omEmpty"))) (DoLet false false (PVar "shadowed") (EApp (EApp (EVar "keepIn") (EVar "preludeDroppable")) (EApp (EVar "allFunDefNames") (EVar "prog2")))) (DoLet false false (PVar "userConstrained") (EApp (EVar "constrainedFnNames") (EVar "prog2"))) (DoLet false false (PVar "toRemove") (EApp (EApp (EVar "keepNotIn") (EVar "userConstrained")) (EVar "shadowed"))) (DoLet false false (PVar "constrained") (EApp (EApp (EVar "keepNotIn") (EVar "toRemove")) (EBinOp "++" (EVar "preludeConstrained") (EVar "userConstrained")))) (DoLet false false (PVar "constrainedSet") (EApp (EApp (EVar "omFromNames") (EVar "constrained")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "markProgram") (EVar "methodSet")) (EVar "constrainedSet")) (EVar "prog2")))))
 (DTypeSig true "markWithPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "markWithPrelude" ((PVar "preludeProg") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "markWith") (EApp (EVar "interfaceMethodNames") (EVar "preludeProg"))) (EApp (EVar "droppablePreludeFns") (EVar "preludeProg"))) (EApp (EVar "constrainedFnNames") (EVar "preludeProg"))) (EVar "prog")))
 (DTypeSig true "markerFor" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
@@ -992,7 +977,7 @@ markerFor preludeProg =
 (DUse false (UseGroup ("frontend" "ast") ((mem "ifaceMethodName" false) (mem "patBindings" false) (mem "Lit" true) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Route" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Loc" false) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false) (mem "mapDecl" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false))))
-(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "filterList" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omEmpty" false))))
 (DTypeSig false "interfaceMethodNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "interfaceMethodNames" ((PList)) (EListLit))
@@ -1020,14 +1005,9 @@ markerFor preludeProg =
 (DTypeSig false "shadowRename" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "shadowRename" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "applyRenames") (EApp (EApp (EVar "shadowRenames") (EVar "preludeMethods")) (EVar "prog"))) (EVar "prog")))
 (DTypeSig false "shadowRenames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "shadowRenames" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "localBoundNames") (EVar "prog"))) (EApp (EApp (EVar "keepIn") (EVar "preludeMethods")) (EApp (EVar "userValueNames") (EVar "prog")))))
-(DTypeSig false "userValueNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "userValueNames" ((PList)) (EListLit))
-(DFunDef false "userValueNames" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "userValueNames") (EVar "rest"))))
-(DFunDef false "userValueNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "userValueNames") (EVar "rest")))
+(DFunDef false "shadowRenames" ((PVar "preludeMethods") (PVar "prog")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "localBoundNames") (EVar "prog"))) (EApp (EApp (EVar "keepIn") (EVar "preludeMethods")) (EApp (EVar "allFunDefNames") (EVar "prog")))))
 (DTypeSig false "keepIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepIn" (PWild (PList)) (EListLit))
-(DFunDef false "keepIn" ((PVar "pool") (PCons (PVar "x") (PVar "xs"))) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "keepIn") (EVar "pool")) (EVar "xs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "keepIn") (EVar "pool")) (EVar "xs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "keepIn" ((PVar "pool") (PVar "xs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")))) (EVar "xs")))
 (DTypeSig false "applyRenames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "applyRenames" ((PList) (PVar "prog")) (EVar "prog"))
 (DFunDef false "applyRenames" ((PVar "renames") (PVar "prog")) (EApp (EApp (EMethodRef "map") (EApp (EVar "renameDecl") (EVar "renames"))) (EVar "prog")))
@@ -1049,19 +1029,19 @@ markerFor preludeProg =
 (DFunDef false "allFunDefNames" ((PCons (PCon "DFunDef" PWild (PVar "n") PWild PWild PWild PWild) (PVar "rest"))) (EBinOp "::" (EVar "n") (EApp (EVar "allFunDefNames") (EVar "rest"))))
 (DFunDef false "allFunDefNames" ((PCons PWild (PVar "rest"))) (EApp (EVar "allFunDefNames") (EVar "rest")))
 (DTypeSig false "keepNotIn" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepNotIn" (PWild (PList)) (EListLit))
-(DFunDef false "keepNotIn" ((PVar "pool") (PCons (PVar "x") (PVar "xs"))) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool")) (EApp (EApp (EVar "keepNotIn") (EVar "pool")) (EVar "xs")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EApp (EVar "keepNotIn") (EVar "pool")) (EVar "xs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DFunDef false "keepNotIn" ((PVar "pool") (PVar "xs")) (EApp (EApp (EVar "filterList") (ELam ((PVar "x")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "x")) (EVar "pool"))))) (EVar "xs")))
+(DData Public "ShadowedMethod" () ((variant "ShadowedMethod" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DTypeSig true "preludeStandaloneShadows" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ShadowedMethod")))))
 (DFunDef false "preludeStandaloneShadows" ((PVar "prelude") (PVar "prog")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EApp (EVar "preludeStandaloneSet") (EVar "prelude"))) (EVar "prog")))
 (DTypeSig true "preludeStandaloneSet" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "preludeStandaloneSet" ((PVar "prelude")) (EBlock (DoLet false false (PVar "exported") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "directIn") (EVar "nsValues")) (EVar "prelude"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "n")) (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "exported")))) (EApp (EVar "preludePlainFnNames") (EVar "prelude")))) (EVar "omEmpty")))))
-(DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
+(DTypeSig true "preludeStandaloneShadowsWith" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "ShadowedMethod")))))
 (DFunDef false "preludeStandaloneShadowsWith" (PWild (PList)) (EListLit))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PRec "DInterface" ((rf "name" None) (rf "methods" None)) true) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EApp (EVar "shadowedMethodsOf") (EVar "pool")) (EVar "name")) (EVar "methods")) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EListLit (EVar "d"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest"))))
 (DFunDef false "preludeStandaloneShadowsWith" ((PVar "pool") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "preludeStandaloneShadowsWith") (EVar "pool")) (EVar "rest")))
-(DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))))
-(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (ETuple (EVar "iface") (EVar "n") (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
+(DTypeSig false "shadowedMethodsOf" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyApp (TyCon "List") (TyCon "ShadowedMethod"))))))
+(DFunDef false "shadowedMethodsOf" ((PVar "pool") (PVar "iface") (PVar "methods")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PCon "IfaceMethod" (PVar "n") PWild PWild (PVar "mloc")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "pool")) (EBinOp "::" (EApp (EApp (EApp (EVar "ShadowedMethod") (EVar "iface")) (EVar "n")) (EVar "mloc")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "methods"))))
 (DTypeSig false "droppablePreludeFns" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "droppablePreludeFns" ((PVar "prelude")) (EApp (EApp (EVar "keepNotIn") (EApp (EVar "externalRefs") (EVar "prelude"))) (EApp (EVar "preludePlainFnNames") (EVar "prelude"))))
 (DTypeSig false "externalRefs" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
@@ -1298,7 +1278,7 @@ markerFor preludeProg =
 (DTypeSig false "mapLitPairBinds" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "Expr") (TyCon "Expr")) (TyCon "Bool"))))
 (DFunDef false "mapLitPairBinds" ((PVar "name") (PTuple (PVar "k") (PVar "v"))) (EBinOp "||" (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "k")) (EApp (EApp (EVar "exprBindsLocal") (EVar "name")) (EVar "v"))))
 (DTypeSig false "markWith" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "markWith" ((PVar "preludeMethods") (PVar "preludeDroppable") (PVar "preludeConstrained") (PVar "prog")) (EBlock (DoLet false false (PVar "prog2") (EApp (EApp (EVar "shadowRename") (EVar "preludeMethods")) (EVar "prog"))) (DoLet false false (PVar "methods") (EBinOp "++" (EVar "preludeMethods") (EApp (EVar "interfaceMethodNames") (EVar "prog2")))) (DoLet false false (PVar "methodSet") (EApp (EApp (EVar "omFromNames") (EVar "methods")) (EVar "omEmpty"))) (DoLet false false (PVar "shadowed") (EApp (EApp (EVar "keepIn") (EVar "preludeDroppable")) (EApp (EVar "userValueNames") (EVar "prog2")))) (DoLet false false (PVar "userConstrained") (EApp (EVar "constrainedFnNames") (EVar "prog2"))) (DoLet false false (PVar "toRemove") (EApp (EApp (EVar "keepNotIn") (EVar "userConstrained")) (EVar "shadowed"))) (DoLet false false (PVar "constrained") (EApp (EApp (EVar "keepNotIn") (EVar "toRemove")) (EBinOp "++" (EVar "preludeConstrained") (EVar "userConstrained")))) (DoLet false false (PVar "constrainedSet") (EApp (EApp (EVar "omFromNames") (EVar "constrained")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "markProgram") (EVar "methodSet")) (EVar "constrainedSet")) (EVar "prog2")))))
+(DFunDef false "markWith" ((PVar "preludeMethods") (PVar "preludeDroppable") (PVar "preludeConstrained") (PVar "prog")) (EBlock (DoLet false false (PVar "prog2") (EApp (EApp (EVar "shadowRename") (EVar "preludeMethods")) (EVar "prog"))) (DoLet false false (PVar "methods") (EBinOp "++" (EVar "preludeMethods") (EApp (EVar "interfaceMethodNames") (EVar "prog2")))) (DoLet false false (PVar "methodSet") (EApp (EApp (EVar "omFromNames") (EVar "methods")) (EVar "omEmpty"))) (DoLet false false (PVar "shadowed") (EApp (EApp (EVar "keepIn") (EVar "preludeDroppable")) (EApp (EVar "allFunDefNames") (EVar "prog2")))) (DoLet false false (PVar "userConstrained") (EApp (EVar "constrainedFnNames") (EVar "prog2"))) (DoLet false false (PVar "toRemove") (EApp (EApp (EVar "keepNotIn") (EVar "userConstrained")) (EVar "shadowed"))) (DoLet false false (PVar "constrained") (EApp (EApp (EVar "keepNotIn") (EVar "toRemove")) (EBinOp "++" (EVar "preludeConstrained") (EVar "userConstrained")))) (DoLet false false (PVar "constrainedSet") (EApp (EApp (EVar "omFromNames") (EVar "constrained")) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "markProgram") (EVar "methodSet")) (EVar "constrainedSet")) (EVar "prog2")))))
 (DTypeSig true "markWithPrelude" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "markWithPrelude" ((PVar "preludeProg") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "markWith") (EApp (EVar "interfaceMethodNames") (EVar "preludeProg"))) (EApp (EVar "droppablePreludeFns") (EVar "preludeProg"))) (EApp (EVar "constrainedFnNames") (EVar "preludeProg"))) (EVar "prog")))
 (DTypeSig true "markerFor" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Decl")))))

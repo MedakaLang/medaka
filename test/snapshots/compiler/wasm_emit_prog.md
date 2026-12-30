@@ -1,5 +1,5 @@
 # META
-source_lines=418
+source_lines=419
 stages=DESUGAR,MARK
 # SOURCE
 -- The program being emitted (`Prog`): its lookup tables, and what is true of the
@@ -27,12 +27,13 @@ import ir.call_modes.{
   ArityEnv, callModeFor, definedArityOf, isPartialMode, programArities
 }
 import backend.emit_plan.{
-  EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..), interfaceSlots
+  narrowByIface, EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..),
+  interfaceSlots
 }
 import backend.emit_support.{bindingOrigin, implEntryDeclaredArity}
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_emit_impl_entries.{
-  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implSiteKeyW, narrowByIfaceW,
+  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implSiteKeyW,
   orEmptyEntriesW, resolveImplGroupsW
 }
 import backend.wasm_emit_params.{WParam(..), wParamId}
@@ -351,7 +352,7 @@ implForWSite prog method iface tag siteArity =
   findByKeyArityW
     tag
     siteArity
-    (narrowByIfaceW iface (siteEntriesW prog method tag))
+    (narrowByIface iface (siteEntriesW prog method tag))
 
 findByKeyArityW : String -> Int -> List CImplEntry -> Option CImplEntry
 findByKeyArityW tag siteArity xs0 = go xs0
@@ -435,10 +436,10 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false) (mem "maxI" false))))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "isPartialMode" false) (mem "programArities" false))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "interfaceSlots" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "narrowByIface" false) (mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "interfaceSlots" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "bindingOrigin" false) (mem "implEntryDeclaredArity" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DUse false (UseGroup ("backend" "wasm_emit_impl_entries") ((mem "ImplG" true) (mem "groupImplsBySiteW" false) (mem "implEntryAnswersW" false) (mem "implSiteKeyW" false) (mem "narrowByIfaceW" false) (mem "orEmptyEntriesW" false) (mem "resolveImplGroupsW" false))))
+(DUse false (UseGroup ("backend" "wasm_emit_impl_entries") ((mem "ImplG" true) (mem "groupImplsBySiteW" false) (mem "implEntryAnswersW" false) (mem "implSiteKeyW" false) (mem "orEmptyEntriesW" false) (mem "resolveImplGroupsW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_params") ((mem "WParam" true) (mem "wParamId" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_state") ((mem "WasmEmit" true) (mem "emitDemandW" false) (mem "physicalPlanW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_or_arms") ((mem "OrArm" true))))
@@ -506,7 +507,7 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DTypeSig true "progImplGroups" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "ImplG"))))
 (DFunDef false "progImplGroups" ((PVar "prog")) (EFieldAccess (EVar "prog") "implGroups"))
 (DTypeSig true "implForWSite" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
+(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "varStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))
@@ -547,10 +548,10 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "filterList" false) (mem "listLen" false) (mem "maxI" false))))
 (DUse false (UseGroup ("ir" "call_modes") ((mem "ArityEnv" false) (mem "callModeFor" false) (mem "definedArityOf" false) (mem "isPartialMode" false) (mem "programArities" false))))
-(DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "interfaceSlots" false))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "narrowByIface" false) (mem "EmitPlan" true) (mem "MethodSlot" true) (mem "MethodTables" true) (mem "SlotCallee" true) (mem "interfaceSlots" false))))
 (DUse false (UseGroup ("backend" "emit_support") ((mem "bindingOrigin" false) (mem "implEntryDeclaredArity" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
-(DUse false (UseGroup ("backend" "wasm_emit_impl_entries") ((mem "ImplG" true) (mem "groupImplsBySiteW" false) (mem "implEntryAnswersW" false) (mem "implSiteKeyW" false) (mem "narrowByIfaceW" false) (mem "orEmptyEntriesW" false) (mem "resolveImplGroupsW" false))))
+(DUse false (UseGroup ("backend" "wasm_emit_impl_entries") ((mem "ImplG" true) (mem "groupImplsBySiteW" false) (mem "implEntryAnswersW" false) (mem "implSiteKeyW" false) (mem "orEmptyEntriesW" false) (mem "resolveImplGroupsW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_params") ((mem "WParam" true) (mem "wParamId" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_state") ((mem "WasmEmit" true) (mem "emitDemandW" false) (mem "physicalPlanW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_or_arms") ((mem "OrArm" true))))
@@ -618,7 +619,7 @@ collectValNames groups = map bindName (filterList isValBind groups)
 (DTypeSig true "progImplGroups" (TyFun (TyCon "Prog") (TyApp (TyCon "List") (TyCon "ImplG"))))
 (DFunDef false "progImplGroups" ((PVar "prog")) (EFieldAccess (EVar "prog") "implGroups"))
 (DTypeSig true "implForWSite" (TyFun (TyCon "Prog") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIfaceW") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
+(DFunDef false "implForWSite" ((PVar "prog") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EApp (EApp (EApp (EVar "findByKeyArityW") (EVar "tag")) (EVar "siteArity")) (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EApp (EApp (EApp (EVar "siteEntriesW") (EVar "prog")) (EVar "method")) (EVar "tag")))))
 (DTypeSig false "findByKeyArityW" (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))
 (DFunDef false "findByKeyArityW" ((PVar "tag") (PVar "siteArity") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PVar "entry") (PVar "rest"))) (EIf (EBinOp "&&" (EApp (EApp (EVar "implEntryAnswersW") (EVar "tag")) (EVar "entry")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "entry")) (EVar "siteArity"))) (EApp (EVar "Some") (EVar "entry")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig true "varStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "Env") (TyFun (TyCon "String") (TyCon "RuntimeType")))))

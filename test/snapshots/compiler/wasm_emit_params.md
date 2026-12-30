@@ -1,5 +1,5 @@
 # META
-source_lines=163
+source_lines=158
 stages=DESUGAR,MARK
 # SOURCE
 -- The parameters of an emitted function, and the calling convention of a closure's
@@ -84,11 +84,6 @@ wParamLocal p = "(local $" ++ wParamId p ++ " (ref eq))"
 export
 synthParams : Int -> List String
 synthParams n = map (i => "__wparg" ++ intToString i) (range 0 n)
-
-export
-zipPats : List Pat -> List WParam -> List (Pat, WParam)
-zipPats (p :: ps) (a :: bs) = (p, a) :: zipPats ps bs
-zipPats _ _ = []
 
 export
 allPlainParams : List Pat -> Bool
@@ -205,9 +200,6 @@ argLoadPosition i = [
 (DFunDef false "wParamLocal" ((PVar "p")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "wParamId") (EVar "p"))) (ELit (LString " (ref eq))"))))
 (DTypeSig true "synthParams" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "synthParams" ((PVar "n")) (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EBinOp "++" (ELit (LString "__wparg")) (EApp (EVar "intToString") (EVar "i"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "n"))))
-(DTypeSig true "zipPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "WParam")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyCon "WParam"))))))
-(DFunDef false "zipPats" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "a") (PVar "bs"))) (EBinOp "::" (ETuple (EVar "p") (EVar "a")) (EApp (EApp (EVar "zipPats") (EVar "ps")) (EVar "bs"))))
-(DFunDef false "zipPats" (PWild PWild) (EListLit))
 (DTypeSig true "allPlainParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allPlainParams" ((PVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isPlainParam") (EVar "p"))))) (EVar "pats"))))
 (DTypeSig true "closWrapperLines" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))
@@ -266,9 +258,6 @@ argLoadPosition i = [
 (DFunDef false "wParamLocal" ((PVar "p")) (EBinOp "++" (EBinOp "++" (ELit (LString "(local $")) (EApp (EVar "wParamId") (EVar "p"))) (ELit (LString " (ref eq))"))))
 (DTypeSig true "synthParams" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "synthParams" ((PVar "n")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EBinOp "++" (ELit (LString "__wparg")) (EApp (EVar "intToString") (EVar "i"))))) (EApp (EApp (EVar "range") (ELit (LInt 0))) (EVar "n"))))
-(DTypeSig true "zipPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "WParam")) (TyApp (TyCon "List") (TyTuple (TyCon "Pat") (TyCon "WParam"))))))
-(DFunDef false "zipPats" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "a") (PVar "bs"))) (EBinOp "::" (ETuple (EVar "p") (EVar "a")) (EApp (EApp (EVar "zipPats") (EVar "ps")) (EVar "bs"))))
-(DFunDef false "zipPats" (PWild PWild) (EListLit))
 (DTypeSig true "allPlainParams" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Bool")))
 (DFunDef false "allPlainParams" ((PVar "pats")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "p")) (EApp (EVar "not") (EApp (EVar "isPlainParam") (EVar "p"))))) (EVar "pats"))))
 (DTypeSig true "closWrapperLines" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))))

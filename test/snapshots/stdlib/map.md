@@ -1,5 +1,5 @@
 # META
-source_lines=1950
+source_lines=1946
 stages=DESUGAR,MARK
 # SOURCE
 {- | An immutable map from keys to values, ordered by key.
@@ -1668,22 +1668,18 @@ foldInserts : (k -> v -> Map k v -> Map k v) ->
   List (k, v) ->
   Map k v ->
   Map k v
-foldInserts _step [] m = m
-foldInserts step ((k, v) :: rest) m = foldInserts step rest (step k v m)
+foldInserts step pairs m = fold (acc (k, v) => step k v acc) m pairs
 
 -- Folds each key through `step` in order, for the delete props.
 foldDeletes : (k -> Map k v -> Map k v) -> List k -> Map k v -> Map k v
-foldDeletes _step [] m = m
-foldDeletes step (k :: rest) m = foldDeletes step rest (step k m)
+foldDeletes step keys m = fold (acc k => step k acc) m keys
 
 -- Collapses keys onto 0..7 so that the props hit the duplicate (`Eq`) paths.
 modKeys : List (Int, Int) -> List (Int, Int)
-modKeys [] = []
-modKeys ((k, v) :: rest) = (k % 8, v) :: modKeys rest
+modKeys pairs = map ((k, v) => (k % 8, v)) pairs
 
 fstKeys : List (Int, Int) -> List Int
-fstKeys [] = []
-fstKeys ((k, _) :: rest) = k :: fstKeys rest
+fstKeys pairs = map fst pairs
 
 prop "insert builds the same tree shape as the balance-only body" (xs : List (Int, Int)) =
   let got = foldInserts insert xs Tip
@@ -2330,17 +2326,13 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "sameShape" ((PCon "Bin" (PVar "s1") (PVar "k1") (PVar "v1") (PVar "l1") (PVar "r1")) (PCon "Bin" (PVar "s2") (PVar "k2") (PVar "v2") (PVar "l2") (PVar "r2"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "s1") (EVar "s2")) (EApp (EApp (EVar "eq") (EVar "k1")) (EVar "k2"))) (EApp (EApp (EVar "eq") (EVar "v1")) (EVar "v2"))) (EApp (EApp (EVar "sameShape") (EVar "l1")) (EVar "l2"))) (EApp (EApp (EVar "sameShape") (EVar "r1")) (EVar "r2"))))
 (DFunDef false "sameShape" (PWild PWild) (EVar "False"))
 (DTypeSig false "foldInserts" (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "foldInserts" ((PVar "_step") (PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldInserts" ((PVar "step") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EApp (EApp (EApp (EVar "foldInserts") (EVar "step")) (EVar "rest")) (EApp (EApp (EApp (EVar "step") (EVar "k")) (EVar "v")) (EVar "m"))))
+(DFunDef false "foldInserts" ((PVar "step") (PVar "pairs") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "step") (EVar "k")) (EVar "v")) (EVar "acc")))) (EVar "m")) (EVar "pairs")))
 (DTypeSig false "foldDeletes" (TyFun (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "foldDeletes" ((PVar "_step") (PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldDeletes" ((PVar "step") (PCons (PVar "k") (PVar "rest")) (PVar "m")) (EApp (EApp (EApp (EVar "foldDeletes") (EVar "step")) (EVar "rest")) (EApp (EApp (EVar "step") (EVar "k")) (EVar "m"))))
+(DFunDef false "foldDeletes" ((PVar "step") (PVar "keys") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EVar "step") (EVar "k")) (EVar "acc")))) (EVar "m")) (EVar "keys")))
 (DTypeSig false "modKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "modKeys" ((PList)) (EListLit))
-(DFunDef false "modKeys" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBinOp "::" (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 8))) (EVar "v")) (EApp (EVar "modKeys") (EVar "rest"))))
+(DFunDef false "modKeys" ((PVar "pairs")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "k") (PVar "v"))) (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 8))) (EVar "v")))) (EVar "pairs")))
 (DTypeSig false "fstKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "fstKeys" ((PList)) (EListLit))
-(DFunDef false "fstKeys" ((PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "::" (EVar "k") (EApp (EVar "fstKeys") (EVar "rest"))))
+(DFunDef false "fstKeys" ((PVar "pairs")) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "pairs")))
 (DProp false "insert builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (EVar "insert")) (EVar "xs")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (EVar "setOld")) (EVar "xs")) (EVar "Tip"))) (EApp (EVar "wellFormed") (EVar "got"))))))
 (DProp false "insert on duplicate keys builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "modKeys") (EVar "xs"))) (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (EVar "insert")) (EVar "ys")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (EVar "setOld")) (EVar "ys")) (EVar "Tip"))) (EApp (EVar "wellFormed") (EVar "got"))))))
 (DProp false "insertWith builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "modKeys") (EVar "xs"))) (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (ELam ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EApp (EVar "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "ys")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (ELam ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EApp (EVar "insertWithOld") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "ys")) (EVar "Tip"))) (EApp (EVar "wellFormed") (EVar "got"))))))
@@ -2773,17 +2765,13 @@ prop "entriesFrom bounded on one side only still agrees with entries" (k : Int) 
 (DFunDef false "sameShape" ((PCon "Bin" (PVar "s1") (PVar "k1") (PVar "v1") (PVar "l1") (PVar "r1")) (PCon "Bin" (PVar "s2") (PVar "k2") (PVar "v2") (PVar "l2") (PVar "r2"))) (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "s1") (EVar "s2")) (EApp (EApp (EMethodRef "eq") (EVar "k1")) (EVar "k2"))) (EApp (EApp (EMethodRef "eq") (EVar "v1")) (EVar "v2"))) (EApp (EApp (EDictApp "sameShape") (EVar "l1")) (EVar "l2"))) (EApp (EApp (EDictApp "sameShape") (EVar "r1")) (EVar "r2"))))
 (DFunDef false "sameShape" (PWild PWild) (EVar "False"))
 (DTypeSig false "foldInserts" (TyFun (TyFun (TyVar "k") (TyFun (TyVar "v") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "k") (TyVar "v"))) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "foldInserts" ((PVar "_step") (PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldInserts" ((PVar "step") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EApp (EApp (EApp (EVar "foldInserts") (EVar "step")) (EVar "rest")) (EApp (EApp (EApp (EVar "step") (EVar "k")) (EVar "v")) (EVar "m"))))
+(DFunDef false "foldInserts" ((PVar "step") (PVar "pairs") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "step") (EVar "k")) (EVar "v")) (EVar "acc")))) (EVar "m")) (EVar "pairs")))
 (DTypeSig false "foldDeletes" (TyFun (TyFun (TyVar "k") (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")))) (TyFun (TyApp (TyCon "List") (TyVar "k")) (TyFun (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v")) (TyApp (TyApp (TyCon "Map") (TyVar "k")) (TyVar "v"))))))
-(DFunDef false "foldDeletes" ((PVar "_step") (PList) (PVar "m")) (EVar "m"))
-(DFunDef false "foldDeletes" ((PVar "step") (PCons (PVar "k") (PVar "rest")) (PVar "m")) (EApp (EApp (EApp (EVar "foldDeletes") (EVar "step")) (EVar "rest")) (EApp (EApp (EVar "step") (EVar "k")) (EVar "m"))))
+(DFunDef false "foldDeletes" ((PVar "step") (PVar "keys") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "k")) (EApp (EApp (EVar "step") (EVar "k")) (EVar "acc")))) (EVar "m")) (EVar "keys")))
 (DTypeSig false "modKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "modKeys" ((PList)) (EListLit))
-(DFunDef false "modKeys" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EBinOp "::" (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 8))) (EVar "v")) (EApp (EVar "modKeys") (EVar "rest"))))
+(DFunDef false "modKeys" ((PVar "pairs")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "k") (PVar "v"))) (ETuple (EBinOp "%" (EVar "k") (ELit (LInt 8))) (EVar "v")))) (EVar "pairs")))
 (DTypeSig false "fstKeys" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))) (TyApp (TyCon "List") (TyCon "Int"))))
-(DFunDef false "fstKeys" ((PList)) (EListLit))
-(DFunDef false "fstKeys" ((PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "::" (EVar "k") (EApp (EVar "fstKeys") (EVar "rest"))))
+(DFunDef false "fstKeys" ((PVar "pairs")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "pairs")))
 (DProp false "insert builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (EDictApp "insert")) (EVar "xs")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (EDictApp "setOld")) (EVar "xs")) (EVar "Tip"))) (EApp (EDictApp "wellFormed") (EVar "got"))))))
 (DProp false "insert on duplicate keys builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "modKeys") (EVar "xs"))) (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (EDictApp "insert")) (EVar "ys")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (EDictApp "setOld")) (EVar "ys")) (EVar "Tip"))) (EApp (EDictApp "wellFormed") (EVar "got"))))))
 (DProp false "insertWith builds the same tree shape as the balance-only body" ((pp "xs" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int"))))) (EBlock (DoLet false false (PVar "ys") (EApp (EVar "modKeys") (EVar "xs"))) (DoLet false false (PVar "got") (EApp (EApp (EApp (EVar "foldInserts") (ELam ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EApp (EDictApp "insertWith") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "ys")) (EVar "Tip"))) (DoExpr (EBinOp "&&" (EApp (EApp (EDictApp "sameShape") (EVar "got")) (EApp (EApp (EApp (EVar "foldInserts") (ELam ((PVar "k") (PVar "v") (PVar "m")) (EApp (EApp (EApp (EApp (EDictApp "insertWithOld") (ELam ((PVar "$sec$a") (PVar "$sec$b")) (EBinOp "+" (EVar "$sec$a") (EVar "$sec$b")))) (EVar "k")) (EVar "v")) (EVar "m")))) (EVar "ys")) (EVar "Tip"))) (EApp (EDictApp "wellFormed") (EVar "got"))))))

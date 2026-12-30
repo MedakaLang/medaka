@@ -1,5 +1,5 @@
 # META
-source_lines=300
+source_lines=298
 stages=DESUGAR,MARK
 # SOURCE
 -- What a register of the function being emitted can hold (`LTy`), the kinds a raw
@@ -8,7 +8,7 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{isTaggedFixedHead}
 import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omKeys}
-import support.util.{reverseL, joinNl, dedup}
+import support.util.{reverseL, joinNl, dedup, filterList}
 import types.runtime_types.{RuntimeType(..)}
 
 -- map a scalar type-head NAME (a CBinPrim's stamped tag) to a definite scalar
@@ -201,9 +201,7 @@ isLTUnknown _ = False
 -- drop free names that resolve to top-level globals (known fns / ctors).
 export
 keepInEnv : OrdMap (String, LTy) -> List String -> List String
-keepInEnv _ [] = []
-keepInEnv env (k :: rest) =
-  if envHasKey env k then k :: keepInEnv env rest else keepInEnv env rest
+keepInEnv env ks = filterList (envHasKey env) ks
 
 envHasKey : OrdMap (String, LTy) -> String -> Bool
 envHasKey env k = omHasKey k env
@@ -306,7 +304,7 @@ runtimeLTy RTValue = LTNum
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isTaggedFixedHead" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "dedup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig true "fieldNameToLTy" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LTy"))))
 (DFunDef false "fieldNameToLTy" ((PLit (LString "Float"))) (EApp (EVar "Some") (EVar "LTFloat")))
@@ -375,8 +373,7 @@ runtimeLTy RTValue = LTNum
 (DFunDef false "isLTUnknown" ((PCon "LTUnknown")) (EVar "True"))
 (DFunDef false "isLTUnknown" (PWild) (EVar "False"))
 (DTypeSig true "keepInEnv" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepInEnv" (PWild (PList)) (EListLit))
-(DFunDef false "keepInEnv" ((PVar "env") (PCons (PVar "k") (PVar "rest"))) (EIf (EApp (EApp (EVar "envHasKey") (EVar "env")) (EVar "k")) (EBinOp "::" (EVar "k") (EApp (EApp (EVar "keepInEnv") (EVar "env")) (EVar "rest"))) (EApp (EApp (EVar "keepInEnv") (EVar "env")) (EVar "rest"))))
+(DFunDef false "keepInEnv" ((PVar "env") (PVar "ks")) (EApp (EApp (EVar "filterList") (EApp (EVar "envHasKey") (EVar "env"))) (EVar "ks")))
 (DTypeSig false "envHasKey" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "envHasKey" ((PVar "env") (PVar "k")) (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "env")))
 (DTypeSig true "envMergeL" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))
@@ -417,7 +414,7 @@ runtimeLTy RTValue = LTNum
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "isTaggedFixedHead" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omKeys" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "dedup" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "joinNl" false) (mem "dedup" false) (mem "filterList" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig true "fieldNameToLTy" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "LTy"))))
 (DFunDef false "fieldNameToLTy" ((PLit (LString "Float"))) (EApp (EVar "Some") (EVar "LTFloat")))
@@ -486,8 +483,7 @@ runtimeLTy RTValue = LTNum
 (DFunDef false "isLTUnknown" ((PCon "LTUnknown")) (EVar "True"))
 (DFunDef false "isLTUnknown" (PWild) (EVar "False"))
 (DTypeSig true "keepInEnv" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "keepInEnv" (PWild (PList)) (EListLit))
-(DFunDef false "keepInEnv" ((PVar "env") (PCons (PVar "k") (PVar "rest"))) (EIf (EApp (EApp (EVar "envHasKey") (EVar "env")) (EVar "k")) (EBinOp "::" (EVar "k") (EApp (EApp (EVar "keepInEnv") (EVar "env")) (EVar "rest"))) (EApp (EApp (EVar "keepInEnv") (EVar "env")) (EVar "rest"))))
+(DFunDef false "keepInEnv" ((PVar "env") (PVar "ks")) (EApp (EApp (EVar "filterList") (EApp (EVar "envHasKey") (EVar "env"))) (EVar "ks")))
 (DTypeSig false "envHasKey" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "envHasKey" ((PVar "env") (PVar "k")) (EApp (EApp (EVar "omHasKey") (EVar "k")) (EVar "env")))
 (DTypeSig true "envMergeL" (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))

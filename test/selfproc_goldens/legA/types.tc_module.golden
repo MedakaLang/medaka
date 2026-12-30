@@ -126,7 +126,6 @@ settleClosedBody : ModuleCtx -> Mono -> Int -> Int -> Int -> (Unit -> Unit) -> U
 settleLiveGoals : ModuleCtx -> Unit -> Unit
 settleRoot : TcEnv -> Map String Unit -> List (String, Scheme) -> Map String (List (List Pat, Expr)) -> Unit
 settledBody : ModuleCtx -> RefusedParts -> OpenBinding -> Scheme
-sigNamesToSet : List (String, Ty) -> Map String Unit -> Map String Unit
 signedTopNames : List Decl -> Map String Unit -> Map String Unit
 sigsOf : List Decl -> List (String, Ty)
 spelledFor : GraphCtx -> String -> List String -> CheckRunSeed -> CheckRunSeed
