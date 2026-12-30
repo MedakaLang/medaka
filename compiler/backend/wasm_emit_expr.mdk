@@ -35,7 +35,7 @@ import ir.core_ir.{
 import list.{chunks, drop, indexed, partition, range, replicate}
 import backend.extern_catalog.{WasmFamily(..)}
 import backend.core_validate.{isUnprovidedOn}
-import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey, omLookup}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup}
 import support.util.{anyList, contains, dedup, filterList, listLen, startsWith}
 import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
@@ -275,7 +275,7 @@ emitClausesRefEnv prog baseEnv name params arity (clauses@[CClause pats body]) =
   if allPlainParams pats && not (exprHasFallthrough body) then
     let aliases = bindParamAliases prog pats params
     let env = paramEnvOver pats baseEnv
-    aliases ++ emitRefTail prog env arity body
+    aliases ++ emitRefTail prog env body
   else
     emitClauseChainRefEnv prog baseEnv name params arity clauses
 emitClausesRefEnv prog baseEnv name params arity clauses =
@@ -333,7 +333,7 @@ emitClauseChainGo prog baseEnv _name params arity cls0 i0 site = go cls0 i0
       -- clause (or the chain's trailing `unreachable` for the last clause).
       let body2 = labelFallthrough body clLabel
       ["block " ++ clLabel]
-        ++ indent (tests ++ binds ++ emitRefTail prog env arity body2)
+        ++ indent (tests ++ binds ++ emitRefTail prog env body2)
         ++ ["end"]
         ++ go rest (i + 1)
 
@@ -1721,14 +1721,14 @@ emitArgsArray prog env d args =
 -- `arity` = the enclosing fn's param count (unused today; kept for symmetry with
 -- the LLVM self-call walk).
 export
-emitRefTail : Prog -> Env -> Int -> CExpr -> List String
-emitRefTail prog env arity e = match (progFnCtx prog).trmc
+emitRefTail : Prog -> Env -> CExpr -> List String
+emitRefTail prog env e = match (progFnCtx prog).trmc
   WTrmcOn self sarity pslots ctorSet _ loopLbl exitLbl =>
     -- TMC active: descend the structural tail wrappers (if/let/block/decision) with the
     -- context STILL LIVE so their inner leaves re-enter here; redirect every LEAF
     -- (cons/ctor-tail, plain self-call, or base) to the destination-passing emit.
     if isWTrmcWrapper e then
-      emitRefTailWrap prog env arity e
+      emitRefTailWrap prog env e
     else
       emitWasmTrmcLeaf prog env self sarity pslots ctorSet loopLbl exitLbl e
   WTrmcOff => match (progFnCtx prog).disp
@@ -1736,10 +1736,10 @@ emitRefTail prog env arity e = match (progFnCtx prog).trmc
       -- Stage-2/3 (b′) active: descend the structural tail wrappers with the dispatch
       -- context LIVE; redirect SPINE cons leaves + base leaves to the dest globals.
       if isWDispWrapper e then
-        emitRefTailWrap prog env arity e
+        emitRefTailWrap prog env e
       else
         emitWDispLeaf prog env root loopLbl rootArity members entries e
-    WDispOff => emitRefTailWrap prog env arity e
+    WDispOff => emitRefTailWrap prog env e
 
 -- a (b′) tail leaf: a peeled spine cons `<h1> :: … :: <member> <sat>` → dest-link each
 -- cell + return_call the edge target (wDispEdgeTarget); a saturated tail-call to a
@@ -1813,48 +1813,44 @@ emitWDispTailOrBase prog env root members entries f routes args e =
         if contains f entries then
           emitWDispEdge prog env (wDispLoopName f) routes args
         else
-          emitAppTail prog env 0 e
+          emitAppTail prog env e
       else
         emitWDispBase prog env root members e
 
 -- the ordinary tail descent (TMC-inactive, or the wrapper arms while TMC is active).
-emitRefTailWrap : Prog -> Env -> Int -> CExpr -> List String
-emitRefTailWrap prog env arity (CIf c t f) =
+emitRefTailWrap : Prog -> Env -> CExpr -> List String
+emitRefTailWrap prog env (CIf c t f) =
   let ci = emitCondW prog env 0 c
-  let ti = emitRefTail prog env arity t
-  let fi = emitRefTail prog env arity f
+  let ti = emitRefTail prog env t
+  let fi = emitRefTail prog env f
   ci ++ ["if"] ++ indent ti ++ ["else"] ++ indent fi ++ ["end", "unreachable"]
-emitRefTailWrap prog env arity (CLet recF pat e1 e2) =
+emitRefTailWrap prog env (CLet recF pat e1 e2) =
   let (prefix, env2) = emitLetBindingW prog env 0 recF pat e1
-  prefix ++ emitRefTail prog env2 arity e2
-emitRefTailWrap prog env arity (node@(CLetGroup binds body)) =
+  prefix ++ emitRefTail prog env2 e2
+emitRefTailWrap prog env (node@(CLetGroup binds body)) =
   valueLines
     (refOnlyValueW prog node (() =>
       emitLetGroupWith
         prog
         env
         0
-        (env2 b => emitRefTail prog env2 arity b)
+        (env2 b => emitRefTail prog env2 b)
         binds
         body))
-emitRefTailWrap prog env arity (CBlock stmts) =
-  emitBlockTail prog env arity stmts
-emitRefTailWrap prog env arity (node@(CDecision scrut arms tree)) =
+emitRefTailWrap prog env (CBlock stmts) = emitBlockTail prog env stmts
+emitRefTailWrap prog env (node@(CDecision scrut arms tree)) =
   valueLines
-    (refOnlyValueW prog node (() =>
-      emitDecisionTail prog env arity scrut arms tree))
-emitRefTailWrap prog env arity (app@(CApp _ _ _)) =
-  emitAppTail prog env arity app
+    (refOnlyValueW prog node (() => emitDecisionTail prog env scrut arms tree))
+emitRefTailWrap prog env (app@(CApp _ _ _)) = emitAppTail prog env app
 -- a bare fall-through sentinel in tail position lowers to its sentinel instrs (a `br`
 -- to the clause label, or a trap) — NOT value+return (the generic CVar arm would
 -- append a dead `return` after an unconditional branch, leaving the stack ill-typed).
-emitRefTailWrap prog env _arity (e@(CVar x _)) =
+emitRefTailWrap prog env (e@(CVar x _)) =
   if not (rawProgramW prog) && isFallthroughSentinel x then
     ftSentinelInstrs x
   else
     emitRefExpr prog env 0 e ++ ["return"]
-emitRefTailWrap prog env _arity other =
-  emitRefExpr prog env 0 other ++ ["return"]
+emitRefTailWrap prog env other = emitRefExpr prog env 0 other ++ ["return"]
 
 -- a TMC tail leaf: an eligible cons/ctor-tail conses into the destination + loops; a
 -- bare saturated plain self-call recomputes its args + loops (iterate-on-shorter-list);
@@ -2123,8 +2119,8 @@ closeWDispDest prog env root e =
 -- control, not calls, and keep their own lowering.  An application the lowering
 -- flagged as the tail call (`isTailCall`) replaces this function's frame
 -- (`emitTailCallW`); any other is computed and returned.
-emitAppTail : Prog -> Env -> Int -> CExpr -> List String
-emitAppTail prog env arity app =
+emitAppTail : Prog -> Env -> CExpr -> List String
+emitAppTail prog env app =
   let (hd, args, _) = appParts app
   if rawProgramW prog then
     if isTailCall app then
@@ -2135,7 +2131,7 @@ emitAppTail prog env arity app =
     CVar f0 _ =>
       if isRuntimeBoundHead f0 then match fileBoundW app
         Some (_, body, kind) if kind == execBoundKind =>
-          emitRefTail prog env arity body
+          emitRefTail prog env body
         Some (g, body, mode) =>
           let pushed =
             emitRefExpr prog env 0 body
@@ -2144,7 +2140,7 @@ emitAppTail prog env arity app =
             ++ ["if"]
             ++ indent pushed
             ++ ["else"]
-            ++ indent (emitRefTail prog env arity body)
+            ++ indent (emitRefTail prog env body)
             ++ ["end", "unreachable"]
         None => missLP prog "wasm: a file bound requires a grant and a thunk"
       else if isFallthroughSentinel f0 || hasFamilyW prog f0 "fallthrough" then
@@ -2222,10 +2218,10 @@ emitTailCallW prog env app =
 -- a block in tail position: the last CSExpr is the tail; everything before is a
 -- statement (effect/let).  (W4 blocks in tail position only appear via desugared
 -- sequencing; the last expr is the result.)
-emitBlockTail : Prog -> Env -> Int -> List CStmt -> List String
-emitBlockTail prog env0 arity ss0 = go env0 ss0
+emitBlockTail : Prog -> Env -> List CStmt -> List String
+emitBlockTail prog env0 ss0 = go env0 ss0
   where
-    go env [CSExpr ex] = emitRefTail prog env arity ex
+    go env [CSExpr ex] = emitRefTail prog env ex
     go env ((CSExpr ex) :: rest) =
       emitRefExpr prog env 0 ex ++ ["drop"] ++ go env rest
     go env ((CSLet recF pat ex) :: rest) =
@@ -2235,264 +2231,7 @@ emitBlockTail prog env0 arity ss0 = go env0 ss0
       emitRefExpr prog env 0 ex
         ++ ["local.set " ++ localTargetW prog env x]
         ++ go env rest
-    go env [] = emitRefTail prog env arity (CLit LUnit)
-
--- a CDecision in tail position: each arm body is itself in tail position.  Reuse the
--- W3 decision machinery but route arm bodies through emitRefTail (so a tail call in
--- a match arm is a return_call).  The decision's result block is no longer needed —
--- each arm either return_calls or value+returns, so the function returns directly
--- from within the tower.  We emit the scrutinee stash + the tree with TAIL arm
--- emission.  `decLabel` is unused for tail arms (they `return`/`return_call`), but
--- the tree walker still threads it; we pass a dead label that is never branched to.
-emitDecisionTail : Prog ->
-  Env ->
-  Int ->
-  CExpr ->
-  List CArm ->
-  CTree ->
-  List String
-emitDecisionTail prog env arity scrut arms tree =
-  let st = emitRefExpr prog env 0 scrut
-  let scrutL = w7Local prog WN.WScratch 0
-  let occ0 = ["local.get " ++ scrutL]
-  let shared = orArms "$ort" arms tree
-  let progT = progWithOrBlocks shared prog
-  let treeCode = emitTreeTail progT env arity 1 occ0 [occ0] arms tree
-  st
-    ++ ["local.set " ++ scrutL]
-    ++ withOrBodies
-      ["unreachable"]
-      (a => emitRefTail prog (orBodyEnv env a) arity a.oaBody)
-      treeCode
-      shared
-
--- the decision tree, with arm LEAVES emitted in tail position.  Structurally mirrors
--- emitTreeRef but: leaves → emitRefTail (return_call / value+return), and switches do
--- NOT need a result block (each path returns).  Reuses the same br_table tower shape
--- with the slot bodies tail-emitting their arms.
-emitTreeTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  CTree ->
-  List String
-emitTreeTail prog env arity d root occs0 arms x0 = go occs0 x0
-  where
-    go _occs (CTFail fs) = wasmFailTrap (progEmit prog) fs
-    go _occs (CTLeaf i) = emitLeafTail prog env arity root arms i
-    go occs (CTGuard i fail) =
-      emitGuardArmTail prog env arity d root occs arms i fail
-    go occs (CTDrop sub) = go (drop 1 occs) sub
-    go occs (CTSwitch branches dft) =
-      emitSwitchTail prog env arity d root occs arms branches dft
-
--- Like emitLeafRef, for an arm body in TAIL POSITION (emitRefTail path).
-emitLeafTail : Prog ->
-  Env ->
-  Int ->
-  List String ->
-  List CArm ->
-  Int ->
-  List String
-emitLeafTail prog env arity root arms i = match leafArm prog arms i
-  Some (pat, _, body, share) =>
-    let (binds, env2) = bindPatRef prog env pat root
-    binds ++ armExitTail prog env2 arity body share
-  None => missLP prog "ref-mode: tail decision arm index out of range"
-
--- A matched tail arm's body, or the branch to its shared block.
-armExitTail : Prog -> Env -> Int -> CExpr -> Option OrArm -> List String
-armExitTail _ _ _ _ (Some a) = orBlockExit a
-armExitTail prog env arity body None = emitRefTail prog env arity body
-
--- Like emitGuardArmRef, for guarded arms in tail position.
--- G6 (#379): same `patTestBind` re-match as emitGuardArmRef — see its note.  A `PRng`
--- arm reaches THIS site too (`f n = match n` is a tail match), so the range test has to
--- exist on both engines or the two disagree.
-emitGuardArmTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  Int ->
-  CTree ->
-  List String
-emitGuardArmTail prog env arity d root occs arms i fail =
-  match leafArm prog arms i
-    Some (pat, guards, body, share) =>
-      let gLabel = labelName WN.WGuardTail d
-      let (tests, binds, env2) = patTestBind prog pat root gLabel env
-      -- #379: guards now thread the env (a CGBind binds names the body can see), so the
-      -- body is emitted under env3, not env2.  Unlike the body, which nothing returns
-      -- from, a failed guard goes on to the fail subtree: the guards are emitted at `d`,
-      -- above every scrutinee and focus stash that subtree reads back.
-      let (gcode, env3) = emitGuardChainRef prog env2 d gLabel guards
-      let armCode =
-        ["block " ++ gLabel]
-          ++ indent
-            (tests ++ binds ++ gcode ++ armExitTail prog env3 arity body share)
-          ++ ["end"]
-      armCode ++ emitTreeTail prog env arity d root occs arms fail
-    None => missLP prog "ref-mode: tail guarded arm index out of range"
-
-emitSwitchTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  List CTBranch ->
-  CTree ->
-  List String
-emitSwitchTail prog env arity d root [] arms _branches dft =
-  emitTreeTail prog env arity d root [] arms dft
-emitSwitchTail prog env arity d root (_foc :: rest) arms [] dft =
-  emitTreeTail prog env arity d root rest arms dft
-emitSwitchTail prog env arity d root (foc :: rest) arms (branches@((CTBranch (HLit _) _) :: _)) dft =
-  emitLitSwitchTail prog env arity d root foc rest arms branches dft 0
-emitSwitchTail prog env arity d root (_foc :: rest) arms ((CTBranch HUnit sub) :: _) _dft =
-  emitTreeTail prog env arity d root rest arms sub
-emitSwitchTail prog env arity d root (foc :: rest) arms (branches@((CTBranch h _) :: _)) dft =
-  match conHeadInfo h
-    Some _ => emitConSwitchTail prog env arity d root foc rest arms branches dft
-    None => gapLP prog "ref-mode: unsupported tail switch head"
-
--- constructor switch (tail): stash focus, br_table on the discriminant; each slot
--- tail-emits its arm (which return_calls / returns), so we need no result block.
-emitConSwitchTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  List CTBranch ->
-  CTree ->
-  List String
-emitConSwitchTail prog env arity d root foc rest arms branches dft =
-  let ty = switchTypeName prog branches
-  let nOrd = typeCtorCount prog ty
-  let sv = w7Local prog WN.WScratch d
-  let svRead = ["local.get " ++ sv]
-  foc
-    ++ ["local.set " ++ sv]
-    ++ emitBrTableTowerTail
-      prog
-      env
-      arity
-      (d + 1)
-      root
-      svRead
-      rest
-      arms
-      (branchOrdMapW prog branches)
-      dft
-      ty
-      d
-      nOrd
-
--- the tower of `emitConSwitchRef` in tail position: each slot's body tail-emits its
--- arm (return_call / return), and the default subtree follows the outermost `end`.
-emitBrTableTowerTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
-  CTree ->
-  String ->
-  Int ->
-  Int ->
-  List String
-emitBrTableTowerTail prog env arity d root svRead rest arms branches dft ty sd nOrd =
-  let slots = conSwitchSlots branches nOrd
-  let slotBody (_, CTBranch h sub) =
-    let fields = switchFieldOccs prog svRead h
-    emitTreeTail prog env arity d root (fields ++ rest) arms sub
-  match conSwitchOpen prog WN.WSwitchTail svRead ty sd nOrd slots
-    None => flatMap slotBody slots
-    Some open =>
-      open
-        ++ conSwitchBodies (map slotBody slots)
-        ++ emitTreeTail prog env arity d root rest arms dft
-
--- `idt` (trailing) is the chain's own INDENT depth — see emitLitSwitchRef (#381).
-emitLitSwitchTail : Prog ->
-  Env ->
-  Int ->
-  Int ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  List CTBranch ->
-  CTree ->
-  Int ->
-  List String
-emitLitSwitchTail prog env arity d root foc rest arms xs0 dft idt0 = go xs0 idt0
-  where
-    go [] idt = indentBy idt (emitTreeTail prog env arity d root rest arms dft)
-    -- #759: unbox to i64 ($mdk_unbox_int handles i31 immediate OR $boxint) and compare at
-    -- full width, so a head |k| >= 2^30 neither overflows `i32.const` (module rejected) nor
-    -- ref.casts a boxed scrutinee to i31 (trap).
-    go ((CTBranch (HLit (LInt k)) sub) :: more) idt =
-      indentBy
-          idt
-          (foc
-            ++ [unboxIntW prog, "i64.const " ++ intToString k, "i64.eq"]
-            ++ ["if"])
-        ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    -- W6: Char-literal switch head — a Char is an i31 codepoint immediate (cf.
-    -- `PLit (LChar)`); compare the i31 against the codepoint constant.
-    go ((CTBranch (HLit (LChar c)) sub) :: more) idt =
-      indentBy
-          idt
-          (foc
-            ++ [
-              "ref.cast (ref i31)",
-              "i31.get_u",
-              "i32.const "
-                ++ intToString (charCode (arrayGetUnsafe 0 (stringToChars c))),
-              "i32.eq",
-            ]
-            ++ ["if"])
-        ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    -- W6: String-literal switch head — compare the focus $str against each literal via
-    -- `$mdk_str_eq`, reusing the `PLit (LString)` logic.
-    go ((CTBranch (HLit (LString s)) sub) :: more) idt =
-      indentBy
-          idt
-          (foc
-            ++ ["ref.cast (ref $str)"]
-            ++ emitLitRef prog (LString s)
-            ++ [rtCallW prog "mdk_str_eq" 2, "if"])
-        ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    go ((CTBranch (HLit (LFloat f)) sub) :: more) idt =
-      indentBy idt (foc ++ floatLitOperands f ++ ["f64.eq", "if"])
-        ++ indentBy (idt + 1) (emitTreeTail prog env arity d root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    go _ _ = gapLP prog "ref-mode: unexpected literal tail switch head"
+    go env [] = emitRefTail prog env (CLit LUnit)
 
 -- A CLam is lambda-lifted to a top-level $codety function `$mdk_lamN`.  Its FREE
 -- variables (names referenced in the body, minus the lambda's own params, that are
@@ -2565,7 +2304,7 @@ emitLamDefine outer lamName pats captured capEnv body =
     selfLocal
       ++ map (l => localDeclRef l) (captured ++ patBoundVars ++ bodyLocals)
       ++ codeParamLocalsW arity
-  let bodyLines = emitRefTail prog bodyEnv arity body
+  let bodyLines = emitRefTail prog bodyEnv body
   -- A parameter pattern that can miss is tested ahead of its bindings.
   let paramsAndBody =
     if isEmpty paramTests then
@@ -3140,26 +2879,20 @@ findUpdateExpr _ [] = None
 findUpdateExpr idx ((CField _ o ex) :: rest) =
   if o == idx then Some ex else findUpdateExpr idx rest
 
--- The scrutinee is a (ref eq).  The decision tree (CTree) is walked into a nest of
--- wasm blocks.  We mirror the LLVM emitter's structure: `root` is the whole
--- scrutinee value (kept for the leaf re-match that recovers bindings); each arm
--- body computes a (ref eq).  A CTSwitch on a constructor column reads the column's
--- discriminant (i31 nullary tag vs struct field-0 ordinal) and `br_table`s on the
--- dense per-type ordinal to the matching branch.
---
--- IMPLEMENTATION: a uniform result via a labelled block that all arms `br` out of
--- with their value.  Each arm stores its (ref eq) into a fresh result LOCAL and
--- branches to the shared end.  The tree's control flow is a tower of wasm `block`s.
--- We thread occurrence-values (the focus stack) as a list of "value-producing
--- instruction snippets" (each a List String that, executed, pushes that occurrence
--- onto the stack) — the LLVM emitter uses SSA register names; we use re-emittable
--- snippets (local.get of a stashed local), which keeps it stackless and simple.
+-- ── matches ─────────────────────────────────────────────────────────────────
 
--- CDecision at nesting depth `d`.  Stashes the scrutinee into scratch local
--- `$__rf<d>` (so the focus stack re-reads it), wraps the tree in a result block
--- `$dec<d>` that arm bodies `br` out of with their value, and recurses into the
--- tree at depth `d+1` (nested matches/switches get fresh, non-colliding locals +
--- labels).  `decLabel` is `$dec<d>` — the target every arm body branches to.
+-- A match being emitted: the instructions that push its scrutinee, its arms, and the
+-- block an arm leaves with its value; None in tail position, where an arm returns it.
+data MatchW = MatchW {
+  prog : Prog,
+  env : Env,
+  root : List String,
+  arms : List CArm,
+  exit : Option String,
+}
+
+-- A match as a value.  The scrutinee is kept in the scratch local of depth [d], and what
+-- the match emits is at [d + 1], so a match inside it has locals and labels of its own.
 emitDecisionRef : Prog ->
   Env ->
   Int ->
@@ -3170,362 +2903,234 @@ emitDecisionRef : Prog ->
 emitDecisionRef prog env d scrut arms tree =
   let st = emitRefExpr prog env d scrut
   let scrutL = w7Local prog WN.WScratch d
-  let decLabel = labelName WN.WDecision d
-  let occ0 = ["local.get " ++ scrutL]
+  let label = labelName WN.WDecision d
+  let shared = orArms ("$or" ++ intToString (d + 1)) arms tree
+  let m = MatchW {
+    prog = progWithOrBlocks shared prog,
+    env = env,
+    root = ["local.get " ++ scrutL],
+    arms = arms,
+    exit = Some label,
+  }
+  let treeCode = emitTreeW m (d + 1) [m.root] tree
+  let body =
+    withOrBodies
+      ["br " ++ label]
+      (a => emitRefExpr prog (orBodyEnv env a) (d + 1) a.oaBody)
+      treeCode
+      shared
   st
     ++ ["local.set " ++ scrutL]
-    ++ ["block " ++ decLabel ++ " (result (ref eq))"]
-    ++ indent (emitTreeShared prog env (d + 1) decLabel occ0 arms tree)
+    ++ ["block " ++ label ++ " (result (ref eq))"]
+    ++ indent body
     ++ ["end"]
 
--- The tree, wrapped in one block per arm whose body several leaves share.  Such a
--- leaf binds the arm's variables and branches out of the arm's block, and the body
--- follows the block's `end`, emitted once.  A tree with no shared arm is emitted
--- unwrapped.
-emitTreeShared : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List CArm ->
-  CTree ->
-  List String
-emitTreeShared prog env d decLabel occ0 arms tree =
-  let shared = orArms ("$or" ++ intToString d) arms tree
-  let progT = progWithOrBlocks shared prog
-  let treeCode = emitTreeRef progT env d decLabel occ0 [occ0] arms tree
-  withOrBodies
-    ["br " ++ decLabel]
-    (a => emitRefExpr prog (orBodyEnv env a) d a.oaBody)
-    treeCode
-    shared
+-- A match in tail position, whose arms are in tail position too: each leaves the
+-- function, so there is no block for a value.
+emitDecisionTail : Prog -> Env -> CExpr -> List CArm -> CTree -> List String
+emitDecisionTail prog env scrut arms tree =
+  let st = emitRefExpr prog env 0 scrut
+  let scrutL = w7Local prog WN.WScratch 0
+  let shared = orArms "$ort" arms tree
+  let m = MatchW {
+    prog = progWithOrBlocks shared prog,
+    env = env,
+    root = ["local.get " ++ scrutL],
+    arms = arms,
+    exit = None,
+  }
+  let treeCode = emitTreeW m 1 [m.root] tree
+  st
+    ++ ["local.set " ++ scrutL]
+    ++ withOrBodies
+      ["unreachable"]
+      (a => emitRefTail prog (orBodyEnv env a) a.oaBody)
+      treeCode
+      shared
 
--- emit a CTree.  `d` = nesting depth (fresh locals/labels); `decLabel` = the
--- enclosing `$dec<n>` an arm body branches to; `root` = the scrutinee occurrence
--- snippet (for leaf re-match); `occs` = the live focus columns.  Every path leaves
--- exactly one (ref eq) for `decLabel`'s block to yield (via `br decLabel`), except
--- the default tail of a switch tower which falls through with the value on the stack.
-emitTreeRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  CTree ->
-  List String
-emitTreeRef prog env d decLabel root occs0 arms x0 = go occs0 x0
+-- The decision tree over the columns [occs], each the instructions that push it.  No
+-- path falls off its end: a leaf leaves the match and a failure traps.
+emitTreeW : MatchW -> Int -> List (List String) -> CTree -> List String
+emitTreeW m d = go
   where
-    go _occs (CTFail fs) = wasmFailTrap (progEmit prog) fs
-    go _occs (CTLeaf i) = emitLeafRef prog env d decLabel root arms i
-    go occs (CTGuard i fail) =
-      emitGuardArmRef prog env d decLabel root occs arms i fail
+    go _ (CTFail fs) = wasmFailTrap (progEmit m.prog) fs
+    go _ (CTLeaf i) = emitLeafW m d i
+    go occs (CTGuard i fail) = emitGuardArmW m d occs i fail
     go occs (CTDrop sub) = go (drop 1 occs) sub
-    go occs (CTSwitch branches dft) =
-      emitSwitchRef prog env d decLabel root occs arms branches dft
+    go occs (CTSwitch branches dft) = emitSwitchW m d occs branches dft
 
--- a leaf: re-match arm i's pattern against `root` to bind its PVars (loading struct
--- fields), then emit the body, then `br decLabel` with the value.
-emitLeafRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List CArm ->
-  Int ->
-  List String
-emitLeafRef prog env d decLabel root arms i = match leafArm prog arms i
+-- a leaf: the arm's pattern matched again to bind its names, then its body
+emitLeafW : MatchW -> Int -> Int -> List String
+emitLeafW m d i = match leafArm m.prog m.arms i
   Some (pat, _, body, share) =>
-    let (binds, env2) = bindPatRef prog env pat root
-    binds ++ armExitRef prog env2 d decLabel body share
-  None => missLP prog "ref-mode: decision arm index out of range"
+    let (binds, env) = bindPatRef m.prog m.env pat m.root
+    binds ++ armExitW m env d body share
+  None => missLP m.prog "ref-mode: decision arm index out of range"
 
--- A matched arm's body and the branch out with its value, or the branch to its
--- shared block.
-armExitRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  Option OrArm ->
-  List String
-armExitRef _ _ _ _ _ (Some a) = orBlockExit a
-armExitRef prog env d decLabel body None =
-  emitRefExpr prog env d body ++ ["br " ++ decLabel]
+-- a matched arm's body and the way out, or the branch to the block that holds the body
+armExitW : MatchW -> Env -> Int -> CExpr -> Option OrArm -> List String
+armExitW _ _ _ _ (Some shared) = orBlockExit shared
+armExitW m env d body None = match m.exit
+  Some label => emitRefExpr m.prog env d body ++ ["br " ++ label]
+  None => emitRefTail m.prog env body
 
--- a guarded arm: RE-MATCH the pattern, evaluate the guards; all-pass → body + br
--- decLabel; any fail → the `fail` subtree (resumes at the same column context).
--- Fall-through is a labelled block `$g<d>`: a failed guard `br_if $g<d>` skips the
--- body, then control falls into the fail subtree after the block's `end`.
--- G6 (#379): the re-match goes through `patTestBind` (test+bind against `gLabel`), not
--- `bindPatRef` (bind only) — a `PRng` arm canonicalizes to PWild in the matrix, so the
--- tree routes HERE unconditionally and this re-match must do the range comparison.
--- An irrefutable pattern emits NO test, so the plain-`if`-guard case is unchanged.
--- Mirrors llvm_emit's emitGuardedArm/`emitRefutArm`.  `root` is the scrutinee
--- `local.get` (occ0), which satisfies patTestBind's re-runnable-read contract.
-emitGuardArmRef : Prog ->
-  Env ->
+-- A guarded arm, in a block that a failed guard leaves for the [fail] subtree.  The
+-- pattern is tested here and not only bound, because the tree treats a range as a
+-- wildcard.  The guards are emitted at [d], above the locals [fail] reads.
+emitGuardArmW : MatchW ->
   Int ->
-  String ->
-  List String ->
   List (List String) ->
-  List CArm ->
   Int ->
   CTree ->
   List String
-emitGuardArmRef prog env d decLabel root occs arms i fail =
-  match leafArm prog arms i
-    Some (pat, guards, body, share) =>
-      let gLabel = labelName WN.WGuardValue d
-      let (tests, binds, env2) = patTestBind prog pat root gLabel env
-      -- #379: guards now thread the env (a CGBind binds names the body can see), so the
-      -- body is emitted under env3, not env2.
-      let (gcode, env3) = emitGuardChainRef prog env2 d gLabel guards
-      let armCode =
-        ["block " ++ gLabel]
-          ++ indent
-            (tests
-              ++ binds
-              ++ gcode
-              ++ armExitRef prog env3 d decLabel body share)
-          ++ ["end"]
-      armCode ++ emitTreeRef prog env d decLabel root occs arms fail
-    None => missLP prog "ref-mode: guarded arm index out of range"
+emitGuardArmW m d occs i fail = match leafArm m.prog m.arms i
+  Some (pat, guards, body, share) =>
+    let family = match m.exit
+      Some _ => WN.WGuardValue
+      None => WN.WGuardTail
+    let label = labelName family d
+    let (tests, binds, patEnv) = patTestBind m.prog pat m.root label m.env
+    let (guardCode, env) = emitGuardChainRef m.prog patEnv d label guards
+    let armCode =
+      ["block " ++ label]
+        ++ indent (tests ++ binds ++ guardCode ++ armExitW m env d body share)
+        ++ ["end"]
+    armCode ++ emitTreeW m d occs fail
+  None => missLP m.prog "ref-mode: guarded arm index out of range"
 
--- #379: the stash slot for a refutable pattern guard's right-hand side.  `patTestBind`
--- embeds its `occ` snippet once per test AND once per bind, so `occ` must be a cheap,
--- side-effect-free, re-runnable read — every other caller passes a `local.get`.  The
--- guard RHS must therefore be evaluated ONCE into a local.  The native peer just reuses
--- the SSA register `emitExpr` hands back (llvm_emit's `emitGuardChain`); wasm has no
--- free-mint temp, so the slot is declared like any other body local, via
--- `collectGuardLocals`.  ONE slot per function suffices: a stash is consumed
--- (tests ++ binds, into named locals) immediately after it is set, and a nested CGBind
--- inside the RHS finishes evaluating before the outer `local.set` — live ranges never
--- overlap, so no depth indexing is needed (unlike the `__rf<d>` scratch pool).
--- emit a clause's guard chain left-to-right, THREADING the env: a `CGBind p <- e` binds
--- names that later guards AND the body can see -- which the old `flatMap` over a
--- FIXED env could not express.  A CGBool tests the unboxed i31 Bool; a
--- CGBind evaluates `e` into the stash and refutably matches `p` against it via
--- patTestBind (an irrefutable `p` emits no test and just binds; a refutable `Just x <- e`
--- tests the discriminant).  Either failure `br`s to gLabel, exiting the guard block and
--- landing in the fail subtree — the same fall-through the CGBool path always used.
--- Peer of the native emitter's `emitGuardChain`.  Returns (code, env').
+-- An arm's guards, each leaving [label] where it fails, and the scope they end with: the
+-- names a `p <- e` binds are seen by the guards after it and by the body.
+--
+-- `patTestBind` reads what it matches once a test and once a name, so the value of a
+-- `p <- e` goes to a local first.  One local serves the whole function: it is read at
+-- once, after any guard inside [e] is done with it.
 emitGuardChainRef : Prog ->
   Env ->
   Int ->
   String ->
   List CGuard ->
   (List String, Env)
-emitGuardChainRef prog env0 d gLabel xs0 = go env0 xs0
+emitGuardChainRef prog env0 d label = go env0
   where
     go env [] = ([], env)
     go env ((CGBool g) :: rest) =
-      let boolTest = emitCondW prog env d g ++ ["i32.eqz", "br_if " ++ gLabel]
+      let check = emitCondW prog env d g ++ ["i32.eqz", "br_if " ++ label]
       let (more, env2) = go env rest
-      (boolTest ++ more, env2)
+      (check ++ more, env2)
     go env ((CGBind p ex) :: rest) =
       let sv = w7Local prog WN.WGuard 0
       let rhs = emitRefExpr prog env d ex ++ ["local.set " ++ sv]
       let (tests, binds, env2) =
-        patTestBind prog p ["local.get " ++ sv] gLabel env
+        patTestBind prog p ["local.get " ++ sv] label env
       let (more, env3) = go env2 rest
       (rhs ++ tests ++ binds ++ more, env3)
 
--- a CTSwitch on the focus column.  All heads in one switch are homogeneous.  ADT
--- heads → discriminant + br_table on the dense per-type ordinal.  Int-literal heads
--- → compare immediates.  HUnit is irrefutable (drop focus, descend).
-emitSwitchRef : Prog ->
-  Env ->
+-- a switch on the first column, whose heads are all of one kind
+emitSwitchW : MatchW ->
   Int ->
-  String ->
-  List String ->
   List (List String) ->
-  List CArm ->
   List CTBranch ->
   CTree ->
   List String
-emitSwitchRef prog env d decLabel root [] arms _branches dft =
-  emitTreeRef prog env d decLabel root [] arms dft
-emitSwitchRef prog env d decLabel root (_foc :: rest) arms [] dft =
-  emitTreeRef prog env d decLabel root rest arms dft
-emitSwitchRef prog env d decLabel root (foc :: rest) arms (branches@((CTBranch (HLit _) _) :: _)) dft =
-  emitLitSwitchRef prog env d decLabel root foc rest arms branches dft 0
-emitSwitchRef prog env d decLabel root (_foc :: rest) arms ((CTBranch HUnit sub) :: _) _dft =
-  emitTreeRef prog env d decLabel root rest arms sub
-emitSwitchRef prog env d decLabel root (foc :: rest) arms (branches@((CTBranch h _) :: _)) dft =
+emitSwitchW m d [] _ dft = emitTreeW m d [] dft
+emitSwitchW m d (_ :: rest) [] dft = emitTreeW m d rest dft
+emitSwitchW m d (foc :: rest) (branches@((CTBranch (HLit _) _) :: _)) dft =
+  emitLitSwitchW m d foc rest branches dft
+emitSwitchW m d (_ :: rest) ((CTBranch HUnit sub) :: _) _ =
+  emitTreeW m d rest sub
+emitSwitchW m d (foc :: rest) (branches@((CTBranch h _) :: _)) dft =
   match conHeadInfo h
-    Some _ =>
-      emitConSwitchRef prog env d decLabel root foc rest arms branches dft
+    Some _ => emitConSwitchW m d foc rest branches dft
     None =>
       gapLP
-        prog
+        m.prog
         "ref-mode: unsupported switch head (constructor / int-literal / unit only)"
 
--- the constructor switch (§3.4): stash the focus into scratch local `$__rf<d>`,
--- read its discriminant, and `br_table` on the dense per-type ordinal.  Recurses
--- into branch subtrees at depth d+1.
-emitConSwitchRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  List String ->
-  List String ->
-  List (List String) ->
-  List CArm ->
-  List CTBranch ->
-  CTree ->
-  List String
-emitConSwitchRef prog env d decLabel root foc rest arms branches dft =
-  let ty = switchTypeName prog branches
-  let nOrd = typeCtorCount prog ty
-  let sv = w7Local prog WN.WScratch d
-  let svRead = ["local.get " ++ sv]
-  foc
-    ++ ["local.set " ++ sv]
-    ++ emitBrTableTower
-      prog
-      env
-      (d + 1)
-      decLabel
-      root
-      svRead
-      rest
-      arms
-      (branchOrdMapW prog branches)
-      dft
-      ty
-      d
-      nOrd
-
--- build the br_table tower (the standard switch idiom).  Labels are suffixed by the
--- SWITCH depth `sd` so nested switches don't collide.  Only an ordinal that has a
--- branch gets a block; the table sends every other one to the default.  Structure for
--- branches at the ordinals i < … < j:
+-- A switch on a constructor: a block for each ordinal that has a branch, and a jump
+-- table over all of them that sends the others to the default.  For branches at the
+-- ordinals i < … < j:
 --
---   block $swd<sd>
---     block $sw<sd>_i … block $sw<sd>_j
---       <discriminant i32>  br_table <a label for each ordinal> $swd<sd>
---     end           ;; end $sw<sd>_j — fall through = ordinal j selected
---     <arm j>  br decLabel
+--   block $swd
+--     block $sw_i … block $sw_j
+--       <ordinal>  br_table <a label for each ordinal> $swd
+--     end           ;; $sw_j: ordinal j
+--     <branch j>
 --     …
---     end           ;; end $sw<sd>_i
---     <arm i>  br decLabel
---   end             ;; end $swd<sd>
---   <default subtree>          (falls through with its value on the stack)
+--     end           ;; $sw_i: ordinal i
+--     <branch i>
+--   end             ;; $swd
+--   <default>
 --
 -- Up to `ctorTestMax` branches are a test each instead of a table, where the last of a
 -- type's constructors needs none; the branch of its only constructor needs no default.
-emitBrTableTower : Prog ->
-  Env ->
+emitConSwitchW : MatchW ->
   Int ->
-  String ->
-  List String ->
   List String ->
   List (List String) ->
-  List CArm ->
-  OrdMap CTBranch ->
+  List CTBranch ->
   CTree ->
-  String ->
-  Int ->
-  Int ->
   List String
-emitBrTableTower prog env d decLabel root svRead rest arms branches dft ty sd nOrd =
-  let slots = conSwitchSlots branches nOrd
+emitConSwitchW m d foc rest branches dft =
+  let ty = switchTypeName m.prog branches
+  let nOrd = typeCtorCount m.prog ty
+  let sv = w7Local m.prog WN.WScratch d
+  let svRead = ["local.get " ++ sv]
+  let slots = conSwitchSlots (branchOrdMapW m.prog branches) nOrd
   let slotBody (_, CTBranch h sub) =
-    let fields = switchFieldOccs prog svRead h
-    emitTreeRef prog env d decLabel root (fields ++ rest) arms sub
-  match conSwitchOpen prog WN.WSwitch svRead ty sd nOrd slots
+    emitTreeW m (d + 1) (switchFieldOccs m.prog svRead h ++ rest) sub
+  let family = match m.exit
+    Some _ => WN.WSwitch
+    None => WN.WSwitchTail
+  let tower = match conSwitchOpen m.prog family svRead ty d nOrd slots
     None => flatMap slotBody slots
     Some open =>
       open
         ++ conSwitchBodies (map slotBody slots)
-        ++ emitTreeRef prog env d decLabel root rest arms dft
+        ++ emitTreeW m (d + 1) rest dft
+  foc ++ ["local.set " ++ sv] ++ tower
 
--- the literal switch: compare the focus i31 Int against each branch's constant via
--- an if/else chain.  The focus is re-read per comparison through `foc`.
--- `idt` (trailing) is the chain's own INDENT depth — distinct from the switch depth
--- `d`.  Each level renders itself at `idt` and its arm at `idt + 1`, then hands the
--- else-chain `idt + 1`, instead of wrapping the recursion in `indent` and re-copying
--- every line below it once per level (#381).  Callers start the chain at 0.
-emitLitSwitchRef : Prog ->
-  Env ->
+-- A switch on a literal: a chain of tests.  The `if` answers nothing, since its arms
+-- leave the match; the `unreachable` after it says so to the validator, which takes the
+-- end of an `if` without a result as reached.
+--
+-- [depth] is the chain's own indentation: a test's text is padded once, and not again
+-- for each test above it (`indentBy`).
+emitLitSwitchW : MatchW ->
   Int ->
-  String ->
-  List String ->
   List String ->
   List (List String) ->
-  List CArm ->
   List CTBranch ->
   CTree ->
-  Int ->
   List String
-emitLitSwitchRef prog env d dl root foc rest arms xs0 dft idt0 = go xs0 idt0
+emitLitSwitchW m d foc rest branches0 dft = go branches0 0
   where
-    go [] idt = indentBy idt (emitTreeRef prog env d dl root rest arms dft)
-    go ((CTBranch (HLit (LInt k)) sub) :: more) idt =
-      -- W6 (validate fix): a NO-RESULT `if`.  Every decision-tree path is `br`-terminated
-      -- (leaves `br dl`, CTFail → unreachable, the else-chain recurses to another
-      -- br-terminated `if` or the br-terminated `dft`), so the `if` never falls through
-      -- with a value.  A `(result (ref eq))` form leaves a PHANTOM `(ref eq)` on the stack
-      -- when this switch is NESTED inside a con-tower slot — at the slot's untyped `end`
-      -- that strands the value ("values remaining on stack at end of block").  No result
-      -- type ⇒ nothing stranded.
-      --
-      -- …but a no-result `if` is REACHABLE-after: wasm types it `[] -> []` and does NOT
-      -- propagate "both arms diverged", so control notionally falls out of `end` with an
-      -- empty stack.  Under a `block $dec… (result (ref eq))` head (a value-position
-      -- scrutinee, e.g. `main = match "if"`) that fall-out hits the block's end owing a
-      -- `(ref eq)` and strands it the other way — "expected (ref eq) but nothing on
-      -- stack", an INVALID module (#374).  Every path here really is `br`-terminated, so
-      -- close with `unreachable`: the fall-out goes stack-polymorphic and validates under
-      -- BOTH a result-typed head and an untyped con-tower slot.  This is exactly what the
-      -- `emitLitSwitchTail` twin already does — the fix was ported to only one of the pair.
-      -- #759: unbox to i64 ($mdk_unbox_int handles i31 immediate OR $boxint); see
-      -- emitLitSwitchTail — the i31/i32 path truncated/trapped for |k| >= 2^30.
-      indentBy
-          idt
-          (foc
-            ++ [unboxIntW prog, "i64.const " ++ intToString k, "i64.eq"]
-            ++ ["if"])
-        ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    -- W6: Char-literal switch head — a Char is an i31 codepoint immediate (cf.
-    -- `PLit (LChar)`); compare the i31 against the codepoint constant.
-    go ((CTBranch (HLit (LChar c)) sub) :: more) idt =
-      indentBy
-          idt
-          (foc
-            ++ [
-              "ref.cast (ref i31)",
-              "i31.get_u",
-              "i32.const "
-                ++ intToString (charCode (arrayGetUnsafe 0 (stringToChars c))),
-              "i32.eq",
-            ]
-            ++ ["if"])
-        ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    -- W6: String-literal switch head — compare the focus $str against each literal via
-    -- `$mdk_str_eq`, reusing the `PLit (LString)` logic.
-    go ((CTBranch (HLit (LString s)) sub) :: more) idt =
-      indentBy
-          idt
-          (foc
-            ++ ["ref.cast (ref $str)"]
-            ++ emitLitRef prog (LString s)
-            ++ [rtCallW prog "mdk_str_eq" 2, "if"])
-        ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    go ((CTBranch (HLit (LFloat f)) sub) :: more) idt =
-      indentBy idt (foc ++ floatLitOperands f ++ ["f64.eq", "if"])
-        ++ indentBy (idt + 1) (emitTreeRef prog env d dl root rest arms sub)
-        ++ indentBy idt ["else"]
-        ++ go more (idt + 1)
-        ++ indentBy idt ["end", "unreachable"]
-    go _ _ = gapLP prog "ref-mode: unexpected literal switch head"
+    go [] depth = indentBy depth (emitTreeW m d rest dft)
+    go ((CTBranch (HLit lit) sub) :: more) depth =
+      indentBy depth (litTestW m.prog foc lit ++ ["if"])
+        ++ indentBy (depth + 1) (emitTreeW m d rest sub)
+        ++ indentBy depth ["else"]
+        ++ go more (depth + 1)
+        ++ indentBy depth ["end", "unreachable"]
+    go _ _ = gapLP m.prog "ref-mode: unexpected literal switch head"
+
+-- whether the value [foc] pushes is the literal, as an i32
+litTestW : Prog -> List String -> Lit -> List String
+litTestW prog foc (LInt k) =
+  -- as i64: an Int past 2^30 is boxed, and is no i32 constant
+  foc ++ [unboxIntW prog, "i64.const " ++ intToString k, "i64.eq"]
+litTestW _ foc (LChar c) =
+  foc
+    ++ [
+      "ref.cast (ref i31)",
+      "i31.get_u",
+      "i32.const "
+        ++ intToString (charCode (arrayGetUnsafe 0 (stringToChars c))),
+      "i32.eq",
+    ]
+litTestW prog foc (LString s) =
+  foc
+    ++ ["ref.cast (ref $str)"]
+    ++ emitLitRef prog (LString s)
+    ++ [rtCallW prog "mdk_str_eq" 2]
+litTestW _ foc (LFloat f) = foc ++ floatLitOperands f ++ ["f64.eq"]
+litTestW prog _ _ = gapLP prog "ref-mode: unexpected literal switch head"

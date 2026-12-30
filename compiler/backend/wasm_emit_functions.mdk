@@ -122,7 +122,7 @@ emitOrdinaryFnW outer name params arity clauses =
       [CClause pats body] =>
         if allPlainParams pats then
           installRawParamsW prog 0 pats
-          emitRefTail prog (paramEnv pats) arity body
+          emitRefTail prog (paramEnv pats) body
         else
           gapLP
             prog
@@ -367,8 +367,7 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
   let bodyLines = match clauses
     [CClause ps b] =>
       if allPlainParams ps && not (exprHasFallthrough b) then
-        bindParamAliases prog ps params
-          ++ emitRefTail tprog (paramEnv ps) arity b
+        bindParamAliases prog ps params ++ emitRefTail tprog (paramEnv ps) b
       else
         emitClauseChainGo
           tprog
