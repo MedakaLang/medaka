@@ -1,0 +1,202 @@
+-- What a program's `main` prints: whether its value is a Unit, and the call that
+-- prints any other scalar.
+
+import backend.wasm_repr.{WasmRepr(..)}
+import backend.wasm_demand.{appHead, envEmpty}
+import ir.core_walk.{patBinders}
+import ir.core_ir.{CArm(..), CBind(..), CClause(..), CExpr(..), CStmt(..)}
+import types.runtime_types.{RuntimeType(..)}
+import support.ordmap.{OrdMap, omDelete, omEmpty, omFromPairs, omLookup}
+import support.util.{contains}
+import backend.wasm_emit_prog.{Prog(..), cexprStamp, returnStamp, varStamp}
+import backend.wasm_emit_gaps.{gapLP, missLP}
+import backend.wasm_emit_calls.{rtCallW, unboxIntW}
+import backend.wasm_emit_externs.{runtimeNameW}
+
+public export data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
+
+export
+printFor : Prog -> WTy -> List String
+-- layer-17 §2.1: scalar values are uniformly i64 now.  Int prints directly; Bool is
+-- an i64 0/1, so wrap to i32 for $mdk_print_bool.
+printFor prog WInt = ["    " ++ rtCallW prog "mdk_print_int" 1]
+printFor prog WBool =
+  ["    i32.wrap_i64", "    " ++ rtCallW prog "mdk_print_bool" 1]
+printFor prog WUnit =
+  gapLP prog "scalar-mode: Unit main has no scalar value to print"
+printFor prog WStr =
+  missLP
+    prog
+    "scalar-mode main produced a String — internal mode mismatch (strings force ref-mode)"
+printFor prog WChar =
+  missLP
+    prog
+    "scalar-mode main produced a Char — internal mode mismatch (Char main forces ref-mode)"
+printFor prog WRef =
+  missLP prog "scalar-mode main produced a (ref eq) — internal mode mismatch"
+printFor prog WFloat =
+  missLP
+    prog
+    "scalar-mode main produced a Float — internal mode mismatch (Float forces ref-mode)"
+
+export
+rawPrintKindW : WasmRepr -> WTy
+rawPrintKindW WBool64 = WBool
+rawPrintKindW WUnit64 = WUnit
+rawPrintKindW _ = WInt
+
+-- W9b: a value main whose head function returns Unit (`println`, `print`, any
+-- user/prelude Unit-returning wrapper: the head's return stamp) is a Unit main and
+-- must NOT auto-print its result, or the Unit result would go to the Int printer
+-- (a trailing `0`).
+-- `cafs` maps each top-level nullary value binding still in scope to its body: a
+-- reference to an unannotated CAF (`go = println "x"; main = go`) is Unit iff that
+-- body is.  Following a CAF removes it from the map, so a cyclic chain ends False.
+export
+mainBodyIsUnit : Prog -> OrdMap CExpr -> CExpr -> Bool
+mainBodyIsUnit prog _ (CApp f _ _) = match appHead f
+  CVar fn _ =>
+    isUnitExtern (runtimeNameW prog fn)
+      || returnStamp prog envEmpty fn == RTUnit
+  -- `println`/`print` are `Display a =>` constrained → the dict-pass rewrites the
+  -- head to a CDict carrying the routes; recover the bare name.
+  CDict fn _ => returnStamp prog envEmpty fn == RTUnit
+  _ => False
+mainBodyIsUnit prog cafs (CVar fn _) =
+  if returnStamp prog envEmpty fn == RTUnit then
+    True
+  else match omLookup fn cafs
+    Some body => mainBodyIsUnit prog (omDelete fn cafs) body
+    None => False
+mainBodyIsUnit prog _ (CDict fn _) = returnStamp prog envEmpty fn == RTUnit
+mainBodyIsUnit prog cafs (CLet _ pat _ b) =
+  mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) b
+-- the native branch-(2) equivalent: an UNANNOTATED `main = match … { … }` whose
+-- Unit-ness is only knowable from its inferred body type (e.g. check_main's
+-- `match args () { [r,c,f] => withFiles … ; _ => ePutStrLn … }`).  Type-erased here,
+-- so reason structurally: a match/decision body is Unit iff EVERY tail leaf is Unit
+-- (an IO-extern returning Unit, a fn whose declared ret is Unit, or another all-Unit
+-- match).  Conservative — a single non-Unit leaf ⇒ False, so a value main is never
+-- suppressed.  Block/Let tails recurse to their final expr.
+mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
+mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
+mainBodyIsUnit prog cafs (CBlock stmts) = blockTailIsUnit prog cafs stmts
+mainBodyIsUnit prog cafs (CStatic e) = mainBodyIsUnit prog cafs e
+mainBodyIsUnit _ _ (CLit _ | CLam _ _ | CLetGroup _ _ | CIf _ _ _ | CBinPrim _ _ _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CMethod _ _) =
+  False
+
+-- True iff every match/decision arm body is itself a Unit main body.  Empty ⇒ False
+-- (no leaves to prove Unit ⇒ don't suppress).
+allArmsUnit : Prog -> OrdMap CExpr -> List CArm -> Bool
+allArmsUnit _ _ [] = False
+allArmsUnit prog cafs arms = allArmsUnitGo prog cafs arms
+
+allArmsUnitGo : Prog -> OrdMap CExpr -> List CArm -> Bool
+allArmsUnitGo prog cafs xs0 = go xs0
+  where
+    go [] = True
+    go ((CArm pat _ body) :: rest) =
+      if mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) body then
+        go rest
+      else
+        False
+    go ((CArmAlt _ _ _) :: rest) = go rest
+
+blockTailIsUnit : Prog -> OrdMap CExpr -> List CStmt -> Bool
+blockTailIsUnit _ _ [] = False
+blockTailIsUnit prog cafs [CSExpr e] = mainBodyIsUnit prog cafs e
+blockTailIsUnit prog cafs ((CSLet _ pat _) :: rest) =
+  blockTailIsUnit prog (shadowCafs (patBinders pat) cafs) rest
+blockTailIsUnit prog cafs (_ :: rest) = blockTailIsUnit prog cafs rest
+
+-- The top-level nullary value bindings, name -> body (`isValBind`: never `main`).
+export
+cafBodies : List CBind -> OrdMap CExpr
+cafBodies groups = omFromPairs (cafBodyRows groups) omEmpty
+
+cafBodyRows : List CBind -> List (String, CExpr)
+cafBodyRows [] = []
+cafBodyRows ((CBind name [CClause [] body] _ _) :: rest) =
+  if name == "main" then cafBodyRows rest else (name, body) :: cafBodyRows rest
+cafBodyRows (_ :: rest) = cafBodyRows rest
+
+-- A local binder of the same name hides a top-level CAF below it.
+shadowCafs : List String -> OrdMap CExpr -> OrdMap CExpr
+shadowCafs [] cafs = cafs
+shadowCafs (x :: xs) cafs = shadowCafs xs (omDelete x cafs)
+
+-- The stamp of `main` itself: the type of the value it holds.
+export
+mainStamp : Prog -> RuntimeType
+mainStamp prog = varStamp prog envEmpty "main"
+
+-- What `main`'s result prints as: its own stamp where that is a printable
+-- scalar, else the stamp the body states for itself.
+export
+mainPrintStamp : Prog -> CExpr -> RuntimeType
+mainPrintStamp prog body =
+  let own = mainStamp prog
+  if isPrintableScalarStamp own then own else cexprStamp prog envEmpty body
+
+isPrintableScalarStamp : RuntimeType -> Bool
+isPrintableScalarStamp RTInt = True
+isPrintableScalarStamp RTFloat = True
+isPrintableScalarStamp RTBool = True
+isPrintableScalarStamp RTChar = True
+isPrintableScalarStamp RTString = True
+isPrintableScalarStamp _ = False
+
+-- the auto-print kind of a main whose result has stamp [t]; a stamp that names no
+-- printable scalar prints as an Int
+export
+stampPrintKind : RuntimeType -> WTy
+stampPrintKind RTFloat = WFloat
+stampPrintKind RTBool = WBool
+stampPrintKind RTString = WStr
+stampPrintKind RTChar = WChar
+stampPrintKind RTUnit = WUnit
+stampPrintKind _ = WInt
+
+-- the Unit-RESULT IO externs: a `main = putStrLn …` produces Unit and must NOT be
+-- auto-printed (the "Unit main no auto-print" contract — the native oracle prints
+-- nothing for a Unit main; the IO side effect IS the output).
+isUnitExtern : String -> Bool
+-- Intentional cross-file duplicate of the same helper in llvm_emit.mdk; not consolidating (tiny helper / divergent-by-design backend pair).
+-- lint-disable-next-line rule-duplicate-body
+isUnitExtern name =
+  contains name ["putStr", "putStrLn", "ePutStr", "ePutStrLn", "flushStdout"]
+
+export
+refPrintFor : Prog -> WTy -> List String
+refPrintFor prog WInt =
+  ["    " ++ unboxIntW prog, "    " ++ rtCallW prog "mdk_print_int" 1]
+refPrintFor prog WBool = [
+  "    ref.cast (ref i31)",
+  "    i31.get_u",
+  "    " ++ rtCallW prog "mdk_print_bool" 1,
+]
+refPrintFor prog WStr =
+  ["    ref.cast (ref $str)", "    " ++ rtCallW prog "mdk_print_strln" 1]
+-- a Char main: an i31 codepoint → encode to a $str via $mdk_char_to_str → print + '\n'
+-- (matches the oracle's pp_value, which renders a Char as its glyph).  Forces the
+-- $str rep + the char-encode strLeaf runtime (see noteW8MainChar).
+refPrintFor prog WChar = [
+  "    ref.cast (ref i31)",
+  "    i31.get_u",
+  "    " ++ rtCallW prog "mdk_char_to_str" 1,
+  "    " ++ rtCallW prog "mdk_print_strln" 1,
+]
+-- W8b: a Float main → unbox the $float → format ($mdk_float_to_str builds a $str)
+-- → print + '\n' (matches the oracle's mdk_print_float — shortest-round-trip since #57,
+-- + the .0 rule — NOT %.12g; see wasm_preamble.mdk's W8b Float section).
+refPrintFor prog WFloat = [
+  "    ref.cast (ref $float)",
+  "    struct.get $float 0",
+  "    " ++ rtCallW prog "mdk_float_to_str" 1,
+  "    " ++ rtCallW prog "mdk_print_strln" 1,
+]
+refPrintFor prog WUnit = gapLP prog "ref-mode: Unit main has no value to print"
+refPrintFor prog WRef =
+  gapLP
+    prog
+    "ref-mode main produced a non-scalar value — printing ADTs is W6b (Debug)"
