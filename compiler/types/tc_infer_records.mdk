@@ -1080,7 +1080,7 @@ ownerDeclMatches mctx ident owners = go owners
 --   * A receiver whose head carries no identity equals no candidate that has one, and the
 --     access is then answered as if this had not asked.
 --   * Two bare keys that name one type are equal, so this selects also in a program
---     checked without a loader (`test/llvm_fixtures_modules/record_owner_ctor_ambiguity/`).
+--     checked without a loader (`test/construct_fixtures/record_owner_narrowing_flat.mdk`).
 --   * One surviving candidate is a selection, and not proof that the receiver's
 --     constructor holds the field: a type of several record constructors has one
 --     `RecordInfo` for each, and all of them compare equal to the receiver's type.  So
