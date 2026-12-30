@@ -1005,14 +1005,18 @@ test "a pipe write cancelled with the task that cancels its token does not answe
         (
           [],
           Ok ("Drained " ++ fold (acc (message, _) => message ++ acc) "" sent),
-          (True, True),
+          (True, True, True),
           "Ok ()",
           "Ok (ChildExited (Exited 0))",
         )
         (
           take 3 (filter (a => not (startsWith "Ok (Written " a)) answers),
           drainedText (mapErr debug echoed),
-          (not (isEmpty sent), length sent < length seen),
+          (
+            not (isEmpty sent),
+            length sent < length seen,
+            any ((_, answer) => isSome answer) empty,
+          ),
           debug closed,
           debug exited,
         )

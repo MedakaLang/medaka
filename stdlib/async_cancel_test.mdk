@@ -1156,6 +1156,71 @@ test "a task waiting for a permit is not let in by the cancellation that takes t
       (at => insideAfterCut at /= ["A", "C"])
       (flatMap (cut => map (wait => (cut, wait)) [2..=12]) [20..=40]))
 
+-- A holds the only permit for 60 steps and C waits for it, both outside any
+-- region.  B waits behind C, in a region cut after `cut` steps, while A
+-- still holds.  B was passed nothing, so it has nothing to pass on: a B that
+-- gave a permit on would let C in beside A.  Who went in and came out, in
+-- order.
+cutBehindAnother : (Int, Int) -> List String
+cutBehindAnother (cut, wait) =
+  let stop = newEvent ()
+  let log = Ref []
+  run (defer
+    sem <- newSemaphore 1
+    spawn
+      (withPermit
+        sem
+        (deferThen (note log "A in") (_ => deferThen (idle 60) (_ =>
+          note log "A out"))))
+    spawn (deferThen (idle 4) (_ => withPermit sem (note log "C in")))
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    _ <- until
+      (waitEvent stop)
+      (deferThen (idle wait) (_ => withPermit sem (note log "B in")))
+    deferPure ())
+  reverse !log
+
+test "a task cancelled while it waits behind another for a permit lets no task in beside the holder" =
+  expectEqual
+    []
+    (filter
+      (at => cutBehindAnother at /= ["A in", "A out", "C in"])
+      (flatMap (cut => map (wait => (cut, wait)) [8..=14]) [18..=40]))
+
+-- A holds the only permit and waits for good, and B waits for the permit,
+-- both in a region cut after `cut` steps.  D waits behind B, outside the
+-- region, and gives up 200 steps in.  The permit A's cancellation gives back
+-- is passed to B, which is cancelled, and must reach D: one that B put back
+-- with no word to the line would leave D waiting.  Who was inside, in order.
+passedToTheNext : (Int, Int) -> List String
+passedToTheNext (cut, wait) =
+  let stop = newEvent ()
+  let giveUp = newEvent ()
+  let log = Ref []
+  run (defer
+    sem <- newSemaphore 1
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    spawn (deferThen (idle 200) (_ => liftIO (_ => setEventInPlace giveUp)))
+    spawn
+      (deferMap
+        (_ => ())
+        (until
+          (waitEvent giveUp)
+          (deferThen (idle (wait + 6)) (_ => withPermit sem (note log "D")))))
+    _ <- until (waitEvent stop) (defer
+      spawn (withPermit sem (deferThen (note log "A") (_ => forever ())))
+      idle wait
+      withPermit sem (note log "B"))
+    deferPure ())
+  reverse !log
+
+test "a permit passed to a task cancelled in the line reaches the task that waits behind it" =
+  expectEqual
+    []
+    (filter
+      (at => passedToTheNext at /= ["A", "D"])
+      (flatMap (cut => map (wait => (cut, wait)) [2..=12]) [30..=50]))
+
 -- ── channels ───────────────────────────────────────────────────────────────
 
 receiving : Channel Int -> Async e (List Int)

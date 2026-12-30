@@ -200,7 +200,8 @@ five seconds, however the time is divided between writing, reading and waiting.
 A `CancelToken` is a flag that stops operations from outside. It comes from the
 `async.cancel_token` module and is made with `CancelToken.new`. Any task holding
 the token can call `CancelToken.cancel` on it, and every operation that was given
-the token stops. One token shared by all of a child's operations is how a "stop" request
+the token stops, unless it has done all it was asked: a write whose last byte
+has gone out answers that it finished. One token shared by all of a child's operations is how a "stop" request
 from elsewhere in the program reaches a task that is parked on a read.
 
 An operation that is stopped says so in its result. A read returns

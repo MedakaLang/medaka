@@ -623,6 +623,7 @@ test "a write to standard output cancelled with the task that cancels its token 
       Ok ((out, err), status) => expectAll [
         expectEqual 1 (countLines "some-token-write-finished=ok" err),
         expectEqual 1 (countLines "some-token-write-cut=ok" err),
+        expectEqual 1 (countLines "some-empty-token-write-finished=ok" err),
         expectEqual 1 (countLines "every-answer-is-written=ok" err),
         expectFalse (contains "=FAIL" err),
         expectEqual

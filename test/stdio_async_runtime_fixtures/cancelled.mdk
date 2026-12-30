@@ -170,6 +170,9 @@ tokenWrites channel = defer
   let sent = filter ((_, answer) => isSome answer) seen
   verdict "some-token-write-finished" (not (isEmpty sent))
   verdict "some-token-write-cut" (length sent < length seen)
+  verdict
+    "some-empty-token-write-finished"
+    (any ((_, answer) => isSome answer) empty)
   verdict "every-answer-is-written" (all (startsWith "Written ") answers)
   liftIO (_ =>
     ePutStrLn
