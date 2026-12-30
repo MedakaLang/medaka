@@ -28,6 +28,7 @@ import tools.lint_shared.{
   dedupeNamesLoc,
   nameSetOf,
   ruleNameDeadCode,
+  topDefNameL,
 }
 
 export
@@ -121,12 +122,7 @@ privateDefLocs facts prog =
   dedupeNamesLoc
     (filterList
       (candidatePair exported)
-      (flatMap allDefNameL (factDeclLocs facts)))
-
-allDefNameL : (Decl, Option Loc) -> List (String, Option Loc)
-allDefNameL (DFunDef _ name _ _ _ _, loc) = [(name, loc)]
-allDefNameL (DAttrib _ d, loc) = allDefNameL (d, loc)
-allDefNameL _ = []
+      (flatMap topDefNameL (factDeclLocs facts)))
 
 candidatePair : HashMap String Unit -> (String, Option Loc) -> Bool
 candidatePair exported (n, _) = isOrdinaryIdent n && not (has n exported)
@@ -222,23 +218,13 @@ bfsReach refMap visited xs0 = go xs0
 refsOf : HashMap String (List String) -> String -> List String
 refsOf refMap n = getOr [] n refMap
 
--- merge same-named clause ref-lists into one entry per name (union, deduped).
--- HashMap-backed: the old assoc-list version did an O(names) `lookupAssoc` plus
--- either an O(names) replace or an `acc ++ [(n, rs)]` — which COPIES the
--- whole growing accumulator on every element — making map construction O(D^2) in
--- both time and allocation (the dominant allocator: 56 MB -> 1138 MB across
--- 400 -> 3200 defs).  Refs feed a membership-only closure, so order is irrelevant.
+-- The clause ref-lists of one name as one entry, each ref once.  The refs feed a
+-- membership test only, so their order says nothing.
 mergeRefs : List (String, List String) -> HashMap String (List String)
 mergeRefs pairs =
   let m = new ()
-  mergeRefsGo m pairs
+  each ((n, rs) => insertInPlace n (sortUniqS (getOr [] n m ++ rs)) m) pairs
   m
-
-mergeRefsGo : HashMap String (List String) -> List (String, List String) -> Unit
-mergeRefsGo _ [] = ()
-mergeRefsGo acc ((n, rs) :: rest) =
-  insertInPlace n (sortUniqS (getOr [] n acc ++ rs)) acc
-  mergeRefsGo acc rest
 
 -- ── identifier tokeniser ──────────────────────────────────────────────────────
 -- Maximal runs of identifier characters that START with a letter or `_`.  Over-
@@ -261,8 +247,8 @@ identTokGo cs n i0 = go i0
 
 -- `Array Char` slice re-encoded straight to `String`, O(j - i).  `stringSlice`
 -- takes a CODEPOINT index and rescans from the string's start to convert it to
--- a byte offset (`mdk_utf8_byte_offset`), which made `identTokGo` O(decl-
--- length^2) over a long declaration (#1032).  `cs` is already an `Array Char`
+-- a byte offset (`mdk_utf8_byte_offset`), which is quadratic over a long
+-- declaration.  `cs` is already an `Array Char`
 -- here, so slicing it directly and re-encoding with `stringFromChars` costs
 -- only the token's own length, not the whole prefix.
 charsSlice : Array Char -> Int -> Int -> String

@@ -31,7 +31,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   ctorVarPassthru,
   declHeadHits,
-  isEVarNamed,
+  isIdentityArm,
   isNilPCon,
   matchScrutOf,
   mentionsVar,
@@ -78,9 +78,8 @@ rule =
 -- A level whose success arm CONSUMES its payload (`Some (a, b) => f a b`) is a
 -- heterogeneous probe chain: the levels do not share a result type, so `orElse`
 -- does not even typecheck over them, and Medaka being strict, an eager rewrite
--- would run every probe rather than stopping at the first hit.  #2565 scopes those
--- out; requiring the identity success arm excludes them syntactically, with no type
--- environment (which the linter does not have).
+-- would run every probe rather than stopping at the first hit.  Requiring the
+-- identity success arm excludes them without types, which the linter does not have.
 --
 -- Deliberately NOT matched: a fallthrough continuation reached through interspersed
 -- `let`s (an `EBlock`), and an `Err e` failure arm that binds its payload — both are
@@ -110,12 +109,7 @@ orElseTry isResult (Arm okP okGs okBody) (Arm failP failGs failBody)
 orElseOkPassthru : Bool -> Pat -> Expr -> Bool
 orElseOkPassthru isResult p body =
   let ctor = if isResult then "Ok" else "Some"
-  orElseBareVarArm ctor p body || ctorVarPassthru ctor p body
-
-orElseBareVarArm : String -> Pat -> Expr -> Bool
-orElseBareVarArm ctor (PCon c _ [PVar v _ _]) body =
-  c == ctor && isEVarNamed v body
-orElseBareVarArm _ _ _ = False
+  isIdentityArm ctor p body || ctorVarPassthru ctor p body
 
 -- failure arm falls through WITHOUT inspecting the failure: `None` / `Err _`.
 orElseFailPat : Bool -> Pat -> Bool

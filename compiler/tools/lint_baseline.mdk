@@ -1,13 +1,10 @@
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
--- behind `medaka lint --baseline` / `--write-baseline` (#2619), and the
--- hand-written path exemption table behind `--exempt` (last section).
+-- behind `medaka lint --baseline` / `--write-baseline`, and the hand-written path
+-- exemption table behind `--exempt` (last section).
 --
--- WHY.  `.githooks/pre-commit`'s `GATED_LINT_RULES` is a MAX RATCHET: a rule may
--- only be gated once the whole tree is at zero findings for it.  A rule whose
--- tree count is nonzero and not this sprint's to drain (`rule-stdlib-reimpl`)
--- therefore had no enforcement at all — it warned, and nothing stopped the count
--- from growing.  A baseline is the intermediate: the CURRENT per-file count is
--- pinned, a file may go down freely, and going UP is an error.
+-- A rule is gated outright only once the whole tree has no finding of it.  For the
+-- others the present count of each file is pinned: a file may go down freely, and
+-- going up is an error.
 --
 -- ── THE INVARIANT (hold every change in this file to it) ─────────────────────
 --   an unanswerable question is an error, never A PASS.
@@ -156,34 +153,36 @@ ruleCounts names = map (r => (r, occurrencesOf r names)) (sortUniqS names)
 occurrencesOf : String -> List String -> Int
 occurrencesOf r names = listLen (filterList (== r) names)
 
--- Every rule whose count for `file` is not covered by the baseline: `(rule,
--- actual, allowance)`, with `None` as the allowance when there is no row at all.
+-- A rule whose count for a file the baseline does not cover: the count found and the
+-- one allowed, `None` when there is no row at all.
+public export data Overrun = Overrun {
+  rule : String,
+  found : Int,
+  allowed : Option Int,
+} deriving (Eq, Debug)
+
+-- Every rule whose count for `file` is not covered by the baseline.
 export
-baselineViolations : LintBaseline ->
-  String ->
-  List String ->
-  List (String, Int, Option Int)
+baselineViolations : LintBaseline -> String -> List String -> List Overrun
 baselineViolations base file names =
   filterList
     baselineViolated
     (map (rc => baselineCheckOne base file rc) (ruleCounts names))
 
-baselineCheckOne : LintBaseline ->
-  String ->
-  (String, Int) ->
-  (String, Int, Option Int)
-baselineCheckOne base file (rule, n) = (rule, n, baselineAllowed base file rule)
+baselineCheckOne : LintBaseline -> String -> (String, Int) -> Overrun
+baselineCheckOne base file (rule, n) =
+  Overrun { rule = rule, found = n, allowed = baselineAllowed base file rule }
 
-baselineViolated : (String, Int, Option Int) -> Bool
-baselineViolated (_, _, None) = True
-baselineViolated (_, n, Some allowed) = n > allowed
+baselineViolated : Overrun -> Bool
+baselineViolated over = option True (over.found > _) over.allowed
 
 export
-baselineViolationLine : String -> (String, Int, Option Int) -> String
-baselineViolationLine file (rule, n, None) =
-  "\{file}: \{rule}: \{intToString n} finding(s) but no baseline row"
-baselineViolationLine file (rule, n, Some allowed) =
-  "\{file}: \{rule}: \{intToString n} finding(s) exceed the baseline of \{intToString allowed}"
+baselineViolationLine : String -> Overrun -> String
+baselineViolationLine file (Overrun { rule, found, allowed }) =
+  let missed = match allowed
+    None => "but no baseline row"
+    Some n => "exceed the baseline of \{intToString n}"
+  "\{file}: \{rule}: \{intToString found} finding(s) \{missed}"
 
 -- The rules a file busted, as a plain name list — the input both promotion
 -- surfaces below reduce to.
@@ -192,8 +191,8 @@ baselineBustedRules : LintBaseline -> String -> List String -> List String
 baselineBustedRules base file names =
   map (v => bustedRuleOf v) (baselineViolations base file names)
 
-bustedRuleOf : (String, Int, Option Int) -> String
-bustedRuleOf (rule, _, _) = rule
+bustedRuleOf : Overrun -> String
+bustedRuleOf over = over.rule
 
 -- ── promotion ───────────────────────────────────────────────────────────────
 --
@@ -214,10 +213,7 @@ applyBaselineToFindings base file findings =
 -- The `baselineViolations` of a file's serialized diagnostics, so a `--json`
 -- caller need not reach for the `code` accessor itself.
 export
-baselineDiagViolations : LintBaseline ->
-  String ->
-  List Diag ->
-  List (String, Int, Option Int)
+baselineDiagViolations : LintBaseline -> String -> List Diag -> List Overrun
 baselineDiagViolations base file diags =
   baselineViolations base file (map diagCodeOf diags)
 
@@ -266,9 +262,8 @@ renderLintBaseline perFile = stringConcat [
 
 export
 baselineRowsOf : List (String, List String) -> List BaselineRow
-baselineRowsOf [] = []
-baselineRowsOf ((file, names) :: rest) =
-  map (rc => baselineRowOf file rc) (ruleCounts names) ++ baselineRowsOf rest
+baselineRowsOf perFile =
+  flatMap ((file, names) => map (baselineRowOf file) (ruleCounts names)) perFile
 
 baselineRowOf : String -> (String, Int) -> BaselineRow
 baselineRowOf file (rule, n) =
@@ -287,11 +282,16 @@ isBaselineText : String -> Bool
 isBaselineText text =
   trim text == "" || holds "[[entry]]" text || holds baselineTitle text
 
+holdsBaseline : String -> <IO> Bool
+holdsBaseline path = match readFile path
+  Ok text => isBaselineText text
+  Err _ => False
+
 -- [text] as the baseline [out], which replaces a baseline and nothing else.
 export
 writeBaseline : String -> String -> <IO> Result String Unit
 writeBaseline out text =
-  if fileExists out && not (any isBaselineText (readFile out)) then
+  if fileExists out && not (holdsBaseline out) then
     Err
       "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"
   else

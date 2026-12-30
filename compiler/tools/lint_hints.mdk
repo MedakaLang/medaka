@@ -166,14 +166,8 @@ templateKey e =
 -- The same name read off a subject node, without allocating.
 nodeKey : Expr -> String
 nodeKey e = match unwrapLoc e
-  EApp f _ => spineHead f
+  EApp f _ => calledName f
   EBinOp op _ _ _ => op
-  _ => ""
-
-spineHead : Expr -> String
-spineHead f = match unwrapLoc f
-  EApp g _ => spineHead g
-  EVar n => n
   _ => ""
 
 rootKind : Expr -> Option ExprKind

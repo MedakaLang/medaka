@@ -285,6 +285,7 @@ import tools.lint_cmd.{
   resolveLintTargets,
   lintFilesGo,
   LintRun(..),
+  lintRunOf,
   inactiveInternalRuleUse,
 }
 import support.cli_targets.{
@@ -3409,65 +3410,32 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode b
   let cwd = canonicalOrSelf "."
   let baseCtx = loadLintBaselineCtx cwd baselineArg
   let exempt = loadLintExempt cwd exemptArg
-  let internalFlag = flag "--internal" a
+  let multiFile = match files
+    _ :: _ :: _ => True
+    _ => False
+  let run = { lintRunOf stdlibIdx disableNames onlyNames denyNames |
+    lrInternal = flag "--internal" a,
+    lrExempt = exempt,
+    lrBaseline = baseCtx,
+    lrFix = fixMode,
+    lrUnsafe = flag "--unsafe-fixes" a,
+    lrMulti = multiFile,
+  }
   if isSome writeBaselineArg then
     runLintWriteBaselineCmd
-      stdlibIdx
-      internalFlag
-      exempt
-      disableNames
-      onlyNames
-      denyNames
+      { run | lrBaseline = None }
       cwd
       (optDefault writeBaselineArg "")
       files
   else if jsonMode then
-    runLintJsonCmd
-      stdlibIdx
-      internalFlag
-      exempt
-      disableNames
-      onlyNames
-      denyNames
-      baseCtx
-      files
+    runLintJsonCmd run files
   else
-    let multiFile = match files
-      _ :: _ :: _ => True
-      _ => False
     let cacheCtx = lintCacheCtx (flag "--cache" a) fixMode
-    let run = LintRun {
-      lrInternal = internalFlag,
-      lrExempt = exempt,
-      lrFix = fixMode,
-      lrUnsafe = flag "--unsafe-fixes" a,
-      lrMulti = multiFile,
-    }
-    let (perFileErr, entries) =
-      lintFilesGo
-        stdlibIdx
-        run
-        disableNames
-        onlyNames
-        denyNames
-        baseCtx
-        cacheCtx
-        files
-        False
+    let (perFileErr, entries) = lintFilesGo run cacheCtx files
     -- Project rules only run in the multi-file REPORT path; a single target or
     -- --fix produces nothing (need ≥2 files), keeping single-file output identical.
     let crossErr =
-      if multiFile && not fixMode then
-        runProjectReport
-          stdlibIdx
-          internalFlag
-          exempt
-          disableNames
-          onlyNames
-          denyNames
-          entries
-      else
-        False
+      if multiFile && not fixMode then runProjectReport run entries else False
     -- Persist AFTER reporting: the cache is an optimisation, so a failure to
     -- write one must never change what a run says or whether it exits 0.
     let _ = match cacheCtx
@@ -3538,27 +3506,13 @@ loadLintExempt cwd (Some path) = match readLintExempt allRuleNames cwd path
 -- `--json` surface emits, so what gets pinned is exactly what a report would
 -- have found — a baseline can never be written from a different derivation than
 -- the one that checks it.
-runLintWriteBaselineCmd : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
+runLintWriteBaselineCmd : LintRun ->
   String ->
   String ->
   List String ->
   <IO> Unit
-runLintWriteBaselineCmd idx internalFlag exempt disableNames onlyNames denyNames cwd out files =
-  let triples =
-    lintFilesToDiagTriples
-      idx
-      internalFlag
-      exempt
-      disableNames
-      onlyNames
-      denyNames
-      None
-      files
+runLintWriteBaselineCmd run cwd out files =
+  let triples = lintFilesToDiagTriples run files
   let parseFailures = flatMap lintBaselineParseFailures triples
   if listLen parseFailures > 0 then
     emitWarningLines parseFailures

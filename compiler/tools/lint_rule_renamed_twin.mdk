@@ -1,0 +1,144 @@
+-- lint rule rule-renamed-twin: a top-level function that is another one with its local names changed. Keep one of them and call it.
+
+import frontend.ast.{Decl(..)}
+import frontend.parser.{Positions(..)}
+import driver.diagnostics.{Severity(..)}
+import list.{partition, take}
+import support.util.{joinWith}
+import tools.lint_index.{FileRoot, ProjectIndex, fileRootOf}
+import tools.lint_core.{
+  Category(..),
+  FileFacts,
+  Finding(..),
+  Fixability(..),
+  Need(..),
+  ProjectRule,
+  Ratchet(..),
+  RuleMeta(..),
+  Scope(..),
+  Summary(..),
+  TwinCall,
+  TwinFun(..),
+  factDeclLocs,
+  factScopes,
+  mkProjectRule,
+  noFix,
+}
+import tools.lint_dup.{nodeCount}
+import tools.lint_shared.{
+  factFilePath,
+  isStdlibPath,
+  lineLoc,
+  ruleNameRenamedTwin,
+}
+import tools.lint_twin.{TwinSite(..), twinClasses, twinFunsOf}
+
+export
+rule : ProjectRule
+rule =
+  mkProjectRule
+    RuleMeta {
+      name = ruleNameRenamedTwin,
+      summary =
+        "top-level function is another one with its local names changed. Keep one of them and call it",
+      doc =
+        "Two top-level functions that differ only in the names of their parameters, their local bindings and themselves are one function written twice, and a fix to one leaves the other wrong. The functions they call have to be the same too, or twins of each other in turn, so a copy that renamed its helper as well is still found. Keep one function, export it from the lower of the two modules, and call it. When the types differ, the one kept takes a type variable where they differ.\n\nTwo functions that read or update record fields are compared by their declared types as well, since a field belongs to one record. Functions of two projects are compared only when one of them is an exported stdlib function, which is then the one to call. A function whose body is data, or a string with names put in, is not reported: two of those may agree by chance. Bodies that agree in every name are `rule-duplicate-body`'s.\n\nBefore:\n  a.mdk: zipKeys (k :: ks) (v :: vs) = (k, v) :: zipKeys ks vs\n         zipKeys _ _ = []\n  b.mdk: pairUp (x :: xs) (y :: ys) = (x, y) :: pairUp xs ys\n         pairUp _ _ = []\nAfter:\n  one definition, imported where needed; here it is the stdlib's `list.zip`",
+      category = Complexity,
+      scope = Universal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [NeedsProjectIndex, NeedsScopes],
+    }
+    summarizeTwins
+    evaluateTwins
+
+summarizeTwins : String -> FileFacts -> Positions -> List Decl -> Summary
+summarizeTwins path facts _ _ =
+  TwinFuns
+    (factFilePath facts path)
+    (twinFunsOf (factScopes facts) (factDeclLocs facts))
+
+evaluateTwins : ProjectIndex -> List (String, Summary) -> List Finding
+evaluateTwins ix files =
+  files
+    |> flatMap sitesOfFile
+    |> twinClasses
+    |> filter worthSharing
+    |> flatMap (classFindings ix)
+
+sitesOfFile : (String, Summary) -> List TwinSite
+sitesOfFile (path, TwinFuns canon funs) =
+  map (f => TwinSite { tsPath = path, tsCanon = canon, tsFun = f }) funs
+sitesOfFile (_, DupOccs _) = []
+
+-- The size, in nodes, under which two functions agree by chance.
+minCost : Int
+minCost = 10
+
+worthSharing : List TwinSite -> Bool
+worthSharing sites =
+  all (s => not s.tsFun.tfPlain && nodeCount s.tsFun.tfShape >= minCost) sites
+
+-- A member of a class with the project it belongs to.
+data Member = Member { site : TwinSite, root : FileRoot }
+
+classFindings : ProjectIndex -> List TwinSite -> List Finding
+classFindings ix sites =
+  let members =
+    map (s => Member { site = s, root = fileRootOf ix s.tsCanon }) sites
+  flatMap (memberFinding members) members
+
+memberFinding : List Member -> Member -> List Finding
+memberFinding members m =
+  match filter (other => not (same other m) && canCall m other) members
+    [] => []
+    others if all (o => names o.site == names m.site) others => []
+    others => [twinFinding m.site (map (o => o.site) others)]
+
+same : Member -> Member -> Bool
+same a b =
+  a.site.tsPath == b.site.tsPath && a.site.tsFun.tfLine == b.site.tsFun.tfLine
+
+-- Whether one twin could be written as a call of the other: they are in one
+-- project, or the other is there for every project.
+canCall : Member -> Member -> Bool
+canCall m other = m.root == other.root || isStdlibExport other.site
+
+isStdlibExport : TwinSite -> Bool
+isStdlibExport s = s.tsFun.tfExported && isStdlibPath s.tsPath
+
+-- What `rule-duplicate-body` compares and this rule does not.
+names : TwinSite -> (String, List TwinCall)
+names s = (s.tsFun.tfLocals, s.tsFun.tfCalls)
+
+twinFinding : TwinSite -> List TwinSite -> Finding
+twinFinding site others = Finding {
+  rule = ruleNameRenamedTwin,
+  message =
+    "`\{site.tsFun.tfName}` is \{shownTwins others} with other local names. \{remedy others}",
+  severity = SevWarning,
+  loc = Some (lineLoc site.tsPath site.tsFun.tfLine),
+  fix = noFix,
+}
+
+remedy : List TwinSite -> String
+remedy others = match filter isStdlibExport others
+  std :: _ => "Call the stdlib's `\{std.tsFun.tfName}`"
+  [] => "Keep one and call it"
+
+-- The stdlib's twins first, since those are the ones to call, and no more than a
+-- message has room for.
+shownTwins : List TwinSite -> String
+shownTwins others =
+  let (std, rest) = partition isStdlibExport others
+  let twins = std ++ rest
+  let more = length twins - maxShown
+  let tail = if more > 0 then " and \{more} more" else ""
+  joinWith ", " (map shown (take maxShown twins)) ++ tail
+
+maxShown : Int
+maxShown = 3
+
+shown : TwinSite -> String
+shown s = "`\{s.tsFun.tfName}` (\{s.tsPath}:\{s.tsFun.tfLine})"

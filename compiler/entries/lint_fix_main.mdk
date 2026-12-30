@@ -8,26 +8,19 @@
 -- the path `medaka lint --fix` takes — the gate (test/diff_compiler_fmt_test.mdk)
 -- compares its output to a `.fixed` golden.
 
-import string.{stripPrefix}
+import entries.lint_probe.{lintProbeMain}
 import tools.lint.{
   Applicability(..),
   fixSource,
   indexForRules,
   noPlace,
   runParts,
-  splitLintNames,
 }
 
 export
 oracleMain : Unit -> <IO> Unit
-oracleMain () = match args ()
-  [targetPath] => withTarget [] targetPath
-  [flag, targetPath] => match stripPrefix "--only=" flag
-    Some names => withTarget (splitLintNames names) targetPath
-    None => ePutStrLn "unknown flag \{flag}"
-  _ =>
-    ePutStrLn
-      "usage: medaka run compiler/entries/lint_fix_main.mdk [--only=<rules>] <file.mdk>"
+oracleMain () =
+  lintProbeMain "medaka run compiler/entries/lint_fix_main.mdk" withTarget
 
 withTarget : List String -> String -> <IO> Unit
 withTarget only targetPath = match readFile targetPath

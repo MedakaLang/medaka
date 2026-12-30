@@ -44,7 +44,7 @@ import tools.lint_scope.{
   binderOf,
   wildImports,
 }
-import tools.lint_shared.{factFilePath, unwrapLoc}
+import tools.lint_shared.{factFilePath, unwrapLoc, varSite}
 
 -- Whether a block is a bare statement block or a `do` block.
 public export data BlockKind = PlainBlock | DoBlock deriving (Eq, Debug)
@@ -199,15 +199,6 @@ spine e n = match unwrapLoc e
   EApp f _ => spine f (n + 1)
   _ => (e, n)
 
--- The span of the identifier a head stands on: the innermost `ELoc` over it.
-siteOf : Expr -> Option Loc
-siteOf (ELoc l inner) = match siteOf inner
-  Some inner2 => Some inner2
-  None => match inner
-    EVar _ => Some l
-    _ => None
-siteOf _ = None
-
 -- The index rows a call's head may name, of any kind (a function, a method, a
 -- constructor), or why the index cannot say.
 export
@@ -217,7 +208,7 @@ headRows : ProjectIndex ->
   Expr ->
   Result AbstainReason (List IndexRow)
 headRows ix scopes file hd = match unwrapLoc hd
-  EVar name => match siteOf hd
+  EVar name => match varSite hd
     None => Err NoSite
     Some l => match binderOf scopes l
       None => unboundRows ix scopes name

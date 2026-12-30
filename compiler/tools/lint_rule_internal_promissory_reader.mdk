@@ -53,12 +53,10 @@ rule =
     rulePromissoryReader
     None
 
--- ── rule: promissory-reader (#2550) ───────────────────────────────────────────
--- A comment claiming a symbol is not read YET ("nothing reads this yet",
--- "no reader yet", "do not add a reader") is a negative about the whole file that
--- expires the moment a reader lands, and no other gate notices (#2550 has the
--- measured failure rate).  This rule asserts the claim: the subject must occur in
--- no code line of the file other than its own definition.
+-- A comment claiming a symbol is not read yet ("nothing reads this yet", "no reader
+-- yet", "do not add a reader") speaks of the whole file and expires when a reader
+-- lands.  This rule tests the claim: the subject must occur in no code line of the
+-- file other than its own definition.
 --
 -- The SUBJECT is, in order: the identifier the claim names in backticks right
 -- after "reads" (the claim names its subject in backticks); for a trailing comment, the field or
@@ -69,11 +67,9 @@ rule =
 -- an assignment target (`x := …`).  Double-quoted spans are removed before the
 -- phrase test, so a retraction that quotes the old claim is not a claim.
 --
--- Deliberately NOT matched: the backward-looking form ("inert BECAUSE x was
--- reverted", "MEASURED constant-True").  Those carry their own evidence and do not
--- expire; each one in the tree stopped a deletion that a body-only reading would
--- have licensed.  The defect this rule fixes is the grammatical form, not the
--- practice of recording inertness.
+-- A comment that gives a reason in the past or the present ("constant because x is")
+-- is not matched: it does not expire.
+
 rulePromissoryReader : StdlibIndex ->
   String ->
   FileFacts ->
@@ -86,24 +82,37 @@ rulePromissoryReader _ path facts _ _ =
     (promissoryFinding path codeLines)
     (promissoryClaims (factCommentBlocks facts))
 
--- Blocks whose (quote-stripped, lowercased) text makes a promissory claim, as
--- (claim line, its raw text, the block).
-promissoryClaims : List CommentBlock -> List (Int, String, CommentBlock)
+-- A claim: the line it stands on, its raw text, and the comment block it is in.
+data Claim = Claim {
+  claimLine : Int,
+  claimText : String,
+  claimBlock : CommentBlock,
+}
+
+-- Blocks whose (quote-stripped, lowercased) text makes a promissory claim.
+promissoryClaims : List CommentBlock -> List Claim
 promissoryClaims blocks = flatMap promissoryClaimOf blocks
 
-promissoryClaimOf : CommentBlock -> List (Int, String, CommentBlock)
+promissoryClaimOf : CommentBlock -> List Claim
 promissoryClaimOf b =
   if not (mayBePromissory (stringToLower b.blockText)) then
     []
   else
     let lines = splitNl b.blockText
     match promissoryLine lines 0
-      Some (i, l) => [(b.blockFirst + i, l, b)]
+      Some (i, l) =>
+        [Claim { claimLine = b.blockFirst + i, claimText = l, claimBlock = b }]
       None =>
         -- a claim wrapped across lines: test the block as one line
         let joined = joinWith " " lines
         if isPromissoryText (stringToLower (stripQuoted joined)) then
-          [(b.blockFirst, joined, b)]
+          [
+            Claim {
+              claimLine = b.blockFirst,
+              claimText = joined,
+              claimBlock = b,
+            },
+          ]
         else
           []
 
@@ -168,14 +177,15 @@ stripQuoted s =
   replaceAll pairedQuoteRe " " truncated
 
 -- The subject of a claim, per the header's order.
-claimSubject : Array String -> (Int, String, CommentBlock) -> Option String
-claimSubject codeLines (line, text, b) = match backtickedAfterReads text
-  Some n => Some n
-  None =>
-    if b.blockTrailing then
-      declaredNameOf (codeLineAt codeLines line)
-    else
-      nextDeclaredName codeLines (b.blockLast + 1)
+claimSubject : Array String -> Claim -> Option String
+claimSubject codeLines (Claim { claimLine, claimText, claimBlock }) =
+  match backtickedAfterReads claimText
+    Some n => Some n
+    None =>
+      if claimBlock.blockTrailing then
+        declaredNameOf (codeLineAt codeLines claimLine)
+      else
+        nextDeclaredName codeLines (claimBlock.blockLast + 1)
 
 -- The backticked subject: the identifier right after "reads `" in the claim.
 backtickedAfterReads : String -> Option String
@@ -233,10 +243,7 @@ isIdentChar : Char -> Bool
 isIdentChar ch = isAlnum ch || ch == '_' || ch == '\''
 
 -- The finding: a claim whose subject has a reader.
-promissoryFinding : String ->
-  Array String ->
-  (Int, String, CommentBlock) ->
-  List Finding
+promissoryFinding : String -> Array String -> Claim -> List Finding
 promissoryFinding path codeLines claim = match claimSubject codeLines claim
   None => []
   Some subject =>
@@ -247,19 +254,15 @@ promissoryFinding path codeLines claim = match claimSubject codeLines claim
     else
       []
 
-readerFinding : String ->
-  String ->
-  (Int, String, CommentBlock) ->
-  List Int ->
-  List Finding
+readerFinding : String -> String -> Claim -> List Int -> List Finding
 readerFinding _ _ _ [] = []
-readerFinding path subject (line, _, _) (firstReader :: more) = [
+readerFinding path subject claim (firstReader :: more) = [
   Finding {
     rule = ruleNamePromissoryReader,
     message =
       "comment claims nothing reads `\{subject}` yet, but it is read on line \{firstReader}\{readerCountSuffix (listLen more)}. Restate the claim as what is measured today, or delete it",
     severity = SevWarning,
-    loc = Some (lineLoc path line),
+    loc = Some (lineLoc path claim.claimLine),
     fix = noFix,
   },
 ]

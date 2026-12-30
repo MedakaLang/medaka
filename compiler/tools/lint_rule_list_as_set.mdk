@@ -80,6 +80,7 @@ import tools.lint_scope.{BinderKind(..), FileScopes, binderOf}
 import tools.lint_shared.{
   appArgsOf, firstLoc, ruleNameListAsSet, tyHeadName, unwrapLoc, varSite
 }
+import tools.lint_signature.{topSigPairL}
 
 export
 rule : Rule
@@ -161,16 +162,11 @@ helperTable : FileScopes ->
   M.Map String (List Def) ->
   M.Map String Helper
 helperTable scopes decls defs =
-  let sigs = M.fromList (flatMap sigOf decls)
+  let sigs = M.fromList (flatMap topSigPairL decls)
   let entries = M.entries defs
   let searches = M.fromList (flatMap (searchEntry scopes sigs) entries)
   let rd = Reader scopes searches
   M.fromList (flatMap (helperEntry rd searches) entries)
-
-sigOf : Decl -> List (String, Ty)
-sigOf (DTypeSig _ name ty _) = [(name, ty)]
-sigOf (DAttrib _ d) = sigOf d
-sigOf _ = []
 
 helperEntry : Reader ->
   M.Map String Helper ->

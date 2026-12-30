@@ -36,6 +36,7 @@ import tools.lint_shared.{
   exprRuleEditVisitors,
   isEVarNamed,
   isFalseLit,
+  isIdentityArm,
   isNilPCon,
   isTrueLit,
   matchSpan,
@@ -76,12 +77,6 @@ rule =
 -- which `run` forces on first use.
 call1 : String -> Expr -> Expr -> Expr
 call1 fn arg scrut = EApp (EApp (EVar fn) arg) scrut
-
--- `Some x => x` / `Ok x => x`: the success arm hands its payload back.
-isIdentityArm : String -> Pat -> Expr -> Bool
-isIdentityArm ctor (PCon c _ [PVar x _ _]) body =
-  c == ctor && isEVarNamed x body
-isIdentityArm _ _ _ = False
 
 -- `panic m` with a movable message.
 panicMessage : FileFacts -> Expr -> Option Expr

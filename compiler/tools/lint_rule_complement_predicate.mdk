@@ -56,7 +56,6 @@ rule =
 -- `q`, rewritten to `q args…` (the args carried verbatim).  Curated BIDIRECTIONAL
 -- pairs only — the complement must actually exist:
 --   isEmptyL ↔ isNonEmptyL   (compiler `support/util.mdk`)
---   isEmptyList ↔ isNonEmptyList  (a List helper pair some modules define locally)
 --   isSome ↔ isNone          (prelude `core.mdk`)
 --   isOk ↔ isErr             (prelude `core.mdk`)
 -- Matches the `not` prelude-fn form only (see `notArgOf`).  Purely syntactic —
@@ -70,8 +69,6 @@ complementExcl name = name == "isNonEmptyL" || name == "isNonEmptyList"
 complementOf : String -> Option String
 complementOf "isEmptyL" = Some "isNonEmptyL"
 complementOf "isNonEmptyL" = Some "isEmptyL"
-complementOf "isEmptyList" = Some "isNonEmptyList"
-complementOf "isNonEmptyList" = Some "isEmptyList"
 complementOf "isSome" = Some "isNone"
 complementOf "isNone" = Some "isSome"
 complementOf "isOk" = Some "isErr"

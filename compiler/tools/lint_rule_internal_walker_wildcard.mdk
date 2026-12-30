@@ -56,7 +56,8 @@ import tools.lint_index.{
 }
 import tools.lint_recursion.{spineOf}
 import tools.lint_shared.{
-  firstLoc, isCtorName, isName, mentionsVar, ruleNameWalkerWildcard, unwrapLoc
+  firstLoc, isCtorName, isCtorRef, isEVarNamed, isName, mentionsVar,
+  ruleNameWalkerWildcard, unwrapLoc
 }
 
 export
@@ -270,7 +271,7 @@ clauseRecurses name k (FunClause ps body) = match get k ps
 
 forwards : String -> Expr -> Bool
 forwards name e = match spineOf e []
-  (hd, args) => isVar name hd && isNonEmptyL args && allList isName args
+  (hd, args) => isEVarNamed name hd && isNonEmptyL args && allList isName args
 
 varsOfPats : List Pat -> List String
 varsOfPats pats = flatMap varOfPat pats
@@ -347,13 +348,8 @@ wildAt : Pat -> Expr -> List String -> Bool
 wildAt PWild body inputs = constantOrInput inputs body
 wildAt (PVar n _ _) body inputs =
   constantOrInput inputs body
-    && (startsWith "_" n || not (mentionsVar n body) || isVar n body)
+    && (startsWith "_" n || not (mentionsVar n body) || isEVarNamed n body)
 wildAt _ _ _ = False
-
-isVar : String -> Expr -> Bool
-isVar n e = match unwrapLoc e
-  EVar v => v == n
-  _ => False
 
 -- A literal, a constant constructor (also applied to constants), an empty list,
 -- a tuple of constants, or one of the input names.
@@ -367,14 +363,9 @@ constantOrInput inputs e = match unwrapLoc e
   ETuple es => allList (constantOrInput inputs) es
   EUnOp "-" x _ => constantOrInput [] x
   EApp _ _ => match spineOf e []
-    (hd, args) => ctorHead hd && allList (constantOrInput []) args
+    (hd, args) => isCtorRef hd && allList (constantOrInput []) args
   -- Bound: only the forms above can be a constant; any other expression computes, so the wildcard names no constructor.
   -- lint-disable-next-line rule-walker-wildcard
-  _ => False
-
-ctorHead : Expr -> Bool
-ctorHead e = match unwrapLoc e
-  EVar v => isCtorName v
   _ => False
 
 -- ── the message ──────────────────────────────────────────────────────────────

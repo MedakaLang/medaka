@@ -24,6 +24,7 @@ import tools.lint_core.{
   factDeclLocs,
 }
 import tools.lint_shared.{
+  isEVarNamed,
   isStdlibFile,
   ruleNameDerivable,
   tyHeadName,
@@ -129,15 +130,10 @@ comparesFields [] _ = False
 
 comparesVars : String -> String -> String -> Expr -> Bool
 comparesVars method x y e = match stripLocE e
-  EBinOp "==" a b _ => method == "eq" && isVar x a && isVar y b
+  EBinOp "==" a b _ => method == "eq" && isEVarNamed x a && isEVarNamed y b
   EApp f b => match stripLocE f
-    EApp g a => isVar method g && isVar x a && isVar y b
+    EApp g a => isEVarNamed method g && isEVarNamed x a && isEVarNamed y b
     _ => False
-  _ => False
-
-isVar : String -> Expr -> Bool
-isVar x e = match stripLocE e
-  EVar n => n == x
   _ => False
 
 -- A constructor pattern whose arguments are all plain variables.
