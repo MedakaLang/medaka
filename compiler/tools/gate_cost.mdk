@@ -1,33 +1,12 @@
-{- gate_cost.mdk — the per-gate cost baseline reader (#2178, epic #2182).
+{- gate_cost.mdk — reads `test/gate_cost_baseline.json`, the measured cost of each
+   gate, which `test/gate_cost_ingest.sh` writes from the timing reports of CI runs.
 
-   `test/gate_cost_baseline.json` (S-1, schema `gate-cost-baseline/1`) is a
-   GENERATED file: `test/gate_cost_ingest.sh` folds `test/run_gates.sh`'s
-   per-gate timing reports from unnarrowed CI runs into it, keeping a lower
-   median of up to nine retained samples per gate.  This module is the
-   read side — the balancer's only input besides the registry itself.
-
-   ⚠️ **THE JOIN KEY IS NOT THE REGISTRY'S `name`.**  This is the one fact that
-   makes an otherwise obvious join silently wrong, so it lives here with the
-   reader rather than in the caller.
-
-   The baseline is keyed by `run_gates.sh`'s OWN gate label (gate_name,
-   `test/run_gates.sh:149-151`), which it derives from the gate SCRIPT PATH:
-   drop `.sh`, turn every `/` into `_`, then drop a leading `test_`.  For the
-   ~119 gates under `test/` that is the identity on their registry name
-   (`test/diff_compiler_lexer.sh` -> `diff_compiler_lexer`), which is exactly
-   why the mismatch hides: it is invisible on 149 of the 202 schedulable
-   entries and only bites the 53 that live outside `test/`, where the registry
-   name keeps its slashes (`sqlite/test/select_oracle`) and the baseline key
-   does not (sqlite_test_select_oracle).
-
-   Joining on `name` therefore does not FAIL — it silently reports "no cost"
-   for all 53, including every gate on the `pds` row and 24 of `eval`'s 60,
-   and a balancer would then pack a 949-second gate as if it were free.  So:
-   join on `baselineKey g.run`, and treat a miss as a hard error, never a zero.
-
-   Verified against the committed baseline: `baselineKey` over the 202
-   non-`other-job` entries' `run` fields is a bijection onto the baseline's 202
-   gate names — 0 missing, 0 duplicate keys, 0 unused baseline rows. -}
+   A row's key is the label `test/run_gates.sh` gives the gate, made from the path
+   of its script (`baselineKey`), and not the registry's `name`.  The two are equal
+   for a gate directly under `test/` and differ for every other: the registry has
+   `sqlite/test/select_oracle` where the baseline has sqlite_test_select_oracle.
+   So a join on `name` finds no cost for those gates; join on
+   `baselineKey g.run`, and treat a miss as an error, never as a cost of zero. -}
 
 import json.{Json(..), asArray, asBool, asInt, asString, get, parse}
 import support.util.{
@@ -40,48 +19,18 @@ import support.util.{
   testFileSuffix,
 }
 
-{- | One gate's measured cost.  `medianMs` is the baseline's `medianMs` —
-   the LOWER median of the retained raw samples, in milliseconds.  `samples`
-   is the baseline's own `"samples": N` count (S-4, #2178/#2207) — how many
-   raw measurements that median was taken over, so a reader (and, via
-   `balReport`, `medaka gate balance`'s own output) can see when a gate's
-   placement rests on thin evidence rather than having to go find the
-   baseline file and count.
+{- | One gate's measured cost.  `medianMs` is the lower median, in milliseconds, of
+   the samples kept, and `samples` how many it was taken over.
 
-   `ms` is those retained raw samples themselves, in the ingester's append
-   order (S-2, #2222).  The balancer does not SCORE from them — `costOf`
-   still returns `medianMs`, and the packing statistic is unchanged — but it
-   cannot state the statistic's out-of-sample error without them, because
-   every honest estimate of that error has to recompute the statistic from a
-   SUBSET of a gate's samples and score it against the sample left out.  A
-   `medianMs` alone can only be validated against the samples that defined
-   it, which is the in-sample residual that means nothing.
+   `ms` is those samples, in the order they were ingested.  The balancer schedules
+   by `medianMs` and reads `ms` to state how far off that is, which means taking the
+   median of some of a gate's samples and grading it by another (`balOosBlock`).
 
-   `sampleRuns` is WHICH RUN each of those samples came from — the same
-   length as `ms`, same order, one `runId` per element, and the empty string
-   where that is not recorded (FR-1, #2222 review S0-1).
-
-   ⚠️ IT EXISTS BECAUSE THE POSITION OF A SAMPLE DOES NOT IDENTIFY ITS RUN.
-   S-2 inferred the attribution instead of recording it: `ms[i]` was read as
-   "the sample from the i-th retained run" whenever a gate's `samples` equalled
-   the number of distinct runIds in `runs[]`.  That equality is a COINCIDENCE,
-   not an invariant.  `test/gate_cost_ingest.sh` trims `runs[]` by total ROW
-   count (`MAX_RUNS`, one row per `runId:runAttempt:shard`) and trims each
-   gate's `ms` by SAMPLE count (`MAX_SAMPLES`), independently, per gate;
-   nothing ties the two counters together.  A gate that failed one run and was
-   sampled in an older one lands back at the same COUNT with the wrong
-   ALIGNMENT, and a leave-one-run-out fold computed off it grades one run's
-   estimate against another run's measurement — silently, at exit 0.  So the
-   attribution is now carried, not derived, and a sample without it is
-   UNATTRIBUTED rather than positionally guessed.
-
-   ⚠️ THE FIELD IS OPTIONAL ON READ, AND LEGACY SAMPLES STAY UNATTRIBUTED.
-   Every baseline written before FR-1 lacks it, and the provenance of those
-   samples is not recoverable from the file — it was never written down.
-   Backfilling them by position would be exactly the inference this field
-   removes, so a missing `sampleRuns` parses as all-empty (every sample
-   unattributed) and the reader that needs attribution reports that it has
-   none rather than inventing it. -}
+   `sampleRuns` is the `runId` each of those samples came from, in the same order,
+   or the empty string where the file does not say.  The place of a sample does not
+   give its run: the ingester trims `runs[]` by rows and each gate's `ms` by samples,
+   so the i-th sample need not be the i-th run's.  A file without the field reads as
+   all empty, and a reader that needs the run says it has none. -}
 public export data GateCost = GateCost {
   name : String,
   medianMs : Int,
@@ -395,49 +344,17 @@ parseOracleCosts src = match parse src
 
 -- ── The packing statistic (S-2, #2222) ──────────────────────────────────────
 
-{- | The single number a balancer schedules a gate by, computed from that
-   gate's retained raw samples: the LOWER MEDIAN.
+{- | The number the balancer schedules a gate by: the lower median of its samples.
 
-   ⚠️ THIS IS THE INCUMBENT STATISTIC, RETAINED ON A MEASUREMENT — not kept by
-   default.  Four candidate families were compared out-of-sample and the
-   median won; the full table, protocol and derivation live in
-   `docs/ops/GATE-REGISTRY-DESIGN.md` §8, and `medaka gate balance` prints the
-   retained statistic's own error on every run (`balOosBlock`).  The short
-   version, because the shape of the answer is easy to get backwards:
+   A median is low on average, since of an even count it takes the lower of the two
+   middle samples.  It is kept because it does not follow a single wild sample, and
+   one gate's hiccup of fifty times its cost would fill a whole row; the comparison
+   with the other statistics tried is in `docs/ops/GATE-REGISTRY-DESIGN.md` §10.
+   Its error is reported (`balOosBlock`) and not corrected by a factor, which would
+   be right for one count of samples only.
 
-     * On CENTRAL tendency every alternative beats the median.  It is
-       systematically LOW — measured leave-one-run-out bias -12.6% on a row's
-       predicted total — because the lower median of an even sample count is
-       the lower of the two central samples.
-     * On the TAIL the median wins, and that is the axis a packer is
-       scheduling on.  One gate in the committed baseline
-       (pds_test_repo_vectors, `ms` = [948919, 14082, 18725]) carries a
-       50.7x hiccup sample.  At the baseline's own sample count the median
-       prices it at 18725ms — the only candidate that gets it right.  The
-       mean says 327242 (17x), the max says 948919 (50x), and
-       `median + 0.25*spread` says 252434 (13x).  A 949-second misprice on
-       one gate is enough to dominate an entire row.
-
-   ⚠️ The -12.6% is S-2's DATED measurement, not a figure re-derived here: it was
-   taken under the positional run attribution FR-1 replaced with a recorded one
-   (`GateCost.sampleRuns`), so `balOosBlock` reports "not derivable" until enough
-   attributed ingests have landed to re-take it.  The CHOICE of statistic does not
-   rest on that alignment — the pds_test_repo_vectors outlier pricing above is a
-   fact about one gate's samples, whichever run each came from — but the percentage
-   does.
-
-   So the -12.6% is the PRICE OF ROBUSTNESS, not a defect to correct: it is
-   reported (in the balancer's ordinary output, and here) rather than
-   cancelled by an uplift factor, because any such factor is a function of the
-   sample count it was fitted at and would over-correct at every other one.
-
-   `packStat` exists as a named function, rather than being implicit in the
-   ingester's awk, so the balancer can recompute the statistic over a SUBSET
-   of a gate's samples — which is exactly what stating an out-of-sample error
-   requires.  It agrees with `medianMs` by construction on any baseline the
-   current ingester wrote; `balOosBlock` counts and reports the rows where it
-   does not, so a future divergence between the two definitions is visible
-   rather than silent.
+   It agrees with `medianMs` on any file the ingester wrote, and `balOosBlock`
+   reports the rows where it does not.
 
    > packStat [7]
    7
@@ -477,29 +394,18 @@ costNth i (x :: xs)
 
 -- ── The gate-set digest (S-2, #2223) ────────────────────────────────────────
 
-{- | An order-independent digest of a set of baseline gate keys.
+{- | A digest of a set of baseline keys, the same in any order.
 
-   WHY A DIGEST AND NOT THE NAMES.  `balCalibStaleness` has to answer "is the
-   run this residual came from still describing the gate set that is committed
-   now?".  Comparing COUNTS answers a strictly weaker question — a rebalance
-   that swaps one gate for another leaves the count alone and the residual
-   silently uncomparable (#2223).  Recording each row's gate NAMES would
-   answer it exactly, but a 63-gate row is ~1.5kB of JSON on a line, in a
-   committed file whose readability is the entire argument for it existing.
-   A digest is 10 characters and answers the same question.
+   It says whether a recorded run measured the gates a row holds now
+   (`balCalibStaleness`).  A count would miss one gate exchanged for another, and
+   the names would put a long line in a file people read.
 
-   The sum makes it order-independent, which is required: `run_gates.sh`
-   reports gates in pattern-resolution order and the registry lists them in
-   enrolment order, and those are not the same order.
+   The order is ignored because `run_gates.sh` reports the gates as its patterns
+   resolve and the registry lists them as enrolled.
 
-   ⚠️ Its ONLY consumer is a staleness annotation, so a collision costs a
-   missing annotation, never a wrong assignment — 31 bits is ample and no
-   cryptographic property is wanted.  The mirror implementation is
-   `_digest`/`_h` in `test/gate_cost_ingest.sh`; the two must agree
-   byte-for-byte on ASCII, which is all a gate key can contain (it is derived
-   from a repository path).  A non-ASCII key would hash differently in awk,
-   which shows up as a permanent [STALE] annotation — loud and wrong in the
-   safe direction, never a silently absent one. -}
+   Only that annotation reads it, so a collision costs a missing "[STALE]".
+   `_digest` in `test/gate_cost_ingest.sh` is the same function in awk, and the two
+   agree on ASCII, which is all a repository path here holds. -}
 export
 gateSetDigest : List String -> Int
 gateSetDigest ns = gateSetDigestGo ns 0
@@ -534,35 +440,21 @@ gateNameHashGo a i0 n hash0 = go i0 hash0
 costHashMod : Int
 costHashMod = 2147483647
 
--- ── Reading the `runs[]` provenance rows (#2208) ────────────────────────────
+-- ── The recorded runs ───────────────────────────────────────────────────────
 --
--- `runs[]` is a DIFFERENT axis from `gates[]`: one entry per CI row (shard
--- run), not per gate, keyed `"<runId>:<runAttempt>:<shard>"`.  Since S-1 it
--- also carries the row's own `jobs` (outer worker count), `parallel`
--- (whether the fan-out ran concurrently), and `rowElapsedMs` (the row's own
--- wall clock, spanning its whole `xargs -P $JOBS` fan-out) — all four
--- OPTIONAL, since a run ingested before this field existed has none of them
--- and must read as "unknown", never as a false 0/zero-cost.  `gates` (F-2,
--- #2178 review S2-1) is the fourth: the number of gates that shard's
--- registry had AT INGEST TIME, which lets a reader tell whether a later
--- rebalance moved gates on or off the row since — see `balCalibLine`.
--- `gatesDigest` (S-2, #2223) is the fifth, and exists because the fourth
--- answers a strictly weaker question than it looks like it does: a rebalance
--- that moves one gate OFF a row and another ON leaves `gates` unchanged, so a
--- count comparison reports "not stale" for a residual that is calibrating
--- against a gate set which no longer exists.  The digest is `gateSetDigest`
--- over that row's baseline keys at ingest time, and it catches the swap.
+-- `runs[]` has one entry per CI row and run, keyed "<runId>:<runAttempt>:<shard>".
+-- Everything but the key is optional, since older entries lack it, and an absent
+-- field is unknown, never zero:
 --
--- `jobWallMs` is the Actions job's own started_at -> completed_at for that
--- shard's matrix job, which `run_gates.sh` cannot measure from inside it; the
--- collector adds it from the Actions API.  It is optional for the same reason
--- as the rest, and absent reads as "not gradeable", never as a 0 ms job.
+--   jobs          how many gates the row ran at once
+--   parallel      whether it ran them at once at all
+--   rowElapsedMs  the wall clock of the row's `run_gates.sh`
+--   jobWallMs     the wall clock of the row's Actions job, from the Actions API
+--   gates         how many gates the row held at ingest
+--   gatesDigest   `gateSetDigest` of those gates
 --
--- `jobs` (via `balJobsFor`/`balJobsIsFallback`) and `rowElapsedMs` and
--- `jobWallMs` (via `balCalibLine`) ARE consumed by the balancer today; `parallel`, `gates` and
--- `gatesDigest` are read but only for the calibration/staleness report, never
--- the score itself.  See `test/gate_cost_baseline.json`'s own header note and the
--- module's own doc-comment above for why the file exists at all.
+-- `jobs` and `parallel` decide how a row is modelled (`balJobsFor`); the others are
+-- read only by the calibration report (`balCalibLine`, `balJobLine`).
 
 {- | One `runs[]` provenance row. -}
 public export data RunRecord = RunRecord {
