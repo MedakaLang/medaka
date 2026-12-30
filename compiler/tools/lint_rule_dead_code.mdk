@@ -28,6 +28,7 @@ import tools.lint_shared.{
   dedupeNamesLoc,
   nameSetOf,
   ruleNameDeadCode,
+  topDefNameL,
 }
 
 export
@@ -121,12 +122,7 @@ privateDefLocs facts prog =
   dedupeNamesLoc
     (filterList
       (candidatePair exported)
-      (flatMap allDefNameL (factDeclLocs facts)))
-
-allDefNameL : (Decl, Option Loc) -> List (String, Option Loc)
-allDefNameL (DFunDef _ name _ _ _ _, loc) = [(name, loc)]
-allDefNameL (DAttrib _ d, loc) = allDefNameL (d, loc)
-allDefNameL _ = []
+      (flatMap topDefNameL (factDeclLocs facts)))
 
 candidatePair : HashMap String Unit -> (String, Option Loc) -> Bool
 candidatePair exported (n, _) = isOrdinaryIdent n && not (has n exported)
@@ -261,8 +257,8 @@ identTokGo cs n i0 = go i0
 
 -- `Array Char` slice re-encoded straight to `String`, O(j - i).  `stringSlice`
 -- takes a CODEPOINT index and rescans from the string's start to convert it to
--- a byte offset (`mdk_utf8_byte_offset`), which made `identTokGo` O(decl-
--- length^2) over a long declaration (#1032).  `cs` is already an `Array Char`
+-- a byte offset (`mdk_utf8_byte_offset`), which is quadratic over a long
+-- declaration.  `cs` is already an `Array Char`
 -- here, so slicing it directly and re-encoding with `stringFromChars` costs
 -- only the token's own length, not the whole prefix.
 charsSlice : Array Char -> Int -> Int -> String

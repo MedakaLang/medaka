@@ -12,7 +12,7 @@ import frontend.ast.{
   effAtomSurface,
   qualifierSource,
 }
-import hash_map.{HashMap, new, insertInPlace}
+import hash_map.{HashMap, fromList}
 import support.util.{dedup, escStr, joinWith, reverseL, sortUniqS}
 import tools.lint_shared.{tyVarsOf}
 
@@ -22,17 +22,10 @@ import tools.lint_shared.{tyVarsOf}
 -- this only fixes which one lint reads).
 export
 sigTyMapOf : List Decl -> HashMap String Ty
-sigTyMapOf prog =
-  let m = new ()
-  sigTyInto (reverseL (flatMap topSigPairL prog)) m
-  m
+sigTyMapOf prog = fromList (reverseL (flatMap topSigPairL prog))
 
-sigTyInto : List (String, Ty) -> HashMap String Ty -> Unit
-sigTyInto [] _ = ()
-sigTyInto ((n, t) :: rest) m =
-  insertInPlace n t m
-  sigTyInto rest m
-
+-- The name a declaration signs, with its type.
+export
 topSigPairL : Decl -> List (String, Ty)
 topSigPairL (DTypeSig _ name ty _) = [(name, ty)]
 topSigPairL (DAttrib _ d) = topSigPairL d

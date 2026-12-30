@@ -1,6 +1,5 @@
 -- lint rule rule-clone-type: a two-constructor `data` with Option's or Result's arities and no `impl`. Prefer the stdlib type.
 
--- ── rule: clone-type (#2566) ─────────────────────────────────────────
 -- The TYPE-level analogue of `rule-stdlib-reimpl`: a two-constructor `data`
 -- whose constructor arities are exactly `Option`'s (`None | Some a` -- 0 then 1)
 -- or `Result`'s (`Err e | Ok a` -- 1 and 1), declared in a file that writes no
@@ -15,14 +14,10 @@
 -- is not the combinator API this rule is about, so a derived-only type is still
 -- as impl-less as a bare one for this purpose.
 --
--- Arity cannot separate a clone from a two-variant DOMAIN sum that lands on the
--- same shape by coincidence (`Entry = File Path | Folder (List Path)` is
--- file-vs-folder, not failure-vs-success), and no syntactic test can: the
--- difference is what the variants MEAN.  A declaration a human has ruled on for
--- exactly that reason carries a `-- lint-disable-next-line rule-clone-type`
--- directly above it, so the exclusion sits at the declaration it exonerates and
--- binds to THAT declaration alone; a global list of names would exclude every
--- like-named type anywhere in the tree, including ones nobody has read.
+-- Arity cannot separate a clone from a domain type of two cases that has the same
+-- shape by chance (`Entry = File Path | Folder (List Path)`): the difference is
+-- what the cases mean.  Such a declaration carries a
+-- `-- lint-disable-next-line rule-clone-type` with its reason.
 
 import frontend.ast.{
   Loc(..), Ty(..), Variant(..), ConPayload(..), Decl(..), Field(..)

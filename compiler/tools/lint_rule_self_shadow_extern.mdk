@@ -41,13 +41,10 @@ rule =
     ruleSelfShadowExtern
     None
 
--- ── rule: self-shadow-extern (#266) ───────────────────────────────────────────
--- A top-level binding that UNCONDITIONALLY forwards to itself, with no branch that
--- could supply a base case.  The classic shape is an extern re-export written under
--- the SAME name — `stringLength s = stringLength s`, intending to forward to the
--- `stringLength` extern but in fact recursing into the local binding forever — and
--- its value-level sibling `x = x`.  Both typecheck with ZERO diagnostics and
--- stack-overflow at runtime (#266, the repo's #1 check-green/run-dies class).
+-- A top-level binding that forwards to itself with no branch that could supply a base
+-- case.  The usual shape is an extern re-export under the same name,
+-- `stringLength s = stringLength s`, which means the extern and calls itself; its
+-- value form is `x = x`.  Both typecheck and overflow the stack when run.
 --
 -- The predicate is extern-AGNOSTIC — decided from the raw AST alone:
 --   * NULLARY binding `x = <body>` fires iff `<body>` is EXACTLY the bare self

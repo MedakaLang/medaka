@@ -53,12 +53,10 @@ rule =
     rulePromissoryReader
     None
 
--- ── rule: promissory-reader (#2550) ───────────────────────────────────────────
--- A comment claiming a symbol is not read YET ("nothing reads this yet",
--- "no reader yet", "do not add a reader") is a negative about the whole file that
--- expires the moment a reader lands, and no other gate notices (#2550 has the
--- measured failure rate).  This rule asserts the claim: the subject must occur in
--- no code line of the file other than its own definition.
+-- A comment claiming a symbol is not read yet ("nothing reads this yet", "no reader
+-- yet", "do not add a reader") speaks of the whole file and expires when a reader
+-- lands.  This rule tests the claim: the subject must occur in no code line of the
+-- file other than its own definition.
 --
 -- The SUBJECT is, in order: the identifier the claim names in backticks right
 -- after "reads" (the claim names its subject in backticks); for a trailing comment, the field or
@@ -69,11 +67,9 @@ rule =
 -- an assignment target (`x := …`).  Double-quoted spans are removed before the
 -- phrase test, so a retraction that quotes the old claim is not a claim.
 --
--- Deliberately NOT matched: the backward-looking form ("inert BECAUSE x was
--- reverted", "MEASURED constant-True").  Those carry their own evidence and do not
--- expire; each one in the tree stopped a deletion that a body-only reading would
--- have licensed.  The defect this rule fixes is the grammatical form, not the
--- practice of recording inertness.
+-- A comment that gives a reason in the past or the present ("constant because x is")
+-- is not matched: it does not expire.
+
 rulePromissoryReader : StdlibIndex ->
   String ->
   FileFacts ->

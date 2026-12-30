@@ -626,13 +626,6 @@ export
 stdlibAnswersHold : StdlibIndex -> List Answer -> Bool
 stdlibAnswersHold (StdlibIndex ix) recorded = answersHold ix recorded
 
--- How many distinct exported NAMES the index carries (not declarations — a name
--- declared in two modules counts once).  0 means degraded, or an empty stdlib;
--- it is the number an entry point prints to say what it actually got.
-export
-stdlibIndexSize : StdlibIndex -> Int
-stdlibIndexSize (StdlibIndex ix) = listLen (stdlibValueNames ix)
-
 -- Every stdlib module declaring `name`, with the type each one declares, in
 -- stdlib-file order.  `[]` = not a stdlib export (or the index is degraded);
 -- more than one element = the name is ambiguous and the CALLER must decide.
@@ -663,10 +656,7 @@ export
 stdlibSigTextIn : StdlibIndex -> String -> String -> Option String
 stdlibSigTextIn idx modName name = map ppTy (stdlibSigIn idx modName name)
 
--- Every name the index knows, sorted.  `rule-stdlib-reimpl` generates its
--- candidate names from THIS rather than from a curated 15-name list, so the
--- rule cannot drift from the
--- stdlib the way a hand-written list does (#2248 Miss 2).
+-- Every name the index knows, sorted.
 export
 stdlibIndexNames : StdlibIndex -> List String
 stdlibIndexNames (StdlibIndex ix) = stdlibValueNames ix
@@ -696,9 +686,8 @@ public export data StdlibIndexError = StdlibIndexError {
   diagnostic : Diag,
 }
 
--- `public export` (not bare `data`) because a Directive is one of the four
--- things `medaka lint --cache` persists per file (#395): the cache round-trips
--- these values through its sexp codec, so tools/lint_cache.mdk needs the constructors.
+-- `public export` because `medaka lint --cache` stores a file's directives, so
+-- tools/lint_cache.mdk needs the constructors.
 -- `DScopeSpan a b` covers lines `a` to `b`: a next-line directive on a
 -- declaration's first line covers the whole declaration, so it reaches a finding
 -- located at an expression inside it.
@@ -715,30 +704,15 @@ public export data Directive =
   Directive Int DirScope (List String)
   deriving (Eq, Debug)
 
--- ── the per-clause floor blind spot (#2651) ────────────────────────────────────
--- A function written as several pattern clauses is several `DFunDef`s sharing
--- one name.  Judging the complexity floor on ONE clause's body meant a function
--- whose clauses are individually small never reached it, however faithfully the
--- whole set of them duplicated another file's — so a multi-clause recursion, the
--- commonest shape in this codebase, was the shape the rule could not see.
--- Clauses are therefore collected first and the floor ALSO applied to the
--- FUNCTION: complexities summed (`bodyComplexity` counts '(' in the sexp dump,
--- so the units are additive and nothing is re-serialized) and clause keys
--- concatenated in declaration order, so a function matches only when every
--- clause matches, in the same order.
+-- One clause of a top-level function as the duplicate-body rules read it: the text
+-- two equal clauses share (`lint_dup.clauseKey`), its size in nodes, and whether
+-- its body is data.
 --
--- The function grain does not subsume the clause grain, and emitting only the
--- former silently dropped every PARTIAL match: one clause of a multi-clause
--- function duplicating a whole single-clause function elsewhere, or two
--- multi-clause functions sharing some clauses but not all, produce unequal
--- aggregate keys however exactly the shared clauses coincide.  Both grains are
--- therefore emitted, each judged against the floor on its own terms.  A
--- single-clause function's two grains are the same occurrence, so the aggregate
--- is emitted only for a group of two or more clauses.
---
--- The occurrence tuple is what the duplicate-body rule's `DupOccs` summary
--- stores per file, and the aggregation happens strictly inside it, so a cached
--- run joins the identical occurrences a fresh run would.
+-- The clauses of one function are judged twice.  Alone, each clause that is large
+-- enough can match a clause of another file.  Together, their sizes are added and
+-- their keys joined in order, so a function of many small clauses is found when
+-- every clause matches.  Neither covers the other: two functions that share some
+-- clauses have unequal joined keys.  A function of one clause is judged once.
 public export data DupClause = DupClause {
   dcName : String,
   dcLine : Int,

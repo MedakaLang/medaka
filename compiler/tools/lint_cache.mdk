@@ -1,9 +1,5 @@
--- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache` (#395).
---
--- WHY.  The pre-commit hook runs `medaka lint compiler stdlib sqlite` on every
--- commit: ~6.8 s, parse-bound.  A typical commit touches 1–2 files, so ~99% of
--- that work re-lints files that did not change.  This module lets a run skip the
--- parse + rule pass for a file whose CONTENT is unchanged.
+-- compiler/tools/lint_cache.mdk — the on-disk cache behind `medaka lint --cache`:
+-- a run skips the parse and the rule pass for a file whose content is unchanged.
 --
 -- ── THE INVARIANT (hold every change in this file to it) ──────────────────────
 --   A miss is always safe.  A wrong hit is silent wrongness.
@@ -44,16 +40,10 @@
 -- index-reading rules.
 --
 -- ── SHARDS, NOT A BLOB ───────────────────────────────────────────────────────
--- One shard per source file, not one cache file: a typical commit changes 1–2
--- files, and a monolithic cache would pay the write for all of them every run,
--- while sharding makes it O(changed).  Shards are s-expressions read by the
--- cursor reader (`support/sexp_value`), which decodes about four times faster
--- than the JSON they replaced.  `structuralKey`s are stored exactly, never
--- hashed: hashing them would risk a false-duplicate report to save space.
---
--- Flags are deliberately NOT part of the key: `--only`/`--disable`/`--deny` are
--- pure post-filters (`applyFindingFilters`), so shards store PRE-filter findings
--- and every flag combination shares one cache.
+-- One shard per source file, so that a run writes only what changed.  A shard is an
+-- s-expression read by the cursor reader (`support/sexp_value`).  The keys a summary
+-- holds are stored whole, never hashed: two texts with one hash would be reported
+-- as a duplicate.
 
 import frontend.ast.{Loc(..)}
 import driver.diagnostics.{Severity(..)}

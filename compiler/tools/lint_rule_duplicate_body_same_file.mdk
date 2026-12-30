@@ -51,29 +51,19 @@ rule =
 -- O(bindings²) — and a file the size of `typecheck.mdk` has thousands of small
 -- one-line helpers (`ppTyAtom (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"`-
 -- shaped wrappers, single-arm forwarding accessors) whose bodies coincide by
--- sheer combinatorics, not because anyone copy-pasted anything.  The genuine
--- hazard this rule exists to catch (#602's `parseBracketBlock`/`indentedBody`)
--- is a multi-statement `do`-block, comfortably above this floor.
+-- sheer combinatorics, not because anyone copied anything.
 dupSameFileComplexityThreshold : Int
 dupSameFileComplexityThreshold = 20
 
--- ── per-file rule: duplicate-body, SAME FILE (#602) ─────────────────────────────
--- The cross-file duplicate-body rule is cross-file-only by construction (its `check`
--- takes every target file at once and requires ≥2 DISTINCT files per group) —
--- so two byte-identical top-level bodies in the SAME file (e.g. parser.mdk's
--- `parseBracketBlock`/`indentedBody`) were structurally invisible to it.  This
--- is the in-file counterpart: same structural key (`structuralKey`), its own
--- higher floor (`dupSameFileComplexityThreshold` + not-pure-data), but
--- grouped within ONE file's own decls instead of across the whole project.
--- Registered under the SAME rule name (`ruleNameDuplicateBody`) so
--- `--disable`/`--only`/`-- lint-disable-*` address both halves with one name.
+-- The counterpart within one file of the cross-file duplicate-body rule, which
+-- groups the bodies of two or more files.  It compares by the same key
+-- (`lint_dup.clauseKey`), under a higher floor, and is registered under the same
+-- name, so one name in `--disable`, `--only` or a directive covers both.
 --
--- It keys one CLAUSE at a time, so the multi-clause aggregation the cross-file
--- half gained above does not apply here: a multi-clause same-file duplicate is
--- still invisible, and a function whose clauses all match another's is reported
--- once PER CLAUSE rather than once.  Both are left as they are deliberately —
--- the same-file collision space is O(bindings²) (see the floor note above), so
--- widening this half needs an over-fire budget of its own.
+-- It compares one clause at a time.  A function whose clauses all match another's is
+-- reported once for each clause, and one whose clauses are all small is not
+-- reported: within a file every body meets every other, so joining the clauses
+-- would need a floor of its own.
 sameFileOccOfClause : DupClause -> List (String, Int, String)
 sameFileOccOfClause c =
   if c.dcCost >= dupSameFileComplexityThreshold && not c.dcPure then

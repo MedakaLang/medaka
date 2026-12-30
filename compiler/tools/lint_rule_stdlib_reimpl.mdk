@@ -8,6 +8,7 @@ import frontend.observed_decls.{isImport}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
 import support.util.{anyList, filterList, startsWith, endsWith, isEmptyL}
+import list.{findMap}
 import hash_map.{HashMap, get, has}
 import path as P
 import map.{Map}
@@ -67,65 +68,28 @@ rule =
     ruleStdlibReimpl
     None
 
--- ── rule: stdlib-reimpl (STYLE §7a) ───────────────────────────────────────────
--- A top-level definition that REIMPLEMENTS a stdlib export.  Two conjuncts, and
--- both are load-bearing (#2248 Miss 2, plus the measurements this rule was cut
--- from):
+-- A top-level definition that reimplements a stdlib export: its name relaxes onto
+-- the export's, and its declared signature equals the export's up to the names of
+-- type variables.
 --
---   RECALL comes from NAME RELAXATION.  Matching a hand-curated
---   15-name list EXACTLY makes listReverse / takeN / reverseList — the shapes
---   people actually write — invisible.  A candidate is any
---   top-level def whose name has some exported stdlib name (length >= 4, any
---   case) as a PREFIX or a SUFFIX that meets the rest of the name at a camelCase
---   word boundary (`relaxesOnto`).  An exact name match is just the
---   empty-remainder case, so nothing the old curated list caught is lost.
+-- The name relaxes when some exported stdlib name of four or more letters is a
+-- prefix or a suffix of it, in any case, meeting the rest at a camelCase word
+-- boundary (`relaxesOnto`), as listReverse and takeN do.  An equal name is the case of an
+-- empty rest.  The signature is a filter on those candidates and not a source of
+-- them: a great many unrelated functions share a signature.
 --
---   PRECISION comes from SIGNATURE EQUALITY.  Relaxation ALONE yields 1,866
---   candidates tree-wide, which is unshippable; requiring the def's DECLARED
---   signature to alpha-normalize-equal the stdlib export's DECLARED signature
---   takes that to 60, overwhelmingly genuine.  The filter is not decoration:
---   `initList : List a -> List a` relaxes onto `list.init`, whose real signature
---   is `List a -> Option (List a)`, and only the filter keeps that quiet.
+-- Both signatures are declared ones, a source `DTypeSig`'s `Ty`: `ppScheme` erases
+-- effect rows, and lint infers no type.  A definition with no signature is never
+-- reported, since its name alone is no evidence; `rule-missing-signature` covers it.
 --
--- The CONVERSE — signature equality as the CANDIDATE GENERATOR, with no name
--- relation at all — is MEASURED FALSE and must not be built here (it is what
--- `TYPE-AWARE-LINT-DESIGN.md` §7c describes): 940 net-new findings, 650 of them
--- ambiguous.  The signature is a FILTER on a name-relaxed set, never the set.
+-- A stdlib name may be declared by several modules with different signatures
+-- (`reverse`).  The rule fires when any one of them matches and names that module.
 --
--- Compare DECLARED signatures on both sides, never rendered SCHEMES.
--- `ppScheme` erases effect rows (32 of `stdlib/list.mdk`'s own 77 signatures
--- differ under it), and lint has no type environment to infer a scheme from in
--- any case.  Both sides here come from the same place — a source `DTypeSig`'s
--- `Ty` — the user's from this file, the stdlib's from `StdlibIndex`.
---
--- A def with NO declared signature therefore never fires.  That is deliberate,
--- not a hole: with nothing to compare against, all that is left is the name
--- relaxation, i.e. the 1,866-candidate rule above.  `rule-missing-signature` is
--- what covers an unsigned top-level binding.
---
--- AMBIGUITY.  A stdlib name is NOT unique — `reverse` is declared by three
--- modules with three different signatures (see `StdlibIndex`), and 55 of the 396
--- exported names are declared more than once.  So the rule fires when the def's
--- signature matches ANY ONE candidate for the relaxed name, and names the module
--- that matched: `listReverse : List a -> List a` selects `list.reverse` out of
--- the three rather than being defeated by whichever entry happened to be first.
---
--- Skip only the TRUE OWNER of a name, not every stdlib file: `stdlib/list.mdk`
--- defining `reverse` is the canonical definition the rule points other code
--- at, so it must not fire on itself — but `stdlib/toml.mdk` defining
--- listReverse does not OWN `list.reverse`, so a blanket "this path is under
--- stdlib/" skip would wrongly exempt it too (#2248 Miss 1).  Ownership is
--- decided per matched candidate, not per file: `path`'s own module
--- (`stdlibModuleOfFile`) is threaded through so a candidate whose module IS that
--- file is never offered as a match (`firstMatchingModule` below).
---
--- Ownership needs BOTH conjuncts.  A basename match alone is not ownership:
--- `/tmp/whatever/list.mdk` is not `stdlib/list.mdk`, and keying the exemption
--- on the basename ALONE re-created #2248 Miss 1 one level down — any file
--- anywhere named `list.mdk` became blanket-exempt from every `list` export.
--- So the linted file must ALSO actually be a stdlib file (`isStdlibFile`)
--- before it can own anything; outside stdlib the owner is `None` and no
--- candidate is ever skipped.
+-- The module that owns a name is not reported for it, and ownership is judged for
+-- each candidate: `stdlib/toml.mdk` defining listReverse does not own
+-- `list.reverse`.  The owner is the linted file's own module, which only a file of
+-- the stdlib has (`stdlibModuleOfFile`), so another project's `list.mdk` owns
+-- nothing.
 ruleStdlibReimpl : StdlibIndex ->
   String ->
   FileFacts ->
@@ -139,8 +103,7 @@ ruleStdlibReimpl idx path facts _ prog =
   let stem = stringToLower (P.stem path)
   let names = stdlibIndexNames idx
   let sigs = sigTyMapOf prog
-  -- every NAME this file itself declares in a type-ish namespace (#2327
-  -- finding 2) — see `localTyNamesL`.
+  -- the types, interfaces and effects this file declares (`localTyNamesL`)
   let locals = nameSetOf (flatMap localTyNamesL prog)
   let source = Source {
     clauses = clauseTable prog,
@@ -162,17 +125,11 @@ data Source = Source {
 clausesNamed : Source -> String -> List (List Pat, Expr)
 clausesNamed source name = optionOr [] (M.get name source.clauses)
 
--- ── homonym guard (#2327 finding 2) ───────────────────────────────────────────
--- `tyCanon` compares type constructors, constraint heads and effect labels by
--- BARE NAME — it has no resolver, so it cannot tell stdlib's `Set` from a `Set`
--- the linted file declares itself.  Without a guard, a file that defines its own
--- `data Set a` and an `insertSet : Ord a => a -> Set a -> Set a` alpha-matches
--- `set.insert` and is told to "use the stdlib version" — advice that is not
--- merely noisy but TYPE-INCORRECT, since the two `Set`s are unrelated types.
---
--- This is exactly the bare-name-across-modules hazard the stdlib INDEX is keyed
--- to avoid for stdlib VALUE names; it was never applied to the TYPE names inside
--- signature comparison.
+-- ── types of the same name ────────────────────────────────────────────────────
+-- `tyCanon` compares type constructors, constraint heads and effect labels by name
+-- alone, so it cannot tell the stdlib's `Set` from one the linted file declares.
+-- Without a guard an `insertSet : Ord a => a -> Set a -> Set a` over a file's own
+-- `Set` would be told to call `set.insert`, whose type is another.
 --
 -- The guard is declared-signature-only (no resolve/typecheck is available to a
 -- lint rule): if a candidate's own signature mentions a name this file declares
@@ -234,7 +191,7 @@ mentionsLocalTy locals ty = anyList (n => has n locals) (tyNamesOf ty)
 -- `locals` is the homonym guard (`localTyNamesL`): a signature naming a type,
 -- interface or effect this very file declares cannot be talking about stdlib's
 -- name of the same spelling, so it is skipped before comparison.
--- `source` is for the delegation exemption below (#2620): a plain forwarding
+-- `source` is for the delegation exemption below: a plain forwarding
 -- wrapper is not a reimplementation.
 reimplHit : StdlibIndex ->
   Option String ->
@@ -269,8 +226,7 @@ reimplHit idx ownMod stem names sigs locals source (name, loc) =
 -- A def that calls `stdName` as one part of a larger body builds on it rather
 -- than reimplementing it: `errorLines text = filter keep (lines text)` keeps
 -- only some of the lines.  The call must sit below the body's root, so a
--- forwarding call, a flipped one (`startsWithFlip s pre = startsWith pre s`,
--- the #2312 class) or one with a literal argument is still the stdlib
+-- forwarding call, a flipped one (`startsWithFlip s pre = startsWith pre s`) or one with a literal argument is still the stdlib
 -- function under another name.  A name the file defines itself is not the
 -- stdlib one, so a recursive `reverse` still reimplements `reverse`.  A
 -- wrapper that does no real work around the call (`count s + 0`) passes as
@@ -307,7 +263,7 @@ isModuleRef q = match stripELoc q
   EVar m => m /= "" && isUpperAscii (charAt 0 m)
   _ => False
 
--- ── delegation exemption (#2620) ────────────────────────────────────────────
+-- ── delegation exemption ───────────────────────────────────────────────────
 -- A delegation (`take n xs = List.take n xs`) reimplements nothing — it is a
 -- one-line forwarding wrapper, and the rule exists to flag DUPLICATED logic.
 -- Exempt iff `name`'s SOLE `DFunDef` clause applies a name this file imports
@@ -315,7 +271,7 @@ isModuleRef q = match stripELoc q
 -- ORDER they were declared — or the clause is a bare zero-param alias
 -- (`f = m.g`).  A multi-clause def is pattern-matching, not forwarding, so it
 -- never qualifies; an argument reorder (`f a b = g b a`) is deliberately NOT
--- exempt — the `listContains` flipped-twin class (#2312) is exactly
+-- exempt — a flipped twin of the stdlib's function is exactly
 -- what a naive "does the body call the stdlib name" check would wrongly wave
 -- through.
 isDelegationOf : Source -> String -> String -> String -> Bool
@@ -348,24 +304,11 @@ forwardsParams local ps body =
 -- "match".
 paramsMatchArgs : List Pat -> List Expr -> Bool
 paramsMatchArgs ps args = match (
-  allSome (paramNamesOf ps),
-  allSome (argNamesOf args),
+  traverse paramNameOf ps,
+  traverse argNameOf args,
 )
   (Some pns, Some ans) => pns == ans
   _ => False
-
--- `None` if any element of `xs` is `None`; otherwise `Some` of the unwrapped
--- values, in order.
-allSome : List (Option String) -> Option (List String)
-allSome [] = Some []
-allSome (None :: _) = None
-allSome ((Some x) :: rest) = map (x :: _) (allSome rest)
-
-paramNamesOf : List Pat -> List (Option String)
-paramNamesOf ps = map paramNameOf ps
-
-argNamesOf : List Expr -> List (Option String)
-argNamesOf args = map argNameOf args
 
 argNameOf : Expr -> Option String
 argNameOf e = match stripELoc e
@@ -379,13 +322,7 @@ argNameOf e = match stripELoc e
 -- [P-IMPORT-BINDS], binds no names at all).
 localNameForStdlib : List Decl -> String -> String -> Option String
 localNameForStdlib prog modName stdName =
-  firstJustL (localNameForStdlibInDecl modName stdName) prog
-
-firstJustL : (a -> Option b) -> List a -> Option b
-firstJustL _ [] = None
-firstJustL f (x :: rest) = match f x
-  Some y => Some y
-  None => firstJustL f rest
+  findMap (localNameForStdlibInDecl modName stdName) prog
 
 localNameForStdlibInDecl : String -> String -> Decl -> Option String
 localNameForStdlibInDecl modName stdName x0 = go x0
@@ -397,7 +334,7 @@ localNameForStdlibInDecl modName stdName x0 = go x0
 localNameForStdlibInPath : String -> String -> UsePath -> Option String
 localNameForStdlibInPath modName stdName (UseGroup path members) =
   if lastSegOf path == modName then
-    firstJustL (memberLocalIfOrigin stdName) members
+    findMap (memberLocalIfOrigin stdName) members
   else
     None
 localNameForStdlibInPath modName stdName (UseWild path) =

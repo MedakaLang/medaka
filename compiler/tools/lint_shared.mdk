@@ -16,7 +16,7 @@ import support.util.{
   contains, filterList, splitOnChar, joinWith, startsWith, listLen, anyList,
   joinNl, dedupBy, insertNames
 }
-import list.{drop, last, reverse, findMap, partition, take}
+import list.{drop, last, reverse, findMap, partition, take, zip}
 import array.{get as arrayGet}
 import string.{words, unwords, trim, trimLeft, lines}
 import support.path.{stripMdk}
@@ -287,12 +287,6 @@ stdlibModuleGo (seg :: rest) found =
     stdlibModuleGo rest found
 
 export
-zipDeclPos : List Decl -> List DeclPos -> List (Decl, DeclPos)
-zipDeclPos [] _ = []
-zipDeclPos _ [] = []
-zipDeclPos (d :: ds) (p :: ps) = (d, p) :: zipDeclPos ds ps
-
-export
 collectDirectives : List Comment -> List Directive
 collectDirectives cmts = flatMap (c => dirToList (parseDirective c)) cmts
 
@@ -306,8 +300,7 @@ declPosSpan p = (declPosLine p, declPosEndLine p)
 -- the clause's attributes: the two lines of a declaration's header.
 export
 signatureHeads : List Decl -> Positions -> List (Int, Int)
-signatureHeads prog pos =
-  headsOf (zipDeclPos (map bareDecl prog) (positionsDecls pos))
+signatureHeads prog pos = headsOf (zip (map bareDecl prog) (positionsDecls pos))
 
 headsOf : List (Decl, DeclPos) -> List (Int, Int)
 headsOf ((DTypeSig _ n _ _, p) :: rest@((DFunDef _ m _ _ (Loc _ l _ _ _) _, _) :: _)) =
@@ -459,7 +452,7 @@ nonEmptyStr n = n /= ""
 -- the non-ASCII spaces) — inputs here are
 -- lint-directive comment bodies, where a stray VT/FF is plausible source
 -- text and swapping to `trim` would silently change what counts as a
--- directive boundary. Kept intentionally; see #2349.
+-- directive boundary.
 export
 trimWs : String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
@@ -617,7 +610,7 @@ export
 ctorIsSingle : Oracle -> String -> Bool
 ctorIsSingle orc c = match oGetCtorSiblings orc c
   -- the constructor's OWN declaration's set, not a round trip through its
-  -- type's spelling, which two same-named types share (#3465)
+  -- type's spelling, which two same-named types share
   Some ctors => listLen ctors == 1
   None => False
 
@@ -658,7 +651,6 @@ topDefNameL (DAttrib _ d, loc) = topDefNameL (d, loc)
 topDefNameL _ = []
 
 -- keep the first (name, loc) per distinct name, preserving order
--- (#242: order-preserving dedup on the name key → shared support.util.dedupBy)
 export
 dedupeNamesLoc : List (String, Option Loc) -> List (String, Option Loc)
 dedupeNamesLoc xs = dedupBy fst xs
@@ -713,9 +705,7 @@ memberLocalIfOrigin stdName (UseMember origin _ _ alias) =
 
 export
 lastSegOf : List String -> String
-lastSegOf [] = ""
-lastSegOf [x] = x
-lastSegOf (_ :: rest) = lastSegOf rest
+lastSegOf segments = optionOr "" (last segments)
 
 -- an `EVar x` leaf (under any ELoc wrapper)
 export
@@ -792,7 +782,7 @@ detApply det e = optionOr e (det e)
 -- any node of any body the dispatch walk reaches (clause, impl method, interface
 -- default, test, prop, let-group binding), skipping bodies whose owner name the
 -- exclusion predicate rejects.  `mkFinding loc rewritten` builds the rule's
--- message from the rewritten node; `loc` is the hit's own location (#649), the
+-- message from the rewritten node; `loc` is the hit's own location, the
 -- nearest `ELoc` enclosing it, else the declaration's.
 export
 exprRuleVisitors : (String -> Bool) ->
@@ -862,7 +852,7 @@ declBodyFix tests excl rw d0 = go d0
       if implMethodsBodyKey methods2 == implMethodsBodyKey methods then
         None
       else
-        -- #1110: record UPDATE — re-synthesising would reset the acquired identity.
+        -- An update, since a declaration built anew would lose its identity.
         Some [DImpl { d | methods = methods2 }]
     go (DTest pub name loc body)
       | tests = bodyFix (DTest pub name loc) rw body
@@ -926,11 +916,7 @@ declBodyHeads pick (DeclBody _ body) = collectHeads pick body
 -- `e` is a logical negation `not X`; return the negated operand `X`.  `not` parses
 -- to `EApp (EVar "not") X`.
 --
--- The `EUnOp "!"` arm is GONE (#1739 half A) and must not come back: `!x` is now
--- Ref-DEREFERENCE, so reading it as a negation would make every rule below rewrite a
--- cell read into boolean logic — `!r` would "simplify" to something that no longer
--- reads the Ref at all.  That is a silent-wrongness rewrite, and `--fix` would apply
--- it unprompted.  `not` is the sole boolean negation.
+-- `!x` is no negation: it reads a `Ref`.
 export
 notArgOf : Expr -> Option Expr
 notArgOf (EApp hd x) = if isEVarNamed "not" hd then Some x else None
@@ -1056,6 +1042,20 @@ replaceNodeFix applicability message ctx e rewritten =
 export
 isCtorName : String -> Bool
 isCtorName n = spellingNs n == NsCtor
+
+-- A constructor or a module qualifier standing alone.
+export
+isCtorRef : Expr -> Bool
+isCtorRef e = match unwrapLoc e
+  EVar n => isCtorName n
+  _ => False
+
+-- `C x => x`: the arm hands the payload of `C` back.
+export
+isIdentityArm : String -> Pat -> Expr -> Bool
+isIdentityArm ctor (PCon c _ [PVar x _ _]) body =
+  c == ctor && isEVarNamed x body
+isIdentityArm _ _ _ = False
 
 -- Whether `e` can be passed where a lazily evaluated arm stood without changing
 -- when it is evaluated or whether it is: a literal, a constructor, or a name

@@ -1,13 +1,10 @@
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
--- behind `medaka lint --baseline` / `--write-baseline` (#2619), and the
--- hand-written path exemption table behind `--exempt` (last section).
+-- behind `medaka lint --baseline` / `--write-baseline`, and the hand-written path
+-- exemption table behind `--exempt` (last section).
 --
--- WHY.  `.githooks/pre-commit`'s `GATED_LINT_RULES` is a MAX RATCHET: a rule may
--- only be gated once the whole tree is at zero findings for it.  A rule whose
--- tree count is nonzero and not this sprint's to drain (`rule-stdlib-reimpl`)
--- therefore had no enforcement at all — it warned, and nothing stopped the count
--- from growing.  A baseline is the intermediate: the CURRENT per-file count is
--- pinned, a file may go down freely, and going UP is an error.
+-- A rule is gated outright only once the whole tree has no finding of it.  For the
+-- others the present count of each file is pinned: a file may go down freely, and
+-- going up is an error.
 --
 -- ── THE INVARIANT (hold every change in this file to it) ─────────────────────
 --   an unanswerable question is an error, never A PASS.
@@ -287,11 +284,16 @@ isBaselineText : String -> Bool
 isBaselineText text =
   trim text == "" || holds "[[entry]]" text || holds baselineTitle text
 
+holdsBaseline : String -> <IO> Bool
+holdsBaseline path = match readFile path
+  Ok text => isBaselineText text
+  Err _ => False
+
 -- [text] as the baseline [out], which replaces a baseline and nothing else.
 export
 writeBaseline : String -> String -> <IO> Result String Unit
 writeBaseline out text =
-  if fileExists out && not (any isBaselineText (readFile out)) then
+  if fileExists out && not (holdsBaseline out) then
     Err
       "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"
   else

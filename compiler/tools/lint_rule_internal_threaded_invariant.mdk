@@ -51,7 +51,7 @@ import tools.lint_scope.{FileScopes}
 import tools.lint_shared.{
   indentWidth,
   isCodeText,
-  isCtorName,
+  isCtorRef,
   isEVarNamed,
   mentionsVar,
   ruleNameThreadedInvariant,
@@ -519,16 +519,11 @@ consTail : Plan -> Expr -> Bool
 consTail plan (EBinOp "::" _ tl _) = isSelfApp plan tl
 consTail plan (e@(EApp _ _)) = match spineOf e []
   (hd, args) =>
-    isCtorHead hd
+    isCtorRef hd
       && (match last args
         Some a => isSelfApp plan a
         None => False)
 consTail _ _ = False
-
-isCtorHead : Expr -> Bool
-isCtorHead e = match unwrapLoc e
-  EVar c => isCtorName c
-  _ => False
 
 isSelfApp : Plan -> Expr -> Bool
 isSelfApp plan e = match spineOf e []

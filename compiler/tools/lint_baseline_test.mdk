@@ -1,23 +1,11 @@
 -- Sibling test module for `compiler/tools/lint_baseline.mdk`.
 --
--- A `*_test.mdk` file lives beside its subject and is NOT compiler source: it
--- is excluded from the two build fingerprints and from the snapshot corpus,
--- so adding or editing one never makes `./medaka` report itself stale and
--- never demands a golden. See AGENTS.md's `[P-TEST-SIBLING]`.
+-- The fail-closed shapes that `lint_baseline.mdk` names under its invariant: a
+-- missing file, malformed TOML, a duplicate row, a negative count, a missing `count`
+-- field, and a file with findings but no row.
 --
--- WHAT LIVES HERE: the six fail-closed shapes named in
--- `lint_baseline.mdk`'s own header comment (THE INVARIANT) — a missing file,
--- malformed TOML, a duplicate row, a negative count, a missing `count` field,
--- and a file with findings but no row for that (file, rule) — exercised
--- directly against the pure, already-exported parse/validation functions.
--- None of these six had any fixture/doctest/test coverage before this file;
--- all six were previously demonstrated only by hand, in a sprint report.
---
--- `readLintBaseline` itself is `<IO>` (it calls `readFile`), and `test`
--- bodies must reduce to a pure `Expectation` — so the "missing file" case
--- below exercises `missingBaselineErr`, the pure message-formatting helper
--- `readLintBaseline` delegates to on its `Err` arm, rather than calling
--- `readLintBaseline` on a real path.
+-- The missing file is tested through `missingBaselineErr`, the message
+-- `readLintBaseline` fails with, since a `test` body reads no file.
 
 import test.{expectEqual, expectTrue}
 import tools.lint_baseline.{

@@ -1012,12 +1012,7 @@ answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
 -- Whether `modId` is a file of the project, where the file's states say; `None`
 -- for a module they do not cover.
 localModState : ProjectIndex -> String -> Option Bool
-localModState (ProjectIndex _ _ _ states _) modId = lookupState modId states
-
-lookupState : String -> List (String, Bool) -> Option Bool
-lookupState _ [] = None
-lookupState modId ((m, present) :: rest) =
-  if m == modId then Some present else lookupState modId rest
+localModState (ProjectIndex _ _ _ states _) modId = lookup modId states
 
 -- What an answer is compared by when a cached finding is checked against
 -- today's index.  Rows are digested in the order returned, every field but the

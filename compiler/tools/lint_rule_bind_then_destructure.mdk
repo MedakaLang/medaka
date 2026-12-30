@@ -201,7 +201,7 @@ collapseTail orc host stmts =
 -- way as the host (`host`: the enclosing block's herald), contributes its
 -- own statements flattened into the outer block; anything else — including a
 -- `defer` block inside a `do` block or vice versa, whose statements bind through
--- a different interface family (#824) — becomes a final expr-statement.
+-- a different interface family — becomes a final expr-statement.
 bodyToStmts : Herald -> Expr -> List DoStmt
 bodyToStmts host e = match unwrapLoc e
   EDo d stmts => whenSameHerald host (heraldOf d) stmts e
