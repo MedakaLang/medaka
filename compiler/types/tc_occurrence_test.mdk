@@ -87,7 +87,8 @@ import types.tc_types.{
   ModuleCtx(..), ModuleMarking(..), GoalKind(..), Obligation(..),
   OblProjection(..), PendingEntry(..), Provenance(..), SiteKind(..), TcEnv(..),
   ValueScheme(..), siteFor, MethodReturnRequest, PredicateSlot, UObligation,
-  methodPredicateSlotsFor, GoalPayload(..), MethodTrackedInstantiation
+  methodPredicateSlotsFor, GoalPayload(..), MethodTrackedInstantiation,
+  MethodEntry(..)
 }
 import types.tc_grants.{clausesOf}
 import support.ordmap.{
@@ -230,8 +231,17 @@ methodReturnProbeOccurrence mctx row =
 export
 methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
 methodReturnProbeSpelling mctx row =
-  mctx.mcCells.methodAliasEntriesRef :=
-    niFromPairs [("make", (row.msrIface, row.msrTyparams, row.msrType, []))]
+  mctx.mcCells.methodAliasEntriesRef := niFromPairs [
+    (
+      "make",
+      MethodEntry {
+        meIface = row.msrIface,
+        meTyparams = row.msrTyparams,
+        meType = row.msrType,
+        meScope = [],
+      },
+    ),
+  ]
 
 methodRowTestConstraint : String -> String -> List Ty -> Constraint
 methodRowTestConstraint moduleId name args = Constraint {
@@ -1073,8 +1083,7 @@ test "an attributed interface gives no scheme row and is in the method env" =
       gctx
       [declEnvModule gctx 0 "foldable-test" [attributed]]
       emptyMethodEnv
-  let owner row = match row.mrEntry
-    (iface, typarams, _, _) => (iface.irName, typarams)
+  let owner row = (row.mrEntry.meIface.irName, row.mrEntry.meTyparams)
   expectAll [
     expectEqual
       0

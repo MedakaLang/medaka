@@ -110,7 +110,9 @@ import hash_map as HM
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert, omLookup
 }
-import frontend.ast.{SiblingPair}
+import frontend.ast.{
+  SiblingPair,
+}
 import frontend.visibility.{
   ExportView(..),
   directUnder,

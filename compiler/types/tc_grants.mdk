@@ -71,7 +71,12 @@ import types.effect_rows.{
   runtimeBoundLabels,
 }
 import types.repr.{
-  AuthResidual(..), Mono(..), Scheme(..), normalize, ppMonosShared, IfaceRef(..)
+  AuthResidual(..),
+  Mono(..),
+  Scheme(..),
+  normalize,
+  ppMonosShared,
+  IfaceRef(..),
 }
 import types.effect_bindings.{BindingSummary(..)}
 import frontend.ast.{

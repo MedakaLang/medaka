@@ -58,6 +58,7 @@ import types.tc_types.{
   RecDictApp(..),
   TcEnv,
   ValueScheme,
+  MethodEntry(..),
 }
 import types.tc_mono.{
   locSpanKey,
@@ -142,7 +143,13 @@ import types.evidence.{
 }
 import support.ordmap.{omLookup}
 import support.util.{
-  allList, contains, filterList, isEmptyL, isNonEmptyL, listLen, anyList
+  allList,
+  contains,
+  filterList,
+  isEmptyL,
+  isNonEmptyL,
+  listLen,
+  anyList,
 }
 import list.{get, zip, zipWith, lookup}
 import support.char.{isUpper}
@@ -1703,7 +1710,7 @@ recordImplObligation mctx x mono subst omitted
     mono
   | otherwise = match methodEntryHere mctx x
     None => mono
-    Some (iface, typarams, mty, _) =>
+    Some (MethodEntry { meIface = iface, meTyparams = typarams, meType = mty }) =>
       -- The goal carries [iface]'s identity, not only its name: the class a method
       -- occurrence demands is the interface that declares the method it resolved to
       -- (DICT section 8 I4).  Two modules may each declare a `Same`, and a goal posed
@@ -1989,7 +1996,7 @@ methodOmittedVars mctx name = match (
   argDispatchOf mctx name,
   methodEntryHere mctx name,
 )
-  (Some _, Some (_, typarams, mty, _)) => omittedParamVars mctx typarams mty
+  (Some _, Some entry) => omittedParamVars mctx entry.meTyparams entry.meType
   _ => []
 
 export

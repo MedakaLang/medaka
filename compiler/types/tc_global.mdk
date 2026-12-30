@@ -53,6 +53,8 @@ import types.tc_types.{
   ModuleCtx,
   PendingDictApp,
   siteFor,
+  CeMethod(..),
+  MethodTy(..),
 }
 import types.tc_mono.{
   allArrowEffs,
@@ -111,14 +113,41 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  aliasRow, moduleReaches, appliedKinds, tabNameLookup, builtinIfaceRef,
-  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
-  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt,
-  kindOfParams, declGradedScope, kindIsIndex, extendVars, ieRowIface,
-  sameIfaceDecl, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
-  ieRowTriple, ieScopedFor, ifaceTabKey, instRefMid,
-  methodLevelConstraintVarNames, openedHead, removeAllS, tyTabKey,
-  ieRowIfaceMatches
+  aliasRow,
+  moduleReaches,
+  appliedKinds,
+  tabNameLookup,
+  builtinIfaceRef,
+  ceLookupAt,
+  ceMethodTyAt,
+  ceRequiredAt,
+  ceRowIfaceName,
+  ceRowLoc,
+  ceRowMethods,
+  ceRowsOwnedBy,
+  ceRowSupers,
+  ceRowTyparams,
+  ceSlotKindsAt,
+  kindOfParams,
+  declGradedScope,
+  kindIsIndex,
+  extendVars,
+  ieRowIface,
+  sameIfaceDecl,
+  ieRowInst,
+  ieRowLoc,
+  ieRowOrd,
+  ieRowsAll,
+  ieRowsOwnedBy,
+  ieRowTriple,
+  ieScopedFor,
+  ifaceTabKey,
+  instRefMid,
+  methodLevelConstraintVarNames,
+  openedHead,
+  removeAllS,
+  tyTabKey,
+  ieRowIfaceMatches,
 }
 import types.tc_diag.{
   erredDuring,
@@ -139,8 +168,14 @@ import types.tc_decls_types.{
   reportMixedVariables, rowArgNamesIn, sigConstraintsOf
 }
 import types.tc_decls.{
-  declaredVarMonos, implHeadScope, methodSchemesPure, sigToSchemeTvsIn,
-  signatureNames, sigVarsForWith, tyConNamesInTy, SigScheme(..)
+  declaredVarMonos,
+  implHeadScope,
+  methodSchemesPure,
+  sigToSchemeTvsIn,
+  signatureNames,
+  sigVarsForWith,
+  tyConNamesInTy,
+  SigScheme(..),
 }
 import types.tc_solve_givens.{
   givenAnswers,
@@ -173,11 +208,22 @@ import types.tc_solve.{
   uOblArgs,
 }
 import types.tc_solve_check.{
-  callOblsWindow, callPredOf, checkWrittenContext, finalizeNumBoundary,
-  gateRefutes, goalResiduals, holdDeferredGoals, withKnownSupers,
-  numConstrainedIds, oblPredOf, registerImplRequires, rejectUndeterminedVectors,
-  rejectWithheldAmbiguity, reportUndeterminedNoImpl, reqWalkReported,
-  requirePredicateSlot
+  callOblsWindow,
+  callPredOf,
+  checkWrittenContext,
+  finalizeNumBoundary,
+  gateRefutes,
+  goalResiduals,
+  holdDeferredGoals,
+  withKnownSupers,
+  numConstrainedIds,
+  oblPredOf,
+  registerImplRequires,
+  rejectUndeterminedVectors,
+  rejectWithheldAmbiguity,
+  reportUndeterminedNoImpl,
+  reqWalkReported,
+  requirePredicateSlot,
 }
 import types.tc_effects.{
   DeclaredBy(..),
@@ -1540,9 +1586,9 @@ phantomMethodMsgs r =
 
 phantomMethodMsg : String ->
   List String ->
-  (String, Ty, List (String, List Kind)) ->
+  CeMethod ->
   List (Option Loc, String)
-phantomMethodMsg ifaceName typarams (mname, mty, _) =
+phantomMethodMsg ifaceName typarams (CeMethod { cmName = mname, cmType = mty }) =
   if isEmptyL typarams then
     []
   else if anyMember (tyVarNames mty) typarams then
@@ -1701,13 +1747,18 @@ inferDefaultMethod : TcEnv ->
   IfaceMethod ->
   Unit
 inferDefaultMethod env iface dscope typarams (IfaceMethod mname mty (Some (MethodDefault clauses)) _) =
-  inferDefaultClauses env iface (typarams, mty, dscope) mname clauses
+  let sig = MethodTy {
+    mtTyparams = typarams,
+    mtType = mty,
+    mtScope = dscope,
+  }
+  inferDefaultClauses env iface sig mname clauses
 inferDefaultMethod _env _ _ _ _ = ()
 
 -- Each clause is checked against the method's one signature, as an impl's clauses are.
 inferDefaultClauses : TcEnv ->
   IfaceRef ->
-  (List String, Ty, List (String, List Kind)) ->
+  MethodTy ->
   String ->
   List FunClause ->
   Unit
@@ -2093,12 +2144,12 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 inferMethodBody : TcEnv ->
   IfaceRef ->
   MethodBodyKind ->
-  (List String, Ty, List (String, List Kind)) ->
+  MethodTy ->
   String ->
   List Pat ->
   Expr ->
   Unit
-inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
+inferMethodBody outer iface kind (MethodTy { mtTyparams = params, mtType = mty, mtScope = gscope }) mname pats body =
   -- The body's own checks (its rigidity, its effect contract) are located at
   -- the body; its type meets the signature at the value it returns.
   let env = envAtIfSome (exprSpanLoc body) outer

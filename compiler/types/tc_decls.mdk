@@ -217,7 +217,9 @@ import support.util.{
 }
 import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
-import frontend.ast.{SiblingPair(..)}
+import frontend.ast.{
+  SiblingPair(..),
+}
 import frontend.visibility.{
   ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
   directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor

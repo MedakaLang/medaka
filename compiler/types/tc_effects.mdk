@@ -35,6 +35,7 @@ import types.tc_types.{
   ScopedMember,
   StatedContext(..),
   TcEnv,
+  MethodEntry(..),
 }
 import types.tc_mono.{
   oncePerVars,
@@ -1595,7 +1596,7 @@ displayIsPrelude env =
   not (lookupLocalFlag env "display")
     && isNone (lookupStandaloneValue env "display")
     && (match methodEntryHere env.teDyn.dcModule "display"
-      Some (iface, _, _, _) => isPreludeDisplayIface iface
+      Some entry => isPreludeDisplayIface entry.meIface
       None => False)
 
 isPreludeDisplayIface : IfaceRef -> Bool

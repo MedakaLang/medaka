@@ -71,6 +71,9 @@ import types.tc_types.{
   BuiltinClass(..),
   dynFor,
   MethodEntry,
+  CeMethod(..),
+  MethodTy(..),
+  MethodEntry(..),
 }
 import frontend.visibility.{
   ExportView(..),
@@ -1195,7 +1198,7 @@ ceRowTyparams : CeRow -> List String
 ceRowTyparams (CeRow _ _ _ tp _ _ _ _ _) = tp
 
 export
-ceRowMethods : CeRow -> List (String, Ty, List (String, List Kind))
+ceRowMethods : CeRow -> List CeMethod
 ceRowMethods (CeRow _ _ _ _ ms _ _ _ _) = ms
 
 export
@@ -1380,10 +1383,9 @@ classEnvRowsOf gctx readsIn ord ce0 xs0 = go ce0 xs0
           loc
       row :: go (ceInsertRow row ce) rest
 
-ceMethodOf : List (String, List Kind) ->
-  IfaceMethod ->
-  (String, Ty, List (String, List Kind))
-ceMethodOf scope (IfaceMethod n ty _ _) = (n, ty, scope)
+ceMethodOf : List (String, List Kind) -> IfaceMethod -> CeMethod
+ceMethodOf scope (IfaceMethod n ty _ _) =
+  CeMethod { cmName = n, cmType = ty, cmScope = scope }
 
 ceAddRows : List CeRow -> ClassEnv -> ClassEnv
 ceAddRows rows env = fold (acc r => ceInsertRow r acc) env rows
@@ -1470,10 +1472,7 @@ nthKindList i (k :: rest)
 
 export
 ceRowMethodNames : CeRow -> List String
-ceRowMethodNames r = map ceMethodName (ceRowMethods r)
-
-ceMethodName : (String, Ty, List (String, List Kind)) -> String
-ceMethodName (n, _, _) = n
+ceRowMethodNames r = map (m => m.cmName) (ceRowMethods r)
 
 -- One `DeclEnvAcc` step per module row.  A pure function of the row's decls and the
 -- dependency rows already folded, so it may resume from the prelude prefix.
@@ -1643,7 +1642,12 @@ methodRowsOfIface ord iface key typarams scope xs0 acc0 = go xs0 acc0
             mrIdent = ident,
             mrOrd = ord,
             mrIface = key,
-            mrEntry = (iface, typarams, mty, scope),
+            mrEntry = MethodEntry {
+              meIface = iface,
+              meTyparams = typarams,
+              meType = mty,
+              meScope = scope,
+            },
           }
           omInsert
             mname
@@ -1666,8 +1670,7 @@ methodRowCand r = (r.mrIdent, r.mrEntry)
 
 export
 methodRowIface : MethodRow -> IfaceRef
-methodRowIface r = match r.mrEntry
-  (iface, _, _, _) => iface
+methodRowIface r = r.mrEntry.meIface
 
 -- The implicit prelude's declaration of [n], when it is one of [cs].
 export
@@ -3249,26 +3252,23 @@ removeAllS drop xs = filter (x => not (contains x drop)) xs
 -- same-spelled method.  Reading through ceLookupAt retains declaration visibility and
 -- avoids a whole-program scan per impl method.
 export
-ceMethodTyAt : IfaceRef ->
-  String ->
-  Int ->
-  ClassEnv ->
-  Option (List String, Ty, List (String, List Kind))
+ceMethodTyAt : IfaceRef -> String -> Int -> ClassEnv -> Option MethodTy
 ceMethodTyAt iface mname cur ce =
   let key = regKeyOfTab (ifaceTabKey iface.irOrigin iface.irName)
   do
     row <- ceLookupAt key cur ce
     ceMethodTyIn (ceRowTyparams row) mname (ceRowMethods row)
 
-ceMethodTyIn : List String ->
-  String ->
-  List (String, Ty, List (String, List Kind)) ->
-  Option (List String, Ty, List (String, List Kind))
+ceMethodTyIn : List String -> String -> List CeMethod -> Option MethodTy
 ceMethodTyIn typarams mname xs0 = go xs0
   where
     go [] = None
-    go ((name, mty, scope) :: rest)
-      | name == mname = Some (typarams, mty, scope)
+    go (m :: rest)
+      | m.cmName == mname = Some MethodTy {
+        mtTyparams = typarams,
+        mtType = m.cmType,
+        mtScope = m.cmScope,
+      }
       | otherwise = go rest
 
 -- Declaration identity for numeric anchors, predicate slots, and obligation keys.

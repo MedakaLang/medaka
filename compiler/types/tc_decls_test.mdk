@@ -80,7 +80,12 @@ import frontend.ast.{
   TyConOrigin(..),
 }
 import frontend.name_scope_test.{declRef, refsOf}
-import types.tc_types.{DeclEnvSeedAcc(..), DriveInputs, GraphCtx, Kind(..)}
+import types.tc_types.{
+  DeclEnvSeedAcc(..),
+  DriveInputs,
+  GraphCtx,
+  Kind(..),
+}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin

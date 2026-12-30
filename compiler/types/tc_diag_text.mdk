@@ -18,9 +18,19 @@
 
 import types.type_spelling.{TypeScope, qualifyTypes}
 import types.tc_mono.{
-  cohPpPair, dedupI, findTvName, monoUnboundIds, firstIdConflict,
-  headIdConflict, headMonoNode, headTyconMono, headTyconNameMono,
-  isPreludeOrigin, recordOwnerModule, recordResultMono, isUnboundTvar
+  cohPpPair,
+  dedupI,
+  findTvName,
+  monoUnboundIds,
+  firstIdConflict,
+  headIdConflict,
+  headMonoNode,
+  headTyconMono,
+  headTyconNameMono,
+  isPreludeOrigin,
+  recordOwnerModule,
+  recordResultMono,
+  isUnboundTvar,
 }
 import frontend.ast.{
   authTermsSurface,

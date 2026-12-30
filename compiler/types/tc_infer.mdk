@@ -122,8 +122,14 @@ import types.tc_unify.{
   wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
 }
 import types.tc_decls.{
-  astTypeFreshTbl, declaredVarMonos, sigVarsIn, instantiateSigTracked,
-  sigToSchemeTvs, headAnnotTy, SigScheme(..), ConvertedTy(..)
+  astTypeFreshTbl,
+  declaredVarMonos,
+  sigVarsIn,
+  instantiateSigTracked,
+  sigToSchemeTvs,
+  headAnnotTy,
+  SigScheme(..),
+  ConvertedTy(..),
 }
 import types.tc_solve.{
   determineKeeping,

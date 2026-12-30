@@ -666,7 +666,7 @@ writtenIfaceHere mctx iface = match mctx.mcCells.methodScopeCtxRef.value
 moduleCarries : ModuleCtx -> String -> CeRow -> Bool
 moduleCarries mctx mid row =
   let home = ifaceHome (ceRowIface row)
-  let names = map ((m, _, _) => m) (ceRowMethods row)
+  let names = map (m => m.cmName) (ceRowMethods row)
   let here = mctx.mcCells.currentModuleRef.value
   mid == home
     || anyList
@@ -685,7 +685,7 @@ sameMethodElsewhere mctx iface args =
   let isIt =
     r =>
       (ceRowIface r).irName == iface.irName && ifaceHome (ceRowIface r) == home
-  let names = map ((m, _, _) => m) (flatMap ceRowMethods (filterList isIt rows))
+  let names = map (m => m.cmName) (flatMap ceRowMethods (filterList isIt rows))
   let impls = ieRowsAll mctx.mcCells.bodyImplEnvRef.value
   let implemented =
     r =>
@@ -696,8 +696,11 @@ sameMethodElsewhere mctx iface args =
         impls
   findMap
     (r => do
-      (m, _, _) <- find ((m, _, _) => elem m names) (ceRowMethods r)
-      if not (isIt r) && implemented r then Some (ceRowIface r, m) else None)
+      method <- find (m => elem m.cmName names) (ceRowMethods r)
+      if not (isIt r) && implemented r then
+        Some (ceRowIface r, method.cmName)
+      else
+        None)
     rows
 
 -- The help of a `T-NO-IMPL`: the impl to add, and the impl the program has of an

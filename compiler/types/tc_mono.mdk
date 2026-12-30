@@ -33,9 +33,19 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  AuthResidual(..), TypeNames, noTypeNames, IfaceRef(..), Mono(..), Scheme(..),
-  Tyvar(..), normalize, normalizeLink, ppGo, standInName, tupleHeadTagTc,
-  tupleSpine
+  AuthResidual(..),
+  TypeNames,
+  noTypeNames,
+  IfaceRef(..),
+  Mono(..),
+  Scheme(..),
+  Tyvar(..),
+  normalize,
+  normalizeLink,
+  ppGo,
+  standInName,
+  tupleHeadTagTc,
+  tupleSpine,
 }
 import types.effect_authority.{
   Authority(..),

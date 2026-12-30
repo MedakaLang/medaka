@@ -33,17 +33,46 @@ import types.tc_types.{
   SolvedGoalEntry(..), Undetermined(..), UObligation(..), DynCtx, dynFor,
   GivenEntry, GraphCtx, ImplEnv, ImplRow(..), LocalAbs, WalkMemo(..),
   MethodPredicateTemplate, MethodReturnRequest, MethodRow, ModuleCtx,
-  PendingEntry(..), PendingMethodDict, RecDictApp(..), ReqWalk
+  PendingEntry(..), PendingMethodDict, RecDictApp(..), ReqWalk, MethodEntry(..)
 }
 import types.tc_mono.{
-  allConcreteHeads, typeArgKey, authCellsIn, effectCells, cohApply,
-  cohCommonInstance, cohOverlap, cohOverlapGo, dedupI, headTyconNameMono,
-  cohEqMono, tySubsumesV, headsUnifier, matchEqMono, matchOneSided, matchStep,
-  matchTyMono, monoHeadIsDecl, mintMarks, monoMintedBefore, monoSameGiven,
-  monoSizes, monoTyvarIds, monoUnboundIds, monoVarCells, monoVecSameGiven,
-  monoVectorClosed, peelQual, rigidSigPairs, sigCellsOf, sigRigidBindings,
-  stripTyConstraints, substMono, tyvarId, walkMonosRenamed, walkMonosSame,
-  unrigidSig
+  allConcreteHeads,
+  typeArgKey,
+  authCellsIn,
+  effectCells,
+  cohApply,
+  cohCommonInstance,
+  cohOverlap,
+  cohOverlapGo,
+  dedupI,
+  headTyconNameMono,
+  cohEqMono,
+  tySubsumesV,
+  headsUnifier,
+  matchEqMono,
+  matchOneSided,
+  matchStep,
+  matchTyMono,
+  monoHeadIsDecl,
+  mintMarks,
+  monoMintedBefore,
+  monoSameGiven,
+  monoSizes,
+  monoTyvarIds,
+  monoUnboundIds,
+  monoVarCells,
+  monoVecSameGiven,
+  monoVectorClosed,
+  peelQual,
+  rigidSigPairs,
+  sigCellsOf,
+  sigRigidBindings,
+  stripTyConstraints,
+  substMono,
+  tyvarId,
+  walkMonosRenamed,
+  walkMonosSame,
+  unrigidSig,
 }
 import types.tc_state.{
   distinctCells,
@@ -162,7 +191,12 @@ import types.registry.{
   regKeyRender,
 }
 import types.repr.{
-  IfaceRef(..), Mono(..), Tyvar(..), normalize, ppGoal, tupleSpine
+  IfaceRef(..),
+  Mono(..),
+  Tyvar(..),
+  normalize,
+  ppGoal,
+  tupleSpine,
 }
 import map.{Map}
 import support.name_index.{niFromPairs}
@@ -722,9 +756,9 @@ admittedDeclGoal : List MethodRow ->
   Option (IfaceRef, List Mono)
 admittedDeclGoal visible mono ir = do
   row <- find (r => ieRowIfaceMatches (methodRowIface r) ir) visible
-  let (iface, typarams, mty, _) = row.mrEntry
-  subst <- matchTyMono mty mono
-  Some (iface, map (paramMonoOf subst) typarams)
+  let entry = row.mrEntry
+  subst <- matchTyMono entry.meType mono
+  Some (entry.meIface, map (paramMonoOf subst) entry.meTyparams)
 
 isUndecided : AdmittedAnswer -> Bool
 isUndecided Undecided = True

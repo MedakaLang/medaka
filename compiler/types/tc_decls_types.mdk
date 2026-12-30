@@ -39,8 +39,14 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
-  joinCellOf, newEffvarId, tconBuiltin, tconFrom, tupleMono, tyAppSpine,
-  tyVarNames, isUnboundTvar
+  joinCellOf,
+  newEffvarId,
+  tconBuiltin,
+  tconFrom,
+  tupleMono,
+  tyAppSpine,
+  tyVarNames,
+  isUnboundTvar,
 }
 import types.type_spelling.{writtenHeads}
 import types.tc_diag_text.{
@@ -186,12 +192,27 @@ import types.repr.{
 }
 import support.ordmap.{omEmpty, omFromPairs, omInsert}
 import types.effect_domain.{
-  Param(..), canonParam, domainKey, orderKey, extendParam, subTopOf,
-  writtenSetProblem
+  Param(..),
+  canonParam,
+  domainKey,
+  orderKey,
+  extendParam,
+  subTopOf,
+  writtenSetProblem,
 }
 import support.util.{
-  allList, anyList, contains, dedup, escStr, filterList, isEmptyL, isNonEmptyL,
-  listLen, lookupAssoc, reverseL, zipL
+  allList,
+  anyList,
+  contains,
+  dedup,
+  escStr,
+  filterList,
+  isEmptyL,
+  isNonEmptyL,
+  listLen,
+  lookupAssoc,
+  reverseL,
+  zipL,
 }
 import list.{filterMap, findMap, get, take, zip}
 import types.effect_param_decode.{

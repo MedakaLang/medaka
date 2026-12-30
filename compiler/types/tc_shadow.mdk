@@ -28,6 +28,7 @@ import types.tc_types.{
   TcEnv(..),
   ValueScheme,
   siteFor,
+  MethodEntry(..),
 }
 import types.tc_mono.{nthFunDomain, substMono}
 import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
@@ -274,13 +275,12 @@ admittedReceiverMono mctx name (ir :: _) mono = do
 -- two-PARAM method of a one-typaram interface (`comb : a -> a -> Int`, cell d7) passes.
 singleTyparamIfaceMethod : ModuleCtx -> String -> Bool
 singleTyparamIfaceMethod mctx name = match methodEntryHere mctx name
-  Some (_, typarams, _, _) => listLen typarams == 1
+  Some entry => listLen entry.meTyparams == 1
   None => match methodAdmittedHere mctx name
     [] => False
     ifs =>
       allList
-        (r => match r.mrEntry
-          (_, typarams, _, _) => listLen typarams == 1)
+        (r => listLen r.mrEntry.meTyparams == 1)
         (filterList
           (r =>
             let key = ifaceSortKey (methodRowIface r)

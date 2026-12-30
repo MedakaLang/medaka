@@ -57,18 +57,45 @@ import types.tc_types.{
   ImplRow(..),
   ModuleCtx,
   ReqWalk(..),
+  MethodEntry(..),
 }
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
-  authCellsIn, cohEqMono, cohOverlapGo, containsI, dedupI, effectCells,
-  effvarIdOf, headsUnifier, headTyconMono, headTySpineNode, isUnboundTvar,
-  matchEqMono, matchTyMono, matchTyMonos, mergeSubstPreferConcrete,
-  monoHasAuthority, mintMarks, monoHasQualifier, monoSizes, monoUnboundIds,
-  monoVecSameGiven, monoVectorClosed, peelQual, qualifierDebtHolds,
-  qualifierDebtsOf, qualifierDebtsThrough, rigidSigPairs, rowOfMembers,
-  tyHeadEqV, tyStrictlyMoreSpecificV, tySubsumesV, tyvarId, walkMonosRenamed,
-  walkMonosSame
+  authCellsIn,
+  cohEqMono,
+  cohOverlapGo,
+  containsI,
+  dedupI,
+  effectCells,
+  effvarIdOf,
+  headsUnifier,
+  headTyconMono,
+  headTySpineNode,
+  isUnboundTvar,
+  matchEqMono,
+  matchTyMono,
+  matchTyMonos,
+  mergeSubstPreferConcrete,
+  monoHasAuthority,
+  mintMarks,
+  monoHasQualifier,
+  monoSizes,
+  monoUnboundIds,
+  monoVecSameGiven,
+  monoVectorClosed,
+  peelQual,
+  qualifierDebtHolds,
+  qualifierDebtsOf,
+  qualifierDebtsThrough,
+  rigidSigPairs,
+  rowOfMembers,
+  tyHeadEqV,
+  tyStrictlyMoreSpecificV,
+  tySubsumesV,
+  tyvarId,
+  walkMonosRenamed,
+  walkMonosSame,
 }
 import types.tc_diag_text.{
   ambiguousOverlapMsg,
@@ -397,10 +424,10 @@ occurrenceParamMonos : ModuleCtx ->
   List (String, Mono) ->
   Option (List Mono)
 occurrenceParamMonos mctx name fullMono omitted = do
-  (_, typarams, mty, _) <- methodEntryHere mctx name
+  entry <- methodEntryHere mctx name
   map
-    (subst => map (paramMonoOf (subst ++ omitted)) typarams)
-    (matchTyMono mty fullMono)
+    (subst => map (paramMonoOf (subst ++ omitted)) entry.meTyparams)
+    (matchTyMono entry.meType fullMono)
 
 -- The argument vector an occurrence of [name] selects its instance on: the interface's
 -- whole vector, or the dispatched type [m] alone where [name] is no one method.  A method

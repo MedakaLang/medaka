@@ -92,7 +92,9 @@ import frontend.ast.{
 }
 import types.effect_bindings.{BindingSummary(..)}
 import types.repr.{Mono(..), Scheme(..), VecObl, normalize, ppMono}
-import types.tc_diag_text.{mismatchSides}
+import types.tc_diag_text.{
+  mismatchSides,
+}
 import types.publish.{Behind(..), Clash(..), TcDiag(..)}
 import support.util.{
   allList, anyList, filterList, i64HalvesLiteral, listLen, lookupAssoc,

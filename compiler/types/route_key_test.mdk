@@ -8,9 +8,20 @@
 import frontend.route.{instanceRoute}
 import test.{expectEqual, expectAll}
 import types.route_key.{
-  evDictRoutesIn, evIndexEntries, evIndexOf, evIndexSlotCount, evMethodRoutesIn,
-  evSiteHeadIn, evSiteLitIn, evSiteRouteIn, evSiteScalarIn, evidenceLookup,
-  siteHeadResultIn, siteLitResultIn, siteRouteResultIn, MethodAnswer(..)
+  evDictRoutesIn,
+  evIndexEntries,
+  evIndexOf,
+  evIndexSlotCount,
+  evMethodRoutesIn,
+  evSiteHeadIn,
+  evSiteLitIn,
+  evSiteRouteIn,
+  evSiteScalarIn,
+  evidenceLookup,
+  siteHeadResultIn,
+  siteLitResultIn,
+  siteRouteResultIn,
+  MethodAnswer(..),
 }
 import frontend.ast.{EvId(..), EvVal(..), EvEntry(..), Route(..), unminted}
 

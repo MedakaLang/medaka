@@ -80,16 +80,46 @@ import types.tc_types.{
   ScopedImplMethod,
   ScopedScheme,
   siteFor,
+  MethodEntry(..),
+  MethodTy(..),
 }
 import types.tc_mono.{
-  headTyconNameMono, locSpanKey, headsUnifier, allConcreteHeads,
-  anyConcreteHead, boundTyvarIds, cohApply, concreteHeadVarIds, containsI,
-  declaredOblArgId, dedupI, headTyconMono, matchTyMono, groupArgUnboundIds,
-  monoArgUnboundIds, monoArrowUnboundIds, monoClosed, monoTyvarIds,
-  monoUnboundIds, monoVarCells, monoVectorClosed, oncePerVars, schemeIds,
-  schemeMono, sigCellsOf, sigRigidBindings, spineHeadMono, substMono,
-  tconBuiltin, tyvarId, sigTvarIds, declaredOblArgOk, oblArgKey, unrigidSig,
-  idSetInsertAll, isUnboundTvar
+  headTyconNameMono,
+  locSpanKey,
+  headsUnifier,
+  allConcreteHeads,
+  anyConcreteHead,
+  boundTyvarIds,
+  cohApply,
+  concreteHeadVarIds,
+  containsI,
+  declaredOblArgId,
+  dedupI,
+  headTyconMono,
+  matchTyMono,
+  groupArgUnboundIds,
+  monoArgUnboundIds,
+  monoArrowUnboundIds,
+  monoClosed,
+  monoTyvarIds,
+  monoUnboundIds,
+  monoVarCells,
+  monoVectorClosed,
+  oncePerVars,
+  schemeIds,
+  schemeMono,
+  sigCellsOf,
+  sigRigidBindings,
+  spineHeadMono,
+  substMono,
+  tconBuiltin,
+  tyvarId,
+  sigTvarIds,
+  declaredOblArgOk,
+  oblArgKey,
+  unrigidSig,
+  idSetInsertAll,
+  isUnboundTvar,
 }
 import types.tc_diag_text.{
   helpText,
@@ -247,8 +277,15 @@ import types.evidence.{
   ScopeId(..),
 }
 import types.repr.{
-  Tyvar(..), IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize,
-  ppMonosShared, ppPredArgsShared, ppTyAtom
+  Tyvar(..),
+  IfaceRef(..),
+  Mono(..),
+  Scheme(..),
+  VecObl(..),
+  normalize,
+  ppMonosShared,
+  ppPredArgsShared,
+  ppTyAtom,
 }
 import map.{Map}
 import support.ordmap.{
@@ -3317,7 +3354,7 @@ methodDictArityInClassEnv : ModuleCtx ->
   Int
 methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
-    Some (_, ty, _) => listLen (methodLevelConstraints ty)
+    Some sig => listLen (methodLevelConstraints sig.mtType)
     None => methodDictArityOf mctx (methodSlotKey iface method)
 
 -- One dict parameter per declared `requires` predicate, starting at [base]: each is given
