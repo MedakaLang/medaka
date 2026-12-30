@@ -295,6 +295,7 @@ MDK_HOT void mdk_gc_wb_val(void *base, long long value) {
 #ifdef __linux__
 #include <sys/syscall.h>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #if __has_include(<linux/openat2.h>)
 #include <linux/openat2.h>
 #define MDK_HAVE_OPENAT2 1
@@ -7388,6 +7389,7 @@ const char *medakaConfineTemp(void) {
  * (runtime/medaka_process.c). */
 extern void mdk_process_launch_thread_retire(void) __attribute__((weak));
 extern int mdk_process_launch_thread_make(void) __attribute__((weak));
+static void mdk_pool_retire(void);
 
 /* `temp` is whether the process gets a temporary directory of its own: 0 for
  * none, 1 for one it does not run without, 2 for one when it can be made. */
@@ -7466,6 +7468,7 @@ static const char *mdk_confine_install(const char *profile, int temp) {
   (void)mdk_performed_on();
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)) return mdk_confine_failed("no_new_privs");
   if (mdk_process_launch_thread_retire) mdk_process_launch_thread_retire();
+  mdk_pool_retire();
   int stacked = syscall(MDK_LL_SYS_RESTRICT_SELF, mdk_confine_ruleset, 0) == 0;
   int failure = errno;
   close(mdk_confine_ruleset);
@@ -8993,18 +8996,42 @@ static int mdk_place_take(long long path, long long grant, int writing,
   return mdk_place_take_as(path, grant, 0, writing, taken, refused);
 }
 
+static int mdk_place_open_at(const struct mdk_taken_place *taken, const char *text, int flags,
+                             mode_t mode);
+static void mdk_place_moved(long long path, long long *refused);
+
 /* open(2) at a place taken: the last name in the directory held, with no
  * link followed, so nothing is created, cut or read anywhere else.  A name
  * the walk read as no link and the open finds to be one changed in between,
  * and is refused.  -1 on failure, as mdk_place_take. */
 static int mdk_place_open(const struct mdk_taken_place *taken, long long path, long long grant,
                           int writing, int flags, mode_t mode, long long *refused) {
+  if (taken->how == MDK_JUDGED_CANONICAL)
+    return mdk_open_held(path, grant, writing, flags, mode, refused);
+  int fd = mdk_place_open_at(taken, (const char *)path + 24, flags, mode);
+  if (fd < 0 && taken->how == MDK_JUDGED_PLACED) mdk_place_moved(path, refused);
+  return fd;
+}
+
+/* The refusal of an open that mdk_place_open_at failed at a place taken,
+ * when errno says the name had become a link. */
+static void mdk_place_moved(long long path, long long *refused) {
+  if (errno != ELOOP && errno != EMLINK) return;
+  int kept = errno;
+  mdk_held_refusal(MDK_HELD_MOVED, path, 0, 0, refused);
+  errno = kept;
+}
+
+/* The system calls of mdk_place_open at a place judged plain or placed, with
+ * the path's bytes in `text`.  They read no authority, allocate nothing and
+ * build no value, so a thread of the pool may make them.  -1 with errno on
+ * failure. */
+static int mdk_place_open_at(const struct mdk_taken_place *taken, const char *text, int flags,
+                             mode_t mode) {
 #ifdef O_CLOEXEC
   flags |= O_CLOEXEC;
 #endif
-  if (taken->how == MDK_JUDGED_PLAIN) return open((const char *)path + 24, flags, mode);
-  if (taken->how == MDK_JUDGED_CANONICAL)
-    return mdk_open_held(path, grant, writing, flags, mode, refused);
+  if (taken->how == MDK_JUDGED_PLAIN) return open(text, flags, mode);
   const struct mdk_place *place = &taken->place;
   const char *name = place->name[0] ? place->name : ".";
   int creating = 0;
@@ -9026,11 +9053,6 @@ static int mdk_place_open(const struct mdk_taken_place *taken, long long path, l
                 ? ELOOP : ENOTDIR;
   }
   if (fd < 0 && creating && (errno == ENOENT || errno == ENOTDIR)) errno = EISDIR;
-  if (fd < 0 && (errno == ELOOP || errno == EMLINK)) {
-    int kept = errno;
-    mdk_held_refusal(MDK_HELD_MOVED, path, 0, 0, refused);
-    errno = kept;
-  }
   return fd;
 }
 
@@ -9529,77 +9551,208 @@ static int mdk_held_directory(int fd) {
   return fstat(fd, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-/* Every byte of f up to end of file, in a pointer-free cell that holds `head`
- * bytes before them and one byte after.  The size a file reports is a first
- * guess and nothing more: a procfs or sysfs file reports 0, a pipe or a
+/* ── A whole file, read in parts ─────────────────────────────────────────────
+ * A read of a whole file is cut where it can wait without limit, so that a
+ * thread of the pool can do the waiting ("The pool", below) and the blocking
+ * primitive is the same parts run in a row: whatever decides a result is
+ * written once.
+ *
+ *   begin   the program's thread: judges the call and takes its place
+ *   open    any thread: opens the file, lets the place go, asks its size
+ *   room    the program's thread: allocates the cell the file is read into
+ *   fill    any thread: reads to the end of the file, and closes it
+ *   land    the program's thread: joins what the cell had no room for
+ *
+ * and then a builder, on the program's thread, makes the result.  `open` and
+ * `fill` read no authority, allocate nothing from the collector and build no
+ * value; the only collected memory they touch is the bytes of the cell, which
+ * holds no pointer.
+ *
+ * A directory can be opened for reading, and then reports an absurd size and
+ * reads as nothing, so it is refused by what was opened and not by its name,
+ * which can lead elsewhere a moment later.  The size a file reports is a
+ * first guess and nothing more: a procfs or sysfs file reports 0, a pipe or a
  * terminal has no size, and a regular file can grow while it is read.  A file
- * that is as long as it says is read in one call into a cell of exactly that
- * size.  Returns NULL with errno set when a read fails. */
-static char *mdk_read_to_end(FILE *f, size_t head, size_t *got_out) {
-  long hint = 0;
-  if (fseek(f, 0, SEEK_END) == 0) {
-    hint = ftell(f);
-    if (hint < 0 || fseek(f, 0, SEEK_SET) != 0) hint = 0;
-  }
-  clearerr(f);
-  size_t cap = (size_t)hint + 1, got = 0;
-  char *cell = (char *)mdk_alloc_atomic(head + cap + 1);
-  int grown = 0;
-  for (;;) {
-    got += fread(cell + head + got, 1, cap - got, f);
-    if (got < cap) break;   /* a short read is end of file or an error */
-    size_t wider = cap < 2048 ? 4096 : cap * 2;
-    char *next = (char *)mdk_alloc_atomic(head + wider + 1);
-    memcpy(next + head, cell + head, got);
-    cell = next; cap = wider; grown = 1;
-  }
-  if (ferror(f)) { if (errno == 0) errno = EIO; return NULL; }
-  if (grown) {
-    char *exact = (char *)mdk_alloc_atomic(head + got + 1);
-    memcpy(exact + head, cell + head, got);
-    cell = exact;
-  }
-  *got_out = got;
-  return cell;
+ * that is as long as it says is read into a cell of exactly that size, and
+ * one that is longer is copied once, when it lands. */
+enum mdk_read_kind {
+  MDK_READ_TEXT,   /* a String: the bytes are counted as UTF-8 */
+  MDK_READ_BLOCK,  /* a ByteBlock */
+  MDK_READ_BYTES   /* bytes alone, for a primitive that builds something else of them */
+};
+
+enum mdk_read_step { MDK_READ_FINE, MDK_READ_OPEN, MDK_READ_DIRECTORY, MDK_READ_FILL };
+
+struct mdk_read {
+  enum mdk_read_kind kind;
+  struct mdk_taken_place taken;
+  const char *text;          /* the path's bytes, for a place judged plain */
+  int fd;                    /* -1 unless the file is open */
+  enum mdk_read_step step;   /* the part that failed */
+  int failure;               /* and its errno */
+  size_t hint;               /* the size the file reported */
+  char *cell;                /* the file's bytes begin mdk_read_head(kind) in */
+  size_t room, got;          /* what the cell has room for, and what it holds */
+  char *tail;                /* malloc'd: what came once the cell was full */
+  size_t tail_room, tail_got;
+  long long cps;             /* of a String: its code points, or -1 when it is not UTF-8 */
+};
+
+static size_t mdk_read_head(enum mdk_read_kind kind) {
+  return kind == MDK_READ_TEXT ? 24 : kind == MDK_READ_BLOCK ? 16 : 0;
 }
 
-/* readFile : String -> Result String String — Ok content / Err msg.
- * fopen(2) happily opens a directory for reading, but SEEK_END+ftell then
- * reports an absurd size (LONG_MAX on ext4), which overflows mdk_alloc and
- * sends the GC after ~2^63 bytes — and even where it doesn't, fread on a
- * directory FD silently returns 0, so the caller would get a quiet "" for a
- * directory instead of an error.  A directory is rejected by what was
- * opened (`mdk_held_directory`), not by its name, which can lead elsewhere a
- * moment later; every failure is an mdk_err_errno_path Err naming the path.
- *
- * Contents that are not well-formed UTF-8 are an Err naming the path, never a
- * String: a file is where raw bytes most often come from, so a silent U+FFFD
- * here would lose data the caller never saw; readFileBytes is the raw route.
- * The bytes are read straight into the String cell and validated there. */
-long long mdk_read_file(long long path, long long grant) {
-  mdk_performed_extern("readFile", 1, path);
-  MDK_OPEN_PLACED(fd, path, grant, 0, O_RDONLY, 0);
-  if (mdk_held_directory(fd)) { close(fd); return mdk_err_errno_path(EISDIR, path); }
-  FILE *f = mdk_held_stream(fd, "rb");
-  if (!f) return mdk_err_errno_path(errno, path);
-  size_t got = 0;
-  errno = 0;
-  char *cell = mdk_read_to_end(f, 24, &got);
-  int read_errno = errno;
-  fclose(f);
-  if (!cell) return mdk_err_errno_path(read_errno, path);
-  long long cps = mdk_utf8_valid_count(cell + 24, got);
-  if (cps < 0) {
+/* The size of a cell that holds `n` bytes of a file: a String ends in a NUL,
+ * and a ByteBlock in whole words. */
+static long long mdk_read_cell_size(enum mdk_read_kind kind, size_t n) {
+  return (long long)(mdk_read_head(kind) +
+                     (kind == MDK_READ_BLOCK ? (n + 7) & ~(size_t)7 : n + 1));
+}
+
+/* 0, or the Err the primitive answers: the path holds a NUL, an authority
+ * refuses it, or the walk to its place failed.  A path mdk_text_special names
+ * is judged by what it opens, so it is opened here. */
+static long long mdk_read_begin(struct mdk_read *r, enum mdk_read_kind kind, long long path,
+                                long long grant) {
+  memset(r, 0, sizeof *r);
+  r->kind = kind;
+  r->fd = -1;
+  r->text = (const char *)path + 24;
+  if (mdk_name_has_nul(path)) return mdk_err_errno(EINVAL);
+  long long refused = 0;
+  int failed = mdk_place_take(path, grant, 0, &r->taken, &refused) < 0;
+  if (!failed && r->taken.how == MDK_JUDGED_CANONICAL) {
+    r->fd = mdk_open_held(path, grant, 0, O_RDONLY, 0, &refused);
+    failed = r->fd < 0;
+  }
+  if (!failed) return 0;
+  return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(errno, path);
+}
+
+static void mdk_read_open(struct mdk_read *r) {
+  if (r->fd < 0) {
+    r->fd = mdk_place_open_at(&r->taken, r->text, O_RDONLY, 0);
+    if (r->fd < 0) { r->failure = errno; r->step = MDK_READ_OPEN; }
+  }
+  mdk_place_release(&r->taken);
+  if (r->fd < 0) return;
+  struct stat st;
+  if (fstat(r->fd, &st) != 0) return;
+  if (S_ISDIR(st.st_mode)) {
+    close(r->fd);
+    r->fd = -1;
+    r->failure = EISDIR;
+    r->step = MDK_READ_DIRECTORY;
+  } else if (S_ISREG(st.st_mode) && st.st_size > 0) {
+    r->hint = (size_t)st.st_size;
+  }
+}
+
+/* One byte more than the file says it holds: a file as long as it says
+ * leaves it unread, which is how the end is known without a second cell. */
+static void mdk_read_room(struct mdk_read *r) {
+  r->room = r->hint + 1;
+  r->cell = (char *)mdk_alloc_atomic(mdk_read_cell_size(r->kind, r->room));
+}
+
+static void mdk_read_fill(struct mdk_read *r) {
+  size_t head = mdk_read_head(r->kind);
+  for (;;) {
+    int in_cell = r->got < r->room;
+    if (!in_cell && r->tail_got == r->tail_room) {
+      size_t wider = r->tail_room ? 2 * r->tail_room : r->room < 2048 ? 4096 : r->room;
+      char *next = (char *)realloc(r->tail, wider);
+      if (!next) { r->failure = ENOMEM; r->step = MDK_READ_FILL; break; }
+      r->tail = next;
+      r->tail_room = wider;
+    }
+    ssize_t n = in_cell ? read(r->fd, r->cell + head + r->got, r->room - r->got)
+                        : read(r->fd, r->tail + r->tail_got, r->tail_room - r->tail_got);
+    if (n < 0 && errno == EINTR) continue;
+    if (n < 0) { r->failure = errno; r->step = MDK_READ_FILL; break; }
+    if (n == 0) break;
+    if (in_cell) r->got += (size_t)n;
+    else r->tail_got += (size_t)n;
+  }
+  close(r->fd);
+  r->fd = -1;
+  if (r->step == MDK_READ_FINE && r->kind == MDK_READ_TEXT && !r->tail_got)
+    r->cps = mdk_utf8_valid_count(r->cell + head, r->got);
+}
+
+static void mdk_read_land(struct mdk_read *r) {
+  if (r->step == MDK_READ_FINE && r->tail_got) {
+    size_t head = mdk_read_head(r->kind), all = r->got + r->tail_got;
+    char *whole = (char *)mdk_alloc_atomic(mdk_read_cell_size(r->kind, all));
+    memcpy(whole + head, r->cell + head, r->got);
+    memcpy(whole + head + r->got, r->tail, r->tail_got);
+    r->cell = whole;
+    r->got = r->room = all;
+    if (r->kind == MDK_READ_TEXT) r->cps = mdk_utf8_valid_count(whole + head, all);
+  }
+  free(r->tail);
+  r->tail = NULL;
+  r->tail_room = r->tail_got = 0;
+}
+
+/* The Err of a read that failed after it began, which names the path.  A name
+ * the walk read as no link and the open found to be one changed in between:
+ * that open is refused. */
+static long long mdk_read_failed(const struct mdk_read *r, long long path) {
+  long long refused = 0;
+  if (r->step == MDK_READ_OPEN && r->taken.how == MDK_JUDGED_PLACED) {
+    errno = r->failure;
+    mdk_place_moved(path, &refused);
+  }
+  return refused ? mdk_err_token("ENOTCAPABLE", refused) : mdk_err_errno_path(r->failure, path);
+}
+
+/* The String of a read that landed.  Bytes that are not well-formed UTF-8 are
+ * an Err naming the path, never a String: a file is where raw bytes most
+ * often come from, and a U+FFFD here would lose data the caller never saw. */
+static long long mdk_read_text(struct mdk_read *r, long long path) {
+  if (r->step != MDK_READ_FINE) return mdk_read_failed(r, path);
+  if (r->cps < 0) {
     static const char msg[] =
       ": not valid UTF-8 (use readFileBytes for raw bytes)";
     return mdk_err_token("EILSEQ", mdk_string_append(
       path, mdk_str_lit(msg, (long long)(sizeof msg - 1))));
   }
-  ((long long *)cell)[0] = MDK_STR_TAG;
-  ((long long *)cell)[1] = (long long)got;
-  ((long long *)cell)[2] = cps;
-  cell[24 + got] = '\0';
+  long long *cell = (long long *)r->cell;
+  cell[0] = MDK_STR_TAG;
+  cell[1] = (long long)r->got;
+  cell[2] = r->cps;
+  r->cell[24 + r->got] = '\0';
   return mdk_ok((long long)cell);
+}
+
+/* The ByteBlock of a read that landed. */
+static long long mdk_read_block(struct mdk_read *r, long long path) {
+  if (r->step != MDK_READ_FINE) return mdk_read_failed(r, path);
+  long long *cell = (long long *)r->cell;
+  cell[0] = MDK_BYTEBLOCK_TAG;
+  cell[1] = (long long)r->got;
+  memset(r->cell + 16 + r->got, 0, (((r->got + 7) & ~(size_t)7) - r->got));
+  return mdk_ok((long long)cell);
+}
+
+/* The parts in a row, on one thread. */
+static void mdk_read_through(struct mdk_read *r) {
+  mdk_read_open(r);
+  if (r->step != MDK_READ_FINE) return;
+  mdk_read_room(r);
+  mdk_read_fill(r);
+  mdk_read_land(r);
+}
+
+/* readFile : String -> Result String String — Ok content / Err msg. */
+long long mdk_read_file(long long path, long long grant) {
+  mdk_performed_extern("readFile", 1, path);
+  struct mdk_read r;
+  long long refused = mdk_read_begin(&r, MDK_READ_TEXT, path, grant);
+  if (refused) return refused;
+  mdk_read_through(&r);
+  return mdk_read_text(&r, path);
 }
 
 /* hashFile / hashStringHex: a 64-bit word-wide digest rendered as 16 lowercase
@@ -9688,19 +9841,15 @@ long long mdk_hash_file(long long path, long long grant) {
  * Same directory guard as mdk_read_file — see comment there. */
 long long mdk_read_file_bytes(long long path, long long grant) {
   mdk_performed_extern("readFileBytes", 1, path);
-  MDK_OPEN_PLACED(fd, path, grant, 0, O_RDONLY, 0);
-  if (mdk_held_directory(fd)) { close(fd); return mdk_err_errno_path(EISDIR, path); }
-  FILE *f = mdk_held_stream(fd, "rb");
-  if (!f) return mdk_err_errno_path(errno, path);
-  size_t got = 0;
-  errno = 0;
-  unsigned char *buf = (unsigned char *)mdk_read_to_end(f, 0, &got);
-  int read_errno = errno;
-  fclose(f);
-  if (!buf) return mdk_err_errno_path(read_errno, path);
-  long long *cell = (long long *)mdk_alloc(8 * ((long long)got + 1));
-  cell[0] = (long long)got;
-  for (size_t i = 0; i < got; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
+  struct mdk_read r;
+  long long refused = mdk_read_begin(&r, MDK_READ_BYTES, path, grant);
+  if (refused) return refused;
+  mdk_read_through(&r);
+  if (r.step != MDK_READ_FINE) return mdk_read_failed(&r, path);
+  const unsigned char *buf = (const unsigned char *)r.cell;
+  long long *cell = (long long *)mdk_alloc(8 * ((long long)r.got + 1));
+  cell[0] = (long long)r.got;
+  for (size_t i = 0; i < r.got; i++) cell[i + 1] = (((long long)buf[i]) << 1) | 1;
   return mdk_ok((long long)cell);
 }
 
@@ -12781,6 +12930,544 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
   return err ? mdk_err_errno(err) : mdk_ok((long long)cell);
 }
 
+/* ── The pool ────────────────────────────────────────────────────────────────
+ * A few threads that make the system calls of a file operation which can wait
+ * without limit, so that the program's thread, and with it every task of
+ * `async.run`, goes on meanwhile (docs/design/ASYNC-RUNTIME-V3-DESIGN.md §3).
+ *
+ * An operation given to the pool is a job: a malloc'd record of descriptors,
+ * numbers and raw addresses.  The program's thread makes it (start), a thread
+ * of the pool runs the parts of it that wait, and the program's thread lands
+ * it, inside `ioWatch`, and builds its result when the task asks (take).
+ *
+ * The threads are not the collector's.  They are made by `pthread_create`
+ * itself with every signal blocked, call no allocator of the collector's,
+ * build no value and run no code of the program.  The only collected memory
+ * one touches is the bytes of a pointer-free cell which the program's thread
+ * allocated and which a ticket keeps: the collector does not move a cell, does
+ * not read a pointer-free one and protects no page (see mdk_gc_generational),
+ * so a read(2) into one is safe whatever the collector is doing.
+ *
+ * A ticket is what the task holds for its job, a private cell which only the
+ * program's thread reads or writes.  It is on a list the collector scans from
+ * the moment a thread may touch its cells until the job has landed; after
+ * that only the task keeps it, so a result nobody takes is collected.
+ *
+ * A job has a number in a range of its own, above every socket's token, which
+ * `ioWatch` takes where it takes a descriptor: the wait is over when the job
+ * has landed, and a wait on a number that names no job in flight is over at
+ * once.  The first number of the range stands for the pool's room.  A thread
+ * that finishes a job puts it on the done list and writes the wake descriptor,
+ * which a watch set with such a wait gives the kernel.  The descriptor is
+ * readable exactly while the done list holds a job: both change with the
+ * pool's lock held.
+ *
+ * MEDAKA_IO_THREADS is the most threads there are, 16 unless it says, and 0
+ * runs a job inside its start on the program's thread, which is what a target
+ * without threads does.  Four jobs for each thread can be in flight, since a
+ * job holds a descriptor, and a start beyond that is told there is no room.
+ * A thread is made for each queued job beyond the idle threads, and ends
+ * when it has waited ten seconds without being woken.  A thread made and not
+ * yet waiting is not counted as idle, so more threads can be made than there
+ * are jobs, never more than the most.
+ *
+ * A job that is done keeps its place until the program's thread lands it, in
+ * `ioWatch` or at the next start, whatever that start answers, and one
+ * cancelled with a thread at work keeps its file until then too: a program
+ * that cancels and never comes back to the pool holds those descriptors, at
+ * most one for each place. */
+#define MDK_JOB_FIRST (1LL << 48)
+enum {
+  MDK_POOL_THREADS = 16,
+  MDK_POOL_THREADS_MOST = 256,
+  MDK_POOL_JOBS_A_THREAD = 4,
+  MDK_POOL_IDLE_SECONDS = 10,
+  MDK_POOL_STACK = 256 * 1024
+};
+
+enum mdk_job_state { MDK_JOB_QUEUED, MDK_JOB_RUNNING, MDK_JOB_DONE };
+
+struct mdk_ticket;
+struct mdk_job {
+  struct mdk_read read;
+  enum mdk_job_state state;   /* changes with the pool's lock held */
+  int filling;                /* the file is open and its cell made: what is left is to fill it */
+  int abandoned;              /* cancelled with a thread at work on it: it lands as nothing */
+  long long number;
+  struct mdk_ticket *ticket;
+  struct mdk_job *next;       /* in the queue, or in the done list */
+};
+
+struct mdk_job_list { struct mdk_job *first, *last; long long count; };
+
+enum mdk_ticket_state {
+  MDK_TICKET_FLYING,
+  MDK_TICKET_LANDED,
+  MDK_TICKET_TAKEN,
+  MDK_TICKET_CANCELLED
+};
+
+struct mdk_ticket {
+  struct mdk_ticket *next, *previous;  /* the tickets whose cells a thread may touch */
+  const void *mark;           /* the address of mdk_ticket_mark: no other block holds it */
+  enum mdk_ticket_state state;
+  long long number;
+  long long path;             /* the path's text again, in a pointer-free cell of the heap */
+  char *cell;                 /* the cell a thread fills */
+  struct mdk_read read;       /* the job's, once it has landed */
+};
+static const char mdk_ticket_mark;
+
+static struct {
+  pthread_mutex_t lock;
+  pthread_cond_t work;
+  struct mdk_job_list queue, done;
+  int threads, idle;          /* made since the last retirement */
+  unsigned long long epoch;   /* a thread made before the last retirement ends before its next job */
+  int wake[2];                /* read from and written to: one eventfd, or a pipe's ends */
+  /* The rest is the program's thread's alone. */
+  int most;                   /* threads at most, or -1 before the first start has asked */
+  long long places;           /* jobs in flight at most */
+  struct mdk_job **flying;    /* by place */
+  long long *turns;           /* how often each place has been given out */
+  long long flying_count, next_place;
+  struct mdk_ticket *tickets;
+} mdk_pool = {.lock = PTHREAD_MUTEX_INITIALIZER, .work = PTHREAD_COND_INITIALIZER,
+              .wake = {-1, -1}, .most = -1};
+
+static void mdk_job_list_push(struct mdk_job_list *list, struct mdk_job *job) {
+  job->next = NULL;
+  if (list->last) list->last->next = job;
+  else list->first = job;
+  list->last = job;
+  list->count++;
+}
+
+static struct mdk_job *mdk_job_list_pop(struct mdk_job_list *list) {
+  struct mdk_job *job = list->first;
+  if (!job) return NULL;
+  list->first = job->next;
+  if (!list->first) list->last = NULL;
+  list->count--;
+  return job;
+}
+
+/* Whether the job was in the list, and so is no longer. */
+static int mdk_job_list_remove(struct mdk_job_list *list, struct mdk_job *job) {
+  struct mdk_job *before = NULL, *each = list->first;
+  while (each && each != job) { before = each; each = each->next; }
+  if (!each) return 0;
+  if (before) before->next = job->next;
+  else list->first = job->next;
+  if (list->last == job) list->last = before;
+  list->count--;
+  return 1;
+}
+
+/* The part of a job that waits. */
+static void mdk_job_run(struct mdk_job *job) {
+  if (job->filling) mdk_read_fill(&job->read);
+  else mdk_read_open(&job->read);
+}
+
+/* With the pool's lock held. */
+static void mdk_job_done_locked(struct mdk_job *job) {
+  job->state = MDK_JOB_DONE;
+  int first = !mdk_pool.done.first;
+  mdk_job_list_push(&mdk_pool.done, job);
+  if (!first) return;
+#ifdef __linux__
+  uint64_t one = 1;
+  if (write(mdk_pool.wake[1], &one, sizeof one) < 0) return;
+#else
+  if (write(mdk_pool.wake[1], "", 1) < 0) return;
+#endif
+}
+
+static void *mdk_pool_thread(void *made_in) {
+  unsigned long long epoch = (unsigned long long)(uintptr_t)made_in;
+  pthread_mutex_lock(&mdk_pool.lock);
+  for (;;) {
+    int idled = 0;
+    while (epoch == mdk_pool.epoch && !mdk_pool.queue.first && !idled) {
+      struct timespec until;
+      clock_gettime(CLOCK_REALTIME, &until);
+      until.tv_sec += MDK_POOL_IDLE_SECONDS;
+      mdk_pool.idle++;
+      idled = pthread_cond_timedwait(&mdk_pool.work, &mdk_pool.lock, &until) == ETIMEDOUT;
+      /* A retirement counted the threads again from none. */
+      if (epoch == mdk_pool.epoch) mdk_pool.idle--;
+    }
+    if (epoch != mdk_pool.epoch || !mdk_pool.queue.first) break;
+    struct mdk_job *job = mdk_job_list_pop(&mdk_pool.queue);
+    job->state = MDK_JOB_RUNNING;
+    pthread_mutex_unlock(&mdk_pool.lock);
+    mdk_job_run(job);
+    pthread_mutex_lock(&mdk_pool.lock);
+    mdk_job_done_locked(job);
+  }
+  if (epoch == mdk_pool.epoch) mdk_pool.threads--;
+  pthread_mutex_unlock(&mdk_pool.lock);
+  return NULL;
+}
+
+/* `pthread_create` itself, as mdk_lookup_spawn has it and for its reason. */
+#pragma push_macro("pthread_create")
+#undef pthread_create
+static int mdk_pool_spawn(unsigned long long epoch) {
+  pthread_attr_t attr;
+  pthread_t thread;
+  sigset_t every, before;
+  int err = pthread_attr_init(&attr);
+  if (err) return err;
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_attr_setstacksize(&attr, MDK_POOL_STACK);
+  sigfillset(&every);
+  pthread_sigmask(SIG_SETMASK, &every, &before);
+  err = pthread_create(&thread, &attr, mdk_pool_thread, (void *)(uintptr_t)epoch);
+  pthread_sigmask(SIG_SETMASK, &before, NULL);
+  pthread_attr_destroy(&attr);
+  return err;
+}
+#pragma pop_macro("pthread_create")
+
+/* Sees that every queued job has a thread coming.  An idle thread takes one
+ * job when it next has the lock, whether or not it has woken yet, so one idle
+ * thread is woken for each queued job and a thread is made for each job
+ * beyond the idle ones, while there are fewer than the most: a job never
+ * waits behind another that a thread is at work on while a thread could still
+ * be made.  Waking every idle thread would start the ten seconds of each
+ * again at every job.  Where there is no thread at all and none can be made,
+ * the program's thread runs one job itself.  Where every thread there is is
+ * at work and no more can be made, the job waits for one of them, or for a
+ * later landing, which comes here again. */
+static void mdk_pool_staff(void) {
+  pthread_mutex_lock(&mdk_pool.lock);
+  long long unstaffed = mdk_pool.queue.count - mdk_pool.idle;
+  long long room = mdk_pool.most - mdk_pool.threads;
+  int make = unstaffed <= 0 || room <= 0 ? 0 : (int)(unstaffed < room ? unstaffed : room);
+  unsigned long long epoch = mdk_pool.epoch;
+  mdk_pool.threads += make;
+  long long wake = mdk_pool.queue.count < mdk_pool.idle ? mdk_pool.queue.count : mdk_pool.idle;
+  for (long long i = 0; i < wake; i++) pthread_cond_signal(&mdk_pool.work);
+  pthread_mutex_unlock(&mdk_pool.lock);
+  int unmade = 0;
+  for (int i = 0; i < make; i++) unmade += mdk_pool_spawn(epoch) != 0;
+  if (!unmade) return;
+  pthread_mutex_lock(&mdk_pool.lock);
+  if (epoch == mdk_pool.epoch) mdk_pool.threads -= unmade;
+  struct mdk_job *job = mdk_pool.threads ? NULL : mdk_job_list_pop(&mdk_pool.queue);
+  if (job) job->state = MDK_JOB_RUNNING;
+  pthread_mutex_unlock(&mdk_pool.lock);
+  if (!job) return;
+  mdk_job_run(job);
+  pthread_mutex_lock(&mdk_pool.lock);
+  mdk_job_done_locked(job);
+  pthread_mutex_unlock(&mdk_pool.lock);
+}
+
+static void mdk_pool_give(struct mdk_job *job) {
+  pthread_mutex_lock(&mdk_pool.lock);
+  job->state = MDK_JOB_QUEUED;
+  mdk_job_list_push(&mdk_pool.queue, job);
+  pthread_mutex_unlock(&mdk_pool.lock);
+  mdk_pool_staff();
+}
+
+/* Before the process takes a Landlock domain, which holds the thread that
+ * asks and the threads made afterwards: the threads there are would stay
+ * outside it, so each ends before its next job, and the jobs go to threads
+ * made later.  A job a thread is at work on was started, and judged, before
+ * the domain, and is not waited for: a FIFO can be read for ever. */
+static void mdk_pool_retire(void) {
+  pthread_mutex_lock(&mdk_pool.lock);
+  mdk_pool.epoch++;
+  mdk_pool.threads = mdk_pool.idle = 0;
+  pthread_cond_broadcast(&mdk_pool.work);
+  pthread_mutex_unlock(&mdk_pool.lock);
+}
+
+static int mdk_pool_wake_open(void) {
+#ifdef __linux__
+  int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+  if (fd < 0) return 0;
+  mdk_pool.wake[0] = mdk_pool.wake[1] = fd;
+#else
+  int ends[2];
+  if (pipe(ends) != 0) return 0;
+  for (int i = 0; i < 2; i++) {
+    fcntl(ends[i], F_SETFD, FD_CLOEXEC);
+    fcntl(ends[i], F_SETFL, fcntl(ends[i], F_GETFL, 0) | O_NONBLOCK);
+    mdk_pool.wake[i] = ends[i];
+  }
+#endif
+  return 1;
+}
+
+/* Reads MEDAKA_IO_THREADS, once.  A pool that cannot have its descriptor or
+ * its table runs every job inside its start. */
+static void mdk_pool_open(void) {
+  const char *text = getenv("MEDAKA_IO_THREADS");
+  long long most = MDK_POOL_THREADS;
+  if (text && *text) {
+    most = 0;
+    for (const char *c = text; *c; c++) {
+      if (*c < '0' || *c > '9') { most = MDK_POOL_THREADS; break; }
+      if (most <= MDK_POOL_THREADS_MOST) most = 10 * most + (*c - '0');
+    }
+    if (most > MDK_POOL_THREADS_MOST) most = MDK_POOL_THREADS_MOST;
+  }
+  long long places = most * MDK_POOL_JOBS_A_THREAD;
+  if (most) {
+    mdk_pool.flying = (struct mdk_job **)calloc((size_t)places, sizeof *mdk_pool.flying);
+    mdk_pool.turns = (long long *)calloc((size_t)places, sizeof *mdk_pool.turns);
+    if (!mdk_pool.flying || !mdk_pool.turns || !mdk_pool_wake_open()) most = 0;
+  }
+  mdk_pool.places = most ? places : 0;
+  mdk_pool.most = (int)most;
+}
+
+/* The job that has not landed yet under the number, or NULL. */
+static struct mdk_job *mdk_job_of(long long number) {
+  if (!mdk_pool.places || number <= MDK_JOB_FIRST) return NULL;
+  struct mdk_job *job = mdk_pool.flying[(number - MDK_JOB_FIRST - 1) % mdk_pool.places];
+  return job && job->number == number ? job : NULL;
+}
+
+/* Whether a wait on the number has something to wait for: a job that has not
+ * landed and was not cancelled.  A cancelled job answers its take at once, so
+ * a wait on it is over, though a thread may be at work on it still. */
+static int mdk_job_flying(long long number) {
+  const struct mdk_job *job = mdk_job_of(number);
+  return job && !job->abandoned;
+}
+
+/* Gives the job a place and the number that goes with it.  A number is not
+ * given twice: a place counts how often it has been given out. */
+static void mdk_job_board(struct mdk_job *job) {
+  long long place = mdk_pool.next_place;
+  while (mdk_pool.flying[place]) place = (place + 1) % mdk_pool.places;
+  mdk_pool.next_place = (place + 1) % mdk_pool.places;
+  job->number = MDK_JOB_FIRST + 1 + place + mdk_pool.places * mdk_pool.turns[place]++;
+  mdk_pool.flying[place] = job;
+  mdk_pool.flying_count++;
+}
+
+static void mdk_job_leave(struct mdk_job *job) {
+  mdk_pool.flying[(job->number - MDK_JOB_FIRST - 1) % mdk_pool.places] = NULL;
+  mdk_pool.flying_count--;
+}
+
+static void mdk_ticket_root(struct mdk_ticket *ticket) {
+  ticket->next = mdk_pool.tickets;
+  mdk_gc_wb_private(ticket);
+  if (ticket->next) { ticket->next->previous = ticket; mdk_gc_wb_private(ticket->next); }
+  mdk_pool.tickets = ticket;
+}
+
+static void mdk_ticket_unroot(struct mdk_ticket *ticket) {
+  if (ticket->previous) {
+    ticket->previous->next = ticket->next;
+    mdk_gc_wb_private(ticket->previous);
+  } else if (mdk_pool.tickets == ticket) {
+    mdk_pool.tickets = ticket->next;
+  } else {
+    return;
+  }
+  if (ticket->next) { ticket->next->previous = ticket->previous; mdk_gc_wb_private(ticket->next); }
+  ticket->next = ticket->previous = NULL;
+}
+
+/* A job a thread is done with, on the program's thread.  One whose file is
+ * open gets the cell the file is read into and goes back to be filled; any
+ * other has landed: what it found is the ticket's, and its place is free. */
+static void mdk_job_land(struct mdk_job *job) {
+  struct mdk_ticket *ticket = job->ticket;
+  if (!job->filling && !job->abandoned && job->read.step == MDK_READ_FINE) {
+    mdk_read_room(&job->read);
+    ticket->cell = job->read.cell;
+    mdk_gc_wb_private(ticket);
+    job->filling = 1;
+    mdk_pool_give(job);
+    return;
+  }
+  mdk_place_release(&job->read.taken);
+  if (job->read.fd >= 0) close(job->read.fd);
+  job->read.fd = -1;
+  if (job->abandoned) {
+    free(job->read.tail);
+    ticket->cell = NULL;
+  } else {
+    mdk_read_land(&job->read);
+    ticket->read = job->read;
+    ticket->cell = job->read.cell;
+    ticket->state = MDK_TICKET_LANDED;
+    mdk_gc_wb_private(ticket);
+  }
+  mdk_ticket_unroot(ticket);
+  mdk_job_leave(job);
+  free(job);
+}
+
+/* Lands every job on the done list.  With no lock held: landing allocates. */
+static void mdk_pool_land(void) {
+  if (mdk_pool.most <= 0) return;
+  mdk_pool_staff();
+  pthread_mutex_lock(&mdk_pool.lock);
+  struct mdk_job *job = mdk_pool.done.first;
+  if (job) {
+    uint64_t count;
+    mdk_pool.done = (struct mdk_job_list){0};
+    if (read(mdk_pool.wake[0], &count, sizeof count) < 0) count = 0;
+  }
+  pthread_mutex_unlock(&mdk_pool.lock);
+  for (struct mdk_job *next; job; job = next) {
+    next = job->next;
+    mdk_job_land(job);
+  }
+}
+
+/* The VM does not take a guest's word for a job on trust: see
+ * mdk_process_owner. */
+int mdk_read_job_owner(long long word) {
+  if (!word || (word & 7)) return 0;
+  void *block = (void *)word;
+  return GC_base(block) == block && GC_size(block) >= sizeof(struct mdk_ticket) &&
+         ((const struct mdk_ticket *)block)->mark == &mdk_ticket_mark;
+}
+
+/* The path's text in a cell no region holds and no thread finds moved. */
+static long long mdk_ticket_path(long long path) {
+  long long length = ((const long long *)path)[1];
+  long long *cell = (long long *)mdk_alloc_atomic(24 + length + 1);
+  memcpy(cell, (const void *)path, (size_t)(24 + length));
+  ((char *)cell)[24 + length] = '\0';
+  return (long long)cell;
+}
+
+/* Start of a read of a whole file: Err when it is refused, Ok None when the
+ * pool has no room, Ok (Some job) with the job in flight, or, where there are
+ * no threads, already landed. */
+static long long mdk_read_job_start(enum mdk_read_kind kind, long long path, long long grant) {
+  if (mdk_pool.most < 0) mdk_pool_open();
+  /* A job that is done has its place until it lands, and one cancelled with
+   * a thread at work has its file too.  They land before this start asks for
+   * a descriptor of its own, which they may be holding. */
+  if (mdk_pool.most && mdk_pool.flying_count) mdk_pool_land();
+  struct mdk_read read;
+  long long refused = mdk_read_begin(&read, kind, path, grant);
+  if (refused) return refused;
+  struct mdk_job *job = NULL;
+  int full = mdk_pool.most && mdk_pool.flying_count == mdk_pool.places;
+  if (mdk_pool.most && !full) job = (struct mdk_job *)calloc(1, sizeof *job);
+  if (mdk_pool.most && !job) {
+    mdk_place_release(&read.taken);
+    if (read.fd >= 0) close(read.fd);
+    return full ? mdk_ok(mdk_none()) : mdk_err_errno(ENOMEM);
+  }
+  struct mdk_ticket *ticket = (struct mdk_ticket *)mdk_alloc_private(sizeof *ticket);
+  ticket->mark = &mdk_ticket_mark;
+  ticket->path = mdk_ticket_path(path);
+  mdk_gc_wb_private(ticket);
+  if (!job) {
+    mdk_read_through(&read);
+    ticket->read = read;
+    ticket->cell = read.cell;
+    ticket->state = MDK_TICKET_LANDED;
+    ticket->number = MDK_JOB_FIRST + 1;
+    mdk_gc_wb_private(ticket);
+    return mdk_ok(mdk_some((long long)ticket));
+  }
+  job->read = read;
+  job->read.text = (const char *)ticket->path + 24;
+  job->ticket = ticket;
+  mdk_job_board(job);
+  ticket->number = job->number;
+  ticket->state = MDK_TICKET_FLYING;
+  mdk_ticket_root(ticket);
+  mdk_pool_give(job);
+  return mdk_ok(mdk_some((long long)ticket));
+}
+
+/* readFileStartRaw : (path : String) -> <FileRead path> Result String (Option (FileReadJob path String)) */
+long long mdk_read_file_start(long long path, long long grant) {
+  mdk_performed_extern("readFileStartRaw", 1, path);
+  return mdk_read_job_start(MDK_READ_TEXT, path, grant);
+}
+
+/* readFileBlockStartRaw : (path : String) -> <FileRead path> Result String (Option (FileReadJob path ByteBlock)) */
+long long mdk_read_file_block_start(long long path, long long grant) {
+  mdk_performed_extern("readFileBlockStartRaw", 1, path);
+  return mdk_read_job_start(MDK_READ_BLOCK, path, grant);
+}
+
+static long long mdk_err_job(const char *token, const char *text) {
+  return mdk_some(mdk_err_token(token, mdk_str_cstr(text)));
+}
+
+/* readJobTakeRaw : FileReadJob p a -> <FileRead p> Option (Result String a)
+ * None while the job is in flight, and then its result, once: what the
+ * blocking primitive answers for the same file, in the type the start gave
+ * the job. */
+long long mdk_read_job_take(long long job_word) {
+  mdk_performed_extern("readJobTakeRaw", 0);
+  if (!mdk_read_job_owner(job_word)) return mdk_err_job("EINVAL", "not a read job");
+  struct mdk_ticket *ticket = (struct mdk_ticket *)job_word;
+  if (ticket->state == MDK_TICKET_FLYING) return mdk_none();
+  if (ticket->state == MDK_TICKET_CANCELLED)
+    return mdk_err_job("ECANCELED", "the read was cancelled");
+  if (ticket->state == MDK_TICKET_TAKEN)
+    return mdk_err_job("EINVAL", "the result of the read was taken before");
+  ticket->state = MDK_TICKET_TAKEN;
+  ticket->cell = NULL;
+  long long result = ticket->read.kind == MDK_READ_TEXT
+                         ? mdk_read_text(&ticket->read, ticket->path)
+                         : mdk_read_block(&ticket->read, ticket->path);
+  ticket->read.cell = NULL;
+  return mdk_some(result);
+}
+
+/* readJobCancelRaw : FileReadJob p a -> <FileRead p> Bool — whether the job is
+ * dead, which a read always is: one no thread has begun never runs, and one a
+ * thread is at work on lands as nothing, its cell and its file let go.  The
+ * thread itself is not interrupted. */
+long long mdk_read_job_cancel(long long job_word) {
+  mdk_performed_extern("readJobCancelRaw", 0);
+  if (!mdk_read_job_owner(job_word)) return 1;
+  struct mdk_ticket *ticket = (struct mdk_ticket *)job_word;
+  struct mdk_job *job = mdk_job_of(ticket->number);
+  if (job && !job->abandoned) {
+    pthread_mutex_lock(&mdk_pool.lock);
+    int queued = job->state == MDK_JOB_QUEUED && mdk_job_list_remove(&mdk_pool.queue, job);
+    pthread_mutex_unlock(&mdk_pool.lock);
+    job->abandoned = 1;
+    if (queued) {
+      mdk_job_land(job);
+      job = NULL;
+    }
+  }
+  ticket->state = MDK_TICKET_CANCELLED;
+  ticket->read.cell = NULL;
+  /* A thread at work on the job still writes the cell, and the ticket's is the
+   * one address of it the collector reads: it is let go when the job lands,
+   * however often the job is cancelled before that. */
+  if (!job) ticket->cell = NULL;
+  return 1;
+}
+
+/* readJobWaitRaw : FileReadJob p a -> Int — the number `ioWatch` waits on. */
+long long mdk_read_job_wait(long long job_word) {
+  long long number = mdk_read_job_owner(job_word) ? ((const struct mdk_ticket *)job_word)->number
+                                                  : MDK_JOB_FIRST + 1;
+  return number << 1 | 1;
+}
+
+/* poolRoomWaitRaw : Unit -> Int — the number a wait for room waits on. */
+long long mdk_pool_room_wait(long long unit) {
+  (void)unit;
+  return MDK_JOB_FIRST << 1 | 1;
+}
+
 /* ── Watched descriptors ─────────────────────────────────────────────────────
  * The descriptors the tasks of one `async.run` wait on, kept from one wait to
  * the next, so that a wait costs what is ready and not what is parked.
@@ -12796,12 +13483,20 @@ long long mdk_io_poll(long long fds_arr, long long ints_arr, long long timeout_t
  * case: another part of the program closes those, and their numbers are reused,
  * without a word to this table.
  *
+ * A wait on a number of the pool's range (MDK_JOB_FIRST) hangs on the set, in
+ * a list for jobs or one for room, and is given to nobody: mdk_pool_settle
+ * asks the pool, and the set gives the kernel the pool's wake descriptor
+ * while it has such a wait.
+ *
  * The lists change with the lock of `mdk_sockets` held. */
 enum { MDK_WAIT_GONE = -2 };
+enum { MDK_WAIT_JOB = 1, MDK_WAIT_ROOM = 2 };
 typedef struct mdk_wait {
   long long slot;
   short events;
   unsigned char held;        /* kept by the last `ioWatch`, for the stall report */
+  unsigned char pooled;      /* MDK_WAIT_JOB or MDK_WAIT_ROOM, or 0 */
+  long long job;             /* of a wait on a job: its number */
   int fd;                    /* of a wait on no socket; -1 is never ready, and
                                 MDK_WAIT_GONE is ready both ways */
   struct mdk_watched *on;    /* the socket, or NULL */
@@ -12823,8 +13518,11 @@ typedef struct mdk_watched {
 typedef struct mdk_watch_set {
   int epoll;                 /* -1 without one */
   mdk_watched *sockets, *changed;
-  long long socket_count, plain_count;
+  long long socket_count, plain_count, pooled_count;
   mdk_wait *plain, *spare;
+  mdk_wait *jobs;            /* the waits on a job */
+  mdk_wait *room, **room_end; /* the waits for room, oldest first; the end is NULL before the first */
+  int wake_asked;            /* the epoll set reports the pool's wake descriptor */
 #ifdef __linux__
   struct epoll_event *events;
   long long event_room;
@@ -12926,7 +13624,12 @@ static int mdk_watch_drop_slot(mdk_watch_set *set, long long slot) {
     next = wait->next_of_slot;
     *wait->from = wait->next;
     if (wait->next) wait->next->from = wait->from;
-    if (!wait->on) set->plain_count--;
+    if (wait->pooled) {
+      set->pooled_count--;
+      if (set->room_end == &wait->next) set->room_end = wait->from;
+    } else if (!wait->on) {
+      set->plain_count--;
+    }
     wait->next = set->spare;
     set->spare = wait;
   }
@@ -12964,7 +13667,8 @@ static int mdk_watch_add(mdk_watch_set *set, long long slot, long long fd, long 
     set->slot_count = count;
   }
   mdk_socket *s = NULL;
-  if (fd >= MDK_SOCKET_FIRST_TOKEN) {
+  int pooled = fd < MDK_JOB_FIRST ? 0 : fd == MDK_JOB_FIRST ? MDK_WAIT_ROOM : MDK_WAIT_JOB;
+  if (!pooled && fd >= MDK_SOCKET_FIRST_TOKEN) {
     s = (mdk_socket *)mdk_handle_acquire_locked(&mdk_sockets, fd);
     if (s) s->handle.users--;
   }
@@ -12973,17 +13677,26 @@ static int mdk_watch_add(mdk_watch_set *set, long long slot, long long fd, long 
   else if (!(wait = (mdk_wait *)malloc(sizeof *wait))) return 0;
   wait->slot = slot;
   wait->held = 0;
+  wait->pooled = (unsigned char)pooled;
+  wait->job = fd;
   wait->events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
-  wait->fd = s || fd < 0 ? -1 : fd > INT_MAX ? MDK_WAIT_GONE : (int)fd;
+  wait->fd = pooled || s || fd < 0 ? -1 : fd > INT_MAX ? MDK_WAIT_GONE : (int)fd;
   wait->on = s ? mdk_watch_socket(set, s) : NULL;
   if (s && !wait->on) { free(wait); return 0; }
-  wait->from = wait->on ? &wait->on->waits : &set->plain;
+  if (pooled == MDK_WAIT_ROOM) {
+    /* At the end: room goes to who has waited longest. */
+    wait->from = set->room_end ? set->room_end : &set->room;
+    set->room_end = &wait->next;
+  } else {
+    wait->from = wait->on ? &wait->on->waits : pooled ? &set->jobs : &set->plain;
+  }
   wait->next = *wait->from;
   if (wait->next) wait->next->from = &wait->next;
   *wait->from = wait;
   wait->next_of_slot = set->slots[slot];
   set->slots[slot] = wait;
-  if (!wait->on) set->plain_count++;
+  if (pooled) set->pooled_count++;
+  else if (!wait->on) set->plain_count++;
   else if (wait->on->registered) {
     short events = s->looking_up ? POLLIN : wait->events;
     mdk_watched_ask(wait->on, (short)(wait->on->registered | events));
@@ -12998,6 +13711,39 @@ static void mdk_watch_report(mdk_watch_set *set, long long first) {
   for (long long i = first; i < set->ready_count; i++)
     if (mdk_watch_drop_slot(set, set->ready[i])) set->ready[kept++] = set->ready[i];
   set->ready_count = kept;
+}
+
+/* Lands the jobs that are done, and reports the slots of the set whose job is
+ * no longer in flight and, oldest first, one that waits for room for each
+ * place there is.  Called with no lock held, since landing allocates.  Answers
+ * 0 when out of memory. */
+static int mdk_pool_settle(mdk_watch_set *set) {
+  mdk_pool_land();
+  int ok = 1;
+  pthread_mutex_lock(&mdk_sockets.lock);
+  long long first = set->ready_count;
+  for (const mdk_wait *wait = set->jobs; ok && wait; wait = wait->next)
+    if (!mdk_job_flying(wait->job)) ok = mdk_watch_ready(set, wait->slot);
+  long long places = mdk_pool.places ? mdk_pool.places - mdk_pool.flying_count : LLONG_MAX;
+  for (const mdk_wait *wait = set->room; ok && wait && places > 0; wait = wait->next, places--)
+    ok = mdk_watch_ready(set, wait->slot);
+  mdk_watch_report(set, first);
+  pthread_mutex_unlock(&mdk_sockets.lock);
+  return ok;
+}
+
+/* Has the kernel report the pool's wake descriptor to the set's epoll set,
+ * from the set's first wait on the pool on.  Answers 0 when it cannot. */
+static int mdk_watch_wake(mdk_watch_set *set) {
+#ifdef __linux__
+  if (set->epoll < 0 || set->wake_asked || mdk_pool.wake[0] < 0) return 1;
+  struct epoll_event asked = {.events = EPOLLIN, .data.ptr = &mdk_pool};
+  if (epoll_ctl(set->epoll, EPOLL_CTL_ADD, mdk_pool.wake[0], &asked) != 0) return 0;
+  set->wake_asked = 1;
+#else
+  (void)set;
+#endif
+  return 1;
 }
 
 /* Reports the slots that wait on a socket for one of `events`. Answers 0 when
@@ -13031,7 +13777,7 @@ static int mdk_watch_settle_changed(mdk_watch_set *set) {
 /* The buffer has room for every socket, so that one call names all that are
  * ready, and is kept, so that a call does not cost what is watched. */
 static int mdk_watch_epoll(mdk_watch_set *set, int timeout) {
-  if (set->socket_count > set->event_room || !set->event_room) {
+  if (set->socket_count >= set->event_room) {
     long long room = set->socket_count < 16 ? 16 : 2 * set->socket_count;
     struct epoll_event *wider =
       (struct epoll_event *)realloc(set->events, (size_t)room * sizeof *wider);
@@ -13043,11 +13789,14 @@ static int mdk_watch_epoll(mdk_watch_set *set, int timeout) {
   int most = set->event_room > INT_MAX / 16 ? INT_MAX / 16 : (int)set->event_room;
   int count = epoll_wait(set->epoll, events, most, timeout);
   if (count < 0) return errno == EINTR ? 0 : errno;
-  int ok = 1;
+  int ok = 1, woken = 0;
   pthread_mutex_lock(&mdk_sockets.lock);
-  for (int i = 0; ok && i < count; i++)
-    ok = mdk_watched_happened((mdk_watched *)events[i].data.ptr, (int)events[i].events);
+  for (int i = 0; ok && i < count; i++) {
+    if (events[i].data.ptr == &mdk_pool) woken = 1;
+    else ok = mdk_watched_happened((mdk_watched *)events[i].data.ptr, (int)events[i].events);
+  }
   pthread_mutex_unlock(&mdk_sockets.lock);
+  if (ok && woken) ok = mdk_pool_settle(set);
   return ok ? 0 : ENOMEM;
 }
 #endif
@@ -13060,7 +13809,7 @@ static int mdk_watch_poll(mdk_watch_set *set, int timeout) {
   mdk_wait **waits = (mdk_wait **)mdk_alloc_private(sizeof *waits * (size_t)(n + 1));
   mdk_watched **watched = (mdk_watched **)mdk_alloc_private(sizeof *watched * (size_t)(sockets + 1));
   struct pollfd *asked =
-    (struct pollfd *)mdk_alloc_private(sizeof *asked * (size_t)(n + sockets + 1));
+    (struct pollfd *)mdk_alloc_private(sizeof *asked * (size_t)(n + sockets + 2));
   for (mdk_wait *wait = set->plain; wait; wait = wait->next, count++) {
     waits[count] = wait;
     entries[count] = (struct mdk_poll_entry){.fd = wait->fd, .events = wait->events};
@@ -13078,7 +13827,11 @@ static int mdk_watch_poll(mdk_watch_set *set, int timeout) {
     }
     pthread_mutex_unlock(&mdk_sockets.lock);
   }
-  if (poll(asked, all, timeout) < 0 && errno != EINTR) return errno;
+  /* Without an epoll set to report it, the wake descriptor is asked about by
+   * name, last. */
+  int waking = set->epoll < 0 && set->pooled_count && mdk_pool.wake[0] >= 0;
+  asked[all] = (struct pollfd){.fd = waking ? mdk_pool.wake[0] : -1, .events = POLLIN};
+  if (poll(asked, all + (nfds_t)waking, timeout) < 0 && errno != EINTR) return errno;
   int ok = 1;
   pthread_mutex_lock(&mdk_sockets.lock);
   long long first = set->ready_count;
@@ -13095,6 +13848,7 @@ static int mdk_watch_poll(mdk_watch_set *set, int timeout) {
     for (nfds_t i = plain; ok && i < all; i++)
       if (asked[i].revents) ok = mdk_watched_happened(watched[i - plain], asked[i].revents);
   pthread_mutex_unlock(&mdk_sockets.lock);
+  if (ok && waking && asked[all].revents) ok = mdk_pool_settle(set);
   if (!ok) return ENOMEM;
 #ifdef __linux__
   if (set->epoll >= 0 && asked[plain].revents) return mdk_watch_epoll(set, 0);
@@ -13210,6 +13964,8 @@ long long mdk_io_watch(long long set_tagged, long long changes_arr, long long ti
   pthread_mutex_unlock(&mdk_sockets.lock);
   if (!ok) return mdk_err_errno(ENOMEM);
   if (stall) mdk_stall_report(set, entered);
+  if (set->pooled_count && !(mdk_pool_settle(set) && mdk_watch_wake(set)))
+    return mdk_err_errno(ENOMEM);
   if (set->ready_count) timeout = 0;
   int err = mdk_watch_ask(set, timeout);
   if (err) return mdk_err_errno(err);

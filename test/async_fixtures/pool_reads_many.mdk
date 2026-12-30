@@ -1,0 +1,63 @@
+-- Ten thousand tasks each read one of sixteen small files through the read
+-- pool and compare what they took with what was written.  The pool holds far
+-- fewer reads than that at once, so most tasks are told there is no room and
+-- wait for it.
+import async.{Async, awaitAny, liftIO, run, waitRead}
+import async.scope.{Scope, scope}
+import fs.{removeTree}
+import int as Int
+import string as String
+
+-- What file `i` holds: a line that names it, at a length of its own.
+contents : Int -> String
+contents i =
+  "file \{intToString i}: " ++ String.repeat (i * 37 + 1) "é✓x" ++ "\n"
+
+-- One read of `path` through the pool, waiting for room and then for the job.
+pooled : (path : String) ->
+  Async <Clock, FileRead path | e> (Result String String)
+pooled path = defer
+  started <- liftIO (_ => readFileStartRaw path)
+  match started
+    Err message => deferPure (Err message)
+    Ok None =>
+      deferThen (awaitAny [waitRead (poolRoomWaitRaw ())]) (_ => pooled path)
+    Ok (Some job) => landed job
+
+landed : FileReadJob p String ->
+  Async <Clock, FileRead p | e> (Result String String)
+landed job = defer
+  taken <- liftIO (_ => readJobTakeRaw job)
+  match taken
+    Some result => deferPure result
+    None =>
+      deferThen (awaitAny [waitRead (readJobWaitRaw job)]) (_ => landed job)
+
+-- Task `n` reads file `n % files` and counts itself when the text is right.
+reader : String -> Int -> Ref Int -> Int -> Async <Clock, FileRead | e> Unit
+reader dir files right n = defer
+  got <- pooled "\{dir}/\{intToString (n % files)}.txt"
+  liftIO (_ => if got == Ok (contents (n % files)) then right := !right + 1)
+
+main = match makeTempDir "medaka-pool-"
+  Err _ => println "no temporary directory"
+  Ok dir =>
+    let files = 16
+    let tasks = match args ()
+      [n] => optionOr 10000 (Int.parse n)
+      _ => 10000
+    let seeded =
+      filter
+        (i => isOk (writeFile "\{dir}/\{intToString i}.txt" (contents i)))
+        [0..=files - 1]
+    println "files written: \{intToString (length seeded)}"
+    let right = Ref 0
+    run
+      (scope (owner =>
+        fold
+          (started n => deferThen started (_ =>
+            Scope.spawn owner (reader dir files right n)))
+          (deferPure ())
+          [1..=tasks]))
+    println "reads: \{intToString tasks}, right: \{intToString !right}"
+    println "clean: \{removeTree dir}"

@@ -1,0 +1,5 @@
+made: True
+in two parts: Some (Ok "first second"), written: True
+beside reads that wait: warm Ok "small\n", waiting 3, beside them Some (Ok "small\n"), cancelled [True, True, True], the waiter woke Some True
+cancelled twice at work: in flight, cancelled, cancelled again (True, True, True), strings changed []
+clean: Ok ()

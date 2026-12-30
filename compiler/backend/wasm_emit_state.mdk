@@ -264,3 +264,4 @@ noteWasmUse _ UseClock = ()
 noteWasmUse emit UseStrToInt = emit.useStrToInt := True
 noteWasmUse emit UseStrReverse = emit.useStrReverse := True
 noteWasmUse emit UseStrJoin = emit.useStrJoin := True
+noteWasmUse emit UseReadJob = emit.useRefBox := True

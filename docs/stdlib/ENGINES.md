@@ -56,6 +56,10 @@ not bound, so the call is rejected or aborts; `policy` is performed only by
 | `readFile` | refused | real | refused | real | real | real |
 | `copyFileRaw` | refused | real | refused | real | real | real |
 | `readFileBytes` | refused | real | refused | real | real | real |
+| `readFileStartRaw` | canned | real | canned | real | real | real |
+| `readFileBlockStartRaw` | canned | real | canned | real | real | real |
+| `readJobTakeRaw` | canned | real | canned | real | real | real |
+| `readJobCancelRaw` | canned | real | canned | real | real | real |
 | `writeFile` | refused | real | refused | real | real | real |
 | `writeFileBytes` | refused | real | refused | real | real | real |
 | `writeFileMode` | refused | real | refused | real | real | real |

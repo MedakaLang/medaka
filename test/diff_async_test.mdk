@@ -57,6 +57,32 @@
                       as a deadlock (exit 1, coded stderr line), not a hang.
      stall_report     MEDAKA_ASYNC_STALL_MS names the blocking extern that
                       held up a parked accept, and says nothing when unset.
+     pool_read_overlap
+                     a ticker gets turns between the start of a read on the
+                     pool and its result, and none during the blocking read
+                     of the same file.  With MEDAKA_IO_THREADS=0 the pool
+                     runs the job inside its start, and the ticker gets none
+                     there either.  That the parts which wait run off the
+                     program's thread is the next fixture's to show.
+     pool_blocked_reads
+                     reads of FIFOs which the program writes itself: one
+                     written in two parts with a park between them, which
+                     ends only if neither its open nor its fill runs on the
+                     program's thread; a read of a file that finishes beside
+                     three reads which wait for ever; a task parked on a read
+                     that wakes when another task cancels it; and a read
+                     cancelled twice with a thread at work in it, after which
+                     no other value holds what that thread read.  A pool that
+                     ran a part of a read on the program's thread would not
+                     end, which the time limit of the arm makes red.
+     pool_cancel_lets_go
+                     reads that are cancelled and never waited on: a later
+                     start, itself refused, lands them, and the descriptors
+                     they held are let go.
+     pool_reads_many  more reads than the pool holds at once all finish with
+                     the text that was written: with the pool's threads,
+                     inline, on the bytecode engine, on wasm, and with a
+                     collection forced at every refill.
 
    No I/O completion order is pinned beyond what the fixtures make
    deterministic by construction (G2): every ordering claim in an `.expected`
@@ -66,13 +92,20 @@
    Runs under `medaka test --native`: it spawns subprocesses and reads the
    corpus, neither of which the interpreter binds. -}
 
-import compiler_cli_test_support.{chompNewlines, fixtureStems, wasmBuildArgv}
+import compiler_cli_test_support.{
+  alarmExit,
+  chompNewlines,
+  fixtureStems,
+  wasmBuildArgv,
+}
 import fs.{expectUnitCount}
 import list.{somes, sort}
 import string.{
   contains,
   lines,
   split,
+  replaceAll,
+  startsWith,
   stripSuffix,
   trim,
   unlines,
@@ -105,7 +138,7 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 14
+declaredFixtureCount = 18
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
@@ -148,6 +181,31 @@ scopeRoster = [
 ioPollTrapRoster : List String
 ioPollTrapRoster = ["wasm_poll_order", "wasm_poll_stdin"]
 
+-- | Fixtures that call the read pool's internal primitives, so every verb that
+-- compiles one takes `--allow-internal`. Each has its own arms below.
+poolRoster : List String
+poolRoster = [overlapFixture, manyFixture, blockedFixture, letGoFixture]
+
+overlapFixture : String
+overlapFixture = "pool_read_overlap"
+
+-- | The pool fixture whose reads wait on FIFOs, so it has the arm with the
+-- pool's threads and no other.
+blockedFixture : String
+blockedFixture = "pool_blocked_reads"
+
+-- | The pool fixture that parks no task, so nothing lands its reads but a
+-- later start.
+letGoFixture : String
+letGoFixture = "pool_cancel_lets_go"
+
+-- | The pool fixture that also has `run` and wasm arms.
+manyFixture : String
+manyFixture = "pool_reads_many"
+
+internalFlags : List String
+internalFlags = ["--allow-internal"]
+
 -- | Fixtures that are built and must exit 0 with their `.expected` stdout.
 exitZeroRoster : List String
 exitZeroRoster = nativeOnlyRoster ++ wasmRoster
@@ -157,9 +215,13 @@ exitZeroRoster = nativeOnlyRoster ++ wasmRoster
 -- with no fixture would otherwise surface later as an unreadable path.
 roster : List String
 roster =
-  exitZeroRoster ++ [deadlockFixture] ++ map fst scopeRoster ++ ioPollTrapRoster
+  exitZeroRoster
+    ++ [deadlockFixture]
+    ++ map fst scopeRoster
+    ++ ioPollTrapRoster
+    ++ poolRoster
 
-test "diff_async: exactly 14 fixtures on disk, matching the roster" =
+test "diff_async: exactly 18 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found
@@ -178,40 +240,79 @@ netUser name = match readFile "\{corpus ()}/\{name}.mdk"
     if contains "Net" src || contains "import net" src then Some name else None
 
 test "diff_async: no wasm-roster fixture uses Net" =
-  let bad = somes (map netUser (wasmRoster ++ ioPollTrapRoster))
+  let bad =
+    somes (map netUser (wasmRoster ++ ioPollTrapRoster ++ [manyFixture]))
   match bad
     [] => pass
     _ =>
       fail
         "fixture(s) in wasmRoster use Net, which no wasm host binds: \{debug bad}"
 
--- Builds `\{corpus}/\{name}.mdk` into `\{scratch}/\{name}` and executes it
--- once, without ever invoking `medaka run` — see the file header for why. The
--- binary runs with at most 256 open files, which `many_waits` and
--- `accept_out_of_files` need.
-buildAndRun : String -> String -> <Exec, IO> Result String (Int, String, String)
-buildAndRun scratch name =
+-- Checks `\{corpus}/\{name}.mdk` and builds it into `\{scratch}/\{name}`, both
+-- with the CLI flags `flags`.
+buildFixture : List String -> String -> String -> <Exec, IO> Result String Unit
+buildFixture flags scratch name =
   let entry = "\{corpus ()}/\{name}.mdk"
   let binPath = "\{scratch}/\{name}"
-  match boundedVerbSeconds 30 (medakaBin ()) ["check", entry]
+  match boundedVerbSeconds 30 (medakaBin ()) (["check"] ++ flags ++ [entry])
     Err e => Err "\{name}: could not run `medaka check`: \{e}"
     Ok (checkCode, _, checkErr) =>
       if checkCode /= 0 then
         Err
           "\{name}: `medaka check` rejected it (exit \{intToString checkCode}): \{checkErr}"
-      else match (boundedVerbSeconds 60 (medakaBin ()) [
-        "build", entry, "-o", binPath
-      ])
+      else match (boundedVerbSeconds
+        60
+        (medakaBin ())
+        (["build"] ++ flags ++ [entry, "-o", binPath]))
         Err e => Err "\{name}: could not run `medaka build`: \{e}"
         Ok (buildCode, buildOut, buildErr) =>
           if buildCode /= 0 then
             Err
               "\{name}: `medaka build` produced no binary (exit \{intToString buildCode}): \{buildOut ++ buildErr}"
-          else match (boundedVerbSeconds 30 "sh" [
-            "-c", "ulimit -n 256 && exec \"$0\"", binPath
-          ])
-            Err e => Err "\{name}: could not run the built binary: \{e}"
-            Ok r => Ok r
+          else
+            Ok ()
+
+-- Runs the built binary `bin` once, with at most 256 open files (which
+-- `many_waits` and `accept_out_of_files` need), the environment settings `env`
+-- and the arguments `argv`. One killed at `secs` seconds is an error that says
+-- so, with what it had printed: a pool fixture whose read never ends is red by
+-- this limit.
+runBuilt : Int ->
+  List String ->
+  List String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+runBuilt secs env argv bin =
+  match (boundedVerbSeconds
+    secs
+    "env"
+    (env ++ ["sh", "-c", "ulimit -n 256 && exec \"$0\" \"$@\"", bin] ++ argv))
+    Err e => Err "could not run the built binary \{bin}: \{e}"
+    Ok (code, out, err) =>
+      if code == alarmExit then
+        Err
+          "the built binary \{bin} did not end within \{intToString secs} s: stdout=\{debug out} stderr=\{debug err}"
+      else
+        Ok (code, out, err)
+
+-- Builds fixture `name` and executes it once, without ever invoking `medaka
+-- run` — see the file header for why.
+buildAndRun : String -> String -> <Exec, IO> Result String (Int, String, String)
+buildAndRun scratch name = buildAndRunWith 30 [] [] [] scratch name
+
+-- `buildAndRun` with CLI flags for the build, and a time limit, environment
+-- and arguments for the run.
+buildAndRunWith : Int ->
+  List String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String (Int, String, String)
+buildAndRunWith secs flags env argv scratch name =
+  match buildFixture flags scratch name
+    Err e => Err e
+    Ok _ => runBuilt secs env argv "\{scratch}/\{name}"
 
 -- Preload that deletes WebAssembly.Suspending and WebAssembly.promising.
 noJspiPreload : Unit -> <IO> String
@@ -219,8 +320,15 @@ noJspiPreload () = "\{medakaRoot ()}/test/async_jspi_fixtures/no_jspi.mjs"
 
 -- Builds the .mdk file `entry` for wasm into `out`.
 buildWasmFile : String -> String -> <Exec, IO> Result String Unit
-buildWasmFile entry out =
-  match boundedVerbSeconds 120 "env" (wasmBuildArgv entry out)
+buildWasmFile = buildWasmFileWith []
+
+-- `buildWasmFile` with further CLI flags for the build.
+buildWasmFileWith : List String ->
+  String ->
+  String ->
+  <Exec, IO> Result String Unit
+buildWasmFileWith flags entry out =
+  match boundedVerbSeconds 120 "env" (wasmBuildArgv entry out ++ flags)
     Err e => Err "could not run `medaka build --target wasm`: \{e}"
     Ok (0, _, _) => Ok ()
     Ok (code, o, err) =>
@@ -319,6 +427,140 @@ test "diff_async: build+exec matches the committed stdout for every native fixtu
 
 test "diff_async: wasm build+run matches the same committed stdout for every wasm fixture" =
   gradeAll "wasm" gradeWasmFixture wasmRoster
+
+-- # The read pool
+
+-- Grades `result` of one arm of pool fixture `name` against `want`.
+gradePool : String ->
+  String ->
+  String ->
+  Result String (Int, String, String) ->
+  Expectation
+gradePool arm name want result = graded (gradeRun arm name want result)
+
+-- What `gradeRun` found, as an expectation.
+graded : Option String -> Expectation
+graded (Some e) = fail e
+graded None = pass
+
+-- Runs `grade` on the `.expected` of `name` and a new scratch directory.
+withPoolFixture : String ->
+  (String -> String -> <Exec, FileRead, IO> Expectation) ->
+  <Exec, FileRead, IO> Expectation
+withPoolFixture name grade = match (freshDir (), wantOutput name)
+  (Err e, _) => fail "could not make a scratch directory: \{e}"
+  (_, Err e) => fail "\{name}: \{e}"
+  (Ok scratch, Ok want) =>
+    let verdict = grade scratch want
+    bestEffort
+      "a scratch directory left behind grades nothing"
+      (boundedVerbSeconds 10 "rm" ["-rf", scratch])
+    verdict
+
+-- Builds pool fixture `name` natively and grades one run of it under `env`.
+-- The run makes its temporary directory inside `scratch`, so one stopped by
+-- the time limit leaves nothing outside it.
+gradePoolNative : String ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  String ->
+  <Exec, IO> Expectation
+gradePoolNative arm env argv name scratch want =
+  gradePool
+    arm
+    name
+    want
+    (buildAndRunWith
+      120
+      internalFlags
+      (["TMPDIR=\{scratch}"] ++ env)
+      argv
+      scratch
+      name)
+
+test "diff_async: each pool fixture built native with the pool on prints its expected stdout" =
+  expectEach
+    (map
+      (name => (
+        name,
+        withPoolFixture name (gradePoolNative "native" [] [] name),
+      ))
+      poolRoster)
+
+-- `pool_read_overlap`'s expected stdout when the pool runs its job inline: the
+-- ticker gets no turn during the pooled read.
+inlineOverlapOutput : String -> String
+inlineOverlapOutput want =
+  chompNewlines
+    (unlines
+      (map
+        (line =>
+          if startsWith "pooled read:" line then
+            replaceAll "True" "False" line
+          else
+            line)
+        (lines want)))
+
+inlineEnv : List String
+inlineEnv = ["MEDAKA_IO_THREADS=0"]
+
+test "diff_async: with MEDAKA_IO_THREADS=0 the ticker gets no turn during the pooled read" = withPoolFixture
+  overlapFixture
+  (scratch want =>
+    gradePoolNative
+      "inline"
+      inlineEnv
+      []
+      overlapFixture
+      scratch
+      (inlineOverlapOutput want))
+
+test "diff_async: with MEDAKA_IO_THREADS=0 pool_reads_many reads the same" =
+  withPoolFixture
+    manyFixture
+    (gradePoolNative "inline" inlineEnv [] manyFixture)
+
+test "diff_async: pool_reads_many under `medaka run` prints its expected stdout" = withPoolFixture
+  manyFixture
+  (_ want =>
+    graded
+      (gradeRun
+        "run"
+        manyFixture
+        want
+        (boundedVerbSeconds
+          60
+          (medakaBin ())
+          (["run"] ++ internalFlags ++ ["\{corpus ()}/\{manyFixture}.mdk"]))))
+
+test "diff_async: pool_reads_many built for wasm prints its expected stdout" = withPoolFixture
+  manyFixture
+  (scratch want =>
+    let wasmPath = "\{scratch}/\{manyFixture}.wasm"
+    match (buildWasmFileWith
+      internalFlags
+      "\{corpus ()}/\{manyFixture}.mdk"
+      wasmPath)
+      Err e => fail "\{manyFixture}: \{e}"
+      Ok _ => gradePool "wasm" manyFixture want (runWasmFile wasmPath 0))
+
+-- A forced collection makes ten thousand tasks take minutes, so this arm runs
+-- five hundred, still more reads than the pool holds at once.
+stressTasks : String
+stressTasks = "500"
+
+test "diff_async: pool_reads_many reads the same with a collection forced at every refill" = withPoolFixture
+  manyFixture
+  (scratch want =>
+    gradePoolNative
+      "stress"
+      ["MDK_GC_STRESS=1"]
+      [stressTasks]
+      manyFixture
+      scratch
+      (replaceAll "10000" stressTasks want))
 
 -- # The stall report
 --

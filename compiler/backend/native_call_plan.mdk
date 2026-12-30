@@ -137,6 +137,12 @@ nativeCallSpecs =
       nativeSpec "ePutStrLn" [PassWord] ReturnUnit,
       nativeSpec "readFile" [PassWord, StringList] ReturnWord,
       nativeSpec "readFileBytes" [PassWord, StringList] ReturnWord,
+      nativeSpec "readFileStartRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec "readFileBlockStartRaw" [PassWord, StringList] ReturnWord,
+      nativeSpec "readJobTakeRaw" [PassWord] ReturnWord,
+      nativeSpec "readJobCancelRaw" [PassWord] TagInt,
+      nativeSpec "readJobWaitRaw" [PassWord] ReturnWord,
+      nativeSpec "poolRoomWaitRaw" [PassWord] ReturnWord,
       nativeSpec
         "copyFileRaw"
         [PassWord, PassWord, StringList, StringList]

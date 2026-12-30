@@ -1,0 +1,56 @@
+-- Reads on the pool that are cancelled and never waited on.  A read that is
+-- done keeps its descriptor until the program's thread lands it, and this
+-- program parks no task: nothing lands a read here but a later start.  The
+-- line says whether the descriptors the cancelled reads held are let go by a
+-- start that is itself refused, which asks the pool for nothing.
+--
+-- The count of open descriptors is first taken after a start, when the pool
+-- has opened what it keeps for itself.  A thread may be at work in a read
+-- still when it is cancelled, so the program asks again every ten
+-- milliseconds, for five seconds, before it says False.
+import fs.{listDir, removeTree}
+import list.{filterMap}
+
+started : (path : String) -> <FileRead path> Option (FileReadJob path String)
+started path = match readFileStartRaw path
+  Ok (Some job) => Some job
+  _ => None
+
+-- How many descriptors this process has open.
+openFiles : Unit -> <FileRead> Int
+openFiles _ = match listDir "/dev/fd"
+  Ok names => length names
+  Err _ => 0 - 1
+
+-- A start the runtime refuses before it asks the pool for a place.
+refused : Unit -> <FileRead> Bool
+refused _ = isErr (readFileStartRaw "no\0name")
+
+-- Whether a refused start leaves no more than `before` descriptors open,
+-- asked `tries` times.
+letGo : Int -> Int -> <Clock, FileRead> Bool
+letGo _ 0 = False
+letGo before tries =
+  let turned = refused ()
+  if openFiles () <= before then
+    turned
+  else
+    sleepMs 10
+    letGo before (tries - 1)
+
+unwaited : String -> <Clock, FileRead> String
+unwaited file =
+  let opened = refused ()
+  let before = openFiles ()
+  let jobs = filterMap (_ => started file) [1..=8]
+  sleepMs 100
+  let dead = map readJobCancelRaw jobs
+  "refused \{debug opened}, started \{intToString (length jobs)}, cancelled \{debug (all identity dead)}, let go \{debug (letGo before 500)}"
+
+main = match makeTempDir "medaka-pool-"
+  Err _ => println "no temporary directory"
+  Ok dir =>
+    let file = "\{dir}/small.txt"
+    println "made: \{debug (isOk (writeFile file "small\n"))}"
+    println "cancelled and never waited on: \{unwaited file}"
+    println "clean: \{removeTree dir}"

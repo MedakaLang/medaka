@@ -1,5 +1,5 @@
 # META
-source_lines=1553
+source_lines=1586
 stages=DESUGAR,MARK
 # SOURCE
 {- | The host primitives.
@@ -161,6 +161,39 @@ extern copyFileRaw : (src : String) ->
 -- host's message.
 extern readFileBytes : (path : String) ->
   <FileRead path> Result String (Array Int)
+
+-- The reads of a whole file that a pool of threads makes off the program's
+-- thread.  A start gives the pool a read and answers a job; the program takes
+-- the job's result, or cancels it, and waits with `ioWatch` on the number
+-- `readJobWaitRaw` or `poolRoomWaitRaw` gives.  Every `Err` text opens with a
+-- token, as the other file primitives' do.
+
+-- | Starts a read of a file's contents as a string: `Err` when the read is
+-- refused or the path is bad, `Ok None` when the pool has no room, and
+-- `Ok (Some job)` with the read in flight.
+extern readFileStartRaw : (path : String) ->
+  <FileRead path> Result String (Option (FileReadJob path String))
+
+-- | `readFileStartRaw` for a file's contents as bytes.
+extern readFileBlockStartRaw : (path : String) ->
+  <FileRead path> Result String (Option (FileReadJob path ByteBlock))
+
+-- | The result of a job: `None` while it is in flight, and then, once, what
+-- the blocking primitive answers for the same file.  A later take, or a take
+-- of a cancelled job, is `Some` of an `Err`.
+extern readJobTakeRaw : FileReadJob p a -> <FileRead p> Option (Result String a)
+
+-- | Cancels a job and answers `True`: its read is dead, a take after it is an
+-- `Err`, and a wait on it is over. Cancelling it again changes nothing.
+extern readJobCancelRaw : FileReadJob p a -> <FileRead p> Bool
+
+-- | The number `ioWatch` waits on for a job to be ready to take. Take first,
+-- and wait only after a `None`: a target without threads finishes a job in its
+-- start, and has no `ioWatch` to wait with.
+extern readJobWaitRaw : FileReadJob p a -> Int
+
+-- | The number `ioWatch` waits on for the pool to have room.
+extern poolRoomWaitRaw : Unit -> Int
 
 -- | Writes a string to a file, replacing any existing contents.
 extern writeFile : (path : String) ->
@@ -1582,6 +1615,12 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "copyFileRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "readFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))
+(DExtern false "readFileStartRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "FileReadJob") (TyVar "path")) (TyCon "String")))))))
+(DExtern false "readFileBlockStartRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "FileReadJob") (TyVar "path")) (TyCon "ByteBlock")))))))
+(DExtern false "readJobTakeRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DExtern false "readJobCancelRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyEffect ((atom "FileRead" (name "p"))) None (TyCon "Bool"))))
+(DExtern false "readJobWaitRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyCon "Int")))
+(DExtern false "poolRoomWaitRaw" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DExtern false "writeFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "writeFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "writeFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
@@ -1869,6 +1908,12 @@ extern stdioReleaseRaw : StdioToken ->
 (DExtern false "readFile" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
 (DExtern false "copyFileRaw" (TyFun (TyNamed "src" (TyCon "String")) (TyFun (TyNamed "dst" (TyCon "String")) (TyEffect ((atom "FileRead" (name "src")) (atom "FileWrite" (name "dst"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "readFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))
+(DExtern false "readFileStartRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "FileReadJob") (TyVar "path")) (TyCon "String")))))))
+(DExtern false "readFileBlockStartRaw" (TyFun (TyNamed "path" (TyCon "String")) (TyEffect ((atom "FileRead" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "FileReadJob") (TyVar "path")) (TyCon "ByteBlock")))))))
+(DExtern false "readJobTakeRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyEffect ((atom "FileRead" (name "p"))) None (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyVar "a"))))))
+(DExtern false "readJobCancelRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyEffect ((atom "FileRead" (name "p"))) None (TyCon "Bool"))))
+(DExtern false "readJobWaitRaw" (TyFun (TyApp (TyApp (TyCon "FileReadJob") (TyVar "p")) (TyVar "a")) (TyCon "Int")))
+(DExtern false "poolRoomWaitRaw" (TyFun (TyCon "Unit") (TyCon "Int")))
 (DExtern false "writeFile" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "writeFileBytes" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
 (DExtern false "writeFileMode" (TyFun (TyNamed "path" (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyEffect ((atom "FileWrite" (name "path"))) None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))

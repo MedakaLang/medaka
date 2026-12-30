@@ -1,5 +1,5 @@
 # META
-source_lines=76
+source_lines=83
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
@@ -71,13 +71,20 @@ runtimeRowsFromSource (_ :: rest) = runtimeRowsFromSource rest
 export
 renderRuntimeAbi : List (String, CallableShape) -> String
 renderRuntimeAbi rows =
-  "import types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n"
+  "-- Generated from `stdlib/runtime.mdk` by `compiler/entries/runtime_abi_gen_main.mdk`,\n-- one row for each runtime extern: it grows with the extern catalog and is not split.\nimport types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n"
     ++ joinWith "" (map renderRow rows)
     ++ "]\n"
 
+-- The comment above the row of a name that is spelled in `support.util`.
+rowNote : String -> String
+rowNote "$setRef" = "  -- \"$setRef\" is `support.util.setRefName`\n"
+rowNote "$fallthrough" =
+  "  -- \"$fallthrough\" is `support.util.fallthroughName`\n"
+rowNote _ = ""
+
 renderRow : (String, CallableShape) -> String
 renderRow (name, s) =
-  "  (\{escStr name}, CallableShape { writtenValueArity = \{intToString s.writtenValueArity}, loweredCoreArity = \{intToString s.loweredCoreArity}, parameterHeads = [\{joinWith ", " (map escStr s.parameterHeads)}], resultHead = \{escStr s.resultHead}, canonicalSignature = \{escStr s.canonicalSignature} }),\n"
+  "\{rowNote name}  (\{escStr name}, CallableShape { writtenValueArity = \{intToString s.writtenValueArity}, loweredCoreArity = \{intToString s.loweredCoreArity}, parameterHeads = [\{joinWith ", " (map escStr s.parameterHeads)}], resultHead = \{escStr s.resultHead}, canonicalSignature = \{escStr s.canonicalSignature} }),\n"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true))))
@@ -115,9 +122,13 @@ renderRow (name, s) =
 (DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EBinOp "::" (EVar "inner") (EVar "rest"))))
 (DFunDef false "runtimeRowsFromSource" ((PCons PWild (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest")))
 (DTypeSig true "renderRuntimeAbi" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyCon "String")))
-(DFunDef false "renderRuntimeAbi" ((PVar "rows")) (EBinOp "++" (EBinOp "++" (ELit (LString "import types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "renderRow")) (EVar "rows")))) (ELit (LString "]\n"))))
+(DFunDef false "renderRuntimeAbi" ((PVar "rows")) (EBinOp "++" (EBinOp "++" (ELit (LString "-- Generated from `stdlib/runtime.mdk` by `compiler/entries/runtime_abi_gen_main.mdk`,\n-- one row for each runtime extern: it grows with the extern catalog and is not split.\nimport types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EVar "map") (EVar "renderRow")) (EVar "rows")))) (ELit (LString "]\n"))))
+(DTypeSig false "rowNote" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "rowNote" ((PLit (LString "$setRef"))) (ELit (LString "  -- \"$setRef\" is `support.util.setRefName`\n")))
+(DFunDef false "rowNote" ((PLit (LString "$fallthrough"))) (ELit (LString "  -- \"$fallthrough\" is `support.util.fallthroughName`\n")))
+(DFunDef false "rowNote" (PWild) (ELit (LString "")))
 (DTypeSig false "renderRow" (TyFun (TyTuple (TyCon "String") (TyCon "CallableShape")) (TyCon "String")))
-(DFunDef false "renderRow" ((PTuple (PVar "name") (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "name")))) (ELit (LString ", CallableShape { writtenValueArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "writtenValueArity")))) (ELit (LString ", loweredCoreArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "loweredCoreArity")))) (ELit (LString ", parameterHeads = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "escStr")) (EFieldAccess (EVar "s") "parameterHeads"))))) (ELit (LString "], resultHead = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "resultHead")))) (ELit (LString ", canonicalSignature = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "canonicalSignature")))) (ELit (LString " }),\n"))))
+(DFunDef false "renderRow" ((PTuple (PVar "name") (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowNote") (EVar "name")))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "name")))) (ELit (LString ", CallableShape { writtenValueArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "writtenValueArity")))) (ELit (LString ", loweredCoreArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "loweredCoreArity")))) (ELit (LString ", parameterHeads = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EVar "map") (EVar "escStr")) (EFieldAccess (EVar "s") "parameterHeads"))))) (ELit (LString "], resultHead = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "resultHead")))) (ELit (LString ", canonicalSignature = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "canonicalSignature")))) (ELit (LString " }),\n"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ExternDecl" true) (mem "Ty" true))))
@@ -155,6 +166,10 @@ renderRow (name, s) =
 (DFunDef false "runtimeRowsFromSource" ((PCons (PCon "DAttrib" PWild (PVar "inner")) (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EBinOp "::" (EVar "inner") (EVar "rest"))))
 (DFunDef false "runtimeRowsFromSource" ((PCons PWild (PVar "rest"))) (EApp (EVar "runtimeRowsFromSource") (EVar "rest")))
 (DTypeSig true "renderRuntimeAbi" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "CallableShape"))) (TyCon "String")))
-(DFunDef false "renderRuntimeAbi" ((PVar "rows")) (EBinOp "++" (EBinOp "++" (ELit (LString "import types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "renderRow")) (EVar "rows")))) (ELit (LString "]\n"))))
+(DFunDef false "renderRuntimeAbi" ((PVar "rows")) (EBinOp "++" (EBinOp "++" (ELit (LString "-- Generated from `stdlib/runtime.mdk` by `compiler/entries/runtime_abi_gen_main.mdk`,\n-- one row for each runtime extern: it grows with the extern catalog and is not split.\nimport types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n")) (EApp (EApp (EVar "joinWith") (ELit (LString ""))) (EApp (EApp (EMethodRef "map") (EVar "renderRow")) (EVar "rows")))) (ELit (LString "]\n"))))
+(DTypeSig false "rowNote" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "rowNote" ((PLit (LString "$setRef"))) (ELit (LString "  -- \"$setRef\" is `support.util.setRefName`\n")))
+(DFunDef false "rowNote" ((PLit (LString "$fallthrough"))) (ELit (LString "  -- \"$fallthrough\" is `support.util.fallthroughName`\n")))
+(DFunDef false "rowNote" (PWild) (ELit (LString "")))
 (DTypeSig false "renderRow" (TyFun (TyTuple (TyCon "String") (TyCon "CallableShape")) (TyCon "String")))
-(DFunDef false "renderRow" ((PTuple (PVar "name") (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  (")) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "name")))) (ELit (LString ", CallableShape { writtenValueArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "writtenValueArity")))) (ELit (LString ", loweredCoreArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "loweredCoreArity")))) (ELit (LString ", parameterHeads = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EFieldAccess (EVar "s") "parameterHeads"))))) (ELit (LString "], resultHead = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "resultHead")))) (ELit (LString ", canonicalSignature = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "canonicalSignature")))) (ELit (LString " }),\n"))))
+(DFunDef false "renderRow" ((PTuple (PVar "name") (PVar "s"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "rowNote") (EVar "name")))) (ELit (LString "  ("))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EVar "name")))) (ELit (LString ", CallableShape { writtenValueArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "writtenValueArity")))) (ELit (LString ", loweredCoreArity = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "s") "loweredCoreArity")))) (ELit (LString ", parameterHeads = ["))) (EApp (EVar "$core.display") (EApp (EApp (EVar "joinWith") (ELit (LString ", "))) (EApp (EApp (EMethodRef "map") (EVar "escStr")) (EFieldAccess (EVar "s") "parameterHeads"))))) (ELit (LString "], resultHead = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "resultHead")))) (ELit (LString ", canonicalSignature = "))) (EApp (EVar "$core.display") (EApp (EVar "escStr") (EFieldAccess (EVar "s") "canonicalSignature")))) (ELit (LString " }),\n"))))

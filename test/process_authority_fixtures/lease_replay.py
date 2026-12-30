@@ -39,7 +39,7 @@ OPEN_SITES = {'mdk_rgn_stats_open': ['open'],
               'mdk_performed_on': ['open'], 'mdk_confine_rule': ['open'], 'mdk_confine_temp_empty': ['openat'],
               'mdk_confine_temp_make': ['open', 'openat'], 'mdk_temp_file': ['open'], 'mdk_open_dir_at': ['openat'],
               'mdk_open_plain_dir': ['openat2', 'open'], 'mdk_path_is_file': ['openat2'],
-              'mdk_open_held': ['open', 'open'], 'mdk_place_open': ['open', 'openat'], 'mdk_entry_hold': ['open'],
+              'mdk_open_held': ['open', 'open'], 'mdk_place_open_at': ['open', 'openat'], 'mdk_entry_hold': ['open'],
               'mdk_object_hold': ['open'], 'mdk_place_object': ['openat'], 'mdk_create_private_entry': ['openat'],
               'mdk_chmod_at': ['openat'], 'mdk_read_temp': ['fopen'], 'mdk_standard_descriptors_init': ['open'],
               'mdk_unit_try': ['open', 'open']}

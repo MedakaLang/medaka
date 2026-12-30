@@ -36,7 +36,9 @@ internalExterns = [
   "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
   "fileCloseWriteRaw", "signalWatchRaw", "signalPendingRaw", "signalUnwatchRaw",
   "isTerminalFd", "terminalWidthFd", "terminalHeightFd", "processSubmitRaw",
-  "processStartRaw", "ioWatch", "ioWatchEnd", "regionEnter", "regionLeave"
+  "processStartRaw", "ioWatch", "ioWatchEnd", "regionEnter", "regionLeave",
+  "readFileStartRaw", "readFileBlockStartRaw", "readJobTakeRaw",
+  "readJobCancelRaw", "readJobWaitRaw", "poolRoomWaitRaw"
 ]
 
 -- Whether a module is exempt from the internal-extern guard: internal access is

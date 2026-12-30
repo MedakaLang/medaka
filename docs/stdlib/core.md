@@ -1653,6 +1653,20 @@ still being started, or still being cleaned up after a failed start.
 `process.submit` answers one, and `process.checkStart` and
 `process.abortStart` settle it.
 
+## File reads
+
+### `FileReadJob`
+
+```
+extern data FileReadJob (p : Authority FileRead) a
+```
+
+A read of a whole file that the runtime makes off the program's thread, at
+the authority of the path it reads. `a` is what it reads, a `String` or a
+`ByteBlock`.
+
+Only the runtime produces one, through the read-start primitives.
+
 ## Bytecode
 
 ### `VmProgram`

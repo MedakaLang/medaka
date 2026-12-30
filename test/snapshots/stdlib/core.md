@@ -1,5 +1,5 @@
 # META
-source_lines=2723
+source_lines=2732
 stages=DESUGAR,MARK
 # SOURCE
 {- | The prelude: the types, interfaces, and functions every Medaka program
@@ -2713,6 +2713,15 @@ export extern data Process (p : Authority Exec)
    `process.abortStart` settle it. -}
 export extern data LaunchTicket (p : Authority Exec)
 
+-- # File reads
+
+{- | A read of a whole file that the runtime makes off the program's thread, at
+   the authority of the path it reads. `a` is what it reads, a `String` or a
+   `ByteBlock`.
+
+   Only the runtime produces one, through the read-start primitives. -}
+export extern data FileReadJob (p : Authority FileRead) a
+
 -- # Bytecode
 
 -- Loaded bytecode is owned by a collector-scanned native handle.
@@ -3202,6 +3211,7 @@ export extern data VmValue
 (DProp false "Ord Array: equal prefixes order by length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EVar "eq") (EApp (EApp (EVar "compare") (EApp (EVar "arrayFromList") (EVar "xs"))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "xs") (EVar "ys"))))) (EApp (EApp (EVar "compare") (EApp (EVar "length") (EVar "xs"))) (EApp (EVar "length") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
+(DExternData Abstract "FileReadJob" ("p" "a"))
 (DExternData Abstract "VmProgram" ())
 (DExternData Abstract "VmSession" ())
 (DExternData Abstract "VmValue" ())
@@ -3682,6 +3692,7 @@ export extern data VmValue
 (DProp false "Ord Array: equal prefixes order by length" ((pp "xs" (TyApp (TyCon "List") (TyCon "Int"))) (pp "ys" (TyApp (TyCon "List") (TyCon "Int")))) (EApp (EApp (EMethodRef "eq") (EApp (EApp (EMethodRef "compare") (EApp (EVar "arrayFromList") (EVar "xs"))) (EApp (EVar "arrayFromList") (EBinOp "++" (EVar "xs") (EVar "ys"))))) (EApp (EApp (EMethodRef "compare") (EApp (EMethodRef "length") (EVar "xs"))) (EApp (EMethodRef "length") (EBinOp "++" (EVar "xs") (EVar "ys"))))))
 (DExternData Abstract "Process" ("p"))
 (DExternData Abstract "LaunchTicket" ("p"))
+(DExternData Abstract "FileReadJob" ("p" "a"))
 (DExternData Abstract "VmProgram" ())
 (DExternData Abstract "VmSession" ())
 (DExternData Abstract "VmValue" ())

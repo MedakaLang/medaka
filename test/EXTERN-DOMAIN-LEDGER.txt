@@ -178,6 +178,9 @@ hashChar	TOTAL	total over Char
 hashInt	TOTAL	total over Int
 hashString	TOTAL	total over String (incl. "")
 hashStringHex	TOTAL	total over String (incl. ""); fixed-width hex
+# Numbers that name a wait; they differ by engine and are for ioWatch only.
+readJobWaitRaw	TOTAL	total over read jobs; the number names a wait and is not a value to compare
+poolRoomWaitRaw	TOTAL	total over Unit; the number names a wait and is not a value to compare
 # String ops with a total domain.
 stringLength	TOTAL	total: length of any String
 stringByteLength	TOTAL	total: UTF-8 byte count of any String

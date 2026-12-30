@@ -41,7 +41,7 @@ OPEN_SITES = {
     'mdk_open_plain_dir': ['openat2', 'open'],
     'mdk_path_is_file': ['openat2'],
     'mdk_open_held': ['open', 'open'],
-    'mdk_place_open': ['open', 'openat'],
+    'mdk_place_open_at': ['open', 'openat'],
     'mdk_entry_hold': ['open'],
     'mdk_object_hold': ['open'],
     'mdk_place_object': ['openat'],

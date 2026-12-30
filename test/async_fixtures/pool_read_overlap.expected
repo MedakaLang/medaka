@@ -1,0 +1,4 @@
+seed: Ok ()
+blocking read: 67108864 bytes, the ticker ran: False
+pooled read: 67108864 bytes, the ticker ran: True
+clean: Ok ()

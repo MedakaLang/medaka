@@ -1,0 +1,181 @@
+-- Reads on the pool that wait without limit, each of a FIFO which this program
+-- writes itself or leaves unwritten.  A part of such a read run on the
+-- program's thread leaves nobody to write, and the program does not end, so
+-- every line below needs the pool's threads: with MEDAKA_IO_THREADS=0 the
+-- first start never returns.
+--
+--   in two parts   the writer opens the FIFO after the read has started, and
+--                  writes half, parks, and writes the rest.  The open and the
+--                  fill of the read both wait meanwhile, on a thread that is
+--                  not the program's.
+--   beside         with three reads waiting on a FIFO nobody writes, a read
+--                  of a file started after them finishes.
+--   cancelled      a task parked on one of those reads wakes when another
+--                  task cancels it, though its thread is waiting still.
+--   twice          a read cancelled twice with a thread at work in it: what
+--                  the thread reads afterwards goes into no other value.
+import async.{Async, awaitAny, liftIO, run, sleep, timeout, waitRead}
+import async.scope.{Scope, scope}
+import async.task
+import bytes as B
+import file.{Writer, closeWriter, flush, openAppender, write}
+import fs.{removeTree}
+import list.{somes, zip}
+import time.duration.{millis}
+
+-- A job's result, parked on its number until it has landed.
+landed : FileReadJob p String ->
+  Async <Clock, FileRead p | e> (Result String String)
+landed job = deferThen (liftIO (_ => readJobTakeRaw job)) (taken => match taken
+  Some result => deferPure result
+  None =>
+    deferThen (awaitAny [waitRead (readJobWaitRaw job)]) (_ => landed job))
+
+started : (path : String) -> <FileRead path> Option (FileReadJob path String)
+started path = match readFileStartRaw path
+  Ok (Some job) => Some job
+  _ => None
+
+-- # In two parts
+
+sent : Writer p -> String -> <FileWrite p> Bool
+sent w text = isOk (write w (B.encodeUtf8 text)) && isOk (flush w)
+
+-- Opens the FIFO, which the read's open has been waiting for, and writes it in
+-- two parts with a park between them.
+writeInParts : String -> Async <Clock, FileWrite | e> Bool
+writeInParts fifo = defer
+  sleep (millis 20)
+  opened <- liftIO (_ => openAppender fifo)
+  match opened
+    Err _ => deferPure False
+    Ok w => defer
+      first <- liftIO (_ => sent w "first ")
+      sleep (millis 20)
+      second <- liftIO (_ => sent w "second")
+      closed <- liftIO (_ => isOk (closeWriter w))
+      deferPure (first && second && closed)
+
+inTwoParts : String -> Async <Clock, FileRead, FileWrite | e> String
+inTwoParts fifo = scope (owner => defer
+  job <- liftIO (_ => started fifo)
+  match job
+    None => deferPure "not started"
+    Some job => defer
+      reader <- Scope.spawnTask owner (landed job)
+      written <- writeInParts fifo
+      got <- Task.join reader
+      deferPure "\{debug got}, written: \{debug written}")
+
+-- # Beside reads that wait, and a wait on a cancelled read
+
+-- The pool has one idle thread when these start, which is the case where a
+-- start that only wakes an idle thread leaves the later jobs with none.  The
+-- list begins with the read started first, the one a thread takes whatever
+-- becomes of the others.
+threeAndOne : (fifo : String) ->
+  (file : String) ->
+  <FileRead fifo, FileRead file> (List (FileReadJob fifo String), Option (FileReadJob file String))
+threeAndOne fifo file =
+  let first = started fifo
+  let second = started fifo
+  let third = started fifo
+  (somes [first, second, third], started file)
+
+cancelled : FileReadJob p String -> <FileRead p> Bool
+cancelled job = readJobCancelRaw job
+
+beside : String -> String -> Async <Clock, FileRead | e> String
+beside fifo file = scope (owner => defer
+  warm <- liftIO (_ => started file)
+  warmed <- match warm
+    None => deferPure (Err "not started")
+    Some job => landed job
+  sleep (millis 50)
+  (waiting, one) <- liftIO (_ => threeAndOne fifo file)
+  read <- match one
+    None => deferPure None
+    Some job => timeout (millis 5000) (landed job)
+  waiter <- match waiting
+    job :: _ =>
+      deferMap
+        Some
+        (Scope.spawnTask
+          owner
+          (timeout (millis 5000) (awaitAny [waitRead (readJobWaitRaw job)])))
+    [] => deferPure None
+  sleep (millis 20)
+  dead <- liftIO (_ => map cancelled waiting)
+  woke <- match waiter
+    None => deferPure None
+    Some task => deferMap (map isSome) (Task.join task)
+  deferPure
+    "warm \{debug warmed}, waiting \{intToString (length waiting)}, beside them \{debug read}, cancelled \{debug dead}, the waiter woke \{debug woke}")
+
+-- # Cancelled twice at work
+
+label : Int -> String
+label i = intToString (100000 + i % 800000)
+
+-- Enough short strings made and dropped for the collector to give a cell that
+-- was let go to a string made afterwards.
+churn : Int -> Int
+churn 0 = 0
+churn n = length (map label [1..=2000]) + churn (n - 1)
+
+cancelTwice : FileReadJob p String -> <FileRead p> (Bool, Bool, Bool)
+cancelTwice job =
+  let flying = isNone (readJobTakeRaw job)
+  let once = readJobCancelRaw job
+  let twice = readJobCancelRaw job
+  (flying, once, twice)
+
+-- What the thread in the fill reads last.  Where the cancels found no thread
+-- in the fill yet, the read's end of the FIFO is closed by now and the write
+-- fails, which changes nothing either.
+lastWrite : Writer p -> <FileWrite p> Unit
+lastWrite w =
+  bestEffort
+    "a read cancelled before its fill has closed its end"
+    (write w (B.encodeUtf8 "ZZZZ"))
+  bestEffort "the same" (closeWriter w)
+
+-- The writer holds the FIFO open, so the read is past its open and a thread
+-- waits in its fill.  After two cancels the cell that thread reads into is
+-- kept by nothing but the pool: were it let go, one of the strings made next
+-- would be given it, and the byte written last would land in that string.
+twice : String -> Async <Clock, FileRead, FileWrite | e> String
+twice fifo = defer
+  job <- liftIO (_ => started fifo)
+  opened <- liftIO (_ => openAppender fifo)
+  match (job, opened)
+    (Some job, Ok w) => defer
+      timeout (millis 100) (awaitAny [waitRead (readJobWaitRaw job)])
+      states <- liftIO (_ => cancelTwice job)
+      held <- liftIO (_ =>
+        let _ = churn 300
+        map label [1..=400000])
+      liftIO (_ => lastWrite w)
+      sleep (millis 300)
+      let changed = filter ((i, s) => s /= label i) (zip [1..=400000] held)
+      deferPure
+        "in flight, cancelled, cancelled again \{debug states}, strings changed \{debug changed}"
+    _ => deferPure "not started"
+
+fifoAt : String -> <Exec> Bool
+fifoAt path = match runCommand "mkfifo" [path]
+  Ok (0, _, _) => True
+  _ => False
+
+main = match makeTempDir "medaka-pool-"
+  Err _ => println "no temporary directory"
+  Ok dir =>
+    let file = "\{dir}/small.txt"
+    let made =
+      isOk (writeFile file "small\n")
+        && all (name => fifoAt "\{dir}/\{name}") ["a", "b", "c"]
+    println "made: \{debug made}"
+    println "in two parts: \{run (inTwoParts "\{dir}/a")}"
+    println "beside reads that wait: \{run (beside "\{dir}/b" file)}"
+    println "cancelled twice at work: \{run (twice "\{dir}/c")}"
+    println "clean: \{removeTree dir}"

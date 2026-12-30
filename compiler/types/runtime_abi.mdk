@@ -67,10 +67,17 @@ runtimeRowsFromSource (_ :: rest) = runtimeRowsFromSource rest
 export
 renderRuntimeAbi : List (String, CallableShape) -> String
 renderRuntimeAbi rows =
-  "import types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n"
+  "-- Generated from `stdlib/runtime.mdk` by `compiler/entries/runtime_abi_gen_main.mdk`,\n-- one row for each runtime extern: it grows with the extern catalog and is not split.\nimport types.runtime_abi_types.{CallableShape(..)}\n\nexport\nruntimeAbiRows : List (String, CallableShape)\nruntimeAbiRows = [\n"
     ++ joinWith "" (map renderRow rows)
     ++ "]\n"
 
+-- The comment above the row of a name that is spelled in `support.util`.
+rowNote : String -> String
+rowNote "$setRef" = "  -- \"$setRef\" is `support.util.setRefName`\n"
+rowNote "$fallthrough" =
+  "  -- \"$fallthrough\" is `support.util.fallthroughName`\n"
+rowNote _ = ""
+
 renderRow : (String, CallableShape) -> String
 renderRow (name, s) =
-  "  (\{escStr name}, CallableShape { writtenValueArity = \{intToString s.writtenValueArity}, loweredCoreArity = \{intToString s.loweredCoreArity}, parameterHeads = [\{joinWith ", " (map escStr s.parameterHeads)}], resultHead = \{escStr s.resultHead}, canonicalSignature = \{escStr s.canonicalSignature} }),\n"
+  "\{rowNote name}  (\{escStr name}, CallableShape { writtenValueArity = \{intToString s.writtenValueArity}, loweredCoreArity = \{intToString s.loweredCoreArity}, parameterHeads = [\{joinWith ", " (map escStr s.parameterHeads)}], resultHead = \{escStr s.resultHead}, canonicalSignature = \{escStr s.canonicalSignature} }),\n"

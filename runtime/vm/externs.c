@@ -48,6 +48,7 @@ static inline __attribute__((always_inline)) int mdk_vm_native_word(mdk_vm_word 
   if (!strcmp(head, "ByteBlock")) { size_t length; return mdk_vm_byteblock(value, &length); }
   if (!strcmp(head, "List")) return mdk_vm_native_list(value, 0);
   if (!strcmp(head, "Process") || !strcmp(head, "LaunchTicket")) return mdk_process_owner(value);
+  if (!strcmp(head, "FileReadJob")) return mdk_read_job_owner(value);
   /* Polymorphic array elements are opaque words, never native callbacks. */
   return !strcmp(head, "a");
 }
