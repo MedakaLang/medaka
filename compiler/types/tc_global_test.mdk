@@ -44,7 +44,7 @@ import types.tc_types.{
 }
 import types.tc_state.{probeGraphCtx, wPushAll}
 import types.publish.{tcCode}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf,
   declsOf,
   envsOf,

@@ -38,7 +38,7 @@ import types.interface_sexp.{
 }
 import types.prelude_interface.{PreludeInterface(..), InterfaceKey(..)}
 import types.module_interface.{ModuleKey(..)}
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
 import types.module_interface_sexp.{ModuleSection(..), decodeModuleFileGated}

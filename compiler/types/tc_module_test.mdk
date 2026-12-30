@@ -52,7 +52,7 @@ import types.tc_scope.{aliasConstraintEntries}
 import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf, declsOf, fresh, placeholderMarkSets, routeTag, sizeable
 }
 import types.tc_types.{

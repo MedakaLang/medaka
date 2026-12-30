@@ -26,7 +26,7 @@ import frontend.ast.{
 }
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
-import types.tc_test_support.{noCtorOrigin}
+import types.tc_test_support_test.{noCtorOrigin}
 import types.tc_env.{
   addCtor,
   aliasRow,

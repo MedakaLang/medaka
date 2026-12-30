@@ -37,7 +37,7 @@ import types.tc_infer_records.{
 }
 import types.registry.{headKeyTag}
 import types.tc_mono.{headTyconMono, tconBuiltin, tconFrom, tconUnresolved}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   boolM,
   codesOf,
   declareData,

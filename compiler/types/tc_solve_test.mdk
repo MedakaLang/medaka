@@ -66,7 +66,7 @@ import types.tc_solve.{
 import types.tc_solve_entail.{reqWalkSeed}
 import list.{unique, sort}
 import types.tc_mono.{tconBuiltin, tupleMono}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM
 }
 import types.evidence.{ScopeId(..), SolverEvidence(..)}

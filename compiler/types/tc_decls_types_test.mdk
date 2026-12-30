@@ -34,7 +34,7 @@ import types.tc_env.{dtopFor}
 import types.tc_mono.{monoUnboundIds, tconBuiltin, tconFrom}
 import types.tc_mono_test.{MTy(..), Closed(..), closedTy}
 import types.tc_state.{blankModuleCtx, probeGraphCtx}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   aliasTableOf,
   codesOf,
   fresh,

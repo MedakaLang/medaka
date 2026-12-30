@@ -23,7 +23,7 @@ import support.ordmap.{omKeys}
 import support.util.{contains}
 import types.repr.{Mono(..), Tyvar(..), ppScheme}
 import types.tc_mono.{monoScheme}
-import types.tc_test_support.{intM}
+import types.tc_test_support_test.{intM}
 import frontend.ast.{Decl, Loc(..)}
 import types.tc_diag.{recordTypeError}
 import types.tc_state.{

@@ -319,7 +319,3 @@ types.tc_solve goalKindName "GKRecDictApp" unspellable	1
 types.tc_solve goalKindName "GKReturnSite" unspellable	1
 types.tc_solve goalKindName "GKUnopSite" unspellable	1
 types.tc_state dictParamName "$dict_\{fn}_\{intToString slot}" unspellable	1
-types.tc_test_support kindName "Bool" unspellable	1
-types.tc_test_support kindName "Char" unspellable	1
-types.tc_test_support kindName "String" unspellable	1
-types.tc_test_support kindName "Unit" unspellable	1

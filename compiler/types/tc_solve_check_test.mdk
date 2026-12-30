@@ -29,7 +29,7 @@ import types.tc_solve_check.{
   setFunPredicateSlots,
   setModulePredicateSlots,
 }
-import types.tc_test_support.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
+import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
 import types.tc_types.{
   CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
   PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,

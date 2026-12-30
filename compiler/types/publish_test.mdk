@@ -42,11 +42,11 @@ import types.typecheck.{
   checkOneSchemeFullK, defaultDriveInputs, driveInputsFor,
   elaborateModulesReport, elaborateModulesWithReport, tcCode, tcMsg
 }
-import types.tc_solve_test_support.{
+import types.tc_solve_test_support_test.{
   drive, rendered, linkCount, numericPreludeSource, accRenderChecked
 }
 import frontend.resolve.{keyedWalk, openWalk, resolveFile, resolveGraph}
-import types.tc_test_support.{intM}
+import types.tc_test_support_test.{intM}
 import driver.diagnostics.{
   analyzeProjectReport, noStdlibExports, freshLoad, openQuery
 }

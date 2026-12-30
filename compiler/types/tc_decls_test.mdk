@@ -53,7 +53,7 @@ import types.tc_env.{
 import types.tc_state.{probeGraphCtx}
 import types.typecheck.{defaultDriveInputs}
 import types.tc_mark_test.{answersOf, stampedUnits}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf, declsOf, firstSig, fresh, noCtorOrigin, sizeable, withFirstSig
 }
 import types.tc_decls_types.{

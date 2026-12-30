@@ -359,7 +359,7 @@ compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_stamp.mdk
 compiler/types/tc_state.mdk
-compiler/types/tc_test_support.mdk"
+compiler/types/tc_test_support_test.mdk"
 tyconun_actual=$(ratchet_producer_files 'tyConUnresolved')
 if [ "$tyconun_actual" != "$tyconun_allowed" ]; then
   echo "FAIL: the #1110 \`tyConUnresolved\` producer set changed."
@@ -639,7 +639,7 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
-# `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
+# `tc_test_support_test.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
 # files that build the constructor-origin nodes as inputs import that name, so their
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
@@ -1030,7 +1030,7 @@ predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
 tc_types_src="$ROOT/compiler/types/tc_types.mdk"
 eval_src="$ROOT/compiler/eval/eval.mdk"
 tc_env_src="$ROOT/compiler/types/tc_env.mdk"
-tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support.mdk"
+tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
 tc_union_src="$RESULTS/tc_union.mdk"
 cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"

@@ -21,7 +21,7 @@ import frontend.ast.{
   TyConOrigin(..), Ty(..), Pat(..), RecPatField(..), Lit(..), patBoundNames,
   patBindings, recFieldBindings, noBinderId
 }
-import types.tc_test_support.{at, noCtorOrigin, pvar}
+import types.tc_test_support_test.{at, noCtorOrigin, pvar}
 import types.effect_rows.{EffRow(..), Effvar(..), pureRow}
 import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}

@@ -1,4 +1,4 @@
--- tc_test_support: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
+-- tc_test_support_test: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
 -- module record (`fresh`, and `scoped` inside a root scope), the codes and messages it has
 -- been given, the signatures of a parsed source, the alias table and declared parameter kinds
 -- a source's declarations register, the interface reference and the monos of the probe module

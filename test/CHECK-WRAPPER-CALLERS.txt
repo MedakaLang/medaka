@@ -24,5 +24,5 @@ compiler/types/law_harness_test.mdk : checkOneDiags
 compiler/types/prop_contract_test.mdk : checkOneDiags
 compiler/types/publish_test.mdk : checkOneReportK,checkOneSchemeFullK
 compiler/types/tc_decls_types_test.mdk : checkOneDiags
-compiler/types/tc_solve_test_support.mdk : checkOneDiags,checkOneSchemeFullK
+compiler/types/tc_solve_test_support_test.mdk : checkOneDiags,checkOneSchemeFullK
 compiler/types/typecheck_test.mdk : checkOneDiags,checkOneSchemeFullK

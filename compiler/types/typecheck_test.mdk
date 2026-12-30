@@ -77,9 +77,9 @@ import types.tc_types.{
   MethodReturnTraceEntry(..),
   MethodReturnTraceStage(..),
 }
-import types.module_interface_test_support.{noValueMain}
+import types.module_interface_test_support_test.{noValueMain}
 import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
-import types.tc_solve_test_support.{
+import types.tc_solve_test_support_test.{
   checkDiags,
   beginAssumptionTrace,
   dispatchSites,

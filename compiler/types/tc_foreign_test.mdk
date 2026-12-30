@@ -22,7 +22,7 @@ import support.ordmap.{omEmpty, omHasKey}
 import types.publish.{tcMsg}
 import types.tc_state.{wAll}
 import types.tc_types.{ModuleCtx(..)}
-import types.tc_test_support.{aliasTableOf, codesOf, fresh}
+import types.tc_test_support_test.{aliasTableOf, codesOf, fresh}
 import types.tc_foreign.{
   declExternNames,
   directExternSigs,

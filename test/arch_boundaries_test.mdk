@@ -1832,14 +1832,12 @@ layerRowId l = match split " | " l
 layerTableIds : List String -> List String
 layerTableIds ls = filterMap layerRowId (sectionUnder "## Layer order" ls)
 
--- The modules a table row must exist for: every `types/tc_*.mdk` on disk but the
--- `*_test_support` siblings, plus the entry. `loadModules` already drops `*_test`.
+-- The modules a table row must exist for: every `types/tc_*.mdk` on disk, plus the
+-- entry. `loadModules` already drops `*_test`.
 layerDiskIds : List (String, List String) -> List String
 layerDiskIds mods =
   filter
-    (m =>
-      m == "types.typecheck"
-        || startsWith "types.tc_" m && not (endsWith "_test_support" m))
+    (m => m == "types.typecheck" || startsWith "types.tc_" m)
     (map fst mods)
 
 -- Rows whose module is missing on disk, modules with no row, and repeated rows.

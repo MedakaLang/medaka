@@ -333,8 +333,8 @@ Declined splits (#4749; each a decision not to cut a row, with its reason):
 
 *Position* says whether the graph forces the row's place (edges down, none up) or precedent
 chose it where either order is acyclic. A probe or instrument that only tests read lives in
-test code. If it needs no private names it goes in a `*_test_support.mdk` module (for the
-typechecker, `compiler/types/tc_solve_test_support.mdk`); if it needs its home module's private
+test code. If it needs no private names it goes in a `*_test_support_test.mdk` module (for the
+typechecker, `compiler/types/tc_solve_test_support_test.mdk`); if it needs its home module's private
 names it goes in that module's own `*_test.mdk` sibling and is exported from there to other tests
 (`_test` to `_test` imports keep the exporting sibling's privilege). A new probe gets no production
 export: `rule-dead-code` is gated, so a private name only a sibling reads is dead and moves into the

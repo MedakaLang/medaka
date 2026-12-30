@@ -39,7 +39,7 @@ import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), encodeInterface
 }
 import types.interface_sexp_test.{prelude, fileKey}
-import types.module_interface_test_support.{graphOf}
+import types.module_interface_test_support_test.{graphOf}
 import frontend.desugar.{desugar, desugarIn}
 import frontend.parser.{parse, parseLocated}
 

@@ -83,7 +83,7 @@ import types.tc_mono.{
 import types.tc_unify.{
   captureScope, freshVar, closeScope, openScope, settleFieldReads
 }
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   at,
   boolM,
   codesOf,

@@ -18,7 +18,7 @@ import types.dispatch_evidence.{
   Owner(..), Premise(..), SitePlace(..), SiteUse(..), goalText
 }
 import types.tc_dispatch_evidence.{dispatchTrace}
-import types.tc_solve_test_support.{dispatchSites, traced}
+import types.tc_solve_test_support_test.{dispatchSites, traced}
 import types.publish.{CheckedProgram(..), TcReport(..)}
 import types.typecheck.{checkModulesEntryFullReportK, entrySplit, tcCode}
 

@@ -14,12 +14,12 @@ import list.{zip}
 import string as S
 import support.sexp_value.{SExp(..), SexpError(..), parseSExp, renderSExp}
 import support.util.{joinNl, initList, lookupAssoc}
-import types.framed_test_support.{withDigestOf}
+import types.framed_test_support_test.{withDigestOf}
 import types.interface_frame.{InterfaceFault(..), sha256Hex}
 import types.module_interface_test.{
   freshGraph, interfaceOf, renderBinding, renderFrozenBinding
 }
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   bareDrive, chainDrive, entrySrc, leafSrc, render, renderRow
 }
 import types.module_interface.{

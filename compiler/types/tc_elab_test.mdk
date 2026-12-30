@@ -113,7 +113,7 @@ import types.tc_elab.{
   selfDeclArities,
   selfDeclMask,
 }
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   at,
   boolM,
   fresh as freshBare,

@@ -32,7 +32,7 @@ import types.effect_rows.{
 }
 import types.repr.{AuthResidual(..), IfaceRef(..), Mono(..), Scheme(..)}
 import types.tc_state.{probeGraphCtx}
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf, ifaceOf, intM, placeholderMarkSets, scoped
 }
 import types.tc_types.{

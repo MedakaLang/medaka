@@ -13,7 +13,7 @@ import frontend.parser.{parse}
 import support.ordmap.{omEmpty, omFromNames}
 import types.publish.{TcDiag(..), Behind(..), tcCode}
 import types.tc_diag.{pushTypeError}
-import types.tc_test_support.{codesOf, fresh}
+import types.tc_test_support_test.{codesOf, fresh}
 import types.tc_types.{DrainFinding(..), GraphCtx(..)}
 import types.tc_module.{checkGraphFinish}
 import types.tc_module_test.{

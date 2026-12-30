@@ -35,7 +35,7 @@ import types.tc_mono_test.{
   genMTy,
   varsOf,
 }
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf, fresh, messagesOf, noCtorOrigin, placeholderMarkSets, shownOf
 }
 import support.ordmap.{omEmpty, omInsert}

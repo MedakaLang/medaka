@@ -29,7 +29,7 @@ import types.module_interface.{
 import types.module_tree_ids.{treeIdProblem}
 import types.module_tree_sexp.{encodeTreePayload, decodeTreePayload}
 import types.interface_frame.{sha256Hex}
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   bareDrive, chainDrive, entrySrc, keyedDrive, leafSrc, midSrc, render,
   renderRow, stepKeys
 }

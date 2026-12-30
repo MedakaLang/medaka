@@ -38,7 +38,7 @@ import frontend.name_scope_test.{
   varsNamed,
 }
 import types.tc_mark.{scopeAnswersOf}
-import types.tc_test_support.{stampedUnder}
+import types.tc_test_support_test.{stampedUnder}
 import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar, desugarPrelude, desugarStamped}
 import frontend.parser.{parse, parseLocated}

@@ -19,7 +19,7 @@ import types.module_interface.{
   moduleInterfaceIdentity, moduleKeyText, seedModuleInterfaces
 }
 import types.module_interface_test.{interfaceOf}
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   entrySrc, leafSrc, midSrc, noValueMain, render, stepKeys
 }
 import types.prelude_interface.{joinKey}

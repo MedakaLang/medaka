@@ -20,7 +20,7 @@ import types.tc_shadow.{
 import types.tc_state.{
   probeGraphCtx,
 }
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   boolM,
   ifaceOf,
   intM,

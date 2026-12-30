@@ -32,7 +32,7 @@ import types.tc_solve_entail.{
 import types.evidence_complete.{Inner(..), innerNone}
 import types.effect_rows.{EffRow(..), atomBuiltin}
 import types.effect_domain.{Param(..)}
-import types.tc_test_support.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
+import types.tc_test_support_test.{ifaceOf, intM, sigsOf, varM, fresh, routeTag}
 import types.tc_state.{probeGraphCtx}
 import types.tc_unify.{freshEffvar}
 import types.tc_types.{

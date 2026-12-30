@@ -41,7 +41,7 @@ import types.tc_effects.{
   flushPendingEscapes,
   markBinders,
 }
-import types.tc_test_support.{
+import types.tc_test_support_test.{
   codesOf, messagesOf, firstSig, fresh, intM, withFirstSig
 }
 import types.tc_types.{

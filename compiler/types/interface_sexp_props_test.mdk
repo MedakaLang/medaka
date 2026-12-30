@@ -23,7 +23,7 @@ import support.ordmap.{omEmpty}
 import test_process.{underRoot}
 import types.effect_rows.{Atom, renderAtom}
 import types.interface_sexp_test.{prelude, fileKey}
-import types.module_interface_test_support.{graphOf}
+import types.module_interface_test_support_test.{graphOf}
 import types.interface_sexp.{
   PreludeInterfaceFile(..), InterfaceSection(..), interfaceFormatVersion,
   encodeInterface, decodeInterface, mergeSections, cacheOfSections,
