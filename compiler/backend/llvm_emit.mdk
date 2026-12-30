@@ -90,7 +90,7 @@ import backend.core_validate.{
   validateForEmission, coreDefectMessage, externFindingsOf
 }
 import backend.emit_plan.{
-  EmitPlan, MethodSlot(..), MethodTables, SlotCallee, interfaceSlots,
+  EmitPlan, MethodSlot, MethodTables, SlotCallee, interfaceSlots,
   planEntryMainIsUnit, planEntryMainIsFloat
 }
 import backend.emit_support.{
@@ -137,10 +137,9 @@ import backend.llvm_emit_cells.{
 }
 import backend.llvm_emit_closures.{
   sibPlaceholderEnv, KnotCell(..), knotPatch, emitClosureAllocPatch,
-  loadPapCaptures, vectorCallPtr, wordNames, emitClosureAlloc, emitConstClosure,
-  removeStr, emitEtaClosure, etaArgEnv, etaArgVars, etaArgOps,
-  closureParamDecls, etaParamDecls, argNames, loadCaptures, liftedAdapterType,
-  exportClosure
+  loadPapCaptures, wordNames, emitClosureAlloc, emitConstClosure, removeStr,
+  emitEtaClosure, etaArgEnv, etaArgVars, etaArgOps, closureParamDecls,
+  etaParamDecls, argNames, loadCaptures, liftedAdapterType, exportClosure
 }
 import backend.llvm_emit_ctors.{
   isCtor, ctorsOfType, ctorArity, cellTag, isOptionCtor, requireOptionNames,
@@ -160,11 +159,11 @@ import backend.llvm_emit_globals.{
 }
 import backend.llvm_emit_impls.{
   bareMethodDeclaredArity, implEntryIfaceWord, installImplIndex, implForSite,
-  implEntryFnName, installImplMethodSet, isImplMethod, implPats, foreignImplKey,
+  implEntryFnName, installImplMethodSet, isImplMethod, foreignImplKey,
   foreignImplGroup, hiddenImplGroup, implGroupsForMethodArity, groupTag,
-  groupFnName, groupInherits, groupMethodOf, groupPositionsOf, groupKey,
-  groupClauses, groupArity, headGroup, headPos, implGroupScope, implGroupOrigin,
-  indexImplGroupEntries, resolveImplGroup, numberGroups
+  groupFnName, groupInherits, groupMethodOf, groupPositionsOf, groupArity,
+  headGroup, headPos, implGroupScope, implGroupOrigin, indexImplGroupEntries,
+  resolveImplGroup, numberGroups
 }
 export import backend.llvm_emit_input.{
   EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
@@ -172,7 +171,7 @@ export import backend.llvm_emit_input.{
 import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_literals.{
   emitConstantVar, emitLit, strBytes, escBytes, allConstWords,
-  emitConstDataCell, emitConstCell, noteStaticCell, emitCString
+  emitConstDataCell, emitConstCell, emitCString
 }
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
@@ -209,6 +208,10 @@ import backend.llvm_emit_sites.{
   emitFallthrough, siteFtLabel, siteFtBody, siteImm, siteOperand,
   siteTableLines, emitSiteLiteral, emitTrapCall, siteTrapDeclares,
   siteFileTable, emitFailTrap, packageCallSite
+}
+import backend.llvm_emit_slots.{
+  slotFieldWord, slotOf, loadSlot, dictNullTrap, slotWords, slotReqCount,
+  slotParamNames, slotGroupArguments, implRoutesForDefine, defaultReceiverOf
 }
 import backend.llvm_emit_state.{
   GapMode(..), TrmcCtx(..), GDispCtx(..), setGapBind, noteGapAt,
@@ -311,7 +314,7 @@ import support.symbol_encoding.{encodeComponent, hashName}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{
   preludeModuleId, reverseL, joinNl, listLen, contains, filterList, allList,
-  anyList, startsWith, lenKey, isNonEmptyL, isEmptyL, joinWith
+  anyList, startsWith, isNonEmptyL, isEmptyL, joinWith
 }
 import types.runtime_types.{RuntimeType(..)}
 
@@ -3045,28 +3048,6 @@ slotTailOperands e env ex =
       Some (clos, dictPtr :: methWords ++ argOps)
     _ => None
 
--- The field of dictionary [iface]'s slot [i]: a constant past the supers, or in
--- the prelude half of a prelude-object build, the slot index added to the
--- `@mdk.supers.*` constant (see `loadSlot`).
-slotFieldWord : Emit -> String -> Int -> String
-slotFieldWord e iface i =
-  if e.input.emitHalf == emitHalfPrelude then
-    let supers = freshReg e
-    emit e "  \{supers} = load i64, ptr @\{symRef e (superCountGlobal e iface)}"
-    let field = freshReg e
-    emit e "  \{field} = add i64 \{supers}, \{intToString i}"
-    field
-  else
-    intToString (staticSlotField e iface i)
-
--- the field of [iface]'s slot [i] where the super count is known
-staticSlotField : Emit -> String -> Int -> Int
-staticSlotField e iface i =
-  if isSome !e.hiddenDefines then
-    let _ = superCountGlobal e iface
-    ()
-  superCountOf e iface + i
-
 -- The helper `@mdk.slotcall.<arity>(dict, field, args..)`: the null-dictionary
 -- trap, the load of the slot closure at [field] and its application to the
 -- dictionary and the [arity] - 1 arguments, emitted once per arity so a call site
@@ -3115,294 +3096,6 @@ emitSlotCallHelper e sym arity =
   lamsRef e := lamLines ++ (lamsRef e).value
   endDefine e scope
   bufRef e := saved
-
--- the index of [name]'s slot among [slots], and the slot
-slotOf : String -> List MethodSlot -> Int -> Option (Int, MethodSlot)
-slotOf _ [] _ = None
-slotOf name (slot :: rest) i =
-  if (slot : MethodSlot).method == name then
-    Some (i, slot)
-  else
-    slotOf name rest (i + 1)
-
--- the super count of interface [iface]; a word absent from the facts has none
-superCountOf : Emit -> String -> Int
-superCountOf e iface = optionOr 0 (omLookup iface e.superCounts)
-
--- The closure in slot [i] of dictionary [dictPtr] of interface [iface], the
--- field after the interface's supers.  A null dictionary traps through
--- `mdk_dispatch_no_impl` instead of being read.  The test carries a comment naming
--- the slot's method, which no symbol in the call names.
---
--- The prelude half of a prelude-object build knows the super count only of an
--- interface that has an instance in the prelude (`DeclFacts.factSupers`), so it
--- reads the count from the interface's `@mdk.supers.*` constant, which the
--- program half defines for every interface a prelude body loads a slot of.
-loadSlot : Emit -> String -> String -> String -> Int -> String
-loadSlot e iface method dictPtr i =
-  dictNullTrap e iface method dictPtr
-  if e.input.emitHalf == emitHalfPrelude then
-    loadFieldDyn e dictPtr (slotFieldWord e iface i)
-  else
-    loadField e dictPtr (staticSlotField e iface i)
-
-dictNullTrap : Emit -> String -> String -> String -> Unit
-dictNullTrap e iface method dictPtr =
-  let isNull = freshReg e
-  emit e "  \{isNull} = icmp eq i64 \{dictPtr}, 0 ; slot \{iface}.\{method}"
-  let n = intToString (freshLocal e)
-  let trapL = "slotnull" ++ n
-  let okL = "slotok" ++ n
-  emit e "  br i1 \{isNull}, label %\{trapL}, label %\{okL}"
-  emit e (trapL ++ ":")
-  emit e (rtLine e "" "void" "mdk_dispatch_no_impl" [])
-  emit e "  unreachable"
-  emit e (okL ++ ":")
-
--- The `@mdk.supers.*` constant of interface [iface]: declared by the prelude
--- half, defined by the program half.
-superCountGlobal : Emit -> String -> String
-superCountGlobal e iface =
-  let sym = LN.llvmName (LN.LSuperCount iface)
-  if omHasKey sym !e.superCountGlobals then
-    sym
-  else
-    e.superCountGlobals := omInsert sym () !e.superCountGlobals
-    let external = e.input.emitHalf == emitHalfPrelude
-    withProgramScope e (_ =>
-      registerGlobal e external sym "i64"
-      emitGlobal e (if external then
-        "@\{sym} = external constant i64"
-      else
-        "@\{sym} = constant i64 \{intToString (superCountOf e iface)}"))
-    sym
-
--- the slot closure words of instance [key]'s dictionary, in slot order
-slotWords : Emit -> String -> List String
-slotWords e key = match omLookup key e.methodTables.instances
-  Some table =>
-    slotWordsGo
-      e
-      key
-      table.iface
-      (interfaceSlots e.methodTables table.iface)
-      table.fills
-      0
-  None =>
-    if isEmptyL (interfaceSlots e.methodTables (ifaceWordOfKey key)) then
-      []
-    else
-      [gapStr e "no method table for instance '\{key}'"]
-
-slotWordsGo : Emit ->
-  String ->
-  String ->
-  List MethodSlot ->
-  List (List SlotCallee) ->
-  Int ->
-  List String
-slotWordsGo e key iface slots0 fills0 i0 = go slots0 fills0 i0
-  where
-    go (slot :: slots) (fill :: fills) i =
-      slotClosureWord e key iface slot fill i :: go slots fills (i + 1)
-    go _ _ _ = []
-
--- the word of slot [i] of instance [key]: its constant closure, emitted on first
--- use
-slotClosureWord : Emit ->
-  String ->
-  String ->
-  MethodSlot ->
-  List SlotCallee ->
-  Int ->
-  String
-slotClosureWord e key iface slot fill i =
-  let cacheKey = lenKey key ++ intToString i
-  match omLookup cacheKey !e.slotCache
-    Some closName => "ptrtoint (ptr @" ++ symRef e closName ++ " to i64)"
-    None => match fill
-      [callee] =>
-        let closName = LN.llvmName (LN.LSlotClosure key slot.method)
-        e.slotCache := omInsert cacheKey closName !e.slotCache
-        emitSlotWrapper e key iface slot callee closName
-        "ptrtoint (ptr @" ++ symRef e closName ++ " to i64)"
-      _ =>
-        gapStr
-          e
-          "slot '\{slot.method}' of instance '\{key}' has no single callee"
-
--- Emit slot [slot]'s wrapper for instance [key] and its constant closure
--- [closName].  Both are internal: each half of a prelude-object build emits its
--- own for a prelude instance.
-emitSlotWrapper : Emit ->
-  String ->
-  String ->
-  MethodSlot ->
-  SlotCallee ->
-  String ->
-  Unit
-emitSlotWrapper e key iface slot callee closName = withProgramScope e (_ =>
-  let g =
-    optionOrPanic
-      "llvm: a method table names no impl group"
-      (omLookup (intToString callee.group) !e.implGroupAt)
-  let cells = if callee.inherited then 1 else slotReqCount slot g
-  let values = maxInt 0 (groupArity g - slot.contextDicts - cells)
-  let arity = 1 + slot.contextDicts + values
-  let fname = LN.llvmName (LN.LSlotFunction key slot.method)
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  defineHeaderAs
-    e
-    "define internal"
-    LiftedDefine
-    fname
-    (wordProto (closParam :: slotParamDecls slot.contextDicts values))
-  emit e "entry:"
-  let (r, _) = emitSlotBody e iface slot callee g values
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
-  let vectorPtr = vectorCallPtr e arity
-  registerGlobal e False closName "[3 x i64]"
-  noteStaticCell e closName 3
-  emitGlobal
-    e
-    "@\{closName} = internal constant [3 x i64] [i64 \{intToString arity}, i64 ptrtoint (ptr @\{symRef e fname} to i64), i64 \{vectorPtr}]")
-
--- the `requires` dictionaries group [g]'s define takes after the method-level ones
-slotReqCount : MethodSlot -> ImplGroup -> Int
-slotReqCount slot g =
-  maxInt
-    0
-    (leadingDictParams (firstClausePats (groupClauses g)) - slot.contextDicts)
-
-slotParamDecls : Int -> Int -> List LlvmParam
-slotParamDecls dicts values =
-  map (r => LlvmParam "i64" r) (slotParamNames dicts values)
-
-slotParamNames : Int -> Int -> List String
-slotParamNames dicts values =
-  "%dict" :: wordNames "%mw" dicts 0 ++ wordNames "%arg" values 0
-
--- The wrapper's body: call group [g]'s define with the method-level dictionaries,
--- the instance's `requires` (stored after the supers and slots) or, for an
--- inherited default, the dictionary itself, then its [values] value parameters.
-emitSlotBody : Emit ->
-  String ->
-  MethodSlot ->
-  SlotCallee ->
-  ImplGroup ->
-  Int ->
-  (String, LTy)
-emitSlotBody e iface slot callee g values =
-  let args = slotGroupArguments e iface slot callee g values
-  if lengthS args == groupArity g then
-    let r = freshReg e
-    let call =
-      directCallWith
-        e
-        MustTailCall
-        (Generated (groupFnName g))
-        "i64"
-        (i64Ops args)
-    emit e "  \{r} = \{call}"
-    (r, LTInt)
-  else
-    emitArityCall e (groupFnName g) args (groupArity g) LTInt
-
-slotGroupArguments : Emit ->
-  String ->
-  MethodSlot ->
-  SlotCallee ->
-  ImplGroup ->
-  Int ->
-  List String
-slotGroupArguments e iface slot callee g values =
-  let base =
-    superCountOf e iface + listLen (interfaceSlots e.methodTables iface)
-  let cellDicts =
-    if callee.inherited then
-      ["%dict"]
-    else
-      loadReqDicts e "%dict" (base + slotReqCount slot g) base
-  wordNames "%mw" slot.contextDicts 0 ++ cellDicts ++ wordNames "%arg" values 0
-
--- the count of leading element-dict params a matched impl's lifted fn expects:
--- `leadingDictParams` applied to THIS entry's own clause — a DIRECT count of the
--- `$dict_*`-named patterns dict_pass prepended, never a subtraction.  Those
--- patterns are the define's own leading parameters, so caller and callee agree by
--- construction rather than by coincidence.  Exact peer of wasm_emit's
--- `implLeadingDictCountOfEntryW`, which made this same choice for #717.
---
--- The result is also the number of per-instance `requires` dicts stored in the boxed
--- dict cell (fields 1..count), so the runtime chain loads exactly that many and
--- prepends them.  Never negative.
-implReqCount : Emit -> String -> CImplEntry -> Int
-implReqCount _e _name ent = leadingDictParams (implPats ent)
-
--- #1648: the impl-`requires` dict words a DIRECT (RKey) call to [ent]'s lifted fn is
--- allowed to push — never more than that define actually BINDS.  dict_pass prepends an
--- impl method's `$dict_<method>_<slot>` params only when the body READS one
--- (typecheck.mdk's `usesImplDict` gate), while the CALL site stamps one route per
--- DECLARED `requires` unconditionally.  The two disagree exactly when the body ignores
--- its element dict: `impl Same (Box a) requires Eq a where bar (Box n) = n` is DEFINED
--- `@mdk_impl_Box_bar(i64 %arg0)` and was CALLED `@mdk_impl_Box_bar(i64 0, i64 %t3)`, so
--- the one surviving parameter bound positionally to the (null) DICT slot and the body
--- read a dictionary pointer where its value belonged — SIGSEGV, or a silent wrong
--- answer when nothing reads the mis-bound word.
--- This is the SAME skew, from the SAME cause, that eval already closes in
--- `implDictRoutes` (eval/eval.mdk, #413) and that the RUNTIME slot wrapper already
--- closes in `emitSlotWrapper`'s call (`emitArityCall`) — both by sizing the call from the
--- DEFINITION.  #413's comment claims "emit never had this bug"; that is true of the
--- slot wrapper and false of this static RKey path, which is #1648.  Same formula, so
--- the three now agree by construction: `implReqCount` counts the entry's own leading
--- `$dict_*` patterns DIRECTLY (`leadingDictParams (implPats ent)`) — the define's own
--- leading parameters — of which the first `lengthS methRoutes` are the METHOD-level dicts,
--- leaving this impl's own share.  (It was briefly a SUBTRACTION — clause pattern count
--- less value arity — which is a DIFFERENT quantity for a POINT-FREE clause and reopened
--- #1648 for exactly that shape; see `implReqCount`'s own comment.)  The `maxInt 0`
--- below is vacuous for the count itself (a direct dict count is never negative) and
--- now only guards the `- lengthS methRoutes` subtraction.
--- An impl method that DOES read its
--- dict declares the param, so `implReqCount` covers every stamped route and the list is
--- returned whole: byte-identical for every impl outside this exact skew.
-implRoutesForDefine : Emit ->
-  String ->
-  CImplEntry ->
-  List Route ->
-  List Route ->
-  List Route
-implRoutesForDefine e name ent methRoutes implRoutes =
-  takeRoutes
-    (maxInt 0 (implReqCount e name ent - lengthS methRoutes))
-    implRoutes
-
--- the first [n] routes ([] for n <= 0 or a shorter list) — the local `takeN` this
--- module's truncating callers need, with no new import.  Exact peer of wasm_emit's
--- `takeRoutesW`, which the wasm arm has used for the SAME truncation since #717
--- (`emitMethodRef`'s RKey arm).  That arm's comment reads "Native gets away with it
--- (LLVM cdecl silently ignores extra args)"; #1648 is the measurement that it does
--- not — the surplus word shifts the value into the dict slot and the binary faults.
-takeRoutes : Int -> List Route -> List Route
-takeRoutes n (r :: rest)
-  | n > 0 = r :: takeRoutes (n - 1) rest
-takeRoutes _ _ = []
-
--- load dict words [i, n) from the boxed dict cell `dictPtr`.  The head tag is the
--- cell header (offset 0); field i is loaded by `loadField i` (offset 8*(i+1)), stored
--- by emitDictCell via storeFields at the same field indices.
-loadReqDicts : Emit -> String -> Int -> Int -> List String
-loadReqDicts e dictPtr n i0 = go i0
-  where
-    go i
-      | i >= n = []
-      | otherwise = loadField e dictPtr i :: go (i + 1)
 
 -- ── arg-position (arg-tag) dispatch at a call site ─────────────────
 -- A method occurrence with no route (RNone), or a bare CVar naming an impl method,
@@ -3792,22 +3485,6 @@ emitGroup e g =
   e.defaultReceiver := defaultReceiverOf e g
   emitGroupDefine e g
   e.defaultReceiver := None
-
--- An inherited default's receiver parameter (it follows the method-level
--- dictionaries), with its interface's super and slot counts.
-defaultReceiverOf : Emit -> ImplGroup -> Option (String, Int, Int)
-defaultReceiverOf e g =
-  if groupInherits g then
-    let iface = ifaceWordOfKey (groupKey g)
-    let slots = interfaceSlots e.methodTables iface
-    let nmw = match slotOf (groupMethodOf g) slots 0
-      Some (_, slot) => slot.contextDicts
-      None => 0
-    match dropS nmw (firstClausePats (groupClauses g))
-      (PVar recv _ _) :: _ => Some (recv, superCountOf e iface, listLen slots)
-      _ => None
-  else
-    None
 
 emitGroupDefine : Emit -> ImplGroup -> Unit
 emitGroupDefine e (ImplGroup method tag key _ positions arity clauses fname) =
