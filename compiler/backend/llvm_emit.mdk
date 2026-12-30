@@ -121,6 +121,11 @@ import backend.llvm_emit_calls.{
   i64Ops, symRef, sourceCallModifier, closureCall, nativeIndirectCall,
   emitDirectTailCall
 }
+import backend.llvm_emit_ctors.{
+  ctorFieldTypeNamesOf, isCtor, ctorTypeOf, ctorsOfType, ctorArity, cellTag,
+  isOptionCtor, requireOptionNames, conHeadInfo, switchIsExhaustive,
+  coveredCtorNames, discRepOfHead, switchDiscRep, ctag
+}
 import backend.llvm_emit_globals.{
   globalsRegRef, markGlobalInit, emitGlobal, initGlobalsReg,
   initGlobalsRegReady, emitGlobalDecls, registerGlobal
@@ -145,7 +150,7 @@ import backend.llvm_emit_state.{
   lamsRef, MethodImpls(..), identityOf, emitHalfWhole, emitHalfPrelude,
   emitHalfProgram, packageMode, libraryHalf, toldBinding, unitMode,
   withForeignRaw, hiddenBind, ImplGroup(..), OrScope(..), OrJoin(..),
-  Roster(..), isOwnClosure, tailDefineSym, tailDefineRet, VmRegistration(..)
+  isOwnClosure, tailDefineSym, tailDefineRet, VmRegistration(..)
 }
 import backend.llvm_emit_text.{
   fnAttrs, scopeWord, generatedName, scopeProgram, scopeImage, setScope,
@@ -194,8 +199,8 @@ import backend.package_plan.{
   planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.runtime_layout.{
-  abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot, optionNoneWord,
-  optionWordStep, closureCaptureStart
+  abiVersion, closureCodeSlot, optionNoneWord, optionWordStep,
+  closureCaptureStart
 }
 import backend.trmc_analysis.{
   SelfRef(..), methodSelf, flattenApp, lengthS, freeVars, freeVarsClauses,
@@ -211,13 +216,7 @@ import frontend.ast.{
   isFixedIntHead, isI32Head, isI64Head, isBoxed64Head, isTaggedFixedHead
 }
 import frontend.route.{routeMemo, RouteMemo, routeOnce}
-import frontend.runtime_constructors.{
-  RuntimeOwner(..), namedRuntimeCtor, runtimeCtorFact, runtimeRoster,
-  runtimeCtorName, runtimeOwnerWord
-}
-import ir.constructor_facts.{
-  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
-}
+import ir.constructor_facts.{ConstructorFacts}
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), givenNames, isGivenRooted, isRuntimeBoundHead,
   runtimeBoundKind, receiverEvidence, entryTag, CField(..), CBind(..),
@@ -373,23 +372,6 @@ implEntryIfaceWord : CImplEntry -> String
 implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
 implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
   ifaceWord
-
--- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
--- The ctor → declared-field-type-head-name table from core_ir_lower's
--- `ctorFieldTypeNames` (e.g. `Rect Float Float` → ("Rect", ["Float","Float"])).
--- Float arithmetic on a record field ACCESS reads it (`isFloatFieldOrdinal`): a
--- field access is not a binder, so no stamp types it. Carried by the explicit
--- EmitInput; its first-match OrdMap is built once by makeEmitInput before either
--- emit entry point begins (`reverseL`, so the FIRST entry on a duplicate
--- constructor wins).
--- the declared field type-head names of a constructor, or [] if unknown.
-ctorFieldTypeNamesOf : Emit -> String -> List String
-ctorFieldTypeNamesOf e con = match omLookup con e.input.ctorFieldIndex
-  Some names => names
-  None => []
-
-isCtor : Emit -> String -> Bool
-isCtor e name = isSome (declaredCtorArity e.constructorFacts name)
 
 noMethodImpls : MethodImpls
 noMethodImpls = MethodImpls { inOrder = [], byKey = omEmpty }
@@ -598,24 +580,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplTagged _ _ _ _ positions _ _)) =
   positions
 implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
   positions
-
-ctorTypeOf : Emit -> String -> Option String
-ctorTypeOf e name = declaredCtorOwner e.constructorFacts name
-
-ctorsOfType : Emit -> String -> List String
-ctorsOfType e ty = match omLookup ty e.constructorFacts.rosters
-  Some cs => cs
-  None => runtimeCtorsOfType ty
-
-runtimeCtorsOfType : String -> List String
-runtimeCtorsOfType ty =
-  flatMap
-    (owner =>
-      if runtimeOwnerWord owner == Some ty then
-        filterMap runtimeCtorName (runtimeRoster owner)
-      else
-        [])
-    [RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering]
 
 -- ── expressions ─────────────────────────────────────────────────────────────
 emitExpr : Emit -> OrdMap (String, LTy) -> CExpr -> (String, LTy)
@@ -7302,10 +7266,6 @@ emitEtaClosure e fname =
   emitEtaDefine e lamName fname arity
   emitConstClosure e lamName arity
 
--- the declared arity of constructor `name` (its field count, from the ctor table).
-ctorArity : Emit -> String -> Int
-ctorArity e name = optionOr 0 (declaredCtorArity e.constructorFacts name)
-
 -- #35: an APPLIED constructor, dispatched on saturation.  This is the arity check
 -- that the emitVar-side comment below has always ASSUMED but which emitApp did not
 -- actually perform: the ctor arm must not call `emitCtorAlloc` unconditionally, or an
@@ -7739,126 +7699,6 @@ capWords e env names = go names
       let (op, _) = lookupVarG e env c
       op :: go rest
 
--- ── ADT constructors + pattern matching ───────────────────────────
--- VALUE REPRESENTATION (RUNTIME-DESIGN.md §8.4 "Option A", extended from the
--- slice-1 Float box): an ADT value is a BOXED heap cell with a one-word header.
---   cell layout (8-byte words):  [ 0: i64 tag ] [ 8: field0 ] [ 16: field1 ] …
--- the tag is the constructor's COMPOSITE (typeId, ordinal) — see `cellTag` (computed
--- identically at the alloc site and at every switch test, so the two always agree); the word
--- carried in registers is the cell pointer (`ptrtoint`, low bit 0 — disjoint from
--- the immediate-int low-bit-1 encoding, exactly as the Float box is).  Allocation
--- reuses the slice-1 `@mdk_alloc` (malloc-and-leak; no GC this slice).
-
--- `hashName` (djb2, seed 5381) lives in `types.private_mangle`, shared with the
--- WasmGC emitter so the dict-witness tag agrees across backends.  STILL used here
--- for the NON-ctor sentinel headers ("$tuple"/"$ref"/"$closure") and dict witness
--- words; constructor cell tags use `cellTag` (ordinals) instead.
-
--- ── constructor tag = dense per-type ordinal (RUNTIME-DESIGN §8.4, ratified ──────
---    2026-06-07; supersedes the spike's i64 string-hash for CONSTRUCTOR tags).
--- A constructor C of type T is tagged with its 0-based index in T's
--- declaration-ordered constructor list (the ratified value — `br_table`-ready and
--- collision-free).  But the spike's ARG-TAG dispatch (emitTagMatch) discriminates a
--- value's TYPE by loading its cell tag and OR-ing it against a candidate type's
--- ctor tags — and per-type ordinals COLLIDE across types (every type has an
--- ordinal-0 ctor), so a bare ordinal cannot identify the type.  The one-word header
--- therefore carries a COMPOSITE: a dense per-type id in the high 32 bits and the
--- ratified per-type ctor ordinal in the low 32 bits.
---   • match-head test (within ONE statically-known type) and `br_table` use the low
---     half — `tag & 0xffffffff` is the dense 0-based ordinal.
---   • the spike's arg-tag dispatch uses the FULL composite, which is globally unique
---     (distinct type ⇒ distinct high half), so cross-type discrimination is exact.
--- The high half is spike scaffolding for that runtime dispatch; the real backend
--- resolves such call sites statically / by dictionary and keeps only the low-half
--- ordinal.  hashName is gone from every constructor tag — collisions are impossible.
--- 2^32, the type-id shift.  (Int is 63-bit; type-id × 2^32 + ordinal stays well
--- under 2^62 for any real program.)
-
--- the cell-header tag a NAME stamps / is tested against.  Sentinel headers
--- ("$tuple"/"$ref"/"$closure") keep their hash; every constructor (incl. the
--- built-in list Cons/Nil and a user ctor that owns those names) gets the composite
--- (typeId, ordinal).  Alloc and every tag test route through THIS one function, so
--- the stored tag and the compared tag are identical by construction.
--- RESERVED ADT-TAG BLOCK.  The runtime ADTs — List, Option,
--- Result, Ordering — get FIXED composite tags, far above any real program's dense
--- type-id range, so a C extern can construct these cells (mdk_some/mdk_cons/… in
--- runtime/medaka_rt.c) with a tag a later `match` agrees with.  The driver
--- (llvm_emit_main.mdk) does NOT load the prelude, so a prelude-free fixture using
--- `Some`/`None`/`Ok`/… has them ABSENT from the ctor→type table — without this
--- reservation `Some` and `Cons` both fall to the "one past" type-id with ordinal 0
--- and COLLIDE.  Both alloc and every tag test route through `cellTag`, so reserving
--- here keeps construction and the match-head test consistent by construction.
--- The C side uses MDK_TAG_* from runtime/medaka_abi.h. Ordinals follow core.mdk: Option = Some|None, Result = Ok|Err,
--- Ordering = Lt|Eq|Gt; List (synthetic) = Cons|Nil.  #361: a user type reusing
--- one of these names is not a "spike limitation" that "the real backend resolves
--- statically" — as if this emitter were the spike and some other, more careful
--- backend existed downstream. THIS is the real (and only) backend; there is no
--- other one to defer to. The actual guard is upstream, in the
--- RESOLVER: `data Foo = Ok Int | Bad` is rejected before it ever reaches this file
--- (`dupErr "constructor"`, resolve.mdk:1422, message "Duplicate constructor: Ok" —
--- probed). So a user ctor can never actually alias `Cons`/`Some`/`None`/`Ok`/`Err`/
--- `Lt`/`Eq`/`Gt` by the time `reservedTag` runs; this function's fixed-tag table is
--- safe because that invariant is enforced elsewhere, not because collisions here are
--- merely "consistent." If that resolver check is ever removed, THIS is the place a
--- silent tag collision would resurface — worth an emit-time assertion, not just a
--- comment (EMITTER-SEMANTICS M2).
--- Reserved type-id slots, so the next one added takes the first FREE id rather
--- than a used one: 0 List, 1 Option, 2 Result, 3 Ordering, 4 ByteBlock, 5 the
--- U64 cell (`u64CellTag`), 6 the I64 cell (`i64CellTag`).  Slots 4 to 6 are cell
--- headers with no `reservedTag` arm, for the reason slot 4 gives.  Slot 4
--- is NOT an ADT and deliberately has no `reservedTag` arm -- `ByteBlock` is a
--- type name, and an arm here would hand its cell header to a user CONSTRUCTOR
--- that happened to be spelled `ByteBlock`.  Its one construction site is
--- mdk_byteblock_alloc in runtime/medaka_rt.c, which spells the same composite as
--- MDK_BYTEBLOCK_TAG and pins it to `MDK_TAG(4, 0)` with a _Static_assert.
-
-reservedTag : String -> Option Int
-reservedTag name = do
-  id <- namedRuntimeCtor name
-  let fact = runtimeCtorFact id
-  let slot = match fact.owner
-    RuntimeList => Some 0
-    RuntimeOption => Some 1
-    RuntimeResult => Some 2
-    RuntimeOrdering => Some 3
-    _ => None
-  map (n => (reservedTypeBase + n) * ctorTagShift + fact.ordinal) slot
-
--- the cell-header tag a NAME stamps / is tested against.  Sentinel headers
--- ("$tuple"/"$ref"/"$closure") keep their hash; the runtime ADTs route through
--- `reservedTag` (fixed, program-stable); every other constructor gets the composite
--- (typeId, ordinal).  Alloc and every tag test route through THIS one function, so
--- the stored tag and the compared tag are identical by construction.
--- Bool immediates are hardcoded by emitVar/emitLit: True→word 3 (ashr1→tag 1),
--- False→word 1 (ashr1→tag 0).  Special-case before the ctor-table lookup so
--- construction and discrimination agree regardless of whether Bool is in the table.
-cellTag : Emit -> String -> Int
-cellTag e name =
-  if name == "True" then
-    1
-  else if name == "False" then
-    0
-  else if contains name ["$tuple", "$ref", "$closure"] then
-    hashName name
-  else match reservedTag name
-    Some t => t
-    None => ctorTypeId e name * ctorTagShift + ctorOrdinal e name
-
-ctorOrdinal : Emit -> String -> Int
-ctorOrdinal e name = match declaredCtorOrdinal e.constructorFacts name
-  Some ordinal => ordinal
-  None =>
-    optionOr
-      0
-      (map (id => (runtimeCtorFact id).ordinal) (namedRuntimeCtor name))
-
-ctorTypeId : Emit -> String -> Int
-ctorTypeId e name = match ctorTypeOf e name
-  Some ty => match omLookup ty (identityOf e).types
-    Some id => id
-    None => panic ("llvm: missing type identity " ++ ty)
-  None => panic ("llvm: missing constructor owner " ++ name)
-
 -- allocate a constructor cell {tag, field…}; the field words are already emitted.
 -- Result is the cell pointer as an i64 word, typed LTCon.  A NULLARY constructor
 -- (RUNTIME-DESIGN §8.1 / §8.4 decision 1: nullary ctors are immediate/free) does
@@ -7906,28 +7746,6 @@ emitIsOptionWord e w =
   let c = freshReg e
   emit e "  \{c} = icmp eq i64 \{t}, \{noneWord}"
   c
-
-isOptionCtor : String -> Bool
-isOptionCtor name = name == "Some" || name == "None"
-
--- `isOptionCtor` reads a name, so the names must mean `Option`.  Resolve reserves
--- both in every program that has the prelude.  An emission without it can be
--- handed a type that takes one for another shape, and such a program has no
--- lowering.
-requireOptionNames : Emit -> Unit
-requireOptionNames e =
-  if all (optionNameHeld e) ["Some", "None"] then
-    ()
-  else
-    gapU
-      e
-      "a type other than `Option` declares the constructor `Some` or `None`"
-
--- whether [name] is undeclared, or declared with the roster and arity of `Option`
-optionNameHeld : Emit -> String -> Bool
-optionNameHeld e name =
-  not (isCtor e name)
-    || isSome (unambiguousRoster e name) && isSome (ctorArityOf e name)
 
 emitSomeWord : Emit -> String -> String
 emitSomeWord e x = match stringToInt x
@@ -8990,228 +8808,6 @@ gapSwitchHead e slot endL =
     "unsupported switch head (constructor / list / tuple / int-literal / unit heads only)"
   emit e ("  store i64 0, ptr " ++ slot)
   emit e ("  br label %" ++ endL)
-
--- the name + arity a constructor-LIKE head tests against: a named ADT constructor
--- carries them directly; built-in list HCons/HNil and tuples HTuple reuse the same
--- boxed-cell discipline with the fixed names the alloc sites stamp (emitTuple uses
--- "$tuple"; a user `data … = Cons … | Nil` stamps "Cons"/"Nil").  HLit/HUnit are
--- not constructor-like (HLit goes through emitLitChain; HUnit handled irrefutably
--- before this call — see emitSwitch).
-conHeadInfo : CHead -> Option (String, Int)
-conHeadInfo (HCon c a) = Some (c, a)
-conHeadInfo HCons = Some ("Cons", 2)
-conHeadInfo HNil = Some ("Nil", 0)
-conHeadInfo (HTuple n) = Some ("$tuple", n)
-conHeadInfo _ = None
-
--- The constructor roster of a BUILT-IN ADT absent from the ctor->type table
--- (`ctorTypeOf`/`ctorsOfType` have nothing for these four either — see
--- `reservedTag`, whose grouping this mirrors), keyed by one of its own
--- constructor names since a covered-constructor set only ever carries names
--- (`conHeadInfo`), never a type.
-reservedRosterOf : String -> Option (List String)
-reservedRosterOf name = do
-  id <- namedRuntimeCtor name
-  match (runtimeCtorFact id).owner
-    RuntimeBool => None
-    owner => Some (filterMap runtimeCtorName (runtimeRoster owner))
-
--- #2848 (S-dead-tails): true when `covered` (the constructor names a
--- CTSwitch's own branches test) already accounts for every constructor of
--- the type owning them, so that switch's own default arm — a CTFail lowering
--- to the `@mdk_nonexhaustive_match` abort — is provably unreachable.
--- The roster MUST come from `resolveRoster`: a lookup that answers
--- `reservedRosterOf` first would test a user type reusing a reserved spelling
--- (`data Doc = Nil | Cons Int Int | Text Int`) against the LIST roster and read
--- `["Cons","Nil"]` as fully covered.  Trying every covered name also makes the
--- answer order-independent.
--- A wrong answer here is bounded: the default arm this proves unreachable is
--- emitted anyway, as the same defined abort `emitTree` emits (`emitConChain`),
--- so a mis-derived roster costs a reached abort, never a silent wrong value.
-switchIsExhaustive : Emit -> List String -> Bool
-switchIsExhaustive _ [] = False
-switchIsExhaustive e covered = match resolveRoster e covered
-  Some roster =>
-    isNonEmptyL roster.roNames
-      && coveredBy (omFromNames covered omEmpty) roster.roNames
-  None => False
-
--- The constructor names a CTSwitch's own branches test, in branch order — the
--- covered set `switchIsExhaustive` compares against a type's full roster.
-coveredCtorNames : List CTBranch -> List String
-coveredCtorNames [] = []
-coveredCtorNames ((CTBranch h _) :: rest) = match conHeadInfo h
-  Some (c, _) => c :: coveredCtorNames rest
-  None => coveredCtorNames rest
-
--- the declared arity of a reserved built-in constructor — the ones Core has
--- no entry for (List/Option/Result/Ordering, mirroring `reservedTag`'s roster).
--- `ctorArity` cannot answer for these: it returns 0 for any absent name, which is
--- indistinguishable from a genuinely nullary ctor and would classify `Cons` as an
--- immediate.  So membership is asked FIRST and this table answers second.
-reservedCtorArity : String -> Option Int
-reservedCtorArity name = do
-  id <- namedRuntimeCtor name
-  match (runtimeCtorFact id).owner
-    RuntimeBool => None
-    _ => Some (runtimeCtorFact id).arity
-
--- the field count of a constructor when it can be established, `None` when it
--- cannot.  A name BOTH tables claim (a user type declaring one of the exempt
--- reserved spellings) counts as unestablished unless they agree, since the two
--- tables would then describe different values under one tag.
-ctorArityOf : Emit -> String -> Option Int
-ctorArityOf e name = match reservedCtorArity name
-  Some r =>
-    if isCtor e name then
-      if ctorArity e name == r then Some r else None
-    else
-      Some r
-  None => if isCtor e name then Some (ctorArity e name) else None
-
--- the representation of ONE constructor: nullary ⇒ immediate word, otherwise a
--- boxed cell.  An unestablished arity is claimed by NEITHER predicate, which
--- lands its type in RepMixed.
-ctorIsImmediate : Emit -> String -> Bool
-ctorIsImmediate e name = match ctorArityOf e name
-  Some a => a == 0
-  None => False
-
-ctorIsBoxed : Emit -> String -> Bool
-ctorIsBoxed e name = match ctorArityOf e name
-  Some a => a > 0
-  None => False
-
--- classify a type from its FULL constructor roster (never a covered subset — a
--- branch list that omits a ctor still has to lower a value of that ctor safely).
-ctorRepOfRoster : Emit -> List String -> DiscRep
-ctorRepOfRoster e roster =
-  let n = listLen roster
-  let imms = filterList (ctorIsImmediate e) roster
-  let ni = listLen imms
-  let nb = listLen (filterList (ctorIsBoxed e) roster)
-  if n == 0 || ni + nb < n then
-    RepMixed
-  else if nb == 0 then
-    RepAllImm
-  else if ni == 0 then
-    RepAllBox
-  else if n == 2 then match imms
-    [c] => RepTwoSplit c
-    _ => RepMixed
-  else
-    RepMixed
-
-rosterOf : Emit -> List String -> Roster
-rosterOf e names =
-  Roster names (omFromNames names omEmpty) (ctorRepOfRoster e names)
-
--- true when `roster` holds every one of `names`.
-coveredBy : OrdMap Unit -> List String -> Bool
-coveredBy roster names = allList (c => omHasKey c roster) names
-
--- two ctor-name lists denote the same roster (order is not significant).
-sameRoster : List String -> Roster -> Bool
-sameRoster a b = listLen a == listLen b.roNames && coveredBy b.roSet a
-
--- The roster of a declared type, when it has constructors and every one of them
--- is its own.  A switch asks for one constructor at a time (a derived comparison
--- has a switch per constructor), so the answer is kept.
-typeRoster : Emit -> String -> Option Roster
-typeRoster e ty = match omLookup ty !e.typeRosters
-  Some known => known
-  None =>
-    let names = ctorsOfType e ty
-    let found =
-      if isNonEmptyL names && rosterOwnedBy e ty names then
-        Some (rosterOf e names)
-      else
-        None
-    e.typeRosters := omInsert ty found !e.typeRosters
-    found
-
--- every constructor in `roster` resolves back to type `ty`.  False means some
--- OTHER type also declares one of these names, and `ctorTypeOf` keeps only the
--- first such type — so this roster is not provably the one a scrutinee has.
-rosterOwnedBy : Emit -> String -> List String -> Bool
-rosterOwnedBy e ty roster =
-  not
-    (anyList
-      (r => match ctorTypeOf e r
-        Some t => t /= ty
-        None => True)
-      roster)
-
--- The roster a ctor NAME determines, or `None` when the name does not determine
--- exactly one.  Asking `reservedRosterOf` FIRST is the wrong lookup for either
--- the REPRESENTATION or the EXHAUSTIVENESS question, because a driver that
--- does not mangle (`compiler/entries/llvm_emit_main.mdk`) hands over a user type's own
--- `Nil` under the bare name, and reading it as the list `Nil` would make every
--- immediate of that type answer a low-bit test for `Nil`.  So: a name
--- the ctor table knows is resolved through the table, and a name BOTH tables
--- claim must have them agree.
-unambiguousRoster : Emit -> String -> Option Roster
-unambiguousRoster e name =
-  if isCtor e name then do
-    ty <- ctorTypeOf e name
-    t <- typeRoster e ty
-    match reservedRosterOf name
-      None => Some t
-      Some r => if sameRoster r t then Some t else None
-  else
-    map (rosterOf e) (reservedRosterOf name)
-
--- The roster of the type a constructor test is testing, taken from the first
--- covered ctor name that determines one.  Trying every covered name (not just
--- the head) is what keeps a `Nil`-first list switch on the fast path: `Nil` is
--- ambiguous, `Cons` is not, and either one identifies the same type.
-resolveRoster : Emit -> List String -> Option Roster
-resolveRoster _ [] = None
-resolveRoster e (c :: rest) = match unambiguousRoster e c
-  Some r => Some r
-  None => resolveRoster e rest
-
--- classify the scrutinee of a constructor test from one head constructor `name`
--- (arity `a`) plus the full set of ctor names the test's own branches cover.
--- The covered set is a SOUNDNESS guard, not an optimisation: the roster is looked
--- up from ONE name, so a branch naming a ctor outside that roster would mean the
--- roster does not describe the scrutinee and no case may be claimed.
-discRepOfHead : Emit -> String -> Int -> List String -> DiscRep
-discRepOfHead e name _ covered
-  | any isOptionCtor (name :: covered) =
-    if all isOptionCtor (name :: covered) then RepOption else mixedOptionTest e
-discRepOfHead e name a covered = match resolveRoster e covered
-  Some roster =>
-    if coveredBy roster.roSet covered then roster.roRep else RepMixed
-  -- No roster: two constructor sets live entirely outside the ctor table, and
-  -- both are decided by facts `cellTag`/`emitCtorAlloc` already hardcode.
-  -- `$tuple` allocates a cell for every non-empty tuple ⇒ boxed; an EMPTY tuple
-  -- would be an immediate, so guard it rather than assume `HUnit` caught it.
-  -- `True`/`False` are the hardcoded immediate words 3 and 1.
-  None =>
-    if name == "$tuple" && a >= 1 && allList (== "$tuple") covered then
-      RepAllBox
-    else if contains name ["True", "False"]
-      && allList (c => c == "True" || c == "False") covered then
-      RepAllImm
-    else
-      RepMixed
-
--- No test tells a `Some` from a value of another type, so a chain naming both
--- has no lowering.
-mixedOptionTest : Emit -> DiscRep
-mixedOptionTest e =
-  gapU
-    e
-    "a constructor test covers `Some` or `None` beside another type's constructor"
-  RepOption
-
--- classify the scrutinee of a whole CTSwitch from its branch list.
-switchDiscRep : Emit -> List CTBranch -> DiscRep
-switchDiscRep _ [] = RepMixed
-switchDiscRep e (branches@((CTBranch h _) :: _)) = match conHeadInfo h
-  Some (c, a) => discRepOfHead e c a (coveredCtorNames branches)
-  None => RepMixed
 
 -- RepTwoSplit's discriminant: the full composite tag, materialised WITHOUT a
 -- branch.  The nullary constructor `imm` occupies exactly ONE word — its
@@ -13435,27 +13031,6 @@ mainBody e ((CBind "main" _ _ _) :: _) =
       ++ " 'main x = …'. ('medaka run'/'build' never applies main; it forces a"
       ++ " zero-arg main for its effects.)")
 mainBody e (_ :: rest) = mainBody e rest
-
--- a readable tag for the unsupported-node panic (only the nodes a slice-1
--- fixture could hit if it strayed out of scope).
-ctag : CExpr -> String
-ctag (CApp _ _ _) = "CApp (function application)"
-ctag (CLam _ _) = "CLam (lambda)"
-ctag (CMatch _ _) = "CMatch"
-ctag (CDecision _ _ _) = "CDecision (match)"
-ctag (CTuple _) = "CTuple"
-ctag (CList _) = "CList"
-ctag (CArray _) = "CArray"
-ctag (CRecord _ _) = "CRecord"
-ctag (CFieldAccess _ _ _ _) = "CFieldAccess"
-ctag (CRecordUpdate _ _ _) = "CRecordUpdate"
-ctag (CRangeList _ _ _) = "CRangeList"
-ctag (CRangeArray _ _ _) = "CRangeArray"
-ctag (CMethod _ _) = "CMethod (typeclass dispatch)"
-ctag (CDict _ _) = "CDict (dictionary)"
-ctag (CStatic _) = "CStatic"
-ctag (CVariantUpdate _ _ _) = "CVariantUpdate (named-field variant update)"
-ctag _ = "?"
 
 -- ── D4 emitter-completeness inventory entry point ───────────────────────────
 -- Mirrors emitProgram's setup but turns gap-recording ON, attributes each gap to
