@@ -201,7 +201,6 @@ tools.doctest engineName "native" spellable	1
 tools.doctest engineName "vm" spellable	1
 tools.doctest engineName "wasm" spellable	1
 tools.doctest synthBinderName "$dt$" unspellable	1
-tools.gate_cmd binTokenPrefix "test/bin/" unspellable	1
 tools.gate_pack budgetOverridePrefix "Gate-Budget-Override: " unspellable	1
 tools.lint_calls headName "" unspellable	1
 tools.lint_calls headName "Unit" unspellable	1

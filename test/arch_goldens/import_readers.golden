@@ -1,9 +1,10 @@
-driver.diagnostics DUse	3
-driver.diagnostics UseMember	6
+driver.diagnostics DUse	2
 driver.errors_beside DUse	1
 driver.loader DUse	13
 driver.main_autoprint DUse	2
 driver.main_autoprint UseMember	2
+driver.main_shape DUse	1
+driver.main_shape UseMember	6
 entries.entry_support DUse	2
 eval.eval DUse	2
 eval.eval UseMember	4

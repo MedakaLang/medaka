@@ -1,2 +1,4 @@
-eval.eval -> driver.diagnostics
+eval.eval -> driver.diag_json
+eval.eval -> driver.diagnostic_value
+eval.eval -> driver.run_envelope
 ir.core_ir_eval -> eval.eval

@@ -1,5 +1,5 @@
 backend.llvm_symbols
-backend.wasm_symbols
+driver.diag_text
 driver.diagnostic_value
 driver.diagnostics
 driver.errors_beside
@@ -9,6 +9,9 @@ driver.manifest_keys
 driver.package_graph
 driver.parse_diag_adapter
 driver.parse_failures
+driver.pass_cache
+driver.stage_diags
+driver.stdlib_exports
 driver.version
 frontend.ast
 frontend.ast_codec
@@ -64,7 +67,6 @@ support.source_index
 support.stage_count
 support.symbol_encoding
 support.symbol_origin
-support.timer
 support.util
 tools.lint_core
 tools.lint_index
