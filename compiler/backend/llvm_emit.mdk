@@ -132,6 +132,11 @@ import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
 }
+import backend.llvm_emit_sigs.{
+  installKnownFnMap, installSigMap, definedArity, isKnownFn, canonFnName,
+  sigLookup, fnRetTy, rawWorkerRet, rawWorkerCall, rawWorkerReturning,
+  rawWorkerReturning32, tailWorker
+}
 import backend.llvm_emit_state.{
   GapMode(..), TrmcCtx(..), GDispCtx(..), setGapBind, noteGapAt,
   methodReturnsSelf, selfFnParamPositions, setCurImplSelfFns,
@@ -224,8 +229,8 @@ import ir.core_ir.{
   ifaceWordOfKey
 }
 import ir.core_ir_lower.{
-  ArityEnv(..), callModeFor, compileTree, canonPat, definedArityOf,
-  patNeedsGuard, programArities
+  ArityEnv(..), callModeFor, compileTree, canonPat, patNeedsGuard,
+  programArities
 }
 import ir.core_locs.{mapEntryLocs}
 import ir.core_walk.{
@@ -241,7 +246,7 @@ import support.ordmap.{
   omMapValues, omSize, omEmpty, omKeys
 }
 import support.region.{RegionSite(..), withRegion}
-import support.symbol_encoding.{encodeComponent, encodePair, hashName}
+import support.symbol_encoding.{encodeComponent, hashName}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{
   preludeModuleId, reverseL, joinNl, lookupAssoc, listLen, contains, filterList,
@@ -382,77 +387,6 @@ ctorFieldTypeNamesOf : Emit -> String -> List String
 ctorFieldTypeNamesOf e con = match omLookup con e.input.ctorFieldIndex
   Some names => names
   None => []
-
--- the known-function table (set once in emitProgram); membership decides whether
--- a `CApp` head names a callable top-level function.
-fnNames : Emit -> List String
-fnNames e = !e.fnNames
-
--- ── known-function index (perf) ─────────────────────────────────────────────
--- `fnNames` is set ONCE at Emit construction and never mutated. Index it into
--- the shared `OrdMap`
--- (support.ordmap, a String-keyed weight-balanced tree → self-compiles in
--- llvm_emit's own graph) installed at emitProgram, so the per-CApp/CVar
--- `isKnownFn` membership test is O(log n) not O(fns).  `omFromPairs` inserts the
--- list REVERSED at the call sites below so the FIRST list entry wins on a
--- duplicate key (matches lookupAssoc's first-match). For CONSTANT tables only.
-
-installKnownFnMap : Emit -> List String -> OrdMap Unit -> Unit
-installKnownFnMap e fns foreign = e.knownFnMap := Some (omFromNames fns foreign)
-
--- the signature index, read by `sigLookup`; `reverseL` makes the FIRST entry win
--- on a duplicate name, and an entry of [t] wins over [foreign]'s.
-installSigMap : Emit -> List (String, FnSig) -> OrdMap FnSig -> Unit
-installSigMap e t foreign = e.sigMap := Some (omFromPairs (reverseL t) foreign)
-
--- The defined arity of a callee reached outside an application (a value-position
--- occurrence, a dictionary-routed call), read from the program as `core_ir_lower.stampCallModes`
--- reads it for an application.
-definedArity : Emit -> CExpr -> Option Int
-definedArity e hd = definedArityOf e.arities omEmpty hd
-
-isKnownFn : Emit -> String -> Bool
-isKnownFn e name = match !e.knownFnMap
-  Some m => isSome (omLookup name m)
-  None => panic "llvm: knownFnMap read before install (internal error)"
-
--- Canonicalize a referenced function name to the actual emitted symbol.  An emit
--- driver that runs `mangleUnits` BEFORE `elaborateModules` renames every prelude
--- definition `core__<name>` while `elaborateModules` SYNTHESIZES bare references
--- afterwards.  Such a bare prelude name is absent from the
--- `core__`-keyed known-fn table → it falls through to a closure-load and the emitter
--- aborts `unbound variable '<name>'`.  The repair: a bare name that is not a known fn
--- but whose `core__`-mangled form IS resolves to the mangled symbol.  A name already
--- known (incl. a user `core__`-collision) is returned unchanged, and a genuinely
--- unbound name still falls through to the original gap.
--- Since #2809 the emit drivers elaborate FIRST and mangle the elaborated trees, so a
--- synthesized bare reference is renamed with everything else and is a known fn by the
--- time it reaches here.  Accommodation 12 of the census in
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20 (`dce.canonRef`,
--- `wasm_emit.canonFn` and `wasm_reach` carry the mirrored copies); it retires with
--- that census, on a measurement of which callers still reach it.
-canonFnName : Emit -> String -> String
-canonFnName e name =
-  if isKnownFn e name then
-    name
-  else
-    let mangled = encodePair "core" name
-    if isKnownFn e mangled then mangled else name
-
--- O(log n) lookup into the program's signature index (`installSigMap`, built
--- once from the stamps at emitProgram).  RUN-EMIT-003: the map is always
--- installed.
-sigLookup : Emit -> String -> Option FnSig
-sigLookup e name = match !e.sigMap
-  Some m => omLookup name m
-  None => panic "llvm: sigMap read before install (internal error)"
-
--- the stamped return type of a top-level function; a name that is no function
--- of this program states nothing (the RTValue word).
-fnRetTy : Emit -> String -> LTy
-fnRetTy e name = match sigLookup e name
-  Some (FnSig _ rty) => rty
-  None => runtimeLTy RTValue
 
 isCtor : Emit -> String -> Bool
 isCtor e name = isSome (declaredCtorArity e.constructorFacts name)
@@ -1452,31 +1386,6 @@ emitU64RawApp e env ex (CVar f _, args)
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
 
-rawWorkerRet : RawWorker -> RawKind
-rawWorkerRet (RawWorker _ _ r) = r
-
--- the worker of top-level `f` for a call with `n` arguments, when it has one of
--- exactly that arity: the worker symbol and its shape.
-rawWorkerCall : Emit -> String -> Int -> Option (String, RawWorker)
-rawWorkerCall e f n =
-  let name = canonFnName e f
-  do
-    (RawWorker ar ks r) <- omLookup name !e.rawWorkers
-    if ar == n then
-      Some (LN.llvmName (LN.LRawWorker name), RawWorker ar ks r)
-    else
-      None
-
--- the worker of `f`, when its result is raw of kind `k`.
-rawWorkerReturning : Emit ->
-  String ->
-  Int ->
-  RawKind ->
-  Option (String, RawWorker)
-rawWorkerReturning e f n k = do
-  (sym, w) <- rawWorkerCall e f n
-  if sameRawKind (rawWorkerRet w) k then Some (sym, w) else None
-
 -- A call of a raw worker: each argument as its position's kind (a payload, an
 -- `i32`, a `double` alone or beside its box, or a word), evaluated left to right.
 -- Returns the result register, of the worker's result kind.
@@ -1518,12 +1427,6 @@ emitRawArgs e env last kinds0 args0 = map ((ty, op) => if ty == "slot" then ("i6
       let op = emitRawAs e env k a
       (rawKindTy k, op) :: go ks rest
     go _ _ = []
-
--- the worker of `f` whose result is an `i32` (a U32 or an I32).
-rawWorkerReturning32 : Emit -> String -> Int -> Option (String, RawWorker)
-rawWorkerReturning32 e f n = do
-  (sym, w) <- rawWorkerCall e f n
-  if isRaw32 (rawWorkerRet w) then Some (sym, w) else None
 
 -- `ex` as a value of kind `k` when it is an `if`, a block, a `let` or a `match`:
 -- the expression that gives it its value is computed as that kind, so no arm boxes
@@ -11233,23 +11136,6 @@ emitTailLeaf e env self ex orValue =
         emitWordTailLeaf e env self ex
       else
         emitRet e env self ex
-
--- The raw worker the flagged tail call `ex` can transfer to from `self`: that of
--- the function it calls exactly, when both return the same kind.
-tailWorker : Emit ->
-  OrdMap (String, LTy) ->
-  TailDefine ->
-  CExpr ->
-  Option (String, RawWorker, List CExpr)
-tailWorker e env self ex = match appParts ex
-  (CVar f _, args, mode) =>
-    if isExactCall mode && not (isLocal env f) then
-      map
-        ((sym, w) => (sym, w, args))
-        (rawWorkerReturning e f (lengthS args) (tailDefineRet self))
-    else
-      None
-  _ => None
 
 emitWorkerTailCall : Emit ->
   OrdMap (String, LTy) ->
