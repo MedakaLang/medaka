@@ -86,8 +86,8 @@
 --            GC-managed under Boehm for free (aligned pointer, low bit 0).
 
 import backend.core_validate.{
-  ExternFinding, findingBinding, isUnprovidedOn, renderExternFinding,
-  renderExternRefusal, validateForEmission, coreDefectMessage, externFindingsOf
+  ExternFinding, findingBinding, renderExternFinding, renderExternRefusal,
+  validateForEmission, coreDefectMessage, externFindingsOf
 }
 import backend.emit_plan.{
   EmitPlan, MethodSlot(..), MethodTables, SlotCallee, interfaceSlots,
@@ -115,7 +115,7 @@ import backend.llvm_emit_boxes.{
   untagInt, tagInt, ensureFloatDot, boxFloat, boxU64, boxI64, boxW64, w64LTy,
   unboxU64, unboxFloat, tagW32, boxesHandedOn, loadBoxSlot, rawOfWord,
   wordOfRaw, tagU32, tagI32, untagU32, u32Const, copyDouble, openBoxSlot,
-  boxSlot, floatBox, unpackFloat, packFloat, emitRawWordRet, emitJoinedRet
+  unpackFloat, packFloat, emitRawWordRet, emitJoinedRet
 }
 import backend.llvm_emit_calls.{
   wordProto, directCallWith, checkedDirectCall, directCall, wordCall, rtLine,
@@ -133,13 +133,13 @@ import backend.llvm_emit_ctors.{
   discRepOfHead, switchDiscRep, ctag
 }
 import backend.llvm_emit_externs.{
-  unprovidedExtern, plannedArgument, isAnyExtern, isRefCellName, isConstantName,
+  plannedArgument, isAnyExtern, isRefCellName, isConstantName,
   notAnExternFamily, ffiSigOf, ffiSymOf, isFfiExtern, ffiExternArity,
   externArity
 }
 import backend.llvm_emit_globals.{
-  globalsRegRef, markGlobalInit, emitGlobal, initGlobalsReg,
-  initGlobalsRegReady, emitGlobalDecls, registerGlobal
+  markGlobalInit, emitGlobal, initGlobalsReg, initGlobalsRegReady,
+  emitGlobalDecls, registerGlobal
 }
 export import backend.llvm_emit_input.{
   EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
@@ -210,6 +210,9 @@ import backend.llvm_emit_types.{
 }
 import backend.llvm_emit_unit_facts.{
   ForeignFn(..), UnitFacts, noUnitFacts, pickedRows
+}
+import backend.llvm_emit_vars.{
+  lookupVarG, stampWord, capTypeOf, capWords, isGlobalValue
 }
 import backend.llvm_preamble.{
   RuntimeDecl(..), callsBack, declareLine, declareRuntime, ffiRuntimeDecls,
@@ -630,42 +633,6 @@ emitVar e env x =
     emitMethodEtaClosure e x
   else
     lookupVarG e env x
-
--- a Mut-aware variable lookup used at the emit site (emitVar): a local (let/param)
--- operand shadows everything, so the env is checked FIRST; otherwise the name may
--- be a top-level value/`Ref` global → emit a `load i64, ptr @mdk_g_<x>`
--- (referenceable from any `define`).  When gap-recording is on, a genuinely
--- unbound variable records a gap and returns a placeholder instead of aborting (the
--- dict/internal callers keep the pure `lookupVar` panic).
-lookupVarG : Emit -> OrdMap (String, LTy) -> String -> (String, LTy)
-lookupVarG e env x = match omLookup x env
-  Some (reg, LTFloatU) => (boxFloat e reg, LTFloat)
-  Some (reg, LTFloatS) =>
-    let w = floatBox e reg (loadBoxSlot e reg)
-    emit e "  store i64 \{w}, ptr \{boxSlot reg}"
-    (w, LTFloat)
-  Some (reg, LTU64U) => (boxU64 e reg, LTU64)
-  Some (reg, LTU32U) => (tagU32 e reg, LTInt)
-  Some (reg, LTI32U) => (tagI32 e reg, LTInt)
-  Some vt => vt
-  None => match omLookup x (globalsRegRef e).value
-    Some (True, ty) =>
-      let r = freshReg e
-      let g = symRef e (LN.llvmName (LN.LUserGlobal x))
-      emit e "  \{r} = load i64, ptr @\{g}"
-      (r, ty)
-    Some (False, _) =>
-      let r = freshReg e
-      let g = symRef e (LN.llvmName (LN.LUserGlobal x))
-      emit e "  \{r} = load i64, ptr @\{g}"
-      (r, LTInt)
-    None =>
-      if isUnprovidedOn LlvmBackend (runtimeName e x) then
-        unprovidedExtern e (runtimeName e x)
-      else
-        gapE
-          e
-          ("unbound variable '" ++ x ++ "' (not a local, ctor, or known fn)")
 
 -- the string-returning leaf externs the spike lowers to direct C-ABI calls
 -- (RUNTIME-DESIGN.md §5 LEAF).  `intToString` is the first: it proves the §2a
@@ -1330,13 +1297,6 @@ bindFloat e env x ex scope =
     else
       let reg = if startsWith "%" d then d else copyDouble e d
       (reg, openBoxSlot e reg w)
-
--- The word bound to binder [bid], read at the binder's stamp where the word's
--- own type is only `LTNum` (the result of a call to a polymorphic function).
--- Every stamp is a word type, so the representation does not change.
-stampWord : Emit -> BinderId -> (String, LTy) -> (String, LTy)
-stampWord e bid (v, LTNum) = (v, binderLTy e bid)
-stampWord _ _ vt = vt
 
 -- `+`, `-` and `*` are the `i32` instructions, which wrap modulo 2^32; `/` and
 -- `%` are `udiv`/`urem` for a U32 and `sdiv`/`srem` for an I32 (`signed`), behind
@@ -6488,38 +6448,6 @@ loadCaptures e env xs0 i0 = go xs0 i0
       let r = loadField e "%clos" (i + closureCaptureStart - 1)
       omInsert c (r, capTypeOf env c) (go rest (i + 1))
 
--- a captured FLOAT is stored BOXED in the closure cell (capWords/lookupVarG boxes
--- an unboxed LTFloatU on escape), so bind it LTFloat inside the lifted body —
--- matching emitLit's boxed-float convention, so arith (the Win-12 one-float-operand
--- path), print, and list ops all unbox it correctly.  A captured U64 or I64 cell
--- keeps LTU64 or LTI64 for the same reason.  Every OTHER capture stays LTInt
--- (the uniform-i64 default), so non-float captures are unaffected → zero
--- regression surface.
--- Fixes the closure-float-capture arith soundness bug (`map (x => x * scale)`
--- with a captured float named scale, `(z => z + k)` etc.; a capture left at
--- LTInt would do INTEGER arith on boxed-float pointers → garbage).
-capTypeOf : OrdMap (String, LTy) -> String -> LTy
-capTypeOf env c = match omLookup c env
-  Some (_, LTFloat) => LTFloat
-  Some (_, LTFloatU) => LTFloat
-  Some (_, LTFloatS) => LTFloat
-  Some (_, LTU64) => LTU64
-  Some (_, LTU64U) => LTU64
-  Some (_, LTI64) => LTI64
-  _ => LTInt
-
--- the live operand words for a captured-name list (looked up in the emit env).
--- Routed through lookupVarG (Mut) so an LTFloatU let-bound float is BOXED to an
--- i64 word before being stored into a closure capture slot (escape coercion) —
--- the closure ABI is uniform i64, and loadCaptures reads captures back as words.
-capWords : Emit -> OrdMap (String, LTy) -> List String -> List String
-capWords e env names = go names
-  where
-    go [] = []
-    go (c :: rest) =
-      let (op, _) = lookupVarG e env c
-      op :: go rest
-
 -- a `match` lowered to a decision tree (CDecision).  Mirrors core_ir_eval's
 -- cevalDecision exactly, but emits an LLVM CFG instead of walking values: the
 -- scrutinee word, an `alloca` result slot, the tree (which routes control via
@@ -9210,10 +9138,6 @@ emitFileBoundRet e mode [grant, thunk] =
   emit e (rtLine e r "i64" "mdk_with_file_bound" (i64Ops [mode, grant, thunk]))
   emit e "  ret i64 \{r}"
 emitFileBoundRet _ _ _ = panic "llvm: file bound takes a grant and a thunk"
-
--- Whether [name] is a top-level value: one a module initialiser stores.
-isGlobalValue : Emit -> String -> Bool
-isGlobalValue e name = isSome (omLookup name !(globalsRegRef e))
 
 -- Classify before emitting operands so the value fallback neither repeats
 -- effects nor bypasses builtin and worker lowering.
