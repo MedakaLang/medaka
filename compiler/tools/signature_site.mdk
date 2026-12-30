@@ -153,10 +153,10 @@ callOf operands = do
 step : List Frame -> Lexeme -> List Frame
 step [] _ = []
 step (frames@(frame :: outer)) (token, (start, end)) = match token
-  TIdent _ => operand frame outer start end True False
-  TUpper _ => operand frame outer start end True True
+  TIdent _ => operand frame outer start end LowerName
+  TUpper _ => operand frame outer start end UpperName
   TInt _ _ | TWideInt _ _ _ | TFloat _ | TString _ | TChar _ | TByte _ | TBool _ | TUnderscore =>
-    operand frame outer start end False False
+    operand frame outer start end NotName
   TDot => { frame | frJoins = not (isEmpty frame.frOperands) } :: outer
   TLParen | TLBracket | TLArray => opened start frames False
   TLBracketTight | TDotLBrace => opened start frames True
@@ -184,12 +184,16 @@ step (frames@(frame :: outer)) (token, (start, end)) = match token
 cleared : Frame -> Frame
 cleared frame = { frame | frOperands = [], frJoins = False, frGoesOn = True }
 
+-- What the token an operand ends in is.
+data OperandKind = NotName | LowerName | UpperName deriving (Eq)
+
 -- The frame with one more operand, or more of its last.
-operand : Frame -> List Frame -> Int -> Int -> Bool -> Bool -> List Frame
-operand frame outer start end names upper = match frame.frOperands
+operand : Frame -> List Frame -> Int -> Int -> OperandKind -> List Frame
+operand frame outer start end kind = match frame.frOperands
   before :: rest if frame.frJoins =>
     { frame |
-        frOperands = { before | opTo = end, opUpper = upper } :: rest,
+        frOperands =
+          { before | opTo = end, opUpper = kind == UpperName } :: rest,
         frJoins = False,
       }
       :: outer
@@ -197,8 +201,8 @@ operand frame outer start end names upper = match frame.frOperands
     let made = Operand {
       opFrom = start,
       opTo = end,
-      opNames = names,
-      opUpper = upper,
+      opNames = kind /= NotName,
+      opUpper = kind == UpperName,
     }
     { frame | frOperands = made :: before, frJoins = False } :: outer
 
@@ -218,7 +222,7 @@ closed end frames =
         before :: rest if inside =>
           { parent | frOperands = { before | opTo = end } :: rest } :: outer
         operands =>
-          operand { parent | frJoins = False } outer start end True False
+          operand { parent | frJoins = False } outer start end LowerName
     rest => rest
 
 -- Whether what stands at the offset [at] is the head of a definition or among the

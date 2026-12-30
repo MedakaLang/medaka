@@ -60,9 +60,10 @@ import driver.interface_files.{
 }
 import driver.diagnostics.{
   Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
-  fileFront, FrontOutput(..), analyzeProjectKeyedSources, SourcesAnalysis(..),
-  loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr, ProjectLoad(..),
-  rootsOwnership, checkQuery, GraphId, graphIdSame, internalFrontWalk
+  fileFront, InternalExterns(..), FrontOutput(..), analyzeProjectKeyedSources,
+  SourcesAnalysis(..), loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr,
+  ProjectLoad(..), rootsOwnership, checkQuery, GraphId, graphIdSame,
+  internalFrontWalk
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.pass_cache.{clearProjectPassEntries}
@@ -1811,7 +1812,7 @@ singleDocumentDiagnostics prelude placement decls =
       (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
       (documentId prelude.pnStdlibDir placement)
       ofStdlib
-      trust.etTrusted
+      (if trust.etTrusted then InternalAllowed else InternalGuarded)
       trust.etClass
       prelude.pnRuntimeSrc
       prelude.pnCoreSrc

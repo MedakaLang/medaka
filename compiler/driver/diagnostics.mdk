@@ -139,16 +139,22 @@ analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
       exportsFor
       modName
       False
-      True
+      InternalAllowed
       TrustNoProject
       runtimeSrc
       coreSrc
       raw).foDiags
 
+-- Whether the guard on the internal externs is lifted for a file.
+public export data InternalExterns =
+  | InternalAllowed
+  | InternalGuarded
+  deriving (Eq)
+
 -- One file through `frontEnd` and the check drive, with nothing kept beside the
 -- drive's report: the faces that render only diagnostics (the LSP's
 -- single-document path, the playground, `check --json`'s inline source).
--- `allowInternal` lifts the internal-extern guard; where it does not, [cls] is
+-- `InternalAllowed` lifts the internal-extern guard; where it does not, [cls] is
 -- the file's class for the guard's remedy.  No loader saw the file, so
 -- [ofStdlib] is the caller's word that it is a stdlib module's text; the profile
 -- is the one the process selected.
@@ -156,18 +162,18 @@ export
 fileFront : (List String -> <e> List (String, List String)) ->
   String ->
   Bool ->
-  Bool ->
+  InternalExterns ->
   TrustClass ->
   String ->
   String ->
   List Decl ->
   <e> FrontOutput CheckDrive
-fileFront exportsFor modName ofStdlib allowInternal cls runtimeSrc coreSrc raw = frontEnd
+fileFront exportsFor modName ofStdlib internals cls runtimeSrc coreSrc raw = frontEnd
   exportsFor
   (checkDriveReport "")
   FrontInput {
     fiInputs = driveInputsFor !selectedProfile ofStdlib [],
-    fiAllowInternal = allowInternal,
+    fiAllowInternal = internals == InternalAllowed,
     fiTrusted = [],
     fiClasses = ownClasses cls,
     fiRuntimeSrc = runtimeSrc,

@@ -294,7 +294,7 @@ runLintTargets a =
         onlyNames
         denyNames
         fixMode
-        jsonMode
+        (if jsonMode then JsonReport else TextReport)
         baselineArg
         writeBaselineArg
         exemptArg
@@ -304,19 +304,21 @@ runLintTargets a =
 lintIndexErrorText : String -> String -> Diag -> String
 lintIndexErrorText source path d = ppDiagOrBare (ppDiagCliSrc source path) d
 
+data ReportFormat = TextReport | JsonReport deriving (Eq)
+
 runLintWithIndex : StdlibIndex ->
   Args ->
   List String ->
   List String ->
   List String ->
   Bool ->
-  Bool ->
+  ReportFormat ->
   Option String ->
   Option String ->
   Option String ->
   List String ->
   <IO> Unit
-runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode baselineArg writeBaselineArg exemptArg files =
+runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode format baselineArg writeBaselineArg exemptArg files =
   -- The baseline keys on paths relative to the process's working directory (see
   -- lint_baseline.mdk's header), so the anchor is resolved once, here, and
   -- handed down alongside the parsed rows.
@@ -340,7 +342,7 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode b
       cwd
       (optionOr "" writeBaselineArg)
       files
-  else if jsonMode then
+  else if format == JsonReport then
     runLintJsonCmd run files
   else
     let cacheCtx = lintCacheCtx (flag "--cache" a) fixMode

@@ -111,8 +111,9 @@ import driver.loader.{
 }
 import driver.diagnostics.{
   analyzeProjectResolved, ProjectAnalysis(..), ProjectLoad(..),
-  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, FrontOutput(..),
-  Diag(..), Places(..), DiagId(..), Severity(..), internalFrontWalk
+  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, InternalExterns(..),
+  FrontOutput(..), Diag(..), Places(..), DiagId(..), Severity(..),
+  internalFrontWalk
 }
 import driver.stdlib_exports.{exportsAmong, sourcesMentioning}
 import driver.diag_json.{cjAllToJson}
@@ -397,7 +398,10 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
       exportsFor
       ""
       False
-      (any ((mid, _, _) => elem mid owned) loaded)
+      (if any ((mid, _, _) => elem mid owned) loaded then
+        InternalAllowed
+      else
+        InternalGuarded)
       TrustNoFile
       rsrc
       csrc

@@ -174,13 +174,16 @@ notSearched snap =
 -- change leaves as they were are counted, and listed too when [listsKept].  A rename is
 -- right in every file of the project whatever the checks read, so a dependent no check
 -- loaded is named, and is no gap in the answer.
+-- Whether a report lists the diagnostics a change leaves as they were, or only counts them.
+data KeptListing = ListKept | CountKept deriving (Eq)
+
 deltaReport : Snapshot ->
   List FileEdit ->
   ChangeCheck ->
   Bool ->
-  Bool ->
+  KeptListing ->
   <IO> DeltaReport
-deltaReport snap edits check isExported listsKept =
+deltaReport snap edits check isExported listing =
   let textBefore path = optionOr "" (sourceText snap path)
   let textAfter path = match find (e => e.fePath == path) edits
     Some e => e.feAfter
@@ -292,7 +295,7 @@ deltaReport snap edits check isExported listsKept =
                 b
               ++ section "After" a)
           unclear
-        ++ (if listsKept then
+        ++ (if listing == ListKept then
           section
             (keptTitle check.ccCompared (length kept > mostKept))
             keptFiles
@@ -523,7 +526,10 @@ renamed stdlibDir snap dryRun plan check =
   else
     -- A rename with a use that only a check can place, in a file no check read, is
     -- refused (`tools.agent_rename`), so the index decides every edit in such a file.
-    let report = deltaReport snap edits check plan.rnExported dryRun
+    let report = deltaReport snap edits check plan.rnExported (if dryRun then
+      ListKept
+    else
+      CountKept)
     let files = map fileEditJson edits
     let mentioned = length plan.rnMentions
     let stale = plan.rnStale
