@@ -1143,8 +1143,8 @@ emitExternCallW : Prog ->
   List CExpr ->
   List String
 emitExternCallW prog env d loc family name args0 = match (name, args0)
-  -- writes are unbuffered, and the operand is not evaluated
-  ("flushStdout", _) => unitW
+  -- writes are unbuffered, so nothing is left to do but evaluate the operand, a Unit
+  ("flushStdout", [operand]) => emitRefExpr prog env d operand
   ("indexErrorAtSite", [site, index]) =>
     indexTrapW prog (locatedOperand prog env d site index)
   ("panicAt", [site, msg]) =>

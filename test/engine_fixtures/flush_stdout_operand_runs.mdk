@@ -1,0 +1,5 @@
+-- The operand of `flushStdout` is evaluated: the write inside it happens.
+main =
+  flushStdout (putStrLn "from the operand")
+  flushStdout ()
+  putStrLn "after"
