@@ -1,0 +1,182 @@
+-- The branch on a value's constructor that a decision tree's switch becomes.
+
+import backend.wasm_symbol_names as WN
+import ir.core_ir.{CHead(..), CTBranch(..)}
+import list.{range}
+import support.ordmap.{
+  OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
+}
+import support.util.{joinWith, listLen, reverseL}
+import backend.wasm_emit_lines.{indent, labelBranch, labelName}
+import backend.wasm_emit_prog.{Prog(..)}
+import backend.wasm_emit_registry.{typeNameW}
+import backend.wasm_emit_ctors.{
+  conHeadInfo, conHeadInfoUnsafe, ctorArity, ctorsOfType, headCtorStructName,
+  ordinalOfHead, typeRootName
+}
+
+-- Whether the value [read] reads is one constructor's, as an i32: a payload constructor
+-- has a struct type of its own, and a nullary one is the i31 of its [ordinal].
+export
+ctorTestW : Prog -> List String -> Int -> Int -> String -> List String
+ctorTestW prog read ordinal arity struct =
+  if arity == 0 then
+    read ++ ["i32.const " ++ intToString ordinal, "ref.i31", "ref.eq"]
+  else
+    read ++ ["ref.test (ref $" ++ typeNameW prog struct ++ ")"]
+
+-- `ctorTestW` of the constructor a switch's slot is for
+slotTestW : Prog -> List String -> (Int, CTBranch) -> List String
+slotTestW prog read (k, CTBranch h _) =
+  ctorTestW
+    prog
+    read
+    k
+    (snd (conHeadInfoUnsafe prog h))
+    (headCtorStructName prog h)
+
+-- the discriminant: from a value that is EITHER an i31 nullary (its per-type ordinal,
+-- set at construction) OR a payload struct (the per-type ordinal in field 0).
+-- `ref.test (ref i31)` selects the rep; both yield the SAME dense ordinal.
+discrimReadOf : Prog -> List String -> String -> List String
+discrimReadOf prog svRead ty =
+  -- A type with no payload constructor is always an i31.  Bool has no $T_Bool root
+  -- struct for the other branch to name.
+  if ty == "Bool"
+    || ty /= "List"
+      && all (c => ctorArity prog c == 0) (ctorsOfType prog ty) then
+    svRead ++ ["ref.cast (ref i31)", "i31.get_u"]
+  else
+    svRead
+      ++ ["ref.test (ref i31)", "if (result i32)"]
+      ++ indent (svRead ++ ["ref.cast (ref i31)", "i31.get_u"])
+      ++ ["else"]
+      ++ indent
+        (svRead
+          ++ [
+            "ref.cast (ref $" ++ typeNameW prog (typeRootName ty) ++ ")",
+            "struct.get $" ++ typeNameW prog (typeRootName ty) ++ " 0",
+          ])
+      ++ ["end"]
+
+-- The ordinals of a switch that have a branch, highest first, each with its branch.
+export
+conSwitchSlots : OrdMap CTBranch -> Int -> List (Int, CTBranch)
+conSwitchSlots branches nOrd =
+  reverseL
+    (filterMap
+      (k => map (b => (k, b)) (branchForOrdinal branches k))
+      (range 0 nOrd))
+
+-- the most constructors a switch tests one after another
+ctorTestMax : Int
+ctorTestMax = 4
+
+-- The blocks of a switch over a type of [nOrd] constructors, opened, and the branch to
+-- one of them; None where the branch taken is known.
+export
+conSwitchOpen : Prog ->
+  WN.WasmGeneratedFamily ->
+  List String ->
+  String ->
+  Int ->
+  Int ->
+  List (Int, CTBranch) ->
+  Option (List String)
+conSwitchOpen prog family svRead ty sd nOrd slots =
+  let dftLabel = labelName family sd
+  match slots
+    [_] if nOrd == 1 => None
+    [slot] =>
+      Some
+        (["block " ++ dftLabel]
+          ++ slotTestW prog svRead slot
+          ++ ["i32.eqz", "br_if " ++ dftLabel])
+    _ :: others if listLen slots <= ctorTestMax =>
+      let branchTo =
+        slot =>
+          slotTestW prog svRead slot
+            ++ ["br_if " ++ labelBranch family sd (fst slot)]
+      -- control that passes every test there reaches the end of the innermost block, where
+      -- the first slot's body is
+      let rest =
+        if listLen slots == nOrd then
+          flatMap branchTo others
+        else
+          flatMap branchTo slots ++ ["br " ++ dftLabel]
+      Some
+        (["block " ++ dftLabel]
+          ++ map
+            (slot => "block " ++ labelBranch family sd (fst slot))
+            (reverseL slots)
+          ++ rest)
+    _ =>
+      let label = (k, _) => labelBranch family sd k
+      let bySlot =
+        omFromPairs
+          (map (slot => (intToString (fst slot), label slot)) slots)
+          omEmpty
+      let targets =
+        map
+          (k => optionOr dftLabel (omLookup (intToString k) bySlot))
+          (range 0 nOrd)
+      Some
+        (["block " ++ dftLabel]
+          ++ map (slot => "block " ++ label slot) (reverseL slots)
+          ++ discrimReadOf prog svRead ty
+          ++ ["br_table \{joinWith " " targets} \{dftLabel}"])
+
+-- The bodies of the slots, highest ordinal first, each after the `end` of its block,
+-- then the `end` before the default.  A single slot has no block of its own.
+export
+conSwitchBodies : List (List String) -> List String
+conSwitchBodies [body] = body ++ ["end"]
+conSwitchBodies bodies = flatMap ("end" :: _) bodies ++ ["end"]
+
+-- The occurrences a branch adds: the fields of the value in [svRead], cast to the
+-- constructor [h] tests.
+export
+switchFieldOccs : Prog -> List String -> CHead -> List (List String)
+switchFieldOccs prog svRead h =
+  -- #712: key the field-extract cast off the CHead (headCtorStructName), not the
+  -- bare ctor name — so a built-in `HCons` stays on the reserved `$C_Cons` even when
+  -- a user ADT also declares a `Cons` (which resolves to `$CU_Cons`).
+  --
+  -- `typeNameW` records a use of the type, which a constructor with no fields need not
+  -- have in the module.
+  let field =
+    i =>
+      let struct = typeNameW prog (headCtorStructName prog h)
+      svRead
+        ++ [
+          "ref.cast (ref $\{struct})",
+          "struct.get $\{struct} \{intToString (i + 1)}",
+        ]
+  map field (range 0 (snd (conHeadInfoUnsafe prog h)))
+
+-- ordinal → the branch that fills that br_table slot, built ONCE per switch (#381).
+-- The tower walks every ordinal slot 0..n-1; re-scanning the whole
+-- branch list per slot (`branchForOrdinal`) calling `ctorOrdinal` per branch is O(slots ×
+-- branches) even with `ctorOrdinal` memoized.  Keyed by the ordinal rendered as a
+-- string (`OrdMap` is String-keyed).  The `omHasKey` guard keeps the FIRST branch on
+-- a duplicate ordinal, matching the old left-to-right `branchForOrdinal` scan.
+export
+branchOrdMapW : Prog -> List CTBranch -> OrdMap CTBranch
+branchOrdMapW prog bs = branchOrdMapGoW prog bs omEmpty
+
+branchOrdMapGoW : Prog -> List CTBranch -> OrdMap CTBranch -> OrdMap CTBranch
+branchOrdMapGoW _ [] m = m
+branchOrdMapGoW prog ((CTBranch h sub) :: rest) m = match conHeadInfo h
+  Some _ =>
+    -- #712/S0: key off the HEAD (ordinalOfHead), so a built-in `HCons`/`HNil` keeps
+    -- its reserved ordinal while a user `HCon "Cons"` gets its declaration-order one.
+    let k = intToString (ordinalOfHead prog h)
+    branchOrdMapGoW prog rest (if omHasKey k m then
+      m
+    else
+      omInsert k (CTBranch h sub) m)
+  None => branchOrdMapGoW prog rest m
+
+-- the branch whose head's ordinal is k (for the br_table slot).
+branchForOrdinal : OrdMap CTBranch -> Int -> Option CTBranch
+branchForOrdinal bmap k = omLookup (intToString k) bmap
