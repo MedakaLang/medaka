@@ -198,8 +198,8 @@ emitCondW : Prog -> Env -> Int -> CExpr -> List String
 emitCondW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 ++ ["i64.const 0", "i64.ne"] else go env0 e0
   where
     go _ (CLit (LBool b)) = [if b then "i32.const 1" else "i32.const 0"]
-    go env (CBinPrim op l r tag _)
-      | isCmpOp op = compareI32W prog env d op l r tag
+    go env (CBinPrim op l r tag loc)
+      | isCmpOp op = compareI32W prog env d BinopW { op, l, r, tag, loc }
     go env (CIf c t f) =
       go env c
         ++ ["if (result i32)"]
@@ -280,156 +280,82 @@ emitClausesW prog base params clauses = go clauses 0
         ++ ["end"]
         ++ go rest (i + 1)
 
--- Parallels the LLVM emitter (emitMethod/emitDictApp/dictWordsOf + emitImpls).
--- STAGE2-DESIGN §2.4c policy: dispatch is RUNTIME DICT-PASSING.  The Core IR
--- carries the resolved Routes as DATA on CMethod/CDict; this section reads them.
---
--- DICT-WITNESS REPRESENTATION.  Every value here is a (ref eq).  A dict witness is
--- a `$dict` method table, the WasmGC analogue of the LLVM dictionary cell
--- `[hdr | supers | slots | requires]`: an i32 header (`dictTag` of the instance
--- key), a `$dictarr` of the supers then the `requires` dictionaries, and a
--- `$slotarr` holding one `$slotN` function per interface method (see "method
--- tables" below).  A constrained fn's leading `$dict_*` params are ordinary
--- (ref eq) params.
---
---   RKey tag   → a STATIC direct call to $mdk_impl_<tag>_<method> (llvm_emit's
---                emitMethod RKey arm: an RKey is a compile-time direct call).
---   RDict d    → the in-scope dict param $d is a `$dict`; load the method's slot
---   RDictFwd d   and call it with the dictionary, the method-level dictionaries
---                and the values.
---   RNone      → arg-tag fallback (gap this slice; no minimal fixture needs it).
+-- Occurrences of methods and of constrained functions.  The evidence says which
+-- dictionaries they take, and those go ahead of the values: the method's own, then the
+-- instance's.  `backend/wasm_emit_dicts.mdk` has the dictionary itself.
 
--- the method occurrence (return-/arg-position), applied to `args`.  `implRoutes`
--- (per-instance requires) + `methRoutes` (method-level constraints) are the leading
--- dict witnesses, prepended to the args (in methRoutes++implRoutes order, matching
--- llvm_emit's dictWordsOf (methRoutes ++ implRoutes)).
+-- The method [name] applied to [args].
+--
+-- A selected instance is a direct call where the arguments are as many as its function
+-- takes.  Any other application goes through the method as a value, after every argument
+-- is evaluated; a function with no value parameter is no value of that kind, and its call
+-- is made once the arguments are evaluated.  Through a dictionary the site cannot know
+-- how many the function takes, and calls its slot (`emitDictRoutedRef`).
 emitMethodRef : Prog ->
   Env ->
   Int ->
   String ->
-  String ->
-  Int ->
-  Route ->
-  List Route ->
-  List Route ->
+  MethodEvidence ->
   List CExpr ->
   CallMode ->
   CallEndW ->
   List String
--- An RKey route is a STATIC direct call, legal only when the application is exact:
--- the selected entry's define takes exactly the supplied value arguments after its
--- dicts.  Any other application builds the method's value closure (whose own body is
--- that exact call) and applies every argument through $__mdk_apply, whose
--- under-application arm makes the residual PAP and whose over-application arm applies
--- the surplus to the call's result -- after every argument is evaluated.  An entry
--- with no value parameter has no such closure: its call computes the head, and is
--- made once the arguments are evaluated.  A dynamic
--- mode names no selected entry's arity, and keeps the direct call.
-emitMethodRef prog env d name iface siteArity (route@(RKey _ _tag _ _)) implRoutes methRoutes args mode end =
-  if missesArity mode then
-    let head =
-      emitMethodValueRef
-        prog
-        env
-        d
-        name
-        iface
-        siteArity
-        route
-        implRoutes
-        methRoutes
-    let node =
-      CMethod name (MethodEvidence iface siteArity route implRoutes methRoutes)
-    if methodValueArityW prog node <= 0 then
+emitMethodRef prog env d name ev args mode end = match ev.meDispatch
+  RKey _ _ _ _ if missesArity mode =>
+    let head = emitMethodValueRef prog env d name ev
+    if methodValueArityW prog (CMethod name ev) <= 0 then
       emitLateHeadApp prog env d head args end
     else
       head
         ++ flatMap (a => emitRefExpr prog env d a) args
         ++ applyW prog end (listLen args)
-  else
-    emitMethodRKeyCallRef
-      prog
-      env
-      d
-      name
-      iface
-      siteArity
-      route
-      implRoutes
-      methRoutes
-      args
-      end
--- A runtime dictionary carries the entry in a slot, so the site cannot know the
--- entry's arity: it calls through the slot (`emitDictRoutedRef`).
-emitMethodRef prog env d name iface _ (RDict dpar) _ methRoutes args _ end =
-  emitDictRoutedRef prog env d name iface dpar methRoutes args end
-emitMethodRef prog env d name iface _ (RDictFwd dpar) _ methRoutes args _ end =
-  emitDictRoutedRef prog env d name iface dpar methRoutes args end
--- A projected super dictionary is read into its own local (`projLocalName`,
--- declared by `collectExprLocals`) and its slot is called exactly as a dict
--- parameter's.
-emitMethodRef prog env d name iface _ (route@(RProj r path)) _ methRoutes args _ end =
-  let local = projLocalName r path
-  routeWitnesses prog env [route]
-    ++ ["local.set $" ++ gname local]
-    ++ emitDictRoutedRef
-      prog
-      (envBindUnstamped local env)
-      d
-      name
-      iface
-      local
-      methRoutes
-      args
-      end
-emitMethodRef prog _env _d name _ _ RNone _implRoutes _methRoutes _args _ end =
-  gapLP
-      prog
-      ("wasm W5: RNone arg-tag dispatch for '" ++ name ++ "' is out of slice")
-    ++ endValueW end
-emitMethodRef prog _env _d name _ _ (RScalar _) _implRoutes _methRoutes _args _ end =
-  gapLP
-      prog
-      ("wasm W5: RScalar route for method '" ++ name ++ "' is out of slice")
-    ++ endValueW end
+  RKey _ _ _ _ => emitMethodRKeyCallRef prog env d name ev args end
+  RDict dict => emitDictRoutedRef prog env d name ev dict args end
+  RDictFwd dict => emitDictRoutedRef prog env d name ev dict args end
+  route@(RProj r path) =>
+    -- a super read out of a dictionary: into a local, then as any other
+    let dict = projLocalName r path
+    routeWitnesses prog env [route]
+      ++ ["local.set $" ++ gname dict]
+      ++ emitDictRoutedRef
+        prog
+        (envBindUnstamped dict env)
+        d
+        name
+        ev
+        dict
+        args
+        end
+  RNone =>
+    gapLP
+        prog
+        ("wasm W5: RNone arg-tag dispatch for '" ++ name ++ "' is out of slice")
+      ++ endValueW end
+  RScalar _ =>
+    gapLP
+        prog
+        ("wasm W5: RScalar route for method '" ++ name ++ "' is out of slice")
+      ++ endValueW end
 
--- the RKey direct call itself, for a site supplying exactly the value arity.
+-- The direct call of a selected instance's method.  A function that reads none of its
+-- instance's dictionaries is defined without them, so the call passes only those the
+-- definition has (`staticEntryDictRoutesW`).
 emitMethodRKeyCallRef : Prog ->
   Env ->
   Int ->
   String ->
-  String ->
-  Int ->
-  Route ->
-  List Route ->
-  List Route ->
+  MethodEvidence ->
   List CExpr ->
   CallEndW ->
   List String
-emitMethodRKeyCallRef prog env d name iface siteArity route implRoutes methRoutes args end =
-  let tag = optionOr "" (instanceWord route)
+emitMethodRKeyCallRef prog env d name ev args end =
+  let tag = optionOr "" (instanceWord ev.meDispatch)
   let argInstrs = flatMap (a => emitRefExpr prog env d a) args
-  -- `RKey tag` selects a STATIC impl (peer of llvm_emit's emitMethod RKey arm): the
-  -- entry of the occurrence's interface filed under the instance key [tag] — a
-  -- supplied method, or an inherited default's per-instance body — else a gap.
-  match implForWSite prog name iface tag siteArity
-    -- P3 (dropped-requires-dict over-forwarding, #717): a TERMINAL impl body that IGNORES
-    -- its `requires` dict (`impl S (List a) requires S a where s _ = 2`) has that dict
-    -- DROPPED from the define by the dict-pass (usesImplDict false) — so `$mdk_impl_<tag>_
-    -- <name>` declares FEWER leading dict params than the call-site route forwards.  A flat
-    -- `dictWords ++ argInstrs ++ call` then pushes a surplus dict witness the callee never
-    -- pops ("values remaining on stack at end of block").  Native gets away with it (LLVM
-    -- cdecl silently ignores extra args); wasm's strict types do not.  Forward only the
-    -- leading dicts the concrete define actually declares — a PREFIX of `methRoutes ++
-    -- implRoutes` (method-level dicts, then kept `requires` dicts), so a define that kept
-    -- all its dicts is byte-identical.
+  match implForWSite prog name ev.meIface tag ev.meArity
     Some entry =>
-      let kept =
-        staticEntryDictRoutesW
-          entry
-          (MethodEvidence iface siteArity route implRoutes methRoutes)
-      let keptWords = routeWitnesses prog env kept
-      keptWords
+      let kept = staticEntryDictRoutesW entry ev
+      let words = routeWitnesses prog env kept
+      words
         ++ argInstrs
         ++ callOrJumpW
           prog
@@ -442,50 +368,48 @@ emitMethodRKeyCallRef prog env d name iface siteArity route implRoutes methRoute
           "wasm layer-15: no impl of method '\{name}' for instance '\{tag}'"
         ++ endValueW end
 
--- A dictionary-routed call of [name] with [args], through [name]'s slot of the
--- dictionary in local [dpar], given the dictionary, the method-level dictionaries
--- and the values.  Arguments that fill the slot's declared value arity call the slot's
--- function.  Any other count applies the slot's closure, which takes the impl's
--- own value count, through $__mdk_apply: an eta-short impl runs once its own
--- values are supplied, a residual becomes a PAP, and a surplus is applied to the
--- impl's result.  A word that is no $dict (a null witness) traps at `unreachable`
--- instead of being read.
+-- The method [name] through its slot of the dictionary in the local [dict], given that
+-- dictionary, the method's own and the values.  As many values as the interface declares
+-- call the slot's function.  Any other count applies the slot's closure, which takes as
+-- many as the instance's function does.  A word that is no dictionary traps.
 emitDictRoutedRef : Prog ->
   Env ->
   Int ->
   String ->
+  MethodEvidence ->
   String ->
-  String ->
-  List Route ->
   List CExpr ->
   CallEndW ->
   List String
-emitDictRoutedRef prog env d name iface dpar methRoutes args end =
-  match slotIndexW name 0 (interfaceSlots (progIndex prog).methodTables iface)
+emitDictRoutedRef prog env d name ev dict args end =
+  let slots = interfaceSlots (progIndex prog).methodTables ev.meIface
+  match slotIndexW name 0 slots
     None =>
-      missLP prog "wasm: method '\{name}' is not a slot of interface '\{iface}'"
+      missLP
+          prog
+          "wasm: method '\{name}' is not a slot of interface '\{ev.meIface}'"
         ++ endValueW end
     Some (i, slot) =>
-      if envHas dpar env then
+      if envHas dict env then
         let operands =
-          ["local.get $" ++ gname dpar]
-            ++ routeWitnesses prog env methRoutes
+          ["local.get $" ++ gname dict]
+            ++ routeWitnesses prog env ev.meContext
             ++ flatMap (a => emitRefExpr prog env d a) args
         if listLen args == slot.valueArity then
           operands
-            ++ slotFieldW dpar 2 "$slotarr" i
+            ++ slotFieldW dict 2 "$slotarr" i
             ++ callSlotW prog (slotArityW slot) end
         else
-          slotFieldW dpar 3 "$dictarr" i
+          slotFieldW dict 3 "$dictarr" i
             ++ operands
-            ++ applyW prog end (1 + listLen methRoutes + listLen args)
+            ++ applyW prog end (1 + listLen ev.meContext + listLen args)
       else
-        missLP prog "wasm W5: dict param '\{dpar}' not in scope"
+        missLP prog "wasm W5: dict param '\{dict}' not in scope"
           ++ endValueW end
 
--- a constrained-function occurrence applied to `args`: prepend the materialized
--- dict witnesses (one per `=>` constraint, in route order) to the args, then call
--- the lifted $name (whose leading params are the $dict_* the dict-pass injected).
+-- The constrained function [name] applied to [args], a dictionary for each constraint
+-- ahead of them.  Only an exact application is a direct call: a function written without
+-- its last parameter returns a closure, and takes the rest through that.
 emitDictRef : Prog ->
   Env ->
   Int ->
@@ -498,37 +422,22 @@ emitDictRef : Prog ->
 emitDictRef prog env d name routes args mode end =
   if envHas name env then
     emitLocalDictRef prog env d name routes args end
-  else if progFnMemberW prog name then
-    -- P2 (over/under-application, #729): the direct `call` is only legal when the
-    -- application is exact.  A point-free dict-passed fn keeps a TRAILING CLam, so its
-    -- define value-arity is SHORT of the args a saturating call supplies: `clamp lo hi
-    -- = min hi >> max lo` compiles to a 3-param define (dict, lo, hi) RETURNING a
-    -- closure, yet `clamp 0 10 15` supplies three value args.  Mirror emitAppRef's CVar
-    -- gate: any other application materializes the CDict as a closure VALUE and
-    -- applies every arg through $__mdk_apply (whose over-application arm chains into
-    -- the returned closure).
-    if isExactCall mode then
-      let dictWords = routeWitnesses prog env routes
-      let argInstrs = flatMap (a => emitRefExpr prog env d a) args
-      dictWords
-        ++ argInstrs
-        ++ callOrJumpW prog end (userFnW name) (listLen routes + listLen args)
-    else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
-      emitLateHeadApp
-        prog
-        env
-        d
-        (emitDictValueRef prog env d name routes)
-        args
-        end
-    else
-      emitIndirectApp prog env d (CDict name routes) args end
-  else
+  else if not (progFnMemberW prog name) then
     missLP prog ("wasm W5: CDict over unknown function '" ++ name ++ "'")
       ++ endValueW end
+  else if isExactCall mode then
+    let words = routeWitnesses prog env routes
+    let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+    words
+      ++ argInstrs
+      ++ callOrJumpW prog end (userFnW name) (listLen routes + listLen args)
+  else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
+    let head = emitDictValueRef prog env d name routes
+    emitLateHeadApp prog env d head args end
+  else
+    emitIndirectApp prog env d (CDict name routes) args end
 
--- A dictionary-abstracted LOCAL binding is a closure whose leading parameters are
--- its dictionaries: apply it to the dict witnesses, then the arguments.
+-- a constrained local function: a closure whose first parameters are the dictionaries
 emitLocalDictRef : Prog ->
   Env ->
   Int ->
@@ -538,106 +447,54 @@ emitLocalDictRef : Prog ->
   CallEndW ->
   List String
 emitLocalDictRef prog env d name routes args end =
-  let dictWords = routeWitnesses prog env routes
+  let words = routeWitnesses prog env routes
   let argInstrs = flatMap (a => emitRefExpr prog env d a) args
   emitVarRef prog env d name
-    ++ dictWords
+    ++ words
     ++ argInstrs
     ++ applyLocalW prog env name end (listLen routes + listLen args)
 
--- A typeclass METHOD (`map negate xs`, `filter isEv xs`) or a `=>`-constrained NAMED
--- function (`filter myParity xs`) passed UNAPPLIED to a higher-order combinator lowers
--- to a bare CMethod/CDict in OPERAND position.  The emitRefExpr arms previously routed
--- these to emitMethodRef/emitDictRef with `[]` args → a TRUNCATED saturated dispatch
--- (`call $mdk_impl_*` / `call $fn`) carrying ONLY the dict words, no value args and no
--- closure capture → wasm stack underflow at validate (`not enough arguments on the
--- stack for call`).  (This is the wasm peer of the LLVM emitDictValue/emitMethodValue
--- fix; the shadowed-local case stays a plain EVar.)
---
--- FIX: ETA-EXPAND the occurrence to a synthetic lambda `\a0..a(k-1) -> head a0..a(k-1)`
--- and lower it through emitClosure — the universal W4 closure path.  emitClosure (a)
--- captures the route's forwarded dict params (freeVars surfaces every given the
--- evidence names, `core_ir.givenNames`) into the closure $env, and (b) re-emits the SATURATED dispatch in the
--- lifted body via the CALL-position emitMethodRef/emitDictRef (correct: dicts ++ args ++
--- call).  The result is a `$clos` struct (code_ptr, arity, $env captures) with the exact
--- ABI W4 HOFs expect — the working lambda path IS the reference.
-
--- CMethod value: arity k = the method's declared USER arity; a nullary method (k <= 0)
--- is a plain value — keep the immediate saturated dispatch.  Through a dictionary
--- the value is the slot's closure applied to the dictionaries alone, so the impl
--- runs at its own count of values, as at a partial site.
+-- The method [name] as a value: a lambda of as many parameters as it takes, whose body is
+-- the call with them all, and whose captures are the dictionaries the evidence names.
+-- One that takes none is its call, and through a dictionary the value is the slot's
+-- closure applied to the dictionaries alone.
 emitMethodValueRef : Prog ->
   Env ->
   Int ->
   String ->
-  String ->
-  Int ->
-  Route ->
-  List Route ->
-  List Route ->
+  MethodEvidence ->
   List String
-emitMethodValueRef prog env d name iface siteArity route implRoutes methRoutes =
-  let node =
-    CMethod name (MethodEvidence iface siteArity route implRoutes methRoutes)
+emitMethodValueRef prog env d name ev =
+  let node = CMethod name ev
   let arity = methodValueArityW prog node
-  if arity <= 0 then
-    emitMethodRef
-      prog
-      env
-      d
-      name
-      iface
-      siteArity
-      route
-      implRoutes
-      methRoutes
-      []
-      (callModeFor (definedArityW prog node) 0)
-      CallValueW
-  else if isDictRouteW route then
-    emitMethodRef
-      prog
-      env
-      d
-      name
-      iface
-      siteArity
-      route
-      implRoutes
-      methRoutes
-      []
-      (callModeFor (definedArityW prog node) 0)
-      CallValueW
+  if arity <= 0 || isDictRouteW ev.meDispatch then
+    let mode = callModeFor (definedArityW prog node) 0
+    emitMethodRef prog env d name ev [] mode CallValueW
   else
-    let names = etaValNames arity
-    let ps = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
-    let body = stampedAppW prog node (map (n => CVar n AGlobal) names)
-    emitClosure prog env ps body
+    etaClosureW prog env node arity
 
--- CDict value: value arity v = the define's parameters − route count.  A nullary
--- value arity (the constrained fn takes no value args) degenerates to the saturated
--- dict call.
+-- the constrained function [name] as a value, the same way
 emitDictValueRef : Prog -> Env -> Int -> String -> List Route -> List String
 emitDictValueRef prog env d name routes =
+  let node = CDict name routes
   if envHas name env then
     emitLocalDictRef prog env d name routes [] CallValueW
   else if progFnMemberW prog name then
-    let valArity = optionOr 0 (definedArityW prog (CDict name routes))
-    if valArity <= 0 then
+    let arity = optionOr 0 (definedArityW prog node)
+    if arity <= 0 then
       emitDictRef prog env d name routes [] CallExact CallValueW
     else
-      let names = etaValNames valArity
-      let ps = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
-      let body =
-        stampedAppW prog (CDict name routes) (map (n => CVar n AGlobal) names)
-      emitClosure prog env ps body
+      etaClosureW prog env node arity
   else
     missLP prog ("wasm E23: CDict value over unknown function '" ++ name ++ "'")
 
--- fresh eta param names `$hov0..$hov(n-1)` (`$`-prefixed, so no source name can
--- collide); each lambda owns its own param scope so fixed names never collide.
-etaValNames : Int -> List String
-etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
+-- [head] as a lambda of [arity] parameters; no source name starts with `$`
+etaClosureW : Prog -> Env -> CExpr -> Int -> List String
+etaClosureW prog env head arity =
+  let names = map (i => "$hov" ++ intToString i) (range 0 arity)
+  let params = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
+  let body = stampedAppW prog head (map (n => CVar n AGlobal) names)
+  emitClosure prog env params body
 
 -- `hashName` (djb2, seed 5381) and `dictTag` (its 30-bit mask, the i32 dictionary
 -- header) live in `types.private_mangle`, shared with the LLVM emitter.  The header
@@ -672,12 +529,11 @@ emitValueW prog env0 d app0 = go env0 app0
         WasmValue WBoxEq (emitLitRef prog l)
     go env (CVar x _) = programValueW prog (emitVarRef prog env d x)
     go env (CBinPrim op l r tag loc) =
-      let code =
-        if rawProgramW prog then
-          emitIntBinRef prog env d op l r tag (sitePackedW (progEmit prog) loc)
-        else
-          emitBinRef prog env d op l r tag (sitePackedW (progEmit prog) loc)
-      WasmValue (if rawProgramW prog then binOpReprW op else WBoxEq) code
+      let b = BinopW { op, l, r, tag, loc }
+      if rawProgramW prog then
+        WasmValue (binOpReprW op) (emitIntBinRef prog env d b)
+      else
+        WasmValue WBoxEq (emitBinRef prog env d b)
     go env (CUnOp op x tag loc) =
       programValueW prog (emitUnRef prog env d op x tag loc)
     go env (CIf c t f) =
@@ -711,20 +567,8 @@ emitValueW prog env0 d app0 = go env0 app0
       refOnlyValueW prog node (() => emitDecisionRef prog env d scrut arms tree)
     go env (node@(CLam pats body)) =
       refOnlyValueW prog node (() => emitClosure prog env pats body)
-    go env (node@(CMethod name (MethodEvidence iface arity route implRoutes methRoutes))) = refOnlyValueW
-      prog
-      node
-      (() =>
-        emitMethodValueRef
-          prog
-          env
-          d
-          name
-          iface
-          arity
-          route
-          implRoutes
-          methRoutes)
+    go env (node@(CMethod name ev)) =
+      refOnlyValueW prog node (() => emitMethodValueRef prog env d name ev)
     go env (node@(CDict name routes)) =
       refOnlyValueW prog node (() => emitDictValueRef prog env d name routes)
     go env (node@(CTuple es)) =
@@ -969,213 +813,130 @@ emitCtorEtaDefine prog lamName ctor arity =
     ++ indent (codeParamLoadsW arity ++ body ++ ["return"])
     ++ ["  )"]
 
--- arithmetic / comparison: unbox both operands from i31 to i32, do the i32 op, then
--- re-box (arithmetic → i31 int; comparison → i31 0/1 bool).
-emitBinRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  String ->
-  Int ->
-  List String
--- W13: `++` is runtime-dispatched (Core IR is type-erased, so we can't tell a
--- String `++` from a List `++` statically).  Both operands stay (ref eq) and
--- $mdk_append inspects the left operand's shape ($str → string concat; i31/$C_Cons
--- → list append), mirroring the LLVM backend's @mdk_append.
-emitBinRef prog env d "++" l r _ _ =
-  emitRefExpr prog env d l
-    ++ emitRefExpr prog env d r
-    ++ [rtCallW prog "mdk_append" 2]
--- W9: `::` is cons — build a $C_Cons cell {tag=0, head=l, tail=r} (same rep the W7
--- list-literal / Cons match machinery uses).  Reached from prelude fns that cons in
--- expression position (e.g. `gen () :: acc` in arbitraryList's where-go).
-emitBinRef prog env d "::" l r _ _ =
-  ["i32.const 0"]
-    ++ emitRefExpr prog env d l
-    ++ emitRefExpr prog env d r
-    ++ ["struct.new $C_Cons"]
--- W8b: Float arithmetic / comparison.  Core IR is type-erased (CBinPrim carries no
--- LTy), so Float-ness is recovered STRUCTURALLY from the operands (a Float lit, pi/e,
--- a Float-returning extern, or a nested Float binop).  SHARED-FLOAT-RESIDUAL §6 C3:
--- the typecheck-stamped scalar-type tag (CBinPrim's 4th field, "Float" when the
--- operands ground to concrete Float) provides a direct route — additive over the
--- structural check, so an absent/non-Float tag falls back to today's path.
-emitBinRef prog env d op l r tag site
-  | isCmpOp op && not (rawProgramW prog) =
-    compareI32W prog env d op l r tag ++ ["ref.i31"]
-  | otherwise = boxedBinW prog env d op l r tag site
+-- A primitive operator applied: the type its operands were stamped with, and its place.
+data BinopW = BinopW {
+  op : String,
+  l : CExpr,
+  r : CExpr,
+  tag : String,
+  loc : Loc,
+}
 
-boxedBinW : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  String ->
-  Int ->
-  List String
-boxedBinW prog env d op l r tag site =
-  let branch = binBranchW prog env op l r tag
-  match branch
-    "int-fixed" => emitIntBinRef prog env d op l r tag site
-    "u64" => emitU64BinRef prog env d op l r site
-    "i64" => emitI64BinRef prog env d op l r site
-    "float" => emitFloatBinRef prog env d op l r
-    _ =>
-      if startsWith "value-" branch then
-        emitRefExpr prog env d l
-          ++ emitRefExpr prog env d r
-          ++ [rtCallW prog ("mdk_value_" ++ valueArithName op) 2]
-      else
-        emitIntBinRef prog env d op l r tag site
+siteOfW : Prog -> BinopW -> Int
+siteOfW prog b = sitePackedW (progEmit prog) b.loc
+
+emitBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitBinRef prog env d b
+  -- the operands' type is not known here: the runtime looks at the left one's shape
+  | b.op == "++" =
+    emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ [rtCallW prog "mdk_append" 2]
+  | b.op == "::" =
+    ["i32.const 0"]
+      ++ emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ ["struct.new $C_Cons"]
+  | isCmpOp b.op && not (rawProgramW prog) =
+    compareI32W prog env d b ++ ["ref.i31"]
+  | otherwise = boxedBinW prog env d b
+
+boxedBinW : Prog -> Env -> Int -> BinopW -> List String
+boxedBinW prog env d b = match binBranchW prog env b.op b.l b.r b.tag
+  "u64" => emitU64BinRef prog env d b
+  "i64" => emitI64BinRef prog env d b
+  "float" => emitFloatBinRef prog env d b
+  branch if startsWith "value-" branch =>
+    emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ [rtCallW prog ("mdk_value_" ++ valueArithName b.op) 2]
+  _ => emitIntBinRef prog env d b
 
 -- A comparison in a ref-mode program, as an i32 0 or 1.
-compareI32W : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  String ->
-  List String
-compareI32W prog env d op l r tag = match binBranchW prog env op l r tag
-  "u64" =>
-    emitRefExpr prog env d l
-      ++ unboxU64W
-      ++ emitRefExpr prog env d r
-      ++ unboxU64W
-      ++ [wasmU64Op op]
+compareI32W : Prog -> Env -> Int -> BinopW -> List String
+compareI32W prog env d b = match binBranchW prog env b.op b.l b.r b.tag
+  "u64" => both (e => emitRefExpr prog env d e ++ unboxU64W) ++ [wasmU64Op b.op]
   "i64" =>
-    emitRefExpr prog env d l
-      ++ unboxI64W
-      ++ emitRefExpr prog env d r
-      ++ unboxI64W
-      ++ [wasmBinOp64 prog op]
-  "float" =>
-    emitFloatRawW prog env d l
-      ++ emitFloatRawW prog env d r
-      ++ [wasmFloatCmp op]
+    both (e => emitRefExpr prog env d e ++ unboxI64W) ++ [wasmBinOp64 prog b.op]
+  "float" => both (emitFloatRawW prog env d) ++ [wasmFloatCmp b.op]
   "string" =>
-    let operand = e => emitRefExpr prog env d e ++ ["ref.cast (ref $str)"]
-    let code = operand l ++ operand r
-    if op == "==" then
-      code ++ [rtCallW prog "mdk_str_eq" 2]
-    else if op == "/=" then
-      code ++ [rtCallW prog "mdk_str_eq" 2, "i32.eqz"]
-    else
-      code ++ [rtCallW prog "mdk_str_cmp" 2, "i32.const 0", wasmBinOp32 op]
-  "compare" => emitValueCmpW prog env d "" op l r
-  "compare-number" => emitValueCmpW prog env d "_num" op l r
-  _ =>
-    emitIntRawW prog env d l
-      ++ emitIntRawW prog env d r
-      ++ [wasmBinOp64 prog op]
+    let code = both (e => emitRefExpr prog env d e ++ ["ref.cast (ref $str)"])
+    match b.op
+      "==" => code ++ [rtCallW prog "mdk_str_eq" 2]
+      "/=" => code ++ [rtCallW prog "mdk_str_eq" 2, "i32.eqz"]
+      op =>
+        code ++ [rtCallW prog "mdk_str_cmp" 2, "i32.const 0", wasmBinOp32 op]
+  "compare" => emitValueCmpW prog env d "" b
+  "compare-number" => emitValueCmpW prog env d "_num" b
+  _ => both (emitIntRawW prog env d) ++ [wasmBinOp64 prog b.op]
+  where
+    both operand =
+      let l = operand b.l
+      l ++ operand b.r
 
--- layer-17 §2.1: Int arithmetic/comparison computes in i64 over the box/unbox
--- seam ($mdk_unbox_int / $mdk_box_int), so values outside ±2^30 no longer
--- truncate.  Arithmetic re-boxes the i64 result (a fixed-width site masks it
--- first, `fixedWidthWrapW`); comparisons yield an i31 Bool.  A `U32` above 2^30
--- boxes into `$boxint` like any other large Int.
-emitIntBinRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  String ->
-  Int ->
-  List String
-emitIntBinRef prog env d op l r tag site =
-  let seamOut = if rawProgramW prog then [] else [boxIntW prog]
-  let li = emitIntRawW prog env d l
-  let ri = emitIntRawW prog env d r
-  -- N4 (#3377): an `Int` `+ - * /` runs its checked operator BEFORE the rebox, so an
-  -- out-of-range result stops with E-INT-OVERFLOW rather than reaching
-  -- `$mdk_box_int`'s sign-extend.  A fixed-width site keeps the plain i64 op and
-  -- its wrap (`fixedWidthWrapW`): the fixed-width types wrap.
-  let opInstrs =
-    if intOpCanOverflow op && not (isTaggedFixedHead tag) then
-      intChkCall prog op site
+-- An `Int` operator, or a fixed-width one of at most 32 bits, over i64s: an Int past
+-- 2^30 is boxed, so no i32 holds every one.  `+ - * /` of `Int` go through a checked
+-- operator, which stops the program where the result is no Int; a fixed-width result is
+-- brought back into its range instead (`fixedWidthWrapW`).
+emitIntBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitIntBinRef prog env d b =
+  let raw = rawProgramW prog
+  let box = if raw then [] else [boxIntW prog]
+  let site = siteOfW prog b
+  let li = emitIntRawW prog env d b.l
+  let ri = emitIntRawW prog env d b.r
+
+  let fixed = isTaggedFixedHead b.tag
+  let instrs =
+    if intOpCanOverflow b.op && not fixed then
+      intChkCall prog b.op site
+    else if raw && fixed && intOpCanOverflow b.op then
+      wasmBinOp64 prog b.op :: normInt64
     else
-      [wasmBinOp64 prog op]
-        ++ (if rawProgramW prog
-          && isTaggedFixedHead tag
-          && intOpCanOverflow op then
-          normInt64
-        else
-          [])
-  -- B5: concrete-Int `/`/`%` get a divisor-zero guard emitting the coded trap line
-  -- (peer of the native emitIntDivZeroChecked) before the division.
-  if (op == "/" || op == "%") && safeDivisorW r then
-    li ++ ri ++ [wasmBinOp64 prog op] ++ fixedWidthWrapW tag op ++ seamOut
-  else if op == "/" || op == "%" then
+      [wasmBinOp64 prog b.op]
+  let wrap = fixedWidthWrapW b.tag b.op
+  if isDivisionW b.op && safeDivisorW b.r then
+    li ++ ri ++ [wasmBinOp64 prog b.op] ++ wrap ++ box
+  else if isDivisionW b.op then
+    let divisor =
+      if raw then syntheticLocalName WN.WScalarDivr 0 else divrLocal prog d
     li
       ++ ri
-      ++ emitDivZeroGuard
-        (progEmit prog)
-        op
-        (if rawProgramW prog then
-          "\{syntheticLocalName WN.WScalarDivr 0}"
-        else
-          divrLocal prog d)
-        site
-      ++ opInstrs
-      ++ fixedWidthWrapW tag op
-      ++ seamOut
-  else if isCmpOp op then
-    li ++ ri ++ [wasmBinOp64 prog op, "i64.extend_i32_u"]
+      ++ emitDivZeroGuard (progEmit prog) b.op divisor site
+      ++ instrs
+      ++ wrap
+      ++ box
+  else if isCmpOp b.op then
+    li ++ ri ++ [wasmBinOp64 prog b.op, "i64.extend_i32_u"]
   else
-    li ++ ri ++ opInstrs ++ fixedWidthWrapW tag op ++ seamOut
+    li ++ ri ++ instrs ++ wrap ++ box
 
--- A `U64` operator (the typechecker stamps both arithmetic and comparison sites
--- `U64`): unbox both i64 payloads, then the unsigned i64 op.  `+ - *` wrap modulo
--- 2^64 for free; `/`/`%` take the Int path's divisor guard; a comparison yields
--- the i31 Bool the Int path does.
-emitU64BinRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  Int ->
-  List String
-emitU64BinRef prog env d op l r site =
-  let li = emitRefExpr prog env d l ++ unboxU64W
-  let ri = emitRefExpr prog env d r ++ unboxU64W
-  if op == "/" || op == "%" then
-    li
-      ++ ri
-      ++ emitDivZeroGuard (progEmit prog) op (divrLocal prog d) site
-      ++ [wasmU64Op op, "struct.new $u64"]
-  else
-    li ++ ri ++ [wasmU64Op op, "struct.new $u64"]
+isDivisionW : String -> Bool
+isDivisionW op = op == "/" || op == "%"
 
--- An `I64` operator (stamped `I64` at arithmetic and comparison sites alike):
--- `U64`'s shape with the signed operations.  `+ - *` are the same bits either
--- way; `/` goes through `$mdk_i64_div`, since `i64.div_s` traps on
--- `minBound / -1`, and `i64.rem_s` already answers 0 there.
-emitI64BinRef : Prog ->
-  Env ->
-  Int ->
-  String ->
-  CExpr ->
-  CExpr ->
-  Int ->
-  List String
-emitI64BinRef prog env d op l r site =
-  let li = emitRefExpr prog env d l ++ unboxI64W
-  let ri = emitRefExpr prog env d r ++ unboxI64W
+-- `U64` arithmetic, unsigned over the boxed i64s; `+ - *` wrap as i64s do.
+emitU64BinRef : Prog -> Env -> Int -> BinopW -> List String
+emitU64BinRef prog env d b =
+  let li = emitRefExpr prog env d b.l ++ unboxU64W
+  let ri = emitRefExpr prog env d b.r ++ unboxU64W
+  li ++ ri ++ wideDivGuardW prog d b ++ [wasmU64Op b.op, "struct.new $u64"]
+
+-- `I64` arithmetic.  `/` is a runtime function, since `i64.div_s` traps on
+-- `minBound / -1`; `i64.rem_s` answers 0 there.
+emitI64BinRef : Prog -> Env -> Int -> BinopW -> List String
+emitI64BinRef prog env d b =
+  let li = emitRefExpr prog env d b.l ++ unboxI64W
+  let ri = emitRefExpr prog env d b.r ++ unboxI64W
   let instr =
-    if op == "/" then rtCallW prog "mdk_i64_div" 2 else wasmBinOp64 prog op
-  if op == "/" || op == "%" then
-    li
-      ++ ri
-      ++ emitDivZeroGuard (progEmit prog) op (divrLocal prog d) site
-      ++ [instr, "struct.new $i64"]
+    if b.op == "/" then rtCallW prog "mdk_i64_div" 2 else wasmBinOp64 prog b.op
+  li ++ ri ++ wideDivGuardW prog d b ++ [instr, "struct.new $i64"]
+
+wideDivGuardW : Prog -> Int -> BinopW -> List String
+wideDivGuardW prog d b =
+  if isDivisionW b.op then
+    emitDivZeroGuard (progEmit prog) b.op (divrLocal prog d) (siteOfW prog b)
   else
-    li ++ ri ++ [instr, "struct.new $i64"]
+    []
 
 -- [value], and after it the location [site] holds.
 locatedOperand : Prog -> Env -> Int -> CExpr -> CExpr -> List String
@@ -1196,16 +957,9 @@ locatedOperand prog env d site value = match siteLiteralLoc site
 -- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the
 -- number-only `$mdk_value_*_num` ([suffix]).  Ordering has one helper an operator
 -- and not a three-way result, which cannot say that NaN is unordered.
-emitValueCmpW : Prog ->
-  Env ->
-  Int ->
-  String ->
-  String ->
-  CExpr ->
-  CExpr ->
-  List String
-emitValueCmpW prog env d suffix op l r =
-  let operands = emitRefExpr prog env d l ++ emitRefExpr prog env d r
+emitValueCmpW : Prog -> Env -> Int -> String -> BinopW -> List String
+emitValueCmpW prog env d suffix b =
+  let operands = emitRefExpr prog env d b.l ++ emitRefExpr prog env d b.r
   -- each helper answers with a boxed Bool
   let helper =
     name => [
@@ -1213,22 +967,19 @@ emitValueCmpW prog env d suffix op l r =
       "ref.cast (ref i31)",
       "i31.get_u",
     ]
-  match op
+  match b.op
     "==" => operands ++ helper "eq"
     "/=" => operands ++ helper "eq" ++ ["i32.eqz"]
-    _ => operands ++ helper (valueRelName op)
+    op => operands ++ helper (valueRelName op)
 
--- W8b: emit a Float binop.  Arith (+,-,*,/) → unbox both, f64 op, rebox.  `%` has no
--- f64 instruction, so it calls $mdk_float_rem (exact power-of-two-reduction fmod == LLVM frem).
--- Comparison (==,/=,<,>,<=,>=) → unbox both, f64 compare → i31 Bool.
-emitFloatBinRef : Prog -> Env -> Int -> String -> CExpr -> CExpr -> List String
-emitFloatBinRef prog env d op l r =
-  let lf = emitFloatRawW prog env d l
-  let rf = emitFloatRawW prog env d r
-  if op == "%" then
-    lf ++ rf ++ [rtCallW prog "mdk_float_rem" 2, "struct.new $float"]
-  else
-    lf ++ rf ++ [wasmFloatArith op, "struct.new $float"]
+-- Float arithmetic; Wasm has no remainder of f64s, so `%` is a runtime function.
+emitFloatBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitFloatBinRef prog env d b =
+  let l = emitFloatRawW prog env d b.l
+  let r = emitFloatRawW prog env d b.r
+  let instr =
+    if b.op == "%" then rtCallW prog "mdk_float_rem" 2 else wasmFloatArith b.op
+  l ++ r ++ [instr, "struct.new $float"]
 
 envBindGroups : List CBind -> Env -> Env
 envBindGroups = WD.envBindGroups
@@ -1440,20 +1191,7 @@ emitAppRef prog env d app =
             emitIndirectApp prog env d hd args CallValueW
     -- W5: a method occurrence applied to its args (the common return-/arg-position
     -- dispatch shape — a CMethod head under a CApp).  Dispatch on the route.
-    CMethod name (MethodEvidence iface arity route implRoutes methRoutes) =>
-      emitMethodRef
-        prog
-        env
-        d
-        name
-        iface
-        arity
-        route
-        implRoutes
-        methRoutes
-        args
-        mode
-        CallValueW
+    CMethod name ev => emitMethodRef prog env d name ev args mode CallValueW
     -- W5: a constrained-function occurrence applied to its real args.  The dict
     -- witnesses (from `routes`) are PREPENDED to the args at the call.
     CDict name routes => emitDictRef prog env d name routes args mode CallValueW
@@ -2130,20 +1868,7 @@ emitTailCallW prog env app =
     -- #1349: a dispatched method in tail position.  An RKey route return_calls the
     -- selected entry (an impl method calling itself among them); a runtime
     -- dictionary return_calls the entry each dispatch arm selects.
-    CMethod name (MethodEvidence iface arity route implRoutes methRoutes) =>
-      emitMethodRef
-        prog
-        env
-        0
-        name
-        iface
-        arity
-        route
-        implRoutes
-        methRoutes
-        args
-        mode
-        CallTailW
+    CMethod name ev => emitMethodRef prog env 0 name ev args mode CallTailW
     -- P0-7 / #2577: a `=>`-constrained function in tail position.  The un-annotated
     -- `Num a` loop (`loop acc n = … loop (acc+n) (n-1)`) lowers its recursive call
     -- to a `CDict loop [<Num route>]` head: dict words + args + `return_call $loop`
