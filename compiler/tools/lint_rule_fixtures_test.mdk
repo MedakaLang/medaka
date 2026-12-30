@@ -107,6 +107,7 @@ import tools.lint.{
 fixtureNames : List String
 fixtureNames = [
   "accumulator-append",
+  "adjacent-bools",
   "andthen-pure-map",
   "bind-chain-to-do",
   "bind-then-destructure",
@@ -389,6 +390,8 @@ hasPositive name = match readOr "\{fixtureDir ()}/\{name}.mdk"
   Ok src => expectFalse (isEmpty (expectedLines "rule-\{name}" src))
 
 test "rule-accumulator-append fixture" = fixtureHolds "accumulator-append"
+
+test "rule-adjacent-bools fixture" = fixtureHolds "adjacent-bools"
 
 test "rule-andthen-pure-map fixture" = fixtureHolds "andthen-pure-map"
 

@@ -42,6 +42,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
 | [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | gated | not-fixable | file |
+| [`rule-adjacent-bools`](#rule-adjacent-bools) | internal | complexity | gated | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |
@@ -601,6 +602,22 @@ After:
   data TableRef = TableRef { table : String, alias : String, column : Int }
   tableRefs : Query -> List TableRef
   infoLookup : String -> Option TableRef
+```
+
+## rule-adjacent-bools
+
+signature takes two or more `Bool` parameters side by side. Give each its own type, or both a record
+
+A call `emit True False line` does not say what is true and what is false, and swapping the two still typechecks. Declare a small sum type for each choice, or a record whose fields name them.
+
+Only the declared parameters of a top-level signature count. A `Bool` parameter that the signature names, as in `(quiet : Bool)`, counts too, since a call does not show the name. The parameters of a function that is itself a parameter do not count: a comparison of two `Bool`s is a `Bool -> Bool -> Bool`. Neither does a signature all of whose parameters are `Bool`, which is an operation on truth values.
+
+```
+Before:
+  plainLinkFlags : Bool -> Bool -> String -> List String
+After:
+  data LinkMode = LinkMode { static : Bool, stripped : Bool }
+  plainLinkFlags : LinkMode -> String -> List String
 ```
 
 ## rule-duplicate-body
