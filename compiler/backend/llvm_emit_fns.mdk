@@ -285,7 +285,7 @@ emitFnClause : Emit -> String -> List Pat -> CExpr -> Unit
 emitFnClause e name pats body =
   let ptys = match sigLookup e name
     Some (FnSig ts _) => ts
-    None => allInt pats
+    None => map (_ => LTInt) pats
   let env = paramEnv pats ptys 0
   let _ = beginDefine e
   defineHeader
@@ -305,8 +305,3 @@ emitFnClause e name pats body =
     body
   closeDefine e
   emit e ""
-
--- default param types when no signature was inferred (every param Int).
-allInt : List Pat -> List LTy
-allInt [] = []
-allInt (_ :: rest) = LTInt :: allInt rest

@@ -42,8 +42,8 @@ import backend.llvm_emit_cells.{
 }
 import backend.llvm_emit_closures.{
   sibPlaceholderEnv, KnotCell(..), knotPatch, emitClosureAllocPatch, argNames,
-  emitClosureAlloc, emitConstClosure, removeStr, emitEtaClosure, etaArgEnv,
-  etaArgVars, closureParamDecls, etaParamDecls, loadCaptures, liftedAdapterType,
+  emitClosureAlloc, emitConstClosure, emitEtaClosure, etaArgEnv, etaArgVars,
+  closureParamDecls, etaParamDecls, loadCaptures, liftedAdapterType,
   exportClosure
 }
 import backend.llvm_emit_ctor_values.{emitCtorApp, emitCtorEtaClosure}
@@ -137,7 +137,7 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.trmc_analysis.{
-  flattenApp, lengthS, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
+  flattenApp, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
   consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
   dispIsBaseLeaf, dispCallee, dispSaturates, lastStmtExpr
 }
@@ -355,7 +355,7 @@ emitPlannedNative e env name args = match emitterCall name
   Err fault => gapE e (display fault)
   Ok None => gapE e ("missing native call plan for " ++ name)
   Ok (Some plan) =>
-    if lengthS args /= plan.shape.loweredCoreArity then
+    if listLen args /= plan.shape.loweredCoreArity then
       gapE e ("native call arity mismatch for " ++ name)
     else
       let arguments = plannedOperands e env plan.arguments args
@@ -695,10 +695,10 @@ emitU64RawApp : Emit ->
   (CExpr, List CExpr) ->
   String
 emitU64RawApp e env ex (CVar f _, args)
-  | isW64RawKernel (runtimeName e f) (lengthS args) && not (isLocal env f) =
+  | isW64RawKernel (runtimeName e f) (listLen args) && not (isLocal env f) =
     emitU64Kernel e env (runtimeName e f) args
   | isLocal env f = unboxU64 e (fst (emitExpr e env ex))
-  | otherwise = match rawWorkerReturning e f (lengthS args) RawU64
+  | otherwise = match rawWorkerReturning e f (listLen args) RawU64
     Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
@@ -732,7 +732,7 @@ emitRawArgs : Emit ->
 emitRawArgs e env last kinds0 args0 = map ((ty, op) => if ty == "slot" then ("i64", loadBoxSlot e op) else (ty, op)) (go kinds0 args0)
   where
     handed = if last then boxesHandedOn env kinds0 args0 else []
-    once x = lengthS (filterList (== x) handed) == 1
+    once x = listLen (filterList (== x) handed) == 1
     go (RawF64B :: ks) ((CVar x _) :: rest)
       | once x =
         let reg = option "" fst (omLookup x env)
@@ -860,7 +860,7 @@ emitU32Raw e env ex = match flattenApp ex []
   (CVar f _, args) =>
     if isLocal env f then
       untagU32 e (fst (emitExpr e env ex))
-    else match rawWorkerReturning32 e f (lengthS args)
+    else match rawWorkerReturning32 e f (listLen args)
       Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
       None => untagU32 e (fst (emitExpr e env ex))
   _ => untagU32 e (fst (emitExpr e env ex))
@@ -1143,12 +1143,12 @@ emitFfiCall e env fname args = match ffiSigOf e fname
   None => gapE e ("not a user-declared extern: " ++ fname)
   Some (ptys, rty) =>
     let argOps = emitArgs e env args
-    if lengthS argOps /= lengthS ptys then
+    if listLen argOps /= listLen ptys then
       -- Partial / over-application of a foreign symbol.  A C symbol has no arity
       -- cell to curry through, so this is LOUD rather than silently mis-called.
       gapE
         e
-        "foreign call '\{fname}' applied to \{intToString (lengthS argOps)} argument(s) but declared with \{intToString (lengthS ptys)} — partial application of an FFI extern is not supported"
+        "foreign call '\{fname}' applied to \{intToString (listLen argOps)} argument(s) but declared with \{intToString (listLen ptys)} — partial application of an FFI extern is not supported"
     else
       -- Marshal, call, THEN copy back (§2.4, #2164), then hand the result on.
       -- The order is the whole point: a copy-back emitted before the call would
@@ -1187,7 +1187,7 @@ emitConcatChain e env (first :: rest) =
   let (v0, t0) = emitExpr e env first
   match t0
     LTStr =>
-      if lengthS rest >= 2 then
+      if listLen rest >= 2 then
         emitStrConcatN e env v0 rest
       else
         concatFoldEmit e env v0 LTStr rest
@@ -1229,7 +1229,7 @@ emitStrConcatN : Emit ->
   (String, LTy)
 emitStrConcatN e env v0 rest =
   let ops = v0 :: emitOperandWords e env rest
-  let n = lengthS ops
+  let n = listLen ops
   let arr = freshReg e
   emit e "  \{arr} = alloca i64, i64 \{intToString n}"
   storeArgv e arr ops 0
@@ -1806,7 +1806,7 @@ emitKnotRun : Emit ->
   Option (OrdMap (String, LTy))
 emitKnotRun e env binds body =
   let run = takeFnRun binds
-  let after = drop (lengthS run) binds
+  let after = drop (listLen run) binds
   let runNames = bindNames run
   let withReads =
     map
@@ -1925,7 +1925,7 @@ knotAlloc e env0 cellEnv xs0 = go env0 xs0
       let captured = keepInEnv cellEnv reads
       emitGroupBindDefine e cellEnv lamName name arity clauses captured site
       let (cellPtr, cellWord) =
-        emitClosureAllocPatch e lamName arity (lengthS captured)
+        emitClosureAllocPatch e lamName arity (listLen captured)
       let (cells, env2) = go (omInsert name (cellWord, LTClosure) env) rest
       (KnotCell name cellPtr captured :: cells, env2)
 
@@ -2059,7 +2059,7 @@ emitKnownFnApp : Emit ->
   CallMode ->
   (String, LTy)
 emitKnownFnApp e env fname args mode =
-  match rawWorkerCall e fname (lengthS args)
+  match rawWorkerCall e fname (listLen args)
     Some (sym, w) =>
       let res = emitRawWorkerCallW e env sym w args (fnRetTy e fname)
       recordFloatClosureResult e fname CallExact res
@@ -2100,7 +2100,7 @@ emitIndirect : Emit ->
 emitIndirect e env hd args mode site =
   let (cw, _) = emitExpr e env hd
   let argOps = emitArgs e env args
-  match directLamOf e cw (lengthS argOps)
+  match directLamOf e cw (listLen argOps)
     -- KNOWN-AT-EMIT head: this closure word is the cell of a let-group local
     -- function that `closureUses` proved is only ever applied to exactly its
     -- arity, and this application supplies exactly that many args.  The cell's
@@ -2306,7 +2306,8 @@ emitRecLamGo : Emit ->
 emitRecLamGo e env f pats body =
   let lamName = generatedName e LN.GenLambda ""
   let pnames = flatMap patBinders pats
-  let captured = keepInEnv env (removeStr f (dedupS (freeVars pnames body)))
+  let captured =
+    keepInEnv env (filterList (/= f) (dedupS (freeVars pnames body)))
   let captureWords = capWords e env captured
   emitRecLamDefine e env lamName f pats captured body
   let (cw, clty) = emitClosureAlloc e lamName (listLen pats) captureWords
@@ -2326,7 +2327,8 @@ emitRecLamPat : Emit ->
 emitRecLamPat e env f pats body =
   let lamName = generatedName e LN.GenLambda ""
   let pnames = flatMap patBinders pats
-  let captured = keepInEnv env (removeStr f (dedupS (freeVars pnames body)))
+  let captured =
+    keepInEnv env (filterList (/= f) (dedupS (freeVars pnames body)))
   let captureWords = capWords e env captured
   emitPatLamDefine
     e
@@ -2403,7 +2405,7 @@ emitLiftedTransfer : Emit ->
 emitLiftedTransfer e callbacks env lamName pats captured body =
   let raw = LN.llvmName (LN.LVmBridge lamName)
   let worker = generatedName e LN.GenLambda "package"
-  let arity = lengthS pats
+  let arity = listLen pats
   let args = argNames arity
   let parameters = closureParamDecls pats
   let self = TailDefine lamName arity True RawWord
@@ -2877,7 +2879,7 @@ vmTailOperands e env (body@(CApp (CVar name _) args (CallSite mode _ _))) =
   match e.packageCallbacks
     Some callbacks if not (isLocal env name) =>
       if isExactCall mode
-        && omLookup name callbacks.targets == Some (lengthS args) then
+        && omLookup name callbacks.targets == Some (listLen args) then
         Some (exportClosure e callbacks name, emitArgs e env args)
       else
         None
@@ -3206,7 +3208,7 @@ emitTrmcTailCall e env ex loopL pslots =
   -- a dict-carrying (CDict-headed) self-call's args cover only the VALUE params;
   -- its leading dict slots are loop-invariant (identity-forwarded routes,
   -- trmc_analysis dictRoutesForwarded) — store into the LAST |args| slots only.
-  trmcStoreParamSlots e (drop (lengthS pslots - lengthS argOps) pslots) argOps
+  trmcStoreParamSlots e (drop (listLen pslots - listLen argOps) pslots) argOps
   emit e ("  br label %" ++ loopL)
 
 -- A constructor leaf: allocate the cell, store its other fields, link it into the
@@ -3231,7 +3233,7 @@ emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
   let argOps = emitArgs e env args
   -- dict-carrying self-call: skip the loop-invariant leading dict slots (see
   -- emitTrmcTailCall); non-dict is |argOps| == |pslots| ⇒ drop 0.
-  trmcStoreParamSlots e (drop (lengthS pslots - lengthS argOps) pslots) argOps
+  trmcStoreParamSlots e (drop (listLen pslots - listLen argOps) pslots) argOps
   emit e ("  br label %" ++ loopL)
 
 -- base/other leaf: store the value into the current destination, branch to exit.
@@ -3586,7 +3588,7 @@ overCallOperands e env ex = match appParts ex
   (_, _, CallOver surplus) =>
     map
       ((sym, ops) =>
-        let arity = lengthS ops - surplus
+        let arity = listLen ops - surplus
         (sym, take arity ops, drop arity ops))
       (knownCallOperands e env ex)
   _ => None
@@ -3604,14 +3606,14 @@ knownCallOperands e env ex =
       if not (isLocal env fname0)
         && isKnownFn e fname
         && hasArgs args
-        && isNone (rawWorkerCall e fname (lengthS args)) then
+        && isNone (rawWorkerCall e fname (listLen args)) then
         Some (LN.llvmName (LN.LUserFunction fname), emitArgs e env args)
       else
         None
     CDict fname routes =>
       if not (isLocal env fname)
         && isKnownFn e fname
-        && listLen routes + lengthS args > 0 then
+        && listLen routes + listLen args > 0 then
         let dictWords = dictWordsOf e env routes
         Some (
           LN.llvmName (LN.LUserFunction fname),
@@ -3795,7 +3797,7 @@ emitUpdatePairs e env fields = go fields
 emitArrayCreate : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitArrayCreate e env es =
   let words = emitArgs e env es
-  emitArrayAlloc e (lengthS words) words
+  emitArrayAlloc e (listLen words) words
 
 -- CRangeArray lo hi incl: compute count, alloc, fill with alloca-counter loop.
 emitRangeArray : Emit ->

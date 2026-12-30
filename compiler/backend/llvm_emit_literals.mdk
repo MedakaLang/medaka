@@ -8,10 +8,9 @@ import backend.llvm_emit_state.{gapE, Emit}
 import backend.llvm_emit_text.{scopeWord, generatedName}
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Lit(..)}
 import support.ordmap.{omInsert, omLookup}
-import support.util.{startsWith, u64HalvesHex}
+import support.util.{startsWith, u64HalvesHex, listLen, allList}
 
 -- The value of a constant the catalog files under `LlvmConstant`.
 export
@@ -76,7 +75,7 @@ emitLit e (LString s) =
       ("ptrtoint (ptr @" ++ symRef e cachedGid ++ " to i64)", LTStr)
     None =>
       let bytes = strBytes s
-      let n = lengthS bytes
+      let n = listLen bytes
       let cpc = arrayLength (stringToChars s)
       let gid = generatedName e LN.GenString ""
       let ty = "{ i64, i64, i64, [\{intToString (n + 1)} x i8] }"
@@ -197,9 +196,9 @@ export
 cStringParts : String -> (Int, String, String)
 cStringParts text =
   let bytes = strBytes text
-  let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+  let ty = "[\{intToString (listLen bytes + 1)} x i8]"
   (
-    lengthS bytes,
+    listLen bytes,
     ty,
     "private unnamed_addr constant \{ty} c\"\{escBytes bytes}\\00\"",
   )
@@ -212,8 +211,7 @@ cStringParts text =
 -- tag, "0" (RNone), or a `ptrtoint`-of-global constant-expr (a nested const dict).
 export
 allConstWords : List String -> Bool
-allConstWords [] = True
-allConstWords (w :: rest) = not (startsWith "%" w) && allConstWords rest
+allConstWords words = allList (w => not (startsWith "%" w)) words
 
 constWordInits : List String -> String
 constWordInits [] = ""
@@ -228,7 +226,7 @@ emitConstDataCell e = emitConstCell e LN.GenDataCell
 export
 emitConstCell : Emit -> LN.GeneratedFamily -> Int -> List String -> String
 emitConstCell e family headTag words =
-  let n = lengthS words
+  let n = listLen words
   let ty = "[\{intToString (n + 1)} x i64]"
   let initBody = "\{ty} [i64 \{intToString headTag}\{constWordInits words}]"
   let key = constCellKey e "\{LN.familyTag family}|\{initBody}"

@@ -585,8 +585,7 @@ parseAspatAtRaw = defer
   deferPure (EAsPat x sub)
 
 applyAll : Expr -> List Expr -> Expr
-applyAll head [] = head
-applyAll head (a :: rest) = applyAll (EApp head a) rest
+applyAll head args = fold EApp head args
 
 parsePostfix : Parser Expr
 parsePostfix = ParserE (ctx pos =>

@@ -23,6 +23,7 @@ import ir.core_ir.{
   leadingDictParams,
 }
 import support.util.{
+  allList,
   lenKey,
   contains,
   listLen,
@@ -68,12 +69,6 @@ flattenApp : CExpr -> List CExpr -> (CExpr, List CExpr)
 flattenApp (CApp f args _) acc = flattenApp f (args ++ acc)
 flattenApp (CStatic e) acc = flattenApp e acc
 flattenApp hd acc = (hd, acc)
-
--- ── small list helpers ────────────────────────────────────────────
-export
-lengthS : List a -> Int
-lengthS [] = 0
-lengthS (_ :: xs) = 1 + lengthS xs
 
 -- the names [ex] reads that the list [b] does not bind, one per occurrence, in
 -- source order
@@ -397,7 +392,7 @@ isCtorTail ic ar self arity ex = match flattenApp ex []
   (CVar ctor _, fields) =>
     if ic ctor
       && ctor /= "Some"
-      && lengthS fields == ar ctor
+      && listLen fields == ar ctor
       && ar ctor >= 1 then
       ctorTailFieldsOk self arity fields
     else
@@ -414,8 +409,7 @@ ctorTailFieldsOk self arity fields = match splitLastF fields
 
 export
 allSelfFreeF : SelfRef -> List CExpr -> Bool
-allSelfFreeF _ [] = True
-allSelfFreeF self (x :: rest) = selfFree self x && allSelfFreeF self rest
+allSelfFreeF self xs = allList (selfFree self) xs
 
 -- split a non-empty list into (leading elements, last element).
 export
@@ -579,7 +573,7 @@ export
 ctorTailSelfIdx : CExpr -> Int
 ctorTailSelfIdx (CBinPrim "::" _ _ _ _) = 1
 ctorTailSelfIdx ex = match flattenApp ex []
-  (_, fields) => lengthS fields - 1
+  (_, fields) => listLen fields - 1
 
 -- ════════════════════════════════════════════════════════════════════════════
 -- Dispatch-graph (b′) TMC group DETECTION — WASMGC-TRMC-DESIGN §11/§12 Stage 3,
@@ -680,12 +674,7 @@ export
 dictCountUniform : List (List Pat) -> Bool
 dictCountUniform [] = True
 dictCountUniform (pats :: rest) =
-  dictCountUniformGo (leadingDictParams pats) rest
-
-dictCountUniformGo : Int -> List (List Pat) -> Bool
-dictCountUniformGo _ [] = True
-dictCountUniformGo n (pats :: rest) =
-  leadingDictParams pats == n && dictCountUniformGo n rest
+  allList (ps => leadingDictParams ps == leadingDictParams pats) rest
 
 -- the self-reference of a dispatched impl group, whose first clause binds [pats]
 export

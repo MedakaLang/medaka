@@ -405,23 +405,16 @@ emitAsDeclares e act =
   let walked = optionOr [] !e.hiddenDefines
   e.hiddenDefines := outer
   bufRef e := saved
-  emitDeclares e (reverseL walked)
-
-emitDeclares : Emit -> List (String, Prototype) -> Unit
-emitDeclares _ [] = ()
-emitDeclares e ((sym, proto) :: rest) =
-  emit e ("declare " ++ prototypeText sym proto)
-  emitDeclares e rest
+  each
+    ((sym, proto) => emit e ("declare " ++ prototypeText sym proto))
+    (reverseL walked)
 
 -- emit each constant preamble line in order; the strings live in
 -- backend.llvm_preamble (pure data) so this module's `emit`/`Emit` machinery
 -- stays here without a circular import.
 export
 emitLines : Emit -> List String -> Unit
-emitLines _ [] = ()
-emitLines e (line :: rest) =
-  emit e line
-  emitLines e rest
+emitLines e lines = each (emit e) lines
 
 export
 runtimeName : Emit -> String -> String

@@ -279,7 +279,8 @@ hasPreludeImpl e method key = isSome (preludeImplSym e method key)
 
 -- the impl groups of one method, in program order.
 implGroupsForMethod : Emit -> String -> List ImplGroup
-implGroupsForMethod e method = filterGroupsByMethod method !e.implGroups
+implGroupsForMethod e method =
+  filterList (g => groupMethodOf g == method) !e.implGroups
 
 export
 implGroupsForMethodArity : Emit -> String -> String -> Int -> List ImplGroup
@@ -302,12 +303,6 @@ filterGroupsForEntries e method entries groups = go groups
         g :: go rest
       else
         go rest
-
-filterGroupsByMethod : String -> List ImplGroup -> List ImplGroup
-filterGroupsByMethod _ [] = []
-filterGroupsByMethod method (g :: rest)
-  | groupMethodOf g == method = g :: filterGroupsByMethod method rest
-  | otherwise = filterGroupsByMethod method rest
 
 export
 groupTag : ImplGroup -> String

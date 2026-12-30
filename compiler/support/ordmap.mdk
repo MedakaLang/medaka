@@ -50,12 +50,10 @@ omFromNames names m
   | otherwise = insertNames names m
 
 insertNames : List String -> OrdMap Unit -> OrdMap Unit
-insertNames [] m = m
-insertNames (x :: rest) m = insertNames rest (omInsert x () m)
+insertNames names m = fold (acc x => omInsert x () acc) m names
 
 unitPairs : List String -> List (String, Unit)
-unitPairs [] = []
-unitPairs (x :: rest) = (x, ()) :: unitPairs rest
+unitPairs names = map (x => (x, ())) names
 
 -- `fromList` sorts the whole list once and builds the tree from the sorted
 -- pairs, which allocates one node per key where an insert copies a path, and
@@ -82,8 +80,7 @@ omFromPairs pairs m
   | otherwise = insertPairs pairs m
 
 insertPairs : List (String, a) -> OrdMap a -> OrdMap a
-insertPairs [] m = m
-insertPairs ((k, v) :: rest) m = insertPairs rest (omInsert k v m)
+insertPairs pairs m = fold (acc (k, v) => omInsert k v acc) m pairs
 
 -- The entries of [m] whose key is in [ids].
 export
@@ -93,7 +90,4 @@ omRestrict ids m = omFromPairs (restrictedPairs ids m) omEmpty
 -- The entries of [m] for [ks], in the order of [ks], skipping a key it lacks.
 export
 restrictedPairs : List String -> OrdMap a -> List (String, a)
-restrictedPairs [] _ = []
-restrictedPairs (k :: ks) m = match omLookup k m
-  Some v => (k, v) :: restrictedPairs ks m
-  None => restrictedPairs ks m
+restrictedPairs ks m = filterMap (k => map (v => (k, v)) (omLookup k m)) ks

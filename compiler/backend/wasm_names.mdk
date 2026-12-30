@@ -77,12 +77,8 @@ ubBump sc x =
   else
     sc
 
-ubBumpAll : OrdMap Int -> List String -> OrdMap Int
-ubBumpAll sc [] = sc
-ubBumpAll sc (x :: xs) = ubBumpAll (ubBump sc x) xs
-
 ubExtend : OrdMap Int -> List Pat -> OrdMap Int
-ubExtend sc pats = ubBumpAll sc (flatMap patBinders pats)
+ubExtend sc pats = fold ubBump sc (flatMap patBinders pats)
 
 ubPat : OrdMap Int -> Pat -> Pat
 ubPat sc (PVar x l bid) = PVar (ubNew sc x) l bid
@@ -117,7 +113,7 @@ ubExpr sc (CLet r pat e1 e2) =
   let sc2 = ubExtend sc [pat]
   CLet r (ubPat sc pat) (ubExpr (if r then sc2 else sc) e1) (ubExpr sc2 e2)
 ubExpr sc (CLetGroup binds body) =
-  let sc2 = ubBumpAll sc (map bindName binds)
+  let sc2 = fold ubBump sc (map bindName binds)
   CLetGroup (map (b => ubBind sc2 (ubRenameBind sc b)) binds) (ubExpr sc2 body)
 ubExpr sc (CMatch scrut arms) = CMatch (ubExpr sc scrut) (map (ubArm sc) arms)
 ubExpr sc (CDecision scrut arms tree) =

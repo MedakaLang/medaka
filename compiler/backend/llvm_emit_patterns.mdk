@@ -14,7 +14,6 @@ import backend.llvm_emit_state.{gapEnv, Emit}
 import backend.llvm_emit_static_types.{binderLTy}
 import backend.llvm_emit_text.{freshLocal, freshReg, emit}
 import backend.llvm_emit_types.{LTy}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Lit(..), Pat(..), BinderId}
 import ir.core_ir.{CGuard(..)}
 import support.ordmap.{OrdMap, omInsert}
@@ -251,7 +250,7 @@ emitRefutMatch e env0 p0 v0 failL = go env0 p0 v0
     go env (PCon "True" _ []) v = go env (PLit (LBool True)) v
     go env (PCon "False" _ []) v = go env (PLit (LBool False)) v
     go env (PCon c _ args) v =
-      testHead c (lengthS args) v
+      testHead c (listLen args) v
       eachField go e c v env args
     -- list cons cell: test the discriminant is "Cons", then recurse on head/tail.
     go env (PCons h t) v =

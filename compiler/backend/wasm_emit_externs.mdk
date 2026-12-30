@@ -12,7 +12,6 @@ import ir.core_ir.{siteSentinelName}
 import backend.extern_catalog.{WasmFamily(..), isWasmExternFamily}
 import support.ordmap.{omLookup}
 import support.util.{allList, contains, listLen, lookupAssoc, setRefName}
-import backend.emit_support.{forEachU}
 import backend.wasm_symbols.{WasmShape(..), checkRef}
 import backend.wasm_preamble_js.{
   jsCrossableHead, jsffiWrapperId, jsffiWrapperLines
@@ -149,7 +148,7 @@ jsffiWrapperW prog imp =
       []
   let _ =
     if emit.closureChecked then
-      forEachU
+      each
         ((sym, _) => registerW emit (checkRef sym (progFnCtx prog).origin))
         (WD.jsWrapperUses imp)
   addLiftedNamed

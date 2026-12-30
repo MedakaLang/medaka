@@ -15,7 +15,7 @@ import backend.llvm_emit_input.{EmitInput, foreignFacts}
 import backend.llvm_emit_raw_plan.{
   collectFloatClosureFns, collectRawWorkers, collectFloatWorkers
 }
-import backend.llvm_emit_shapes.{isFnBind, collectFns, fnBinds, valBinds}
+import backend.llvm_emit_shapes.{isFnBind, fnBinds, valBinds}
 import backend.llvm_emit_sigs.{installKnownFnMap, installSigMap}
 import backend.llvm_emit_state.{
   GapMode, TrmcCtx(..), GDispCtx(..), ClauseReturn(..), Emit(..), emitHalfWhole,
@@ -213,7 +213,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
     bindLinkage = Ref "",
     counters = Ref omEmpty,
     buf = Ref [],
-    fnNames = Ref (collectFns groups ++ omKeys foreign.ufFunctions),
+    fnNames = Ref (map bindName (fnBinds groups) ++ omKeys foreign.ufFunctions),
     binderRows = rows,
     symbolOrigins = facts.factSymbolOrigins,
     externFacts = requirementFacts cfg.externRequirements,
@@ -302,7 +302,7 @@ buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
   }
   installKnownFnMap
     e
-    (collectFns groups)
+    (map bindName (fnBinds groups))
     (omMapValues (_ => ()) foreign.ufFunctions)
   installSigMap
     e

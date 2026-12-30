@@ -123,7 +123,7 @@ import frontend.visibility.{
   isSubjectIn,
   explicitOverWild,
 }
-import list.{drop, findMap, last, take}
+import list.{drop, findMap, last, take, zip, zipWith, lookup}
 import eval.u64_halves as H
 import eval.file_place.{
   Held,
@@ -355,15 +355,6 @@ intSeqIncl lo hi
 export
 startsWithAt : String -> Bool
 startsWithAt s = startsWith "@" s
-
-containsInt : Int -> List Int -> Bool
--- Intentional cross-file duplicate of wasm_emit.mdk's private helper. The
--- interpreter must stay runnable with no backend in its import closure (it is
--- the oracle the backends are differenced against), so nothing here may import
--- backend/, and a monomorphic Int membership test is not worth a new module.
--- lint-disable-next-line rule-duplicate-body
-containsInt _ [] = False
-containsInt x (y :: ys) = x == y || containsInt x ys
 
 -- ── typeclass dispatch: ctor→type table + runtime tag ─────────────────────
 -- A process-global ctor→type map;
@@ -953,15 +944,7 @@ matchRecFields ((RecPatField f _ _ mp) :: rest) fs = match lookupAssoc f fs
 -- declaration order; `None` for a constructor `ctorFieldOrdersRef` does not hold.
 namedCtorFields : String -> List (Value e) -> Option (List (String, Value e))
 namedCtorFields ctor vals =
-  map (order => zipFieldOrder order vals) (omLookup ctor !ctorFieldOrdersRef)
-
--- Zip a registered ctor's field order with its positional VCon vals into a
--- name->value assoc, so a record pattern can match a named-field data variant
--- (via ctor_field_order).
-zipFieldOrder : List String -> List (Value e) -> List (String, Value e)
-zipFieldOrder [] _ = []
-zipFieldOrder _ [] = []
-zipFieldOrder (f :: fs) (v :: vs) = (f, v) :: zipFieldOrder fs vs
+  map (order => zip order vals) (omLookup ctor !ctorFieldOrdersRef)
 
 matchRecField : String ->
   Option Pat ->
@@ -1166,7 +1149,7 @@ keepCand : String -> Value e -> Bool
 keepCand tag v = not (isDispatching v) || matchesTag tag v
 
 isDispatching : Value e -> Bool
-isDispatching (VTypedImpl _ _ pos seen _) = containsInt seen pos
+isDispatching (VTypedImpl _ _ pos seen _) = elem seen pos
 isDispatching _ = False
 
 -- Panics when the receiver's run-time tag cannot choose between the candidates left.
@@ -1337,15 +1320,13 @@ routeTag _ (RScalar _) =
 -- route as a leading argument (matching the dict params dict_pass prepended).
 export
 applyDicts : EvalEnv (Value e) -> Value e -> List Route -> <e> Value e
-applyDicts _ v [] = v
-applyDicts env v (r :: rest) = applyDicts env (apply v (dictOfRoute env r)) rest
+applyDicts env v routes = fold (acc r => apply acc (dictOfRoute env r)) v routes
 
 -- apply an already-built list of VDict values directly (forwards an impl's
 -- own requires into its body at a return-position RDictFwd site).
 export
 applyValues : Value e -> List (Value e) -> <e> Value e
-applyValues v [] = v
-applyValues v (x :: rest) = applyValues (apply v x) rest
+applyValues v args = fold apply v args
 
 -- build the runtime dictionary for one route: RKey builds a structured VDict
 -- carrying the impl's own requires dicts and its supers recursively (Phase 83/84
@@ -1968,10 +1949,7 @@ applyVariantUpdates : List (String, Value e) ->
   List String ->
   List (Value e) ->
   List (Value e)
-applyVariantUpdates _ [] _ = []
-applyVariantUpdates _ _ [] = []
-applyVariantUpdates updates (f :: fs) (v :: vs) =
-  applyFieldUpdate updates f v :: applyVariantUpdates updates fs vs
+applyVariantUpdates updates fs vs = zipWith (applyFieldUpdate updates) fs vs
 
 applyFieldUpdate : List (String, Value e) -> String -> Value e -> Value e
 applyFieldUpdate updates field old = optionOr old (lookupAssoc field updates)
@@ -2541,10 +2519,8 @@ funGroupNames ((n, _) :: rest) seen
 clausesForName : String ->
   List (String, (List Pat, Expr, Loc)) ->
   List (List Pat, Expr, Loc)
-clausesForName _ [] = []
-clausesForName name ((n, c) :: rest)
-  | n == name = c :: clausesForName name rest
-  | otherwise = clausesForName name rest
+clausesForName name clauses =
+  filterMap ((n, c) => if n == name then Some c else None) clauses
 
 -- ── the positions a method may dispatch at ────────────────────────────────
 -- Dispatch on an argument's tag is admissible only where the interface's parameter
@@ -2735,8 +2711,7 @@ sortByScore : List (Int, Value e) -> List (Int, Value e)
 sortByScore xs = sortGo xs []
 
 sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
-sortGo [] acc = acc
-sortGo (x :: xs) acc = sortGo xs (insertScore x acc)
+sortGo xs acc = fold (sorted x => insertScore x sorted) acc xs
 
 insertScore : (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
 insertScore x [] = [x]
@@ -4647,12 +4622,12 @@ installConsts cells values = installFrameConsts (indexedFrame cells) values
 
 export
 installFrameConsts : EnvFrame (Value e) -> List (String, Value e) -> <e> Unit
-installFrameConsts _ [] = ()
-installFrameConsts frame ((n, v) :: rest) =
-  match lookupFrameCell frame n
-    Some cell => cell := v
-    None => panic ("findCell: missing " ++ n)
-  installFrameConsts frame rest
+installFrameConsts frame consts =
+  each
+    ((n, v) => match lookupFrameCell frame n
+      Some cell => cell := v
+      None => panic ("findCell: missing " ++ n))
+    consts
 
 -- Keep one cell set for the installed primitives, apart from the global cells
 -- that receive interface dispatchers. Duplicate extra extern rows preserve the
@@ -4677,10 +4652,7 @@ installGroups env cells groups0 = go groups0
 
 export
 lookupBinding : String -> List (String, Value e) -> Option (Value e)
-lookupBinding _ [] = None
-lookupBinding name ((n, v) :: rest)
-  | n == name = Some v
-  | otherwise = lookupBinding name rest
+lookupBinding name bindings = lookup name bindings
 
 -- The message of the "no `main`" abort, which each site raises through
 -- runtimePanic (E-NO-MAIN).  A plain String constant, not a nullary
@@ -4719,10 +4691,7 @@ funNamesOf decls = map fst (funDefs decls)
 -- [decls] without the functions named in [names].
 export
 dropShadowed : List String -> List Decl -> List Decl
-dropShadowed _ [] = []
-dropShadowed names (d :: rest)
-  | shadowedFun names d = dropShadowed names rest
-  | otherwise = d :: dropShadowed names rest
+dropShadowed names decls = filterList (d => not (shadowedFun names d)) decls
 
 shadowedFun : List String -> Decl -> Bool
 shadowedFun names (DFunDef _ n _ _ _ _) = contains n names
@@ -5219,8 +5188,7 @@ flattenEnv : EvalEnv (Value e) -> <e> List (String, Value e)
 flattenEnv env = map cellResult (concatList (envFrameCells env))
 
 concatList : List (List a) -> List a
-concatList [] = []
-concatList (x :: xs) = x ++ concatList xs
+concatList xss = flatMap identity xss
 
 groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
 groupsOf decls =
@@ -5397,10 +5365,11 @@ qualifyCell a (n, cell) = (qualifiedLocal a n, cell)
 bindNames : List (String, String) ->
   List (String, Ref (Value e)) ->
   List (String, Ref (Value e))
-bindNames [] _ = []
-bindNames ((origin, local) :: rest) exports = match lookupAssoc origin exports
-  Some cell => (local, cell) :: bindNames rest exports
-  None => bindNames rest exports
+bindNames names exports =
+  filterMap
+    ((origin, local) =>
+      map (cell => (local, cell)) (lookupAssoc origin exports))
+    names
 
 memberBind : UseMember -> (String, String)
 memberBind m = (useMemberOrigin m, useMemberLocal m)

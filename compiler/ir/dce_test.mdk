@@ -53,14 +53,13 @@ nameAtFrom n (_ :: rest) = nameAtFrom (n - 1) rest
 nameAtFrom _ [] = "main"
 
 edgePairs : List (Int, Int) -> List (String, String)
-edgePairs [] = []
-edgePairs ((from, to) :: rest) = (nameAt from, nameAt to) :: edgePairs rest
+edgePairs edges = map ((from, to) => (nameAt from, nameAt to)) edges
 
 targetsOf : String -> List (String, String) -> List String
-targetsOf _ [] = []
-targetsOf from ((edgeFrom, edgeTo) :: rest)
-  | from == edgeFrom = edgeTo :: targetsOf from rest
-  | otherwise = targetsOf from rest
+targetsOf from edges =
+  filterMap
+    ((edgeFrom, edgeTo) => if from == edgeFrom then Some edgeTo else None)
+    edges
 
 refsExpr : List String -> Expr
 refsExpr [] = ELit LUnit
@@ -115,9 +114,7 @@ isPlainFunction (DAttrib _ (DFunDef _ _ _ _ _ _)) = True
 isPlainFunction _ = False
 
 nonFunctionCount : List Decl -> Int
-nonFunctionCount [] = 0
-nonFunctionCount (decl :: rest) =
-  (if isPlainFunction decl then 0 else 1) + nonFunctionCount rest
+nonFunctionCount decls = count (d => not (isPlainFunction d)) decls
 
 dceGraphLaw : List (Int, Int) -> Bool
 dceGraphLaw rawEdges =

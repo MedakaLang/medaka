@@ -16,11 +16,10 @@ import backend.llvm_symbols.{
 import backend.llvm_text_coverage.{
   CallModifier(..), checkedCallWithConvention, checkedNativeIndirectCall
 }
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr}
 import list.{zip}
 import support.ordmap.{omInsert, omHasKey}
-import support.util.{filterList, joinWith}
+import support.util.{filterList, joinWith, listLen}
 
 -- A function returning an i64 word, with no attributes.
 export
@@ -160,8 +159,8 @@ nativeIndirectCall e modifier pointer ret ops =
 bridgeRequired : CallModifier -> List (String, String) -> Bool
 bridgeRequired MustTailCall _ = False
 bridgeRequired _ ops =
-  let doubles = lengthS (filterList (op => fst op == "double") ops)
-  doubles > 8 || lengthS ops - doubles > 8
+  let doubles = listLen (filterList (op => fst op == "double") ops)
+  doubles > 8 || listLen ops - doubles > 8
 
 nativeBridgeCall : Emit -> String -> String -> List (String, String) -> String
 nativeBridgeCall e pointer ret ops =
@@ -185,7 +184,7 @@ emitNativeCallBridge e sym ret types = liftDefine e (_ =>
   let ops =
     map
       ((ty, i) => (ty, "%arg" ++ intToString i))
-      (zip types [0..lengthS types])
+      (zip types [0..listLen types])
   let params = map ((ty, name) => LlvmParam ty name) ops
   defineHeaderAs
     e

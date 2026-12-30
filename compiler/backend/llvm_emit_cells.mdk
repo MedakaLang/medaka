@@ -24,7 +24,8 @@ import backend.llvm_emit_state.{gapU, Emit}
 import backend.llvm_emit_text.{withProgramScope, freshLocal, freshReg, emit}
 import backend.llvm_emit_types.{LTy(..), DiscRep(..)}
 import backend.runtime_layout.{optionNoneWord, optionWordStep}
-import backend.trmc_analysis.{lengthS}
+import support.util.{listLen}
+import list.{lookup}
 
 -- load the header word (field 0, offset 0 — the closure arity) of a boxed cell.
 export
@@ -56,7 +57,7 @@ emitCtorAlloc e name fields = (snd (allocCell e (cellTag e name) fields), LTCon)
 -- Returns the raw pointer, for a later store, and the word.
 export
 allocCell : Emit -> Int -> List String -> (String, String)
-allocCell e header fields = allocCellOf e header (lengthS fields) fields
+allocCell e header fields = allocCellOf e header (listLen fields) fields
 
 -- `allocCell` of a cell of [n] fields of which only the first are given.  The caller
 -- stores the rest: `@mdk_alloc_fields` leaves them unspecified.
@@ -365,12 +366,7 @@ buildUpdateWords e bw n updates i0 = go i0
       if i >= n then
         []
       else
-        let w = match lookupOrdinal i updates
+        let w = match lookup i updates
           Some newWord => newWord
           None => loadField e bw i
         w :: go (i + 1)
-
-lookupOrdinal : Int -> List (Int, String) -> Option String
-lookupOrdinal _ [] = None
-lookupOrdinal i ((o, w) :: rest) =
-  if o == i then Some w else lookupOrdinal i rest

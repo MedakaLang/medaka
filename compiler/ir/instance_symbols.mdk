@@ -99,9 +99,8 @@ implEntryRow (CImplEntry m _ _ (CImplTagged tag key _ _ _ _ _)) = (m, tag, key)
 implEntryRow (CImplEntry m _ _ (CImplDefault _ tag key _ _ _ _)) = (m, tag, key)
 
 pinTable : List (String, String, String) -> OrdMap String -> OrdMap String
-pinTable [] acc = acc
-pinTable ((m, key, tag) :: rest) acc =
-  pinTable rest (omInsert (implHeadKey m key) tag acc)
+pinTable rows table =
+  fold (acc (m, key, tag) => omInsert (implHeadKey m key) tag acc) table rows
 
 stampEntry : OrdMap Unit -> OrdMap String -> CImplEntry -> CImplEntry
 stampEntry collide pinned (CImplEntry m s d (CImplTagged tag key iface _ pos pats body)) =

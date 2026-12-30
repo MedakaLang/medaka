@@ -1582,8 +1582,7 @@ isPartialCall (CallPartial _) = True
 isPartialCall _ = False
 
 tailList : String -> List CExpr -> List String -> List String
-tailList _ [] acc = acc
-tailList b (e :: rest) acc = tailList b rest (tailE b False e acc)
+tailList b es acc = fold (found e => tailE b False e found) acc es
 
 tailFields : String -> List CField -> List String -> List String
 tailFields _ [] acc = acc

@@ -470,15 +470,11 @@ inventory (_ :: rest) context seen types = inventory rest context seen types
 
 gapNames : CoveragePolicy -> SymbolRegistry -> SymbolIndex Unit
 gapNames ClosedOutput _ = omEmpty
-gapNames (RecordedGaps syms) reg = gapsGo syms reg omEmpty
-
-gapsGo : List WasmSymbol ->
-  SymbolRegistry ->
-  SymbolIndex Unit ->
-  SymbolIndex Unit
-gapsGo [] _ acc = acc
-gapsGo (sym :: rest) reg acc =
-  gapsGo rest reg (if isExcused sym reg then symbolInsert sym () acc else acc)
+gapNames (RecordedGaps syms) reg =
+  fold
+    (acc sym => if isExcused sym reg then symbolInsert sym () acc else acc)
+    omEmpty
+    syms
 
 actualCount : WasmShape -> OrdMap Int -> Int
 actualCount (FuncImported n) _ = n

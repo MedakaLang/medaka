@@ -12,9 +12,9 @@ import backend.llvm_emit_text.{
 import backend.llvm_emit_types.{LTy, isLocal}
 import backend.llvm_preamble.{RuntimeDecl(..), declareLine, declareRuntime}
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr(..), runtimeBoundKind}
 import support.ordmap.{OrdMap}
+import support.util.{listLen}
 
 -- Both entries share the body, including every nested lambda and its captures.
 -- The ordinary entry tail-calls its target. The raw entry has a result sink.
@@ -115,7 +115,7 @@ emitVmBridgeArguments e = go 0
 export
 emitTransferTo : Emit -> String -> CExpr -> String -> List String -> Unit
 emitTransferTo e out app closure words =
-  let count = lengthS words
+  let count = listLen words
   let vector = freshReg e
   emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
   storeArgv e vector words 0

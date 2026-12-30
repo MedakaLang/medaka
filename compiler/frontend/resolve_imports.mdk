@@ -305,9 +305,8 @@ respelledCtors _ d = d
 ctorNamesByDeclarer : List (String, String, List String) ->
   OrdMap (OrdMap Unit) ->
   OrdMap (OrdMap Unit)
-ctorNamesByDeclarer [] acc = acc
-ctorNamesByDeclarer ((_, base, mids) :: rest) acc =
-  ctorNamesByDeclarer rest (addCtorDeclarers base mids acc)
+ctorNamesByDeclarer rows declarers =
+  fold (acc (_, base, mids) => addCtorDeclarers base mids acc) declarers rows
 
 addCtorDeclarers : String ->
   List String ->
@@ -528,11 +527,8 @@ aliasIfaceMethods _ ms = ms
 filterIfaceMethods : OrdMap Unit ->
   List (String, List String) ->
   List (String, List String)
-filterIfaceMethods _ [] = []
-filterIfaceMethods pathIfaces ((iface, ms) :: rest)
-  | omHasKey iface pathIfaces =
-    (iface, ms) :: filterIfaceMethods pathIfaces rest
-  | otherwise = filterIfaceMethods pathIfaces rest
+filterIfaceMethods pathIfaces rows =
+  filterList ((iface, _) => omHasKey iface pathIfaces) rows
 
 -- Install exported effect labels from all imported modules (Phase 146).
 export

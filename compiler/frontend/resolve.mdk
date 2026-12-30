@@ -63,6 +63,7 @@ import frontend.resolve_trust.{
   moduleTrusted, TrustClasses(..), noClasses, moduleClass, InternalGuard(..),
   internalGuardFor, openGuard
 }
+import list.{findMap}
 
 -- One module's interfaces with their methods, each name's being those of every
 -- declaration of it, so that an impl of a name declared twice, which
@@ -497,10 +498,7 @@ duplicateReexport c =
   DuplicateReexport c.rcName c.rcFirst c.rcSecond (Some c.rcLoc)
 
 firstOwnDecl : String -> List Decl -> Option OwnDecl
-firstOwnDecl _ [] = None
-firstOwnDecl name (d :: rest) = match ownDeclOf name d
-  Some found => Some found
-  None => firstOwnDecl name rest
+firstOwnDecl name decls = findMap (ownDeclOf name) decls
 
 -- The declaration of [name] in one top-level declaration, when it has a span.
 -- A type's own name is tried before its constructors, so `data T = T` reports

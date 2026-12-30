@@ -22,7 +22,7 @@ import backend.llvm_emit_text.{
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
+import support.util.{listLen}
 
 -- #35: an APPLIED constructor, dispatched on saturation.  This is the arity check
 -- that the emitVar-side comment below has always ASSUMED but which emitApp did not
@@ -42,8 +42,8 @@ import backend.trmc_analysis.{lengthS}
 export
 emitCtorApp : Emit -> String -> List String -> Int -> (String, LTy)
 emitCtorApp e name argOps arity
-  | lengthS argOps < arity = emitCtorPap e name argOps arity
-  | lengthS argOps > arity =
+  | listLen argOps < arity = emitCtorPap e name argOps arity
+  | listLen argOps > arity =
     let (cw, _) = emitCtorAlloc e name (take arity argOps)
     (emitApplyAny e cw (drop arity argOps), LTInt)
   | otherwise = emitCtorAlloc e name argOps
@@ -57,9 +57,9 @@ emitCtorApp e name argOps arity
 -- generalised to k > 0 supplied args.
 emitCtorPap : Emit -> String -> List String -> Int -> (String, LTy)
 emitCtorPap e name argOps arity =
-  let remaining = arity - lengthS argOps
+  let remaining = arity - listLen argOps
   let lamName = generatedName e LN.GenCtorPap name
-  emitCtorPapDefine e lamName name arity (lengthS argOps)
+  emitCtorPapDefine e lamName name arity (listLen argOps)
   emitClosureAlloc e lamName remaining argOps
 
 -- emit the under-applied-ctor PAP forwarder.  Closure cell layout: field 0 =

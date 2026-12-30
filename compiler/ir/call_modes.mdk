@@ -147,8 +147,7 @@ bindPatScope pat s = fold (acc n => omInsert n None acc) s (patBinders pat)
 
 export
 bindPatsScope : List Pat -> CallScope -> CallScope
-bindPatsScope [] s = s
-bindPatsScope (p :: rest) s = bindPatsScope rest (bindPatScope p s)
+bindPatsScope pats scope = fold (acc p => bindPatScope p acc) scope pats
 
 -- A let group's functions, each at its clause pattern count.
 export

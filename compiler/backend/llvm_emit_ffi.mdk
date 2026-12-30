@@ -239,10 +239,13 @@ ffiSharedBuffer e v found (a, buf) =
 -- outbound buffer and the program sees its array unchanged.
 export
 ffiArrayCopyBack : Emit -> List (String, String) -> Unit
-ffiArrayCopyBack _ [] = ()
-ffiArrayCopyBack e ((a, buf) :: rest) =
-  emit e (rtLine e "" "void" "mdk_ffi_array_int_in" [("i64", a), ("ptr", buf)])
-  ffiArrayCopyBack e rest
+ffiArrayCopyBack e bufs =
+  each
+    ((a, buf) =>
+      emit
+        e
+        (rtLine e "" "void" "mdk_ffi_array_int_in" [("i64", a), ("ptr", buf)]))
+    bufs
 
 -- C → Medaka (FFI-ABI.md §2, inbound half) + the call instruction itself.
 export

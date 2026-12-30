@@ -108,8 +108,7 @@ cafBodyRows (_ :: rest) = cafBodyRows rest
 
 -- A local binder of the same name hides a top-level CAF below it.
 shadowCafs : List String -> OrdMap CExpr -> OrdMap CExpr
-shadowCafs [] cafs = cafs
-shadowCafs (x :: xs) cafs = shadowCafs xs (omDelete x cafs)
+shadowCafs names cafs = fold (acc x => omDelete x acc) cafs names
 
 -- The stamp of `main` itself: the type of the value it holds.
 export

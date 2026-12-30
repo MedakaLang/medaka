@@ -50,7 +50,7 @@ import frontend.ast.{
 }
 import frontend.desugar.{mapExpr, mapDecl}
 import frontend.visibility.{directIn, nsValues}
-import support.util.{anyList, contains}
+import support.util.{anyList, contains, filterList}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
 -- ── Name-set collection ───────────────────────────────────────────────────
@@ -135,10 +135,7 @@ userValueNames ((DFunDef _ n _ _ _ _) :: rest) = n :: userValueNames rest
 userValueNames (_ :: rest) = userValueNames rest
 
 keepIn : List String -> List String -> List String
-keepIn _ [] = []
-keepIn pool (x :: xs)
-  | contains x pool = x :: keepIn pool xs
-  | otherwise = keepIn pool xs
+keepIn pool xs = filterList (x => contains x pool) xs
 
 applyRenames : List String -> List Decl -> List Decl
 applyRenames [] prog = prog
@@ -182,10 +179,7 @@ allFunDefNames (_ :: rest) = allFunDefNames rest
 
 -- keep the names in the second list that are NOT in the first
 keepNotIn : List String -> List String -> List String
-keepNotIn _ [] = []
-keepNotIn pool (x :: xs)
-  | contains x pool = keepNotIn pool xs
-  | otherwise = x :: keepNotIn pool xs
+keepNotIn pool xs = filterList (x => not (contains x pool)) xs
 
 -- ── #1375 clause (b): interface method shadows a prelude standalone ───────
 -- The INVERSE direction of Phase 78b's `shadowRename` rule above.  78b is about

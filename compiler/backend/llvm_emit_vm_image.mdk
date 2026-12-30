@@ -25,8 +25,7 @@ import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{CallConvention(..), LlvmParam(..), Prototype(..)}
 import backend.llvm_vm_bridge.{VmBridge}
 import backend.package_identity.{packageRangeRows}
-import backend.trmc_analysis.{lengthS}
-import support.util.{reverseL, isEmptyL, joinWith}
+import support.util.{reverseL, isEmptyL, joinWith, listLen}
 
 export
 emitVmBridges : Emit -> List VmBridge -> Unit
@@ -53,7 +52,7 @@ emitImageRegistration e =
       [] => ()
       _ =>
         let rows = emitImageRows e "{ ptr, ptr, i64 }" vectors
-        let count = intToString (lengthS vectors)
+        let count = intToString (listLen vectors)
         registerGlobal e False "mdk_program_tail_vectors" "{ ptr, ptr, i64 }"
         emitGlobal
           e
@@ -72,7 +71,7 @@ tailVectorRow e n =
 emitImageRows : Emit -> String -> List String -> String
 emitImageRows e rowTy entries =
   let table = generatedName e LN.GenDictCell ""
-  let ty = "[\{intToString (lengthS entries)} x \{rowTy}]"
+  let ty = "[\{intToString (listLen entries)} x \{rowTy}]"
   registerGlobal e False table ty
   emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
   symRef e table
@@ -94,7 +93,7 @@ emitRegistrationRows e register prefix rowTy entries =
       "void"
       register
       (prefix
-        ++ [("ptr", "@" ++ table), ("i64", intToString (lengthS entries))]))
+        ++ [("ptr", "@" ++ table), ("i64", intToString (listLen entries))]))
 
 declarePackageRegistration : Emit -> String -> List String -> Unit
 declarePackageRegistration _ _ [] = ()

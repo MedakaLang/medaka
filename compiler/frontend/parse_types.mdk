@@ -161,8 +161,7 @@ tyAppSpineAcc (TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained 
   None
 
 concatMapC : List Ty -> List Constraint
-concatMapC [] = []
-concatMapC (t :: rest) = extractConstraints t ++ concatMapC rest
+concatMapC tys = flatMap extractConstraints tys
 
 parseTyFun : Parser Ty
 parseTyFun = defer
@@ -582,8 +581,7 @@ authJoinTailFor TPipe = defer
 authJoinTailFor _ = deferPure []
 
 tyApplyAll : Ty -> List Ty -> Ty
-tyApplyAll head [] = head
-tyApplyAll head (a :: rest) = tyApplyAll (TyApp head a) rest
+tyApplyAll head args = fold TyApp head args
 
 -- Shares the invocation depth/`maxNestDepth` with `parseAtom` above — see
 -- the comment on `parsePatAtom`'s own wrapper for why a shared counter, and

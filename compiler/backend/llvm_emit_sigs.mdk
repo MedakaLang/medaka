@@ -8,12 +8,11 @@ import backend.llvm_emit_types.{
   runtimeLTy
 }
 import backend.llvm_symbol_names as LN
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr(..)}
 import ir.call_modes.{definedArityOf}
 import support.ordmap.{OrdMap, omLookup, omFromNames, omFromPairs, omEmpty}
 import support.symbol_encoding.{encodePair}
-import support.util.{reverseL}
+import support.util.{reverseL, listLen}
 import types.runtime_types.{RuntimeType(..)}
 
 -- The names of the functions the program defines, over those of other units in
@@ -131,7 +130,7 @@ tailWorker e env self ex = match appParts ex
     if isExactCall mode && not (isLocal env f) then
       map
         ((sym, w) => (sym, w, args))
-        (rawWorkerReturning e f (lengthS args) (tailDefineRet self))
+        (rawWorkerReturning e f (listLen args) (tailDefineRet self))
     else
       None
   _ => None

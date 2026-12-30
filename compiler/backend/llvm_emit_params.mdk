@@ -2,7 +2,6 @@
 -- environment that binds a clause's patterns to them.
 
 import backend.emit_support.{labelFallthrough}
-import backend.llvm_emit_shapes.{listContains}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshLocal}
 import backend.llvm_emit_types.{LTy(..), dedupS}
@@ -18,17 +17,12 @@ import support.ordmap.{OrdMap, omInsert, omEmpty}
 export
 selfFnParamNames : List (List Pat, CExpr) -> List Int -> List String
 selfFnParamNames clauses positions =
-  dedupS (concatMapClausePVars clauses positions)
-
-concatMapClausePVars : List (List Pat, CExpr) -> List Int -> List String
-concatMapClausePVars [] _ = []
-concatMapClausePVars ((pats, _) :: rest) positions =
-  pvarsAtPositions pats positions 0 ++ concatMapClausePVars rest positions
+  dedupS (flatMap ((pats, _) => pvarsAtPositions pats positions 0) clauses)
 
 pvarsAtPositions : List Pat -> List Int -> Int -> List String
 pvarsAtPositions [] _ _ = []
 pvarsAtPositions ((PVar x _ _) :: rest) positions i
-  | listContains positions i = x :: pvarsAtPositions rest positions (i + 1)
+  | elem i positions = x :: pvarsAtPositions rest positions (i + 1)
   | otherwise = pvarsAtPositions rest positions (i + 1)
 pvarsAtPositions (_ :: rest) positions i =
   pvarsAtPositions rest positions (i + 1)
@@ -100,7 +94,7 @@ implParamEnvByPos tag positions n i0 = go i0
     go i
       | i >= n = omEmpty
     go i =
-      let ty = if listContains positions i then tagToLTy tag else LTInt
+      let ty = if elem i positions then tagToLTy tag else LTInt
       omInsert (clauseParamName i) ("%arg" ++ intToString i, ty) (go (i + 1))
 
 -- build a LTy list of length n, typed as tagToLTy tag at positions ∈ positions,
@@ -112,7 +106,7 @@ patPosTys tag positions n i0 = go i0
     go i
       | i >= n = []
       | otherwise =
-        let ty = if listContains positions i then tagToLTy tag else LTInt
+        let ty = if elem i positions then tagToLTy tag else LTInt
         ty :: go (i + 1)
 
 -- bind PVar params to their %argK operands at the given LTy list.

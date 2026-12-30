@@ -45,10 +45,7 @@ tarjanSCCs names adj =
   reverseL !tjOut
 
 tarjanAll : List String -> OrdMap (List String) -> Unit
-tarjanAll [] _ = ()
-tarjanAll (v :: rest) adj =
-  tjVisit v adj
-  tarjanAll rest adj
+tarjanAll vs adj = each (v => tjVisit v adj) vs
 
 tjVisit : String -> OrdMap (List String) -> Unit
 tjVisit v adj = match HM.get v !tjIndex

@@ -40,8 +40,8 @@ import ir.call_modes.{callModeFor}
 import types.private_mangle.{dictTag}
 import backend.emit_plan.{EmitPlan(..), MethodSlot(..), interfaceSlots}
 import backend.emit_support.{
-  appParts, appSourceLoc, forEachU, isExactCall, isFallthroughSentinel,
-  isTailCall, labelFallthrough, siteLiteralLoc
+  appParts, appSourceLoc, isExactCall, isFallthroughSentinel, isTailCall,
+  labelFallthrough, siteLiteralLoc
 }
 import backend.wasm_text_coverage.{isCheckedCall}
 import backend.wasm_preamble_text.{textWords}
@@ -1862,9 +1862,7 @@ bindLgFunctions prog env gid binds =
           scope)
       env
       binds
-  forEachU
-    (cycle => forEachU (emitLgLifted prog gid bound) cycle.members)
-    cycles
+  each (cycle => each (emitLgLifted prog gid bound) cycle.members) cycles
   (flatMap (installLgCycle prog gid) cycles, bound)
 
 -- Build the closures of one cycle, each into its member's local.

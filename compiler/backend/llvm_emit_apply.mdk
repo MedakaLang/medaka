@@ -30,12 +30,11 @@ import backend.llvm_symbols.{
 }
 import backend.llvm_text_coverage.{CallModifier(..)}
 import backend.runtime_layout.{closureCodeSlot, closureCaptureStart}
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr(..), CallMode(..)}
 import ir.call_modes.{callModeFor}
 import list.{drop, take}
 import support.ordmap.{omInsert, omHasKey}
-import support.util.{lookupAssoc}
+import support.util.{lookupAssoc, listLen}
 
 -- the lifted symbol a saturated call through closure word `cw` may target
 -- DIRECTLY: an `e.directFn` entry whose recorded arity is exactly `nargs`.  A
@@ -64,7 +63,7 @@ emitIndirectMode : Emit ->
 emitIndirectMode e cw argOps hd CallExact site =
   (emitApplyAnyWith e OrdinaryCall site cw argOps, indirectRetTy e cw hd)
 emitIndirectMode e cw argOps _ (CallPartial missing) _ =
-  emitPapClosureIndirect e cw argOps (lengthS argOps + missing)
+  emitPapClosureIndirect e cw argOps (listLen argOps + missing)
 emitIndirectMode e cw argOps _ (CallOver _) site =
   (emitApplyAt e site cw argOps, LTInt)
 emitIndirectMode e cw argOps hd CallDynamic site =
@@ -127,9 +126,9 @@ emitImplCallWith e modifier fname argOps resTy =
 export
 emitCallMode : Emit -> String -> List String -> CallMode -> LTy -> (String, LTy)
 emitCallMode e sym argOps (CallPartial missing) _ =
-  emitPapClosure e sym argOps (lengthS argOps + missing)
+  emitPapClosure e sym argOps (listLen argOps + missing)
 emitCallMode e sym argOps (CallOver surplus) resTy =
-  emitOverApp e sym argOps (lengthS argOps - surplus) resTy
+  emitOverApp e sym argOps (listLen argOps - surplus) resTy
 emitCallMode e sym argOps _ resTy = emitImplCall e sym argOps resTy
 
 -- A call of define `sym` whose parameter count [arity] is known only here: the impl a
@@ -138,7 +137,7 @@ emitCallMode e sym argOps _ resTy = emitImplCall e sym argOps resTy
 export
 emitArityCall : Emit -> String -> List String -> Int -> LTy -> (String, LTy)
 emitArityCall e sym argOps arity resTy =
-  emitCallMode e sym argOps (callModeFor (Some arity) (lengthS argOps)) resTy
+  emitCallMode e sym argOps (callModeFor (Some arity) (listLen argOps)) resTy
 
 -- OVER-APPLICATION: a known fn of arity N applied to >N args (`makeAdder 10 5` —
 -- makeAdder returns a closure that consumes the extra arg).  Saturate the direct
@@ -177,7 +176,7 @@ emitApplyAnyWith : Emit ->
   List String ->
   String
 emitApplyAnyWith e modifier site cw argOps =
-  let cmp = emitNativeEntryTest e cw (lengthS argOps)
+  let cmp = emitNativeEntryTest e cw (listLen argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
   let slowL = "apslow" ++ m
@@ -204,7 +203,7 @@ emitApplyAnyWith e modifier site cw argOps =
 export
 emitApplyAnyRet : Emit -> String -> String -> List String -> Unit
 emitApplyAnyRet e site cw argOps =
-  let cmp = emitNativeEntryTest e cw (lengthS argOps)
+  let cmp = emitNativeEntryTest e cw (listLen argOps)
   let m = intToString (freshLocal e)
   let fastL = "apfast" ++ m
   let slowL = "apslow" ++ m
@@ -213,7 +212,7 @@ emitApplyAnyRet e site cw argOps =
   let rf = emitNativeClosureCall e MustTailCall cw argOps
   emit e ("  ret i64 " ++ rf)
   emit e (slowL ++ ":")
-  let arity = lengthS argOps
+  let arity = listLen argOps
   let sym = LN.llvmName (LN.LTailApply arity)
   if not (omHasKey sym !e.sharedCallHelpers) then
     e.sharedCallHelpers := omInsert sym () !e.sharedCallHelpers
@@ -291,7 +290,7 @@ emitNativeEntryTest e cw n =
 -- @mdk_apply(cw, N, ptr).  Handles partial / over application + PAP flatten.
 emitApplyRuntime : Emit -> String -> String -> List String -> String
 emitApplyRuntime e site cw argOps =
-  let n = lengthS argOps
+  let n = listLen argOps
   let arr = freshReg e
   emitEntryAlloca e "  \{arr} = alloca i64, i64 \{intToString n}"
   storeArgv e arr argOps 0
@@ -330,7 +329,7 @@ storeArgv e arr args0 i0 = go args0 i0
 -- indirect call site — the same cell shape emitClosureAlloc / emitIndirect use.
 emitPapClosure : Emit -> String -> List String -> Int -> (String, LTy)
 emitPapClosure e fname argOps arity =
-  let supplied = lengthS argOps
+  let supplied = listLen argOps
   let remaining = arity - supplied
   let papName = generatedName e LN.GenNamedPap fname
   emitPapDefine e papName fname supplied remaining
@@ -361,7 +360,7 @@ emitPapDefine e papName fname supplied remaining = liftDefine e (_ =>
 -- residual arity so a further over-application of the PAP also splits correctly.
 emitPapClosureIndirect : Emit -> String -> List String -> Int -> (String, LTy)
 emitPapClosureIndirect e cw argOps arity =
-  let supplied = lengthS argOps
+  let supplied = listLen argOps
   let remaining = arity - supplied
   let papName = generatedName e LN.GenIndirectPap ""
   emitPapDefineIndirect e papName supplied remaining

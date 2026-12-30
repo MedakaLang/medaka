@@ -6,7 +6,7 @@ import frontend.ast.{BinderId(..), Lit(..), Pat(..)}
 import support.util.{listLen}
 import backend.emit_support.{rngBound}
 import backend.wasm_emit_lines.{gname}
-import backend.wasm_emit_params.{WParam(..), wParamId, zipPats}
+import backend.wasm_emit_params.{WParam(..), wParamId}
 import backend.wasm_emit_prog.{Prog(..)}
 import backend.wasm_emit_gaps.{gapLP, gapOr, ptag}
 import backend.wasm_emit_registry.{typeNameW}
@@ -16,13 +16,13 @@ import backend.wasm_emit_ctors.{
 }
 import backend.wasm_emit_literals.{emitLitRef, floatLitOperands}
 import backend.wasm_emit_switch.{ctorTestW}
+import list.{zip}
 
 -- Each plain parameter copied from its Wasm parameter to its own local, unless it is
 -- named by it already (`clauseParamNames`).
 export
 bindParamAliases : Prog -> List Pat -> List WParam -> List String
-bindParamAliases prog pats params =
-  flatMap (aliasOne prog) (zipPats pats params)
+bindParamAliases prog pats params = flatMap (aliasOne prog) (zip pats params)
 
 aliasOne : Prog -> (Pat, WParam) -> List String
 aliasOne _ (PVar x _ _, a) =
@@ -44,7 +44,7 @@ clausePatCodeEnv : Prog ->
   String ->
   (List String, List String, Env)
 clausePatCodeEnv prog baseEnv pats params clLabel =
-  clausePatGo prog (zipPats pats params) clLabel [] [] baseEnv
+  clausePatGo prog (zip pats params) clLabel [] [] baseEnv
 
 clausePatGo : Prog ->
   List (Pat, WParam) ->

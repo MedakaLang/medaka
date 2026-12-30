@@ -34,7 +34,6 @@ import backend.llvm_symbols.{
   CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..)
 }
 import backend.llvm_text_coverage.{CallModifier(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Route(..)}
 import ir.core_ir.{
   CExpr(..), MethodEvidence(..), givenNames, isGivenRooted, receiverEvidence,
@@ -42,6 +41,7 @@ import ir.core_ir.{
 }
 import ir.call_modes.{callModeFor}
 import support.ordmap.{OrdMap, omInsert, omHasKey}
+import support.util.{listLen}
 
 -- A `CMethod` carries the route the typechecker resolved.  `RKey` names an impl, so
 -- the site is a direct call of that impl's define.  `RDict`, `RDictFwd` and `RProj`
@@ -176,7 +176,7 @@ emitDictValue e env name routes =
     else
       let dictWords = dictWordsOf e env routes
       let lamName = generatedName e LN.GenDictValue name
-      emitDictValDefine e lamName name (lengthS dictWords) valArity
+      emitDictValDefine e lamName name (listLen dictWords) valArity
       emitClosureAlloc e lamName valArity dictWords
   else
     gapE e ("CDict head '" ++ name ++ "' is not a known top-level function")
@@ -267,7 +267,7 @@ emitSharedSlotCall : Emit ->
   String
 emitSharedSlotCall e iface method dictPtr i rest =
   let field = slotFieldWord e iface i
-  let helper = slotCallHelper e (1 + lengthS rest)
+  let helper = slotCallHelper e (1 + listLen rest)
   let r = freshReg e
   let call = wordCall e helper (dictPtr :: field :: rest)
   emit e "  \{r} = \{call} ; slot \{iface}.\{method}"

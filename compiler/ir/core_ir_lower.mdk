@@ -913,16 +913,17 @@ positionsIndex rows = positionsIndexGo rows (PositionsIndex omEmpty omEmpty)
 positionsIndexGo : List ((String, String, String), List Int) ->
   PositionsIndex ->
   PositionsIndex
-positionsIndexGo [] acc = acc
-positionsIndexGo (((ident, iface, m), p) :: rest) acc =
-  positionsIndexGo
-    rest
-    (PositionsIndex
-      (if ident == "" then
-        acc.pxIdentity
-      else
-        insertFirst "\{ident}#\{m}" p acc.pxIdentity)
-      (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+positionsIndexGo rows start =
+  fold
+    (acc ((ident, iface, m), p) =>
+      PositionsIndex
+        (if ident == "" then
+          acc.pxIdentity
+        else
+          insertFirst "\{ident}#\{m}" p acc.pxIdentity)
+        (insertFirst "\{iface}#\{m}" p acc.pxSpelling))
+    start
+    rows
 
 insertFirst : String -> List Int -> OrdMap (List Int) -> OrdMap (List Int)
 insertFirst k p m = match omLookup k m
