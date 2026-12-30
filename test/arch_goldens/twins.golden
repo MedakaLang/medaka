@@ -33,14 +33,12 @@ emitProgramRecord
 emitRangeArray
 emitRangeList
 emitRecordUpdate
-emitStrExtern
+emitSiteLiteral
 emitSwitch
 emitTree
-emitTreeShared
+emitTrmcFn
 emitTuple
 emitU64Bin
-emitU64Kernel
-emitU64Shift
 emitUn
 emitValueCmp
 emitVar

@@ -54,28 +54,27 @@ backend.wasm_demand intOpName "div" spellable	1
 backend.wasm_demand intOpName "mul" spellable	1
 backend.wasm_demand intOpName "sub" spellable	1
 backend.wasm_demand reservedTypeRootName "T_" unspellable	1
-backend.wasm_emit dictLocalName "$ev$\{intToString i}" unspellable	1
-backend.wasm_emit headCtorStructName "C_Cons" unspellable	1
-backend.wasm_emit headCtorStructName "C_Nil" unspellable	1
-backend.wasm_emit intChkName "add" spellable	1
-backend.wasm_emit intChkName "div" spellable	1
-backend.wasm_emit intChkName "mul" spellable	1
-backend.wasm_emit intChkName "sub" spellable	1
-backend.wasm_emit labelName "$" unspellable	1
-backend.wasm_emit patName "_" spellable	1
-backend.wasm_emit projLocalName "$proj$p\{projPathWord path}" unspellable	1
-backend.wasm_emit projLocalName "\{d}$p\{projPathWord path}" unspellable	2
-backend.wasm_emit switchTypeName "List" unspellable	2
-backend.wasm_emit tupleCtorName "Tup" unspellable	1
-backend.wasm_emit valueArithName "add" spellable	1
-backend.wasm_emit valueArithName "div" spellable	1
-backend.wasm_emit valueArithName "mod" spellable	1
-backend.wasm_emit valueArithName "mul" spellable	1
-backend.wasm_emit valueArithName "sub" spellable	1
-backend.wasm_emit valueRelName "ge" spellable	1
-backend.wasm_emit valueRelName "gt" spellable	1
-backend.wasm_emit valueRelName "le" spellable	1
-backend.wasm_emit valueRelName "lt" spellable	1
+backend.wasm_emit_ctors headCtorStructName "C_Cons" unspellable	1
+backend.wasm_emit_ctors headCtorStructName "C_Nil" unspellable	1
+backend.wasm_emit_ctors switchTypeName "List" unspellable	2
+backend.wasm_emit_ctors tupleCtorName "Tup" unspellable	1
+backend.wasm_emit_lines labelName "$" unspellable	1
+backend.wasm_emit_locals dictLocalName "$ev$\{intToString i}" unspellable	1
+backend.wasm_emit_locals projLocalName "$proj$p\{projPathWord path}" unspellable	1
+backend.wasm_emit_locals projLocalName "\{d}$p\{projPathWord path}" unspellable	2
+backend.wasm_emit_prim intChkName "add" spellable	1
+backend.wasm_emit_prim intChkName "div" spellable	1
+backend.wasm_emit_prim intChkName "mul" spellable	1
+backend.wasm_emit_prim intChkName "sub" spellable	1
+backend.wasm_emit_prim valueArithName "add" spellable	1
+backend.wasm_emit_prim valueArithName "div" spellable	1
+backend.wasm_emit_prim valueArithName "mod" spellable	1
+backend.wasm_emit_prim valueArithName "mul" spellable	1
+backend.wasm_emit_prim valueArithName "sub" spellable	1
+backend.wasm_emit_prim valueRelName "ge" spellable	1
+backend.wasm_emit_prim valueRelName "gt" spellable	1
+backend.wasm_emit_prim valueRelName "le" spellable	1
+backend.wasm_emit_prim valueRelName "lt" spellable	1
 backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
 backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
 backend.wasm_symbol_names wasmName "f.init." unspellable	1
