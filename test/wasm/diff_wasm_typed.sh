@@ -250,7 +250,7 @@ for required in \
   'let physical = physicalPlanW plan' \
   'useClos = (physicalPlanW plan).useClos' \
   'let imports = plannedImportLines physical.imports' \
-  'forEachU (registerW emit) (declarePlannedHelpers physical)' \
+  'each (registerW emit) (declarePlannedHelpers physical)' \
   'seedDemandW emit physical.representation' \
   'emitDivZeroGuard (progEmit prog) b.op divisor site' \
   'wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"' \
