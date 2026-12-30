@@ -1,0 +1,101 @@
+-- The pieces of a destination-passing loop that both its header and its leaves name:
+-- parameter slots, block labels, and the spine of a grouped tail call.
+
+import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
+import backend.llvm_emit_state.{Emit}
+import backend.llvm_emit_text.{emit}
+import backend.trmc_analysis.{dispSpineParts}
+import frontend.ast.{Addr(..), Route}
+import ir.core_ir.{CExpr(..)}
+import support.symbol_encoding.{encodeComponent}
+import support.util.{contains}
+
+-- the plan's (b′) groups (`EmitPlan.dispGroups`) and the fn binds they were detected
+-- over.  Installed once per emitProgram; left empty by emitProgramGaps so a prior
+-- program's groups can never leak into the gap-census path.
+
+export
+gDispIsFn : Emit -> String -> Bool
+gDispIsFn e n = isKnownFn e n
+
+-- a top-level function's parameter count, or -1 when [n] names no function: the
+-- contract of wasm's `fnParamCountW` for the shared dispatch-group detection.  A
+-- 0-when-unknown lookup would let a 0-arg call "saturate".
+export
+gDispFnArity : Emit -> String -> Int
+gDispFnArity e n =
+  if isKnownFn e n then
+    optionOr (0 - 1) (definedArity e (CVar n AGlobal))
+  else
+    0 - 1
+
+-- emit the leading (non-last) field values FIRST (left-to-right), then alloc.
+
+-- store the leading fields at their positional offsets (field 0 at +8, …).  The
+-- self-call slot (offset 8*(selfIdx+1)) is left zeroed for the link below.
+
+-- advance the destination to THIS cell's self-call field slot (offset
+-- 8*(selfIdx+1)) — COMPUTED from the field index (F1(b) seam).
+
+-- recompute every recursion arg into a TEMP first (an arg may read an earlier
+-- param), THEN store all temps into the slots, so an in-place store can't clobber
+-- a not-yet-read param within the same iteration.
+
+-- store the recomputed arg operands back into the loop's mutable param slots.
+export
+trmcStoreParamSlots : Emit -> List String -> List String -> Unit
+trmcStoreParamSlots _ [] _ = ()
+trmcStoreParamSlots _ _ [] = ()
+trmcStoreParamSlots e (slot :: slots) (op :: ops) =
+  emit e "  store i64 \{op}, ptr \{slot}"
+  trmcStoreParamSlots e slots ops
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Dispatch-graph (b′) TMC — the LLVM group emit (TMC-parity arc, TRMC-DESIGN
+-- §Phase 3).  The shared detection (backend/trmc_analysis.mdk) finds a family of
+-- mutually tail-calling fns rooted at ONE external entry (the lexer's `scan`
+-- token spine, the offside-rule layout family), whose spine conses bottom in
+-- saturated member calls.  The WasmGC emit keeps members as separate funcs and
+-- loops via `return_call` + per-group dest GLOBALS; LLVM has no `return_call`
+-- and `musttail` demands caller/callee prototype equality — so the whole group
+-- INLINES into the root's single define (and into one more define per entry
+-- member, the detection's v4, entered at that member's block):
+--   • one labeled entry block per member (`gdisp_<member>:`), its body emitted
+--     by the ORDINARY clause machinery (direct tail descent / emitClauseTree)
+--     under a live `e.gDispCtx`, leaves redirected;
+--   • every sanctioned tail edge = recompute the callee's args into fresh regs,
+--     store them into the shared param slots, `br %gdisp_<callee>` — a plain
+--     branch, no call, no musttail (the "heterogeneous member arities" obstacle
+--     that deferred the 2026-06-22 port is moot: there is no cross-define edge);
+--   • the destination is a LOCAL `alloca` seeded to &hole — the Stage-1 protocol
+--     verbatim (no module globals, no first-cell flag; a nested outer call to
+--     the root gets a fresh frame, so re-entrancy is safe by construction);
+--   • a spine-cons leaf links its 1..N Cons cells into *dest in source order
+--     and advances dest through each tail slot before branching to the bottom
+--     callee; a base leaf stores its value into *dest and exits (emitTrmcBase).
+-- A non-entry member emits NO standalone define; the root's public `@mdk_<root>`
+-- and each entry's `@mdk_<entry>` ARE group defines, so external callers and
+-- fn-as-value eta closures over them are untouched.
+
+-- the member's basic-block label inside the group define (member names are
+-- unique within a group; LLVM labels are function-scoped, so two groups may
+-- reuse the scheme).  The name is encoded: a local member's name carries its
+-- module's key, which may be a file path, and `/` is not an LLVM label character.
+export
+gDispLabel : String -> String
+gDispLabel m = "gdisp_" ++ encodeComponent m
+
+-- the shared spine classifier, closed over this emitter's hooks (identical to
+-- what the detection ran, so emit and detection agree leaf-by-leaf).
+export
+gDispSpine : Emit ->
+  List String ->
+  CExpr ->
+  Option (List CExpr, String, List Route, List CExpr)
+gDispSpine e members ex =
+  dispSpineParts
+    (n => canonFnName e n)
+    (n => gDispIsFn e n)
+    (n => gDispFnArity e n)
+    (f => contains f members)
+    ex
