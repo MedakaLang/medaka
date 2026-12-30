@@ -19,6 +19,7 @@ import tools.lint_rule_option_eliminators as OptionEliminators
 import tools.lint_rule_eager_default as EagerDefault
 import tools.lint_rule_orelse_staircase as OrElseStaircase
 import tools.lint_rule_clause_map as ClauseMap
+import tools.lint_rule_list_recursion as ListRecursion
 import tools.lint_rule_internal_tuple_result as TupleResult
 import tools.lint_rule_internal_adjacent_bools as AdjacentBools
 import tools.lint_rule_internal_test_bool_literal_equal as TestBoolLiteralEqual
@@ -109,6 +110,7 @@ perFileRules = [
   CloneType.rule,
   ParamClump.rule,
   ClauseMap.rule,
+  ListRecursion.rule,
   TupleResult.rule,
   AdjacentBools.rule,
   DuplicateBodySameFile.rule,

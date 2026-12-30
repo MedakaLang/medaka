@@ -41,6 +41,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
 | [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
+| [`rule-list-recursion`](#rule-list-recursion) | universal | complexity | gated | not-fixable | file |
 | [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | gated | not-fixable | file |
 | [`rule-adjacent-bools`](#rule-adjacent-bools) | internal | complexity | gated | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
@@ -584,6 +585,24 @@ Before:
   go (x :: xs) = f x :: go xs
 After:
   map f
+```
+
+## rule-list-recursion
+
+recursion over a list is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call it
+
+A top-level function with one clause for the empty list and one for `x :: xs`, whose self-call changes nothing but the list, is a library function with its argument written into the body. The library's name says what the loop does before a reader has checked the recursion. The names found are `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` and `zipWith`; `rule-clause-map` finds a `map` whose step is one call on the element (`f x :: go xs`), and this rule finds the others. `sum` with an expression for each element is `sum (map f xs)`.
+
+A function is not reported when its step clause matches only some elements, when the self-call changes another argument besides the list (except the one accumulator of a `fold`), when the tail is used outside the self-call, when a branch does two self-calls, or when the module itself defines the function that would be suggested. A local `go` is not looked at.
+
+```
+Before:
+  openGates _ [] = []
+  openGates rows (g :: gs)
+    | isClosed g rows = openGates rows gs
+    | otherwise = g :: openGates rows gs
+After:
+  openGates rows gs = filter (g => not (isClosed g rows)) gs
 ```
 
 ## rule-tuple-result
