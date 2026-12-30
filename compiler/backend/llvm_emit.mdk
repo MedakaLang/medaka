@@ -95,7 +95,7 @@ import backend.emit_plan.{
 }
 import backend.emit_support.{
   bindNameMap, moduleInitBinds, isFallthroughSentinel, appParts, appSourceLoc,
-  siteLiteralLoc, isExactCall, isTailCall, nthArm, bindingOrigin
+  siteLiteralLoc, isExactCall, isTailCall, bindingOrigin
 }
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{LlvmFamily(..), llvmFamily}
@@ -167,6 +167,7 @@ import backend.llvm_emit_literals.{
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
 }
+import backend.llvm_emit_or_arms.{leafArm, orJoinEdge, orPhis, emitArmWord}
 import backend.llvm_emit_params.{
   selfFnParamNames, implParamDecls, argParam, closParam, clauseParamName,
   clauseParamPrefix, implParamEnv, tagToLTy, implParamEnvByPos, patPosTys,
@@ -206,7 +207,7 @@ import backend.llvm_emit_state.{
   TailDefine(..), ClauseReturn(..), PackageCallbacks(..), Emit(..), bufRef,
   lamsRef, emitHalfWhole, emitHalfPrelude, emitHalfProgram, packageMode,
   libraryHalf, toldBinding, unitMode, withForeignRaw, hiddenBind, ImplGroup(..),
-  OrScope(..), OrJoin(..), isOwnClosure, tailDefineSym, tailDefineRet,
+  OrScope(..), OrJoin, isOwnClosure, tailDefineSym, tailDefineRet,
   VmRegistration(..)
 }
 import backend.llvm_emit_static_types.{
@@ -5425,24 +5426,6 @@ emitGuardedArm e env roots arms occs pat guards body share fail slot endL ftL rt
   emit e (failL ++ ":")
   emitTree e env roots arms occs slot endL ftL rty fail
 
--- Arm [i]'s pattern, guards and body, and the arm whose join block its leaves
--- branch to when its body is shared.  A `CArmAlt`'s body is its owner's.
-leafArm : Emit ->
-  List CArm ->
-  Int ->
-  Option (Pat, List CGuard, CExpr, Option Int)
-leafArm e arms i = match nthArm arms i
-  Some (CArm pat guards body) => Some (pat, guards, body, sharedOwner e i)
-  Some (CArmAlt pat guards owner) => match nthArm arms owner
-    Some (CArm _ _ body) => Some (pat, guards, body, Some owner)
-    _ => None
-  None => None
-
-sharedOwner : Emit -> Int -> Option Int
-sharedOwner e i = do
-  sc <- !e.orScope
-  if omHasKey (intToString i) sc.osOwners then Some i else None
-
 -- [arms]' tree, under a scope of its own: a tree nested in one of its bodies
 -- must not read the outer tree's shared arms.
 emitTreeShared : Emit ->
@@ -5468,77 +5451,6 @@ emitTreeShared e env roots arms occs slot endL ftL rty tree =
   e.orScope := saved
   each (emitOrJoin e slot endL rty) joins
 
--- A shared arm's leaf: [env2] is the tree's [env] with the candidate's
--- variables bound.  Branch to the owner's join block through a fresh edge block.
--- The edge's operands follow the owner's variable order, looked up by name: an
--- alternative may bind the same names in another order (`L x y | R y x`), and
--- the join's phis take operand k as the owner's k-th variable.
-orJoinEdge : Emit ->
-  OrdMap (String, LTy) ->
-  OrdMap (String, LTy) ->
-  List CArm ->
-  Int ->
-  CExpr ->
-  Unit
-orJoinEdge e env env2 arms owner body = match !e.orScope
-  Some sc =>
-    let names = orOwnerVars arms owner
-    let bound = map (orBound e env2) names
-    let edge = "oredge" ++ intToString (freshLocal e)
-    emit e ("  br label %" ++ edge)
-    emit e (edge ++ ":")
-    let (joins, label) =
-      addOrEdge e sc.osJoins owner names bound env body (edge, map fst bound)
-    let sc2 = { sc | osJoins = joins }
-    e.orScope := Some sc2
-    emit e ("  br label %" ++ label)
-  None => gapU e "or-pattern candidate leaf outside its decision tree"
-
-orBound : Emit -> OrdMap (String, LTy) -> String -> (String, LTy)
-orBound e env x = match omLookup x env
-  Some b => b
-  None =>
-    gapU e "or-pattern candidate leaves `\{x}` unbound"
-    ("0", LTUnknown)
-
--- The variables arm [owner]'s pattern and guards bind, in binding order.
-orOwnerVars : List CArm -> Int -> List String
-orOwnerVars arms owner = match nthArm arms owner
-  Some (CArm pat guards _) => patBinders pat ++ flatMap guardBinders guards
-  _ => []
-
--- [joins] with the edge added to [owner]'s block, opening the block on its first
--- edge, and the block's label.
-addOrEdge : Emit ->
-  List OrJoin ->
-  Int ->
-  List String ->
-  List (String, LTy) ->
-  OrdMap (String, LTy) ->
-  CExpr ->
-  (String, List String) ->
-  (List OrJoin, String)
-addOrEdge e js0 owner names bound env body edge = go js0
-  where
-    go [] =
-      let label = "orjoin" ++ intToString (freshLocal e)
-      let j = OrJoin {
-        ojOwner = owner,
-        ojLabel = label,
-        ojNames = names,
-        ojTys = map snd bound,
-        ojEnv = env,
-        ojBody = body,
-        ojEdges = [edge],
-      }
-      ([j], label)
-    go (j :: rest)
-      | j.ojOwner == owner =
-        ({ j | ojEdges = edge :: j.ojEdges } :: rest, j.ojLabel)
-      | otherwise =
-        let (rest2, label) = go rest
-        (j :: rest2, label)
-
 -- A join block: one `phi` per variable over the block's edges, then the body.
 emitOrJoin : Emit -> String -> String -> Ref LTy -> OrJoin -> Unit
 emitOrJoin e slot endL rty j =
@@ -5546,33 +5458,6 @@ emitOrJoin e slot endL rty j =
   let edges = reverseL j.ojEdges
   let env = orPhis e edges 0 (zip j.ojNames j.ojTys) j.ojEnv
   emitLeafBody e env j.ojBody slot endL rty
-
-orPhis : Emit ->
-  List (String, List String) ->
-  Int ->
-  List (String, LTy) ->
-  OrdMap (String, LTy) ->
-  OrdMap (String, LTy)
-orPhis e edges k0 xs0 env0 = go k0 xs0 env0
-  where
-    go _ [] env = env
-    go k ((name, ty) :: rest) env =
-      let r = freshReg e
-      let incoming =
-        joinWith
-          ", "
-          (map (ed => "[ \{orOperand e k (snd ed)}, %\{fst ed} ]") edges)
-      emit e "  \{r} = phi i64 \{incoming}"
-      go (k + 1) rest (omInsert name (r, ty) env)
-
--- Edge operands are built one per owner variable, so k is always in range; an
--- out-of-range k reports a gap rather than emitting a bogus phi operand.
-orOperand : Emit -> Int -> List String -> String
-orOperand _ 0 (w :: _) = w
-orOperand e k (_ :: ws) = orOperand e (k - 1) ws
-orOperand e _ [] =
-  gapU e "or-pattern join edge has fewer operands than variables"
-  "0"
 
 -- A tail-position arm can return directly from the enclosing native function
 -- or hand its final callback to the VM. Value-position arms join at endL.
@@ -5600,13 +5485,6 @@ emitArmValue : Emit ->
   Unit
 emitArmValue e env body slot endL rty =
   emitArmWord e (emitExpr e env body) slot endL rty
-
--- store an arm's already-emitted value into `slot` and join at `endL`.
-emitArmWord : Emit -> (String, LTy) -> String -> String -> Ref LTy -> Unit
-emitArmWord e (bv, bty) slot endL rty =
-  rty := bty
-  emit e "  store i64 \{bv}, ptr \{slot}"
-  emit e ("  br label %" ++ endL)
 
 -- A nested decision shares the outer result slot. Prefix bindings and block
 -- statements run in value position before their final expression.
