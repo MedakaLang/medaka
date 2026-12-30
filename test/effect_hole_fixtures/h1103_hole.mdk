@@ -1,0 +1,12 @@
+-- MedakaLang/medaka#1103: a label written before a row variable was dropped when
+-- both rows named the same variable.
+launderArrow : (Unit -> <Stdout | e> Unit) -> (Unit -> <e> Unit)
+launderArrow f = f
+
+shout : Unit -> <Stdout> Unit
+shout u = putStr "SMUGGLED "
+
+quiet : Unit -> Unit
+quiet = launderArrow shout
+
+main = println (quiet ())

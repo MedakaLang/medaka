@@ -1,0 +1,11 @@
+-- The control of MedakaLang/medaka#1103: the result arrow keeps `Stdout`.
+keepArrow : (Unit -> <Stdout | e> Unit) -> (Unit -> <Stdout | e> Unit)
+keepArrow f = f
+
+shout : Unit -> <Stdout> Unit
+shout u = putStr "KEPT "
+
+loud : Unit -> <Stdout> Unit
+loud = keepArrow shout
+
+main = println (loud ())

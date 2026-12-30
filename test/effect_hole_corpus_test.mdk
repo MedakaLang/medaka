@@ -1,0 +1,141 @@
+{- | The hole corpus of the effects formalization
+   (`docs/design/EFFECTS-FORMALIZATION-DESIGN.md`, section 4.1).
+
+   `test/effect_hole_fixtures/INDEX.tsv` lists every historical hole in the
+   effect rules. A row with a Medaka side names a pair of programs: the hole,
+   which the compiler must refuse with the row's diagnostic code, and a
+   control that differs in one place and must check clean. A row with a core
+   side has an entry in `formal/effect-core/EffectCore/Corpus.lean`, which the
+   Lean build holds to the same two verdicts.
+
+   Runs under `medaka test --native`: it spawns `medaka`. -}
+
+import char.{isDigit}
+import fs.{listDir}
+import list.{sort}
+import string.{contains, lines, split, startsWith, stripPrefix, takeWhile}
+import test.{Expectation, expectAtLeast, expectEach, expectEqual, fail, pass}
+import test_process.{boundedVerb, medakaBin, underRoot}
+
+dirRel : String
+dirRel = "test/effect_hole_fixtures"
+
+corpusRel : String
+corpusRel = "formal/effect-core/EffectCore/Corpus.lean"
+
+-- The holes of the first two rows of section 2.2 of the design.
+historicalHoles : Int
+historicalHoles = 39
+
+data Hole = Hole { issue : String, core : String, stem : String, code : String }
+
+-- The rows of the index. Its first line is the heading; any other line that is
+-- not six fields is an error, so a row cannot drop out of the sweep unseen.
+holesOf : String -> Result String (List Hole)
+holesOf text =
+  traverse holeOf (filter (l => l /= "" && not (startsWith "#" l)) (lines text))
+
+holeOf : String -> Result String Hole
+holeOf line = match split "\t" line
+  [issue, _, core, stem, code, _] =>
+    Ok Hole { issue = issue, core = core, stem = stem, code = code }
+  _ => Err "a row of INDEX.tsv is not six fields: \{debug line}"
+
+index : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List Hole)
+index _ = match readFile (underRoot "\{dirRel}/INDEX.tsv")
+  Err e => Err "cannot read INDEX.tsv: \{e}"
+  Ok text => holesOf text
+
+withIndex : (List Hole -> <e> Expectation) ->
+  <FileRead, Env "MEDAKA_ROOT" | e> Expectation
+withIndex check = match index ()
+  Err e => fail e
+  Ok holes => check holes
+
+hasMedaka : Hole -> Bool
+hasMedaka h = h.stem /= "-"
+
+checked : String ->
+  <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Result String (Int, String, String)
+checked name = boundedVerb (medakaBin ()) [
+  "check",
+  "--json",
+  underRoot "\{dirRel}/\{name}.mdk",
+]
+
+-- The hole of a row is refused with the row's code.
+refused : Hole -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+refused h = match checked "\{h.stem}_hole"
+  Err e => fail e
+  Ok (0, out, _) => fail "the hole is accepted: \{out}"
+  Ok (_, out, err) =>
+    if contains "\"code\":\"\{h.code}\"" out then
+      pass
+    else
+      fail "refused, but not with \{h.code}: \{out}\{err}"
+
+-- The control of a row checks with no diagnostic.
+accepted : Hole -> <Exec, Env "MEDAKA_ROOT", Env "MEDAKA"> Expectation
+accepted h = match checked "\{h.stem}_control"
+  Err e => fail e
+  Ok (0, out, _) =>
+    if contains "\"diagnostics\":[]" out then
+      pass
+    else
+      fail "the control has a diagnostic: \{out}"
+  Ok (code, out, err) =>
+    fail "the control is refused (exit \{code}): \{out}\{err}"
+
+-- The issue number of a line of the Lean corpus that opens an entry.
+coreIssue : String -> Option String
+coreIssue line = match split "issue := " line
+  [_, rest] => match takeWhile isDigit rest
+    "" => None
+    digits => Some digits
+  _ => None
+
+coreIssues : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
+coreIssues _ = match readFile (underRoot corpusRel)
+  Err e => Err "cannot read \{corpusRel}: \{e}"
+  Ok text => Ok (sort (filterMap coreIssue (lines text)))
+
+test "the index lists every historical hole" =
+  withIndex (holes => expectAtLeast historicalHoles (length holes))
+
+test "the compiler refuses each hole with its code" = withIndex (holes =>
+  expectEach (map (h => ("#\{h.issue}", refused h)) (filter hasMedaka holes)))
+
+test "the compiler accepts each control" = withIndex (holes =>
+  expectEach (map (h => ("#\{h.issue}", accepted h)) (filter hasMedaka holes)))
+
+test "the directory holds the programs the index names and no other" = withIndex
+  (holes => match listDir (underRoot dirRel)
+    Err e => fail "cannot list \{dirRel}: \{e}"
+    Ok names =>
+      expectEqual
+        (sort
+          ("INDEX.tsv"
+            :: flatMap
+              (h => ["\{h.stem}_hole.mdk", "\{h.stem}_control.mdk"])
+              (filter hasMedaka holes)))
+        (sort names))
+
+test "the Lean corpus has an entry for each row with a core side, and no other" = withIndex
+  (holes => match coreIssues ()
+    Err e => fail e
+    Ok entries =>
+      expectEqual
+        (sort (map (h => h.issue) (filter (h => h.core == "yes") holes)))
+        entries)
+
+test "a row that stands for another names a row with a core side" = withIndex
+  (holes =>
+    expectEqual
+      []
+      (filter
+          (h => match stripPrefix "as:" h.core
+            None => False
+            Some other =>
+              not (any (o => o.issue == other && o.core == "yes") holes))
+          holes
+        |> map (h => h.issue)))

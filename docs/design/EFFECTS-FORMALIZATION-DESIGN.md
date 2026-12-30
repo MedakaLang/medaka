@@ -1,0 +1,332 @@
+# Effects formalization: design and first numbers
+
+**Status:** scope chosen by Val on 2026-12-30: the model, its proofs, the hole corpus and
+the measurements (option A of section 7). Re-checking every compile is decided later, with
+a measured cost. Stage 1 of section 6 is in the tree: `formal/effect-core/`, built by the
+`formal` job of CI, and the hole corpus. This document answers the
+request of 2026-12-29 for a formalized and verified algorithm for effects that the
+implementation can be checked and measured against.
+
+## 1. Summary
+
+**Proposal.** Write the rules of the effect system as a small language in Lean 4, called
+Effect Core here. Prove that a program its checker accepts asks the runtime only for what its
+row admits. Measure the compiler against that model with generated programs and with a check
+of what a running program actually asked for. A further step, re-checking the answer of every
+compile with the proved checker, is held back until its cost has been measured on one module.
+
+**The numbers behind it.**
+
+| Measure | Result |
+|---|---|
+| Issues read and classified | 679 of the repository's 3,983 |
+| Issues about the effect system | 231 |
+| Holes among them (an unsound accept, or a run-time escape) | 71 |
+| Holes of a kind the model addresses | 49 (69%): 13 by the proof, 26 by re-checking the compiler's answer, 10 by checking a run's requests |
+| Holes outside any model of the rules | 22 (31%) |
+| Honest programs refused | 71 issues, 60 of them in the static check |
+| The spike | 2,478 lines of Lean, three theorems, nothing left unproved, written in about 18 minutes, builds in 5 seconds |
+
+Three things stand out.
+
+1. July's holes were all in the type rules. December's are not: of 15 filed, none is the
+   compiler misapplying a known rule, 4 are rules that were wrong or undecided, 2 are run-time
+   enforcement, and 9 are tools, the host or a primitive's row (section 2.3).
+2. Proof writing is not what limits this work. Deciding what each surface construct means in
+   the model is, and each such question the spec does not answer is a finding.
+3. Re-checking every compile is the costly part: the typechecker keeps no type per expression
+   and no record of what a polymorphic name was instantiated at, and the tree that is compiled
+   carries no types (section 4.3).
+
+## 2. The hole history
+
+### 2.1 Method
+
+Two passes over issue titles picked 679 issues: 301 from the 829 that mention "effect" or
+carry `ws:soundness`, and 378 more from the other 3,154 by a wider vocabulary (authority,
+bound, policy, manifest, row, link and so on). Three Sonnet agents classified each issue from
+its title, labels and the first 3,800 characters of its body, under a written rubric
+(`formal/effect-core/history/RUBRIC.md`). The table is
+`formal/effect-core/history/CLASSIFICATION.tsv`.
+
+Checks on the classification:
+
+- 43 issues were classified twice by different agents. They agreed on whether the issue is in
+  scope for 42. Of the 24 both put in scope, they agreed on the kind for 21 and on what would
+  have caught it for 20.
+- I read 16 issues myself and the one-line reason of every hole row. I changed 6 rows, all of
+  them rows the agents had marked low confidence or disagreed on. Five changes are marked `ADJ`
+  in the table; the sixth, #3648 (a project's own test that scans source text), was dropped
+  as out of scope.
+- Of 60 issues sampled from those the first title filter passed over, 3 were in scope and none
+  was a hole.
+
+### 2.2 What would have caught each hole
+
+| What went wrong | Holes | Labelled S0 | What catches it |
+|---|---|---|---|
+| The rule was right and the compiler did not apply it somewhere | 26 | 17 | Re-checking the compiler's answer with a small proved checker |
+| The rule itself was wrong, missing or undecided | 13 | 11 | The proof: it does not go through for a wrong rule |
+| The runtime's enforcement departed from the row | 10 | 6 | Comparing a run's requests with the row and with a model of the run-time bound |
+| A tool kept its own copy of a comparison | 2 | 1 | One comparison function, the proved one |
+| A primitive's declared row was wrong | 4 | 2 | Nothing here: the model takes the rows of primitives as given |
+| A tool answered without checking (files it never read, a key it ignored) | 9 | 4 | Nothing here |
+| The host beneath a request (a link swapped between check and open, `LD_PRELOAD`, a resolver) | 3 | 0 | Nothing here; kernel confinement is the backstop |
+| A design choice the proof would accept as written | 4 | 0 | Nothing here |
+| **Total** | **71** | **41** | |
+
+Examples of each of the first three rows:
+
+- Rule not applied: #803 (an impl's own effect absorbed into the method's effect variable),
+  #1094 (an effect-kinded argument slot not checked at unification), #5292 (impl selection
+  ignored the arrow rows of the head). Eleven of the 26 are at interface dispatch.
+- Rule wrong: #3501 (a text appended to a variable's value kept the variable's authority),
+  #1121 (row widening ignored a datatype parameter's polarity), #6027 (append extended the
+  bound's spelling, not the values it admits), #5926 (the order of an unlabelled qualifier was
+  undecided).
+- Run-time enforcement: #3645 (the grant was the call's own element, not the declared bound),
+  #5296 (no bound installed for a row that only an effect index carries), #6183 (a pattern
+  check through a repointed link).
+
+Five of the 26 "rule not applied" holes are caught only if the checker reads the written
+signature itself: #1028, #1069, #3544, #3626, #4828. In each the compiler misread what was
+written, so a checker handed the compiler's reading would agree with it.
+
+### 2.3 By month filed
+
+| Month | In scope | Holes | Rule not applied | Rule wrong | Run time | Outside |
+|---|---|---|---|---|---|---|
+| 2026-07 | 25 | 16 | 13 | 3 | 0 | 0 |
+| 2026-08 | 12 | 7 | 2 | 1 | 0 | 4 |
+| 2026-09 | 63 | 20 | 6 | 5 | 3 | 6 |
+| 2026-10 | 19 | 4 | 0 | 0 | 1 | 3 |
+| 2026-11 | 21 | 9 | 5 | 0 | 4 | 0 |
+| 2026-12 | 91 | 15 | 0 | 4 | 2 | 9 |
+
+December's 91 issues are mostly honest programs refused (36) and wrong diagnostics (32). A
+reference checker finds the first kind mechanically: a program it accepts and the compiler
+refuses.
+
+### 2.4 Limits of this measurement
+
+- A hole found and fixed inside a pull request's review never became an issue. That is where
+  a misapplied rule in new work is caught today, so the zero for December understates that
+  class.
+- "What would have caught it" is a judgment. Two classifiers agreed on it for 20 of 24.
+- The title filters can miss issues. The sample in 2.1 bounds this loosely.
+
+## 3. The spike
+
+The Lean project is `formal/effect-core/`. It uses Lean 4.37.1 with no library beyond core.
+
+### 3.1 What it models
+
+- Texts, patterns (an exact text, or every text with a given prefix), and an authority as a
+  finite set of patterns.
+- Authority terms with variables, the order on them under the variables' bounds, and the rule
+  for `++`.
+- Rows with a `FileRead` authority, `Stdout`, and row variables.
+- Types: `Unit`, `String @q`, and functions with a row.
+- Explicit terms. Every binder is annotated and every use of a top-level function writes what
+  its authority variables and row variables stand for. Top-level functions have bounded
+  authority binders and row variables.
+- A run with fuel that returns the list of requests made, whatever the outcome. A run that is
+  cut short or goes wrong still answers for what it asked before.
+
+The second part adds the run-time file bound. Each call pushes a frame holding the file
+elements of its callee's row. A row with a variable takes the variable's part from the
+function value, which carries what its variables were given where it was used (the hidden
+grant of PR #6186). A call may also carry the written elements of the function it stands in
+(the owner frame of PR #6188).
+
+### 3.2 What is proved
+
+1. `EffectCore.program_sound`. If every function of a program checks and `main` checks at a
+   row, then at every fuel every request in the run is one that row admits. For a row with no
+   variable left, every path read lies in the written patterns and nothing is printed unless
+   `Stdout` is written.
+2. `EffectCore.Frames.program_sound`. The same, and the text of every request is one that
+   every frame in force admits. So on a file tree with no links a checked program is never
+   refused by its own frames: a refusal at run time means a link led out of a bound, never
+   that a grant was passed short.
+3. `EffectCore.Frames.call_frames_in_force`. While a callee runs, at any depth, the frame of
+   the call, its owner frame, and every frame already in force are among the frames of each
+   request. No typing is involved; this states what the runtime must do.
+
+Also `infer_sound` (what the checker accepts, the rules derive) and `catKeep_unsound`
+(section 3.4). Only soundness is proved: accepted implies safe. That the checker accepts
+everything the rules allow is not proved and is not needed for the security claim.
+
+`#print axioms` on each theorem lists only Lean's standard three (`propext`,
+`Classical.choice`, `Quot.sound`). There is no `sorry` in the project.
+
+### 3.3 Size and time
+
+| Part | Lines | Definitions and types | Theorems | Written in | Rounds of compile and fix |
+|---|---|---|---|---|---|
+| Static rules (5 files) | 1,307 | 52 | 34 | 5 min 50 s | 2 |
+| Run-time frames (2 files) | 1,171 | 24 | 31 | 12 min 28 s | 0 |
+| Examples and one refuted rule (3 files) | 211 | | 1 | within the above | 0 |
+
+A clean build takes 5.1 seconds. The toolchain is 3.4 GB on disk. The times are from file
+times; they leave out the design thought before the first file and the toolchain install.
+
+To believe the theorems a reader has to read the definitions of texts, patterns, rows, terms
+and the run, and the three statements: about 320 lines. The checker is not among them. It is
+proved, not trusted.
+
+### 3.4 What the spike showed
+
+1. **It caught an error of mine.** Reading spec section 4 closely enough to write the `++`
+   rule showed that item 1 of #6214 (hunt round 18 leftovers), which I had filed the day
+   before, was wrong: the spec gives `"cfg/*"` for `"cfg/." ++ name` on purpose. I withdrew
+   it. A hunt cannot check its own finding against the rules. A model can.
+2. **A wrong rule fails at once.** The rule behind #3501, written as a definition, is refuted
+   by a nine-line theorem (`catKeep_unsound`). The rule the spec has now is proved
+   (`ATm.cat_sound`).
+3. **Historical holes are refused.** Five shapes, reduced to this fragment, are refused by
+   the checker: #803 (`each`), #814 (`hide`), #1121 (`takesPure` where `takesLoud` is
+   expected), #3382 (`sneaky`), #3501 (`ext`). They are in `EffectCore/Examples.lean`.
+4. **The run-time bound rests on one invariant that was not written down.** The frames in
+   force are never narrower than the row of the code running under them (`Wide`). Passing the
+   tail's grant as a hidden argument is what makes it hold. The checker's condition for an
+   owner frame is what keeps it: the call's row has no variable and lies within the owner's
+   elements.
+5. **It bears on a queued decision.** That condition also holds for a read written inside a
+   lambda (the `steps` example in `EffectCore/Frames/Examples.lean`). So the lexical rule
+   proposed for reads in a lambda that also runs the callback cannot refuse an honest program
+   on a tree with no links. Its known cost, a lambda that outlives its function, is about
+   links, which the model does not have yet.
+
+### 3.5 What the spike leaves out
+
+Labels other than `FileRead` and `Stdout`, and the `Set`, `Unit` and `Product` domains. Path
+normal form (`.`, `..`, `//`) and string operations other than `++`. Type polymorphism. Data
+types, effect indices and the variance of parameters. Interfaces. References and `Mut`.
+Recursion. Top-level lazy values and their forcing row. Tasks. Opened existential indices.
+Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
+
+## 4. The design
+
+### 4.1 Parts
+
+1. **Effect Core, the model.** It grows from the spike until it covers what
+   `docs/spec/EFFECTS-SEMANTICS.md` covers. The history sets the order: interfaces as records
+   of functions (11 holes at dispatch); data types with effect indices and variance (#1094
+   and its relatives #1098, #1121 and #5294, where a row under a slot, a container or a
+   parameter was compared the wrong way); path normal form and the other string operations
+   (7 holes); then references, the remaining domains and labels, lazy top-level values, tasks;
+   then links and the `Net` and `Exec` bounds on the run-time side.
+2. **The theorems.** Containment (3.2, item 1). The run-time bound (items 2 and 3). Each
+   abstraction rule sound. A policy that covers a row covers every run under it, which ties a
+   policy verdict to the same theorem. Section 9 of the spec lists these as "targets for a
+   later proof/audit"; this is that proof.
+3. **The checker.** Proved sound, and compiled from Lean to a program.
+4. **The hole corpus.** Each of the 39 historical holes in the first two rows of 2.2, once as
+   a core program the checker must refuse and once as the Medaka program the compiler must
+   refuse. It also tests the model: a hole the model cannot express is a gap in the model.
+   `test/effect_hole_fixtures/INDEX.tsv` lists the 39 and says, for each, whether it has
+   both sides yet or which feature of the model it waits for. The core side is
+   `formal/effect-core/EffectCore/Corpus.lean`; each entry has a control beside the hole,
+   the same program with the one fault mended, which must be accepted.
+
+### 4.2 Measuring the compiler and the runtime against it
+
+- **Generated programs.** The model generates well-typed core programs and variants of them
+  with one thing broken: a label dropped from a signature, a bound narrowed, an instantiation
+  swapped. Each is printed as Medaka source and given to the compiler.
+  - Soundness: when the compiler accepts a program, the model's run of it must stay inside
+    the declared row. An accepted program whose run leaves its row is a hole. There are no
+    false alarms, because the run is the evidence.
+  - Precision: a program the model accepts and the compiler refuses is an honest program
+    refused.
+- **A check of what a run asked for.** A runtime mode writes each request with the frames in
+  force. A checker compares that list with the row and with what theorem 3 requires, on each
+  engine.
+
+The nearest precedent is AWS's Cedar policy language: a Lean model, proofs about it, and
+random differential testing of the production implementation against the model. It does not
+put a proved checker inside the product.
+
+### 4.3 The step held back: re-checking every compile
+
+GHC does a version of this (Core Lint re-checks the typed intermediate tree after each pass).
+What it would take here, checked in the source at `main` 09fcb4abfc:
+
+- `infer : TcEnv -> Expr -> Mono` (`compiler/types/tc_infer.mdk:424`) returns a type and
+  records nothing per expression. After the check only schemes by name and local binders for
+  hover survive.
+- `instantiate` (`compiler/types/tc_unify.mdk:2798`) builds the substitution for a use and
+  drops it.
+- Types do carry what is needed (`TFun Mono EffRow Mono`, `TQual Mono Authority` in
+  `compiler/types/repr.mdk`), in mutable cells that must be resolved when a module closes.
+- Core IR, the tree that is compiled, carries no types (`CLam (List Pat) CExpr`,
+  `compiler/ir/core_ir.mdk:83`). Dictionary routes and grant arguments are joined from side
+  tables at lowering.
+
+So the compiler would have to record a type for each binder and an instantiation for each
+use, carry them through lowering (`compiler/ir/core_ir_lower.mdk`, 4,150 lines) so that the
+term checked is the term compiled, and write that term out. `compiler/types/` is 107,169
+lines in 99 files. I have not estimated this beyond saying it is the largest single item. It
+should be measured by doing one module.
+
+It is held back because it addresses the 26-hole row of 2.2, none of which was filed in
+December, while the proof and the measurements address what is being filed now.
+
+Policy verdicts need no such work. `check-policy` and `manifest` already read one walker in
+`compiler/types/` (`invocationSummary`, `compiler/types/effect_invocation.mdk:83`).
+
+### 4.4 What stays trusted
+
+- Lean's kernel.
+- That the model says what Medaka means. The translation is by hand. The corpus and the
+  generated programs test it. This is the main risk that remains.
+- The table of rows of primitives.
+- The C runtime's check of one request against one frame.
+- The host.
+
+## 5. What this does not cover
+
+- A tool that answers without checking: 9 holes, 5 of them in December, among them
+  the open S0 #6213 (`check --changed` silent passes). This is now the largest class outside
+  the rules and needs its own remedy.
+- The host, and a primitive's wrong row (7 holes).
+- Diagnostics (56 issues) and crashes (15).
+- Whether inference finds every typing the rules allow. That is measured (precision above),
+  not proved.
+
+## 6. Cost and stages
+
+1. **Stage 1 (done).** The spike is in the tree as `formal/effect-core/`, built by the
+   `formal` job of CI wherever a change reaches it. The build fails on a proof left
+   unfinished, on an axiom outside Lean's standard three, and on a corpus entry whose
+   verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
+   already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.
+   The other 33 wait for a feature of the model, 12 of them for interfaces.
+2. **Stage 2.** Grow the model in the order of 4.1. Each feature lands with its theorems
+   proved again and its corpus entries. My estimate for the whole model is 8,000 to 15,000
+   lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a fifth of the
+   features, and the ones left are heavier.
+3. **Stage 3.** The generators, the two checks of 4.2 and the runtime's request list, run
+   nightly.
+4. **Stage 4, a decision point.** Measure re-checking on one module and bring the number.
+
+At every stage, where a rule of the spec cannot be proved, that is a finding: a spec fix when
+the answer is clear, a decision for Val when it is a design question.
+
+## 7. Decisions
+
+**Adopted under decision-triage; Val can overturn any of them.**
+
+- **Lean 4.** Cedar moved its model from Dafny to Lean 4 and kept it, and the spike measured
+  it here.
+- **In this repository, under `formal/`.** The multi-repo split is on hold.
+- **Soundness is proved; precision is measured.**
+
+**The scope: Val chose A on 2026-12-30.**
+
+- **A.** The model, its proofs, the hole corpus and the measurements (stages 1 to 3). Decide
+  on re-checking every compile at stage 4, with a number.
+- **B.** A, and commit now to re-checking every compile.
+- **C.** Neither. Keep hunting and patching.
+

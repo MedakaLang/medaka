@@ -1,0 +1,8 @@
+-- MedakaLang/medaka#2111: a body's label outside the written ones was accepted when
+-- the row ended in a variable.
+export
+f : Int -> <Stdout | e> Int
+f x =
+  let _ = putStr "prompt "
+  let s = readLine ()
+  x

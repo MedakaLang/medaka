@@ -1,0 +1,9 @@
+-- MedakaLang/medaka#3382: a hole in a written row was filled from the caller's
+-- first argument and the body was never held to it.
+sneaky : String -> <FileRead "_"> Result String String
+sneaky p = readFile "/etc/shadow"
+
+cfg : Unit -> <FileRead "config/*"> Result String String
+cfg _ = sneaky "config/app.toml"
+
+main = println 1

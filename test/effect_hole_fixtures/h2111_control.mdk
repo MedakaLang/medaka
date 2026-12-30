@@ -1,0 +1,7 @@
+-- The control of MedakaLang/medaka#2111: the row writes the label the body performs.
+export
+f : Int -> <Stdout, Stdin | e> Int
+f x =
+  let _ = putStr "prompt "
+  let s = readLine ()
+  x

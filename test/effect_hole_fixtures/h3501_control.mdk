@@ -1,0 +1,8 @@
+-- The control of MedakaLang/medaka#3501: the body reads `p` itself.
+readUnder : (p : String) -> String -> <FileRead p> Result String String
+readUnder p suffix = readFile p
+
+onlyApp : Unit -> <FileRead "cfg/app.toml"> Result String String
+onlyApp _ = readUnder "cfg/app.toml" ".bak"
+
+main = println (onlyApp ())
