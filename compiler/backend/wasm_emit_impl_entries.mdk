@@ -8,7 +8,7 @@ import ir.core_ir.{
   MethodEvidence(..), entryTag, leadingDictParams, receiverEvidence
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{filterList, lenKey, listLen, maxI, reverseL}
+import support.util.{lenKey, listLen, maxI, reverseL}
 import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.emit_plan.{MethodSlot(..), SlotCallee(..), indexImplEntries}
 

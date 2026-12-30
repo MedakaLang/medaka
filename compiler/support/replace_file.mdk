@@ -6,9 +6,7 @@
 -- A symbolic link is followed: the file it names is replaced and the link stays.
 
 import fs.{copyFile, errCode}
-import support.path.{
-  baseName, canonicalOrSelf, dirOf, hostTextAt, joinPath, parentDir
-}
+import support.path.{baseName, canonicalOrSelf, hostTextAt, joinPath, parentDir}
 import temp.{createFileIn}
 
 -- Replace the source file [path], whose text [seen] was read, with [text], as

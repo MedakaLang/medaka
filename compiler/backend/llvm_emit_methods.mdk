@@ -58,7 +58,7 @@ import support.util.{listLen}
 --
 -- [iface] is the `ifaceWordOf` word of the interface the occurrence resolved to:
 -- every lookup below narrows the method's entries to that interface's before it
--- matches a tag (`narrowImplsByIface`), so two interfaces' same-spelled methods are
+-- matches a tag (`narrowByIface`), so two interfaces' same-spelled methods are
 -- never candidates for one another.
 export
 emitMethod : Emit ->

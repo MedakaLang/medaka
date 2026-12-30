@@ -14,9 +14,7 @@ import ir.core_ir.{
 }
 import ir.core_walk.{patBinders}
 import backend.trmc_analysis.{bindNames, clauseArityOf, flattenApp}
-import support.ordmap.{
-  OrdMap, omDelete, omEmpty, omInsert, omLookup, omSize, omDeleteAll
-}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omSize, omDeleteAll}
 import support.util.{listLen}
 
 -- Each function binding of [binds] that is used as a closure value, with the
