@@ -1,0 +1,174 @@
+-- What a caller hands the LLVM emitter besides the lowered program: the
+-- declaration-derived tables, the settings, and the unit being emitted when the
+-- program is emitted a module at a time.
+
+import backend.extern_catalog.{RuntimeExternDomain}
+import backend.llvm_emit_unit_facts.{UnitFacts, noUnitFacts}
+import frontend.ast.{Loc}
+import support.ordmap.{OrdMap, omInsert, omLookup, omFromPairs, omEmpty}
+import support.util.{reverseL}
+import types.capability_manifest.{ManifestRequirement}
+
+-- emitter state: the per-scope fresh-name counters, the output lines (accumulated in REVERSE
+-- — prepend is O(1); reverseL'd once at the end restores program order), the
+-- set of known top-level FUNCTION names, so a `CApp` head can be
+-- distinguished as a direct call to `@mdk_<name>` vs an unsupported higher-order
+-- application, and the function SIGNATURE table (`name ->
+-- (param types, return type)`), which lets a `CApp` recover the callee's return
+-- type and a `define` bind each parameter at its inferred type instead of
+-- assuming Int.  Both the function set and the signature table are populated
+-- once, up front, in emitProgram.  The fifth ref is the CONSTRUCTOR table
+-- (`name -> arity`, read out of `CProgram`): it tells a `CVar`/`CApp`
+-- head apart as an ADT constructor (→ heap-cell allocation) vs a function call /
+-- local variable, and supplies the arity for the alloc + field stores.  The SIXTH
+-- ref is a SEPARATE output buffer for LIFTED LAMBDA definitions: a CLam
+-- is lambda-lifted to its own top-level `define` (LLVM has no nested functions),
+-- but it is DISCOVERED mid-body while the main buffer holds the enclosing
+-- function — so its `define` is emitted into this side buffer (via a save/restore
+-- swap of the main buffer) and concatenated after `@main` at module end (LLVM
+-- define order is irrelevant).  The SEVENTH ref is the RECORD FIELD
+-- ORDER table (`name -> [label_in_order]`, built by scanning CRecord nodes in the
+-- program up front): it lets CFieldAccess recover a label's positional index so
+-- the field can be reached by loadField without carrying type information.  The
+-- EIGHTH ref (typeclass dispatch) is the IMPL TABLE: the program's
+-- `CImplEntry` list (read out of `CProgram`).  It tells a `CMethod` site which
+-- concrete impl body an `RKey`-resolved route names (→ a direct call to that
+-- impl's lifted `@mdk_impl_<tag>_<method>`), and supplies the full impl set a
+-- runtime `RDict`/`RDictFwd` site switches over by the dict's head tag.  The
+-- NINTH ref (arg-position dispatch) is the CTOR→TYPE map (read out of
+-- `CProgram`'s 3rd field): a method dispatched on its argument's runtime tag
+-- (eq, compare, show) lowers to a bare `CVar` applied to args; the call site
+-- loads the discriminating argument's constructor tag and selects the impl whose
+-- TYPE owns that constructor — this map turns the loaded ctor tag into its type.
+-- The TENTH ref (top-level value/`Ref` globals) is the GLOBALS
+-- REGISTRY: `name -> (initialised?, LTy)`.  Each top-level non-`main` non-function
+-- binding is emitted as a module global `@mdk_g_<name>` and computed once by its
+-- module's initialiser (`emitModuleInits`).  The registry lets `emitVar` recognise
+-- such a name and lower it to a `load i64, ptr @mdk_g_<name>` referenceable from
+-- ANY `define`.  The `initialised?` flag is set as an initialiser computes each
+-- rhs; the initialisers are emitted first, so a function body sees every entry
+-- `True`.
+-- All declaration-derived semantic facts required by LLVM emission.  Callers
+-- construct this immutable value for each program; LLVM never reads installed
+-- semantic state from a previous emission.
+
+public export data EmitInputData = EmitInputData {
+  manifestRequirement : ManifestRequirement,
+  ctorFieldIndex : OrdMap (List String),
+  emitHalf : Int,
+  preludeBinds : List String,
+  -- Exact prelude impl ownership, method -> canonical impl key -> the symbol tag
+  -- selected when core.mdk was lowered alone.  The program half uses the same
+  -- entry both to suppress the prelude-owned define and to keep every reference
+  -- to it byte-identical to the symbol that prelude.o actually exports.
+  preludeImplIndex : OrdMap (OrdMap String),
+  srcName : String,
+  -- the complete loaded runtime declaration domain
+  runtimeExterns : RuntimeExternDomain,
+  -- the top-level functions `@noinline` marks (`withNoInlineFns`)
+  noInlineFns : OrdMap Unit,
+  -- a library package has no program `main`: `emitPackage` sets this, so no
+  -- `main` body is resolved and no `@mdk_program_main` is defined
+  noMain : Bool,
+  -- whether the emitter validates its Core and audits its text
+  selfChecks : Bool,
+  -- the unit this emission is, when the program is emitted a module at a time
+  -- (`withUnit`)
+  unitInput : Option UnitInput,
+  -- the profile the program hands to the kernel before `main`
+  -- (`withProgramProfile`)
+  programProfile : Option String,
+}
+
+-- The constructor is intentionally private: callers supply raw declaration facts
+-- once, and this boundary builds the first-match indexes exactly once per emission.
+export type EmitInput = EmitInputData
+
+export
+makeEmitInput : ManifestRequirement ->
+  RuntimeExternDomain ->
+  List (String, List String) ->
+  Int ->
+  List String ->
+  List (String, String, String) ->
+  String ->
+  EmitInput
+makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImpls srcName = EmitInputData {
+  manifestRequirement = requirement,
+  ctorFieldIndex = omFromPairs (reverseL ctorFieldTypes) omEmpty,
+  emitHalf = emitHalf,
+  preludeBinds = preludeBinds,
+  preludeImplIndex = preludeImplIndexOf preludeImpls omEmpty,
+  srcName = srcName,
+  runtimeExterns = domain,
+  noInlineFns = omEmpty,
+  noMain = False,
+  selfChecks = True,
+  unitInput = None,
+  programProfile = None,
+}
+
+-- With [on] False the emitter skips the two checks that only a compiler defect
+-- can fail: it validates its Core for extern findings alone and finishes its
+-- text without the audit.  The bytes and the refusals are the same either way.
+export
+withSelfChecks : Bool -> EmitInput -> EmitInput
+withSelfChecks on input = { input | selfChecks = on }
+
+-- The input of a program that holds itself to [profile] before its `main`
+-- runs (`driver.confine_profile`), or holds itself to none.
+export
+withProgramProfile : Option String -> EmitInput -> EmitInput
+withProgramProfile profile input = { input | programProfile = profile }
+
+-- The input with the top-level functions a `@noinline` attribute marks, by bind
+-- name (`ir.core_ir_lower.noInlineFnNames`).
+export
+withNoInlineFns : List String -> EmitInput -> EmitInput
+withNoInlineFns names input =
+  { input | noInlineFns = omFromPairs (map (n => (n, ())) names) omEmpty }
+
+preludeImplIndexOf : List (String, String, String) ->
+  OrdMap (OrdMap String) ->
+  OrdMap (OrdMap String)
+preludeImplIndexOf [] acc = acc
+preludeImplIndexOf ((method, key, symTag) :: rest) acc =
+  let byKey = optionOr omEmpty (omLookup method acc)
+  preludeImplIndexOf rest (omInsert method (omInsert key symTag byKey) acc)
+
+public export data UnitInput = UnitInput {
+  unitEntry : Bool,
+  unitForeign : UnitFacts,
+  -- The site tables the unit defines: a name and the sites it holds, in order
+  -- (`siteTableLines`).
+  unitSites : List (String, List Loc),
+  -- The unit's bindings that no other unit can name, by Core name: the facts
+  -- it tells hold none of them.
+  unitHidden : OrdMap Unit,
+}
+
+-- [input] for one unit: [entry] says it holds the program's `main`, [foreign]
+-- holds the facts of the units emitted before it, [sites] are the site
+-- tables it defines for the bodies it hands on, and [hidden] are its bindings
+-- that the units after it are not told of.
+export
+withUnit : Bool ->
+  UnitFacts ->
+  List (String, List Loc) ->
+  OrdMap Unit ->
+  EmitInput ->
+  EmitInput
+withUnit entry foreign sites hidden input = { input |
+  unitInput = Some UnitInput {
+    unitEntry = entry,
+    unitForeign = foreign,
+    unitSites = sites,
+    unitHidden = hidden,
+  },
+}
+
+export
+foreignFacts : EmitInput -> UnitFacts
+foreignFacts input = match input.unitInput
+  Some unit => unit.unitForeign
+  None => noUnitFacts

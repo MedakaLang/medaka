@@ -101,9 +101,7 @@ import backend.emit_support.{
   bindingOrigin
 }
 import backend.emit_target.{Backend(..)}
-import backend.extern_catalog.{
-  LlvmFamily(..), llvmFamily, isLlvmExternFamily, RuntimeExternDomain
-}
+import backend.extern_catalog.{LlvmFamily(..), llvmFamily, isLlvmExternFamily}
 import backend.extern_requirements.{
   ExternRequirements, RequirementBinding(..), requirementFacts
 }
@@ -111,6 +109,10 @@ import backend.float_reads.{FloatReads, floatReads}
 import backend.global_plan.{ModuleInit, initialisedModules}
 import backend.impl_groups.{ImplClauseGroup}
 import backend.let_group_uses.{closureUses}
+export import backend.llvm_emit_input.{
+  EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
+}
+import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
 }
@@ -217,7 +219,6 @@ import support.util.{
   allList, anyList, startsWith, dedupBy, lenKey, isNonEmptyL, isEmptyL,
   u64HalvesHex, joinWith, splitOnChar
 }
-import types.capability_manifest.{ManifestRequirement}
 import types.extern_source.{ExternBindingKind(..)}
 import types.runtime_types.{BinderRow, RuntimeType(..), binderOrdinal}
 import types.symbol_origins as SO
@@ -470,125 +471,6 @@ gapStr e reason = match e.gapMode
   Record => let _ = noteGap e reason in "0"
   Strict => panic reason
 
--- emitter state: the per-scope fresh-name counters, the output lines (accumulated in REVERSE
--- — prepend is O(1); reverseL'd once at the end restores program order), the
--- set of known top-level FUNCTION names, so a `CApp` head can be
--- distinguished as a direct call to `@mdk_<name>` vs an unsupported higher-order
--- application, and the function SIGNATURE table (`name ->
--- (param types, return type)`), which lets a `CApp` recover the callee's return
--- type and a `define` bind each parameter at its inferred type instead of
--- assuming Int.  Both the function set and the signature table are populated
--- once, up front, in emitProgram.  The fifth ref is the CONSTRUCTOR table
--- (`name -> arity`, read out of `CProgram`): it tells a `CVar`/`CApp`
--- head apart as an ADT constructor (→ heap-cell allocation) vs a function call /
--- local variable, and supplies the arity for the alloc + field stores.  The SIXTH
--- ref is a SEPARATE output buffer for LIFTED LAMBDA definitions: a CLam
--- is lambda-lifted to its own top-level `define` (LLVM has no nested functions),
--- but it is DISCOVERED mid-body while the main buffer holds the enclosing
--- function — so its `define` is emitted into this side buffer (via a save/restore
--- swap of the main buffer) and concatenated after `@main` at module end (LLVM
--- define order is irrelevant).  The SEVENTH ref is the RECORD FIELD
--- ORDER table (`name -> [label_in_order]`, built by scanning CRecord nodes in the
--- program up front): it lets CFieldAccess recover a label's positional index so
--- the field can be reached by loadField without carrying type information.  The
--- EIGHTH ref (typeclass dispatch) is the IMPL TABLE: the program's
--- `CImplEntry` list (read out of `CProgram`).  It tells a `CMethod` site which
--- concrete impl body an `RKey`-resolved route names (→ a direct call to that
--- impl's lifted `@mdk_impl_<tag>_<method>`), and supplies the full impl set a
--- runtime `RDict`/`RDictFwd` site switches over by the dict's head tag.  The
--- NINTH ref (arg-position dispatch) is the CTOR→TYPE map (read out of
--- `CProgram`'s 3rd field): a method dispatched on its argument's runtime tag
--- (eq, compare, show) lowers to a bare `CVar` applied to args; the call site
--- loads the discriminating argument's constructor tag and selects the impl whose
--- TYPE owns that constructor — this map turns the loaded ctor tag into its type.
--- The TENTH ref (top-level value/`Ref` globals) is the GLOBALS
--- REGISTRY: `name -> (initialised?, LTy)`.  Each top-level non-`main` non-function
--- binding is emitted as a module global `@mdk_g_<name>` and computed once by its
--- module's initialiser (`emitModuleInits`).  The registry lets `emitVar` recognise
--- such a name and lower it to a `load i64, ptr @mdk_g_<name>` referenceable from
--- ANY `define`.  The `initialised?` flag is set as an initialiser computes each
--- rhs; the initialisers are emitted first, so a function body sees every entry
--- `True`.
--- All declaration-derived semantic facts required by LLVM emission.  Callers
--- construct this immutable value for each program; LLVM never reads installed
--- semantic state from a previous emission.
-
-data EmitInputData = EmitInputData {
-  manifestRequirement : ManifestRequirement,
-  ctorFieldIndex : OrdMap (List String),
-  emitHalf : Int,
-  preludeBinds : List String,
-  -- Exact prelude impl ownership, method -> canonical impl key -> the symbol tag
-  -- selected when core.mdk was lowered alone.  The program half uses the same
-  -- entry both to suppress the prelude-owned define and to keep every reference
-  -- to it byte-identical to the symbol that prelude.o actually exports.
-  preludeImplIndex : OrdMap (OrdMap String),
-  srcName : String,
-  -- the complete loaded runtime declaration domain
-  runtimeExterns : RuntimeExternDomain,
-  -- the top-level functions `@noinline` marks (`withNoInlineFns`)
-  noInlineFns : OrdMap Unit,
-  -- a library package has no program `main`: `emitPackage` sets this, so no
-  -- `main` body is resolved and no `@mdk_program_main` is defined
-  noMain : Bool,
-  -- whether the emitter validates its Core and audits its text
-  selfChecks : Bool,
-  -- the unit this emission is, when the program is emitted a module at a time
-  -- (`withUnit`)
-  unitInput : Option UnitInput,
-  -- the profile the program hands to the kernel before `main`
-  -- (`withProgramProfile`)
-  programProfile : Option String,
-}
-
--- The constructor is intentionally private: callers supply raw declaration facts
--- once, and this boundary builds the first-match indexes exactly once per emission.
-export type EmitInput = EmitInputData
-
-export
-makeEmitInput : ManifestRequirement ->
-  RuntimeExternDomain ->
-  List (String, List String) ->
-  Int ->
-  List String ->
-  List (String, String, String) ->
-  String ->
-  EmitInput
-makeEmitInput requirement domain ctorFieldTypes emitHalf preludeBinds preludeImpls srcName = EmitInputData {
-  manifestRequirement = requirement,
-  ctorFieldIndex = omFromPairs (reverseL ctorFieldTypes) omEmpty,
-  emitHalf = emitHalf,
-  preludeBinds = preludeBinds,
-  preludeImplIndex = preludeImplIndexOf preludeImpls omEmpty,
-  srcName = srcName,
-  runtimeExterns = domain,
-  noInlineFns = omEmpty,
-  noMain = False,
-  selfChecks = True,
-  unitInput = None,
-  programProfile = None,
-}
-
--- With [on] False the emitter skips the two checks that only a compiler defect
--- can fail: it validates its Core for extern findings alone and finishes its
--- text without the audit.  The bytes and the refusals are the same either way.
-export
-withSelfChecks : Bool -> EmitInput -> EmitInput
-withSelfChecks on input = { input | selfChecks = on }
-
--- The input of a program that holds itself to [profile] before its `main`
--- runs (`driver.confine_profile`), or holds itself to none.
-export
-withProgramProfile : Option String -> EmitInput -> EmitInput
-withProgramProfile profile input = { input | programProfile = profile }
-
--- The input with the top-level functions a `@noinline` attribute marks, by bind
--- name (`ir.core_ir_lower.noInlineFnNames`).
-export
-withNoInlineFns : List String -> EmitInput -> EmitInput
-withNoInlineFns names input =
-  { input | noInlineFns = omFromPairs (map (n => (n, ())) names) omEmpty }
-
 -- The function attributes after the parameter list of each define emitted for
 -- top-level function [name], its raw worker included: ` noinline`
 -- when `@noinline` marks it, so LLVM keeps it a symbol of its own however small
@@ -597,14 +479,6 @@ fnAttrs : Emit -> String -> String
 fnAttrs e name = match omLookup name e.input.noInlineFns
   Some _ => " noinline"
   None => ""
-
-preludeImplIndexOf : List (String, String, String) ->
-  OrdMap (OrdMap String) ->
-  OrdMap (OrdMap String)
-preludeImplIndexOf [] acc = acc
-preludeImplIndexOf ((method, key, symTag) :: rest) acc =
-  let byKey = optionOr omEmpty (omLookup method acc)
-  preludeImplIndexOf rest (omInsert method (omInsert key symTag byKey) acc)
 
 -- A define whose body is emitted in tail position: its emitted symbol (`mdk_…`),
 -- how many words it takes after its closure word, and whether it takes its own
@@ -6685,37 +6559,6 @@ libraryHalf : EmitInput -> Bool
 libraryHalf input =
   input.emitHalf == emitHalfPrelude || packageMode input || unitLibrary input
 
-data UnitInput = UnitInput {
-  unitEntry : Bool,
-  unitForeign : UnitFacts,
-  -- The site tables the unit defines: a name and the sites it holds, in order
-  -- (`siteTableLines`).
-  unitSites : List (String, List Loc),
-  -- The unit's bindings that no other unit can name, by Core name: the facts
-  -- it tells hold none of them.
-  unitHidden : OrdMap Unit,
-}
-
--- [input] for one unit: [entry] says it holds the program's `main`, [foreign]
--- holds the facts of the units emitted before it, [sites] are the site
--- tables it defines for the bodies it hands on, and [hidden] are its bindings
--- that the units after it are not told of.
-export
-withUnit : Bool ->
-  UnitFacts ->
-  List (String, List Loc) ->
-  OrdMap Unit ->
-  EmitInput ->
-  EmitInput
-withUnit entry foreign sites hidden input = { input |
-  unitInput = Some UnitInput {
-    unitEntry = entry,
-    unitForeign = foreign,
-    unitSites = sites,
-    unitHidden = hidden,
-  },
-}
-
 -- Whether the unit tells the units after it of its binding [name].
 toldBinding : EmitInput -> String -> Bool
 toldBinding input name = match input.unitInput
@@ -6734,11 +6577,6 @@ unitLibrary : EmitInput -> Bool
 unitLibrary input = match input.unitInput
   Some unit => not unit.unitEntry
   None => False
-
-foreignFacts : EmitInput -> UnitFacts
-foreignFacts input = match input.unitInput
-  Some unit => unit.unitForeign
-  None => noUnitFacts
 
 -- [foreign] without the functions and values [groups] bind: a unit's own
 -- copy of a worker another unit also made is the one it reads.

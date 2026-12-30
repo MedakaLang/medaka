@@ -103,8 +103,8 @@ import backend.llvm_emit_unit_facts.{
   unitFactsAmong,
   unitImplHeads,
 }
-import backend.llvm_emit.{
-  emitUnit,
+import backend.llvm_emit.{emitUnit}
+import backend.llvm_emit_input.{
   makeEmitInput,
   withNoInlineFns,
   withProgramProfile,
