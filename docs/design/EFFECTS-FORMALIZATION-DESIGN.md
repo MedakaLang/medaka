@@ -53,8 +53,8 @@ Checks on the classification:
   have caught it for 20.
 - I read 16 issues myself and the one-line reason of every hole row. I changed 6 rows, all of
   them rows the agents had marked low confidence or disagreed on. Five changes are marked `ADJ`
-  in the table; the sixth, #3648 (a project's own test that scans source text), was dropped as out of
-  scope.
+  in the table; the sixth, #3648 (a project's own test that scans source text), was dropped
+  as out of scope.
 - Of 60 issues sampled from those the first title filter passed over, 3 were in scope and none
   was a hole.
 
@@ -181,9 +181,9 @@ proved, not trusted.
 2. **A wrong rule fails at once.** The rule behind #3501, written as a definition, is refuted
    by a nine-line theorem (`catKeep_unsound`). The rule the spec has now is proved
    (`ATm.cat_sound`).
-3. **Historical holes are refused.** Five shapes, reduced to this fragment, are refused by the checker:
-   #803 (`each`), #814 (`hide`), #1121 (`takesPure` where `takesLoud` is expected), #3382
-   (`sneaky`), #3501 (`ext`). They are in `EffectCore/Examples.lean`.
+3. **Historical holes are refused.** Five shapes, reduced to this fragment, are refused by
+   the checker: #803 (`each`), #814 (`hide`), #1121 (`takesPure` where `takesLoud` is
+   expected), #3382 (`sneaky`), #3501 (`ext`). They are in `EffectCore/Examples.lean`.
 4. **The run-time bound rests on one invariant that was not written down.** The frames in
    force are never narrower than the row of the code running under them (`Wide`). Passing the
    tail's grant as a hidden argument is what makes it hold. The checker's condition for an
@@ -209,9 +209,10 @@ Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
 
 1. **Effect Core, the model.** It grows from the spike until it covers what
    `docs/spec/EFFECTS-SEMANTICS.md` covers. The history sets the order: interfaces as records
-   of functions (11 holes at dispatch); data types with effect indices and variance (the
-   family of #1094, #1098, #1121, #5294); path normal form and the other string operations (7
-   holes); then references, the remaining domains and labels, lazy top-level values, tasks;
+   of functions (11 holes at dispatch); data types with effect indices and variance (#1094
+   and its relatives #1098, #1121 and #5294, where a row under a slot, a container or a
+   parameter was compared the wrong way); path normal form and the other string operations
+   (7 holes); then references, the remaining domains and labels, lazy top-level values, tasks;
    then links and the `Net` and `Exec` bounds on the run-time side.
 2. **The theorems.** Containment (3.2, item 1). The run-time bound (items 2 and 3). Each
    abstraction rule sound. A policy that covers a row covers every run under it, which ties a
