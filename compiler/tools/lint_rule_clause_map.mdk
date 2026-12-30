@@ -2,13 +2,11 @@
 
 import frontend.ast.{
   Loc(..),
-  Pat,
   Expr(..),
   Decl(..),
 }
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import map as M
 import tools.printer.{exprToString}
 import tools.lint_core.{
   Category(..),
@@ -24,13 +22,8 @@ import tools.lint_core.{
   noFix,
   factDeclLocs,
 }
-import tools.lint_list_shape.{clauseMapFnOf}
-import tools.lint_shared.{
-  clauseTable,
-  dedupeNamesLoc,
-  ruleNameClauseMap,
-  topDefNameL,
-}
+import tools.lint_list_shape.{Function(..), clauseMapFnOf, functionsOf}
+import tools.lint_shared.{ruleNameClauseMap}
 
 export
 rule : Rule
@@ -58,21 +51,13 @@ ruleClauseMap : StdlibIndex ->
   Positions ->
   List Decl ->
   List Finding
-ruleClauseMap _ _ facts _ prog =
-  -- dedupe by name so a two-clause function is inspected once, not once per
-  -- clause, keeping the FIRST clause's location (same shape as
-  -- `rule-stdlib-reimpl`).
-  let table = clauseTable prog
-  flatMap
-    (clauseMapHit table)
-    (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
+ruleClauseMap _ _ facts _ _ =
+  flatMap clauseMapHit (functionsOf (factDeclLocs facts))
 
-clauseMapHit : M.Map String (List (List Pat, Expr)) ->
-  (String, Option Loc) ->
-  List Finding
-clauseMapHit table (name, loc) = match clauseMapFnOf name table
+clauseMapHit : Function -> List Finding
+clauseMapHit f = match clauseMapFnOf f
   None => []
-  Some g => [clauseMapFinding name g loc]
+  Some g => [clauseMapFinding f.name g f.loc]
 
 clauseMapFinding : String -> Expr -> Option Loc -> Finding
 clauseMapFinding name g loc = Finding {

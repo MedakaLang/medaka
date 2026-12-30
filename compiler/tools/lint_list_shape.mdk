@@ -3,15 +3,16 @@
 
 import frontend.ast.{
   Arm(..),
+  Decl(..),
   DoStmt(..),
   Expr(..),
   Guard(..),
   GuardArm(..),
   Lit(..),
+  Loc,
   Pat(..),
 }
 import list.{findIndex, indexed, partition, zip}
-import map as M
 import support.util.{listLen}
 import tools.lint_shared.{
   isFalseLit,
@@ -23,6 +24,27 @@ import tools.lint_shared.{
   paramNameOf,
   unwrapLoc,
 }
+
+-- A top-level function: its clauses in source order, and where the first one is.
+public export data Function = Function {
+  name : String,
+  loc : Option Loc,
+  clauses : List (List Pat, Expr),
+}
+
+-- The functions a file defines. The clauses of one function stand side by side.
+export
+functionsOf : List (Decl, Option Loc) -> List Function
+functionsOf decls = foldRight addClause [] decls
+
+addClause : (Decl, Option Loc) -> List Function -> List Function
+addClause (DAttrib _ d, loc) later = addClause (d, loc) later
+addClause (DFunDef _ name ps body _ _, loc) (f :: rest)
+  | f.name == name =
+    { f | loc = loc, clauses = (ps, body) :: f.clauses } :: rest
+addClause (DFunDef _ name ps body _ _, loc) later =
+  Function { name = name, loc = loc, clauses = [(ps, body)] } :: later
+addClause _ later = later
 
 -- A function written as TWO list clauses whose cons clause is exactly a
 -- per-element transform consed onto the recursive call — a hand-written `map`:
@@ -142,9 +164,9 @@ clauseMapPair name (nilPs, nilBody) (consPs, consBody) =
 -- the transform this definition maps with, if it is a clause-form map.
 -- Clause order is either way round.
 export
-clauseMapFnOf : String -> M.Map String (List (List Pat, Expr)) -> Option Expr
-clauseMapFnOf "map" _ = None
-clauseMapFnOf name table = match optionOr [] (M.get name table)
+clauseMapFnOf : Function -> Option Expr
+clauseMapFnOf (Function { name = "map", ... }) = None
+clauseMapFnOf (Function { name, clauses, ... }) = match clauses
   [a, b] => match clauseMapPair name a b
     Some g => Some g
     None => clauseMapPair name b a
@@ -171,21 +193,21 @@ data Outcome =
   | Combine String Expr
 
 -- The library function a recursion over a list is, by the name a caller writes;
--- `None` for any other function, for the ones `clauseMapFnOf` finds, and in a module
--- that defines that name itself.  The function has two clauses: one for the empty list, which is `[]` or a wildcard
--- after the step, and one for `x :: xs`.
+-- `None` for any other function and for the ones `clauseMapFnOf` finds.  The function
+-- has two clauses: one for the empty list, which is `[]` or a wildcard after the step,
+-- and one for `x :: xs`.
 export
-libraryLoopOf : String -> M.Map String (List (List Pat, Expr)) -> Option String
-libraryLoopOf name table
-  | isSome (clauseMapFnOf name table) = None
-  | otherwise = match optionOr [] (M.get name table)
-    [a, b] => match loopName name True a b
-      Some found => named found
-      None => loopName name False b a |> flatMap named
-    [a, b, c] => zipName name [a, b, c] |> flatMap named
-    _ => None
+libraryLoopOf : Function -> Option String
+libraryLoopOf f = match f.clauses
+  [a, b] => match loopName f.name True a b
+    None => match loopName f.name False b a
+      None => None
+      found => unlessClauseMap found
+    found => unlessClauseMap found
+  [_, _, _] => zipName f.name f.clauses
+  _ => None
   where
-    named found = if M.has found table then None else Some found
+    unlessClauseMap found = if isSome (clauseMapFnOf f) then None else found
 
 -- `baseFirst` says that `base` is the first clause, where a wildcard in the list's
 -- place would take every list.

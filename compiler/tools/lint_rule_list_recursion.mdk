@@ -1,9 +1,8 @@
 -- lint rule rule-list-recursion: a two-clause recursion over a list that is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call the function.
 
-import frontend.ast.{Decl, Expr, Loc, Pat}
+import frontend.ast.{Decl}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import map as M
 import tools.lint_core.{
   Category(..),
   FileFacts(..),
@@ -18,13 +17,8 @@ import tools.lint_core.{
   mkRule,
   noFix,
 }
-import tools.lint_list_shape.{libraryLoopOf}
-import tools.lint_shared.{
-  clauseTable,
-  dedupeNamesLoc,
-  ruleNameListRecursion,
-  topDefNameL,
-}
+import tools.lint_list_shape.{Function(..), functionsOf, libraryLoopOf}
+import tools.lint_shared.{ruleNameListRecursion}
 
 export
 rule : Rule
@@ -52,24 +46,22 @@ ruleListRecursion : StdlibIndex ->
   Positions ->
   List Decl ->
   List Finding
-ruleListRecursion _ _ facts _ prog =
-  let table = clauseTable prog
-  flatMap
-    (loopFinding table)
-    (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
+ruleListRecursion _ _ facts _ _ =
+  let functions = functionsOf (factDeclLocs facts)
+  flatMap (loopFinding functions) functions
 
-loopFinding : M.Map String (List (List Pat, Expr)) ->
-  (String, Option Loc) ->
-  List Finding
-loopFinding table (name, loc) = match libraryLoopOf name table
+-- A module that defines the library's name itself is not told to call it.
+loopFinding : List Function -> Function -> List Finding
+loopFinding functions f = match libraryLoopOf f
   None => []
+  Some found if any (g => g.name == found) functions => []
   Some found => [
     Finding {
       rule = ruleNameListRecursion,
       message =
-        "`\{name}` is `\{found}` written as a recursion. Call `\{found}`",
+        "`\{f.name}` is `\{found}` written as a recursion. Call `\{found}`",
       severity = SevWarning,
-      loc = loc,
+      loc = f.loc,
       fix = noFix,
     },
   ]

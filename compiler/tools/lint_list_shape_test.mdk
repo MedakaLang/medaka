@@ -3,8 +3,7 @@
 
 import frontend.parser.{parse}
 import test.{Expectation, expectEach, expectEqual}
-import tools.lint_list_shape.{libraryLoopOf}
-import tools.lint_shared.{clauseTable}
+import tools.lint_list_shape.{functionsOf, libraryLoopOf}
 
 is : String -> String -> (String, Expectation)
 is name src = judged (Some name) src
@@ -13,8 +12,12 @@ isNothing : String -> (String, Expectation)
 isNothing src = judged None src
 
 judged : Option String -> String -> (String, Expectation)
-judged expected src =
-  (src, expectEqual expected (libraryLoopOf "f" (clauseTable (parse src))))
+judged expected src = (
+  src,
+  expectEqual
+    [expected]
+    (map libraryLoopOf (functionsOf (map (d => (d, None)) (parse src)))),
+)
 
 test "loops that keep or drop elements" = expectEach [
   is
@@ -75,12 +78,6 @@ test "loops the library has no function for" = expectEach
     isNothing "f [] = False\nf (Some x :: xs) = ok x || f xs\n",
     -- the first clause takes every list
     isNothing "f xs = []\nf (x :: xs) = g x ++ f xs\n",
-  ]
-
-test "a module that defines the function itself is not told to call it" = expectEach
-  [
-    isNothing
-      "find _ _ = None\nf _ [] = None\nf p (x :: xs) = if p x then Some x else f p xs\n",
   ]
 
 test "a loop rule-clause-map reports is not reported twice" =
