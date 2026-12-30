@@ -1,11 +1,12 @@
--- Sibling test module for `compiler/backend/llvm_emit.mdk` ([P-TEST-SIBLING]):
+-- Sibling test module for `compiler/backend/llvm_emit_impls.mdk` ([P-TEST-SIBLING]):
 -- the index of a method's impl entries.
 
 import test.{expectAll, expectEqual}
 import ir.core_ir.{CExpr(..), CImplEntry(..), CImplBody(..), ImplSym(..)}
 import frontend.ast.{Lit(..), Pat(..)}
 import support.ordmap.{omLookup}
-import backend.llvm_emit.{MethodImpls(..), methodImplsOf}
+import backend.llvm_emit_impls.{methodImplsOf}
+import backend.llvm_emit_state.{MethodImpls(..)}
 
 test "a method's impl entries drop an earlier duplicate, in both readings" =
   let entry key mark =
