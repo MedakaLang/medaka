@@ -89,123 +89,75 @@ import backend.core_validate.{
   ExternFinding, findingBinding, renderExternFinding, renderExternRefusal,
   validateForEmission, coreDefectMessage, externFindingsOf
 }
-import backend.emit_plan.{EmitPlan, MethodTables}
-import backend.emit_support.{bindNameMap}
+import backend.emit_plan.{EmitPlan}
 import backend.emit_target.{Backend(..)}
-import backend.extern_requirements.{
-  ExternRequirements, RequirementBinding(..), requirementFacts
-}
 import backend.global_plan.{initialisedModules}
-import backend.impl_groups.{ImplClauseGroup}
 import backend.llvm_emit_exports.{emitExportTable}
 import backend.llvm_emit_expr.{emitExpr}
 import backend.llvm_emit_ffi.{emitFfiDeclares}
 import backend.llvm_emit_fns.{emitFns, emitFn}
-import backend.llvm_emit_globals.{
-  initGlobalsReg, initGlobalsRegReady, emitGlobalDecls
-}
+import backend.llvm_emit_globals.{initGlobalsRegReady, emitGlobalDecls}
 import backend.llvm_emit_impl_groups.{emitImpls, emitGroup}
 import backend.llvm_emit_impls.{
-  installImplIndex, installImplMethodSet, foreignImplKey, groupTag,
-  groupMethodOf, implGroupOrigin, indexImplGroupEntries, resolveImplGroup,
-  numberGroups
+  foreignImplKey, groupTag, groupMethodOf, implGroupOrigin
 }
 export import backend.llvm_emit_input.{
   EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
 }
-import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_main.{
   packageInitialisers, emitPackageInits, emitProgramMain, emitPreamble,
   emitModuleInits, mainBody
 }
-import backend.llvm_emit_raw_plan.{
-  collectFloatClosureFns, collectRawWorkers, collectFloatWorkers
+import backend.llvm_emit_setup.{
+  preludeIdSpaceGuard, programEmitConfig, EmitStateConfig(..), buildEmitState
 }
-import backend.llvm_emit_shapes.{isFnBind, collectFns, fnBinds, valBinds}
-import backend.llvm_emit_sigs.{installKnownFnMap, installSigMap, sigLookup}
+import backend.llvm_emit_shapes.{fnBinds, valBinds}
+import backend.llvm_emit_sigs.{sigLookup}
 import backend.llvm_emit_sites.{siteTableLines, siteTrapDeclares, siteFileTable}
 import backend.llvm_emit_state.{
-  GapMode(..), TrmcCtx(..), GDispCtx(..), setGapBind, noteGapAt, gapU,
-  ClauseReturn(..), PackageCallbacks(..), Emit(..), emitHalfWhole,
-  emitHalfPrelude, emitHalfProgram, packageMode, libraryHalf, toldBinding,
-  unitMode, withForeignRaw, ImplGroup, VmRegistration(..)
-}
-import backend.llvm_emit_static_types.{
-  binderRowsOf, programSigs, globalStampTys
+  GapMode(..), setGapBind, noteGapAt, gapU, PackageCallbacks(..), Emit,
+  emitHalfWhole, libraryHalf, toldBinding, unitMode, ImplGroup,
+  VmRegistration(..)
 }
 import backend.llvm_emit_text.{
-  scopeProgram, unitLinkage, moduleOrigin, setSymOrigin, symbolDefectsL,
-  declareForeign
+  unitLinkage, moduleOrigin, setSymOrigin, symbolDefectsL, declareForeign
 }
 import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
-import backend.llvm_emit_unit_facts.{
-  ForeignFn(..), UnitFacts, noUnitFacts, pickedRows
-}
+import backend.llvm_emit_unit_facts.{ForeignFn(..), UnitFacts, noUnitFacts}
 import backend.llvm_emit_vm_image.{emitVmBridges, emitImageRegistration}
 import backend.llvm_preamble.{
   callsBack, declareLine, declareRuntime, sideEffectDecl
 }
 import backend.llvm_symbols.{
-  ModuleScope(..), SymbolDefect, SymbolRegistry, emptyRegistry, prototypeText,
-  registeredPrototype, retuneRegistry, unwrapRegistry
+  SymbolDefect, SymbolRegistry, prototypeText, registeredPrototype,
+  retuneRegistry, unwrapRegistry
 }
 import backend.llvm_text_coverage.{
-  CallModifier(..), CoveragePolicy(..), emptyCoverage, anchorCalls, fastDefines,
-  finishCheckedText, finishUncheckedText, retuneCoverage, unwrappedDefines
+  CoveragePolicy(..), anchorCalls, fastDefines, finishCheckedText,
+  finishUncheckedText, retuneCoverage, unwrappedDefines
 }
 import backend.llvm_vm_bridge.{VmBridge, planVmBridges, packageVmBridges}
-import backend.package_identity.{IdentityPlan, IdentityDefect}
 import backend.package_plan.{
   PackageBinding, PackagePlan(..), planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.runtime_layout.{abiVersion}
-import backend.trmc_analysis.{TrmcVerdicts}
-import backend.trmc_analysis.{lengthS, bindName, DispGroup}
+import backend.trmc_analysis.{lengthS, bindName}
 import frontend.ast.{Lit(..), noDeclLoc}
-import ir.constructor_facts.{ConstructorFacts}
 import ir.core_ir.{
-  CExpr(..), CBind(..), CClause(..), CProgram(..), DeclFacts, MethodResultFact,
-  noDeclFacts, CImplEntry(..), CImplBody(..), entryKey, entryMethod
+  CExpr(..), CBind(..), CClause(..), CProgram(..), CImplEntry(..),
+  CImplBody(..), entryKey, entryMethod
 }
-import ir.core_ir_lower.{ArityEnv(..), programArities}
 import ir.core_locs.{mapEntryLocs}
 import ir.unit_rows.{binderlessEntry}
 import list.{head}
-import map as BM
 import support.ordmap.{
-  OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omFromPairs,
-  omMapValues, omSize, omEmpty, omKeys
+  OrdMap, omInsert, omLookup, omHasKey, omFromNames, omFromPairs, omSize,
+  omEmpty, omKeys
 }
 import support.util.{
-  reverseL, joinNl, listLen, contains, anyList, startsWith, isEmptyL, joinWith
+  reverseL, joinNl, listLen, contains, startsWith, isEmptyL, joinWith
 }
 import types.runtime_types.{RuntimeType(..)}
-
--- [foreign] without the functions and values [groups] bind: a unit's own
--- copy of a worker another unit also made is the one it reads.
-withoutOwn : List CBind -> UnitFacts -> UnitFacts
-withoutOwn groups foreign = { foreign |
-  ufFunctions =
-    fold (acc b => omDelete (bindName b) acc) foreign.ufFunctions groups,
-  ufValues = fold (acc b => omDelete (bindName b) acc) foreign.ufValues groups,
-}
-
-foreignFloatClosures : UnitFacts -> List String
-foreignFloatClosures foreign =
-  filterMap floatClosureName (BM.entries foreign.ufFunctions)
-
-floatClosureName : (String, ForeignFn) -> Option String
-floatClosureName (name, fn) = if fn.ffFloatClosure then Some name else None
-
-withForeignArities : UnitFacts -> ArityEnv -> ArityEnv
-withForeignArities foreign (ArityEnv binds ctors entries least) =
-  ArityEnv
-    (BM.union
-      (omMapValues ((fn : ForeignFn) => fn.ffArity) foreign.ufFunctions)
-      binds)
-    ctors
-    entries
-    least
 
 -- What the unit just emitted tells the units after it.
 unitFactsOf : Emit -> EmitPlan -> List CBind -> List CImplEntry -> UnitFacts
@@ -342,39 +294,6 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
     })
     (runStrictEmission e input plan groups implEntries)
 
--- The gensym-id base for the PROGRAM half.  `freshId` names every LIFTED define —
--- `@mdk_lam_<scope>_N`, `@mdk_eta_*_<scope>_N`, `@mdk_pap_*` — and in the two
--- halves those have external linkage, so if the halves drew from the same range they
--- would collide on a symbol name (loudly, at link).  The halves are emitted by two
--- INDEPENDENT emitter runs, so give them disjoint ranges: the prelude half counts
--- up from 0, the program half from this base.  #2726 made the counter PER SCOPE,
--- which does not weaken the argument and does not strengthen it either: the two
--- halves can emit the same scope (the program half re-walks the prelude's own
--- bodies, `emitAsDeclares`), so the disjoint id ranges — not the scope word — stay
--- the thing that separates the names.  Every scope therefore starts at
--- `counter0`.  `preludeIdSpaceGuard` turns the
--- "0 .. base is enough for the prelude" assumption into a build-time check rather
--- than a hope — emitting core.mdk whole draws ~500 ids, four orders of magnitude
--- below the base — and it must check EVERY scope's counter, since any one of them
--- crossing the base is a collision.
-programHalfIdBase : Int
-programHalfIdBase = 1000000
-
-preludeIdSpaceGuard : Emit -> Unit
-preludeIdSpaceGuard e =
-  if e.input.emitHalf == emitHalfPrelude then
-    preludeIdSpaceGuardGo e (omKeys !e.counters)
-
-preludeIdSpaceGuardGo : Emit -> List String -> Unit
-preludeIdSpaceGuardGo _ [] = ()
-preludeIdSpaceGuardGo e (k :: rest) =
-  let n = optionOr e.counter0 (omLookup k !e.counters)
-  if n >= programHalfIdBase then
-    panic
-      "prelude-object emit exhausted its gensym id space (scope '\{k}': \{intToString n} >= \{intToString programHalfIdBase}) — raise programHalfIdBase in llvm_emit.mdk"
-  else
-    preludeIdSpaceGuardGo e rest
-
 -- Seed the accumulator with Nil.
 
 -- Counter starts at count-1 (back-to-front).
@@ -414,31 +333,6 @@ tableStats e = [
   ("knownFnMap", optOmSize !e.knownFnMap),
   ("sigMap", optOmSize !e.sigMap),
 ]
-
--- Shared per-program `EmitStateConfig` construction (F2-emit-stats-cleanup):
--- `emitProgramMode` and `emitProgramWithStats` built byte-identical configs
--- apart from `gapMode` — `emitProgramMode` threads its caller's mode through,
--- `emitProgramWithStats` always runs Strict. Extracted to ONE function so a
--- future edit to one caller's config can't silently diverge from the
--- other's with no gate to catch it.
-programEmitConfig : GapMode ->
-  EmitInput ->
-  EmitPlan ->
-  List CBind ->
-  EmitStateConfig
-programEmitConfig gapMode input plan groups = EmitStateConfig {
-  counter0 = if input.emitHalf == emitHalfProgram then programHalfIdBase else 0,
-  globalsReg0 = initGlobalsReg (valBinds groups),
-  gapMode = gapMode,
-  trmc = plan.trmc,
-  methodResults = plan.methodResults,
-  constructorFacts = plan.constructorFacts,
-  identity = plan.identity,
-  externRequirements = plan.externRequirements,
-  dispGroups = Some plan.dispGroups,
-  implGroups = plan.implGroups,
-  methodTables = plan.methodTables,
-}
 
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
@@ -738,194 +632,6 @@ emitProgramRecord : EmitInput ->
   CProgram ->
   Result (List SymbolDefect) (String, List String)
 emitProgramRecord input plan cp = emitProgramMode Record input plan cp
-
--- Per-emission derived-state config (RUN-EMIT-002): the fields the six-row
--- divergence census found differing between emitProgramMode and
--- emitProgramGaps. Each is a value the caller supplies here — never a shared
--- default silently overwritten afterward (packet S-emit-input-record §5).
-public export data EmitStateConfig = EmitStateConfig {
-  counter0 : Int,
-  globalsReg0 : OrdMap (Bool, LTy),
-  gapMode : GapMode,
-  trmc : TrmcVerdicts,
-  methodResults : OrdMap (OrdMap MethodResultFact),
-  constructorFacts : ConstructorFacts,
-  identity : Result (List IdentityDefect) IdentityPlan,
-  externRequirements : ExternRequirements,
-  dispGroups : Option (List DispGroup),
-  implGroups : List ImplClauseGroup,
-  methodTables : MethodTables,
-}
-
--- Row #5/#6 (RUN-EMIT-002: one disposition, not two): when the caller routes the
--- plan's dispatch-graph TMC groups (emitProgramMode), install them with their
--- tables; otherwise (`None`) leave `gDispGroups` empty, matching
--- emitProgramGaps' plain per-bind census.
-installDispatchState : Emit -> Option (List DispGroup) -> List CBind -> Unit
-installDispatchState e (Some groups) fnBindsList =
-  installDispatchGroups e groups fnBindsList
-installDispatchState e None _ = e.gDispGroups := []
-
--- (b′) dispatch-graph TMC: install the plan's groups (detected once, by
--- `emit_plan.buildEmitPlan`) before any fn emit, so emitFn can route group
--- members/roots, beside the tables the group emit reads.
-installDispatchGroups : Emit -> List DispGroup -> List CBind -> Unit
-installDispatchGroups e groups fnBindsList =
-  e.gDispBinds := fnBindsList
-  -- O(log P) member lookup for emitGDispMembers over the program's function
-  -- binds; bindNameMap's leftmost-wins insert order gives first-match
-  -- semantics (emit_support.mdk).
-  e.gDispBindMap := bindNameMap fnBindsList
-  e.gDispGroups := groups
-
--- ONE construction path (RUN-EMIT-002) for the per-emission derived state: the
--- `Emit` record literal, the nine `install*` calls, and the post-install
--- dispatch/float-state block — shared by emitProgramMode, emitProgramGaps,
--- and emitProgramWithStats (the last routes its config through the shared
--- `programEmitConfig`, not a separate literal, per F2-emit-stats-cleanup).
-buildEmitState : EmitStateConfig ->
-  EmitInput ->
-  List CBind ->
-  List (String, Int) ->
-  List (String, String) ->
-  List CImplEntry ->
-  DeclFacts ->
-  Emit
-buildEmitState cfg input groups ctorArs ctorTypes implEntries facts =
-  let rows = binderRowsOf facts.factBinders
-  let foreign = withoutOwn groups (foreignFacts input)
-  -- Bytecode entry checks the storage bounds of native literals just as it
-  -- checks collector-owned cells. Record the literals of a program hosting it.
-  -- A unit cannot tell whether its program does: another unit may name the
-  -- entry points, and a stored unit serves programs of both kinds. So every
-  -- unit records its own.
-  let recordsCells =
-    unitMode input
-      || anyList
-        (row => match row.selectedBinding
-          RuntimeRequirement ("vmLoadInput" | "vmOpenSession" | "vmLoadObject" | "vmExecuteReported") =>
-            True
-          _ => False)
-        cfg.externRequirements.rows
-  let e = Emit {
-    input = input,
-    implNames = Ref omEmpty,
-    defaultNames = Ref omEmpty,
-    counter0 = cfg.counter0,
-    trmc = cfg.trmc,
-    methodResults = cfg.methodResults,
-    constructorFacts = cfg.constructorFacts,
-    typeRosters = Ref omEmpty,
-    curModule = Ref scopeProgram,
-    bindLinkage = Ref "",
-    counters = Ref omEmpty,
-    buf = Ref [],
-    fnNames = Ref (collectFns groups ++ omKeys foreign.ufFunctions),
-    binderRows = rows,
-    symbolOrigins = facts.factSymbolOrigins,
-    externFacts = requirementFacts cfg.externRequirements,
-    nativePrototypes = cfg.externRequirements.nativePrototypes,
-    superCounts = omFromPairs facts.factSupers omEmpty,
-    globalTys =
-      BM.union
-        (pickedRows ((_, stamp) => stamp) foreign.ufValues)
-        (globalStampTys rows (filter (b => not (isFnBind b)) groups)),
-    lams = Ref [],
-    entryAllocas = Ref [],
-    implEntries = Ref implEntries,
-    implGroups = Ref [],
-    arities =
-      withForeignArities
-        foreign
-        (programArities
-          (CProgram groups ctorArs ctorTypes implEntries [] noDeclFacts)),
-    globalsReg =
-      Ref
-        (BM.union
-          (omMapValues ((ty, _) => (True, ty)) foreign.ufValues)
-          cfg.globalsReg0),
-    gapMode = cfg.gapMode,
-    gapLog = Ref [],
-    curGapBind = Ref "?",
-    defineCounter = Ref 0,
-    closureRetTy = Ref [],
-    directFn = Ref [],
-    trmcCtx = Ref TrmcOff,
-    gDispCtx = Ref GDispOff,
-    clauseReturn = Ref JoinValue,
-    nativeCallModifier = Ref OrdinaryCall,
-    gDispGroups = Ref [],
-    gDispBinds = Ref [],
-    gDispBindMap = Ref omEmpty,
-    curImplTag = Ref "",
-    curSelfFnParams = Ref [],
-    knownFnMap = Ref None,
-    sigMap = Ref None,
-    implsByMethod = Ref None,
-    implMethodSet = Ref None,
-    identity = cfg.identity,
-    methodTables = cfg.methodTables,
-    implGroupAt = Ref omEmpty,
-    slotCache = Ref omEmpty,
-    defaultReceiver = Ref None,
-    superCountGlobals = Ref omEmpty,
-    sharedCallHelpers = Ref omEmpty,
-    vectorArities = Ref [],
-    dictConstCache = Ref omEmpty,
-    staticCells = if recordsCells then Some (Ref []) else None,
-    strLitCache = Ref omEmpty,
-    closConstCache = Ref omEmpty,
-    floatClosureFns = Ref [],
-    rawWorkers = Ref omEmpty,
-    packageCallbacks = None,
-    packageSites = if packageMode input then Some (Ref BM.empty) else None,
-    siteTraps = Ref [],
-    siteRefs = Ref omEmpty,
-    loadsObjects = Ref False,
-    symbols =
-      Ref
-        (emptyRegistry (if input.emitHalf == emitHalfWhole
-          && not (unitMode input) then
-          WholeModule
-        else
-          ModuleHalf)),
-    coverage = Ref emptyCoverage,
-    excusedCalls = Ref [],
-    symbolDefects = Ref [],
-    symOrigin = Ref moduleOrigin,
-    hiddenDefines = Ref None,
-    internalDefines = Ref omEmpty,
-    exported = Ref omEmpty,
-    keptSymbols = Ref omEmpty,
-    declaredForeign = Ref [],
-    rostersAsked = Ref [],
-    foreignImpls =
-      omFromNames
-        (map
-          (ent => foreignImplKey (entryMethod ent) (entryKey ent))
-          foreign.ufImpls)
-        omEmpty,
-    orScope = Ref None,
-  }
-  installKnownFnMap
-    e
-    (collectFns groups)
-    (omMapValues (_ => ()) foreign.ufFunctions)
-  installSigMap
-    e
-    (programSigs e (fnBinds groups))
-    (omMapValues ((fn : ForeignFn) => fn.ffSig) foreign.ufFunctions)
-  installImplIndex e implEntries
-  installImplMethodSet e implEntries
-  let ordinalEntries = indexImplGroupEntries implEntries 0 omEmpty
-  e.implGroups := map (resolveImplGroup e ordinalEntries) cfg.implGroups
-  e.implGroupAt := omFromPairs (numberGroups 0 !e.implGroups) omEmpty
-  installDispatchState e cfg.dispGroups (fnBinds groups)
-  e.floatClosureFns :=
-    collectFloatClosureFns e (fnBinds groups) ++ foreignFloatClosures foreign
-  e.rawWorkers := withForeignRaw e (collectRawWorkers e (fnBinds groups))
-  collectFloatWorkers e (fnBinds groups)
-  e
 
 emitProgramMode : GapMode ->
   EmitInput ->
