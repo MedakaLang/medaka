@@ -6,31 +6,10 @@
 -- `tc_infer_*` or `tc_solve` module.  Everything here sits below them.
 
 import frontend.ast.{
-  ImplSource,
-  BinderId(..),
-  NameRef(..),
-  Ns,
-  SiblingPair(..),
-  Ty(..),
-  UsePath,
-  TyConOrigin(..),
-  Ident(..),
-  Route(..),
-  EvId(..),
-  EvVal(..),
-  EvTable,
-  Arm(..),
-  Expr(..),
-  Loc(..),
-  Field(..),
-  Variant(..),
-  Require(..),
-  Super(..),
-  ImplMethod(..),
-  DataVis(..),
-  Decl(..),
-  TabKey(..),
-  EffParamTy(..),
+  ImplSource, BinderId(..), NameRef(..), Ns, SiblingPair(..), Ty(..), UsePath,
+  TyConOrigin(..), Ident(..), Route(..), EvId(..), EvVal(..), EvTable, Arm(..),
+  Expr(..), Loc(..), Field(..), Variant(..), Require(..), Super(..),
+  ImplMethod(..), DataVis(..), Decl(..), TabKey(..), EffParamTy(..), Pat(..)
 }
 import types.repr.{
   AuthResidual(..),
@@ -1678,22 +1657,6 @@ public export data CDeclared = CDeclared {
   cdArgs : List (List Mono),
 }
 
--- FIX-shadow-arity-skew: the shadow route's expanded dict slots, the SAME three
--- slot-parallel projections `inferDictAtFound` hands `pushDictApp` — monos, route WORDS
--- (iface spellings), and each slot's call-instantiated predicate ARGUMENT VECTOR.  The
--- vectors are the shape `declaredConstraintFor` fills its `cdArgs` from
--- (`predicateSlotArgs`).  Selecting a slot with the SCALAR `routesOfMonosTop` goal would
--- shatter a multi-argument predicate into `Ix Int _`, first-declared-wins.  They travel as ONE record
--- for the reason `CDeclared` does: three parallel lists a reader must re-align is the
--- hazard `CSlot` was introduced to remove, and `callArgVecsV` only guarantees
--- slot-parallelism with the `callSlotMonos` output computed from the same expansion.
--- [sdArgVecs] empty ⇒ `routesOfMonosTopV` IS `routesOfMonosTop`, term for term.
-public export data ShadowDicts = ShadowDicts {
-  sdMonos : List Mono,
-  sdIfaces : List IfaceRef,
-  sdArgVecs : List (List Mono),
-}
-
 public export data Predicate = Predicate { iface : IfaceRef, args : List Mono }
 
 -- The impl-`requires` adapter keeps the dict parameter name beside the carrier rather
@@ -2418,7 +2381,7 @@ public export data ModuleCells = ModuleCells {
   patLitPending : Ref (List (Mono, Int, Option Loc)),  -- integer literal PATTERNS inferred since the enclosing pattern site began, awaiting `settlePatLits`
   patLitOpen : Ref (List Mono),  -- the types of `patLitDeferred` that were variables when `openPatLits` last read them
   patLitDeferred : Ref (List (Mono, Int, Option Loc)),  -- integer literal patterns whose scrutinee type was still unknown at their site (`settlePatLitsGo`)
-  matchChecksDeferred : Ref (List (Mono, List Arm, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
+  matchChecksDeferred : Ref (List (Mono, CheckedArms, Option Loc)),  -- matches whose scrutinee type was unknown after their arms (`checkDeferredMatches`)
   wholeLabelReads : Ref (List String, OrdMap WholeLabelRead),  -- each place a text authority still open was read as a whole path or program label, by where it is (`locKey`), and the places whose scope has not closed (`keepWholeLabelRead`)
   bindersWarned : Ref (OrdMap Unit),  -- where each binding with a refutable pattern already warned about is (`locKey`)
   indexDiscardsHeld : Ref (List (Mono, ModuleCtx, Expr)),  -- statements that assign to an index of a container whose type was unknown where they stand, each with its container's type (`settleIndexDiscards`)
@@ -3083,13 +3046,11 @@ public export data AdmittedAnswer =
   | Undecided
   | Unroutable IfaceRef
 
--- A selected standalone value contributes its own forcing row and constraints.
--- Preparing a method candidate must not charge this alternate binding.
-public export data SelectedValueOccurrence = SelectedValueOccurrence {
-  svoScheme : Scheme,
-  svoInstance : MethodTrackedInstantiation,
-  svoDicts : ShadowDicts,
-}
+-- What the match checks judge: the arms a match writes, or the pattern of a `let` or a
+-- lambda parameter, whose warning has no match to add an arm to.  Two kinds of subject,
+-- not a success and a failure, so `Result` would misname both.
+-- lint-disable-next-line rule-clone-type
+public export data CheckedArms = MatchArms (List Arm) | BinderPat Pat
 
 -- The scope an arm or a clause gives the existentials its pattern opened:
 -- its body runs one level deeper, and the opened cells are raised to that

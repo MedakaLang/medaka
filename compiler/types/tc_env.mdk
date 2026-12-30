@@ -2431,8 +2431,13 @@ kindHasArrow _ = False
 -- One kind-bearing head of a declaration list: its key, whether its kinds
 -- leave the module (`kindPublicDataDecl`), its parameters with their declared
 -- kinds (`None` where unannotated), and every type its body writes.
-data KindHead =
-  KindHead TabKey Bool (List String) (List (Option Kind)) (List Ty)
+data KindHead = KindHead {
+  khKey : TabKey,
+  khPublic : Bool,
+  khParams : List String,
+  khDeclared : List (Option Kind),
+  khUses : List Ty,
+}
 
 -- One entry per declaration of [ds], `None` for one that declares no head.
 kindHeadsOf : GraphCtx -> List Decl -> List (Option KindHead)
@@ -2442,21 +2447,20 @@ kindHeadsOf gctx ds = map (d => kindHeadOf gctx (kindPublicDataDecl d) d) ds
 kindHeadOf : GraphCtx -> Bool -> Decl -> Option KindHead
 kindHeadOf gctx pub x0 = go x0
   where
+    head o n ps ks uses = Some KindHead {
+      khKey = tyTabKey o n,
+      khPublic = pub,
+      khParams = ps,
+      khDeclared = declaredParamKinds gctx ps ks,
+      khUses = uses,
+    }
     go (DAttrib _ d) = go d
     go (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o }) =
-      Some
-        (KindHead
-          (tyTabKey o n)
-          pub
-          ps
-          (declaredParamKinds gctx ps ks)
-          (flatMap variantFieldTys vs))
+      head o n ps ks (flatMap variantFieldTys vs)
     go (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeFieldTy = fty, newtypeOrigin = o }) =
-      Some
-        (KindHead (tyTabKey o n) pub ps (declaredParamKinds gctx ps ks) [fty])
+      head o n ps ks [fty]
     go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o }) =
-      Some
-        (KindHead (tyTabKey o n) pub ps (declaredParamKinds gctx ps ks) [rhs])
+      head o n ps ks [rhs]
     go _ = None
 
 declaredParamKinds : GraphCtx ->
@@ -2525,11 +2529,7 @@ declKindsReadKnown gctx ds = kindHeadsPassHeads (kindHeadsOf gctx ds)
 
 kindHeadsPassHeads : List (Option KindHead) -> Bool
 kindHeadsPassHeads heads =
-  anyList
-    (h => match h
-      Some (KindHead _ _ _ _ uses) => anyList passesHead uses
-      None => False)
-    heads
+  anyList (h => anyList passesHead h.khUses) (somes heads)
 
 -- Whether [ty] passes a head to a variable (`f Option`), the one use whose
 -- kind reads the head's own (`argKindOf`).
@@ -2554,14 +2554,13 @@ passesHeadIn (TyQual t _ _) = passesHead t
 passesHeadIn _ = False
 
 kindHeadStart : KindHead -> (TabKey, List Kind)
-kindHeadStart (KindHead key _ _ declared _) =
-  (key, map (optionOr KType) declared)
+kindHeadStart h = (h.khKey, map (optionOr KType) h.khDeclared)
 
 withPublicity : List (Option KindHead) ->
   List (Option (TabKey, List Kind)) ->
   List (Option (Bool, (TabKey, List Kind)))
-withPublicity ((Some (KindHead _ pub _ _ _)) :: hs) ((Some e) :: es) =
-  Some (pub, e) :: withPublicity hs es
+withPublicity ((Some h) :: hs) ((Some e) :: es) =
+  Some (h.khPublic, e) :: withPublicity hs es
 withPublicity (_ :: hs) (_ :: es) = None :: withPublicity hs es
 withPublicity _ _ = []
 
@@ -2590,30 +2589,25 @@ kindsFixpoint arrows others heads fuel0 cur0 = go fuel0 cur0
 
 kindHeadInfers : Option KindHead -> Bool
 kindHeadInfers None = False
-kindHeadInfers (Some (KindHead _ _ _ declared _)) = anyList isNone declared
+kindHeadInfers (Some h) = anyList isNone h.khDeclared
 
 -- A head whose parameters are all declared has nothing to infer.
 kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
-kindHeadRound reads (KindHead key _ ps declared uses) =
-  if anyList isNone declared then
-    (key, paramKindsFrom (kindEvidence reads ps declared uses) ps declared)
-  else
-    (key, paramKindsFrom [] ps declared)
+kindHeadRound reads h =
+  let evidence =
+    if anyList isNone h.khDeclared then kindEvidence reads h else []
+  (h.khKey, paramKindsFrom evidence h.khParams h.khDeclared)
 
 -- The constructor kinds the uses of a head's parameters fix, its declared
 -- kinds known.
-kindEvidence : KindReads ->
-  List String ->
-  List (Option Kind) ->
-  List Ty ->
-  List (String, Kind)
-kindEvidence reads ps declared uses =
+kindEvidence : KindReads -> KindHead -> List (String, Kind)
+kindEvidence reads h =
   filterList
     (e => kindHasArrow (snd e))
     (varKindsOf
       reads
-      (declaredPairs ps declared)
-      (map (t => (Some KType, t)) uses))
+      (declaredPairs h.khParams h.khDeclared)
+      (map (t => (Some KType, t)) h.khUses))
 
 declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
 declaredPairs (p :: ps) ((Some k) :: ds) = (p, k) :: declaredPairs ps ds
@@ -3613,9 +3607,8 @@ export
 importedBindings : UsePath -> Option (List (String, String))
 importedBindings (UseGroup _ ms) = Some (map memberBinding ms)
 importedBindings (UseWild _) = None
-importedBindings (UseName ns)
-  | listLen ns > 1 = Some [selfBinding (lastComponent ns)]
-  | otherwise = Some []
+importedBindings (UseName ns) =
+  Some (map selfBinding (toList (last (drop 1 ns))))
 -- A module alias enumerates the dependency's schemes, so it cannot be expressed as a
 -- fixed member list — importFormSchemes handles it directly.
 importedBindings (UseAlias _ _) = Some []
@@ -4102,9 +4095,6 @@ export
 useModuleId : Decl -> List String
 useModuleId (DUse _ path _) = [useModId path]
 useModuleId _ = []
-
-lastComponent : List String -> String
-lastComponent ns = optionOr "" (last ns)
 
 -- The import in [prog] that brings in module [owner]'s declarations: its own
 -- import, or else the first import of a module that reaches it.

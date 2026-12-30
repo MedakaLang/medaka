@@ -1,8 +1,8 @@
--- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
--- check-run and module seed mints `seedCheckRunOver` and `plainModuleSeed`, and the span carries
--- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process interners cell and
--- its high-water carries to and from a graph run (`raiseToHighWater`, `noteHighWater`), and the
--- `Windowed` channel ops.
+-- tc_state: mints, copies and carries of the state records (including the check-run and
+-- module seed mints `seedCheckRunOver` and `plainModuleSeed`, and the span carries
+-- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process
+-- interners cell and its high-water carries to and from a graph run
+-- (`raiseToHighWater`, `noteHighWater`), and the `Windowed` channel ops.
 --
 -- Spec: TYPECHECK-CONTRACTS section 5; CELL-LIFETIMES.md.
 --
@@ -28,8 +28,8 @@ import types.tc_types.{
   GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
   InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
   MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
-  NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..), TcEnv(..),
+  TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
   funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
@@ -610,12 +610,6 @@ wPushAll _ [] = ()
 wPushAll w (x :: rest) =
   wPush w x
   wPushAll w rest
-
--- the empty shadow-dict stamp: an unconstrained standalone, or a route that resolves to
--- nothing.  Byte-identical to the `([], [])` this returned before the vectors joined it.
-export
-emptyShadowDicts : ShadowDicts
-emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 
 -- #11 soundness (native obligation hole, ALWAYS-ON, independent of the dict-
 -- elaboration machinery): per top-level binding, the deferred impl obligations it

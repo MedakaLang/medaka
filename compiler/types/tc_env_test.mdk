@@ -34,7 +34,7 @@ import types.tc_env.{
   declEnvVisibleAt, declEnvVisibleTo, emptyDeclEnvAcc, extendLocalVar,
   extendTermBindings, extendVar, extendVars, ieDefinesReqMethodAt, ieHeadRows,
   ieIfaceHeadRows, ieRowInst, ieRowsAll, ieRowsOwnedBy, ifaceTabKey,
-  implAccFinish, implScopesOf, instRefMid, lastComponent, lookupCtor,
+  implAccFinish, implScopesOf, importedBindings, instRefMid, lookupCtor,
   lookupLocalFlag, lookupStandaloneValue, lookupVar, ordOfIndex, removeAllS,
   tyTabKey, hasImportDefiner, implRowsOf, implDeclFacts, ieSeatRows, ieIndexRows
 }
@@ -427,11 +427,13 @@ test "a stamped constructor reads its own module's scheme, whichever was registe
     expectEqual "Bool" (schemeText (lookupCtor env noCtorOrigin "Mk")),
   ]
 
-test "lastComponent is the final element of a module path" = expectAll [
-  expectEqual "c" (lastComponent ["a", "b", "c"]),
-  expectEqual "a" (lastComponent ["a"]),
-  expectEqual "" (lastComponent []),
-]
+test "a dotted import binds its last segment and a bare one binds no name" = expectAll
+  [
+    expectEqual
+      (Some [("c", "c")])
+      (importedBindings (UseName ["a", "b", "c"])),
+    expectEqual (Some []) (importedBindings (UseName ["a"])),
+  ]
 
 test "builtin class names are the surface names" = expectAll [
   expectEqual "Eq" (builtinClassName BEq),

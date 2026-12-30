@@ -615,15 +615,8 @@ zipParamKinds _ _ = []
 --     body is judged where it converts (`astTypeFreshTbl`).
 export
 checkDeclaredKinds : ModuleCtx -> KindScope -> List Decl -> Unit
-checkDeclaredKinds mctx sc prog = checkDeclaredKindsGo mctx sc prog prog
-
-checkDeclaredKindsGo : ModuleCtx -> KindScope -> List Decl -> List Decl -> Unit
-checkDeclaredKindsGo mctx sc prog xs0 = go xs0
-  where
-    go [] = ()
-    go (d :: rest) =
-      checkDeclaredKindsDecl mctx sc prog d
-      go rest
+checkDeclaredKinds mctx sc prog =
+  each (checkDeclaredKindsDecl mctx sc prog) prog
 
 checkDeclaredKindsDecl : ModuleCtx -> KindScope -> List Decl -> Decl -> Unit
 checkDeclaredKindsDecl mctx sc prog x0 = go x0

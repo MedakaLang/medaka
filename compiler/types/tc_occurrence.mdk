@@ -45,7 +45,6 @@ import types.tc_types.{
   PredicateSlot(..),
   PredicateSlotArgs(..),
   Provenance(..),
-  SelectedValueOccurrence(..),
   SiteCell(..),
   UObligation(..),
   CDeclared,
@@ -77,7 +76,6 @@ import types.tc_mono.{
 }
 import types.tc_state.{
   currentScopeStore,
-  envAt,
   wPush,
 }
 import types.tc_env.{
@@ -110,7 +108,6 @@ import types.tc_shadow.{
   declaredConstraintFor,
   declaredEffectsAt,
   declaredRowsAt,
-  shadowStandaloneDictSlots,
   standaloneValueBinding,
 }
 import types.tc_grants.{evOrdinal, recordMethodGrantOcc}
@@ -1932,53 +1929,18 @@ recordNumLitImplObligation mctx anchor predicate occurrence subst origin scope =
 export
 maybeStandaloneValueMono : TcEnv -> String -> Option Mono
 maybeStandaloneValueMono env name =
-  map
-    (value =>
-      (instantiateStandaloneOccurrence
-        env
-        name
-        ""
-        env.teDyn.dcModule.mcLoc
-        value).svoInstance.mtiBody)
-    (standaloneValueBinding env name)
+  map (standaloneOccurrenceMono env name) (standaloneValueBinding env name)
 
-instantiateStandaloneOccurrence : TcEnv ->
-  String ->
-  String ->
-  Option Loc ->
-  ValueScheme ->
-  SelectedValueOccurrence
-instantiateStandaloneOccurrence outer name sym origin value =
-  let env = envAt origin outer
-  let inst = instantiateValueTracked env.teDyn.dcModule name value.vsScheme
-  let declared =
-    declaredEffectsAt env.teDyn.dcModule.mcGraph inst value.vsDeclared
-  match declared
-    Some dc =>
-      recordDeclaredBindingCall
-        env.teDyn.dcModule
-        dc
-        inst.mtiSubstitution.misTypeSubst
-    None => ()
-  let key = if sym == "" then name else sym
-  let dc =
-    optionOrElse
-      (_ =>
-        declaredRowsAt
-          env.teDyn.dcModule.mcGraph
-          inst
-          (declaredConstraintFor env.teDyn.dcModule key))
-      declared
-  SelectedValueOccurrence {
-    svoScheme = value.vsScheme,
-    svoInstance = inst,
-    svoDicts =
-      shadowStandaloneDictSlots
-        env.teDyn.dcModule.mcGraph
-        dc.cdSlots
-        dc.cdArgs
-        inst.mtiSubstitution.misTypeSubst,
-  }
+-- An occurrence of the standalone [value] contributes its own forcing row and the
+-- goals of its declared context.
+standaloneOccurrenceMono : TcEnv -> String -> ValueScheme -> Mono
+standaloneOccurrenceMono env name value =
+  let mctx = env.teDyn.dcModule
+  let inst = instantiateValueTracked mctx name value.vsScheme
+  each
+    (dc => recordDeclaredBindingCall mctx dc inst.mtiSubstitution.misTypeSubst)
+    (declaredEffectsAt mctx.mcGraph inst value.vsDeclared)
+  inst.mtiBody
 
 -- interface methods carrying a method-level constraint (a `=>` in the method's own
 -- signature over any tyvar, e.g. foldMap's `Monoid m`) — rewritten to EMethodAt
