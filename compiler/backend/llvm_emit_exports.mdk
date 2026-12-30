@@ -1,0 +1,201 @@
+-- The export and instance tables of a native library package.
+
+import backend.emit_plan.{EmitPlan, MethodSlot, SlotCallee, interfaceSlots}
+import backend.global_plan.{initialisedModules}
+import backend.llvm_emit_calls.{directCall, symRef}
+import backend.llvm_emit_closures.{wordNames, emitEtaClosure, exportClosure}
+import backend.llvm_emit_expr.{emitClauseResult}
+import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
+import backend.llvm_emit_literals.{emitCString}
+import backend.llvm_emit_params.{
+  selfFnParamNames, closParam, clauseParamPrefix, patPosTys
+}
+import backend.llvm_emit_slots.{
+  slotWords, slotReqCount, slotParamNames, slotGroupArguments, defaultReceiverOf
+}
+import backend.llvm_emit_state.{
+  selfFnParamPositions, setCurImplSelfFns, clearCurImplSelfFns,
+  ClauseReturn(..), Emit, packageMode, ImplGroup(..)
+}
+import backend.llvm_emit_text.{
+  generatedName, scopeProgram, setScope, setScopeOfBind, beginDefine, endDefine,
+  emit, DefineSite(..), defineHeaderAs, closeDefine, packageLinkage
+}
+import backend.llvm_emit_vm_transfer.{
+  emitVmBridgeDecls, emitVmBridgeArguments, emitVmBridgeValue
+}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), Prototype(..)
+}
+import backend.llvm_vm_bridge.{VmBridge, clauseReturnsCallback}
+import backend.package_plan.{
+  PackageBinding, PackageBindingKind(..), PackageInstance
+}
+import backend.trmc_analysis.{lengthS}
+import frontend.ast.{noDeclLoc}
+import list.{sortOn, zip}
+import support.ordmap.{omLookup, omHasKey, omFromPairs, omEmpty}
+import support.util.{isNonEmptyL, isEmptyL, joinWith}
+
+export
+packageInitSymbol : Int -> String
+packageInitSymbol k = "mdk_pkg_init_\{intToString k}"
+
+export
+emitExportTable : Emit ->
+  List String ->
+  List PackageBinding ->
+  List PackageInstance ->
+  EmitPlan ->
+  List VmBridge ->
+  Unit
+emitExportTable e libs rows instances plan bridges =
+  if isEmptyL bridges && isNonEmptyL instances then emitVmBridgeDecls e
+  let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
+  let count = lengthS rows + lengthS instances
+  let tableTy = "[\{intToString count} x \{rowTy}]"
+  -- The loader searches the rows by module and name.
+  let entries =
+    map
+      snd
+      (sortOn
+        fst
+        (map
+            (row => ((row.owner, row.coreName), emitExportRow e rowTy row))
+            rows
+          ++ map
+            (row => ((row.owner, row.key), emitInstanceRow e rowTy row))
+            instances))
+  setScope e scopeProgram
+  registerGlobal e False "mdk_vm_export_table" tableTy
+  let linkage = packageLinkage e "constant"
+  emitGlobal
+    e
+    "@mdk_vm_export_table = \{linkage} \{tableTy} [\{joinWith ", " entries}]"
+  registerGlobal e False "mdk_vm_export_count" "i64"
+  emitGlobal e "@mdk_vm_export_count = \{linkage} i64 \{intToString count}"
+  let _ = beginDefine e
+  defineHeaderAs
+    e
+    (if packageMode e.input then "define internal" else "define")
+    TopLevelDefine
+    "mdk_vm_export_init"
+    (FuncProto CCall "void" [] "")
+  emit e "entry:"
+  each
+    (row =>
+      emit
+        e
+        ("  "
+          ++ directCall
+            e
+            (Generated (LN.llvmName (LN.LModuleInit row.module)))
+            "void"
+            []))
+    (filter (row => elem row.module libs) (initialisedModules plan.globalInit))
+  emit e "  ret void"
+  closeDefine e
+
+emitExportRow : Emit -> String -> PackageBinding -> String
+emitExportRow e rowTy row =
+  setScopeOfBind e row.coreName
+  let (arity, payload) = match row.kind
+    PackageFunction n =>
+      let (closure, raw) = match e.packageCallbacks
+        Some callbacks if omHasKey row.coreName callbacks.targets => (
+          exportClosure e callbacks row.coreName,
+          "@" ++ symRef e (LN.llvmName (LN.LVmBridge row.coreName)),
+        )
+        _ => (fst (emitEtaClosure e row.coreName), "null")
+      (n, "ptr \{raw}, i64 \{closure}, ptr null")
+    PackageGlobal =>
+      let cell = symRef e (LN.llvmName (LN.LUserGlobal row.coreName))
+      (0, "ptr null, i64 0, ptr @\{cell}")
+  setScope e scopeProgram
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.coreName}, i32 \{intToString arity}, \{payload}, ptr null, i32 0, i32 0, i32 0 }"
+
+-- An instance row points at a constant array of the instance's slot closure
+-- words; the slot closures are the ones every dictionary cell of the instance
+-- holds.
+emitInstanceRow : Emit -> String -> PackageInstance -> String
+emitInstanceRow e rowTy row =
+  setScope e scopeProgram
+  let words = slotWords e row.key
+  let raw = instanceSlotEntries e row.key
+  let ty = "[\{intToString (lengthS words)} x i64]"
+  let sym = generatedName e LN.GenDictCell ""
+  registerGlobal e False sym ty
+  emitGlobal
+    e
+    "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("i64 " ++ _) words)}]"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr \{raw}, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (lengthS words)} }"
+
+instanceSlotEntries : Emit -> String -> String
+instanceSlotEntries e key = match omLookup key e.methodTables.instances
+  None => "null"
+  Some table =>
+    let rows =
+      map
+        ((slot, fill) => match fill
+          [callee] => slotVmEntry e key table.iface slot callee
+          _ => "null")
+        (zip (interfaceSlots e.methodTables table.iface) table.fills)
+    if all (== "null") rows then
+      "null"
+    else
+      let sym = generatedName e LN.GenDictCell ""
+      let ty = "[\{intToString (lengthS rows)} x ptr]"
+      registerGlobal e False sym ty
+      emitGlobal
+        e
+        "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("ptr " ++ _) rows)}]"
+      "@" ++ symRef e sym
+
+slotVmEntry : Emit -> String -> String -> MethodSlot -> SlotCallee -> String
+slotVmEntry e key iface slot callee =
+  let g =
+    optionOrPanic
+      "llvm: a method table names no impl group"
+      (omLookup (intToString callee.group) !e.implGroupAt)
+  let (ImplGroup method tag _ _ positions arity clauses _) = g
+  let cells = if callee.inherited then 1 else slotReqCount slot g
+  let values = arity - slot.contextDicts - cells
+  if values < 0 || not (any clauseReturnsCallback clauses) then
+    "null"
+  else
+    let symbol =
+      LN.llvmName (LN.LVmBridge (LN.llvmName (LN.LSlotFunction key method)))
+    let scope = beginDefine e
+    defineHeaderAs
+      e
+      "define internal"
+      TopLevelDefine
+      symbol
+      (FuncProto
+        CCall
+        "void"
+        [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
+        "")
+    emit e "entry:"
+    emitVmBridgeArguments e (slotParamNames slot.contextDicts values)
+    let args = slotGroupArguments e iface slot callee g values
+    let types = patPosTys tag positions arity 0
+    let env =
+      omFromPairs
+        (zip (wordNames clauseParamPrefix arity 0) (zip args types))
+        omEmpty
+    e.defaultReceiver := defaultReceiverOf e g
+    setCurImplSelfFns
+      e
+      tag
+      (selfFnParamNames clauses (selfFnParamPositions e iface method))
+    e.clauseReturn := VmTransfer
+    let word = emitClauseResult e env arity clauses "" noDeclLoc
+    emitVmBridgeValue e word
+    clearCurImplSelfFns e
+    e.defaultReceiver := None
+    closeDefine e
+    emit e ""
+    endDefine e scope
+    "@" ++ symRef e symbol
