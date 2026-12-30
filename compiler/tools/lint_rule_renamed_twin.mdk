@@ -45,7 +45,7 @@ rule =
         "Two top-level functions that differ only in the names of their parameters, their local bindings and themselves are one function written twice, and a fix to one leaves the other wrong. The functions they call have to be the same too, or twins of each other in turn, so a copy that renamed its helper as well is still found. Keep one function, export it from the lower of the two modules, and call it. When the types differ, the one kept takes a type variable where they differ.\n\nTwo functions that read or update record fields are compared by their declared types as well, since a field belongs to one record. Functions of two projects are compared only when one of them is an exported stdlib function, which is then the one to call. A function whose body is data, or a string with names put in, is not reported: two of those may agree by chance. Bodies that agree in every name are `rule-duplicate-body`'s.\n\nBefore:\n  a.mdk: zipKeys (k :: ks) (v :: vs) = (k, v) :: zipKeys ks vs\n         zipKeys _ _ = []\n  b.mdk: pairUp (x :: xs) (y :: ys) = (x, y) :: pairUp xs ys\n         pairUp _ _ = []\nAfter:\n  one definition, imported where needed; here it is the stdlib's `list.zip`",
       category = Complexity,
       scope = Universal,
-      ratchet = Gated,
+      ratchet = Baselined,
       defaultSeverity = SevWarning,
       fixability = NotFixable,
       needs = [NeedsProjectIndex, NeedsScopes],
