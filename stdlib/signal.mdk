@@ -44,10 +44,9 @@
    This works in a program built with `medaka build` and under `medaka run`.
    It does not work in the browser or in `medaka repl`. -}
 
-import async.{
-  Async, attempt, awaitAny, liftIO, onCancel, spawn, waitFlag, waitRead
-}
+import async.{Async, attempt, awaitAny, liftIO, onCancel, waitFlag, waitRead}
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope, scope}
 import io_error.{IoError, fromHostText}
 
 {- | A signal a program can watch for.
@@ -94,10 +93,18 @@ export
 withCancel : List Signal ->
   (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) ->
   Async <Clock, Signal | e> (Result IoError a)
-withCancel signals body = withWatch signals (watch => defer
-  token <- CancelToken.new ()
-  _ <- spawn (cancelOnArrival watch token)
-  body token)
+withCancel signals body = withWatch
+  signals
+  (watch => defer
+    token <- CancelToken.new ()
+    scope
+      (owner => defer
+        Scope.spawn owner (cancelOnArrival watch token)
+        result <- body token
+        -- the watcher waits for a signal or for the watch to close, which comes
+        -- only after this scope has answered
+        Scope.cancel owner
+        deferPure result))
 
 {- | Runs `body` while watching for `signals`, which `next` reports.
 

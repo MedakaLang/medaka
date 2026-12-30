@@ -1,5 +1,5 @@
 # META
-source_lines=186
+source_lines=193
 stages=DESUGAR,MARK
 # SOURCE
 {- | Signals: the short messages by which the operating system, or another
@@ -48,10 +48,9 @@ stages=DESUGAR,MARK
    This works in a program built with `medaka build` and under `medaka run`.
    It does not work in the browser or in `medaka repl`. -}
 
-import async.{
-  Async, attempt, awaitAny, liftIO, onCancel, spawn, waitFlag, waitRead
-}
+import async.{Async, attempt, awaitAny, liftIO, onCancel, waitFlag, waitRead}
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope, scope}
 import io_error.{IoError, fromHostText}
 
 {- | A signal a program can watch for.
@@ -98,10 +97,18 @@ export
 withCancel : List Signal ->
   (CancelToken -> Async <Clock, Signal | e> (Result IoError a)) ->
   Async <Clock, Signal | e> (Result IoError a)
-withCancel signals body = withWatch signals (watch => defer
-  token <- CancelToken.new ()
-  _ <- spawn (cancelOnArrival watch token)
-  body token)
+withCancel signals body = withWatch
+  signals
+  (watch => defer
+    token <- CancelToken.new ()
+    scope
+      (owner => defer
+        Scope.spawn owner (cancelOnArrival watch token)
+        result <- body token
+        -- the watcher waits for a signal or for the watch to close, which comes
+        -- only after this scope has answered
+        Scope.cancel owner
+        deferPure result))
 
 {- | Runs `body` while watching for `signals`, which `next` reports.
 
@@ -190,9 +197,11 @@ bitOf User2 = 16
 bitOf WindowChange = 32
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "attempt" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "onCancel" false) (mem "spawn" false) (mem "waitFlag" false) (mem "waitRead" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "attempt" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "onCancel" false) (mem "waitFlag" false) (mem "waitRead" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
+(DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
+(DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false))))
 (DData Public "Signal" () ((variant "Hangup" (ConPos)) (variant "Interrupt" (ConPos)) (variant "Terminate" (ConPos)) (variant "User1" (ConPos)) (variant "User2" (ConPos)) (variant "WindowChange" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Signal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Hangup") (PCon "Hangup")) () (EVar "True")) (arm (PTuple (PCon "Interrupt") (PCon "Interrupt")) () (EVar "True")) (arm (PTuple (PCon "Terminate") (PCon "Terminate")) () (EVar "True")) (arm (PTuple (PCon "User1") (PCon "User1")) () (EVar "True")) (arm (PTuple (PCon "User2") (PCon "User2")) () (EVar "True")) (arm (PTuple (PCon "WindowChange") (PCon "WindowChange")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -200,7 +209,7 @@ bitOf WindowChange = 32
 (DImpl true "Debug" ((TyCon "Signal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Hangup") () (ELit (LString "Hangup"))) (arm (PCon "Interrupt") () (ELit (LString "Interrupt"))) (arm (PCon "Terminate") () (ELit (LString "Terminate"))) (arm (PCon "User1") () (ELit (LString "User1"))) (arm (PCon "User2") () (ELit (LString "User2"))) (arm (PCon "WindowChange") () (ELit (LString "WindowChange")))))))
 (DData Abstract "Watch" () ((variant "Watch" (ConNamed (field "fd" (TyCon "Int")) (field "taken" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "some" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "over" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "withCancel" (TyFun (TyApp (TyCon "List") (TyCon "Signal")) (TyFun (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
-(DFunDef false "withCancel" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "withWatch") (EVar "signals")) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "cancelOnArrival") (EVar "watch")) (EVar "token")))) (ELam (PWild) (EApp (EVar "body") (EVar "token")))))))))
+(DFunDef false "withCancel" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "withWatch") (EVar "signals")) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "cancelOnArrival") (EVar "watch")) (EVar "token")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "body") (EVar "token"))) (ELam ((PVar "result")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "result")))))))))))))))
 (DTypeSig true "withWatch" (TyFun (TyApp (TyCon "List") (TyCon "Signal")) (TyFun (TyFun (TyCon "Watch") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
 (DFunDef false "withWatch" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "openWatch") (EVar "signals")))))) (ELam ((PVar "opened")) (EMatch (EVar "opened") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "watch")) () (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "body") (EVar "watch"))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "closeWatch") (EVar "watch")))))) (ELam ((PVar "outcome")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "closeWatch") (EVar "watch"))))) (ELam (PWild) (EApp (EVar "deferPure") (EVar "outcome")))))))))))
 (DTypeSig true "next" (TyFun (TyCon "Watch") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyCon "Option") (TyCon "Signal")))))
@@ -226,9 +235,11 @@ bitOf WindowChange = 32
 (DFunDef false "bitOf" ((PCon "WindowChange")) (ELit (LInt 32)))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "attempt" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "onCancel" false) (mem "spawn" false) (mem "waitFlag" false) (mem "waitRead" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "attempt" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "onCancel" false) (mem "waitFlag" false) (mem "waitRead" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
+(DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
+(DUse false (UseAlias ("async" "scope") "Scope"))
 (DUse false (UseGroup ("io_error") ((mem "IoError" false) (mem "fromHostText" false))))
 (DData Public "Signal" () ((variant "Hangup" (ConPos)) (variant "Interrupt" (ConPos)) (variant "Terminate" (ConPos)) (variant "User1" (ConPos)) (variant "User2" (ConPos)) (variant "WindowChange" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Signal")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Hangup") (PCon "Hangup")) () (EVar "True")) (arm (PTuple (PCon "Interrupt") (PCon "Interrupt")) () (EVar "True")) (arm (PTuple (PCon "Terminate") (PCon "Terminate")) () (EVar "True")) (arm (PTuple (PCon "User1") (PCon "User1")) () (EVar "True")) (arm (PTuple (PCon "User2") (PCon "User2")) () (EVar "True")) (arm (PTuple (PCon "WindowChange") (PCon "WindowChange")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -236,7 +247,7 @@ bitOf WindowChange = 32
 (DImpl true "Debug" ((TyCon "Signal")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Hangup") () (ELit (LString "Hangup"))) (arm (PCon "Interrupt") () (ELit (LString "Interrupt"))) (arm (PCon "Terminate") () (ELit (LString "Terminate"))) (arm (PCon "User1") () (ELit (LString "User1"))) (arm (PCon "User2") () (ELit (LString "User2"))) (arm (PCon "WindowChange") () (ELit (LString "WindowChange")))))))
 (DData Abstract "Watch" () ((variant "Watch" (ConNamed (field "fd" (TyCon "Int")) (field "taken" (TyApp (TyCon "Ref") (TyCon "Int"))) (field "some" (TyApp (TyCon "Ref") (TyCon "Bool"))) (field "over" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "withCancel" (TyFun (TyApp (TyCon "List") (TyCon "Signal")) (TyFun (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
-(DFunDef false "withCancel" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "withWatch") (EVar "signals")) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "cancelOnArrival") (EVar "watch")) (EVar "token")))) (ELam (PWild) (EApp (EVar "body") (EVar "token")))))))))
+(DFunDef false "withCancel" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "withWatch") (EVar "signals")) (ELam ((PVar "watch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "cancelOnArrival") (EVar "watch")) (EVar "token")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "body") (EVar "token"))) (ELam ((PVar "result")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Scope.cancel") (EVar "owner"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "result")))))))))))))))
 (DTypeSig true "withWatch" (TyFun (TyApp (TyCon "List") (TyCon "Signal")) (TyFun (TyFun (TyCon "Watch") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyVar "a"))))))
 (DFunDef false "withWatch" ((PVar "signals") (PVar "body")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "mapErr") (EVar "fromHostText")) (EApp (EVar "openWatch") (EVar "signals")))))) (ELam ((PVar "opened")) (EMatch (EVar "opened") (arm (PCon "Err" (PVar "e")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e")))) (arm (PCon "Ok" (PVar "watch")) () (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "body") (EVar "watch"))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "closeWatch") (EVar "watch")))))) (ELam ((PVar "outcome")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "closeWatch") (EVar "watch"))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EVar "outcome")))))))))))
 (DTypeSig true "next" (TyFun (TyCon "Watch") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Signal") (Some "e"))) (TyApp (TyCon "Option") (TyCon "Signal")))))

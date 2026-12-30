@@ -1,5 +1,5 @@
 # META
-source_lines=1565
+source_lines=1571
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for cancellation in `stdlib/async.mdk`: `until`, `timeout`, `bracket`,
@@ -48,6 +48,8 @@ import list.{reverse, sort, take}
 import test.{expectAll, expectEqual, expectTrue}
 import time.duration.{hours, millis}
 
+-- Held in other test files too, for the reason `idle` below is.
+-- lint-disable-next-line rule-duplicate-body
 note : Ref (List String) -> String -> Async e Unit
 note log s = liftIO (_ => log := s :: !log)
 
@@ -63,7 +65,9 @@ idle n =
   if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
 
 -- `n` yields.  Each is a place where a cancelled task ends, so a task that
--- gets through them was not cancelled.
+-- gets through them was not cancelled.  Held in other test files too, for the
+-- reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
 yields : Int -> Async e Unit
 yields n = fold (done _ => deferThen done (_ => yield)) (deferPure ()) [1..=n]
 
@@ -73,7 +77,9 @@ setAfter : Int -> Event -> Async e Unit
 setAfter n event =
   spawn (deferThen (idle (2 * n)) (_ => liftIO (_ => setEventInPlace event)))
 
--- Parks on an event nothing sets.
+-- Parks on an event nothing sets.  Held in other test files too, for the
+-- reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
 forever : Unit -> Async e Unit
 forever _ =
   deferThen (liftIO (_ => newEvent ())) (never => awaitAny [waitEvent never])
