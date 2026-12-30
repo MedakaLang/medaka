@@ -1146,8 +1146,9 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
   let roots = need emptyHelpers "ioRuntimeLines"
   let roots =
     if refMode then sourceRoots source str clos hostKeys js roots else roots
-  let roots = fold (hBind ctx refMode str envEmpty) roots groups
-  let roots = fold (hImpl ctx refMode str) roots impls
+  let walk = HelperWalk { types = ctx, refMode = refMode, strings = str }
+  let roots = fold (hBind walk envEmpty) roots groups
+  let roots = fold (hImpl walk) roots impls
   let roots = if refMode then implFailureRoots roots impls else roots
   let roots =
     if refMode then
@@ -1165,8 +1166,8 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       closeHelpers
         (hasUse source UseI64)
         (fold
-          (hImpl ctx True str)
-          (fold (hBind ctx True str envEmpty) closed groups)
+          (hImpl { walk | refMode = True })
+          (fold (hBind { walk | refMode = True } envEmpty) closed groups)
           impls)
   let renderClos = clos || omHasKey "closApplyLines" closed.helpers
   let representation = representationOf source str closed
@@ -1397,46 +1398,38 @@ selectWasmBin ctx str env op l r tag =
 isWordTag : String -> Bool
 isWordTag tag = tag == "Char" || tag == "Bool" || isTaggedFixedHead tag
 
-hBind : WasmTypeContext ->
-  Bool ->
-  Bool ->
-  Env ->
-  HelperAcc ->
-  CBind ->
-  HelperAcc
-hBind ctx refMode str env acc (CBind name clauses loc _) =
+-- What the walk for runtime helpers knows of the program: its types, whether its values
+-- are references, and whether it has strings.
+data HelperWalk = HelperWalk {
+  types : WasmTypeContext,
+  refMode : Bool,
+  strings : Bool,
+}
+
+hBind : HelperWalk -> Env -> HelperAcc -> CBind -> HelperAcc
+hBind walk env acc (CBind name clauses loc _) =
   let acc =
-    if refMode
+    if walk.refMode
       && name /= "main"
       && (multiOrPatternClauses clauses
         || any (c => exprHasFallthrough (clauseBodyOf c)) clauses) then
       locatedNonexh acc loc
     else
       acc
-  fold (hClause ctx refMode str env) acc clauses
+  fold (hClause walk env) acc clauses
 
-hClause : WasmTypeContext ->
-  Bool ->
-  Bool ->
-  Env ->
-  HelperAcc ->
-  CClause ->
-  HelperAcc
-hClause ctx refMode str env acc (CClause pats body) =
+hClause : HelperWalk -> Env -> HelperAcc -> CClause -> HelperAcc
+hClause walk env acc (CClause pats body) =
   hExpr
-    ctx
-    refMode
-    str
-    (fold (hPat refMode) acc pats)
+    walk
+    (fold (hPat walk.refMode) acc pats)
     (fold (flip envBindPat) env pats)
     body
 
-hImpl : WasmTypeContext -> Bool -> Bool -> HelperAcc -> CImplEntry -> HelperAcc
-hImpl ctx refMode str acc (CImplEntry _ _ _ body) = match body
-  CImplTagged _ _ _ _ _ pats b =>
-    hClause ctx refMode str envEmpty acc (CClause pats b)
-  CImplDefault _ _ _ _ _ pats b =>
-    hClause ctx refMode str envEmpty acc (CClause pats b)
+hImpl : HelperWalk -> HelperAcc -> CImplEntry -> HelperAcc
+hImpl walk acc (CImplEntry _ _ _ body) = match body
+  CImplTagged _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
+  CImplDefault _ _ _ _ _ pats b => hClause walk envEmpty acc (CClause pats b)
 
 implFailureRoots : HelperAcc -> List CImplEntry -> HelperAcc
 implFailureRoots acc entries =
@@ -1508,18 +1501,15 @@ hPat refMode acc (PAs _ _ _ p) = hPat refMode acc p
 hPat _ acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn _ _ | PLoc _ _) =
   acc
 
-hExpr : WasmTypeContext ->
-  Bool ->
-  Bool ->
-  HelperAcc ->
-  Env ->
-  CExpr ->
-  HelperAcc
-hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
+hExpr : HelperWalk -> HelperAcc -> Env -> CExpr -> HelperAcc
+hExpr walk acc0 env0 ex0 = go acc0 env0 ex0
   where
     go acc env (CBinPrim op l r tag loc) =
       let branch =
-        if refMode then selectWasmBin ctx str env op l r tag else "int"
+        if walk.refMode then
+          selectWasmBin walk.types walk.strings env op l r tag
+        else
+          "int"
       let acc =
         if branch == "compare" then
           need acc "valueEqRuntimeLines"
@@ -1549,19 +1539,24 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
       go (go acc env l) env r
     go acc env (CUnOp "-" x tag _) =
       let acc =
-        if refMode && negationStamp ctx env tag x == RTFloat then
+        if walk.refMode && negationStamp walk.types env tag x == RTFloat then
           acc
         else
           needInt acc "neg"
       go acc env x
     go acc env (app@(CApp f args (CallSite _ _ loc))) =
       let acc =
-        if refMode && appUsesClosures ctx.fnNames ctx.ctorArities env app then
+        if walk.refMode
+          && appUsesClosures
+            walk.types.fnNames
+            walk.types.ctorArities
+            env
+            app then
           need acc "closApplyLines"
         else
           acc
       let acc = match f
-        CVar name _ => runtimeRoots ctx acc loc name args
+        CVar name _ => runtimeRoots walk.types acc loc name args
         _ => acc
       fold
         (a x => go a env x)
@@ -1571,22 +1566,23 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
         args
     go acc env (CVar name _) =
       let acc =
-        if refMode
+        if walk.refMode
           && not (envHas name env)
-          && (omHasKey name ctx.fnNames || externNeedsClosure ctx name) then
+          && (omHasKey name walk.types.fnNames
+            || externNeedsClosure walk.types name) then
           need acc "closApplyLines"
         else
           acc
-      runtimeRoots ctx acc noDeclLoc name []
+      runtimeRoots walk.types acc noDeclLoc name []
     go acc _ (CMethod _ _)
-      | refMode = need acc "closApplyLines"
+      | walk.refMode = need acc "closApplyLines"
     go acc _ (CDict _ _)
-      | refMode = need acc "closApplyLines"
+      | walk.refMode = need acc "closApplyLines"
     go acc env (CLam pats b) =
       go
         (fold
-          (hPat refMode)
-          (if refMode then
+          (hPat walk.refMode)
+          (if walk.refMode then
             need (lamParamTrap acc pats) "closApplyLines"
           else
             acc)
@@ -1598,26 +1594,26 @@ hExpr ctx refMode str acc0 env0 ex0 = go acc0 env0 ex0
       let inner = envBindPat pat env
       let acc = match (recFlag, pat, a)
         (True, PVar _ _ _, CLam pats body) =>
-          localFunctionRoots refMode acc pats body
+          localFunctionRoots walk.refMode acc pats body
         _ => acc
-      go (go (hPat refMode acc pat) (if recFlag then inner else env) a) inner b
+      go
+        (go (hPat walk.refMode acc pat) (if recFlag then inner else env) a)
+        inner
+        b
     go acc env (CLetGroup binds b) =
       let inner = envBindGroups binds env
       let acc =
         fold
           (a (CBind _ cs loc bid) =>
-            hBind ctx refMode str inner a (CBind "$local" cs loc bid))
+            hBind walk inner a (CBind "$local" cs loc bid))
           acc
           binds
       go acc inner b
-    go acc env (CBlock stmts) = hStmts ctx refMode str acc env stmts
+    go acc env (CBlock stmts) = hStmts walk acc env stmts
     go acc env (CDecision scrut arms tree) =
-      hTree
-        refMode
-        (fold (hArm ctx refMode str env) (go acc env scrut) arms)
-        tree
+      hTree walk.refMode (fold (hArm walk env) (go acc env scrut) arms) tree
     go acc env (CMatch scrut arms) =
-      fold (hArm ctx refMode str env) (go acc env scrut) arms
+      fold (hArm walk env) (go acc env scrut) arms
     go acc env (CTuple xs) = fold (a x => go a env x) acc xs
     go acc env (CList xs) = fold (a x => go a env x) acc xs
     go acc env (CArray xs) = fold (a x => go a env x) acc xs
@@ -1649,24 +1645,16 @@ externNeedsClosure ctx symbol = match omLookup symbol ctx.externFacts
     _ => False
   None => False
 
-hStmts : WasmTypeContext ->
-  Bool ->
-  Bool ->
-  HelperAcc ->
-  Env ->
-  List CStmt ->
-  HelperAcc
-hStmts ctx refMode str acc0 env0 xs0 = go acc0 env0 xs0
+hStmts : HelperWalk -> HelperAcc -> Env -> List CStmt -> HelperAcc
+hStmts walk acc0 env0 xs0 = go acc0 env0 xs0
   where
     go acc _ [] = acc
     go acc env ((CSLet recFlag (pat@(PVar _ _ _)) (lam@(CLam pats body))) :: rest) =
       let inner = envBindPat pat env
       go
         (hExpr
-          ctx
-          refMode
-          str
-          (localFunctionRoots refMode acc pats body)
+          walk
+          (localFunctionRoots walk.refMode acc pats body)
           (if recFlag then inner else env)
           lam)
         inner
@@ -1675,44 +1663,37 @@ hStmts ctx refMode str acc0 env0 xs0 = go acc0 env0 xs0
       let inner = envBindPat pat env
       go
         (hExpr
-          ctx
-          refMode
-          str
-          (hPat refMode acc pat)
+          walk
+          (hPat walk.refMode acc pat)
           (if recFlag then inner else env)
           x)
         inner
         rest
-    go acc env ((CSExpr x) :: rest) =
-      go (hExpr ctx refMode str acc env x) env rest
-    go acc env ((CSAssign _ x) :: rest) =
-      go (hExpr ctx refMode str acc env x) env rest
+    go acc env ((CSExpr x) :: rest) = go (hExpr walk acc env x) env rest
+    go acc env ((CSAssign _ x) :: rest) = go (hExpr walk acc env x) env rest
 
-hArm : WasmTypeContext -> Bool -> Bool -> Env -> HelperAcc -> CArm -> HelperAcc
-hArm ctx refMode str env acc (CArm pat guards b) =
-  let (acc, inner) = hGuards ctx refMode str env acc pat guards
-  hExpr ctx refMode str acc inner b
-hArm ctx refMode str env acc (CArmAlt pat guards _) =
-  fst (hGuards ctx refMode str env acc pat guards)
+hArm : HelperWalk -> Env -> HelperAcc -> CArm -> HelperAcc
+hArm walk env acc (CArm pat guards b) =
+  let (acc, inner) = hGuards walk env acc pat guards
+  hExpr walk acc inner b
+hArm walk env acc (CArmAlt pat guards _) = fst (hGuards walk env acc pat guards)
 
 -- an arm's pattern and guards, and the scope its body sees
-hGuards : WasmTypeContext ->
-  Bool ->
-  Bool ->
+hGuards : HelperWalk ->
   Env ->
   HelperAcc ->
   Pat ->
   List CGuard ->
   (HelperAcc, Env)
-hGuards ctx refMode str env acc pat guards =
+hGuards walk env acc pat guards =
   fold
     ((a, scope) g => match g
-      CGBool x => (hExpr ctx refMode str a scope x, scope)
+      CGBool x => (hExpr walk a scope x, scope)
       CGBind p x => (
-        hExpr ctx refMode str (hPat refMode a p) scope x,
+        hExpr walk (hPat walk.refMode a p) scope x,
         envBindPat p scope,
       ))
-    (hPat refMode acc pat, envBindPat pat env)
+    (hPat walk.refMode acc pat, envBindPat pat env)
     guards
 
 hTree : Bool -> HelperAcc -> CTree -> HelperAcc
@@ -1753,7 +1734,7 @@ argCheckedExterns = [
   "bytesToFloat64",
 ]
 
--- The externs with an `Int` argument `$mdk_int_i32` narrows (`intArgI32`);
+-- The externs with an `Int` argument `$mdk_int_i32` narrows (`AsI32`);
 -- `stringSliceBytes` is one too, named by its own arm of `runtimeRoots`.
 i32ArgExterns : List String
 i32ArgExterns = [
