@@ -49,7 +49,7 @@ emitFns e ((b@(CBind name _ site _)) :: rest) =
   -- so emit it, keep the side effects, and ship only its `declare`.
   let emitOne _ =
     if hiddenBind e name then emitAsDeclares e (_ => emitFn e b) else emitFn e b
-  let _ = withRegion EmitFunction emitOne
+  withRegion EmitFunction emitOne
   emitFns e rest
 
 -- (b′) routing first (mirrors wasm's emitRefFnBind precedence: a multi-member
@@ -172,7 +172,7 @@ emitRawWorkerFn e name clauses site (RawWorker arity ks rk) =
       (fnAttrs e name ++ workerAttrs (rk :: ks)))
   emit e "entry:"
   let self = TailDefine worker arity False rk
-  let _ = match clauses
+  match clauses
     [(pats, body)] if allPVar pats =>
       emitFnBody
         e

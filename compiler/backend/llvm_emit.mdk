@@ -115,7 +115,7 @@ runStrictEmissionBridges bridges extra e input plan groups implEntries =
   -- resolved first, so a program with no `main` reports that (#1334).
   let mainRhs = if libraryHalf input then None else Some (mainBody e groups)
   emitModuleInits e (initialisedModules plan.globalInit) groups
-  let _ = match mainRhs
+  match mainRhs
     Some rhs => emitProgramMain e plan groups rhs
     None => ()
   emitFns e (fnBinds groups)

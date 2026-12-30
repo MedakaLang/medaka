@@ -104,7 +104,7 @@ emitFfiDeclareSeen e seen (fact :: rest) =
   if omHasKey sym seen then
     emitFfiDeclareSeen e seen rest
   else
-    let _ = match fact.callableShape
+    match fact.callableShape
       Some shape =>
         let proto =
           FuncProto

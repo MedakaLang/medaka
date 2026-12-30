@@ -280,7 +280,7 @@ gDispMaxArity e (m :: rest) acc =
 emitGDispMembers : Emit -> List String -> Unit
 emitGDispMembers _ [] = ()
 emitGDispMembers e (m :: rest) =
-  let _ = match omLookup m !e.gDispBindMap
+  match omLookup m !e.gDispBindMap
     Some b => emitGDispMember e b
     None => gapU e ("(b') group member without a bind: " ++ m)
   emitGDispMembers e rest

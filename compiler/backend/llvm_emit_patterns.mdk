@@ -16,21 +16,32 @@ import backend.llvm_emit_text.{freshLocal, freshReg, emit}
 import backend.llvm_emit_types.{LTy}
 import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Lit(..), Pat(..), BinderId}
-import ir.core_ir.{CExpr(..), CGuard(..)}
+import ir.core_ir.{CGuard(..)}
 import support.ordmap.{OrdMap, omInsert}
 import support.util.{listLen}
 
--- bind a list of field patterns to a parallel list of loaded field words.
-bindFieldList : Emit ->
+-- Visit each pattern of a list with the word it stands for, extending the environment.
+eachWord : (OrdMap (String, LTy) -> Pat -> String -> OrdMap (String, LTy)) ->
   OrdMap (String, LTy) ->
   List Pat ->
   List String ->
   OrdMap (String, LTy)
-bindFieldList _ env [] _ = env
-bindFieldList _ env _ [] = env
-bindFieldList e env (p :: ps) (v :: vs) =
-  let env2 = bindPattern e env p v (CLit (LInt 0))
-  bindFieldList e env2 ps vs
+eachWord visit env (p :: ps) (v :: vs) = eachWord visit (visit env p v) ps vs
+eachWord _ env _ _ = env
+
+-- `eachWord` over the fields of the cell [v], each loaded just before its pattern is
+-- visited.  [owner] is the constructor the fields belong to, "" for a tuple.
+eachField : (OrdMap (String, LTy) -> Pat -> String -> OrdMap (String, LTy)) ->
+  Emit ->
+  String ->
+  String ->
+  OrdMap (String, LTy) ->
+  List Pat ->
+  OrdMap (String, LTy)
+eachField visit e owner v env0 ps0 = go env0 ps0 0
+  where
+    go env [] _ = env
+    go env (p :: ps) i = go (visit env p (fieldWord e owner v i)) ps (i + 1)
 
 -- the head ctor (name, arity, field patterns) of a refutable let-else pattern, if
 -- it is a constructor-like pattern (named ctor, cons, or non-empty list literal).
@@ -85,8 +96,8 @@ emitRefutableCsLet e env pat sv = match letElseHead pat
     emit e "  unreachable"
     emit e (ok ++ ":")
     let fields = ctorFieldWords e c sv a
-    bindFieldList e env fieldPats fields
-  None => bindPattern e env pat sv (CLit (LInt 0))
+    eachWord (bindPattern e) env fieldPats fields
+  None => bindPattern e env pat sv
 
 -- Whether the emitter lowers every guard of a clause, which it does.
 export
@@ -104,27 +115,19 @@ bindArm : Emit ->
   OrdMap (String, LTy) ->
   Pat ->
   List String ->
-  CExpr ->
   OrdMap (String, LTy)
-bindArm e env pat [v] body = bindPattern e env pat v body
-bindArm e env (PTuple ps) roots body = bindEach e env ps roots body
-bindArm e env pat (v :: _) body = bindPattern e env pat v body
-bindArm _ env _ [] _ = env
+bindArm e = onRoots (bindPattern e)
 
--- bind each pattern against its OWN word — no cell, hence no `loadField`.  The
--- multi-root counterpart of `bindFields` (which loads field i out of one cell).
-bindEach : Emit ->
+-- Visit an arm's pattern with the words it stands for.
+onRoots : (OrdMap (String, LTy) -> Pat -> String -> OrdMap (String, LTy)) ->
   OrdMap (String, LTy) ->
-  List Pat ->
+  Pat ->
   List String ->
-  CExpr ->
   OrdMap (String, LTy)
-bindEach e env0 xs0 xs1 body = go env0 xs0 xs1
-  where
-    go env (p :: ps) (v :: vs) =
-      let env2 = bindPattern e env p v body
-      go env2 ps vs
-    go env _ _ = env
+onRoots visit env pat [v] = visit env pat v
+onRoots visit env (PTuple ps) roots = eachWord visit env ps roots
+onRoots visit env pat (v :: _) = visit env pat v
+onRoots _ env _ [] = env
 
 -- the refutable counterpart of `bindArm` (guarded / range-pattern clause): test +
 -- bind each param pattern against its own word, branching to `failL` on a miss.
@@ -133,29 +136,10 @@ emitRefutArm : Emit ->
   OrdMap (String, LTy) ->
   Pat ->
   List String ->
-  CExpr ->
   String ->
   OrdMap (String, LTy)
-emitRefutArm e env pat [v] body failL = emitRefutMatch e env pat v body failL
-emitRefutArm e env (PTuple ps) roots body failL =
-  emitRefutEach e env ps roots body failL
-emitRefutArm e env pat (v :: _) body failL =
-  emitRefutMatch e env pat v body failL
-emitRefutArm _ env _ [] _ _ = env
-
-emitRefutEach : Emit ->
-  OrdMap (String, LTy) ->
-  List Pat ->
-  List String ->
-  CExpr ->
-  String ->
-  OrdMap (String, LTy)
-emitRefutEach e env0 xs0 xs1 body failL = go env0 xs0 xs1
-  where
-    go env (p :: ps) (v :: vs) =
-      let env2 = emitRefutMatch e env p v body failL
-      go env2 ps vs
-    go env _ _ = env
+emitRefutArm e env pat roots failL =
+  onRoots (en p v => emitRefutMatch e en p v failL) env pat roots
 
 -- bind a pattern's variables against a value word, emitting field loads for the
 -- constructor sub-patterns.  Mirrors the binding half of eval.mdk's matchPat, but
@@ -166,20 +150,20 @@ bindPattern : Emit ->
   OrdMap (String, LTy) ->
   Pat ->
   String ->
-  CExpr ->
   OrdMap (String, LTy)
-bindPattern e env0 p0 v body = go env0 p0
+bindPattern e env0 p0 v = go env0 p0
   where
+    fields env owner ps = eachField (bindPattern e) e owner v env ps
     go env PWild = env
     go env (PLit _) = env
     go env (PVar x _ bid) = bindVarTy e env x bid v
-    go env (PCon c _ args) = bindFields e env c args v body 0
-    go env (PTuple ps) = bindFields e env "" ps v body 0
+    go env (PCon c _ args) = fields env c args
+    go env (PTuple ps) = fields env "" ps
     -- built-in list patterns: a cons cell is a 2-field "Cons" constructor
     -- (head = field 0, tail = field 1); the empty-list pattern (a "Nil" cell) binds
     -- nothing.  The decision tree already proved the shape (HCons/HNil switch), so
     -- this only EXTRACTS — same as the PCon binding path, with [head, tail] fields.
-    go env (PCons h t) = bindFields e env "Cons" [h, t] v body 0
+    go env (PCons h t) = fields env "Cons" [h, t]
     go env (PList []) = env
     -- as-pattern `x@p`: bind `x` to the WHOLE value v (at its stamp, like PVar),
     -- then descend into `p` so its inner vars also bind.
@@ -188,7 +172,7 @@ bindPattern e env0 p0 v body = go env0 p0
       go env2 p
     -- non-empty list-literal pattern `[p::ps]`: v is a Cons cell (the switch proved
     -- it); bind the head element (field 0) to `p` and the tail (field 1) to `PList ps`.
-    go env (PList (p :: ps)) = bindFields e env "Cons" [p, PList ps] v body 0
+    go env (PList (p :: ps)) = go env (PCons p (PList ps))
     go env p =
       gapEnv
         e
@@ -205,23 +189,6 @@ bindVarTy : Emit ->
   OrdMap (String, LTy)
 bindVarTy e env x bid v = omInsert x (v, binderLTy e bid) env
 
--- [owner] is the constructor the fields belong to, "" for a tuple.
-bindFields : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List Pat ->
-  String ->
-  CExpr ->
-  Int ->
-  OrdMap (String, LTy)
-bindFields e env0 owner xs0 v body i0 = go env0 xs0 i0
-  where
-    go env [] _ = env
-    go env (p :: rest) i =
-      let f = fieldWord e owner v i
-      let env2 = bindPattern e env p f body
-      go env2 rest (i + 1)
-
 -- Test pattern `p` against the word `v`: branch to `failL` when it does not match,
 -- else bind its variables and fall through.  `bindPattern` only extracts, at a leaf
 -- whose tree has proved the shape; this serves the two places no tree has: a `p <- e`
@@ -232,100 +199,74 @@ emitRefutMatch : Emit ->
   OrdMap (String, LTy) ->
   Pat ->
   String ->
-  CExpr ->
   String ->
   OrdMap (String, LTy)
--- irrefutable: no test, just bind (delegates to bindPattern's extraction).
-emitRefutMatch e env0 p0 v body failL = go env0 p0
+emitRefutMatch e env0 p0 v0 failL = go env0 p0 v0
   where
-    go env PWild = bindPattern e env PWild v body
-    go env (PVar x l bid) = bindPattern e env (PVar x l bid) v body
-    go env (PAs x _ bid p) =
-      let env2 = bindVarTy e env x bid v
-      go env2 p
+    testHead c arity v =
+      let rep = discRepOfHead e c arity [c]
+      emitWordEqTest e (discReg e rep v) (discExpected e rep c) failL
+    go env PWild _ = env
+    go env (PVar x _ bid) v = bindVarTy e env x bid v
+    go env (PAs x _ bid p) v = go (bindVarTy e env x bid v) p v
     -- a tuple is irrefutable in SHAPE (the type fixes the arity), but its element
     -- patterns can be refutable — recurse element-wise on the loaded fields.
-    go env (PTuple ps) = emitRefutFields e env "" ps v body failL 0
+    go env (PTuple ps) v = eachField go e "" v env ps
     -- integer / char literal: compare the tagged immediate word directly (both are
     -- `n*2+1`); String literal via @mdk_string_eq (tagged Bool result); Bool literal
     -- compares the immediate (3/1).
-    go env (PLit (LInt k)) =
+    go env (PLit (LInt k)) v =
       -- full-width tag via emitLit (see emitLitChain / #759): a `k*2+1` head wraps for
       -- |k| >= 2^61 and bakes the wrong comparison constant.
       let (kw, _) = emitLit e (LInt k)
       emitWordEqTest e v kw failL
       env
-    go env (PLit (LChar c)) =
+    go env (PLit (LChar c)) v =
       let cp = charCode (arrayGetUnsafe 0 (stringToChars c))
       emitWordEqTest e v (intToString (cp * 2 + 1)) failL
       env
-    go env (PLit (LBool b)) =
+    go env (PLit (LBool b)) v =
       emitWordEqTest e v (if b then "3" else "1") failL
       env
-    go env (PLit (LString s)) =
+    go env (PLit (LString s)) v =
       let (lit, _) = emitLit e (LString s)
       let r = freshReg e
       emit e (rtLine e r "i64" "mdk_string_eq" (i64Ops [v, lit]))
       emitWordEqTest e r "3" failL
       env
-    go env (PLit (LFloat f)) =
+    go env (PLit (LFloat f)) v =
       emitTestBranch e (emitFloatLitEq e v f) failL
       env
     -- Unit has one value, so there is nothing to test.
-    go env (PLit LUnit) = env
+    go env (PLit LUnit) _ = env
     -- range pattern (G6): `lo <= v && v <= hi` (`..=`) or `lo <= v && v < hi` (`..`),
     -- on the tagged immediate words (the `n*2+1` transform is strictly monotonic for
     -- both Int and Char, so the tagged comparison matches the untagged one).  Mirrors
     -- eval.mdk's inIntRange/inCharRange: incl ⇒ `<= hi`, else `<= hi-1` ≡ `< hi`.
-    go env (PRng lo hi incl) =
+    go env (PRng lo hi incl) v =
       emitRangeTest e v (rngBound lo) (rngBound hi) incl failL
       env
     -- constructor: test the discriminant against the ctor's composite tag; on
     -- mismatch branch to failL, on match load fields and recurse element-wise.
-    go env (PCon "True" _ []) = go env (PLit (LBool True))
-    go env (PCon "False" _ []) = go env (PLit (LBool False))
-    go env (PCon c _ args) =
-      let rep = discRepOfHead e c (lengthS args) [c]
-      emitWordEqTest e (discReg e rep v) (discExpected e rep c) failL
-      emitRefutFields e env c args v body failL 0
+    go env (PCon "True" _ []) v = go env (PLit (LBool True)) v
+    go env (PCon "False" _ []) v = go env (PLit (LBool False)) v
+    go env (PCon c _ args) v =
+      testHead c (lengthS args) v
+      eachField go e c v env args
     -- list cons cell: test the discriminant is "Cons", then recurse on head/tail.
-    go env (PCons h t) =
-      let rep = discRepOfHead e "Cons" 2 ["Cons"]
-      emitWordEqTest e (discReg e rep v) (discExpected e rep "Cons") failL
-      emitRefutFields e env "Cons" [h, t] v body failL 0
-    go env (PList []) =
-      let rep = discRepOfHead e "Nil" 0 ["Nil"]
-      emitWordEqTest e (discReg e rep v) (discExpected e rep "Nil") failL
+    go env (PCons h t) v =
+      testHead "Cons" 2 v
+      eachField go e "Cons" v env [h, t]
+    go env (PList []) v =
+      testHead "Nil" 0 v
       env
-    go env (PList (p :: ps)) =
-      let rep = discRepOfHead e "Cons" 2 ["Cons"]
-      emitWordEqTest e (discReg e rep v) (discExpected e rep "Cons") failL
-      emitRefutFields e env "Cons" [p, PList ps] v body failL 0
-    go env p =
+    go env (PList (p :: ps)) v = go env (PCons p (PList ps)) v
+    go env p _ =
       gapEnv
         e
         ("refutable pattern in guard/range arm not lowered (variable / wildcard / as / tuple / literal / range / constructor / cons / list only): "
           ++ ptag p)
         env
-
--- recurse a refutable test over the leading fields of a value of constructor
--- [owner] ("" for a tuple), one `fieldWord` an index.
-emitRefutFields : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  List Pat ->
-  String ->
-  CExpr ->
-  String ->
-  Int ->
-  OrdMap (String, LTy)
-emitRefutFields e env0 owner xs0 v body failL i0 = go env0 xs0 i0
-  where
-    go env [] _ = env
-    go env (p :: rest) i =
-      let f = fieldWord e owner v i
-      let env2 = emitRefutMatch e env p f body failL
-      go env2 rest (i + 1)
 
 -- emit `icmp eq word, k`; on inequality branch to failL, else fall through.
 emitWordEqTest : Emit -> String -> String -> String -> Unit

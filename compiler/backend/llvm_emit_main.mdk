@@ -135,7 +135,7 @@ emitProgramMain e plan groups mainRhs =
   -- print path uses the Float formatter even when emitExpr returns LTUnknown/LTInt
   -- (the type-erased result from a polymorphic HOF like `fold`).
   let mty2 = if planEntryMainIsFloat plan then LTFloat else mainPrintTy e mty
-  let _ = if mainIsUnit plan e mty2 then () else emitPrint e mv mty2
+  if not (mainIsUnit plan e mty2) then emitPrint e mv mty2
   emit e "  ret i32 0"
   closeDefine e
 

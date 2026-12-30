@@ -1694,12 +1694,6 @@ bindLet : Emit ->
   CExpr ->
   OrdMap (String, LTy)
 bindLet e env False (PVar x _ bid) e1 e2 = bindLetRaw e env x bid e1 e2
-bindLet e env False PWild e1 _ =
-  let _ = emitExpr e env e1
-  env
-bindLet e env False (PTuple ps) e1 e2 =
-  let (v, _) = emitExpr e env e1
-  bindPattern e env (PTuple ps) v e2
 -- a recursive (function-`let`) closure: `let f p… = … in e2` lowers to
 -- CLet True (PVar f) (CLam …).  The lambda's own name `f` is the
 -- closure itself, so it is EXCLUDED from the capture set at the alloc site and
@@ -1709,24 +1703,27 @@ bindLet e env False (PTuple ps) e1 e2 =
 bindLet e env True (PVar f _ _) (CLam pats body) _ =
   let (w, ty) = emitRecLam e env f pats body
   omInsert f (w, ty) env
--- P0-2c: general expression-level `let pat = e1 in e2` for a non-recursive,
--- non-(var/wild/tuple) pattern (PCon/PCons/PList/PAs) — the expression-position
--- analog of emitBlock's general CSLet arms.  Mirrors them: an irrefutable head
--- (single-ctor PCon) destructures unchecked (bindPattern); a refutable head
--- (sibling ctors, list) gets the trap-on-miss check (emitRefutableCsLet), matching
--- the interpreter's blockLet "E-LET-REFUTE" panic.  Placed after the
--- PVar/PWild/PTuple and recursive-function arms so those stay byte-identical.
-bindLet e env False pat e1 e2 =
-  let (v, _) = emitExpr e env e1
-  if refutableCsLet e pat then
-    emitRefutableCsLet e env pat v
-  else
-    bindPattern e env pat v e2
+bindLet e env False pat e1 _ = emitPatternLet e env pat e1
 bindLet e env _ _ _ _ =
   gapEnv
     e
     "unsupported let (only non-recursive let var/_/tuple = e, or function-let)"
     env
+
+-- Emit `let pat = ex` for a pattern other than a variable, and return the env its
+-- scope sees.  A pattern that can fail is tested and traps when it does, as the
+-- interpreters panic with E-LET-REFUTE; any other only extracts.
+emitPatternLet : Emit ->
+  OrdMap (String, LTy) ->
+  Pat ->
+  CExpr ->
+  OrdMap (String, LTy)
+emitPatternLet e env pat ex =
+  let (v, _) = emitExpr e env ex
+  if refutableCsLet e pat then
+    emitRefutableCsLet e env pat v
+  else
+    bindPattern e env pat v
 
 -- a `let`/`where` group.  Bindings emit one at a time, left-to-right, threading
 -- the growing env, so a later binding sees the earlier ones (and the body sees
@@ -1857,7 +1854,7 @@ emitGroupBind e env (CBind name clauses site _) reads direct =
     -- `emitLetGroupKnot`, whose cells are back-patched and must stay heap cells (F9).
     [] => emitConstClosure e lamName arity
     _ => emitClosureAlloc e lamName arity captureWords
-  let _ = if direct then e.directFn := (w, (lamName, arity)) :: !e.directFn
+  if direct then e.directFn := (w, (lamName, arity)) :: !e.directFn
   (w, ty)
 
 -- emit the lifted multi-clause `define` for a let-group local function into the
@@ -1941,22 +1938,11 @@ emitBlock e _ [] = gapE e "empty block"
 -- The last statement of a block, which is its value.
 emitBlockLast : Emit -> OrdMap (String, LTy) -> CStmt -> (String, LTy)
 emitBlockLast e env (CSExpr ex) = emitExpr e env ex
--- last-position block-let `[let pat = e]`: mirror cevalBlock's cBlockLetLast
--- (core_ir_eval :265/:277) — evaluate `e` (for effect + to honour the binding),
--- destructure, and the block yields Unit.  A refutable pattern still gets the
--- trap-on-miss check (P0-2c).  Every block-let shape reaches this arm when it
--- ends the block (#1741).
+-- A binding or an assignment that ends a block binds nothing any code reads; it runs
+-- for its effect, a pattern that fails included, and the block is `()`.
 emitBlockLast e env (CSLet _ pat ex) =
-  let (v, _) = emitExpr e env ex
-  let _ =
-    if refutableCsLet e pat then
-      let _ = emitRefutableCsLet e env pat v
-      env
-    else
-      bindPattern e env pat v (CLit (LInt 0))
+  let _ = emitPatternLet e env pat ex
   ("1", LTUnit)
--- the tail statement of a block may be a bare assignment (`x = e`): evaluate for
--- effect, the block yields Unit.
 emitBlockLast e env (CSAssign _ ex) =
   let _ = emitExpr e env ex
   ("1", LTUnit)
@@ -1971,53 +1957,17 @@ emitBlockLead : Emit ->
 emitBlockLead e env (CSExpr ex) _ =
   let _ = emitExpr e env ex
   env
--- #314: a block-statement function-`let` (`let go i = … go …`) lowers to a
--- `CSLet` whose rhs is a `CLam` and whose body may call `go` recursively (the
--- self-ref is annotated AGlobal since the non-recursive let does not scope its own
--- name).  The generic PVar arm below would `emitExpr` the CLam with `go` NOT in the
--- env, so the lifted body's self-call hits the `gapE "unbound variable"` build
--- failure (`run` worked — eval binds the name before evaluating the body).  Route
--- it through `emitRecLam` (which binds `go -> %clos` inside the lifted define, so a
--- self-call re-enters the same closure) and bind `go` for the rest of the block —
--- the exact mirror of the expression-level `emitLet _ True (PVar f) (CLam …)` arm.
--- A non-recursive function-`let` takes this path harmlessly (`go` never appears
--- free, so it is simply not captured).
+-- A function bound by a block's `let` may call itself.  The statement does not say it
+-- is recursive, so its name reads as a global in the body: `emitRecLam` binds the name
+-- to the closure inside the define.  One that does not call itself loses nothing by it.
 emitBlockLead e env (CSLet _ (PVar x _ _) (CLam pats body)) _ =
   let (w, ty) = emitRecLam e env x pats body
   omInsert x (w, ty) env
 emitBlockLead e env (CSLet _ (PVar x _ bid) ex) rest =
   bindLetRaw e env x bid ex (CBlock rest)
-emitBlockLead e env (CSLet _ PWild ex) _ =
-  let _ = emitExpr e env ex
-  env
-emitBlockLead e env (CSLet _ (PTuple ps) ex) rest =
-  let (v, _) = emitExpr e env ex
-  bindPattern e env (PTuple ps) v (CBlock rest)
--- General block-let `let pat = e` for an ARBITRARY pattern (PCon, PCons, PList,
--- PAs, nested).  Two cases (P0-2c):
---  • IRREFUTABLE pattern (PVar/PWild/PAs-of-irrefutable, or a PCon of a
---    single-constructor type) — destructure with NO failure branch, exactly as
---    cevalBlock's cBlockLet does (core_ir_eval :269) and as the PTuple arm above.
---    Reuses bindPattern; keeps existing goldens byte-identical.
---  • REFUTABLE pattern (a PCon of a type with sibling ctors, or a list pattern) —
---    a plain `let (Some y) = e` with NO `else` can FAIL at runtime.  The
---    interpreter's blockLet runtimePanics "E-LET-REFUTE"; before this fix the
---    emitter blindly loaded field 0 of a mismatching cell → SIGSEGV.  Now emit a
---    head-ctor tag check that traps @mdk_let_refute on a miss (emitRefutableCsLet).
--- Placed after the specialized PVar/PWild/PTuple arms so those stay byte-identical.
-emitBlockLead e env (CSLet _ pat ex) rest =
-  let (v, _) = emitExpr e env ex
-  if refutableCsLet e pat then
-    emitRefutableCsLet e env pat v
-  else
-    bindPattern e env pat v (CBlock rest)
--- `let mut x = e` reuses the irrefutable `CSLet _ (PVar x)` arm above (the mut
--- flag carries no extra emit work — a mutable local is just an SSA value the
--- block's tail rebinds).  A reassignment `x = e` (CSAssign, gap B1) mirrors the
--- tree-walker's `cevalBlock ((CSAssign x e)::rest)`: re-evaluate `e` and SHADOW
--- the `x` binding for the rest of the block.  Blocks are linear (no back-edge re-
--- enters the binding), so functional rebinding is observationally identical to a
--- real mutable slot — no Ref cell needed.
+emitBlockLead e env (CSLet _ pat ex) _ = emitPatternLet e env pat ex
+-- An assignment rebinds the name for the rest of the block.  Nothing branches back
+-- into a block, so that reads the same as a store to a slot.
 emitBlockLead e env (CSAssign x ex) _ = omInsert x (emitExpr e env ex) env
 
 -- Three call shapes, by the application's head:
@@ -2749,7 +2699,7 @@ emitLeaf : Emit ->
   Unit
 emitLeaf e env roots arms i slot endL rty = match leafArm e arms i
   Some (pat, guards, body, share) =>
-    let env2 = bindArm e env pat roots body
+    let env2 = bindArm e env pat roots
     match share
       Some owner => orJoinEdge e env env2 arms owner body
       None => emitLeafBody e env2 body slot endL rty
@@ -2793,8 +2743,8 @@ emitGuardedArm : Emit ->
   Unit
 emitGuardedArm e env roots arms occs pat guards body share fail slot endL ftL rty =
   let failL = "guardfail" ++ intToString (freshLocal e)
-  let env2 = emitRefutArm e env pat roots body failL
-  let env3 = emitGuardChain e env2 guards body failL
+  let env2 = emitRefutArm e env pat roots failL
+  let env3 = emitGuardChain e env2 guards failL
   -- Under an ACTIVE TRMC loop the guarded arm's body is a TAIL leaf: descend it
   -- via emitTrmcBody (cons-into-dest+loop / plain-tail+loop / base+exit), exactly
   -- like emitLeaf's TrmcOn branch.  Value-emitting it here instead stored into
@@ -2802,7 +2752,7 @@ emitGuardedArm e env roots arms occs pat guards body share fail slot endL ftL rt
   -- then `unreachable`) — runtime UB, a SILENT MISCOMPILE (native returned `[]`/0
   -- where the interpreter and WasmGC returned the right list; wasm's tail engine
   -- always handled guards).  Fixture: test/stack_fixtures/guard_arm_trmc.mdk.
-  let _ = match share
+  match share
     Some owner => orJoinEdge e env env3 arms owner body
     None => emitLeafBody e env3 body slot endL rty
   emit e (failL ++ ":")
@@ -2947,10 +2897,9 @@ vmTailOperands _ _ _ = None
 emitGuardChain : Emit ->
   OrdMap (String, LTy) ->
   List CGuard ->
-  CExpr ->
   String ->
   OrdMap (String, LTy)
-emitGuardChain e env0 xs0 body failL = go env0 xs0
+emitGuardChain e env0 xs0 failL = go env0 xs0
   where
     go env [] = env
     go env ((CGBool g) :: rest) =
@@ -2963,7 +2912,7 @@ emitGuardChain e env0 xs0 body failL = go env0 xs0
       go env rest
     go env ((CGBind p ex) :: rest) =
       let (v, _) = emitExpr e env ex
-      let env2 = emitRefutMatch e env p v body failL
+      let env2 = emitRefutMatch e env p v failL
       go env2 rest
 
 -- a switch on the focus column (occs head): constructor-LIKE heads (named ADT

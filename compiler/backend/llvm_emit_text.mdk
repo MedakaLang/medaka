@@ -104,7 +104,7 @@ withScope e scope act =
   let saved = !e.curModule
   let linkage = !e.bindLinkage
   setScope e scope
-  let _ = act ()
+  act ()
   setScope e saved
   e.bindLinkage := linkage
 
@@ -255,7 +255,7 @@ defineHeaderAs : Emit -> String -> DefineSite -> String -> Prototype -> Unit
 defineHeaderAs e head site sym proto =
   let origin = !e.symOrigin
   e.coverage := enterDefine sym !e.coverage
-  let _ = match (site, !e.hiddenDefines)
+  match (site, !e.hiddenDefines)
     (TopLevelDefine, Some walked) =>
       registerL e (declareSymbol (Generated sym) proto origin)
       e.hiddenDefines := Some ((sym, proto) :: walked)
@@ -401,7 +401,7 @@ emitAsDeclares e act =
   let outer = !e.hiddenDefines
   bufRef e := []
   e.hiddenDefines := Some []
-  let _ = act ()
+  act ()
   let walked = optionOr [] !e.hiddenDefines
   e.hiddenDefines := outer
   bufRef e := saved

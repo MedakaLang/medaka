@@ -82,11 +82,14 @@ selfFnParamPositions e iface method =
 export
 setCurImplSelfFns : Emit -> String -> List String -> Unit
 setCurImplSelfFns e tag names =
-  let _ = e.curImplTag := tag in e.curSelfFnParams := names
+  e.curImplTag := tag
+  e.curSelfFnParams := names
 
 export
 clearCurImplSelfFns : Emit -> Unit
-clearCurImplSelfFns e = let _ = e.curImplTag := "" in e.curSelfFnParams := []
+clearCurImplSelfFns e =
+  e.curImplTag := ""
+  e.curSelfFnParams := []
 
 -- is `name` a self-returning function param of the impl currently being emitted?
 export
@@ -97,7 +100,9 @@ isCurSelfFnParam e name = contains name !e.curSelfFnParams
 export
 gapE : Emit -> String -> (String, LTy)
 gapE e reason = match e.gapMode
-  Record => let _ = noteGap e reason in ("0", LTInt)
+  Record =>
+    noteGap e reason
+    ("0", LTInt)
   Strict => panic reason
 
 export
@@ -110,14 +115,18 @@ gapU e reason = match e.gapMode
 export
 gapEnv : Emit -> String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
 gapEnv e reason env = match e.gapMode
-  Record => let _ = noteGap e reason in env
+  Record =>
+    noteGap e reason
+    env
   Strict => panic reason
 
 -- gap that returns a placeholder operand word (an unbound dict witness).
 export
 gapStr : Emit -> String -> String
 gapStr e reason = match e.gapMode
-  Record => let _ = noteGap e reason in "0"
+  Record =>
+    noteGap e reason
+    "0"
   Strict => panic reason
 
 -- A define whose body is emitted in tail position: its emitted symbol (`mdk_…`),
