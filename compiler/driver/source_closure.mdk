@@ -20,7 +20,7 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   new as hmNew
 }
-import list.{sort}
+import list.{dropEnd, sort}
 import string.{
   endsWith, join, lines, split, startsWith, stripPrefix, takeWhile, trim
 }
@@ -258,7 +258,7 @@ importedFiles line =
       let whole = filter (/= "") named
       flatMap
         (segments => map (dir => "\{dir}/\{join "/" segments}.mdk") searchRoots)
-        (filter (/= []) [whole, dropLast whole]))
+        (filter (/= []) [whole, dropEnd 1 whole]))
     (toList rest)
 
 isModuleChar : Char -> Bool
@@ -268,8 +268,3 @@ isModuleChar c =
     || c >= 'a' && c <= 'z'
     || c >= 'A' && c <= 'Z'
     || c >= '0' && c <= '9'
-
-dropLast : List a -> List a
-dropLast [] = []
-dropLast [_] = []
-dropLast (x :: rest) = x :: dropLast rest

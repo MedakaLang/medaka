@@ -100,7 +100,7 @@ import frontend.visibility.{
   isSubjectIn,
   ExportView(..),
 }
-import support.util.{zipL, startsWith, endsWith, splitOnChar}
+import support.util.{zipL, startsWith, endsWith, splitOnChar, splitLast}
 import support.path.{joinPath}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import list.{drop, findMap, reverse, sort, take, unique}
@@ -548,7 +548,7 @@ headToken name (Loc uri sl sc _ _) =
   Loc uri sl (end - stringLength (lastSegment name)) sl end
 
 lastSegment : String -> String
-lastSegment name = match splitLastL (splitOnChar '.' name)
+lastSegment name = match splitLast (splitOnChar '.' name)
   Some (_, bare) => bare
   None => name
 
@@ -628,7 +628,7 @@ recordClash (w@(W ctx _ uri _ _ _)) ns name loc =
 -- the keys besides `resolveIn`'s that [name] is bound to.
 clashKeys : W -> String -> String -> List String
 clashKeys (w@(W ctx _ _ _ _ clash)) ns name =
-  match splitLastL (splitOnChar '.' name)
+  match splitLast (splitOnChar '.' name)
     Some ([q], bare) => drop 1 (qualifiedKeys w [ns] q bare)
     _ => optionOr [] (hmGetC ctx clash (scopeSlot ns name))
 
@@ -694,7 +694,7 @@ resolveIn w ns name = optionOrElse (_ => extKey ns name) (lookupIn w ns name)
 
 lookupIn : W -> String -> String -> Option String
 lookupIn (w@(W ctx _ _ useEnv _ _)) ns name =
-  match splitLastL (splitOnChar '.' name)
+  match splitLast (splitOnChar '.' name)
     Some ([q], bare) => qualifiedKey w [ns] q bare
     _ => match hmGetC ctx useEnv (scopeSlot ns name)
       Some k => Some k
@@ -2115,7 +2115,7 @@ carriedSlot ctx (ns, name, key) =
 -- every namespace its source exports the name under.  Only a `T(..)` member carries a
 -- constructor.
 reExportRows : Ctx -> String -> UsePath -> List (String, String, String)
-reExportRows ctx _ (UseName ns) = match splitLastL ns
+reExportRows ctx _ (UseName ns) = match splitLast ns
   Some (pre, nm) => exportedRows ctx (joinDotL pre) nm plainNamespaces
   None => []
 reExportRows ctx mid (UseGroup srcPath members) =
@@ -2250,7 +2250,7 @@ importRows sc d = match importPathOf d
   None => []
 
 importPathRows : ImportScope -> UsePath -> List (String, String, String)
-importPathRows sc (UseName ns) = match splitLastL ns
+importPathRows sc (UseName ns) = match splitLast ns
   Some (pre, nm) => importPlainRows sc (joinDotL pre) nm nm
   None => []
 importPathRows sc (UseGroup srcPath members) =
@@ -2363,7 +2363,7 @@ importWildRows sc srcMod =
 -- answered by `f`'s declaration too.
 walkImport : W -> Loc -> UsePath -> Unit
 walkImport _ _ (UseName [] | UseName [_]) = ()
-walkImport w loc (UseName ns) = match splitLastL ns
+walkImport w loc (UseName ns) = match splitLast ns
   Some (pre, nm) => recordImported w (joinDotL pre) nm (endToken nm loc)
   None => ()
 walkImport w _ (UseGroup srcPath members) =
@@ -3373,8 +3373,3 @@ joinDotL : List String -> String
 joinDotL [] = ""
 joinDotL [x] = x
 joinDotL (x :: rest) = "\{x}.\{joinDotL rest}"
-
-splitLastL : List a -> Option (List a, a)
-splitLastL [] = None
-splitLastL [x] = Some ([], x)
-splitLastL (x :: rest) = map ((pre, last) => (x :: pre, last)) (splitLastL rest)

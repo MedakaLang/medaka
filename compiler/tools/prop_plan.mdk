@@ -526,6 +526,7 @@ headKey (TyCon { tyConName = n, tyConOrigin = o }) = Some (TypeKey n o)
 headKey (TyApp f _) = headKey f
 headKey _ = None
 
+export
 planArgs : Ty -> List Ty
 planArgs t = planArgsGo [] t
 

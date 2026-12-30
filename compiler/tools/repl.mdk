@@ -68,6 +68,7 @@ import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import array.{last}
+import list as L
 import char.{isAlphaNumAscii}
 import string.{
   split as splitString,
@@ -141,11 +142,6 @@ endsWithKeyword line kw =
 filterEmpty : List String -> List String
 filterEmpty lines = filter (x => trimAscii x /= "") lines
 
-lastLine : List String -> Option String
-lastLine [] = None
-lastLine [x] = Some x
-lastLine (_ :: rest) = lastLine rest
-
 endsWithBlankLine : String -> Bool
 endsWithBlankLine src =
   let len = stringLength src
@@ -159,7 +155,7 @@ needsMore source =
   else
     let lines = splitString "\n" source
     let nonEmpty = filterEmpty lines
-    match lastLine nonEmpty
+    match L.last nonEmpty
       None => False
       Some last =>
         let first = if stringLength last > 0 then stringSlice 0 1 last else ""

@@ -21,7 +21,7 @@ import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
 }
-import tools.mcp_summary.{incompleteLines}
+import tools.mcp_summary.{incompleteLines, intField}
 import tools.agent_symbols.{
   Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
   Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
@@ -99,12 +99,6 @@ findSchema =
     []
 
 -- ── arguments ────────────────────────────────────────────────────────────────
-
-export
-intField : String -> Json -> Option Int
-intField key args = do
-  v <- get key args
-  asInt v
 
 export
 boolField : String -> Bool -> Json -> Bool

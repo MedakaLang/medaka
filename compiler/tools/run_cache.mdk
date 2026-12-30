@@ -27,7 +27,7 @@ import string.{endsWith, join, split, splitOnce}
 import int as Int
 import support.content_digest.{sha256Hex}
 import support.path.{cacheRootOf, canonicalOrSelf, dirOf}
-import support.util.{envOr}
+import support.util.{envOr, lenKey}
 
 -- What a run keeps of the program it prepared: the index of its entry
 -- function, the warnings it printed before the program started, and the
@@ -47,10 +47,14 @@ runCacheKey fields = sha256Hex (framedFields (formatTag :: fields))
 -- by one field running into the next, so a list is itself a field.
 export
 framedFields : List String -> String
-framedFields fields = join "" (map framed fields)
+framedFields fields = join "" (map lenKey fields)
 
-framed : String -> String
-framed field = "\{intToString (stringLength field)}:\{field}"
+-- When the file [path] was last written, or zero for none.
+export
+modifiedAt : String -> <IO> Float
+modifiedAt path = match statFile path
+  Ok (_, _, _, at) => at
+  Err _ => 0.0
 
 -- Where the run cache lives: `run` under the medaka cache directory
 -- (`support/path.cacheRootOf`), or None when `MEDAKA_NO_RUN_CACHE` is set to a
@@ -200,7 +204,7 @@ trimEntries limit dir = match listDir dir
   Ok names =>
     let headers = filter (endsWith headerSuffix) names
     if length headers > limit then
-      let dated = map (name => (headerAge (Path.join dir name), name)) headers
+      let dated = map (name => (modifiedAt (Path.join dir name), name)) headers
       let byAge = sortBy (a b => compare (fst a) (fst b)) dated
       removeEntries dir (map snd (take (length headers - limit / 2) byAge))
 
@@ -211,8 +215,3 @@ removeEntries dir (name :: rest) =
   bestEffort "another run may have trimmed it" (removeFile (headerPath dir key))
   bestEffort "another run may have trimmed it" (removeFile (objectPath dir key))
   removeEntries dir rest
-
-headerAge : String -> <IO> Float
-headerAge file = match statFile file
-  Ok (_, _, _, mtime) => mtime
-  Err _ => 0.0

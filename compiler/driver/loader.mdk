@@ -77,7 +77,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import string as Str
-import list.{drop, dropEnd, head, last, sortOn, take}
+import list.{drop, dropEnd, head, last, sortOn, take, unique}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
@@ -2883,7 +2883,7 @@ importNotes stdlib graph importer root (OtherPackage _ boundary) =
 importNotes _ _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
   inRoot = Some root,
-  inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
+  inDeclares = unique (map (l => l.dlName) (readDepLines root)),
 }
 importNotes _ _ _ _ (Found _ _) = noImportNotes
 
@@ -3038,10 +3038,6 @@ pathFromManifest dir l = match l.dlSource
       relativeBetween (canonicalOrSelf dir) (canonicalOrSelf l.dlRoot)
 
 -- [names] without repeats, each at its first place.
-uniqueNames : List String -> List String
-uniqueNames [] = []
-uniqueNames (n :: ns) = n :: uniqueNames (filter (/= n) ns)
-
 -- The directory of the package that holds the file [path]: that of the nearest
 -- `medaka.toml` above it, else its own directory.
 packageDirOf : String -> <IO> String

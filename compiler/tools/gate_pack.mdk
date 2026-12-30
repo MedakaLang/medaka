@@ -27,6 +27,7 @@ import tools.gate_cost.{
   OracleCost,
   RunRecord,
   baselineKey,
+  costNth,
   costOf,
   costRowOf,
   gateSetDigest,
@@ -412,7 +413,7 @@ balSetup ocs gateOrcs entries multicall =
         multicall = multicall,
         multicallMs = match mcMs
           Some ms => ms
-          None => 2 * balMaxL (map ((_, ms) => ms) ps),
+          None => 2 * fold maxI 0 (map ((_, ms) => ms) ps),
         multicallDefaulted = isNone mcMs,
       }
 
@@ -487,7 +488,9 @@ balGateReadsWasm s n = match lookupAssoc n s.gateOrcs
 -- what `build_oracles.sh`'s `xargs -P "$JOBS"` pool does with them.
 balOrcMakespan : Int -> List (String, Int) -> Int
 balOrcMakespan jobs orcs =
-  balMaxL
+  fold
+    maxI
+    0
     (balFillDesc
       (reverseL (balSortInts (map ((_, ms) => ms) orcs)))
       (balZeros (maxI 1 jobs)))
@@ -650,7 +653,7 @@ balSortCands xs =
   let (l, r) = balHalve xs [] []
   balMergeCands (balSortCands l) (balSortCands r)
 
-balHalve : List Cand -> List Cand -> List Cand -> (List Cand, List Cand)
+balHalve : List a -> List a -> List a -> (List a, List a)
 balHalve [] a b = (a, b)
 balHalve (x :: xs) a b = balHalve xs b (x :: a)
 
@@ -861,7 +864,7 @@ balRowAdd c r =
       balOrcMakespan r.rprice.buildJobs orcs
   let r2 = Row { r |
     rbuckets = bs,
-    rgateMs = balMaxL bs,
+    rgateMs = fold maxI 0 bs,
     rorcs = orcs,
     rorcMs = orcMs,
     rwasmOn = r.rwasmOn || r.rwasm && c.cwasmOrc,
@@ -898,10 +901,6 @@ balMinL : List Int -> Int
 balMinL [] = 0
 balMinL (x :: []) = x
 balMinL (x :: xs) = minI x (balMinL xs)
-
-balMaxL : List Int -> Int
-balMaxL [] = 0
-balMaxL (x :: xs) = maxI x (balMaxL xs)
 
 -- Place the sorted candidates one at a time.  A gate with no legal row is the
 -- constraint refusal: it names the gate, what it needs, and which rows offer
@@ -1143,12 +1142,8 @@ balSortInts : List Int -> List Int
 balSortInts [] = []
 balSortInts (x :: []) = x :: []
 balSortInts xs =
-  let (l, r) = balHalveI xs [] []
+  let (l, r) = balHalve xs [] []
   balMergeInts (balSortInts l) (balSortInts r)
-
-balHalveI : List Int -> List Int -> List Int -> (List Int, List Int)
-balHalveI [] a b = (a, b)
-balHalveI (x :: xs) a b = balHalveI xs b (x :: a)
 
 balMergeInts : List Int -> List Int -> List Int
 balMergeInts [] ys = ys
@@ -1166,15 +1161,9 @@ balMedian rs =
   if n == 0 then
     0
   else if n % 2 == 1 then
-    balNth (n / 2) v
+    costNth (n / 2) v
   else
-    (balNth (n / 2 - 1) v + balNth (n / 2) v) / 2
-
-balNth : Int -> List Int -> Int
-balNth _ [] = 0
-balNth i (x :: xs)
-  | i <= 0 = x
-  | otherwise = balNth (i - 1) xs
+    (costNth (n / 2 - 1) v + costNth (n / 2) v) / 2
 
 -- ── The floor: the achievable pole ──────────────────────────────────────────
 --
@@ -1337,7 +1326,7 @@ balFloorSetupNote c
 
 -- The open slots that start late, when any do.
 balCapWaitNote : List Row -> String
-balCapWaitNote rs = match balMaxL (0 :: map snd (balOpenSlotWaits rs))
+balCapWaitNote rs = match fold maxI 0 (0 :: map snd (balOpenSlotWaits rs))
   0 => ""
   w =>
     " (\{intToString (sum (map fst (balOracleSlotWaits rs)))} of them free only \{balSecs w} later, after the oracle job)"
@@ -1482,7 +1471,7 @@ balWaitingRows False = "row"
 
 -- What the pole, the median and the floor measure when some rows start late.
 balLateLine : List Row -> String
-balLateLine rs = match balMaxL (0 :: map (r => r.rwaitMs) rs)
+balLateLine rs = match fold maxI 0 (0 :: map (r => r.rwaitMs) rs)
   0 => ""
   w =>
     "  late start: a row with oracle_job = true starts \{balSecs w} after the others (the oracle job's fixed setup and its build); the pole, the median and the floor below are when a row is done, counted from the first row's start\n"
@@ -1819,7 +1808,7 @@ balOosPred : List (List Int) -> Int -> Int
 balOosPred vs i = sum (map (v => packStat (balDropNth i v)) vs)
 
 balOosAct : List (List Int) -> Int -> Int
-balOosAct vs i = sum (map (v => balNth i v) vs)
+balOosAct vs i = sum (map (v => costNth i v) vs)
 
 balOosPredAll : List (List Int) -> Int -> Int -> Int
 balOosPredAll vs i0 nr = go i0
@@ -2438,13 +2427,10 @@ budgetOrphanLines commitMessage (n :: ns) =
 
 -- ── Assembling the report ────────────────────────────────────────────────────
 
-budgetIndent : List String -> List String
-budgetIndent xs = map (x => "  \{x}") xs
-
 budgetSection : String -> List String -> String
 budgetSection _ [] = ""
 budgetSection title lines =
-  "\{title}: \{intToString (listLen lines)}\n\{joinNl (budgetIndent lines)}\n\n"
+  "\{title}: \{intToString (listLen lines)}\n\{joinNl (map (x => "  \{x}") lines)}\n\n"
 
 budgetReport : List GateCost ->
   String ->

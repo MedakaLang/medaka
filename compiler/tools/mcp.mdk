@@ -75,14 +75,16 @@ import tools.mcp_edits.{
 import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
 import tools.mcp_schema.{argumentFault}
-import tools.mcp_summary.{counted, diagnosticsSummary, fileLines, items}
+import tools.mcp_summary.{
+  counted, diagnosticsSummary, fileLines, intField, items
+}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
   inProject, manifestsByPlace, nothingChanged, placeOf
 }
 import tools.mcp_navigation.{
-  asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
-  implementationsReply, referencesReply, searchReply
+  asksForSearch, boolField, definitionReply, fileUsesReply, findSchema,
+  identifiersOnLine, implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.request_id.{requestIdIn}
@@ -98,7 +100,7 @@ import support.source_index.{
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
 import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
-import driver.diag_json.{cjAllToJson, cjFileEntry}
+import driver.diag_json.{cjAllToJson, cjFileEntry, cjTriple}
 import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
@@ -233,11 +235,6 @@ negotiateVersion msg =
 
 -- Integer field accessor (for tool args like `line`/`col`).  None when absent or
 -- not a JInt — the caller reports the missing/invalid argument as an isError result.
-fieldInt : String -> Json -> Option Int
-fieldInt key j = do
-  v <- get key j
-  asInt v
-
 -- ── stdio transport ──────────────────────────────────────────────────────────
 
 -- Write one JSON-RPC message as a single newline-terminated line to stdout, then
@@ -546,7 +543,7 @@ callTool state prelude name given =
 -- A caller counts lines from 1, as a file reader and `medaka check` do; what answers
 -- counts them from 0, as the language server does.
 lineFromZero : Json -> Json
-lineFromZero args = match (asObject args, fieldInt "line" args)
+lineFromZero args = match (asObject args, intField "line" args)
   (Some members, Some line) =>
     jObject
       (map
@@ -831,7 +828,7 @@ runCheckTool session toolchain args = match (
       toolArgError "medaka_check: 'paths' is a non-empty array of strings"
     Some paths => checkAsked session toolchain args paths
   (None, None, Some _) if any
-    (key => fieldBoolOr key False args)
+    (key => boolField key False args)
     [
       "fix",
       "lint",
@@ -924,7 +921,7 @@ withStyle : Bool ->
   (Unit -> <IO> ToolReply) ->
   <IO> ToolReply
 withStyle says args files check =
-  let fix = fieldBoolOr "fix" False args
+  let fix = boolField "fix" False args
   let formatting =
     if (fix || says) && not (isEmpty files) then
       let reply = fmtFiles (not fix) files
@@ -936,7 +933,7 @@ withStyle says args files check =
       []
   let checked = check ()
   let style =
-    if fieldBoolOr "lint" False args
+    if boolField "lint" False args
       && not checked.isError then match filter parses files
       [] => []
       parsed => [
@@ -1004,8 +1001,8 @@ checkChanged : Session ->
   Change ->
   <IO> ToolReply
 checkChanged session toolchain args said change =
-  let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
-  let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
+  let limit = max 1 (optionOr dependentsLimit (intField "limit" args))
+  let within = max 0 (optionOr dependentsSeconds (intField "seconds" args))
   let started = monotonicSec ()
   let inTime () = monotonicSec () - started < intToFloat within
   let found =
@@ -1539,11 +1536,11 @@ identColDesc pair =
 typeAt : PreludeInputs -> Json -> <IO> TypeAt
 typeAt prelude args = match (
   fieldStr "file" args,
-  fieldInt "line" args,
+  intField "line" args,
 )
   (Some path, Some line) => match readFile path
     Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
-    Ok src => match (fieldInt "col" args, fieldSymbol args)
+    Ok src => match (intField "col" args, fieldSymbol args)
       -- The name decides and the column chooses among its places on the line, so
       -- a column counted another way still finds the name.
       (Some col, Some symbol) =>
@@ -1898,11 +1895,6 @@ outlineFile state args = match fieldStr "file" args
 -- Boolean field accessor with a default: absent key or a non-boolean JSON
 -- value both fall back to `dflt` (an argument-shape error, not a crash — the
 -- caller reports it, same policy as fieldStr/fieldInt).
-fieldBoolOr : String -> Bool -> Json -> Bool
-fieldBoolOr key dflt j = match get key j
-  Some (JBool b) => b
-  _ => dflt
-
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
 fmtOutcome src = match tokenizeWithOffsetPairs src
@@ -2323,15 +2315,12 @@ typeErrorField (Err (TestDiagnosticError triples)) = [
     "typeError",
     JString (joinWith "\n" (flatMap testDiagnosticMessages triples)),
   ),
-  ("typeDiagnostics", jArray (map testDiagnosticFile triples)),
+  ("typeDiagnostics", jArray (map cjTriple triples)),
 ]
 
 testDiagnosticMessages : (String, String, List Diag) -> List String
 testDiagnosticMessages (_, _, diags) =
   map messageText (filter diagIsError diags)
-
-testDiagnosticFile : (String, String, List Diag) -> Json
-testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
 -- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
 -- and what a passing comparison compared is not what a caller reads.

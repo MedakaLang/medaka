@@ -164,7 +164,8 @@ readersOf uri path open ledger =
   filter (u => u /= uri && M.has (OwnerDoc u) statements) open
 
 -- [xs] without the entries under [uri].
-notUnder : String -> List (String, List Diag) -> List (String, List Diag)
+export
+notUnder : String -> List (String, a) -> List (String, a)
 notUnder uri xs = filter ((u, _) => u /= uri) xs
 
 ownedFiles : Owner -> Ledger -> List (String, List Diag)

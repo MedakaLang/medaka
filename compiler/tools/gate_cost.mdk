@@ -371,6 +371,7 @@ costInsert x (y :: ys)
   | x <= y = x :: y :: ys
   | otherwise = y :: costInsert x ys
 
+export
 costNth : Int -> List Int -> Int
 costNth _ [] = 0
 costNth i (x :: xs)

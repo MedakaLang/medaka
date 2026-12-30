@@ -678,17 +678,10 @@ editsOf snap targets old new read =
   else if H.size byFile == 0 then
     refuse "unplacedUse" "the place where `\{old}` is bound is not known" []
   else
-    traverseResult
+    traverse
       (path =>
         fileEdits snap isField old new path (optionOr [] (hmGet path byFile)))
       (sort (H.keys byFile))
-
-traverseResult : (a -> Result e b) -> List a -> Result e (List b)
-traverseResult _ [] = Ok []
-traverseResult f (x :: xs) = do
-  y <- f x
-  ys <- traverseResult f xs
-  Ok (y :: ys)
 
 fileEdits : Snapshot ->
   Bool ->

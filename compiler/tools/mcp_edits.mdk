@@ -31,13 +31,12 @@ import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
 import tools.lsp_positions.{jRangeOfLoc}
 import tools.mcp_navigation.{
-  boolField, documentUri, intField, location, placeProperties, targetOfCall,
-  textField
+  boolField, documentUri, location, placeProperties, targetOfCall, textField
 }
 import tools.mcp_reply.{ReplyBody(..), ToolReply(..)}
 import tools.mcp_schema.{objectSchema, property}
 import tools.mcp_summary.{
-  counted, editText, fileLines, items, locationText, severityCounts
+  counted, editText, fileLines, intField, items, locationText, severityCounts
 }
 import tools.rename_check.{checkedRename, errorsAfter}
 import tools.text_edits.{FileEdit(..), TextEdit(..)}

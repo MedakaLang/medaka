@@ -245,9 +245,6 @@ slen : String -> Int
 slen s = stringLength s
 
 -- substring [a, b)
-substr3 : Int -> Int -> String -> String
-substr3 a b s = stringSlice a b s
-
 -- startsWith → support/util.mdk (imported above).
 -- trim → string.trimAscii (imported above).
 
@@ -282,7 +279,7 @@ inputBody : (Int, String) -> String
 inputBody c =
   let t = clText c
   match find inputLineRe t
-    Some m => substr3 m.end (slen t) t
+    Some m => stringSlice m.end (slen t) t
     None => ""
 
 isExpectedLine : (Int, String) -> Bool
@@ -294,7 +291,7 @@ expectedBody : (Int, String) -> String
 expectedBody c =
   let t = clText c
   match find expectedLineRe t
-    Some m => substr3 m.end (slen t) t
+    Some m => stringSlice m.end (slen t) t
     None => ""
 
 isBlankComment : (Int, String) -> Bool
@@ -319,7 +316,7 @@ expandBlock : (Int, String) -> List (Int, String)
 expandBlock c =
   let t = clText c
   let n = slen t
-  let inner = if n >= 4 then substr3 2 (n - 2) t else ""
+  let inner = if n >= 4 then stringSlice 2 (n - 2) t else ""
   expandLines (clLine c) 0 (splitNl inner)
 
 expandLines : Int -> Int -> List String -> List (Int, String)
@@ -444,13 +441,16 @@ resultFollows (c :: _) =
   text /= "" && not (startsWith ">" text)
 
 commentLineText : (Int, String) -> String
-commentLineText c = trimAscii (substr3 2 (slen (clText c)) (clText c))
+commentLineText c = trimAscii (stringSlice 2 (slen (clText c)) (clText c))
 
 -- [c]'s text without a doc comment's `| `; a line of code may begin with `|>`.
 inputText : (Int, String) -> String
 inputText c =
   let text = commentLineText c
-  if startsWith "| " text then trimAscii (substr3 1 (slen text) text) else text
+  if startsWith "| " text then
+    trimAscii (stringSlice 1 (slen text) text)
+  else
+    text
 
 -- `> e` with any blank after the `>`, or `>e` where `e` begins as a name, a literal in
 -- quotes or a bracket: prose writes `>6` and `>=`.

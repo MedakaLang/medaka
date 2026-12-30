@@ -75,7 +75,7 @@ import driver.loader.{
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
-import list.{findMap, last, lookup, zip}
+import list.{findMap, last, lookup, unique, zip}
 import map as M
 import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
@@ -148,9 +148,6 @@ dlen : String -> Int
 dlen s = stringLength s
 
 -- stringSlice a b = chars [a, b)
-dsub : Int -> Int -> String -> String
-dsub a b s = stringSlice a b s
-
 -- ── pre-desugar type rendering ──────────────────────────────────────────
 -- NOTE: types/typecheck.ppTy drops `TyEffect` rows, but interface method
 -- types carry effect rows that doc output needs to show.  So this module
@@ -230,9 +227,9 @@ commentBody t =
   if t == "--" then
     ""
   else if isMatch dashSpaceRe t then
-    dsub 3 (dlen t) t
+    stringSlice 3 (dlen t) t
   else if dlen t > 2 then
-    dsub 2 (dlen t) t
+    stringSlice 2 (dlen t) t
   else
     ""
 
@@ -275,7 +272,7 @@ docLineBody t =
 -- the fence.
 unescapeGtPrefix : String -> String
 unescapeGtPrefix line =
-  if startsWith "\\> " line then dsub 1 (dlen line) line else line
+  if startsWith "\\> " line then stringSlice 1 (dlen line) line else line
 
 -- Expand a comment into table rows.  Block comments expand to one row per
 -- inner line, all tagged with the block's start line.  Line comments →
@@ -287,7 +284,7 @@ expandComment c =
     let n = dlen t
     -- OCaml String.sub t 2 (n-4): start 2, LENGTH n-4 → end index n-2.
     -- stringSlice takes (start, end), so end = n-2 (drops the 2-char `-}`).
-    let inner = if n >= 4 then dsub 2 (n - 2) t else ""
+    let inner = if n >= 4 then stringSlice 2 (n - 2) t else ""
     expandBlockLines (commentLine c) 0 None (splitNl inner)
   else
     [(commentLine c, docLineBody t, 0)]
@@ -408,7 +405,7 @@ sectionsFrom rows = filterMap sectionHeading rows
 
 sectionHeading : CommentRow -> Option (Int, String)
 sectionHeading (l, t, b)
-  | b == 0 && startsWith "# " t = Some (l, trimAscii (dsub 2 (dlen t) t))
+  | b == 0 && startsWith "# " t = Some (l, trimAscii (stringSlice 2 (dlen t) t))
   | otherwise = None
 
 -- ── signature rendering ────────────────────────────────────────────────────
@@ -1056,7 +1053,7 @@ hasPipeMarker line = startsWith "| " line || line == "|"
 stripPipePrefix : String -> String
 stripPipePrefix line =
   if startsWith "| " line then
-    dsub 2 (dlen line) line
+    stringSlice 2 (dlen line) line
   else if line == "|" then
     ""
   else
@@ -1270,14 +1267,14 @@ isListedImpl _ = False
 instanceIface : String -> String
 instanceIface name = match stringIndexOf " " name
   None => name
-  Some i => dsub 0 i name
+  Some i => stringSlice 0 i name
 
 -- The type part of an impl entry's name: `Eq (List a)` -> `(List a)`,
 -- `Eq Int` -> `Int`, `Foo` -> "".
 instanceHead : String -> String
 instanceHead name = match stringIndexOf " " name
   None => ""
-  Some i => dsub (i + 1) (dlen name) name
+  Some i => stringSlice (i + 1) (dlen name) name
 
 -- What an impl is listed under: its head type constructor when it has one
 -- (`Eq (List a)` and `Mappable List` both file under `List`), else the
@@ -1328,7 +1325,7 @@ renderInstancesSection : AnchorTable -> List DocEntry -> String
 renderInstancesSection tbl entries =
   let listed = filter isListedImpl entries
   let orphans = filter (e => not (hasTypeEntry entries e)) listed
-  let keys = uniqueDoc (map instanceKey orphans)
+  let keys = unique (map instanceKey orphans)
   let bullets = match keys
     [] => ""
     _ => "\{joinWith "\n" (map (orphanLine tbl orphans) keys)}\n\n"
@@ -1358,10 +1355,6 @@ isTypeNamed _ _ = False
 
 entryDoc : DocEntry -> String
 entryDoc (DocEntry _ _ _ doc _ _) = doc
-
-uniqueDoc : List String -> List String
-uniqueDoc [] = []
-uniqueDoc (x :: xs) = x :: uniqueDoc (filter (/= x) xs)
 
 -- ── top-level driver ────────────────────────────────────────────────────────
 -- Mirror bin/main.ml's `doc` arm: parse (capturing positions + comments),
@@ -1705,12 +1698,12 @@ stringTrimDashes s = stringTrimDashEnd (stringTrimDashStart s)
 
 stringTrimDashStart : String -> String
 stringTrimDashStart s =
-  if startsWith "-" s then stringTrimDashStart (dsub 1 (dlen s) s) else s
+  if startsWith "-" s then stringTrimDashStart (stringSlice 1 (dlen s) s) else s
 
 stringTrimDashEnd : String -> String
 stringTrimDashEnd s =
-  if dlen s >= 1 && dsub (dlen s - 1) (dlen s) s == "-" then
-    stringTrimDashEnd (dsub 0 (dlen s - 1) s)
+  if dlen s >= 1 && stringSlice (dlen s - 1) (dlen s) s == "-" then
+    stringTrimDashEnd (stringSlice 0 (dlen s - 1) s)
   else
     s
 
@@ -1829,7 +1822,8 @@ sentencesOf : String -> List String
 sentencesOf "" = []
 sentencesOf text =
   let cut = firstSentenceCut text
-  firstSentence text :: sentencesOf (trimAscii (dsub cut (dlen text) text))
+  firstSentence text
+    :: sentencesOf (trimAscii (stringSlice cut (dlen text) text))
 
 -- An empty `call`, `summary` or `doc` is left out, and so are absent facts.
 inventoryJson : String ->
@@ -1878,9 +1872,9 @@ exportedNames (DocEntry name sig _ _ _ _) =
 constructorNames : String -> List String
 constructorNames sig =
   if startsWith "data " sig || startsWith "newtype " sig then
-    map (m => dsub (m.start + 4) m.end sig) (findAll constructorRe sig)
+    map (m => stringSlice (m.start + 4) m.end sig) (findAll constructorRe sig)
       ++ map
-        (m => optionOr "" (last (split " " (dsub m.start m.end sig))))
+        (m => optionOr "" (last (split " " (stringSlice m.start m.end sig))))
         (findAll newtypeCtorRe sig)
   else
     []
@@ -1911,7 +1905,7 @@ foreignNames held row =
     InvInstance => []
     InvType => row.name :: constructorNames row.signature
     _ => [row.name]
-  uniqueDoc (map fst (filter ((_, answer) => elem answer own) held))
+  unique (map fst (filter ((_, answer) => elem answer own) held))
 
 -- Index page: one heading per module (linked to its page) with the module's
 -- one-line summary, then a link to every function and type on the page, each
@@ -1970,7 +1964,7 @@ unheadedMethods headed sig =
 typedMethods : String -> List (String, String)
 typedMethods sig = match splitNl sig
   first :: methods if startsWith "interface " first =>
-    let goal = interfaceGoal (dsub 10 (dlen first) first)
+    let goal = interfaceGoal (stringSlice 10 (dlen first) first)
     map
       ((name, ty) => (name, constrainedBy goal ty))
       (filterMap methodOf methods)
@@ -1985,11 +1979,11 @@ methodRow target (name, ty) = "  - [`\{name}`](\{target}): `\{ty}`"
 methodOf : String -> Option (String, String)
 methodOf line = do
   at <- stringIndexOf " : " line
-  let ty = dsub (at + 3) (dlen line) line
+  let ty = stringSlice (at + 3) (dlen line) line
   if ty == "_" || not (startsWith "  " line) then
     None
   else
-    Some (dsub 2 at line, ty)
+    Some (stringSlice 2 at line, ty)
 
 -- A method's type under its interface's goal, joined with the constraints the
 -- method declares itself: `(Foldable t, Monoid m) => ...`.
@@ -1997,9 +1991,10 @@ constrainedBy : String -> String -> String
 constrainedBy goal ty = match stringIndexOf " => " ty
   None => "\{goal} => \{ty}"
   Some at =>
-    let own = dsub 0 at ty
-    let bare = if startsWith "(" own then dsub 1 (dlen own - 1) own else own
-    "(\{goal}, \{bare}) => \{dsub (at + 4) (dlen ty) ty}"
+    let own = stringSlice 0 at ty
+    let bare =
+      if startsWith "(" own then stringSlice 1 (dlen own - 1) own else own
+    "(\{goal}, \{bare}) => \{stringSlice (at + 4) (dlen ty) ty}"
 
 -- An interface's head as a constraint: a parameter written with its kind,
 -- `(f : Effect -> Type -> Type)`, is its name alone.
@@ -2014,7 +2009,7 @@ goalWords depth (word :: rest) =
   if depth > 0 then
     goalWords after rest
   else if startsWith "(" word then
-    dsub 1 (dlen word) word :: goalWords after rest
+    stringSlice 1 (dlen word) word :: goalWords after rest
   else
     word :: goalWords after rest
 
@@ -2029,7 +2024,7 @@ indexSignature name sig = match splitNl sig
     if first == "" then
       ""
     else if startsWith own first then
-      ": `\{dsub (dlen own) (dlen first) first}`"
+      ": `\{stringSlice (dlen own) (dlen first) first}`"
     else
       ": `\{first}\{indexConstructors sig}`"
 
@@ -2041,14 +2036,14 @@ indexConstructors sig =
     filter
       (line => startsWith "  = " line || startsWith "  | " line)
       (splitNl sig)
-  let whole = stringConcat (map (dsub 1 1000) cases)
+  let whole = stringConcat (map (stringSlice 1 1000) cases)
   if not (startsWith "data " sig) || dlen whole <= 80 then
     whole
   else
     stringConcat (map shortCase cases)
 
 shortCase : String -> String
-shortCase line = match split " " (dsub 2 (dlen line) line)
+shortCase line = match split " " (stringSlice 2 (dlen line) line)
   bar :: name :: [] => " \{bar} \{name}"
   bar :: name :: _ => " \{bar} \{name} …"
   _ => ""
@@ -2065,7 +2060,7 @@ newlineRe = compileOrPanic "\\n"
 firstSentence : String -> String
 firstSentence prose =
   let cut = firstSentenceCut prose
-  joinWith " " (splitNl (trimAscii (dsub 0 cut prose)))
+  joinWith " " (splitNl (trimAscii (stringSlice 0 cut prose)))
 
 -- The end of the first `.` that is itself followed by end-of-string or a
 -- sentence gap (a space or a newline), matched then tail-tested rather than
@@ -2083,8 +2078,8 @@ sentenceEndAt prose matches = findMap (sentenceEnd prose) matches
 sentenceEnd : String -> Match -> Option Int
 sentenceEnd prose m
   | m.end >= dlen prose
-    || dsub m.end (m.end + 1) prose == " "
-    || dsub m.end (m.end + 1) prose == "\n" = Some m.end
+    || stringSlice m.end (m.end + 1) prose == " "
+    || stringSlice m.end (m.end + 1) prose == "\n" = Some m.end
   | otherwise = None
 
 -- Inferred schemes via the SAME multi-module loader path `check`/`run`/LSP
