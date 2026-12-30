@@ -149,7 +149,7 @@ import frontend.parser.{
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarIn}
-import frontend.resolve.{moduleTrusted}
+import frontend.resolve_trust.{moduleTrusted}
 import tools.target_parse.{parsedTarget, parseTargetResult, targetExamples}
 import tools.test_manifest.{
   TestsSource(..), TestEntry(..), testsRefusal, testsSource

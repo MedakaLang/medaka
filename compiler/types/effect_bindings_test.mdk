@@ -7,9 +7,9 @@ import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
 import frontend.resolve.{
-  keyedWalk, openWalk, resolveFile, resolveGraph, resolvedErrorsByModule,
-  resErrorCode
+  keyedWalk, openWalk, resolveFile, resolveGraph, resolvedErrorsByModule
 }
+import frontend.resolve_error_text.{resErrorCode}
 import types.typecheck.{
   defaultDriveInputs, checkOneDiags, checkOneSchemeFullK,
   checkModulesDiagsChain, ModDiags, TcDiag(..), tcCode, tcMsg

@@ -49,12 +49,8 @@ import ir.core_ir.{
   CHead(..),
   FailSite(..),
 }
-import ir.core_ir_lower.{
-  lowerGroupsWith,
-  lowerImplsWithFacts,
-  instanceReqCounts,
-  declaredMethodArities,
-}
+import ir.core_ir_lower.{lowerGroupsWith, lowerImplsWithFacts}
+import ir.method_facts.{instanceReqCounts, declaredMethodArities}
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}

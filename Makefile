@@ -625,7 +625,7 @@ inlang-driver-native-tests:
 ## import closure, but nothing else runs `medaka test` on it, so
 ## without this step the memo assertions would never execute.
 inlang-frontend-resolve:
-	./medaka test compiler/frontend/resolve.mdk compiler/frontend/resolve_repeats_test.mdk
+	./medaka test compiler/frontend/resolve_suggest_test.mdk compiler/frontend/resolve_imports_test.mdk compiler/frontend/resolve_origins_test.mdk compiler/frontend/resolve_repeats_test.mdk
 
 inlang-frontend-lexer-test:
 	./medaka test compiler/frontend/lexer_test.mdk compiler/frontend/lex_literal_test.mdk compiler/frontend/lex_layout_test.mdk compiler/frontend/lex_perf_test.mdk
@@ -634,7 +634,7 @@ inlang-frontend-lexer-test:
 ## entry's import closure ([W-MODULE-BLIND]): the unrendered-failure text and
 ## the furthest-failure choice would otherwise never run.
 inlang-frontend-parser-test:
-	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_foreign_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
+	./medaka test compiler/frontend/parser_test.mdk compiler/frontend/parse_exprs_test.mdk compiler/frontend/parse_patterns_test.mdk compiler/frontend/runtime_constructors_test.mdk compiler/frontend/parse_hints_test.mdk compiler/frontend/parse_engine_test.mdk compiler/frontend/parse_foreign_test.mdk compiler/frontend/parse_diagnostic_test.mdk compiler/frontend/parse_recovery_test.mdk compiler/frontend/syntax_source_test.mdk
 
 ## compiler/frontend/ast_codec.mdk is imported only by types.prelude_elab; this
 ## step runs its own sibling test by name.

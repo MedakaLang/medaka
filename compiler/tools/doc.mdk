@@ -60,7 +60,7 @@ import frontend.ast.{
 import support.foreign_names.{exportAliases, preludeAliases}
 import types.repr.{Scheme(..), ppScheme}
 import types.publish.{pubSchemes}
-import frontend.resolve.{internalExterns}
+import frontend.resolve_trust.{internalExterns}
 import support.util.{
   zipL, joinWith, preludeModuleId, reverseL, escStr, splitNl, lookupAssoc,
   startsWith, dedupBy

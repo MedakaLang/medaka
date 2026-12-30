@@ -85,10 +85,8 @@ import frontend.ast.{
 }
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import frontend.ast.{BinderId(..)}
-import ir.core_ir_lower.{
-  ctorFieldTypeNames,
-  lowerProgramEmitWith,
-}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.extern_catalog.{catalogRow, ledgerEntry, rowLlvm, rowWasm}
 import backend.core_validate.{
   validateForEmission, coreDefectMessage,

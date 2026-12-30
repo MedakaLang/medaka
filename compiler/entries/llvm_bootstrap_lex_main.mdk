@@ -36,11 +36,8 @@ import types.typecheck.{
   preludeReturnPosDictNames,
 }
 import types.tc_types.{DriveInputs(..)}
-import ir.core_ir_lower.{
-  lowerProgramEmitConfigured,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitConfigured}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
 import backend.emit_plan.{buildEmitPlan}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}

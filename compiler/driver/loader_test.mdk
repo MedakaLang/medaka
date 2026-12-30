@@ -65,7 +65,7 @@ import driver.loader.{
   targetSearchRootsOf,
   textEntry,
 }
-import frontend.resolve.{TrustClass(..), moduleClass}
+import frontend.resolve_trust.{TrustClass(..), moduleClass}
 import driver.loader.{
   KeyHolder(..),
   LineNote(..),

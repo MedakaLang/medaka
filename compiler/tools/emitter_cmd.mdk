@@ -21,13 +21,10 @@ import frontend.ast.{Decl(..), SiblingPair(..)}
 import types.tc_types.{DriveOutputs}
 import ir.core_ir.{CProgram(..), CBind(..)}
 import ir.core_pass.{PassConfig}
-import ir.core_ir_lower.{
-  ifaceImplHeadTable,
-  lowerProgramEmitChecked,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-  noInlineFnNames,
-}
+import ir.instance_symbols.{ifaceImplHeadTable}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import backend.emit_plan.{buildEmitPlan, buildEmitPlanWithIdentity}
 import backend.package_identity.{planPackageIdentity}
 import backend.llvm_emit.{

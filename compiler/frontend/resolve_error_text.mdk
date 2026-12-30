@@ -1,0 +1,757 @@
+-- compiler/frontend/resolve_error_text.mdk - what a resolve error prints: its
+-- message, its help, its code, and the notes that say what a name of another
+-- language is here.
+
+import support.diag_codes.{DiagCode(..)}
+import string as S
+import support.foreign_names.{
+  foreignCtorAliases, foreignValueAliases, haskellCtorAliases,
+  haskellTypeAliases, haskellValueAliases
+}
+import frontend.ast.{locLine, Loc(..)}
+import list.{take, unique}
+import support.util.{
+  contains, listLen, joinWith, lookupAssoc, reverseL, filterList, anyList,
+  dedup, dedupBy, splitOnChar
+}
+import frontend.visibility.{TypeDeclKind(..)}
+import frontend.import_qualifier.{moduleQualifier}
+import frontend.resolve_builtins.{builtInEffects, builtinTypeNames}
+import frontend.resolve_error.{
+  AmbigDecl(..), ResError(..), OwnDecl(..), resErrorDidYouMean, resErrorName,
+  mistakeOf, resErrorLoc, ContextPlace(..), locKey
+}
+import frontend.resolve_trust.{TrustClass(..)}
+
+-- The help of an error that carries a suggestion: the did-you-mean, then the
+-- advice that rides with it (the other language's name for it, or the import
+-- that brings the suggested name into scope), or the imports that bind a name
+-- another module exports.  `ppResError` states only what is wrong, so the
+-- suggestion is written here once.  None for an error with no suggestion.
+export
+resErrorHelp : ResError -> Option String
+resErrorHelp e = match resErrorDidYouMean e
+  Some (bad, sug) =>
+    Some ("did you mean `\{sug}`?" ++ resSuggestionAdvice (mistakeOf e) bad sug)
+  None => resImportHelp e
+
+-- The imports that would bind a name a module the file does not import
+-- exports, for the errors that know of one.
+resImportHelp : ResError -> Option String
+resImportHelp (UnboundVariableExported n ms _) = importHelp [n] ms
+resImportHelp (UnknownTypeExported n ms _) = importHelp [n] ms
+resImportHelp (Repeated (first@(UnboundVariableExported n ms _)) others) =
+  importHelp (n :: otherNames first others) ms
+resImportHelp (Repeated (first@(UnknownTypeExported n ms _)) others) =
+  importHelp (n :: otherNames first others) ms
+resImportHelp (Repeated e _) = resImportHelp e
+resImportHelp (UnboundQualifier q ms _) = match filter isImportSpelling ms
+  [] => None
+  importable =>
+    let choices = orChoices (map (m => backticked "import \{m}") importable)
+    Some "add \{choices}, which binds the qualifier `\{q}`"
+resImportHelp (UnboundVariableIsField n owner _) =
+  Some
+    "`\{n}` is a field of `\{owner}`, and a field is read from its record, as in `x.\{n}`"
+resImportHelp (UnknownField _ help _) = help
+resImportHelp (FieldNotInRecord _ _ help _) = help
+resImportHelp (UnknownType "IO" _ None) =
+  Some
+    "`IO` is an effect, written in angle brackets before the result type, as in `String -> <IO> Unit`"
+resImportHelp (UnknownEffect n _)
+  | contains n builtinTypeNames =
+    Some
+      "`\{n}` is a type, and a type's arguments follow its name with a space, as in `List \{n}`"
+  | n /= "Mut" && n /= "Panic" =
+    Some "the built-in labels are \{joinWith ", " builtInEffects}"
+resImportHelp (InterfaceAsType n iface _) =
+  Some
+    "`\{iface}` is an interface, not a type\{haskellNote n iface}: write a type variable and constrain it, as in `\{iface} a => …`"
+resImportHelp (CtorTypeNotImported _ homes _) =
+  match filter (isImportSpelling << fst) homes
+    [] => None
+    importable => Some "add \{orChoices (map ctorImport importable)}"
+resImportHelp (PrivateNameElsewhere n _ ms _) =
+  map
+    (choices =>
+      "it is exported by \{orChoices (map backticked (filter isImportSpelling ms))}: write \{choices}")
+    (importChoices n ms)
+resImportHelp _ = None
+
+-- The imports of [names] from any one of the modules [ms].
+importHelp : List String -> List String -> Option String
+importHelp names ms =
+  map
+    (choices => "add \{choices}\{stringConcat (map preludeNameNote names)}")
+    (importChoices (joinWith ", " names) ms)
+
+-- The names that [others] report beside the one of [first].
+otherNames : ResError -> List ResError -> List String
+otherNames first others =
+  dedup
+    (filter (n => Some n /= resErrorName first) (filterMap resErrorName others))
+
+-- The errors at the other places of the mistake that [e] reports.  Those that one import
+-- answers have its help, so the edit of any one of them is the edit of all.
+export
+repeatsOf : ResError -> List (ResError, Option String)
+repeatsOf (e@(Repeated first others)) =
+  let shared = match first
+    UnboundVariableExported _ _ _ | UnknownTypeExported _ _ _ => resErrorHelp e
+    _ => None
+  map (o => (o, orElse shared (resErrorHelp o))) others
+repeatsOf _ = []
+
+-- A resolve error as one text for a report that prints no caret block: the
+-- message, then its help on a `help:` line of its own.
+export
+resErrorText : ResError -> String
+resErrorText e = match resErrorHelp e
+  Some h => "\{ppResError e}\n  help: \{h}"
+  None => ppResError e
+
+resSuggestionAdvice : ResError -> String -> String -> String
+resSuggestionAdvice (UnboundVariableRenamed _ _ ms _) _ sug =
+  optionOr "" (map (" add " ++ _) (importChoices sug ms))
+resSuggestionAdvice (UnboundVariable _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownConstructor _ _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownType _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (PrivateNameAccess _ _ _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice (UnknownInterface _ _) bad sug = haskellNote bad sug
+resSuggestionAdvice _ _ _ = ""
+
+-- "`A` context" for one interface, "`A`, `B` context" for more.
+contextPhrase : List String -> String
+contextPhrase ifaces = "\{joinWith ", " (map (i => "`\{i}`") ifaces)} context"
+
+-- The import that binds the constructors of type [t] of module [m].
+ctorImport : (String, String) -> String
+ctorImport (m, t) = "`import \{m}.{\{t}(..)}`"
+
+renderBinderSet : List String -> String
+renderBinderSet [] = "no names"
+renderBinderSet xs = joinWith ", " (map (x => "`\{x}`") xs)
+
+-- The bare suffix of a dotted alias-qualified spelling; `n` itself when there
+-- is no dot (never reached in practice — this is only called once
+-- `aliasAbstractCtorMod` has already matched a dotted key it minted itself).
+export
+dottedBare : String -> String
+dottedBare n = snd (splitDotted n)
+
+-- The alias and bare halves of a dotted alias-qualified spelling; `("", n)`
+-- when there is no single dot.
+splitDotted : String -> (String, String)
+splitDotted n = match splitOnChar '.' n
+  [a, bare] => (a, bare)
+  _ => ("", n)
+
+-- Added to the import answer for a name that another language also gives to a
+-- prelude value: the modules that export the name may not hold the function
+-- the writer has in mind.
+preludeNameNote : String -> String
+preludeNameNote n =
+  match lookupAssoc n (haskellValueAliases ++ foreignValueAliases)
+    Some sug =>
+      "; or write `\{sug}`, the prelude's name for what other languages call `\{n}`"
+    None => ""
+
+-- Was `sug` produced by looking `bad` up in one of the Haskell alias
+-- tables (as opposed to falling out of generic edit-distance search)?  Used by
+-- `resErrorHelp` to decide whether to append the "(… is Haskell …)" note.
+isHaskellAliasPair : String -> String -> Bool
+isHaskellAliasPair bad sug =
+  optStrEq (lookupAssoc bad haskellTypeAliases) sug
+    || optStrEq (lookupAssoc bad haskellValueAliases) sug
+    || optStrEq (lookupAssoc bad haskellCtorAliases) sug
+
+optStrEq : Option String -> String -> Bool
+optStrEq (Some x) sug = x == sug
+optStrEq None _ = False
+
+-- The CLI-text parenthetical appended after a did-you-mean hint when it came
+-- from a curated alias, naming the Haskell spelling and the Medaka one.  A
+-- Rust `Ordering` spelling names the type, since `Eq` alone reads as the
+-- interface.  Empty string (no-op append) when the hint is a plain
+-- edit-distance suggestion.
+haskellNote : String -> String -> String
+haskellNote bad sug =
+  if isHaskellAliasPair bad sug then
+    " (Haskell's `\{bad}` is `\{sug}` in Medaka)"
+  else if optStrEq (lookupAssoc bad foreignCtorAliases) sug then
+    " (Rust's `Ordering::\{bad}` is the `Ordering` constructor `\{sug}` in Medaka)"
+  else
+    ""
+
+-- `_` in an expression is the missing right operand of a section and nothing
+-- else: `(2 * _)` is a section, `(_ * 2)` is `_` applied as a name.
+placeholderNote : String
+placeholderNote =
+  "`_` stands only for the missing right operand of an operator section, as in `(2 * _)`; for a missing left operand put the operator first, as in `(* 2)`, and anywhere else write a lambda, `x => ...`"
+
+-- Another language's keyword, met as an unbound name because Medaka parses it
+-- as an ordinary application (`while c` is `while` applied to `c`), mapped to
+-- the note naming what Medaka writes instead.  It replaces the edit-distance
+-- guess, which can only offer an unrelated name.
+export
+foreignKeywordNotes : List (String, String)
+foreignKeywordNotes = [
+  ("while", "Medaka has no `while`; write a recursive function"),
+  (
+    "return",
+    "a body's value is its last expression, so drop `return`; inside a `do` block write `pure`",
+  ),
+  ("null", noNullNote),
+  ("nil", noNullNote),
+  (
+    "undefined",
+    "there is no undefined value; stop the program with `panic \"...\"`, or return an `Option`",
+  ),
+  ("try", noExceptionsNote),
+  ("catch", noExceptionsNote),
+  ("raise", raiseNote),
+  ("throw", raiseNote),
+  ("is", "compare with `==`, or take an `Option` apart with `match`"),
+  ("console", "print a line with `println`"),
+  ("printf", interpolationNote),
+  ("sprintf", interpolationNote),
+  ("format", interpolationNote),
+  (
+    "switch",
+    "Medaka has no `switch`; write `match e` with indented `pattern => body` arms",
+  ),
+  (
+    "new",
+    "Medaka has no `new`; a value is built by its constructor, as in `Point 1 2`",
+  ),
+  ("self", "a method's value is a parameter of its own, as in `area s = ...`"),
+  ("this", "a method's value is a parameter of its own, as in `area s = ...`"),
+  (
+    "assert",
+    "stop the program on a failed check with `if not cond then panic \"...\"`, or write a `test`",
+  ),
+]
+
+noNullNote : String
+noNullNote =
+  "Medaka has no null; a value that may be missing is an `Option`, `None` or `Some x`, and a container is tested with `isEmpty`"
+
+noExceptionsNote : String
+noExceptionsNote =
+  "Medaka has no exceptions; a function that can fail returns a `Result`, and its caller matches on `Ok` and `Err`"
+
+raiseNote : String
+raiseNote =
+  "Medaka has no exceptions; return `Err e` for a failure the caller handles, or stop the program with `panic \"...\"`"
+
+interpolationNote : String
+interpolationNote =
+  "a value goes into a string by interpolation, as in `\"total: \\{n}\"`"
+
+-- Collapse consecutive-or-not errors that render identically (same
+-- resErrorCode + ppResError message + location).  This mainly hits a typo'd
+-- type name reused in more than one position of the same signature (`f :
+-- Strng -> Strng`): each occurrence is a genuine separate AST node, but with
+-- no real location threaded here (decl-level checks pass `cur = None`,
+-- loc-threading is a separate task) the reports are otherwise
+-- indistinguishable noise — whereas two errors with the SAME message but
+-- DIFFERENT real locations (e.g. the same unbound name used twice in one
+-- line) are kept, since the location makes them distinguishable and each is
+-- independently actionable. Order-preserving, first occurrence wins.
+-- NOTE: keyed on `ppResError`/`resErrorCode` (exhaustive over every ResError
+-- constructor), NOT `resErrorSexp`. (`resErrorSexp` is now itself total —
+-- including an `InternalExternAccess` arm — but the human `ppResError` key is
+-- kept here since it carries the actionable message text.)
+-- #242: routed through the canonical O(n·log n) `support.util.dedupBy` (was a
+-- private O(n²) `List`-as-a-set scan).  Same key string, same first-occurrence
+-- order, so the emitted diagnostic list is unchanged.
+export
+dedupResErrors : List ResError -> List ResError
+dedupResErrors es = dedupBy resErrorDedupKey es
+
+resErrorDedupKey : ResError -> String
+resErrorDedupKey e =
+  "\{resErrorCode e}|\{ppResError e}|\{locKey (resErrorLoc e)}"
+
+-- `` `import m.{n}` `` for each module exporting `n`, joined as alternatives:
+-- "`import a.{n}`, `import b.{n}` or `import c.{n}`".
+backticked : String -> String
+backticked s = "`" ++ s ++ "`"
+
+-- None when no import can write any of the modules.
+importChoices : String -> List String -> Option String
+importChoices n ms = match filter isImportSpelling ms
+  [] => None
+  importable => Some (orChoices (map (m => "`import \{m}.{\{n}}`") importable))
+
+-- Whether an import can write the module [m] by its id.  A module the loader
+-- keyed by its file has a path there, which no import spells.
+isImportSpelling : String -> Bool
+isImportSpelling m = not (S.contains "/" m)
+
+-- [e] with each module its remedy tells the reader to import from named by
+-- [spellingOf] its id: the spelling an import of the project writes it with, which
+-- for a module keyed by its file is not its id.  The module a message says holds or
+-- lacks a name keeps its id, which tells two modules of one spelling apart.
+export
+spellImports : (String -> String) -> ResError -> ResError
+spellImports spellingOf (UnboundVariableExported n ms l) =
+  UnboundVariableExported n (map spellingOf ms) l
+spellImports spellingOf (UnboundVariableRenamed n sug ms l) =
+  UnboundVariableRenamed n sug (map spellingOf ms) l
+spellImports spellingOf (UnknownTypeExported n ms l) =
+  UnknownTypeExported n (map spellingOf ms) l
+spellImports spellingOf (UnboundQualifier q ms e) =
+  UnboundQualifier q (map spellingOf ms) e
+spellImports spellingOf (Repeated e places) =
+  Repeated (spellImports spellingOf e) places
+spellImports spellingOf (PrivateNameElsewhere n m ms l) =
+  PrivateNameElsewhere n m (map spellingOf ms) l
+spellImports spellingOf (CtorTypeNotImported n homes l) =
+  CtorTypeNotImported n (map ((m, t) => (spellingOf m, t)) homes) l
+spellImports spellingOf (TypeOnlyCtor n t m l) =
+  TypeOnlyCtor n t (spellingOf m) l
+spellImports spellingOf (BareCtorImport n t homes l) =
+  BareCtorImport n t (map ((m, d) => (m, spellingOf d)) homes) l
+spellImports spellingOf (NoExportedConstructors n m l (Some (d, DeclData))) =
+  NoExportedConstructors n m l (Some (spellingOf d, DeclData))
+spellImports spellingOf (SettledConstructors n m d l) =
+  SettledConstructors n m (spellingOf d) l
+-- lint-disable-next-line rule-walker-wildcard
+spellImports _ e = e
+
+-- Remedies of which any one will do, as a phrase: `a`, `a or b`, `a, b or c`.
+orChoices : List String -> String
+orChoices choices = match reverseL choices
+  [] => ""
+  [only] => only
+  lastChoice :: earlier =>
+    "\{joinWith ", " (reverseL earlier)} or \{lastChoice}"
+
+-- The remedy of an internal-extern error where the module stands: the manifest
+-- key of its own project, or nothing to apply when it is a dependency's module.
+internalRemedy : TrustClass -> String
+internalRemedy TrustOwnProject =
+  "add `allow-internal = true` to the project's `medaka.toml`"
+internalRemedy TrustDependency =
+  "a dependency's module is never allowed an internal primitive, whatever its own `medaka.toml` says"
+internalRemedy TrustNoProject =
+  "add a `medaka.toml` with `allow-internal = true` next to the file"
+internalRemedy TrustWorkingDirectory =
+  "add a `medaka.toml` with `allow-internal = true` to the working directory"
+internalRemedy TrustNoFile =
+  "a program text with no file is never allowed an internal primitive"
+internalRemedy TrustHeld =
+  "a program held to a policy or read for its manifest is never allowed one by its own `medaka.toml`"
+
+-- The remedy every error about a `newtype`'s constructor ends on.
+newtypeCtorRemedy : String
+newtypeCtorRemedy =
+  "a `newtype` constructor is always module-private; expose it with an accessor function"
+
+-- The remedy for the constructors of type [t], declared in module [d] as a
+-- [kind], that an import does not bind.
+withheldCtorRemedy : TypeDeclKind -> String -> String -> String
+withheldCtorRemedy DeclNewtype _ _ = newtypeCtorRemedy
+withheldCtorRemedy DeclAbstractData t d =
+  "`\{t}` is exported abstractly by `\{d}`; declare it a `public export data` in `\{d}`"
+withheldCtorRemedy DeclAlias t d =
+  "`\{t}` is a `type` alias declared in `\{d}` and has no constructors"
+withheldCtorRemedy DeclData t d = "write `import \{d}.{\{t}(..)}`"
+
+-- Human-readable message for a ResError.  A did-you-mean is not part of it: the
+-- suggestion is the help, `resErrorHelp`.
+-- Used by diagnostics.mdk to produce "error: <msg>" lines.  Loc-independent.
+export
+ppResError : ResError -> String
+ppResError (UnboundVariable "_" _ _) =
+  "unbound variable `_`: \{placeholderNote}"
+ppResError (UnboundVariable n _ s) = match s
+  Some _ => "unbound variable `\{n}`"
+  None => match lookupAssoc n foreignKeywordNotes
+    Some note => "unbound variable `\{n}`: \{note}"
+    None => "unbound variable `\{n}`"
+ppResError (UnboundVariableExported n _ _) = "unbound variable `\{n}`"
+ppResError (UnboundVariableRenamed n _ _ _) = "unbound variable `\{n}`"
+ppResError (UnboundVariableIsModule n _) =
+  "unbound variable `\{n}`: `\{n}` is an imported module, not a value; a name of it is written `\{moduleQualifier n}.name`, or bound by `import \{n}.{name}`"
+ppResError (UnboundVariableIsField n _ _) = "unbound variable `\{n}`"
+ppResError (UnboundVariableIsUnimportedModule n ms _) =
+  let valueNote = match ms
+    [] => ""
+    _ =>
+      optionOr
+        ""
+        (map ("; for a value named `\{n}`, add " ++ _) (importChoices n ms))
+  "unbound variable `\{n}`: `\{n}` is a module this file does not import; write `import \{n}` and `\{moduleQualifier n}.name`, or `import \{n}.{name}` to bind a name of it\{valueNote}"
+ppResError (UnboundQualifiedElsewhere n a b _) =
+  "unbound variable `\{n}`: the module that `\{a}` names does not define `\{b}`; write `\{b}` unqualified"
+ppResError (UnboundQualifiedMember n m b _ _) =
+  "unbound variable `\{n}`: module `\{m}` has no export `\{b}`"
+ppResError (TypeAsQualifier q member inPattern _) =
+  let what = if inPattern then "unknown constructor" else "unbound variable"
+  "\{what} `\{q}.\{member}`: `\{q}` is a type, not a module; write `\{member}` alone"
+ppResError (UnknownConstructor n _ _ _) = "unknown constructor `\{n}`"
+ppResError (UnknownTypeExported n _ _) = "unknown type `\{n}`"
+ppResError (UnboundQualifier _ _ e) = ppResError e
+ppResError (e@(Repeated first _)) = "\{ppResError first}\{otherPlaces e}"
+ppResError (UnknownType n _ _) = "unknown type `\{n}`"
+ppResError (InterfaceAsType n _ _) = "unknown type `\{n}`"
+ppResError (UnknownEffect n _) =
+  if n == "Mut" || n == "Panic" then
+    "unknown effect `\{n}`: the `Mut` and `Panic` purity labels were removed; delete the annotation"
+  else
+    "unknown effect `\{n}`"
+ppResError (UnknownField n _ _) = "unknown field `\{n}`"
+ppResError (FieldNotInRecord f r _ _) = "no field `\{f}` in `\{r}`"
+ppResError (UpdateOfPositionalCtor c _) =
+  "`\{c}` has no named fields, so `\{c} { … | … }` has nothing to update; to apply `\{c}` to an updated record, put the update in parentheses: `\{c} ({ … | … })`"
+ppResError (PatternOfPositionalCtor c fields _) =
+  let noun = if listLen fields == 1 then "field" else "fields"
+  let names = joinWith ", " (map backticked fields)
+  "unknown \{noun} \{names}: `\{c}` has no named fields; for a record inside `\{c}`, write that record's own pattern in parentheses, as in `\{c} (Point { x, y })`"
+ppResError (DuplicateDefinition "built-in type" n _) =
+  "`\{n}` is a built-in type; rename the declaration"
+ppResError (DuplicateDefinition "built-in constructor" n _) =
+  "`\{n}` is a built-in constructor; rename the constructor"
+ppResError (DuplicateDefinition "prelude constructor" n _) =
+  "`\{n}` is a prelude constructor, and a program's constructor cannot reuse its name; rename the constructor"
+ppResError (DuplicateDefinition "prelude interface" n _) =
+  "`\{n}` is a prelude interface, and a program's interface cannot share its name; rename the interface"
+ppResError (DuplicateDefinition k n _) =
+  "duplicate definition of `\{n}`; rename this \{k}"
+ppResError (UnknownInterface n _) = "unknown interface `\{n}`"
+ppResError (TypeAsInterface n _) =
+  "`\{n}` is a type, not an interface: in a type, `=>` follows a constraint. To annotate a lambda's parameter, put the parameter in parentheses: `(x : T) => body`"
+ppResError (MethodNotInInterface m i _) =
+  "interface `\{i}` has no method `\{m}`"
+ppResError (ExternWithBody n _) = "extern `\{n}` must not have a body"
+ppResError (PrivateNameAccess n m _ _) = "module `\{m}` has no export `\{n}`"
+ppResError (PrivateNameElsewhere n m _ _) = "module `\{m}` has no export `\{n}`"
+ppResError (UnexportedName n m _) =
+  "module `\{m}` has no export `\{n}`: `\{n}` is declared there without `export`; add `export` to its declaration to import it"
+ppResError (PreludeNameMeant n sug m _) =
+  "module `\{m}` has no export `\{n}`: it is `\{sug}` in Medaka, which is in the prelude and needs no import"
+ppResError (PreludeNameImport n m _) =
+  "module `\{m}` has no export `\{n}`: `\{n}` is in the prelude, so every module has it without an import; delete it from this import"
+ppResError (NoExportedConstructors n m _ via) = match via
+  Some (d, DeclData) =>
+    "`\{n}` exports no constructors from module `\{m}`, which re-exports it without `(..)`; remove `(..)` or write `export import \{d}.{\{n}(..)}` in `\{m}`"
+  Some (d, DeclAbstractData) if d == m =>
+    "`\{n}` exports no constructors from module `\{m}`, which exports it abstractly; remove `(..)` or declare `\{n}` a `public export data` in `\{m}`"
+  Some (d, DeclAlias) =>
+    "`\{n}` exports no constructors from module `\{m}`: \{withheldCtorRemedy DeclAlias n d}; remove `(..)`"
+  Some (d, kind) =>
+    "`\{n}` exports no constructors from module `\{m}`: \{withheldCtorRemedy kind n d}, or remove `(..)`"
+  None => "`\{n}` exports no constructors from module `\{m}`; remove `(..)`"
+ppResError (NewtypeCtorNotExported n _m _) =
+  "`\{n}` exports no constructors: \{newtypeCtorRemedy}"
+ppResError (SettledConstructors n m d _) =
+  "`\{n}` exports no constructors from module `\{m}`, whose own constructors hide them; remove `(..)`, or \{withheldCtorRemedy DeclData n d}"
+ppResError (BareCtorImport n t (Some (m, d)) _) =
+  "`\{n}` is a constructor of the type `\{t}` of `\{d}`, which `\{m}` does not export; \{withheldCtorRemedy DeclData t d}"
+ppResError (BareCtorImport n t None _) =
+  "`\{n}` is a constructor of `\{t}`; import it as `\{t}(..)`"
+ppResError (TypeOnlyCtor n t m _) =
+  "unknown constructor `\{n}`: importing the type `\{t}` without `(..)` binds none of its constructors; \{withheldCtorRemedy DeclData t m}"
+ppResError (NewtypeCtorUnbound n _) =
+  "unknown constructor `\{n}`: \{newtypeCtorRemedy}"
+ppResError (AbstractCtorUnbound n m _) =
+  "unknown constructor `\{n}`: \{withheldCtorRemedy DeclAbstractData (dottedBare n) m}"
+ppResError (CtorTypeNotImported n _ _) = "unknown constructor `\{n}`"
+ppResError (AbstractFieldUse n t m _) =
+  "`\{n}` is a field of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
+ppResError (AbstractCtorImport n t m _) =
+  "`\{n}` is a constructor of `\{t}`, which module `\{m}` exports abstractly; declare `\{t}` a `public export data` in `\{m}`"
+ppResError (PrivilegedReexport n m _) =
+  "module `\{m}` does not export `\{n}`, and its test sibling may import it but not re-export it; drop `\{n}` from this `export import` or import it without `export`"
+ppResError (EffectLabelNoMembers n _m _) =
+  "`\{n}` is an effect label, not a type, and has no constructors; remove `(..)`"
+ppResError (UnknownModule n _) = "unknown module `\{n}`"
+ppResError (AsPatternMisplaced _) =
+  "an `@` as-pattern is only allowed in a binding position: a lambda parameter, a do-block bind or a match pattern"
+ppResError (OrPatternMisplaced _) =
+  "an or-pattern `(a | b)` is only allowed in a binding position: a lambda or function-clause parameter, a `let` left-hand side, a do-block bind or a match pattern"
+ppResError (OrPatternBinders xs ys steer _) =
+  "the alternatives of an or-pattern must bind the same names, but one binds \{renderBinderSet xs} and another binds \{renderBinderSet ys}"
+    ++ (if steer then "; a match-arm guard uses `if`, not `|`" else "")
+ppResError (NonRecursiveValueLet n _) =
+  "`\{n}` is not in scope in its own binding; a line indented deeper than the `let` continues it, and a recursive function is `let rec \{n} = ...` with a lambda on the right"
+ppResError (DuplicateBinding n _) =
+  "clauses of `\{n}` must be contiguous; group its clauses and signature together"
+ppResError (DuplicateValueBinding n _) =
+  "duplicate definition of `\{n}`; rename or remove this one"
+ppResError (ClauseArityMismatch n a b _) =
+  "the clauses of `\{n}` must take the same number of parameters, but the first takes \{intToString a} and this one takes \{intToString b}"
+ppResError (DuplicateSignature n _ (Some (Loc _ l _ _ _))) =
+  "duplicate definition of `\{n}`, first defined at line \{intToString l}; rename or remove this one"
+ppResError (DuplicateSignature n _ None) =
+  "duplicate definition of `\{n}`, first defined earlier in this file; rename or remove this one"
+ppResError (OrphanSignature n _ (Some _)) =
+  "type signature for `\{n}` has no binding in this module"
+ppResError (OrphanSignature n _ None) =
+  "type signature for `\{n}` has no binding in this module; define `\{n}` or remove the signature"
+ppResError (DefaultWithoutSignature n i _) =
+  "interface `\{i}` gives `\{n}` a default body but no signature; an interface declares the type of each member: add `\{n} : <type>` above the default"
+ppResError (DuplicateBinder k n _) =
+  "`\{n}` is bound more than once in this \{k}; rename one occurrence"
+-- `mods` holds one importing module per distinct declaration, so a module
+-- whose imports bind the name to two of its declarations appears twice; so does
+-- one beside another whose surface binds it to two (`repeatShared`).
+-- In the single-module arm an alias of that import binds both declarations too,
+-- so the remedy names each declaring module, not an alias.
+-- Under a member alias the declared name is not [n], and one of several importing
+-- modules may itself carry two declarations: the remedy then names each declaration by
+-- its own module and name too.
+ppResError (AmbiguousOccurrence n mods decls _) = match dedup mods
+  [m] =>
+    "ambiguous occurrence: `\{n}` is bound to \{intToString (listLen mods)} declarations imported from `\{m}`, which exports both; an alias of that import binds both, so \{declRemedy "import it from the module that declares the one you mean instead" (localMember n) decls}"
+  distinct if listLen distinct < listLen mods
+    || anyList (d => d.adName /= n) decls =>
+    "ambiguous occurrence: `\{n}` is bound to \{joinWith " and to " (map (d => "`\{d.adName}` of `\{d.adModule}`") decls)}; \{declRemedy "import the one you mean under a name no other import binds" (++ " as <alias>") decls}"
+  distinct =>
+    "ambiguous occurrence: `\{n}` is exported by \{ambigModPhrase distinct}; import it from one of them under an alias with `import <mod>.{\{n} as <alias>}`"
+-- Unlike a bare name, an alias cannot be the remedy: the alias is what binds
+-- both declarations, so the remedy is a member alias of one declaring module.
+ppResError (AmbiguousQualifiedOccurrence n imps decls _) =
+  let alias = fst (splitDotted n)
+  "ambiguous occurrence: `\{n}` is bound through the alias `\{alias}` (importing \{joinWith ", " (map (m => "`" ++ m ++ "`") (dedup imps))}) to \{intToString (listLen decls)} declarations, in \{ambigModPhrase (map (d => d.adModule) decls)}; an alias does not separate the declarations it carries, so \{declRemedy "import it under a member alias from the module that declares the one you mean" (++ " as <name>") decls}"
+ppResError (AmbiguousPrivateOccurrence n subj mods _) =
+  "ambiguous occurrence: `\{n}` is private to `\{subj}`, the subject of this test module, and is also exported by \{ambigModPhrase mods}; import it from only one of them, or under an alias with `import <mod>.{\{n} as <alias>}`"
+-- An alias separates two modules' constructors as it separates their types: the
+-- strip shortens `A.T` to `T` and stamps it with the declaration the scope binds
+-- `A.T` to.  [n] is itself dotted when two imports share one alias.
+ppResError (AmbiguousConstructor n mods _) =
+  "ambiguous constructor: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
+-- `import m as A` binds m's TYPES as `A.name`, same as it does values (#2412,
+-- `docs/spec/SYNTAX.md` "Import aliasing"), so qualifying with a module alias
+-- resolves the collision the same way it does for an ordinary value — offer it.
+ppResError (AmbiguousType n mods _) =
+  "ambiguous type: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
+-- The type remedy above now reaches an interface too: since #1287 an alias
+-- qualifies an interface in all four occurrence positions, and two same-named
+-- interfaces reached that way stay distinct, because an interface occurrence is
+-- resolved against its declaring module rather than a bare-keyed table. A MEMBER
+-- alias is still impossible — only a value member may be renamed, so
+-- `import m.{Foo as Bar}` is rejected — so the message offers the two fixes that
+-- exist and not that one.
+ppResError (UnboundAuthority n _) =
+  "unknown authority `\{n}`: an authority name must be bound to its left in the same signature, such as `(\{n} : String) -> <FileRead \{n}>`; bind it there or write the label bare"
+ppResError (UnboundSuperVariable iface v params _) =
+  "`\{v}` in the `requires` clause of interface `\{iface}` is not one of its type parameters; a superinterface takes the parameters of the interface that requires it (here \{S.join ", " (map (p => "`\{p}`") params)})"
+ppResError (UnboundHeadVariable keyword name params v _) =
+  "type variable `\{v}` is not a parameter of `\{name}`; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ [v])} = ...`"
+ppResError (UnboundHeadRow keyword name params v _) =
+  "effect row variable `\{v}` is not a parameter of `\{name}`, so the row it ends would be read as closed; declare it on the head, `\{keyword} \{joinWith " " (name :: params ++ ["(\{v} : Effect)"])} = ...`, or write the row without it"
+ppResError (UnboundRequireVariable req iface v _) =
+  "type variable `\{v}` of `requires \{req}` is not in the head of this `impl \{iface}`; a `requires` clause can only name the head's type variables"
+ppResError (MisplacedAuthorityBinder n _) =
+  "a named argument `(\{n} : ...)` can only be the argument of an arrow; move it to an arrow's argument position or drop the name"
+ppResError (MisplacedContext InsideType ifaces _) =
+  "the \{contextPhrase ifaces} is written inside a type, where it constrains nothing; a context goes at the start of a signature, before the whole type"
+ppResError (MisplacedContext OnAlias ifaces _) =
+  "the \{contextPhrase ifaces} is written in a type alias, which cannot carry one: a signature that names the alias would not have it; write the context on each signature that uses the alias"
+ppResError (MisplacedContext OnField ifaces _) =
+  "the \{contextPhrase ifaces} is written on a constructor's field, which cannot carry one; write it on the signatures of the functions that use the field"
+ppResError (AmbiguousEffect n mods _) =
+  "ambiguous effect label: `\{n}` is declared by \{ambigModPhrase mods}, and both are in scope; name the one you mean in one import\{optionOr "" (map (choices => ", \{choices},") (importChoices n mods))} and in no other"
+ppResError (AmbiguousInterface n mods _) =
+  "ambiguous interface: `\{n}` is brought into scope by \{ambigModPhrase mods}; qualify it with a module alias, `import <mod> as <alias>` then `<alias>.\{dottedBare n}`"
+ppResError (InternalExternAccess n cls _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; \{internalRemedy cls}"
+ppResError (InternalExternWrapped n mid member _) =
+  "`\{n}` is an internal-only primitive and cannot be used outside the standard library; the library's function for it is `\{member}` of `\{mid}`: add `import \{mid}.{\{member}}`"
+-- ⚠️ THE HELP TEXT SAYS THE NARROWING OUT LOUD, DELIBERATELY. This rejects a
+-- program shape that compiled before (two interfaces sharing a method name at
+-- DISJOINT receivers ran fine), so the message must not pretend the program was
+-- always illegal — it says the rule is on the DECLARATION and names the two
+-- interfaces plus the fix. The rule is bounded: a collision with a PRELUDE
+-- method is a different case, ruled a warning-not-error by
+-- docs/spec/SHADOW-SEMANTICS.md S1-PRELUDE (#1499), and is NOT what this fires on.
+ppResError (DuplicateInterfaceMethod m a b _) =
+  "method `\{m}` is declared by two interfaces in this module, `\{a}` and `\{b}`; rename it in one of them"
+ppResError (DuplicateMethodValue n i _) =
+  "duplicate definition of `\{n}`: this module declares it as a method of interface `\{i}` and as a top-level binding; rename one of them"
+ppResError (ImportOwnName n _ own) =
+  "`\{n}` is imported here and also declared in this module\{ownDeclText own}; rename one of them"
+ppResError (DuplicateReexport n a b _) =
+  "`\{n}` is re-exported here from `\{b}` and also from `\{a}`, and they are two declarations; re-export one of them"
+ppResError (ReassignImmutable n _) =
+  "cannot reassign `\{n}`: bindings are immutable; shadow it with `let \{n} = ...`, or make it a `Ref` and write `\{n} := ...`"
+ppResError (AssignUnbound n _) =
+  "no `\{n}` is defined here to assign to; a definition inside a block starts with `let`, as in `let \{n} = ...`"
+ppResError (ForeignCall _ _ message _) = message
+
+-- Where else the mistake that [e] reports shows: the lines of the same name, then the
+-- other names, each with its first line.
+export
+otherPlaces : ResError -> String
+otherPlaces (Repeated first others) = otherPlacesOf first others
+-- lint-disable-next-line rule-walker-wildcard
+otherPlaces _ = ""
+
+otherPlacesOf : ResError -> List ResError -> String
+otherPlacesOf first repeats =
+  let own = resErrorName first
+  let linesOf name =
+    repeats
+      |> filter (e => resErrorName e == name)
+      |> filterMap (map locLine << resErrorLoc)
+      |> unique
+  let others = otherNames first repeats
+  let shown n = match linesOf (Some n)
+    l :: _ => "`\{n}` (line \{intToString l})"
+    [] => "`\{n}`"
+  let othersText = match others
+    [] => ""
+    _ => "; the same import binds \{someOf 4 shown others}"
+  let again = match (linesOf own, map locLine (resErrorLoc first))
+    ([line], Some at) if line == at => ", and again on this line"
+    (lines, at) => againOnLines (filterList (l => Some l /= at) lines)
+  "\{again}\{othersText}"
+
+-- The lines a mistake shows on again, after the text that reports it.
+export
+againOnLines : List Int -> String
+againOnLines [] = ""
+againOnLines [l] = ", and again on line \{intToString l}"
+againOnLines ls = ", and again on lines \{someOf 3 intToString ls}"
+
+-- `a`, `a and b`, `a, b and c`, each item as [show] writes it; past [n] items, how many
+-- more there are.
+someOf : Int -> (a -> String) -> List a -> String
+someOf n show items =
+  let more = listLen items - n
+  let shown =
+    if more > 1 then
+      map show (take n items) ++ ["\{intToString more} more"]
+    else
+      map show items
+  match reverseL shown
+    lastItem :: earlier@(_ :: _) =>
+      "\{joinWith ", " (reverseL earlier)} and \{lastItem}"
+    _ => joinWith ", " shown
+
+-- Stable diagnostic code (DIAGNOSTIC-CODES-DESIGN §2) for a resolve error — one
+-- `R-*` code per ResError constructor.  Authored here (a single chokepoint), so
+-- the two ResError→Diag conversion sites need no per-call-site change.  Codes are
+-- append-only; never renumber.
+export
+resErrorCode : ResError -> DiagCode
+resErrorCode (UnboundVariable _ _ _) = RUnbound
+resErrorCode (UnboundVariableExported _ _ _) = RUnbound
+resErrorCode (UnboundVariableRenamed _ _ _ _) = RUnbound
+resErrorCode (UnboundVariableIsModule _ _) = RUnbound
+resErrorCode (UnboundVariableIsField _ _ _) = RUnbound
+resErrorCode (UnboundVariableIsUnimportedModule _ _ _) = RUnbound
+resErrorCode (UnboundQualifiedElsewhere _ _ _ _) = RUnbound
+resErrorCode (UnboundQualifiedMember _ _ _ _ _) = RUnbound
+resErrorCode (TypeAsQualifier _ _ inPattern _) =
+  if inPattern then RUnknownCtor else RUnbound
+resErrorCode (UnknownConstructor _ _ _ _) = RUnknownCtor
+resErrorCode (UnknownType _ _ _) = RUnknownType
+resErrorCode (UnknownTypeExported _ _ _) = RUnknownType
+resErrorCode (UnboundQualifier _ _ e) = resErrorCode e
+resErrorCode (Repeated e _) = resErrorCode e
+resErrorCode (InterfaceAsType _ _ _) = RUnknownType
+resErrorCode (UnknownEffect _ _) = RUnknownEffect
+resErrorCode (UnknownField _ _ _) = RUnknownField
+resErrorCode (FieldNotInRecord _ _ _ _) = RFieldNotInRecord
+resErrorCode (UpdateOfPositionalCtor _ _) = RFieldNotInRecord
+resErrorCode (PatternOfPositionalCtor _ _ _) = RUnknownField
+resErrorCode (DuplicateDefinition _ _ _) = RDuplicateDef
+resErrorCode (UnknownInterface _ _) = RUnknownInterface
+resErrorCode (TypeAsInterface _ _) = RUnknownInterface
+resErrorCode (MethodNotInInterface _ _ _) = RMethodNotInInterface
+resErrorCode (ExternWithBody _ _) = RExternWithBody
+resErrorCode (PrivateNameAccess _ _ _ _) = RPrivateName
+resErrorCode (PrivateNameElsewhere _ _ _ _) = RPrivateName
+resErrorCode (UnexportedName _ _ _) = RPrivateName
+resErrorCode (PreludeNameImport _ _ _) = RPrivateName
+resErrorCode (PreludeNameMeant _ _ _ _) = RPrivateName
+resErrorCode (NoExportedConstructors _ _ _ _) = RNoExportedCtors
+resErrorCode (NewtypeCtorNotExported _ _ _) = RNewtypeCtorPrivate
+resErrorCode (PrivilegedReexport _ _ _) = RPrivilegedReexport
+resErrorCode (SettledConstructors _ _ _ _) = RNoExportedCtors
+resErrorCode (BareCtorImport _ _ _ _) = RBareCtorImport
+resErrorCode (AbstractCtorImport _ _ _ _) = RAbstractCtorImport
+resErrorCode (AbstractFieldUse _ _ _ _) = RUnknownField
+resErrorCode (TypeOnlyCtor _ _ _ _) = RUnknownCtor
+resErrorCode (NewtypeCtorUnbound _ _) = RUnknownCtor
+resErrorCode (AbstractCtorUnbound _ _ _) = RUnknownCtor
+resErrorCode (CtorTypeNotImported _ _ _) = RUnknownCtor
+resErrorCode (EffectLabelNoMembers _ _ _) = REffectLabelNoMembers
+resErrorCode (UnknownModule _ _) = RUnknownModule
+resErrorCode (NonRecursiveValueLet _ _) = RNonrecValueLet
+resErrorCode (DuplicateBinding _ _) = RDuplicateBinding
+resErrorCode (DuplicateValueBinding _ _) = RDupBinding
+resErrorCode (ClauseArityMismatch _ _ _ _) = RClauseArity
+resErrorCode (DuplicateSignature _ _ _) = RDuplicateSignature
+resErrorCode (OrphanSignature _ _ _) = ROrphanSignature
+resErrorCode (DefaultWithoutSignature _ _ _) = RDefaultWithoutSignature
+resErrorCode (DuplicateBinder _ _ _) = RDupBinder
+resErrorCode (AsPatternMisplaced _) = RAsPatternMisplaced
+resErrorCode (OrPatternMisplaced _) = ROrPatternMisplaced
+resErrorCode (OrPatternBinders _ _ _ _) = ROrPatternBinders
+resErrorCode (AmbiguousOccurrence _ _ _ _) = RAmbiguousOccurrence
+resErrorCode (AmbiguousPrivateOccurrence _ _ _ _) = RAmbiguousOccurrence
+resErrorCode (AmbiguousQualifiedOccurrence _ _ _ _) = RAmbiguousOccurrence
+resErrorCode (AmbiguousConstructor _ _ _) = RAmbiguousCtor
+resErrorCode (AmbiguousType _ _ _) = RAmbiguousType
+resErrorCode (AmbiguousInterface _ _ _) = RAmbiguousInterface
+resErrorCode (AmbiguousEffect _ _ _) = RAmbiguousEffect
+resErrorCode (UnboundAuthority _ _) = RUnboundAuthority
+resErrorCode (UnboundSuperVariable _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundHeadVariable _ _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundHeadRow _ _ _ _ _) = RUnboundTypeVar
+resErrorCode (UnboundRequireVariable _ _ _ _) = RUnboundTypeVar
+resErrorCode (MisplacedAuthorityBinder _ _) = RMisplacedAuthorityBinder
+resErrorCode (MisplacedContext _ _ _) = RMisplacedContext
+resErrorCode (InternalExternAccess _ _ _) = RInternalExtern
+resErrorCode (InternalExternWrapped _ _ _ _) = RInternalExtern
+resErrorCode (ReassignImmutable _ _) = RImmutableAssign
+resErrorCode (AssignUnbound _ _) = RUnbound
+resErrorCode (ForeignCall _ isUnbound _ _) =
+  if isUnbound then RUnbound else TNotAFunction
+resErrorCode (DuplicateInterfaceMethod _ _ _ _) = RDuplicateIfaceMethod
+resErrorCode (DuplicateMethodValue _ _ _) = RDuplicateMethodValue
+resErrorCode (ImportOwnName _ _ _) = RImportOwnName
+resErrorCode (DuplicateReexport _ _ _ _) = RDuplicateReexport
+
+-- Two modules → "both `a` and `b`";
+-- otherwise a comma-separated list of backtick-quoted module names.
+ambigModPhrase : List String -> String
+ambigModPhrase (a :: b :: []) = "both `\{a}` and `\{b}`"
+ambigModPhrase mods = joinWith ", " (map (m => "`" ++ m ++ "`") mods)
+
+-- The remedy of an ambiguous occurrence: [lead], then an import of each
+-- declaration whose module names it alone, its member spelled by [member] from
+-- the declared name; then each declaring module that names its own only beside
+-- another declaration, which no import of it can separate.
+declRemedy : String -> (String -> String) -> List AmbigDecl -> String
+declRemedy lead member decls =
+  let imports =
+    map
+      (d => "`import \{d.adModule}.{\{member d.adName}}`")
+      (filterList (d => d.adAlone) decls)
+  let shared =
+    map
+      (d =>
+        "`\{d.adModule}` declares a `\{d.adName}` and also re-exports another, which no import of `\{d.adModule}` separates")
+      (filterList (d => not d.adAlone) decls)
+  let named = match imports
+    [] => "no import names one of them alone"
+    _ => "\{lead}: \{joinWith " or " imports}"
+  joinWith "; " (named :: shared)
+
+-- A member import of declared name [d] under the local spelling [n].
+localMember : String -> String -> String
+localMember n d = if d == n then d else "\{d} as \{n}"
+
+ownDeclText : Option OwnDecl -> String
+ownDeclText None = ""
+ownDeclText (Some (OwnValue l)) = " at line " ++ intToString l
+ownDeclText (Some (OwnType l)) = " at line " ++ intToString l
+ownDeclText (Some (OwnCtorOf t l)) =
+  let decl = backticked ("data " ++ t)
+  ", by \{decl} at line \{intToString l}"

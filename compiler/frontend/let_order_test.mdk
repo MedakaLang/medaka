@@ -8,7 +8,7 @@ import frontend.ast.{Expr(..), letBindName}
 import frontend.ast_walk.{DeclBody(..), childExprs, declBodies}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
-import frontend.resolve.{stampDeclWith, stampTopScope}
+import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import test.{Expectation, expectEqual}
 
 -- The names of the outermost local groups of [src], each in the order they run.

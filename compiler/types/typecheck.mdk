@@ -192,15 +192,11 @@ import frontend.visibility.{
   useModId,
 }
 import types.value_main.{inMainBinding}
+-- #1280: the extern-signature half of the identity supply — see `externSchemes`.
+import frontend.resolve_origins.{stampTyOrigins}
 import frontend.resolve.{
-  -- #1280: the extern-signature half of the identity supply — see `externSchemes`.
-  stampTyOrigins,
-  ResolvedProgram,
-  resolvedPreludeKey,
-  resolvedRuntime,
-  resolvedCore,
-  resolvedModules,
-  resolvedRejectedModules,
+  ResolvedProgram, resolvedPreludeKey, resolvedRuntime, resolvedCore,
+  resolvedModules, resolvedRejectedModules
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only

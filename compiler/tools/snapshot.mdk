@@ -178,12 +178,8 @@ import frontend.desugar.{desugarPrelude, desugarStamped}
 import frontend.marker.{markWithPrelude}
 import ir.sexp.{programToSexp}
 import ir.core_ir.{CProgram}
-import ir.core_ir_lower.{
-  lowerProgramEmitWith,
-  lowerProgramWithFacts,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramWithFacts}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
 import types.publish.{tcMsg}

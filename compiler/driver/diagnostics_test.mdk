@@ -34,12 +34,14 @@ import driver.diagnostics.{
   stdlibExportsRef, moduleExports, spellsName
 }
 import support.diag_codes.{DiagCode(..)}
+import frontend.resolve_error.{ResError(..), CtorPlace(..)}
 import frontend.resolve.{
-  ResError(..), CtorPlace(..), ResolvedModule, ResolveWalk(..), noClasses,
-  assembleResolved, ppResError, resolvedModuleErrors, resolveModuleIn,
-  resolvedExports, resolvedModules, resolveGraph, resolveLastAgain,
-  resolvedErrorsByModule, ResolvedProgram
+  ResolvedModule, ResolveWalk(..), assembleResolved, resolvedModuleErrors,
+  resolveModuleIn, resolvedExports, resolvedModules, resolveGraph,
+  resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
 }
+import frontend.resolve_trust.{noClasses}
+import frontend.resolve_error_text.{ppResError}
 import frontend.desugar.{desugar}
 import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}

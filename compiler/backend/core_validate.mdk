@@ -119,17 +119,9 @@ import types.runtime_types.{
   runtimeTypeName,
 }
 import map as BM
-import ir.core_ir_lower.{
-  ArityEnv,
-  CallScope,
-  bindGroupScope,
-  bindLetScope,
-  bindPatScope,
-  bindPatsScope,
-  callModeFor,
-  definedArityOf,
-  entryArityRow,
-  programArities,
+import ir.call_modes.{
+  ArityEnv, CallScope, bindGroupScope, bindLetScope, bindPatScope,
+  bindPatsScope, callModeFor, definedArityOf, entryArityRow, programArities
 }
 import ir.core_ir_sexp.{callModeSexp}
 import frontend.ast.{

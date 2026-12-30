@@ -1,7 +1,6 @@
 import ir.core_ir.{CBind(..), CExpr(..), CProgram(..)}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked, noInlineFnNames, wholeProgramConfig
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{asJitted}
 import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static_args.{specializeStaticArgs}

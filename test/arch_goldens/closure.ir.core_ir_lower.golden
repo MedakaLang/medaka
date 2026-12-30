@@ -7,6 +7,8 @@ frontend.import_qualifier
 frontend.route
 frontend.runtime_constructors
 frontend.visibility
+ir.binder_stamps
+ir.call_modes
 ir.constructor_facts
 ir.core_ir
 ir.core_ir_sexp
@@ -31,10 +33,17 @@ ir.core_walk
 ir.dispatch_reach
 ir.extern_lower
 ir.extern_types
+ir.instance_symbols
+ir.let_checks
 ir.let_group
+ir.lower_passes
 ir.match_decision
+ir.match_tree
+ir.method_facts
 ir.occurrence_work
+ir.record_fields
 ir.sexp
+ir.trap_sites
 support.content_digest
 support.diag_codes
 support.name_index

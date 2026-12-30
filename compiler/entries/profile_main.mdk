@@ -53,11 +53,8 @@ import types.typecheck.{
   elaborateModulesWithReport,
   checkedFfiExternTypeNames,
 }
-import ir.core_ir_lower.{
-  lowerProgramEmitWith,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.dce.{dceFilter}
 import types.tc_types.{DriveOutputs}
 import types.private_mangle.{mangleUnits, mangleUnitsEv}

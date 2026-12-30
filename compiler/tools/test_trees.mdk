@@ -19,11 +19,12 @@
 import frontend.ast.{Decl, Loc(..), SiblingPair, injectIntoLast}
 import tools.target_parse.{TestTarget(..), targetRaw}
 import frontend.desugar_cache.{desugaredPrelude}
+import frontend.resolve_error.{ResError, resErrorLoc}
 import frontend.resolve.{
-  ResError, ResolvedProgram, openWalk, ownClasses, resErrorLoc, resolveFile,
-  ResolveWalk, resolveGraph, resolveLastAgain, resolvedCore,
-  resolvedErrorsByModule, resolvedModules
+  ResolvedProgram, openWalk, resolveFile, ResolveWalk, resolveGraph,
+  resolveLastAgain, resolvedCore, resolvedErrorsByModule, resolvedModules
 }
+import frontend.resolve_trust.{ownClasses}
 import driver.loader.{
   entryFileOf, loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership,
   fileOwnership, dropPathTriple, modIdToPath

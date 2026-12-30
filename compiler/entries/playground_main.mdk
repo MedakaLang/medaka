@@ -94,15 +94,10 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  userModuleId,
-  ResolvedProgram,
-  TrustClass(..),
-  resolveFile,
-  resolveGraph,
-  resolvedRuntime,
-  resolvedCore,
-  resolvedModules,
+  userModuleId, ResolvedProgram, resolveFile, resolveGraph, resolvedRuntime,
+  resolvedCore, resolvedModules
 }
+import frontend.resolve_trust.{TrustClass(..)}
 import frontend.desugar_cache.{desugaredPrelude}
 import frontend.visibility.{corePrivateNames}
 import driver.loader.{
@@ -170,12 +165,8 @@ import types.typecheck.{
   preludeReturnPosDictNames,
 }
 import ir.core_pass.{asJitted}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked,
-  wholeProgramConfig,
-  validateFfiExternTypeNames,
-  ctorFieldTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
+import ir.method_facts.{validateFfiExternTypeNames, ctorFieldTypeNames}
 import types.private_mangle.{mangleUnitsEv}
 import types.program_facts.{
   factsOfElabSources, factsWithEvidence, withCheckedExternSources

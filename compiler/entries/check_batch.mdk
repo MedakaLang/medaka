@@ -26,12 +26,8 @@ import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
 import frontend.resolve.{
-  userModuleId,
-  resolveErrorsReport,
-  ResolvedProgram,
-  openWalk,
-  resolveFile,
-  resolvedErrors,
+  userModuleId, resolveErrorsReport, ResolvedProgram, openWalk, resolveFile,
+  resolvedErrors
 }
 import driver.diagnostics.{checkedGuardLines}
 import types.typecheck.{defaultDriveInputs, checkOneToLinesWithRuntime}

@@ -1,0 +1,243 @@
+-- compiler/frontend/resolve_types.mdk - the names in a written type: its heads,
+-- constraints, effect labels, authority parameters and kinds.
+
+import support.foreign_names.{interfaceAliases}
+import frontend.ast.{
+  Loc(..), orElseLoc, Ty(..), EffAtomTy(..), KindAnn(..), firstTyLoc,
+  Constraint(..), authTermNames, qualTermLabels, effParamNames
+}
+import support.name_index.{nsHas}
+import support.ordmap.{omHasKey}
+import support.util.{contains, lookupAssoc, dedup}
+import frontend.resolve_builtins.{isTupleCtorTyName}
+import frontend.resolve_env.{Env(..), hasType}
+import frontend.resolve_error.{ResError(..), ContextPlace(..)}
+import frontend.resolve_refs.{
+  checkEffect, ambiguousTypeErrors, ambiguousIfaceErrors
+}
+import frontend.resolve_suggest.{suggestType}
+
+-- `cur` (Stage B) is the enclosing `ELoc` span threaded from the expr walk (or
+-- `None` at decl level).
+export
+checkType : Option Loc -> Env -> Ty -> List ResError
+checkType cur env t = checkTypeIn [] cur env t
+
+-- [t] somewhere a context is not read: [place] says where.  A declaration
+-- reads the contexts at the start of a written type, through the effect rows
+-- and contexts before it (`sigConstraintsOf`, types/tc_decls_types.mdk); the
+-- elaborator drops one anywhere else, so one written there is refused.
+export
+checkTypeLost : ContextPlace ->
+  List String ->
+  Option Loc ->
+  Env ->
+  Ty ->
+  List ResError
+checkTypeLost place bound cur env t =
+  fst (checkTypeGo (Some place) bound cur env t)
+
+-- [bound] is the authority binders in scope: every `(p : T)` arrow domain and
+-- every bare name (`Handle p`) written to the LEFT in this signature, plus the
+-- enclosing declaration's `Authority`-kinded parameters and a constructor's
+-- existential binders.  A row atom's named parameter and a `@p` qualifier
+-- must name one of them.  Whether a bare name to the left is an authority or
+-- a type variable is the elaborator's question (`Handle`'s declared kind);
+-- this pass only knows what was written where.
+export
+checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
+checkTypeIn bound cur env t = fst (checkTypeGo None bound cur env t)
+
+-- One left-to-right pass: every bare name and every named argument the walk
+-- passes joins the scope the names to its right may refer to, so the whole
+-- signature is walked once (a re-walk of the left operand at every node was
+-- quadratic in the type's size).
+-- The first argument is where a context at this node would be lost, and `None`
+-- while the walk is still at the start of the written type.
+checkTypeGo : Option ContextPlace ->
+  List String ->
+  Option Loc ->
+  Env ->
+  Ty ->
+  (List ResError, List String)
+checkTypeGo at0 bound0 cur env x0 = go at0 bound0 x0
+  where
+    go _ bound (TyCon { tyConName = n, tyConLoc = loc }) =
+      let errs =
+        if hasType env n || isTupleCtorTyName n then
+          -- in scope — but a cross-module duplicate TYPE name (≥2 explicitly-importing
+          -- modules) is AMBIGUOUS at this use site (#1110); a type declared in THIS
+          -- module answers over every import in the module's scope, so this only fires
+          -- on a genuine import collision.  Exactly the ctor peer's guard in `checkPat`'s PCon arm.
+          ambiguousTypeErrors env n (orElseLoc loc cur)
+        else
+          unknownTypeErrors env n (orElseLoc loc cur)
+      (errs, bound)
+    -- (helper below `checkType`) — accept the bare tuple type constructors
+    -- `(,)`…`(,,,,)` (which the parser lowers to `TyCon "__tupleN__"`, arities 2–5)
+    -- as known type names WITHOUT adding them to `env.types`/`primitiveTypes`: those
+    -- feed the emitter's per-head default-method enumeration, and a spurious
+    -- `__tupleN__` head there makes it try to emit a `Bimappable` default at a tuple
+    -- with no `bimap` impl.  Kept in sync with the parser's `tupleCtorTyName` and
+    -- typecheck's `tupleHeadTagTc`.
+    go _ bound (TyVar n) = ([], n :: bound)
+    go _ bound (TyApp a b) =
+      let (e1, b1) = go inside bound a
+      let (e2, b2) = go inside b1 b
+      (e1 ++ e2, b2)
+    -- A written domain names a label as a row atom does, and is checked as one.
+    go _ bound (TyFun (TyNamed n a d) b) =
+      let (e1, b1) = go inside bound a
+      let ed = match d
+        Some atom => checkEffAtoms b1 cur env [atom]
+        None => []
+      let (e2, b2) = go inside (n :: b1) b
+      (e1 ++ ed ++ e2, b2)
+    go _ bound (TyFun a b) =
+      let (e1, b1) = go inside bound a
+      let (e2, b2) = go inside b1 b
+      (e1 ++ e2, b2)
+    go _ bound (TyTuple ts) = checkTypesGo bound cur env ts
+    go at bound (TyEffect labels _ t) =
+      let errs = checkEffAtoms bound cur env labels
+      let (e2, b2) = go at bound t
+      (errs ++ e2, b2)
+    go _ bound (TyNamed n t _) =
+      ([MisplacedAuthorityBinder n (orElseLoc (firstTyLoc t) cur)], bound)
+    go _ bound (TyQual t ps l) =
+      let (e1, b1) = go inside bound t
+      (
+        e1
+          ++ flatMap
+            (checkAuthorityName b1 (orElseLoc l cur))
+            (authTermNames ps)
+          ++ flatMap (checkEffect (orElseLoc l cur) env) (qualTermLabels ps),
+        b1,
+      )
+    go at bound (TyConstrained cs t) =
+      let lost = match at
+        None => []
+        Some place => [
+          MisplacedContext
+            place
+            (map (c => c.constraintHead) cs)
+            (orElseLoc (firstConstraintLoc cs) cur),
+        ]
+      let errs = flatMap (checkConstraint cur env) cs
+      -- What a context names, the type under it may name (EFFECTS-SEMANTICS §6.9).
+      let (_, stated) =
+        checkTypesGo bound cur env (flatMap (c => c.constraintArgs) cs)
+      let (e2, b2) = go at stated t
+      (lost ++ errs ++ e2, b2)
+    -- A bare row atom (#997) wraps no inner type, but its labels are the same
+    -- written effect labels a `TyEffect` carries — validate them the same way.
+    go _ bound (TyRow labels _ _) = (checkEffAtoms bound cur env labels, bound)
+    -- A written authority term binds the names it joins, as a bare index name
+    -- (`Handle p`) does; its literals name nothing.
+    go _ bound (TyAuth ps _) = ([], authTermNames ps ++ bound)
+    -- below the start of the written type
+    inside = Some InsideType
+
+firstConstraintLoc : List Constraint -> Option Loc
+firstConstraintLoc [] = None
+firstConstraintLoc (c :: rest) =
+  orElseLoc c.constraintLoc (firstConstraintLoc rest)
+
+-- Tuple components bind left to right, as arrow domains do.
+checkTypesGo : List String ->
+  Option Loc ->
+  Env ->
+  List Ty ->
+  (List ResError, List String)
+checkTypesGo bound0 cur env xs0 = go bound0 xs0
+  where
+    go bound [] = ([], bound)
+    go bound (t :: ts) =
+      let (e1, b1) = checkTypeGo (Some InsideType) bound cur env t
+      let (e2, b2) = go b1 ts
+      (e1 ++ e2, b2)
+
+-- The names a declaration head binds as authorities: its `Authority`-kinded
+-- parameters (positional with the name list, as the kinds are stored).
+export
+authorityParams : List String -> List (Option KindAnn) -> List String
+authorityParams (p :: ps) ((Some (KindAuthority _ _ _ _)) :: ks) =
+  p :: authorityParams ps ks
+authorityParams (_ :: ps) (_ :: ks) = authorityParams ps ks
+authorityParams _ _ = []
+
+-- The effect labels a head's kinds and a constructor's binders name, each
+-- checked like a label written in a row: unknown or ambiguous is an error.
+export
+checkKindLabels : Env -> List (Option KindAnn) -> List ResError
+checkKindLabels env kinds = flatMap (checkKindLabel env) kinds
+
+checkKindLabel : Env -> Option KindAnn -> List ResError
+checkKindLabel env (Some (KindAuthority l _ _ loc)) = checkEffect loc env l
+checkKindLabel _ _ = []
+
+export
+checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
+checkBinderLabels env binders =
+  flatMap (b => checkKindLabel env (Some (snd b))) binders
+
+checkEffAtoms : List String ->
+  Option Loc ->
+  Env ->
+  List EffAtomTy ->
+  List ResError
+-- An atom's own span locates its diagnostics; the enclosing expression's is
+-- the fallback for an atom a tool synthesised without one.
+checkEffAtoms bound cur env atoms =
+  flatMap
+    (a =>
+      checkEffect (orElseLoc a.eatLoc cur) env a.eatLabel
+        ++ flatMap
+          (checkAuthorityName bound (orElseLoc a.eatLoc cur))
+          (effParamNames a.eatParam))
+    atoms
+
+checkAuthorityName : List String -> Option Loc -> String -> List ResError
+checkAuthorityName bound cur n =
+  if contains n bound then [] else [UnboundAuthority n cur]
+
+checkConstraint : Option Loc -> Env -> Constraint -> List ResError
+checkConstraint cur env (Constraint { constraintHead = iface, constraintArgs = args, constraintLoc = loc }) =
+  (if omHasKey iface env.interfaces then
+      ambiguousIfaceErrors env iface loc
+    else if hasType env iface then
+      [TypeAsInterface iface loc]
+    else
+      [UnknownInterface iface loc])
+    ++ flatMap (checkTypeLost InsideType [] cur env) args
+
+-- "did you mean" for an unknown TYPE name: an exact curated Haskell-alias
+-- match takes priority; otherwise same policy as `suggestName` (nearest by
+-- edit distance, ≤ min(2, len/3), names shorter than 3 chars never suggest),
+-- candidates drawn from the in-scope type names (builtins + user
+-- `data`/`type`/`record` + imported) rather than value names.
+-- The error for [n], a type name nothing in scope answers: the import that
+-- would bind it when a module the file imports exports it, and otherwise the
+-- nearest type name in scope.
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError
+unknownTypeErrors env n loc = match dedup (modulesExportingType env n)
+  [] => match interfaceMeant env n
+    Some iface => [InterfaceAsType n iface loc]
+    None => [UnknownType n loc (suggestType env n)]
+  mods => [UnknownTypeExported n mods loc]
+
+-- The interface in scope that [n], which names no type, is or is another language's
+-- name for.
+interfaceMeant : Env -> String -> Option String
+interfaceMeant env n =
+  let named = optionOr n (lookupAssoc n interfaceAliases)
+  if omHasKey named env.interfaces then Some named else None
+
+-- module ids, of the modules this file imports, that export a type [n]
+modulesExportingType : Env -> String -> List String
+modulesExportingType env n =
+  filter
+    (mid => match env.exportsOf mid
+      Some exp => nsHas n exp.typeSet
+      None => False)
+    (map fst env.importedModuleValues)

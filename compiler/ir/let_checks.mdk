@@ -1,0 +1,175 @@
+-- compiler/ir/let_checks.mdk - which refutable `let`s keep the decision that tests
+-- them, and the pass that folds every other one back into a plain `let`.
+
+import ir.match_decision.{treeFailSiteOpt}
+import ir.constructor_facts.{ConstructorFacts(..)}
+import frontend.ast.{Lit(..), Loc(..), Pat(..)}
+import ir.core_ir.{
+  CExpr(..), MethodEvidence(..), CArm(..), CGuard(..), CStmt(..), CField(..),
+  CBind(..), CClause(..), CImplEntry(..), CImplBody(..), CProgram(..),
+  CTree(..), FailSite(..)
+}
+import support.ordmap.{omLookup}
+import support.util.{anyList, isEmptyL}
+
+-- ── which refutable lets keep their decision (see `letDecision`) ─────────────
+-- The emitting lowering (`lowerProgramEmitWith`, both backends) tests a refutable `let`
+-- through its decision; every other consumer gets the plain `CLet`/`CSLet` back,
+-- unchanged.  The decision is kept only where the pattern can really miss, by the
+-- program's constructor table, so a `let` on a single-constructor type keeps its
+-- unchecked destructure.
+
+-- A `let` pattern the decision is kept for; `noLetCheck` keeps none.
+export
+noLetCheck : Pat -> Bool
+noLetCheck _ = False
+
+-- [p] can miss a value of its type: a constructor with a sibling (or one the table
+-- does not know), a list, or a literal other than `()`, anywhere in it.  A record
+-- pattern still unresolved after `rewriteProgramRecPats` keeps the plain `let`.
+export
+patCanMiss : ConstructorFacts -> Pat -> Bool
+patCanMiss _ PWild = False
+patCanMiss _ (PVar _ _ _) = False
+patCanMiss _ (PLit LUnit) = False
+patCanMiss _ (PLit _) = True
+patCanMiss sib (PAs _ _ _ p | PLoc _ p) = patCanMiss sib p
+patCanMiss sib (PTuple ps) = anyList (patCanMiss sib) ps
+patCanMiss sib (PCon c _ ps) =
+  ctorHasSibling sib c || anyList (patCanMiss sib) ps
+patCanMiss _ (PRec _ _ _ _) = False
+patCanMiss _ (PCons _ _ | PList _ | POr _ | PRng _ _ _ | PAnn _ _) = True
+
+-- Whether the type of constructor [c] declares another constructor, by the
+-- rows of the program's (ctor, type) table: the first row for a constructor
+-- name gives its type, as the emitter's `ctorTypeOf` reads it, and every row
+-- of that type counts.  A constructor the table does not hold is taken to have
+-- a sibling.
+ctorHasSibling : ConstructorFacts -> String -> Bool
+ctorHasSibling facts c = match omLookup c facts.owners
+  Some ty => match omLookup ty facts.rosters
+    Some (_ :: _ :: _) => True
+    Some _ => False
+    None => True
+  None => True
+
+-- the let-refute site of a one-arm decision `letDecision` built, else None.
+letDecisionSite : CTree -> Option Loc
+letDecisionSite t = match treeFailSiteOpt t
+  Some (LetRefuted l) => Some l
+  _ => None
+
+export
+refoldProgram : (Pat -> Bool) -> CProgram -> CProgram
+refoldProgram keep (CProgram groups ctorArs ctorTypes implEntries mctx facts) =
+  CProgram
+    (map (refoldBind keep) groups)
+    ctorArs
+    ctorTypes
+    (map (refoldImpl keep) implEntries)
+    mctx
+    facts
+
+export
+refoldBind : (Pat -> Bool) -> CBind -> CBind
+refoldBind keep (CBind n clauses site bid) =
+  CBind n (map (refoldClause keep) clauses) site bid
+
+refoldClause : (Pat -> Bool) -> CClause -> CClause
+refoldClause keep (CClause pats body) = CClause pats (refoldExpr keep body)
+
+export
+refoldImpl : (Pat -> Bool) -> CImplEntry -> CImplEntry
+refoldImpl keep (CImplEntry n s d (CImplTagged tag key iface sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplTagged tag key iface sym ps pats (refoldExpr keep body))
+refoldImpl keep (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplDefault ifaceId tag key sym ps pats (refoldExpr keep body))
+
+refoldExpr : (Pat -> Bool) -> CExpr -> CExpr
+refoldExpr keep (CDecision scrut [CArm pat [] body] tree)
+  | isSomeLoc (letDecisionSite tree) && not (keep pat) =
+    CLet False pat (refoldExpr keep scrut) (refoldExpr keep body)
+refoldExpr keep (CDecision scrut arms tree) =
+  CDecision (refoldExpr keep scrut) (map (refoldArm keep) arms) tree
+refoldExpr _ (CLit l) = CLit l
+refoldExpr _ (CVar x addr) = CVar x addr
+refoldExpr keep (CApp f xs site) =
+  CApp (refoldExpr keep f) (map (refoldExpr keep) xs) site
+refoldExpr keep (CLam pats body) = CLam pats (refoldExpr keep body)
+refoldExpr keep (CLet r pat e1 e2) =
+  CLet r pat (refoldExpr keep e1) (refoldExpr keep e2)
+refoldExpr keep (CLetGroup binds body) =
+  CLetGroup (map (refoldBind keep) binds) (refoldExpr keep body)
+refoldExpr keep (CMatch scrut arms) =
+  CMatch (refoldExpr keep scrut) (map (refoldArm keep) arms)
+refoldExpr keep (CIf c t e) =
+  CIf (refoldExpr keep c) (refoldExpr keep t) (refoldExpr keep e)
+refoldExpr keep (CBinPrim op l r tag site) =
+  CBinPrim op (refoldExpr keep l) (refoldExpr keep r) tag site
+refoldExpr keep (CUnOp op x tag loc) = CUnOp op (refoldExpr keep x) tag loc
+refoldExpr keep (CTuple es) = CTuple (map (refoldExpr keep) es)
+refoldExpr keep (CList es) = CList (map (refoldExpr keep) es)
+refoldExpr keep (CRecord name fields) =
+  CRecord name (map (refoldField keep) fields)
+refoldExpr keep (CFieldAccess ex f n o) =
+  CFieldAccess (refoldExpr keep ex) f n o
+refoldExpr keep (CRecordUpdate name base fields) =
+  CRecordUpdate name (refoldExpr keep base) (map (refoldField keep) fields)
+refoldExpr keep (CVariantUpdate con base fields) =
+  CVariantUpdate con (refoldExpr keep base) (map (refoldField keep) fields)
+refoldExpr keep (CArray es) = CArray (map (refoldExpr keep) es)
+refoldExpr keep (CRangeList lo hi incl) =
+  CRangeList (refoldExpr keep lo) (refoldExpr keep hi) incl
+refoldExpr keep (CRangeArray lo hi incl) =
+  CRangeArray (refoldExpr keep lo) (refoldExpr keep hi) incl
+refoldExpr keep (CBlock stmts) = CBlock (refoldStmts keep stmts)
+refoldExpr _ (CMethod name (MethodEvidence iface arity r ir mr)) =
+  CMethod name (MethodEvidence iface arity r ir mr)
+refoldExpr _ (CDict name rs) = CDict name rs
+refoldExpr keep (CStatic e) = CStatic (refoldExpr keep e)
+
+-- A block that ends with a `lowerStmts` let decision gets its `let` statement
+-- back, followed by the statements the decision took as its body.  A kept decision
+-- that ended the block takes Unit as its body in place of the empty block.
+refoldStmts : (Pat -> Bool) -> List CStmt -> List CStmt
+refoldStmts _ [] = []
+refoldStmts keep [CSExpr (CDecision scrut [CArm pat [] (CBlock rest)] tree)]
+  | isSomeLoc (letDecisionSite tree) =
+    let scrut2 = refoldExpr keep scrut
+    if keep pat then
+      let body =
+        if isEmptyL rest then CLit LUnit else CBlock (refoldStmts keep rest)
+      [CSExpr (CDecision scrut2 [CArm pat [] body] tree)]
+    else
+      CSLet False pat scrut2 :: refoldStmts keep rest
+refoldStmts keep (s :: rest) = refoldStmt keep s :: refoldStmts keep rest
+
+refoldStmt : (Pat -> Bool) -> CStmt -> CStmt
+refoldStmt keep (CSExpr e) = CSExpr (refoldExpr keep e)
+refoldStmt keep (CSLet r pat e) = CSLet r pat (refoldExpr keep e)
+refoldStmt keep (CSAssign x e) = CSAssign x (refoldExpr keep e)
+
+refoldArm : (Pat -> Bool) -> CArm -> CArm
+refoldArm keep (CArm pat guards body) =
+  CArm pat (map (refoldGuard keep) guards) (refoldExpr keep body)
+refoldArm keep (CArmAlt pat guards owner) =
+  CArmAlt pat (map (refoldGuard keep) guards) owner
+
+refoldGuard : (Pat -> Bool) -> CGuard -> CGuard
+refoldGuard keep (CGBool e) = CGBool (refoldExpr keep e)
+refoldGuard keep (CGBind p e) = CGBind p (refoldExpr keep e)
+
+refoldField : (Pat -> Bool) -> CField -> CField
+refoldField keep (CField k o e) = CField k o (refoldExpr keep e)
+
+isSomeLoc : Option Loc -> Bool
+isSomeLoc (Some _) = True
+isSomeLoc None = False

@@ -25,7 +25,8 @@ import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
-import ir.core_ir_lower.{ctorFieldTypeNames, lowerProgramEmitWith}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.wasm_emit.{
   WasmEmitInput,
   emitProgram,
@@ -479,7 +480,8 @@ import frontend.desugar.{desugar}
 import types.annotate.{annotateProgram}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
-import ir.core_ir_lower.{lowerProgramEmitWith, ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.method_facts.{ctorFieldTypeNames}
 import backend.wasm_emit.{emitProgramGaps, inputCtorFloatFieldsW, makeWasmEmitInput}
 import backend.wasm_symbols.{defectCode}
 import support.diag_codes.{codeText}

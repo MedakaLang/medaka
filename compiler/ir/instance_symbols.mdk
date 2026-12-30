@@ -1,0 +1,176 @@
+-- compiler/ir/instance_symbols.mdk - the symbol tag of each impl entry, unique among
+-- the instances of its interface.
+
+import frontend.ast.{Decl(..), ifaceIdentity}
+import types.route_key.{implRouteKeyWord}
+import ir.core_ir.{CImplEntry(..), CImplBody(..), ImplSym(..), CProgram(..)}
+import types.dispatch_keys.{headTyconHead}
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromNames
+}
+import types.private_mangle.{injectiveIdent}
+import support.util.{noneHeadTag}
+
+-- ── typeclass impls / interface defaults (slice 5) ─────────────────────────
+-- Mirror eval.mdk's `declImplEntries` exactly: build the iface dispatch-position
+-- table once, then emit one CImplEntry per impl-method clause (tagged by the
+-- impl's concrete type head) and per interface default (untagged fallback).  The
+-- method BODY is lowered to CExpr; the tag / positions / score are pure AST
+-- computations shared with eval.mdk through types/dispatch_keys.mdk so the Core IR
+-- stays Ty-free.  Lowering installs nothing: the Core-IR interpreter's reqCount
+-- tables are installed by its drivers (`cevalMainOf`, `cevalOutputOf`), which
+-- `cevalProgram` cannot do itself because it is handed a CProgram with no decls.
+
+-- ── the declared impls, read off the impl DECLS ────────────────────────────────
+-- One row per DECLARED impl: (iface identity, iface, head tag, canonical impl key).
+-- `lowerDeclImpl` projects a `DImpl` to one `CImplEntry` per method it defines, so an
+-- impl that inherits every method has no entry of its own; this table still lists it.
+-- The head tag and key are computed exactly as `lowerImplMethod` computes an entry's
+-- (`optionOr noneHeadTag (headTyconHead tys)`, `implRouteKeyWord implOrigin iface tys
+-- None`), matched arm-for-arm with `lowerDeclImpl`, `DAttrib` unwrapping included
+-- (#1037).  Its reader is `llvm_emit.preludeImplSymbols`, which needs the prelude's
+-- own instances by key.
+export
+ifaceImplHeadTable : List Decl -> List (String, String, String, String)
+ifaceImplHeadTable prog = flatMap ifaceImplHeadEntries prog
+
+ifaceImplHeadEntries : Decl -> List (String, String, String, String)
+-- #1037: matched arm-for-arm with `lowerDeclImpl`, which now unwraps `DAttrib` too.
+ifaceImplHeadEntries (DAttrib _ d) = ifaceImplHeadEntries d
+ifaceImplHeadEntries (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, ... }) = [
+  (
+    ifaceIdentity o ifaceName,
+    ifaceName,
+    optionOr noneHeadTag (headTyconHead typeArgs),
+    implRouteKeyWord o ifaceName typeArgs None,
+  ),
+]
+ifaceImplHeadEntries _ = []
+
+-- ── emitted impl symbols: the one rule, and its collision guard (#1950) ───────
+-- An impl method is emitted as `mdk_impl_<tag>_<method>`, where `<tag>` is the
+-- encoded head tag when that head is the SOLE impl of (method, head), and otherwise
+-- the encoded canonical dispatch key (the key that tells apart same-head impls whose
+-- type arguments differ).  `stampImplSymbols` is
+-- the only place that rule is written: it stamps every entry with its `ImplSym`, and
+-- both emitters read the stamp.  The encoding is `private_mangle.injectiveIdent`,
+-- which is injective, so two distinct keys can never reach one symbol through the
+-- key arm.  The count of distinct keys at a (method, head) is over the entries of
+-- the one lowered program, supplied and inherited alike, each key counted once (the
+-- joint prelude+module list duplicates each prelude impl, and a multi-clause impl
+-- contributes several entries sharing one key).
+--
+-- [pins] are (method, key, symTag) rows fixed by an earlier lowering whose object is
+-- being linked against: the standalone prelude object (`llvm_emit_modules_main`'s
+-- program half).  An entry named by a pin takes the pinned tag instead of the
+-- whole-program answer, because a program impl that joins a prelude (method, head)
+-- must not rename a symbol `prelude.o` already exports.
+export
+stampImplSymbols : List (String, String, String) -> CProgram -> CProgram
+stampImplSymbols pins program = stampImplSymbolsWith False pins program
+
+-- `stampImplSymbols`, or with [byKey] every entry named by its canonical key:
+-- a unit cannot count the keys the other units hold at a head, so it takes the
+-- name that needs no count.
+export
+stampImplSymbolsWith : Bool ->
+  List (String, String, String) ->
+  CProgram ->
+  CProgram
+stampImplSymbolsWith byKey pins (CProgram groups ctorArs ctorTypes impls mctx facts) =
+  let rows = map implEntryRow impls
+  let collide =
+    if byKey then
+      omFromNames (map ((m, tag, _) => implHeadKey m tag) rows) omEmpty
+    else
+      collidingHeads rows omEmpty omEmpty
+  let pinned = pinTable pins omEmpty
+  CProgram
+    groups
+    ctorArs
+    ctorTypes
+    (map (stampEntry collide pinned) impls)
+    mctx
+    facts
+
+-- (method, head tag, canonical key) of an entry of either kind
+implEntryRow : CImplEntry -> (String, String, String)
+implEntryRow (CImplEntry m _ _ (CImplTagged tag key _ _ _ _ _)) = (m, tag, key)
+implEntryRow (CImplEntry m _ _ (CImplDefault _ tag key _ _ _ _)) = (m, tag, key)
+
+pinTable : List (String, String, String) -> OrdMap String -> OrdMap String
+pinTable [] acc = acc
+pinTable ((m, key, tag) :: rest) acc =
+  pinTable rest (omInsert (implHeadKey m key) tag acc)
+
+stampEntry : OrdMap Unit -> OrdMap String -> CImplEntry -> CImplEntry
+stampEntry collide pinned (CImplEntry m s d (CImplTagged tag key iface _ pos pats body)) =
+  CImplEntry
+    m
+    s
+    d
+    (CImplTagged
+      tag
+      key
+      iface
+      (ImplSym (implSymTagFor collide pinned m tag key) "" "")
+      pos
+      pats
+      body)
+stampEntry collide pinned (CImplEntry m s d (CImplDefault w tag key _ pos pats body)) =
+  CImplEntry
+    m
+    s
+    d
+    (CImplDefault
+      w
+      tag
+      key
+      (ImplSym
+        (implSymTagFor collide pinned m tag key)
+        (injectiveIdent w)
+        (injectiveIdent key))
+      pos
+      pats
+      body)
+
+implSymTagFor : OrdMap Unit ->
+  OrdMap String ->
+  String ->
+  String ->
+  String ->
+  String
+implSymTagFor collide pinned method tag key =
+  match omLookup (implHeadKey method key) pinned
+    Some pinnedTag => pinnedTag
+    None => implSymTagOf collide method tag key
+
+-- the SYMBOL tag of an entry that is not pinned: the encoded head tag when it is the
+-- sole impl of (method, head), else the encoded canonical key.
+implSymTagOf : OrdMap Unit -> String -> String -> String -> String
+implSymTagOf collide method tag key =
+  if omHasKey (implHeadKey method tag) collide then
+    injectiveIdent key
+  else
+    injectiveIdent tag
+
+-- The (method, head tag) pairs carrying >= 2 DISTINCT canonical keys, computed once
+-- in O(n log n) through the weight-balanced tree.
+collidingHeads : List (String, String, String) ->
+  OrdMap String ->
+  OrdMap Unit ->
+  OrdMap Unit
+collidingHeads [] _ acc = acc
+collidingHeads ((m, tag, key) :: rest) firstKey acc =
+  match omLookup (implHeadKey m tag) firstKey
+    None => collidingHeads rest (omInsert (implHeadKey m tag) key firstKey) acc
+    Some k0 =>
+      if k0 == key then
+        collidingHeads rest firstKey acc
+      else
+        collidingHeads rest firstKey (omInsert (implHeadKey m tag) () acc)
+
+-- `\n` cannot occur in a method name, a head tag or a route word, so this is an
+-- injective rendering of the pair and safe as a map key.
+implHeadKey : String -> String -> String
+implHeadKey m tag = "\{m}\n\{tag}"

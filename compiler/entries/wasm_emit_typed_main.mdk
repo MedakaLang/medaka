@@ -55,14 +55,11 @@ import ir.core_ir.{
   mkApp,
   synthBind,
 }
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked,
-  markTailSites,
-  stampCallModes,
-  stampImplSymbols,
-  stampUntypedBindersWith,
-  ctorFieldTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.call_modes.{markTailSites, stampCallModes}
+import ir.instance_symbols.{stampImplSymbols}
+import ir.binder_stamps.{stampUntypedBindersWith}
+import ir.method_facts.{ctorFieldTypeNames}
 import backend.wasm_emit.{
   WasmEmitInput,
   emitProgram as emitWithPlan,

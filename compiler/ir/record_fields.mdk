@@ -1,0 +1,356 @@
+-- compiler/ir/record_fields.mdk - record nodes in declared field order: a record
+-- pattern as a constructor pattern, and the fields of a literal, an update and an
+-- access at their ordinals.
+
+import ir.match_decision.{treeFailSite}
+import frontend.ast.{noBinderId, Loc(..), Pat(..), RecPatField(..), Addr(..)}
+import ir.core_ir.{
+  CExpr(..), MethodEvidence(..), CArm(..), CGuard(..), CStmt(..), CField(..),
+  CBind(..), CClause(..), CImplEntry(..), CImplBody(..), CProgram(..)
+}
+import list.{sortBy, isSortedBy}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omFromPairs}
+import support.util.{contains, listLen, allList, anyList, reverseL}
+import ir.match_tree.{decisionOver}
+
+-- the single pattern rewrite: a record pattern becomes a positional constructor
+-- pattern over the type's declared field order; recurse into EVERY nested form.
+rewritePat : RecOrders -> Pat -> Pat
+rewritePat fo (PRec name org recFields _) = match recLabelsOf fo name
+  Some labels => PCon name org (map (recPatForLabel fo recFields) labels)
+  None => PRec name org (map (rewriteRecPatField fo) recFields) False
+-- no declared order found (e.g. an anonymous record with no `data`): leave the
+-- PRec untouched — the emitter's existing gap-path reports it, no silent miscompile.
+
+rewritePat fo (PCon c org args) = PCon c org (map (rewritePat fo) args)
+rewritePat fo (PCons h t) = PCons (rewritePat fo h) (rewritePat fo t)
+rewritePat fo (PTuple ps) = PTuple (map (rewritePat fo) ps)
+rewritePat fo (PList ps) = PList (map (rewritePat fo) ps)
+rewritePat fo (PLoc _ p) = rewritePat fo p
+rewritePat fo (PAs x l bid p) = PAs x l bid (rewritePat fo p)
+rewritePat _ (p@(PVar _ _ _ | PWild | PLit _ | POr _ | PRng _ _ _ | PAnn _ _)) =
+  p
+
+-- the sub-pattern bound to declared field `label`: the named field's sub-pattern
+-- (recursively rewritten), `PVar label` for a pun, or `PWild` when the field is
+-- not named in the pattern (open `..` / subset).
+recPatForLabel : RecOrders -> List RecPatField -> String -> Pat
+recPatForLabel fo recFields label = match findRecField label recFields
+  Some (RecPatField _ fl _ (Some sub)) => rewritePat fo sub
+  Some (RecPatField _ fl bid None) => PVar label fl bid
+  None => PWild
+
+findRecField : String -> List RecPatField -> Option RecPatField
+findRecField _ [] = None
+findRecField label ((RecPatField l fl bid sub) :: rest)
+  | l == label = Some (RecPatField l fl bid sub)
+  | otherwise = findRecField label rest
+
+rewriteRecPatField : RecOrders -> RecPatField -> RecPatField
+rewriteRecPatField fo (RecPatField l fl bid (Some sub)) =
+  RecPatField l fl bid (Some (rewritePat fo sub))
+rewriteRecPatField _ (RecPatField l fl bid None) = RecPatField l fl bid None
+
+-- ── apply the rewrite to every pattern position the lowered Core IR carries ───
+-- Walks the whole program (groups + impls), rewriting every pattern and — for a
+-- CDecision — RECOMPILING its decision tree from the rewritten arms (the tree was
+-- built from the original PRec arms, which canonPat wildcarded; the rewritten PCon
+-- arms compile to a proper constructor switch with no needs-guard fall-through).
+export
+rewriteProgramRecPats : List (String, List String) -> CProgram -> CProgram
+rewriteProgramRecPats fo0 (CProgram groups ctorArs ctorTypes implEntries mctx facts) =
+  let fo = recOrdersOf fo0
+  CProgram
+    (map (rewriteBindRP fo) groups)
+    ctorArs
+    ctorTypes
+    (map (rewriteImplRP fo) implEntries)
+    mctx
+    facts
+
+rewriteBindRP : RecOrders -> CBind -> CBind
+rewriteBindRP fo (CBind n clauses site bid) =
+  CBind n (map (rewriteClauseRP fo) clauses) site bid
+
+rewriteClauseRP : RecOrders -> CClause -> CClause
+rewriteClauseRP fo (CClause pats body) =
+  CClause (map (rewritePat fo) pats) (rewriteExprRP fo body)
+
+rewriteImplRP : RecOrders -> CImplEntry -> CImplEntry
+rewriteImplRP fo (CImplEntry n s d (CImplTagged tag key iface sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplTagged
+      tag
+      key
+      iface
+      sym
+      ps
+      (map (rewritePat fo) pats)
+      (rewriteExprRP fo body))
+rewriteImplRP fo (CImplEntry n s d (CImplDefault ifaceId tag key sym ps pats body)) =
+  CImplEntry
+    n
+    s
+    d
+    (CImplDefault
+      ifaceId
+      tag
+      key
+      sym
+      ps
+      (map (rewritePat fo) pats)
+      (rewriteExprRP fo body))
+
+rewriteExprRP : RecOrders -> CExpr -> CExpr
+rewriteExprRP _ (CLit l) = CLit l
+rewriteExprRP _ (CVar x addr) = CVar x addr
+rewriteExprRP fo (CApp f xs site) =
+  CApp (rewriteExprRP fo f) (map (rewriteExprRP fo) xs) site
+rewriteExprRP fo (CLam pats body) =
+  CLam (map (rewritePat fo) pats) (rewriteExprRP fo body)
+rewriteExprRP fo (CLet r pat e1 e2) =
+  CLet r (rewritePat fo pat) (rewriteExprRP fo e1) (rewriteExprRP fo e2)
+rewriteExprRP fo (CLetGroup binds body) =
+  CLetGroup (map (rewriteBindRP fo) binds) (rewriteExprRP fo body)
+rewriteExprRP fo (CMatch scrut arms) =
+  CMatch (rewriteExprRP fo scrut) (map (rewriteArmRP fo) arms)
+rewriteExprRP fo (CDecision scrut arms tree) =
+  let arms2 = map (rewriteArmRP fo) arms
+  decisionOver (treeFailSite tree) (rewriteExprRP fo scrut) arms2
+rewriteExprRP fo (CIf c t e) =
+  CIf (rewriteExprRP fo c) (rewriteExprRP fo t) (rewriteExprRP fo e)
+rewriteExprRP fo (CBinPrim op l r tag site) =
+  CBinPrim op (rewriteExprRP fo l) (rewriteExprRP fo r) tag site
+rewriteExprRP fo (CUnOp op x tag loc) = CUnOp op (rewriteExprRP fo x) tag loc
+rewriteExprRP fo (CTuple es) = CTuple (map (rewriteExprRP fo) es)
+rewriteExprRP fo (CList es) = CList (map (rewriteExprRP fo) es)
+rewriteExprRP fo (CRecord name fields) =
+  normalizeRecordOrder fo name (map (rewriteFieldRP fo) fields)
+rewriteExprRP fo (CFieldAccess ex f n _) =
+  stampFieldAccess fo (rewriteExprRP fo ex) f n
+rewriteExprRP fo (CRecordUpdate name base fields) =
+  normalizeRecordUpdate
+    fo
+    name
+    (rewriteExprRP fo base)
+    (map (rewriteFieldRP fo) fields)
+rewriteExprRP fo (CVariantUpdate con base fields) =
+  normalizeVariantUpdate
+    fo
+    con
+    (rewriteExprRP fo base)
+    (map (rewriteFieldRP fo) fields)
+rewriteExprRP fo (CArray es) = CArray (map (rewriteExprRP fo) es)
+rewriteExprRP fo (CRangeList lo hi incl) =
+  CRangeList (rewriteExprRP fo lo) (rewriteExprRP fo hi) incl
+rewriteExprRP fo (CRangeArray lo hi incl) =
+  CRangeArray (rewriteExprRP fo lo) (rewriteExprRP fo hi) incl
+rewriteExprRP fo (CBlock stmts) = CBlock (map (rewriteStmtRP fo) stmts)
+rewriteExprRP _ (CMethod name (MethodEvidence iface arity r ir mr)) =
+  CMethod name (MethodEvidence iface arity r ir mr)
+rewriteExprRP _ (CDict name rs) = CDict name rs
+rewriteExprRP fo (CStatic e) = CStatic (rewriteExprRP fo e)
+
+rewriteArmRP : RecOrders -> CArm -> CArm
+rewriteArmRP fo (CArm pat guards body) =
+  CArm
+    (rewritePat fo pat)
+    (map (rewriteGuardRP fo) guards)
+    (rewriteExprRP fo body)
+rewriteArmRP fo (CArmAlt pat guards owner) =
+  CArmAlt (rewritePat fo pat) (map (rewriteGuardRP fo) guards) owner
+
+rewriteGuardRP : RecOrders -> CGuard -> CGuard
+rewriteGuardRP fo (CGBool e) = CGBool (rewriteExprRP fo e)
+rewriteGuardRP fo (CGBind p e) = CGBind (rewritePat fo p) (rewriteExprRP fo e)
+
+rewriteStmtRP : RecOrders -> CStmt -> CStmt
+rewriteStmtRP fo (CSExpr e) = CSExpr (rewriteExprRP fo e)
+rewriteStmtRP fo (CSLet r pat e) =
+  CSLet r (rewritePat fo pat) (rewriteExprRP fo e)
+rewriteStmtRP fo (CSAssign x e) = CSAssign x (rewriteExprRP fo e)
+
+rewriteFieldRP : RecOrders -> CField -> CField
+rewriteFieldRP fo (CField k o e) = CField k o (rewriteExprRP fo e)
+
+-- ── #1513, #1518: every record node carries each field's declared ordinal ────
+-- A record cell is stored POSITIONALLY in the DECLARED field order, and every
+-- reader (field access, update, variant update, the `PRec`->`PCon` rewrite above)
+-- indexes by it.  This pass is where that order is decided, once: it stamps the
+-- ordinal on every `CField` of `CRecord`/`CRecordUpdate`/`CVariantUpdate` and on
+-- every `CFieldAccess`, and resolves the record a node belongs to.  Both emitters
+-- read the ordinal and keep no field-order table of their own.  An ordinal of -1
+-- is an unstamped node (`core_validate` refuses it).
+--
+-- Field expressions are never reordered as NODES: a literal or update written out
+-- of declared order binds each expression to a temporary in written order first and
+-- the record node then refers to the temporaries in declared order, so a field
+-- expression with an effect still runs when the source says (language-design.md,
+-- written order, exactly once).  A node already in declared order is rebuilt
+-- byte-identically apart from the ordinals.  A node whose labels cannot be matched
+-- against the declaration is left unstamped rather than guessed at.
+
+-- (record name -> declared labels) first entry wins; (label -> owning record and
+-- its labels) is the FIRST record in declaration order that owns the label.
+data RecOrders = RecOrders (OrdMap (List String)) (OrdMap (String, List String))
+
+recOrdersOf : List (String, List String) -> RecOrders
+recOrdersOf fo =
+  let rev = reverseL fo
+  RecOrders (omFromPairs rev omEmpty) (recLabelOwners rev omEmpty)
+
+recLabelOwners : List (String, List String) ->
+  OrdMap (String, List String) ->
+  OrdMap (String, List String)
+recLabelOwners [] acc = acc
+recLabelOwners ((name, labels) :: rest) acc =
+  recLabelOwners rest (insertOwner (name, labels) labels acc)
+
+insertOwner : (String, List String) ->
+  List String ->
+  OrdMap (String, List String) ->
+  OrdMap (String, List String)
+insertOwner _ [] acc = acc
+insertOwner owner (l :: rest) acc =
+  insertOwner owner rest (omInsert l owner acc)
+
+recLabelsOf : RecOrders -> String -> Option (List String)
+recLabelsOf (RecOrders byName _) name = omLookup name byName
+
+recOwnerOfLabel : RecOrders -> String -> Option (String, List String)
+recOwnerOfLabel (RecOrders _ byLabel) label = omLookup label byLabel
+
+-- the record a node names when that record is declared and owns `label`; else the
+-- first record that owns `label`.
+resolveRecord : RecOrders -> String -> String -> Option (String, List String)
+resolveRecord fo name label = match recLabelsOf fo name
+  Some labels =>
+    if contains label labels then
+      Some (name, labels)
+    else
+      recOwnerOfLabel fo label
+  None => recOwnerOfLabel fo label
+
+labelOrdinal : String -> List String -> Int
+labelOrdinal label labels = labelOrdinalFrom 0 label labels
+
+labelOrdinalFrom : Int -> String -> List String -> Int
+labelOrdinalFrom _ _ [] = -1
+labelOrdinalFrom i label (l :: rest) =
+  if l == label then i else labelOrdinalFrom (i + 1) label rest
+
+-- `.value` is a record's field only where the typechecker stamped the read with
+-- a record that declares `value`.  Everywhere else it is the `Ref` read, which
+-- stays unstamped: no other record that declares `value` is looked for.
+stampFieldAccess : RecOrders -> CExpr -> String -> String -> CExpr
+stampFieldAccess fo ex "value" n = match recLabelsOf fo n
+  Some labels if contains "value" labels =>
+    CFieldAccess ex "value" n (labelOrdinal "value" labels)
+  _ => CFieldAccess ex "value" "" (-1)
+stampFieldAccess fo ex f n = match resolveRecord fo n f
+  Some (name, labels) => CFieldAccess ex f name (labelOrdinal f labels)
+  None => CFieldAccess ex f n (-1)
+
+normalizeRecordOrder : RecOrders -> String -> List CField -> CExpr
+normalizeRecordOrder fo name fields = match recLabelsOf fo name
+  None => CRecord name fields
+  Some labels =>
+    let written = map cFieldLabel fields
+    if not (isPermutationOf written labels) then
+      CRecord name fields
+    else if written == labels then
+      CRecord name (map (stampField labels) fields)
+    else
+      bindFieldTemps fields (CRecord name (map (recTempField labels) labels))
+
+-- An update: the record is resolved like a field access (by the first written
+-- label); `base` is bound first, then the overrides in written order, when the
+-- written order is not the declared order.
+normalizeRecordUpdate : RecOrders -> String -> CExpr -> List CField -> CExpr
+normalizeRecordUpdate _ name base [] = CRecordUpdate name base []
+normalizeRecordUpdate fo name base (fields@((CField k0 _ _) :: _)) =
+  match resolveRecord fo name k0
+    None => CRecordUpdate name base fields
+    Some (rname, labels) => stampUpdate (CRecordUpdate rname) labels base fields
+
+normalizeVariantUpdate : RecOrders -> String -> CExpr -> List CField -> CExpr
+normalizeVariantUpdate fo con base fields = match recLabelsOf fo con
+  None => CVariantUpdate con base fields
+  Some labels => stampUpdate (CVariantUpdate con) labels base fields
+
+stampUpdate : (CExpr -> List CField -> CExpr) ->
+  List String ->
+  CExpr ->
+  List CField ->
+  CExpr
+stampUpdate mk labels base fields =
+  let stamped = map (stampField labels) fields
+  if anyList (f => cFieldOrdinal f < 0) stamped then
+    mk base fields
+  else if isSortedBy (a b => cFieldOrdinal a < cFieldOrdinal b) stamped then
+    mk base stamped
+  else
+    bindUpdateTemps
+      stamped
+      (mk
+        (CVar updateBaseTemp AGlobal)
+        (map recTempFieldOf (sortByOrdinal stamped)))
+      base
+
+sortByOrdinal : List CField -> List CField
+sortByOrdinal fs =
+  sortBy (a b => compare (cFieldOrdinal a) (cFieldOrdinal b)) fs
+
+-- every declared label appears exactly once among the written ones, and vice versa.
+-- Lengths equal + every declared label written => a permutation, because the
+-- typechecker already rejects a literal that names the same field twice
+-- (T-REPEATED-FIELD) or one the record does not declare (T-UNKNOWN-FIELD).
+isPermutationOf : List String -> List String -> Bool
+isPermutationOf written labels =
+  listLen written == listLen labels && allList (l => contains l written) labels
+
+cFieldLabel : CField -> String
+cFieldLabel (CField k _ _) = k
+
+cFieldOrdinal : CField -> Int
+cFieldOrdinal (CField _ o _) = o
+
+stampField : List String -> CField -> CField
+stampField labels (CField k _ e) = CField k (labelOrdinal k labels) e
+
+-- `$rf$<label>` cannot collide with a user binder (`$` is not an identifier
+-- character) and is unique within one node because its labels are.  A nested
+-- node's temporaries shadow only inside the field expression that contains it,
+-- which is closed before the outer node reads its own temporaries back.
+recTempName : String -> String
+recTempName label = "$rf$" ++ label
+
+updateBaseTemp : String
+updateBaseTemp = "$rf$base"
+
+recTempField : List String -> String -> CField
+recTempField labels label =
+  CField label (labelOrdinal label labels) (CVar (recTempName label) AGlobal)
+
+recTempFieldOf : CField -> CField
+recTempFieldOf (CField k o _) = CField k o (CVar (recTempName k) AGlobal)
+
+bindFieldTemps : List CField -> CExpr -> CExpr
+bindFieldTemps [] body = body
+bindFieldTemps ((CField k _ ex) :: rest) body =
+  CLet
+    False
+    (PVar (recTempName k) (Loc "" 0 0 0 0) noBinderId)
+    ex
+    (bindFieldTemps rest body)
+
+bindUpdateTemps : List CField -> CExpr -> CExpr -> CExpr
+bindUpdateTemps fields body base =
+  CLet
+    False
+    (PVar updateBaseTemp (Loc "" 0 0 0 0) noBinderId)
+    base
+    (bindFieldTemps fields body)

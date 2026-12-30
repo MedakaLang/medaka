@@ -7,7 +7,8 @@
 
 import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import frontend.resolve.{ResolvedProgram, TrustClasses, resolvedErrorsByFile}
+import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
+import frontend.resolve_trust.{TrustClasses}
 import driver.loader.{
   modIdToPath, LoadError, readSource, projectTrust, heldTrust, EntryTrust,
   entryTrust, heldEntryTrust

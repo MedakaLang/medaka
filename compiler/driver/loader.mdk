@@ -47,7 +47,8 @@ import frontend.parser.{
   parseErrorMessage,
 }
 import frontend.visibility.{useModId}
-import frontend.resolve.{TrustClass(..), TrustClasses(..), nearestAmong}
+import frontend.resolve_trust.{TrustClass(..), TrustClasses(..)}
+import frontend.resolve_suggest.{nearestAmong}
 import support.diag_codes.{DiagCode(..)}
 import driver.package_graph.{
   DepLine(..),

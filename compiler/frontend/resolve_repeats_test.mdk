@@ -2,7 +2,8 @@
 -- report that names every place, and a second mistake keeps a report of its own.
 
 import frontend.ast.{Loc(..)}
-import frontend.resolve.{ResError(..), ppResError}
+import frontend.resolve_error.{ResError(..)}
+import frontend.resolve_error_text.{ppResError}
 import frontend.resolve_repeats.{foldRepeats}
 import test.{expectAll, expectEqual}
 

@@ -105,7 +105,7 @@ import tools.printer.{declToString}
 import support.path.{baseOf, chopExt, dirOf, canonicalOrSelf}
 import frontend.marker.{declRefs}
 import frontend.exhaust.{Oracle, buildOracle}
-import frontend.resolve.{usePathsOf}
+import frontend.resolve_imports.{usePathsOf}
 import frontend.visibility.{useMemberName}
 import support.stage_count.{stageBump}
 import frontend.lexer.{

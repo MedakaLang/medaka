@@ -42,7 +42,7 @@ import frontend.ast.{
   mkIdent,
   noBinderId,
 }
-import frontend.resolve.{stampDeclWith, stampTopScope}
+import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
 import types.tc_mono.{tconBuiltin}
 import types.publish.{TcDiag(..), tcCode, tcMsg}
