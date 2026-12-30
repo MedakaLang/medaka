@@ -9,7 +9,7 @@ run-time file bound, and nothing else yet.
 
 ```sh
 elan toolchain install "$(cat lean-toolchain)"   # once; about 3 GB unpacked
-lake build                                       # about 5 seconds
+lake build                                       # the library and `effectgen`; about 10 seconds
 ```
 
 From the repository root, `sh test/formal_effect_core.sh` is what the `formal` job of CI
@@ -30,7 +30,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 
 | File | Holds |
 |---|---|
-| `EffectCore/Basic.lean` | Texts, patterns, authorities, authority terms, their order, the rule for `++` |
+| `EffectCore/Basic.lean` | Texts, patterns, authorities, authority terms, their order under bounds, the rule for `++` |
 | `EffectCore/Syntax.lean` | Rows, types, explicit terms, top-level functions, the run with its trace |
 | `EffectCore/Typing.lean` | The typing rules, the checker `infer`, and `infer_sound` |
 | `EffectCore/Sem.lean` | What a type means; lemmas on rows, subtyping and substitution |
@@ -42,6 +42,10 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Frames/Examples.lean` | Runs with the frames in force at each request |
 | `EffectCore/Corpus.lean` | The hole corpus, core side: each historical hole refused, its control accepted |
 | `EffectCore/Audit.lean` | The axioms each headline theorem may rest on |
+| `EffectCore/Surface.lean` | A core program written as Medaka source |
+| `EffectCore/Solve.lean` | The types a body does not write (a lambda's parameter, what a use of a function instantiates), found by inference |
+| `EffectCore/Gen.lean` | Generated programs, one signature of some narrowed; drivers that run each function; the model's verdict |
+| `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
 ## The hole corpus
@@ -52,6 +56,71 @@ pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unl
 rows that claim a core side are exactly those entries;
 `test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
 rows name the feature of the model they wait for. Adding that feature adds their entries.
+
+## Measuring the compiler
+
+`sh test/formal_agreement.sh` sets the compiler beside the model on generated programs. It
+needs `lake` and a built `./medaka`, and is run each night by the `formal-agreement` job of
+`.github/workflows/nightly.yml` on 20,000 cases.
+
+A case is a program of two to five functions in the fragment the model covers, built from a
+seed (`EffectCore/Gen.lean`). Each body is generated to fit simple types, and its signature
+is the one the model infers for it when every comparison in the body is taken as passed.
+So a signature can lie with nothing done to it, where a body passes a value its callee's
+signature does not take: the model refuses about three in ten of the cases whose
+signatures were left alone. In nearly one case in two, one signature is also narrowed: a
+label, a pattern, the binder or the row variable is dropped, a pattern is narrowed or
+replaced by the binder, a result is given a qualifier, or the rows of two arrows change
+places. Each function also gets two drivers, which apply it to arguments that keep what
+its signature says, and the model runs them.
+`EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
+as a user label of the `Prefix` domain, where a pattern compares text as it does in the
+model.
+
+The script fails when the compiler accepts a case whose run asks for something outside the
+row its signature declares, and when it accepts a case the model refuses. The first is a
+hole, with the run as evidence. The second is read by hand: a hole on a path no run took,
+or a place where the model is coarser than the compiler, which is then a change to the
+model. It reports the cases the model accepts and the compiler refuses without failing:
+the compiler's rules are coarser than the model's in places its spec names.
+
+It also fails when the run could not have found a hole: when the compiler exits with
+neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
+a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
+its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
+signature, more than 1 in 200 is refused for a reason outside the effect rules, or the
+compiler accepts fewer than half of what the model accepts. A generator that fails or runs
+past its time limit fails the script too, and the message names the seed it stopped on;
+the source of that case, which is written before the case is judged, is printed after it.
+
+None of `Surface.lean`, `Gen.lean` and `Solve.lean` is proved, and no theorem depends on
+them. The surface writes no type on a lambda's parameter and none at a use of a function,
+and Medaka gives a local function a type at each use. So the model's verdict on a
+function (`accepts`) is whether the checker accepts its body with the types inference
+finds for it (`Solve.solve`). Before that, a local `let` of a lambda, of a function's name
+or of a variable is written once for each use (`Solve.dup`), up to 64 uses and 5,000 nodes
+of copies; past those limits the `let` keeps one type, and the model may refuse what the
+compiler accepts. The script fails on a driver whose run leaves its row though the model
+accepts the driver and every function it can reach, and on a driver that runs otherwise on
+the terms the checker was given than on the bodies printed.
+
+The drivers run with every text kept to its first 4,096 characters, for at most 1,000,000
+steps, and until their requests have asked for 1,000,000 characters (`Gen.run`): a text can
+double at each call and a call can make three more, and a few functions applied to each
+other give a text no machine holds, a run no machine finishes or more requests than it can
+keep. A request is inside a row by the beginning of its text, and no exact pattern admits
+a text that may have been cut, so a cut hides no request that leaves a row; a run stopped
+at a limit has made the requests the whole run makes first. Where no text was cut and the
+run was not stopped, the run must be the model's own (`eval`), and the script fails where
+it is not. The summary line counts the cases of each kind.
+
+To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
+FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.
+A seed gives the same case only on the same generator: a change to the model's rules or to
+`Gen.lean` changes what a seed builds.
+
+`effectgen <first seed> <count> <dir> plain` writes cases with no pattern after `@` in a
+signature, for a compiler older than that syntax; the script does not drive those.
 
 ## History
 

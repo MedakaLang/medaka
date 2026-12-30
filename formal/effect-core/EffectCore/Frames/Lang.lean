@@ -159,7 +159,7 @@ inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Ro
   | lit {Γ s} : HasTy S B Γ (.lit s) (.str (.lit [.exact s])) Row.empty
   | cat {Γ a b qa qb ra rb} :
       HasTy S B Γ a (.str qa) ra → HasTy S B Γ b (.str qb) rb →
-      HasTy S B Γ (.cat a b) (.str (qa.cat qb)) (ra.join rb)
+      HasTy S B Γ (.cat a b) (.str (ATm.cat B qa qb)) (ra.join rb)
   | lam {Γ t b tb rb} :
       HasTy S B (t :: Γ) b tb rb → HasTy S B Γ (.lam t b) (.arr t rb tb) Row.empty
   | app {Γ f a t1 r0 t2 r1 ta r2 own} :
@@ -171,7 +171,7 @@ inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Ro
       HasTy S B Γ (.letE a b) tb (ra.join rb)
   | ite {Γ c a b qc rc ta ra tb rb t} :
       HasTy S B Γ c (.str qc) rc → HasTy S B Γ a ta ra → HasTy S B Γ b tb rb →
-      Ty.lub ta tb = some t →
+      Ty.lub B ta tb = some t →
       HasTy S B Γ (.ite c a b) t ((rc.join ra).join rb)
   | fn {Γ f fd as rs} :
       S[f]? = some fd → boundsOk B as fd.bounds = true →
@@ -194,7 +194,7 @@ def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × R
     match infer S B Γ a with
     | some (.str qa, ra) =>
       match infer S B Γ b with
-      | some (.str qb, rb) => some (.str (qa.cat qb), ra.join rb)
+      | some (.str qb, rb) => some (.str (ATm.cat B qa qb), ra.join rb)
       | _ => none
     | _ => none
   | Γ, .lam t b =>
@@ -225,7 +225,7 @@ def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × R
       | some (ta, ra) =>
         match infer S B Γ b with
         | some (tb, rb) =>
-          match Ty.lub ta tb with
+          match Ty.lub B ta tb with
           | some t => some (t, (rc.join ra).join rb)
           | none => none
         | none => none

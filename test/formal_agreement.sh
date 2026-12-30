@@ -1,0 +1,280 @@
+#!/bin/sh
+# shell-because: external-harness — the cases and the model's verdicts come from a Lean executable built by Lean's own build tool; this script only gives each case to `medaka check` and joins the two answers
+# formal_agreement.sh — measure the compiler against Effect Core, the model of the
+# effect rules, on generated programs (docs/design/EFFECTS-FORMALIZATION-DESIGN.md,
+# stage 3).
+#
+# `effectgen` (formal/effect-core/Main.lean) writes each case as a Medaka source
+# file with the model's verdict on it: whether the model accepts every function,
+# and whether a run of the program asks for something outside the row its
+# signature declares. `medaka check` then answers for the same file.
+#
+# Fails when
+#   * the compiler accepts a case whose run leaves its declared row (a hole);
+#   * the compiler accepts a case the model refuses (either a hole on a path no
+#     run took, or the model is coarser than the compiler there: read the case);
+#   * a case went wrong in the tool itself: a run of the model got stuck, a
+#     driver ran otherwise on the terms the checker was given than on the
+#     bodies printed, the run that cuts long texts and stops at a limit
+#     was not the model's own run where it did neither, or a driver's run left
+#     its row though the model accepts the driver and every function it can
+#     reach; the compiler found a lexical or a syntax error in a generated
+#     file, it exited with neither 0 nor 1, or it exited 1 and named no
+#     diagnostic (a crash looks like that);
+#   * the run could not have found a hole: more than 1 case in 200 is refused
+#     with a diagnostic outside the effect rules (a code other than
+#     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
+#     cases the model accepts, fewer than 1 case in 10 has a run that leaves
+#     its row by a read or fewer than 1 in 50 by a print, or fewer than 1 in
+#     4 has a narrowed signature. (These are judged from 200 cases up.)
+# Reports, and does not fail on, the cases the model accepts and the compiler
+# refuses: the compiler is coarser than the model where its spec says so.
+#
+# Needs `lake` (formal/effect-core/README.md) and a built `medaka`.
+#
+# Usage:  sh test/formal_agreement.sh
+# Env:    FORMAL_AGREEMENT_NIGHTLY 1 for the nightly run: 20,000 cases, from a seed
+#                                  the workflow's run number leads, so that each
+#                                  night judges cases no night before it did
+#         FORMAL_AGREEMENT_COUNT   cases to judge (default 2000)
+#         FORMAL_AGREEMENT_FIRST   first seed (default 1000); a case is p<seed>
+#         FORMAL_AGREEMENT_JOBS    compiler runs in flight (default 4)
+#         FORMAL_AGREEMENT_KEEP    a directory to leave the cases in; its
+#                                  subdirectories s0, s1, ... are replaced
+#         MEDAKA                   the compiler (default ./medaka)
+# Exit:   0 no failing case; 1 otherwise, or there is no `lake` or no compiler.
+
+set -u
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DIR="$ROOT/formal/effect-core"
+MEDAKA_BIN="${MEDAKA:-$ROOT/medaka}"
+if [ "${FORMAL_AGREEMENT_NIGHTLY:-0}" = 1 ]; then
+  COUNT="${FORMAL_AGREEMENT_COUNT:-20000}"
+  FIRST="${FORMAL_AGREEMENT_FIRST:-${GITHUB_RUN_NUMBER:-1}000000}"
+else
+  COUNT="${FORMAL_AGREEMENT_COUNT:-2000}"
+  FIRST="${FORMAL_AGREEMENT_FIRST:-1000}"
+fi
+JOBS="${FORMAL_AGREEMENT_JOBS:-4}"
+for v in "$COUNT" "$FIRST" "$JOBS"; do
+  case "$v" in
+    ''|*[!0-9]*|0?*|????????????????*)
+      echo "formal_agreement: FAIL: the count, the first seed and the jobs are whole numbers of at most 15 digits, written with no leading zero (got '$v')."
+      exit 1
+      ;;
+  esac
+done
+if [ "$COUNT" -lt 1 ] || [ "$JOBS" -lt 1 ]; then
+  echo "formal_agreement: FAIL: nothing to judge (count $COUNT, jobs $JOBS)."
+  exit 1
+fi
+
+LAKE=""
+for cand in "$(command -v lake 2>/dev/null || true)" "${ELAN_HOME:-$HOME/.elan}/bin/lake"; do
+  if [ -n "$cand" ] && [ -x "$cand" ]; then
+    LAKE="$cand"
+    break
+  fi
+done
+if [ -z "$LAKE" ]; then
+  echo "formal_agreement: FAIL: no \`lake\` on PATH or under \${ELAN_HOME:-\$HOME/.elan}/bin."
+  exit 1
+fi
+if [ ! -x "$MEDAKA_BIN" ]; then
+  echo "formal_agreement: FAIL: no compiler at $MEDAKA_BIN (build it, or set MEDAKA)."
+  exit 1
+fi
+
+if [ -n "${FORMAL_AGREEMENT_KEEP:-}" ]; then
+  WORK="$FORMAL_AGREEMENT_KEEP"
+  mkdir -p "$WORK"
+else
+  WORK="$(mktemp -d "${TMPDIR:-/tmp}/formal_agreement.XXXXXX")"
+  trap 'rm -rf "$WORK"' EXIT
+fi
+
+if ! (cd "$DIR" && "$LAKE" build effectgen) >"$WORK/build.log" 2>&1; then
+  cat "$WORK/build.log"
+  echo "formal_agreement: FAIL: \`lake build effectgen\` in formal/effect-core did not succeed."
+  exit 1
+fi
+GEN="$DIR/.lake/build/bin/effectgen"
+
+# A run that outlives its limit is killed (exit 142). `timeout` is not on macOS.
+run_t() { perl -e 'alarm shift; exec @ARGV or die qq(exec: $!)' "$@"; }
+
+TAB="$(printf '\t')"
+
+# One stream: generate its share of the cases, then ask the compiler about each.
+# It starts from an empty directory and leaves `done` there when it is through,
+# so a stream that fails, or the files of an earlier run, are not counted.
+stream() {
+  k="$1"; first="$2"; n="$3"
+  d="$WORK/s$k"
+  rm -rf "$d"
+  # The generator makes thousands of cases a second; one it does not come back
+  # from is a fault of the judge, and the stream is reported as unfinished.
+  if ! run_t $((60 + n / 20)) "$GEN" "$first" "$n" "$d"; then
+    mkdir -p "$d"
+    judged=0
+    [ -f "$d/cases.tsv" ] && judged="$(grep -c . "$d/cases.tsv" || true)"
+    echo "$((first + judged))" > "$d/stopped-at"
+    return 1
+  fi
+  : > "$d/joined.tsv"
+  while IFS= read -r line; do
+    name="${line%%"$TAB"*}"
+    MEDAKA_NO_CHECK_STORE=1 run_t 120 "$MEDAKA_BIN" check --json "$d/$name.mdk" > "$d/$name.json" 2> "$d/$name.err"
+    code=$?
+    codes="$(grep -o '"code":"[^"]*"' "$d/$name.json" | sed 's/"code":"//; s/"$//' | sort -u | tr '\n' ',' | sed 's/,$//')"
+    case "$code" in
+      0) comp=accept ;;
+      1) if [ -n "$codes" ]; then comp=refuse; else comp=no-diagnostic; fi ;;
+      *) comp="exit-$code" ;;
+    esac
+    printf '%s\t%s\t%s\n' "$line" "$comp" "${codes:--}" >> "$d/joined.tsv"
+  done < "$d/cases.tsv"
+  : > "$d/done"
+}
+
+per=$(( (COUNT + JOBS - 1) / JOBS ))
+k=0
+left="$COUNT"
+next="$FIRST"
+while [ "$left" -gt 0 ]; do
+  n="$per"
+  [ "$n" -gt "$left" ] && n="$left"
+  stream "$k" "$next" "$n" &
+  k=$((k + 1))
+  next=$((next + n))
+  left=$((left - n))
+done
+wait
+
+: > "$WORK/joined.tsv"
+i=0
+while [ "$i" -lt "$k" ]; do
+  if [ ! -f "$WORK/s$i/done" ]; then
+    if [ -f "$WORK/s$i/stopped-at" ]; then
+      at="$(cat "$WORK/s$i/stopped-at")"
+      echo "formal_agreement: FAIL: stream $i of $k did not finish: the generator failed or ran past its limit on seed $at. To judge that case alone: FORMAL_AGREEMENT_FIRST=$at FORMAL_AGREEMENT_COUNT=1 sh test/formal_agreement.sh"
+      if [ -f "$WORK/s$i/p$at.mdk" ]; then
+        echo "---- p$at.mdk"
+        cat "$WORK/s$i/p$at.mdk"
+      fi
+    else
+      echo "formal_agreement: FAIL: stream $i of $k did not finish: it was stopped."
+    fi
+    exit 1
+  fi
+  i=$((i + 1))
+done
+
+# A tenth column: `other` when a diagnostic of the case has a code outside the
+# effect rules, `own` otherwise.
+i=0
+while [ "$i" -lt "$k" ]; do
+  cat "$WORK/s$i/joined.tsv"
+  i=$((i + 1))
+done | awk -F '\t' '{
+  n = split($9, c, ","); kind = "own"
+  for (i = 1; i <= n; i++) if (c[i] != "-" && c[i] != "T-AUTHORITY" && c[i] !~ /^T-EFFECT-/) kind = "other"
+  print $0 "\t" kind
+}' > "$WORK/joined.tsv"
+total="$(grep -c . "$WORK/joined.tsv" || true)"
+if [ "$total" -ne "$COUNT" ]; then
+  echo "formal_agreement: FAIL: $total of $COUNT cases were judged."
+  exit 1
+fi
+
+# Columns: case, model, first refused, mutation, run, first escaping driver
+# with the kinds of request that escape, the state of the run (ran, cut, long,
+# or what went wrong), compiler, codes, own|other.
+count() { awk -F '\t' "$1 { n++ } END { print n + 0 }" "$WORK/joined.tsv"; }
+show() {
+  awk -F '\t' "$1 { print \$1 }" "$WORK/joined.tsv" | head -n 3 | while IFS= read -r name; do
+    echo "---- $name ($(grep "^$name$TAB" "$WORK/joined.tsv" | cut -f 2-9 | tr '\t' ' '))"
+    i=0
+    while [ "$i" -lt "$k" ]; do
+      [ ! -f "$WORK/s$i/$name.mdk" ] || cat "$WORK/s$i/$name.mdk"
+      i=$((i + 1))
+    done
+  done
+}
+
+both_accept="$(count '$2 == "accept" && $8 == "accept"')"
+both_refuse="$(count '$2 == "refuse" && $8 == "refuse"')"
+escaping="$(count '$5 == "escapes"')"
+esc_read="$(count '$6 ~ /\/read/')"
+esc_print="$(count '$6 ~ /\/print/')"
+narrowed="$(count '$4 != "-"')"
+holes="$(count '$5 == "escapes" && $8 == "accept"')"
+suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept"')"
+coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
+other="$(count '$10 == "other"')"
+model_accepts="$(count '$2 == "accept"')"
+unsound_model="$(count '($2 == "accept" && $5 == "escapes") || $7 == "accepted-escape"')"
+stuck="$(count '$7 != "ran" && $7 != "cut" && $7 != "long" && $7 != "accepted-escape"')"
+cut="$(count '$7 == "cut"')"
+long="$(count '$7 == "long"')"
+odd="$(count '$8 != "accept" && $8 != "refuse"')"
+syntax="$(count '$9 ~ /(^|,)[PL]-/')"
+
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "  both accept                          $both_accept"
+echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row)"
+echo "  model accepts, compiler refuses      $coarse  (reported, not a failure)"
+if [ "$coarse" -gt 0 ]; then
+  awk -F '\t' '$2 == "accept" && $8 == "refuse" && $10 == "own" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
+fi
+echo "  refused outside the effect rules     $other"
+if [ "$other" -gt 0 ]; then
+  awk -F '\t' '$10 == "other" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
+fi
+echo "  compiler accepts, a run leaves the row  $holes"
+echo "  compiler accepts, model refuses         $suspects"
+
+fail=0
+if [ "$holes" -gt 0 ]; then
+  echo "formal_agreement: FAIL: the compiler accepts $holes case(s) whose run asks for something outside the declared row."
+  show '$5 == "escapes" && $8 == "accept"'
+  fail=1
+fi
+if [ "$suspects" -gt 0 ]; then
+  echo "formal_agreement: FAIL: the compiler accepts $suspects case(s) the model refuses. Each is a hole on a path no run took, or a place where the model is coarser than the compiler."
+  show '$2 == "refuse" && $5 == "inside" && $8 == "accept"'
+  fail=1
+fi
+if [ "$unsound_model" -gt 0 ]; then
+  echo "formal_agreement: FAIL: in $unsound_model case(s) the model accepts a driver and every function it can reach, and the driver's run leaves its row, which the soundness theorem rules out: the generator, the judge or the run is wrong."
+  show '(($2 == "accept" && $5 == "escapes") || $7 == "accepted-escape")'
+  fail=1
+fi
+if [ "$stuck" -gt 0 ] || [ "$odd" -gt 0 ] || [ "$syntax" -gt 0 ]; then
+  echo "formal_agreement: FAIL: the tool went wrong: $stuck case(s) whose run of the model got stuck, differs on the terms the checker was given, or is not the model's own run, $odd compiler exit(s) other than 0 and 1 or with no diagnostic named, $syntax generated file(s) with a lexical or a syntax error."
+  show '(($7 != "ran" && $7 != "cut" && $7 != "long" && $7 != "accepted-escape") || ($8 != "accept" && $8 != "refuse") || $9 ~ /(^|,)[PL]-/)'
+  fail=1
+fi
+if [ "$COUNT" -ge 200 ]; then
+  if [ $((other * 200)) -gt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: $other of $COUNT cases are refused with a diagnostic outside the effect rules (more than 1 in 200): the generated source is not what the model's program says."
+    show '$10 == "other"'
+    fail=1
+  fi
+  if [ $((both_accept * 2)) -lt "$model_accepts" ]; then
+    echo "formal_agreement: FAIL: the compiler accepts $both_accept of the $model_accepts cases the model accepts, fewer than half: a run with no hole in it shows little."
+    fail=1
+  fi
+  if [ $((esc_read * 10)) -lt "$COUNT" ] || [ $((esc_print * 50)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $esc_read have a run that leaves its row by a read (fewer than 1 in 10 fails) and $esc_print by a print (fewer than 1 in 50 fails): the drivers or the judge of a run no longer find a signature that lies."
+    fail=1
+  fi
+  if [ $((narrowed * 4)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: $narrowed of $COUNT cases have a narrowed signature, fewer than 1 in 4: the generator no longer makes signatures lie."
+    fail=1
+  fi
+fi
+[ "$fail" -eq 0 ] || exit 1
+
+echo "formal_agreement: ok"

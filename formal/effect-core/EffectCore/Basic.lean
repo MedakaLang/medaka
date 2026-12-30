@@ -172,22 +172,95 @@ theorem ATm.le_sound {B : List Auth} {a b : ATm} (h : ATm.le B a b = true)
         simp only [hB] at hb
         exact Or.inl (Auth.le_sound hb t (hδ k bd hB t hkd))
 
-/-- The authority of `e₁ ++ e₂` from those of its parts.  A variable on the left
-    gives the whole domain: nothing says what it stands for is a pattern. -/
-def ATm.cat : ATm → ATm → ATm
-  | .lit a, .lit b => .lit (Auth.cat a b)
-  | .lit a, _ => .lit a.open
-  | _, _ => ATm.top
+/-- Patterns every text within `a` is within: its own, and for each variable the
+    bound it was declared with (the whole domain where it has none). -/
+def ATm.hull (B : List Auth) (a : ATm) : Auth :=
+  a.lits ++ a.vars.flatMap (fun k => (B[k]?).getD Auth.top)
 
-theorem ATm.cat_sound {a b : ATm} {δ : Nat → Auth} {x y : Str}
-    (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) : ((a.cat b).eval δ).den (x ++ y) := by
-  cases a with
-  | lit a =>
-    cases b with
-    | lit b => exact Auth.cat_sound hx hy
-    | var k => exact Auth.open_sound hx y
-    | join b c => exact Auth.open_sound hx y
-  | var k => exact Auth.top_den _
-  | join a c => exact Auth.top_den _
+theorem ATm.hull_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a : ATm} {x : Str}
+    (hx : (a.eval δ).den x) : (ATm.hull B a).den x := by
+  rw [ATm.eval_den] at hx
+  rw [ATm.hull, Auth.den_append]
+  rcases hx with h | ⟨k, hk, hkd⟩
+  · exact Or.inl h
+  · right
+    have hin : ((B[k]?).getD Auth.top).den x := by
+      cases hB : B[k]? with
+      | none => simpa using Auth.top_den x
+      | some bd => simpa using hδ k bd hB x hkd
+    obtain ⟨p, hp, hpd⟩ := hin
+    exact ⟨p, List.mem_flatMap.mpr ⟨k, hk, hp⟩, hpd⟩
+
+/-- A term with no variable stands for its patterns. -/
+theorem ATm.lits_den {a : ATm} (h : a.vars = []) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : a.lits.den x := by
+  rw [ATm.eval_den] at hx
+  rcases hx with h' | ⟨k, hk, _⟩
+  · exact h'
+  · rw [h] at hk; cases hk
+
+/-- Whether the term admits the empty text and no other. -/
+def ATm.onlyEmpty (a : ATm) : Bool :=
+  a.vars.isEmpty && !a.lits.isEmpty && a.lits.all (fun p => p == .exact [])
+
+theorem ATm.onlyEmpty_den {a : ATm} (h : a.onlyEmpty = true) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : x = [] := by
+  simp only [ATm.onlyEmpty, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨p, hp, hd⟩ := ATm.lits_den h.1.1 hx
+  rw [h.2 p hp] at hd
+  exact hd
+
+/-- Whether the term admits no text. -/
+def ATm.none (a : ATm) : Bool :=
+  a.vars.isEmpty && a.lits.isEmpty
+
+theorem ATm.none_den {a : ATm} (h : a.none = true) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : False := by
+  simp only [ATm.none, Bool.and_eq_true, List.isEmpty_iff] at h
+  obtain ⟨p, hp, _⟩ := ATm.lits_den h.1 hx
+  rw [h.2] at hp
+  cases hp
+
+/-- The most patterns `ATm.cat` writes out one by one. -/
+def ATm.catMax : Nat := 1024
+
+/-- The authority of `e₁ ++ e₂` from those of its parts.  A side that admits no text
+    gives none.  A side that is only the empty text leaves the other side as it is.
+    Otherwise a variable stands for its bound (it is not kept, since nothing says
+    what it stands for is a pattern), and each pattern of the left is extended by
+    each of the right; where that would be more than `catMax` patterns, the left
+    side's patterns are opened instead, which is every text that begins as one of
+    them does.  The limit counts a pattern once for each time it is written. -/
+def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
+  if a.none || b.none then .lit []
+  else if a.onlyEmpty then b
+  else if b.onlyEmpty then a
+  else if (ATm.hull B a).length * (ATm.hull B b).length ≤ ATm.catMax then
+    .lit (Auth.cat (ATm.hull B a) (ATm.hull B b))
+  else .lit (ATm.hull B a).open
+
+theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
+    (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
+    ((ATm.cat B a b).eval δ).den (x ++ y) := by
+  unfold ATm.cat
+  split
+  · rename_i h
+    simp only [Bool.or_eq_true] at h
+    rcases h with h | h
+    · exact (ATm.none_den h hx).elim
+    · exact (ATm.none_den h hy).elim
+  split
+  · rename_i h
+    rw [ATm.onlyEmpty_den h hx]
+    simpa using hy
+  split
+  · rename_i h
+    rw [ATm.onlyEmpty_den h hy, List.append_nil]
+    exact hx
+  split
+  · simp only [ATm.eval]
+    exact Auth.cat_sound (ATm.hull_sound hδ hx) (ATm.hull_sound hδ hy)
+  · simp only [ATm.eval]
+    exact Auth.open_sound (ATm.hull_sound hδ hx) y
 
 end EffectCore
