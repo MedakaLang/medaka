@@ -237,8 +237,8 @@ import backend.llvm_emit_text.{
   fnAttrs, generatedName, scopeProgram, scopeImage, setScope, withScope,
   setScopeOfBind, unitLinkage, freshLocal, freshReg, beginDefine, endDefine,
   emit, registerL, DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin,
-  setSymOrigin, symbolDefectsL, emitEntryAlloca, closeDefine, declareForeign,
-  packageLinkage, emitAsDeclares, emitLines, runtimeName
+  setSymOrigin, symbolDefectsL, closeDefine, declareForeign, packageLinkage,
+  emitAsDeclares, emitLines, runtimeName
 }
 import backend.llvm_emit_types.{
   fieldNameToLTy, LTy(..), FnSig(..), isLocal, RawKind(..), RawWorker(..),
@@ -250,6 +250,10 @@ import backend.llvm_emit_unit_facts.{
   ForeignFn(..), UnitFacts, noUnitFacts, pickedRows
 }
 import backend.llvm_emit_vars.{lookupVarG, stampWord, capWords, isGlobalValue}
+import backend.llvm_emit_vm_transfer.{
+  emitPackageTailCall, fileBoundArgs, emitFileBoundRet, emitVmBridgeDecls,
+  emitVmBridgeArguments, emitTransferTo, emitVmBridgeValue
+}
 import backend.llvm_preamble.{
   RuntimeDecl(..), callsBack, declareLine, declareRuntime, preambleLines,
   runtimeDecls, sideEffectDecl
@@ -3608,37 +3612,6 @@ vmTailOperands e env (body@(CApp (CMethod _ _) _ _)) =
   slotTailOperands e env body
 vmTailOperands _ _ _ = None
 
--- Both entries share the body, including every nested lambda and its captures.
--- The ordinary entry tail-calls its target. The raw entry has a result sink.
-emitPackageTailCall : Emit ->
-  OrdMap (String, LTy) ->
-  TailDefine ->
-  CExpr ->
-  CExpr ->
-  String ->
-  List String ->
-  Unit
-emitPackageTailCall e env self hd body closure arguments =
-  let id = intToString (freshLocal e)
-  let native = "native" ++ id
-  let transfer = "transfer" ++ id
-  let ordinary = freshReg e
-  emit e "  \{ordinary} = icmp eq i64 %sink, 0"
-  emit e "  br i1 \{ordinary}, label %\{native}, label %\{transfer}"
-  emit e (native ++ ":")
-  match hd
-    CVar name _ if not (isLocal env name) =>
-      emitDirectTailCall e self (LN.llvmName (LN.LUserFunction name)) arguments
-    _ => emitApplyAnyRet e (packageCallSite e body) closure arguments
-  emit e (transfer ++ ":")
-  let box = freshReg e
-  let out = freshReg e
-  emit e "  \{box} = inttoptr i64 %sink to ptr"
-  emit e "  \{out} = load ptr, ptr \{box}"
-  emit e "  store ptr null, ptr \{box}"
-  emitTransferTo e out body closure arguments
-  emit e "  ret i64 0"
-
 -- emit the guard tests left-to-right: a `CGBool` tests a Bool (`True` = the word
 -- 3) and branches to `failL` on failure, falling through on success; a
 -- `CGBind p <- e` evaluates `e` and refutably matches `p` against it via
@@ -5502,34 +5475,6 @@ emitWordTailLeaf e env self ex = match directCallOperands e env ex
             Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
             None => emitValueRet e env ex
 
--- The kind (`runtimeBoundKind`) and the grant and thunk of a declared bound.
-fileBoundArgs : CExpr -> Option (String, List CExpr)
-fileBoundArgs ex = match appParts ex
-  (CVar name _, args, _) =>
-    map (kind => (intToString kind, args)) (runtimeBoundKind name)
-  _ => None
-
--- A file bound in tail position.  One already in force adds nothing, so its
--- body is applied as a tail call, and a loop whose calls are bounded runs in
--- constant stack; otherwise the runtime enters it around the body.
-emitFileBoundRet : Emit -> String -> List String -> Unit
-emitFileBoundRet e mode [grant, thunk] =
-  let active = freshReg e
-  emit e (rtLine e active "i64" "mdk_file_bound_active" (i64Ops [mode, grant]))
-  let held = freshReg e
-  emit e "  \{held} = icmp ne i64 \{active}, 0"
-  let n = intToString (freshLocal e)
-  let againL = "fbagain" ++ n
-  let enterL = "fbenter" ++ n
-  emit e "  br i1 \{held}, label %\{againL}, label %\{enterL}"
-  emit e (againL ++ ":")
-  emitApplyAnyRet e "0" thunk ["1"]
-  emit e (enterL ++ ":")
-  let r = freshReg e
-  emit e (rtLine e r "i64" "mdk_with_file_bound" (i64Ops [mode, grant, thunk]))
-  emit e "  ret i64 \{r}"
-emitFileBoundRet _ _ _ = panic "llvm: file bound takes a grant and a thunk"
-
 -- Classify before emitting operands so the value fallback neither repeats
 -- effects nor bypasses builtin and worker lowering.
 closureTailOperands : Emit ->
@@ -6079,26 +6024,6 @@ emitVmBridges e bridges =
   emitVmBridgeDecls e
   each (emitVmBridge e) bridges
 
-emitVmBridgeDecls : Emit -> Unit
-emitVmBridgeDecls e =
-  let declarations = [
-    RuntimeDecl "" "void" "mdk_vm_native_value" ["ptr", "i64"] "",
-    RuntimeDecl
-      ""
-      "void"
-      "mdk_vm_native_transfer"
-      ["ptr", "i64", "i32", "ptr"]
-      "",
-    RuntimeDecl
-      ""
-      "void"
-      "mdk_vm_native_transfer_at"
-      ["ptr", "i64", "i32", "ptr", "i64"]
-      "",
-  ]
-  registerL e (declareRuntime moduleOrigin declarations)
-  emitLines e (map declareLine declarations)
-
 emitImageRegistration : Emit -> Unit
 emitImageRegistration e =
   let cells = match e.staticCells
@@ -6254,50 +6179,6 @@ emitVmBridge e bridge =
   closeDefine e
   emit e ""
   endDefine e scope
-
-emitVmBridgeArguments : Emit -> List String -> Unit
-emitVmBridgeArguments e = go 0
-  where
-    go _ [] = ()
-    go index (name :: rest) =
-      let pointer = freshReg e
-      emit
-        e
-        "  \{pointer} = getelementptr i64, ptr %argv, i64 \{intToString index}"
-      emit e "  \{name} = load i64, ptr \{pointer}"
-      go (index + 1) rest
-
-emitTransferTo : Emit -> String -> CExpr -> String -> List String -> Unit
-emitTransferTo e out app closure words =
-  let count = lengthS words
-  let vector = freshReg e
-  emitEntryAlloca e "  \{vector} = alloca i64, i64 \{intToString count}"
-  storeArgv e vector words 0
-  let fields = [
-    ("ptr", out),
-    ("i64", closure),
-    ("i32", intToString count),
-    ("ptr", vector),
-  ]
-  let site = packageCallSite e app
-  if site == "0" then
-    emit e (rtLine e "" "void" "mdk_vm_native_transfer" fields)
-  else
-    emit
-      e
-      (rtLine
-        e
-        ""
-        "void"
-        "mdk_vm_native_transfer_at"
-        (fields ++ [("i64", site)]))
-
-emitVmBridgeValue : Emit -> String -> Unit
-emitVmBridgeValue e word =
-  emit
-    e
-    (rtLine e "" "void" "mdk_vm_native_value" [("ptr", "%out"), ("i64", word)])
-  emit e "  ret void"
 
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
