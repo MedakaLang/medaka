@@ -26,9 +26,9 @@ import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import backend.llvm_emit.{
-  EmitInput, emitProgram, emitProgramRecord, emitProgramWithStats,
-  emitProgramGaps, makeEmitInput
+  EmitInput, emitProgram, emitProgramRecord, emitProgramWithStats, makeEmitInput
 }
+import backend.llvm_emit_gaps.{emitProgramGaps}
 import backend.llvm_symbols.{
   CallConvention(..),
   CallShape(..),
@@ -580,7 +580,8 @@ import types.annotate.{annotateProgram}
 import types.tc_elab.{grantWholeDomain}
 import types.program_facts.{emptyFacts}
 import ir.core_ir_lower.{lowerProgramEmitWith}
-import backend.llvm_emit.{emitProgramGaps, makeEmitInput}
+import backend.llvm_emit.{makeEmitInput}
+import backend.llvm_emit_gaps.{emitProgramGaps}
 import backend.llvm_symbols.{
   CallConvention(..),defectCode}
 import support.diag_codes.{codeText}

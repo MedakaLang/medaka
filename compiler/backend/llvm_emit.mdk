@@ -93,12 +93,10 @@ import backend.emit_plan.{EmitPlan}
 import backend.emit_target.{Backend(..)}
 import backend.global_plan.{initialisedModules}
 import backend.llvm_emit_exports.{emitExportTable}
-import backend.llvm_emit_expr.{emitExpr}
 import backend.llvm_emit_ffi.{emitFfiDeclares}
-import backend.llvm_emit_fns.{emitFns, emitFn}
-import backend.llvm_emit_globals.{initGlobalsRegReady, emitGlobalDecls}
-import backend.llvm_emit_impl_groups.{emitImpls, emitGroup}
-import backend.llvm_emit_impls.{groupTag, groupMethodOf, implGroupOrigin}
+import backend.llvm_emit_fns.{emitFns}
+import backend.llvm_emit_globals.{emitGlobalDecls}
+import backend.llvm_emit_impl_groups.{emitImpls}
 export import backend.llvm_emit_input.{
   EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
 }
@@ -107,18 +105,15 @@ import backend.llvm_emit_main.{
   emitModuleInits, mainBody
 }
 import backend.llvm_emit_setup.{
-  preludeIdSpaceGuard, programEmitConfig, EmitStateConfig(..), buildEmitState
+  preludeIdSpaceGuard, programEmitConfig, buildEmitState
 }
 import backend.llvm_emit_shapes.{fnBinds, valBinds}
 import backend.llvm_emit_sites.{siteTableLines, siteTrapDeclares, siteFileTable}
 import backend.llvm_emit_state.{
-  GapMode(..), setGapBind, noteGapAt, gapU, PackageCallbacks(..), Emit,
-  emitHalfWhole, libraryHalf, ImplGroup, VmRegistration(..)
+  GapMode(..), noteGapAt, PackageCallbacks(..), Emit, emitHalfWhole,
+  libraryHalf, VmRegistration(..)
 }
-import backend.llvm_emit_text.{
-  moduleOrigin, setSymOrigin, symbolDefectsL, declareForeign
-}
-import backend.llvm_emit_types.{LTy}
+import backend.llvm_emit_text.{moduleOrigin, symbolDefectsL, declareForeign}
 import backend.llvm_emit_vm_image.{emitVmBridges, emitImageRegistration}
 import backend.llvm_preamble.{
   callsBack, declareLine, declareRuntime, sideEffectDecl
@@ -136,10 +131,10 @@ import backend.package_plan.{
   PackageBinding, PackagePlan(..), planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.runtime_layout.{abiVersion}
-import ir.core_ir.{CBind(..), CClause(..), CProgram(..), CImplEntry}
+import ir.core_ir.{CBind, CProgram(..), CImplEntry}
 import list.{head}
 import support.ordmap.{
-  OrdMap, omInsert, omLookup, omFromNames, omFromPairs, omSize, omEmpty, omKeys
+  OrdMap, omLookup, omFromNames, omFromPairs, omSize, omEmpty, omKeys
 }
 import support.util.{reverseL, joinNl, listLen, startsWith, isEmptyL, joinWith}
 
@@ -543,86 +538,3 @@ noteUnprovidedExterns _ [] = ()
 noteUnprovidedExterns e (f :: rest) =
   noteGapAt e (findingBinding f) (renderExternFinding f)
   noteUnprovidedExterns e rest
-
--- ── D4 emitter-completeness inventory entry point ───────────────────────────
--- Mirrors emitProgram's setup but turns gap-recording ON, attributes each gap to
--- the top-level binding / impl group being emitted, and SKIPS the `@main` path (a
--- real prelude/compiler module carries no `main`).  Emits every fn-bind, value
--- bind, and impl group; returns the recorded gap events ("<binding>\t<reason>").
--- The emitted LLVM text is discarded by the probe — only the gap log matters.
-export
-emitProgramGaps : EmitInput ->
-  EmitPlan ->
-  CProgram ->
-  Result (List SymbolDefect) (List String)
-emitProgramGaps input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
-  -- `dispGroups = None` resets the (b′)
-  -- groups (see installDispatchState) so a prior emitProgram's routing state can
-  -- never leak into this path.  The TRMC verdict is the plan's, as in emitProgram.
-  let cfg = EmitStateConfig {
-    counter0 = 0,
-    globalsReg0 = initGlobalsRegReady (valBinds groups),
-    gapMode = Record,
-    trmc = plan.trmc,
-    methodResults = plan.methodResults,
-    constructorFacts = plan.constructorFacts,
-    identity = plan.identity,
-    externRequirements = plan.externRequirements,
-    dispGroups = None,
-    implGroups = plan.implGroups,
-    methodTables = plan.methodTables,
-  }
-  let found = unprovidedExterns Record input plan cp
-  let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
-  noteUnprovidedExterns e found
-  emitPreamble e
-  emitFfiDeclares e
-  emitGlobalDecls e (valBinds groups)
-  emitFnsGaps e (fnBinds groups)
-  emitImplsGaps e implEntries
-  emitTopBindsGaps e omEmpty (valBinds groups)
-  match symbolDefectsL e False
-    [] =>
-      map
-        (_ => reverseL !e.gapLog)
-        (finishCheckedText
-          (RecordedGaps !e.excusedCalls)
-          !e.symbols
-          !e.coverage
-          (joinNl
-            (["; mdk-abi-version \{intToString abiVersion}"]
-              ++ siteTrapDeclares e
-              ++ (reverseL !e.buf ++ reverseL !e.lams)
-              ++ siteFileTable e)))
-    defects => Err defects
-
-emitFnsGaps : Emit -> List CBind -> Unit
-emitFnsGaps _ [] = ()
-emitFnsGaps e ((CBind name cs site bid) :: rest) =
-  setGapBind e ("fn " ++ name)
-  setSymOrigin e name site
-  emitFn e (CBind name cs site bid)
-  emitFnsGaps e rest
-
-emitImplsGaps : Emit -> List CImplEntry -> Unit
-emitImplsGaps e _ = emitGroupsGaps e !e.implGroups
-
-emitGroupsGaps : Emit -> List ImplGroup -> Unit
-emitGroupsGaps _ [] = ()
-emitGroupsGaps e (g :: rest) =
-  setGapBind e "impl \{groupMethodOf g}@\{groupTag g}"
-  e.symOrigin := implGroupOrigin g
-  emitGroup e g
-  emitGroupsGaps e rest
-
-emitTopBindsGaps : Emit -> OrdMap (String, LTy) -> List CBind -> Unit
-emitTopBindsGaps _ _ [] = ()
-emitTopBindsGaps e env ((CBind name [CClause [] body] site _) :: rest) =
-  setGapBind e ("val " ++ name)
-  setSymOrigin e name site
-  let (v, ty) = emitExpr e env body
-  emitTopBindsGaps e (omInsert name (v, ty) env) rest
-emitTopBindsGaps e env ((CBind name _ _ _) :: rest) =
-  setGapBind e ("val " ++ name)
-  gapU e "non-nullary / multi-clause value binding"
-  emitTopBindsGaps e env rest
