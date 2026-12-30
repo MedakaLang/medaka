@@ -281,7 +281,7 @@ for block in \
   ioArgsLines floatStrLines charClassRuntimeLines randomFloatRuntimeLines \
   strCodecRuntimeLines charFromCodeRuntimeLines hashFloatRuntimeLines \
   readFileBytesLines writeFileBytesLines; do
-  has_preamble_pin "_plan _files \"$block\" =" || {
+  has_preamble_pin "\"$block\" => " || {
     echo "FAIL WASM-DEMAND-HELPERS: missing planned $block renderer"
     exit 1
   }

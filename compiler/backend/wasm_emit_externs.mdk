@@ -159,8 +159,6 @@ jsffiWrapperW prog imp =
     (jsffiWrapperLines
       (target count =>
         callFnAtW emit (progFnCtx prog).origin CallValueW target count)
-      (target count =>
-        callFnAtW emit (progFnCtx prog).origin CallTailW target count)
       imp
       intTrap
       charTrap

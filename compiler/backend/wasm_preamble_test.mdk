@@ -625,7 +625,6 @@ wrapperDrift params result =
     (jsWrapperUses imp)
     (jsffiWrapperLines
       (n _ => "call $" ++ n)
-      (n _ => "return_call $" ++ n)
       imp
       ["unreachable"]
       ["unreachable"]
