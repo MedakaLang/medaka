@@ -1,0 +1,482 @@
+-- Destination-passing loops: the locals, globals and cell links that a function whose
+-- tail builds a constructor around its own call works with.
+
+import backend.wasm_symbol_names as WN
+import backend.trmc_analysis.{
+  DispGroup(..), SelfRef(..), armBody, clauseBodyOf, ctorTailIsCons,
+  ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts, isCtorTail,
+  lastStmtExpr
+}
+import frontend.ast.{Pat(..), Route(..)}
+import ir.core_ir.{CClause(..), CExpr(..)}
+import support.util.{anyList, contains, joinWith, startsWith}
+import backend.emit_support.{ftPrefix, isFallthroughSentinel}
+import backend.wasm_emit_lines.{indent, symNameW, syntheticLocalName, userFnW}
+import backend.wasm_emit_params.{WParam(..), wParamDecl, wParamId}
+import backend.wasm_emit_prog.{Prog(..), canonFn, fnParamCountW, progFnMemberW}
+import backend.wasm_emit_registry.{globalW, typeNameW}
+import backend.wasm_emit_calls.{CallEndW(..), callFnW}
+import backend.wasm_emit_ctors.{
+  ctorArity, ctorOrdinal, ctorStructName, isCtor, syntheticCtorOrdinal
+}
+
+-- a variable: local/global → get (already (ref eq)); a nullary ctor → its i31 tag;
+-- a top-level fn used as a VALUE → build its closure wrapper struct (code =
+-- $mdk_w_<f>, arity = its param count, env = []) so it can flow through a (ref eq)
+-- slot / be applied indirectly.
+-- a fall-through sentinel var → its lowering.  The labelled sentinel (`ftPrefix` + label, produced by
+-- labelFallthrough in a clause body) → `br <label>`, exiting the clause block to fall
+-- through to the next clause.  The bare sentinel (`fallthroughName`, NOT rewritten — appears only
+-- outside a clause block, e.g. a value-binding body or a context the typechecker proved
+-- exhaustive) → a trap stub `unreachable` (the WasmGC peer of llvm_emit's `call void
+-- @mdk_nonexhaustive_match()`, EMITTER-GAPS.md E3; unlike that call the bare wasm trap
+-- carries no coded message — a clause chain's own terminus does, at
+-- emitClauseChainGo's empty-list arm).  PURE functions of the name — no mutable "current
+-- label" ref, which this lazily-assembled emitter cannot thread reliably (the strings
+-- are forced at final assembly, long after any setRef).
+export
+ftSentinelInstrs : String -> List String
+ftSentinelInstrs x =
+  if startsWith ftPrefix x then
+    ["br " ++ dropPrefix x ftPrefix]
+  else
+    ["unreachable"]
+
+export
+emitFtSentinel : String -> Option (List String)
+emitFtSentinel x =
+  if isFallthroughSentinel x then Some (ftSentinelInstrs x) else None
+
+dropPrefix : String -> String -> String
+dropPrefix s p = stringSlice (stringLength p) (stringLength s) s
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Stage-1 WasmGC self-recursive TMC (destination-passing loop) — WASMGC-TRMC-DESIGN §7
+-- ════════════════════════════════════════════════════════════════════════════
+-- When a top-level non-dict self-recursive define is `trmcEligible` for the self-only
+-- cons/ctor-tail shape (a), we emit the body as a LOOP that conses into a mutable
+-- destination cell instead of issuing the stack-growing recursive call.  The
+-- destination-passing context (the self-ref, arity, the param locals, the loop/exit
+-- labels, the uniform cell struct name + recursive-field index) is carried in a
+-- `FnCtx` of the `Prog` the body is emitted with, so tail descent (emitRefTail / emitDecisionTail) can
+-- redirect its cons/ctor/base leaves without threading a new argument through every arm.
+-- The ENGINE never sees a recursive `call`/`return_call` to the self fn inside the loop
+-- (the decisive "TMC fired" property): a cons/ctor leaf builds a cell, struct.sets it
+-- into the parent's recursive slot, advances the dest, recomputes the self-call args
+-- into the loop's param locals, and `br`s to the loop header.
+-- WTrmcOn self arity pslots ctorSet loopLbl exitLbl — `ctorSet` is the fn's
+-- distinct (ctorName, selfFieldIdx) leaf-ctor pairs in first-seen clause order.
+-- A singleton set emits exactly the historical uniform-ctor code; a MIXED set
+-- (P3, TMC-parity arc — LLVM always handled mixed ctors) additionally tracks
+-- WHICH ctor the current dest cell is in the i32 local $s.tmcdctor.0 (its index
+-- into ctorSet) and link sites dispatch on it (ref.cast to that ctor's struct +
+-- struct.set at its recursive field).
+-- #712: `isBuiltinList` (the 5th field) records whether this fn's cons leaves are
+-- the built-in `h :: t` (→ reserved `$C_Cons`) vs a user ctor named `Cons`
+-- (→ `$CU_Cons`).  Homogeneous per fn, so the base leaf's parent-link
+-- (emitWasmTrmcBase) reads it from here rather than re-deriving from the ctor name.
+-- the loop-local names used by the destination-passing emit.  `$s.tmchead.0` holds the
+-- first cell (the result returned at exit); `$s.tmcdest.0` holds the cell whose recursive
+-- slot the NEXT leaf must fill; `$s.tmcfirst.0` is 1 until the first cell is built.
+-- `$s.tmctemp.<k>` are arg-recompute temps (one per param) so an arg may read an old param
+-- before any slot is overwritten.
+export
+wTrmcHeadL : String
+wTrmcHeadL = "\{syntheticLocalName WN.WTmcHead 0}"
+export
+wTrmcDestL : String
+wTrmcDestL = "\{syntheticLocalName WN.WTmcDest 0}"
+export
+wTrmcFirstL : String
+wTrmcFirstL = "\{syntheticLocalName WN.WTmcFirst 0}"
+export
+wTrmcTempL : Int -> String
+wTrmcTempL k = syntheticLocalName WN.WTmcTemp k
+export
+wTrmcDctorL : String
+wTrmcDctorL = "\{syntheticLocalName WN.WTmcDctor 0}"
+
+-- the function a group-internal edge to member [f] calls: the inner function of the
+-- root or of an entry (never its reset wrapper, which would restart the in-flight
+-- destination), else the member fn itself.
+export
+wDispEdgeTarget : String -> String -> List String -> String -> String
+wDispEdgeTarget root loopLbl entries f =
+  if f == root then
+    loopLbl
+  else if contains f entries then
+    wDispLoopName f
+  else
+    userFnW f
+
+-- Whether a self-recursive loop's leaves lie below [e]: the wrapper arms of
+-- `emitRefTailWrap`, which are the wrappers `trmc_analysis.trmcBodyOk` descends.
+-- A self-call under a wrapper this left out would be a call and not a jump.
+export
+isWTrmcWrapper : CExpr -> Bool
+isWTrmcWrapper (CLet _ _ _ _ | CLetGroup _ _) = True
+isWTrmcWrapper e = isWDispWrapper e
+
+-- Whether a dispatch group's leaves lie below [e]: the wrappers
+-- `trmc_analysis.dispLeavesOk` descends.
+export
+isWDispWrapper : CExpr -> Bool
+isWDispWrapper (CIf _ _ _) = True
+isWDispWrapper (CLet False (PVar _ _ _) _ _) = True
+isWDispWrapper (CLet False PWild _ _) = True
+isWDispWrapper (CBlock _) = True
+isWDispWrapper (CDecision _ _ _) = True
+isWDispWrapper _ = False
+
+-- store `valInstrs` into the CURRENT dest cell's recursive slot.  Singleton
+-- leaf-ctor set: the parent's type is static — exactly the historical uniform
+-- emit.  Mixed set: dispatch on $s.tmcdctor.0 (the parent ctor's set-index) with
+-- an if/else chain; the LAST entry needs no test (the index is exhaustive).
+-- #712: the cons-cell struct id for a TRMC leaf.  A built-in `::` leaf is the
+-- reserved `$C_Cons`; any user ctor keys off its name via ctorStructName (so a user
+-- `Cons` becomes `$CU_Cons`).  A function's TRMC leaves are homogeneous, so one
+-- `isBuiltinList` flag governs both the leaf and its parent link.
+export
+trmcCellStruct : Bool -> String -> String
+trmcCellStruct True _ = "C_Cons"
+trmcCellStruct False ctorName = ctorStructName ctorName
+
+-- the cons-cell tag for a TRMC leaf (#712/S0): the reserved list ordinal for a
+-- built-in `::` leaf, the table (declaration-order) ordinal for a user ctor leaf.
+export
+trmcCellOrdinal : Bool -> Prog -> String -> Int
+trmcCellOrdinal True _ ctorName = syntheticCtorOrdinal ctorName
+trmcCellOrdinal False prog ctorName = ctorOrdinal prog ctorName
+
+export
+wTrmcLinkParent : Prog ->
+  Bool ->
+  List (String, Int) ->
+  List String ->
+  List String
+wTrmcLinkParent prog isBuiltinList [(ctorName, selfIdx)] valInstrs =
+  wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs
+wTrmcLinkParent prog isBuiltinList ctorSet valInstrs =
+  wTrmcLinkChain prog isBuiltinList ctorSet 0 valInstrs
+
+wTrmcLinkOne : Prog -> Bool -> String -> Int -> List String -> List String
+wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs =
+  let cellStruct = trmcCellStruct isBuiltinList ctorName
+  [
+      "local.get " ++ wTrmcDestL,
+      "ref.cast (ref $" ++ typeNameW prog cellStruct ++ ")",
+    ]
+    ++ valInstrs
+    ++ ["struct.set $\{typeNameW prog cellStruct} \{intToString (selfIdx + 1)}"]
+
+wTrmcLinkChain : Prog ->
+  Bool ->
+  List (String, Int) ->
+  Int ->
+  List String ->
+  List String
+wTrmcLinkChain prog isBuiltinList xs0 k0 valInstrs = go xs0 k0
+  where
+    go [] _ = []
+    go [(ctorName, selfIdx)] _ =
+      wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs
+    go ((ctorName, selfIdx) :: rest) k =
+      [
+          "local.get " ++ wTrmcDctorL,
+          "i32.const " ++ intToString k,
+          "i32.eq",
+          "if",
+        ]
+        ++ indent (wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs)
+        ++ ["else"]
+        ++ indent (go rest (k + 1))
+        ++ ["end"]
+
+-- record which ctor the NEW dest cell is (mixed sets only; a singleton set needs
+-- no tracking — the parent type is static).
+export
+wTrmcRecordDctor : List (String, Int) -> String -> List String
+wTrmcRecordDctor [_] _ = []
+wTrmcRecordDctor ctorSet ctorName = [
+  "i32.const " ++ intToString (wTrmcCtorIndex ctorSet ctorName 0),
+  "local.set " ++ wTrmcDctorL,
+]
+
+wTrmcCtorIndex : List (String, Int) -> String -> Int -> Int
+wTrmcCtorIndex [] ctorName _ =
+  panic "`\{ctorName}` ends a list-building loop that does not know it"
+wTrmcCtorIndex ((n, _) :: rest) ctorName k =
+  if n == ctorName then k else wTrmcCtorIndex rest ctorName (k + 1)
+
+-- store each recomputed temp into the matching param slot ($a<i>), left-to-right.
+export
+wTrmcStoreSlots : List String -> List CExpr -> Int -> List String
+wTrmcStoreSlots pslots args base = wTrmcStoreGo pslots args base 0
+
+wTrmcStoreGo : List String -> List CExpr -> Int -> Int -> List String
+wTrmcStoreGo [] _ _ _ = []
+wTrmcStoreGo _ [] _ _ = []
+wTrmcStoreGo (p :: ps) (_ :: as_) base k =
+  [
+      "local.get " ++ wTrmcTempL (base + k),
+      "ref.as_non_null",
+      "local.set $" ++ p,
+    ]
+    ++ wTrmcStoreGo ps as_ base (k + 1)
+
+export
+clauseToPair : CClause -> (List Pat, CExpr)
+clauseToPair (CClause pats body) = (pats, body)
+
+-- the fn's distinct (ctorName, selfFieldIdx) leaf-ctor pairs, in first-seen
+-- clause/leaf order (deterministic).  Cons-tail leaves report ("Cons", 1).
+-- trmcEligible guarantees ≥1 cons/ctor-tail leaf, so the set is never empty;
+-- Axis-A eligibility puts the self-call in the LAST field, so a ctor's selfIdx
+-- is a function of the ctor — dedup by NAME is exact.
+export
+wTrmcCtorSet : Prog ->
+  SelfRef ->
+  Int ->
+  List (List Pat, CExpr) ->
+  List (String, Int)
+wTrmcCtorSet prog self arity pairs =
+  wTrmcDedupCtors
+    (flatMap (pr => wTrmcCtorTailsOf prog self arity (snd pr)) pairs)
+    []
+
+wTrmcDedupCtors : List (String, Int) -> List String -> List (String, Int)
+wTrmcDedupCtors [] _ = []
+wTrmcDedupCtors ((n, i) :: rest) seen =
+  -- Bound: `seen` holds the distinct constructor names of the tail leaves of one function's clauses.
+  -- lint-disable-next-line rule-list-as-set
+  if contains n seen then
+    wTrmcDedupCtors rest seen
+  else
+    (n, i) :: wTrmcDedupCtors rest (n :: seen)
+
+-- The (constructor, recursive field) of each leaf of `wTrmcCtorTailExprs`.
+wTrmcCtorTailsOf : Prog -> SelfRef -> Int -> CExpr -> List (String, Int)
+wTrmcCtorTailsOf prog self arity ex0 =
+  map
+    (ex => (ctorTailName ex, ctorTailSelfIdx ex))
+    (wTrmcCtorTailExprs prog self arity ex0)
+
+-- The cons and constructor leaves of [ex0] whose last field is the self-call:
+-- the leaves `trmc_analysis.trmcBodyHasCons` finds one of, and the ones
+-- `emitRefTail` reaches below the wrappers of `isWTrmcWrapper`.
+wTrmcCtorTailExprs : Prog -> SelfRef -> Int -> CExpr -> List CExpr
+wTrmcCtorTailExprs prog self arity ex0 = go ex0
+  where
+    go (CIf _ t f) = go t ++ go f
+    go (CLet _ _ _ b) = go b
+    go (CLetGroup _ b) = go b
+    go (CBlock stmts) = match lastStmtExpr stmts
+      Some ex => go ex
+      None => []
+    go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
+    go ex =
+      if isCtorTail
+        (c => isCtor prog c)
+        (c => ctorArity prog c)
+        self
+        arity
+        ex then
+        [ex]
+      else
+        []
+
+-- whether an eligible TRMC fn's cons leaves are the built-in `h :: t` (homogeneous
+-- per fn — a fn returns one type).  Governs the cons-cell struct id (#712).
+export
+wTrmcBuildsBuiltinList : Prog -> SelfRef -> Int -> List CClause -> Bool
+wTrmcBuildsBuiltinList prog self arity clauses =
+  anyList
+    ctorTailIsCons
+    (flatMap (c => wTrmcCtorTailExprs prog self arity (clauseBodyOf c)) clauses)
+
+-- ════════════════════════════════════════════════════════════════════════════
+-- Stage-2/3 WasmGC DISPATCH-GRAPH TMC (shape (b′)) — WASMGC-TRMC-DESIGN §7/§11,
+-- BROWSER-STACK-DIAGNOSIS §7 (Stage-3 generalization: pattern-matched roots,
+-- member-targeted multi-cell spine conses, external-entry root selection)
+-- ════════════════════════════════════════════════════════════════════════════
+-- The lexer overflows because each per-token LEAF (`scanLower`/`emit`/…) does
+-- `tok :: scan …`: the cons-target is the single dispatcher `scan`, NOT the leaf
+-- itself, so the LLVM/Stage-1 self-recursive analysis (`isSelfSatApp self`) never
+-- fires across the dispatch boundary.  The cons `scan …` is emitted as a struct.new
+-- ARG → the leaf frame stays live to EOF → V8 stack overflow.
+--
+-- Fix (emitter-only, reuses Stage-1's cons-cell + dest mechanism): identify a "TMC
+-- group" = a set of functions tail-connected under an EXTERNAL-ENTRY root `R`
+-- (`scan`, the layout family's entry), where every tail leaf is either
+--   (1) a base case (no call to a group member), or
+--   (2) a SPINE cons — a peeled chain of 1..N member-free heads bottoming in a
+--       saturated call to ANY group member (the overflow site), or
+--   (3) a saturated tail-call to another group member (a dispatcher OR a
+--       non-spine self-accumulator like the string-interp `acc++` loops).
+-- We then emit `R` as a RESET wrapper that saves and zeroes three module-level dest
+-- globals ($g_tmc_head / $g_tmc_dest / $g_tmc_first), calls an inner `R__loop`, and
+-- restores them,
+-- and we emit every group member with its SPINE cons leaves rewritten to: build each
+-- `Cons` cell with a placeholder tail, link it into $g_tmc_dest (or seed $g_tmc_head
+-- on the first cell), advance the dest, then `return_call` the bottom callee (`$R__loop`
+-- when it is the root — never the reset wrapper — else the member fn itself; a REAL
+-- tail call — the leaf frame dies; no struct.new holds the recursion).  A member's
+-- base leaf closes the dest with its real value and returns $g_tmc_head.  Dispatcher /
+-- self-accumulator tails (case 3) are emitted UNCHANGED (they already `return_call`,
+-- and they never touch the dest globals, which thread through transparently).
+--
+-- This needs NO param-slot recompute loop (unlike Stage-1): the engine's `return_call`
+-- IS the loop.  Soundness rests on every external entry passing through a reset
+-- wrapper: the root's, or one an entry member (dispValidate v4) gets the same way, its
+-- body emitted as `<entry>__disploop` and every group-internal edge to it calling that
+-- inner function.  Every entry, including a re-entry from inside an in-flight spine,
+-- passes through a wrapper, which saves the dest globals, runs its own spine from
+-- zeroed ones, and restores them before returning, so the outer spine resumes linking
+-- where it left off.
+
+-- (`WDispCtx` rides in the `FnCtx` of the `Prog` a body is emitted with, and
+-- `WasmEmit.wDispGroups` carries the detected groups; both live above.)
+
+-- PER-GROUP dest globals (Stage-3): each group root gets its own head/dest/first
+-- triple, so one group's spine build cannot clobber another's — a member's helper
+-- (mid-spine, non-tail) may freely call ANOTHER group's root (e.g. a lexer helper
+-- reaching `join` → `intersperse`): that root resets and threads ITS OWN globals
+-- and returns a closed spine, leaving the in-flight group's dest untouched.
+-- SAME-group re-entry is not excluded by validation: v3 sees only named call heads,
+-- so a member calling back into its own root through a function-typed argument
+-- passes it.  The root wrapper's save/restore of the triple is what makes that safe.
+export
+wDispHeadL : String -> String
+wDispHeadL root = "$" ++ WN.wasmName (WN.WDispatchHead root)
+export
+wDispDestL : String -> String
+wDispDestL root = "$" ++ WN.wasmName (WN.WDispatchDest root)
+export
+wDispFirstL : String -> String
+wDispFirstL root = "$" ++ WN.wasmName (WN.WDispatchFirst root)
+
+-- the inner-loop fn name for a group root `R`: `<R>__disploop`.
+export
+wDispLoopName : String -> String
+wDispLoopName root = WN.wasmName (WN.WGenerated WN.WDispatch root 0)
+
+-- one group's three dest globals (mutable; reset per outer entry by the wrapper).
+-- the names of the globals `wDispGlobalLines` declares, without their `$`
+export
+wDispGlobalNames : DispGroup -> List String
+wDispGlobalNames grp =
+  let root = dispRootOf grp
+  map symNameW [wDispHeadL root, wDispDestL root, wDispFirstL root]
+
+export
+wDispGlobalLines : DispGroup -> List String
+wDispGlobalLines grp =
+  let root = dispRootOf grp
+  [
+    "  (global " ++ wDispHeadL root ++ " (mut (ref null eq)) (ref.null eq))",
+    "  (global " ++ wDispDestL root ++ " (mut (ref null eq)) (ref.null eq))",
+    "  (global " ++ wDispFirstL root ++ " (mut i32) (i32.const 1))",
+  ]
+
+-- The Stage-3 dispatch-graph groups are detected once, by the plan
+-- (`emit_plan.buildEmitPlan`), with the shared detection in
+-- `backend/trmc_analysis.mdk`; both backends route the SAME groups.  The spine
+-- classifier below closes the shared one over `prog`.
+
+-- shared spine classifier, closed over `prog` (detection, validation, and the
+-- leaf emit below all agree on what is — and is not — a spine cons).
+export
+wDispSpineParts : Prog ->
+  (String -> Bool) ->
+  CExpr ->
+  Option (List CExpr, String, List Route, List CExpr)
+wDispSpineParts prog ok e =
+  dispSpineParts
+    (n => canonFn prog n)
+    (n => progFnMemberW prog n)
+    (n => fnParamCountW prog n)
+    ok
+    e
+
+-- (group lookup/accessors are the shared dispGroupOf/dispRootOf/dispMembersOf.)
+export
+wDispIsRoot : DispGroup -> String -> Bool
+wDispIsRoot grp name = dispRootOf grp == name
+
+-- census marker (TMC-parity gate): one deterministic `;; tmc: <fn> <mode>`
+-- comment per TMC decision; test/tmc_census.sh + diff_compiler_tmc_parity.sh
+-- extract these to diff both backends' TMC'd source-function sets.  The name is
+-- census-normalized (leading `mdk_` stripped, so an impl fn reads
+-- `impl_<tag>_<method>` on both backends).
+export
+wTmcMarker : String -> String -> String
+wTmcMarker sym mode =
+  let name =
+    if startsWith "f.impl." sym then
+      "impl." ++ dropPrefix sym "f.impl."
+    else if startsWith "f.default." sym then
+      "default." ++ dropPrefix sym "f.default."
+    else
+      sym
+  "  ;; tmc: \{name} \{mode}"
+
+-- the reset wrapper of the root or an entry `name`, over the ROOT's dest globals:
+-- (func $name (param …) (result (ref eq))
+--   save $g_tmc_head / $g_tmc_dest / $g_tmc_first into locals
+--   i32.const 1  global.set $g_tmc_first
+--   ref.null eq  global.set $g_tmc_head
+--   ref.null eq  global.set $g_tmc_dest
+--   local.get $a0 … call $name__disploop
+--   restore the saved triple, return the result)
+-- A plain `call`, not `return_call`: the restore must run after the spine closes.
+export
+wDispResetWrapper : Prog ->
+  String ->
+  String ->
+  String ->
+  List WParam ->
+  Int ->
+  List String
+wDispResetWrapper prog root name loopName params arity =
+  let sig =
+    "  (func $\{userFnW name}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
+  let locals = [
+    "(local \{syntheticLocalName WN.WDispSavedHead 0} (ref null eq))",
+    "(local \{syntheticLocalName WN.WDispSavedDest 0} (ref null eq))",
+    "(local \{syntheticLocalName WN.WDispSavedFirst 0} i32)",
+    "(local \{syntheticLocalName WN.WDispResult 0} (ref eq))",
+  ]
+  let get = g => globalW prog "global.get" g
+  let set = g => globalW prog "global.set" g
+  let save = [
+    get (wDispHeadL root),
+    "local.set \{syntheticLocalName WN.WDispSavedHead 0}",
+    get (wDispDestL root),
+    "local.set \{syntheticLocalName WN.WDispSavedDest 0}",
+    get (wDispFirstL root),
+    "local.set \{syntheticLocalName WN.WDispSavedFirst 0}",
+  ]
+  let reset = [
+    "i32.const 1",
+    set (wDispFirstL root),
+    "ref.null eq",
+    set (wDispHeadL root),
+    "ref.null eq",
+    set (wDispDestL root),
+  ]
+  let forward =
+    flatMap (p => ["local.get $" ++ wParamId p]) params
+      ++ [
+        callFnW prog CallValueW loopName arity,
+        "local.set \{syntheticLocalName WN.WDispResult 0}",
+      ]
+  let restore = [
+    "local.get \{syntheticLocalName WN.WDispSavedHead 0}",
+    set (wDispHeadL root),
+    "local.get \{syntheticLocalName WN.WDispSavedDest 0}",
+    set (wDispDestL root),
+    "local.get \{syntheticLocalName WN.WDispSavedFirst 0}",
+    set (wDispFirstL root),
+    "local.get \{syntheticLocalName WN.WDispResult 0}",
+  ]
+  [sig] ++ indent (locals ++ save ++ reset ++ forward ++ restore) ++ ["  )"]
