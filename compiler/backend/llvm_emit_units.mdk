@@ -1,0 +1,165 @@
+-- Emitting one module of a program as a unit of its own, and the facts it hands to
+-- the units that use it.
+
+import backend.emit_plan.{EmitPlan}
+import backend.global_plan.{initialisedModules}
+import backend.llvm_emit.{
+  runStrictEmission, unprovidedExterns, noteUnprovidedExterns
+}
+import backend.llvm_emit_impls.{foreignImplKey}
+import backend.llvm_emit_input.{EmitInput}
+import backend.llvm_emit_setup.{programEmitConfig, buildEmitState}
+import backend.llvm_emit_shapes.{fnBinds, valBinds}
+import backend.llvm_emit_sigs.{sigLookup}
+import backend.llvm_emit_state.{GapMode(..), Emit, toldBinding, unitMode}
+import backend.llvm_emit_text.{unitLinkage}
+import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
+import backend.llvm_emit_unit_facts.{ForeignFn(..), UnitFacts, noUnitFacts}
+import backend.llvm_symbols.{SymbolDefect}
+import backend.trmc_analysis.{lengthS, bindName}
+import frontend.ast.{Lit(..), noDeclLoc}
+import ir.core_ir.{
+  CExpr(..), CBind(..), CClause(..), CProgram(..), CImplEntry(..),
+  CImplBody(..), entryKey, entryMethod
+}
+import ir.core_locs.{mapEntryLocs}
+import ir.unit_rows.{binderlessEntry}
+import list.{head}
+import support.ordmap.{omInsert, omLookup, omHasKey, omEmpty}
+import support.util.{reverseL, contains}
+import types.runtime_types.{RuntimeType(..)}
+
+-- What the unit just emitted tells the units after it.
+unitFactsOf : Emit -> EmitPlan -> List CBind -> List CImplEntry -> UnitFacts
+unitFactsOf e plan groups implEntries =
+  let bindings = bindingFactsOf e (toldBinding e.input) groups
+  { bindings |
+    ufSymbols = !e.exported,
+    ufImpls =
+      map
+        implHead
+        (filter
+          (ent =>
+            not
+              (omHasKey
+                (foreignImplKey (entryMethod ent) (entryKey ent))
+                e.foreignImpls))
+          implEntries),
+    ufInits = map (row => row.module) (initialisedModules plan.globalInit),
+  }
+
+-- What the unit just emitted holds of the bindings it hides: the facts a unit
+-- that may name them is lowered against, which is a test sibling of the
+-- unit's module and whatever takes a body from the sibling.  The define of a
+-- hidden binding has the linkage of any other.
+keptFactsOf : Emit -> List CBind -> UnitFacts
+keptFactsOf e groups =
+  let kept = name => unitMode e.input && not (toldBinding e.input name)
+  let bindings = bindingFactsOf e kept groups
+  { bindings | ufSymbols = !e.keptSymbols }
+
+-- The facts of the functions and values of [groups] whose names [told] holds.
+bindingFactsOf : Emit -> (String -> Bool) -> List CBind -> UnitFacts
+bindingFactsOf e told groups = { noUnitFacts |
+  ufFunctions =
+    fold
+      (acc b =>
+        let name = bindName b
+        omInsert
+          name
+          ForeignFn {
+            ffArity = bindClauseArity b,
+            ffSig = foreignSigOf e name,
+            ffRaw = omLookup name !e.rawWorkers,
+            ffFloatClosure = contains name !e.floatClosureFns,
+          }
+          acc)
+      omEmpty
+      (filter
+        (b => not (internalBind e (bindName b)) && told (bindName b))
+        (fnBinds groups)),
+  ufValues =
+    fold
+      (acc b =>
+        let name = bindName b
+        let ty = match omLookup name !e.globalsReg
+          Some (True, known) => known
+          _ => LTInt
+        omInsert name (ty, omLookup name e.globalTys) acc)
+      omEmpty
+      (filter (b => told (bindName b)) (valBinds groups)),
+}
+
+-- whether a unit keeps the function [name] to itself (`unitLinkage`)
+internalBind : Emit -> String -> Bool
+internalBind e name = match e.symbolOrigins
+  Some origins => match omLookup name origins.functions
+    Some origin => unitLinkage e.input origin == "define internal"
+    None => False
+  None => False
+
+foreignSigOf : Emit -> String -> FnSig
+foreignSigOf e name = match sigLookup e name
+  Some sig => sig
+  None => FnSig [] (runtimeLTy RTValue)
+
+bindClauseArity : CBind -> Int
+bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = lengthS pats
+bindClauseArity (CBind _ [] _ _) = 0
+
+-- An impl entry as the units after its own read it: no body, no binder and no
+-- location, so that the text does not change when the lines of its module do.
+implHead : CImplEntry -> CImplEntry
+implHead (CImplEntry method a b (CImplTagged iface head key sym positions pats _)) =
+  unlocatedHead
+    (CImplEntry
+      method
+      a
+      b
+      (CImplTagged iface head key sym positions pats (CLit (LInt 0))))
+implHead (CImplEntry method a b (CImplDefault iface head key sym positions pats _)) =
+  unlocatedHead
+    (CImplEntry
+      method
+      a
+      b
+      (CImplDefault iface head key sym positions pats (CLit (LInt 0))))
+
+unlocatedHead : CImplEntry -> CImplEntry
+unlocatedHead entry = mapEntryLocs (_ => noDeclLoc) (binderlessEntry entry)
+
+-- One unit as emitted.
+public export data UnitEmitted = UnitEmitted {
+  emText : String,
+  -- what it tells the units after it
+  emTold : UnitFacts,
+  -- the facts of the bindings it hides (`keptFactsOf`)
+  emKept : UnitFacts,
+  -- The symbols of the units before it that its text declares, in name order:
+  -- the one way a unit reads a symbol another unit told it of
+  -- (`UnitFacts.ufSymbols`).
+  emDeclared : List String,
+  -- The constructors it read by their type (`Emit.rostersAsked`): every other
+  -- constructor fact is read by a constructor the program names.
+  emRosters : List String,
+}
+
+export
+emitUnit : EmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result (List SymbolDefect) UnitEmitted
+emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts)) =
+  let found = unprovidedExterns Strict input plan cp
+  let cfg = programEmitConfig Strict input plan groups
+  let e = buildEmitState cfg input groups ctorArs ctorTypes implEntries facts
+  noteUnprovidedExterns e found
+  map
+    (text => UnitEmitted {
+      emText = text,
+      emTold = unitFactsOf e plan groups implEntries,
+      emKept = keptFactsOf e groups,
+      emDeclared = reverseL !e.declaredForeign,
+      emRosters = !e.rostersAsked,
+    })
+    (runStrictEmission e input plan groups implEntries)
