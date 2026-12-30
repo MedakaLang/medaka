@@ -676,16 +676,6 @@ freezeModDiags : ModDiags -> ModDiags
 freezeModDiags (mid, (schemes, errs, warns)) =
   (mid, (freezeRows schemes, errs, warns))
 
--- The first [n] rows frozen and the rest kept: for a list whose tail an earlier
--- point already froze.
-export
-freezeNewest : Int -> List ModDiags -> List ModDiags
-freezeNewest n rows
-  | n <= 0 = rows
-  | otherwise = match rows
-    [] => []
-    m :: rest => freezeModDiags m :: freezeNewest (n - 1) rest
-
 -- ── the report of one graph drive ──────────────────────────────────────────
 
 -- The report over a drive's frozen outputs.  `trChecked` is withheld on any

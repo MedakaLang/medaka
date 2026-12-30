@@ -14,7 +14,9 @@ import test.{
   expectNotEqual,
   expectTrue,
 }
-import frontend.exhaust.{OracleAcc, oracleAccEmpty, oracleAccExtend}
+import frontend.exhaust.{
+  buildOracle, OracleAcc, oracleAccEmpty, oracleAccExtend
+}
 import frontend.exhaust_test.{oracleTables}
 import frontend.parser.{parse}
 import support.ordmap.{omKeys}
@@ -38,7 +40,6 @@ import types.tc_state.{
   plainModuleSeed,
   probeGraphCtx,
   raiseToHighWater,
-  seedCheckRun,
   seedCheckRunOver,
   wAll,
   wMark,
@@ -52,6 +53,7 @@ import types.tc_state.{
 }
 import types.publish.{TcDiag(..), Behind(..), tcMsg}
 import types.tc_types.{
+  CheckRunSeed(..),
   ModuleCtx(..),
   Windowed(..),
 }
@@ -63,6 +65,14 @@ import types.scopes as Scopes
 import types.scopes.{ScopeOwner(..)}
 import frontend.ast.{TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
+
+-- The seed over [oracleDecls] taken whole: the model `seedCheckRunOver`, which is given
+-- the same declarations as an accumulator and a front, has to agree with.
+seedCheckRun : List Decl -> CheckRunSeed
+seedCheckRun oracleDecls = CheckRunSeed {
+  crsOracle = buildOracle oracleDecls,
+  crsWarnings = [],
+}
 
 -- A channel as `wNew` would mint it; `wNew` is not exported, and the record's own fields
 -- are the whole of its state.

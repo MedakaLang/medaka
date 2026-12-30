@@ -208,7 +208,6 @@ siteObligation k inner node (PendingEntry name tagRef m encl site loc scope ev) 
 
 -- [inner] is the destination's summary: the method cell's `ecInner` when [e]'s route
 -- ref is a cell's, a fresh one otherwise.  [node] is the tree node the goal is for.
-export
 pushSiteGoal : GraphCtx -> GoalKind -> Ref Inner -> EvId -> PendingEntry -> Unit
 pushSiteGoal gctx k inner node e = pushGoal gctx (siteObligation k inner node e)
 
@@ -1711,23 +1710,6 @@ markNumlitOpTaint mctx m =
           (litLocList lits)
       mctx.mcCells.numlitOpen := IdMap.delete id mctx.mcCells.numlitOpen.value
 
--- #11 soundness (native obligation hole, plain check path): a constrained binding used
--- as a plain EVar (`g = f "hello"`) instantiates its DEFERRED obligations at the call.
--- schemeObligationsRef (always-on, unlike funConstraintsRef) records each binding's
--- (iface, quantified-var-id); here we instantiate TRACKED so each obligation var maps
--- to this call's fresh mono, recorded as a call obligation checked after inference.
--- A binding with no recorded obligations takes the plain instantiate path (identical
--- mono).  Re-checks inferred constraints at every use.
--- #837: [id] is the occurrence's binding id (from a `Global` ERef).  When id /= 0 the
--- lookup keys EXACTLY (x, id) — so a top-level `g`'s use can never pick up a
--- where-helper `g`'s obligations.  id == 0 (a `Local` ERef, an imported EVar, or
--- any non-ERef caller) falls to the bare-name scan — byte-identical to today.
-export
-instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
-instantiateVarTrackedId env x id s =
-  let inst = instantiateVarTrackedWithSubst env x id s
-  inst.mtiBody
-
 export
 instantiateVarTrackedWithSubst : TcEnv ->
   String ->
@@ -2045,7 +2027,6 @@ maybeStandaloneValueMono env name =
         value).svoInstance.mtiBody)
     (standaloneValueBinding env name)
 
-export
 instantiateStandaloneOccurrence : TcEnv ->
   String ->
   String ->

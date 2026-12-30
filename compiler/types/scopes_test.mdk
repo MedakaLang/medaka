@@ -18,7 +18,6 @@ import types.scopes.{
   enclosingDefaultBody,
   freshScope,
   freshScopeStore,
-  givenVisibleFrom,
   openScopeCursor,
   scopeFrame,
   scopeFrameStats,
@@ -27,6 +26,15 @@ import types.scopes.{
   visibleOnChain,
 }
 import support.util.{listLen}
+
+givenVisibleFrom : ScopeStore -> ScopeId -> ScopeId -> Bool
+givenVisibleFrom store useScope0 binderScope = go useScope0
+  where
+    go useScope
+      | useScope == binderScope = True
+      | otherwise = match (scopeFrame store useScope).sfParent
+        Some parent => go parent
+        None => False
 
 copyScopeStore : ScopeStore -> ScopeStore
 copyScopeStore store = ScopeStore {

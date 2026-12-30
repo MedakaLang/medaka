@@ -1029,18 +1029,13 @@ allVarsQuantified mctx goals =
 -- ENTRY POINT 2 of 3 — the METHOD-keyed row selector, read by the two element-dict
 -- route sites AND by the route WORD itself, through `keyForSite`.
 --
--- ── #1182: the admitted declaration is read HERE, from [name] alone ───────────
--- DELIBERATELY NOT A new parameter on this function, and the reason is
--- `ieImplExistsForHead`'s verbatim — its three existence readers move together "by
--- construction rather than by diligence" precisely because the scope is projected
--- inside the one query.  Every caller passes a bare `name : String`; threading
--- `methodIfaceHere name` through them would let selection sites disagree on scope.
--- Reading it here makes that partial move unrepresentable.
+-- The admitted declaration is read here, from [name] alone, and is not a parameter:
+-- were every caller to pass its own `methodIfaceHere name`, two selection sites could
+-- disagree on scope.
 --
--- ONE `omLookup` PER SELECTION, hoisted out of the row scan for the same reason
--- `ieImplExistsForHead` hoists its own ([T-PERF-HUNT]: Medaka is strict, so an in-loop
--- projection is rebuilt once per row).  It follows `selectableHead` because a goal that
--- selects nothing must not pay for the lookup.
+-- One `omLookup` per selection, hoisted out of the row scan (Medaka is strict, so an
+-- in-loop projection is rebuilt once per row).  It follows `selectableHead` because a
+-- goal that selects nothing must not pay for the lookup.
 ieSelectRowByMethod : SiteCtx ->
   ImplEnv ->
   String ->
@@ -1944,7 +1939,6 @@ entailInst sx name m encl useScope _ (EKPredicateOp _ predicate) =
 -- before inst).  [walk] is the walk that reached [goals], before [goals] itself was
 -- entered: a super goal is entered beside it, not below it, and the declared super graph
 -- is acyclic (W1), so it cannot recur on its own.
-export
 superRoutesAt : SiteCtx ->
   IfaceRef ->
   String ->

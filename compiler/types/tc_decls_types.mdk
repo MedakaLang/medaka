@@ -1,5 +1,5 @@
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
--- (`fromAstType`, `fromAstTypeE` and their application, alias-argument, effect-row and
+-- (`fromAstTypeE` and their application, alias-argument, effect-row and
 -- authority-qualifier cases `qualifyByTerms`, with the signature binder sets `SigVars` they read),
 -- the expansion of an applied alias, at conversion and at a written head (`aliasArgBindings`,
 -- `aliasScopeE`, `expandAliasHeadTy`, `substAliasArgs`),
@@ -442,7 +442,6 @@ export
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWritten gctx ls = atomsOfWrittenIn gctx emptySigVars ls
 
-export
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
 atomsOfWrittenIn gctx sv ls = atomsNorm (flatMap (writtenAtoms gctx sv) ls)
 
@@ -2071,10 +2070,6 @@ tailCellsOf etbl (n :: ns) = match lookupAssoc n etbl.svRows
   Some cell => cell :: tailCellsOf etbl ns
   None => tailCellsOf etbl ns
 
-export
-fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
-fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
-
 -- The type [ty] writes, read from its head: a row it leads with is the
 -- caller's to keep (`writtenBindingForce`) and is not part of the type, and a
 -- row anywhere under the head is read by the arrow whose result it leads or
@@ -3258,7 +3253,6 @@ substTyVars sub (TyQual t ns l) = TyQual (substTyVars sub t) ns l
 --     hold a name, a set, axes or `*` keeps the parameter.
 -- A pattern parameter (`Authority L*`) is not in [labels]: its argument is
 -- held to patterns where the cell is bound, which nothing here checks.
-export
 substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
 substAliasArgs labels sub rhs =
   substTyVars sub (fst (mapTyFull (substRowTailsAt labels sub) rhs))

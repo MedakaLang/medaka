@@ -1364,7 +1364,6 @@ firstFieldName ((FieldAssign fn _) :: _) = Some fn
 -- fresh-var allocation is identical to `instantiateRecordOpening` (both call `freshSubst
 -- paramIds`); only the per-field `substMono` trees for UNACCESSED fields are skipped,
 -- and those allocate no fresh tyvars, so tyvar numbering is byte-identical.
-export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared mctx = instantiateRecordAt mctx (sharedAuthority mctx)
 

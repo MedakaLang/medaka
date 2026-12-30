@@ -757,7 +757,6 @@ inferPatConWith env at name scheme pats =
       (foldrFun (fst pr) resultVar)
     (resultVar, snd pr)
 
-export
 inferPatsNode : TcEnv -> List Pat -> (List Mono, List (String, Scheme))
 inferPatsNode _env [] = ([], [])
 inferPatsNode env (p :: ps) =

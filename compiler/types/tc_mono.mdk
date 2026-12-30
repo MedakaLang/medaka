@@ -727,7 +727,6 @@ tconBuiltin n = TCon n OriginBuiltin
 -- same reason and by the same authority as the parser's own
 -- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parser.mdk:2132`) — the tuple
 -- heads sit beside `primitiveTypes` in resolve's `builtinNames`.
-export
 tconTupleHead : Int -> Mono
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
 
@@ -1104,7 +1103,6 @@ substMono gctx subst esub asub t0 = go t0
       TQual inner q => TQual (go inner) (substAuth asub q)
       TAuth q => TAuth (substAuth asub q)
 
-export
 stripEff : Ty -> Ty
 stripEff (TyEffect _ _ t) = t
 stripEff t = t
@@ -1335,12 +1333,6 @@ monoHasArrow t = match normalize t
   TApp a b => monoHasArrow a || monoHasArrow b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
-export
-monoIsTyvarId : Mono -> Int -> Bool
-monoIsTyvarId m id = match normalize m
-  TVar cell => tyvarId cell == id
-  _ => False
-
 -- the head type name of the scrutinee, for the matrix's column-0 oracle: a
 -- TCon/TApp head gives the type name; a tuple has no TCon head, so it maps to a
 -- synthetic per-arity tuple type (mirrors the reference's col0_type).
@@ -1470,7 +1462,6 @@ groupArgUnboundIds members =
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
 -- lacks a variable has no caller that could supply a dictionary at it.
-export
 idsInEveryMember : List Mono -> List Int -> List Int
 idsInEveryMember ([] | [_]) ids = ids
 idsInEveryMember members ids = fold keepIdsIn (dedupI ids) members
@@ -1514,11 +1505,6 @@ patVarsTc = patBoundNames
 export
 patVarsListTc : List Pat -> List String
 patVarsListTc ps = flatMap patVarsTc ps
-
-export
-nthMono : Int -> List Mono -> Option Mono
-nthMono _ [] = None
-nthMono k (x :: rest) = if k <= 0 then Some x else nthMono (k - 1) rest
 
 -- impls_overlap: do two impl head-arg lists share a common instance?  Every
 -- TVar (fresh per impl, so distinct ids) is a unification wildcard with a shared
@@ -1864,7 +1850,6 @@ tyStrictlyMoreSpecificV a b = tySubsumesV b a && not (tySubsumesV a b)
 -- identity (`sameTyConHead`), the rule the use site's `matchStep` and coherence's
 -- `cohStep` apply, so a module-local type never matches an imported type it shares a
 -- spelling with.
-export
 tyStep : Ty -> Ty -> MStep String Ty Ty
 tyStep (TyVar gn) _ = MVar gn
 tyStep (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
@@ -1888,7 +1873,6 @@ tyStep (TyAuth _ _) _ = MOk
 tyStep (TyNamed _ t1 _) s = MKids [(t1, stripTyWrap s)]
 tyStep (TyQual t1 _ _) s = MKids [(t1, stripTyWrap s)]
 
-export
 stripTyWrap : Ty -> Ty
 stripTyWrap (TyEffect _ _ t) = stripTyWrap t
 stripTyWrap (TyConstrained _ t) = stripTyWrap t
@@ -1899,7 +1883,6 @@ stripTyWrap t = t
 -- structural equality of two AST type patterns (rigid; TyVar names must match, type
 -- constructors compare by identity as in `tyStep`).  Rows and authority
 -- terms are transparent here as in `tyStep`, so two bare rows are equal.
-export
 tyStructEq : Ty -> Ty -> Bool
 tyStructEq (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
   sameTyConHead a oa b ob
@@ -2021,7 +2004,6 @@ mergeSubstPreferConcrete acc [] = acc
 mergeSubstPreferConcrete acc ((k, v) :: rest) =
   mergeSubstPreferConcrete (mergeOne acc k v) rest
 
-export
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeOne xs0 k v = go xs0
   where
@@ -2046,7 +2028,7 @@ preferConcrete a b = match headTyconMono a
 -- a↦Int, a↦Bool fails matchEqMono ⇒ None (no false match); a CONSISTENT non-linear
 -- head (`Get (Box Int) Int`, a↦Int twice) still matches (the live canary in
 -- test/eval_typed_fixtures/return_only_param_dispatch.mdk).  The recovered subst
--- is consumed only by key-lookup (fromAstType / paramMonoOf), so dropping the
+-- is consumed only by key-lookup (fromAstTypeE / paramMonoOf), so dropping the
 -- redundant duplicate binding is byte-identical for every previously-accepted
 -- match.
 export
@@ -2144,33 +2126,6 @@ matchStep (TyRow _ _ _) m = match peelQual m
   TEff _ => MOk
   _ => MFail
 
--- the tyvar in [t] whose id is [id], if any (mirrors the reference's
--- find_tvar_in_mono): recovers the enclosing constraint var the body unified into
--- the recursive call's type
-export
-findTvarInMono : Mono -> Int -> Option Mono
-findTvarInMono t id = findTvarN (normalize t) id
-
-findTvarN : Mono -> Int -> Option Mono
-findTvarN (TVar cell) id = if tyvarId cell == id then Some (TVar cell) else None
-findTvarN (TCon _ _) _ = None
--- #1110: a rigid is not a unification variable, so it holds no tyvar id —
--- same `None` the shared `TCon` arm gave.
-findTvarN (TRigid _) _ = None
-findTvarN (TApp a b) id = firstTvar a b id
-findTvarN (TFun a _ b) id = firstTvar a b id
--- An effect row is reachable here as a KRow type-application argument
--- (`TApp con (TEff row)`); a value-level tyvar id is never inside an effect row
--- (its tail is an effvar, a separate namespace), so the answer is None.
-findTvarN (TEff _) _ = None
-findTvarN (TAuth _) _ = None
-findTvarN (TQual a _) id = findTvarInMono a id
-
-firstTvar : Mono -> Mono -> Int -> Option Mono
-firstTvar a b id = match findTvarInMono a id
-  Some m => Some m
-  None => findTvarInMono b id
-
 -- the head node of a left-spine `TApp`, normalizing at each level (the head may
 -- be a TVar linked to a concrete type after unification — normalize follows only
 -- the top link, so recurse through normalize).  Total (every `Mono` has a head)
@@ -2197,7 +2152,7 @@ peelQual t = match normalize t
 -- all") rather than absorbing "a head with no identity yet".
 --
 -- it is not the only `Mono` HEAD PROJECTION, but it is the only `Mono` one on a dispatch
--- path: `goalHeadCon` and the three impl-existence receiver sites use it, and the
+-- path: `goalHeadCon` uses it, and the
 -- name-only consumers use `headTyconNameMono` below.
 --
 -- The pair meant HERE is the SOURCE-TYPE pair — this and `headTyconNameMono`, the
@@ -2285,7 +2240,6 @@ export
 tupleMono : List Mono -> Mono
 tupleMono ts = tupleSpineOf (tconTupleHead (listLen ts)) ts
 
-export
 tupleSpineOf : Mono -> List Mono -> Mono
 tupleSpineOf acc [] = acc
 tupleSpineOf acc (t :: rest) = tupleSpineOf (TApp acc t) rest

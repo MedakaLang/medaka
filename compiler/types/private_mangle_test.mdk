@@ -23,7 +23,6 @@ import types.private_mangle.{
   mangleCtorCollisions,
   mangleUnits,
   mangledName,
-  sanitizeId,
   scopeUnitNames,
 }
 
@@ -499,14 +498,10 @@ test "a declared Cons or Nil is mangled like any other constructor" = expectAll
     expectFalse (isReservedCtor "Nil"),
   ]
 
-test "mangledName and sanitizeId build a legal module-qualified symbol" = expectAll
-  [
-    expectEqual "lib_plain" (sanitizeId "lib.plain"),
-    expectEqual "a_b_c" (sanitizeId "a/b-c"),
-    expectEqual "plain_9" (sanitizeId "plain_9"),
-    expectEqual "m616d6f64__Wid" (mangledName "amod" "Wid"),
-    expectEqual "m6c69622e706c61696e__f" (mangledName "lib.plain" "f"),
-  ]
+test "mangledName builds a legal module-qualified symbol" = expectAll [
+  expectEqual "m616d6f64__Wid" (mangledName "amod" "Wid"),
+  expectEqual "m6c69622e706c61696e__f" (mangledName "lib.plain" "f"),
+]
 
 test "re-exported function resolves to the original definer" =
   expectEqual

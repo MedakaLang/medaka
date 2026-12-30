@@ -1,6 +1,6 @@
 -- tc_scope: name visibility across imports, read off the envelopes: the method-scope ladder (the
 -- own, imported and undecided rungs, admission, the method scheme rows it selects
--- (`admittedRowFor`, `annotateImportedMethodRows`), the dispatch-index and impl-existence reads scoped by it), the
+-- (`admittedRowFor`, `annotateImportedMethodRows`), the dispatch-index reads scoped by it), the
 -- ctor and record scoped views (candidates, overrides, scoped entries), the interface rows an import
 -- makes visible (`importedIfaceRows`) and the interface methods nameable in a module
 -- (`nameableIfaceMethodSet`, `nameableIfaceRows`), the method-alias rewrite before
@@ -32,7 +32,6 @@ import types.tc_types.{
   Windowed(..),
   DeclEnvs,
   GraphCtx,
-  ImplEnv,
   Kind,
   MethodEntry,
   MethodEnv,
@@ -47,10 +46,10 @@ import types.tc_types.{
 }
 import types.tc_env.{
   addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
-  graphAmbigValues, ieImplExistsForHeadOf, ifaceMethodNames, ifaceMethodRows,
-  importedBindings, lookupBinding, lookupCtor, lookupIdxById,
-  lookupMethodRowById, importerMethodRows, importerIfaceIndex, methodPreludeRow,
-  methodRowById, methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
+  graphAmbigValues, ifaceMethodNames, ifaceMethodRows, importedBindings,
+  lookupBinding, lookupCtor, lookupIdxById, lookupMethodRowById,
+  importerMethodRows, importerIfaceIndex, methodPreludeRow, methodRowById,
+  methodRowCanCarry, methodRowCand, methodRowIface, namesToSet,
   carriedMethodNames, originMethodName, reexportedMethodNames, variantNamed,
   selectIfaceRows, lookupHeadRecord
 }
@@ -719,14 +718,6 @@ methodVisibleHere mctx n = match mctx.mcCells.methodScopeCtxRef.value
   Some (_, _, cur) =>
     methodCandsAt n cur mctx.mcGraph.declEnvsRef.value.deMethods
 
--- C5: the dispatch-arg index of an interface method, from the graph-wide map
--- methodDispatchIdxByIdRef (built by checkModuleFullImpl from every interface decl).
--- Ungated, unlike argDispatchOf — standalone-shadow detection must run on the eval path too.
-export
-methodDispatchIdx : ModuleCtx -> String -> Option Int
-methodDispatchIdx mctx name =
-  dispatchIdxScoped mctx name mctx.mcCells.methodDispatchIdxByIdRef.value
-
 -- the dispatch-arg index of an arg-position method, but only when stamping is
 -- enabled (the emit path) — off, every EMethodAt is a return-position site.
 export
@@ -794,31 +785,6 @@ dispatchIdxScoped : ModuleCtx ->
 dispatchIdxScoped mctx name byId = do
   iface <- methodIfaceHere mctx name
   lookupIdxById iface (originMethodName mctx name) byId
-
--- The impl-existence test ranges over the impls in the module's scope, the import
--- closure (`docs/spec/SHADOW-SEMANTICS.md`), never filtered by what the querying module
--- can name.
---
--- The admitted declaration is read here, inside the one query, from `name` alone, so every
--- caller names one population and asks one question.
---
--- The query is scoped to a declaration: the admitted declaration supplies both the
--- receiver argument and the impl
--- query, which asks *"does an `impl` of THAT interface exist at the receiver's head
--- tycon"* — never merely *"does some impl declaring a method spelled `name` exist at
--- that head"*, which would answer True about an impl of a declaration the module
--- cannot even name. This narrows what the query ASKS, never which
--- modules' instances may answer: the env's scope decides that (`DICT-SEMANTICS.md`
--- §8 I5), and `ieHeadRows … env` applies it.
-export
-ieImplExistsForHead : ModuleCtx -> ImplEnv -> String -> HeadKey -> Bool
-ieImplExistsForHead mctx env name hk =
-  -- goal-side key AND the admitted declaration both projected ONCE, here — see
-  -- `headTabOf` for why the goal key is hoisted; the `omLookup` is hoisted for the
-  -- same reason ([T-PERF-HUNT]: Medaka is strict, so an in-loop projection is rebuilt
-  -- once per row).  The scan itself stays the same single linear walk of `ieHeadRows`
-  -- with one more conjunct per row — no rescan, no new bucket.
-  ieImplExistsForHeadOf mctx env name hk (methodAdmissionHere mctx name)
 
 -- The admission `methodIfaceHere` reads, rendered as the word an impl's dispatch entry carries for its
 -- interface (`route_key.ifaceWordOf`, the first field of its canonical route key),
@@ -946,7 +912,6 @@ aliasUseBinding mctx k
 -- local name [prog] itself declares at top level: an own top-level value shadows an
 -- import of the same local name, so that occurrence is the module's declaration and
 -- the import supplies no spelling.
-export
 memberAliasCands : GraphCtx ->
   String ->
   List Decl ->

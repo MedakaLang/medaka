@@ -52,7 +52,8 @@ import types.tc_decls_types.{
   checkDeclaredKinds,
   kindScopeOf,
   checkEffectParams,
-  fromAstType,
+  fromAstTypeE,
+  emptySigVars,
   reqTyToMono,
   kindsEq,
   namedArgTypes,
@@ -61,6 +62,9 @@ import types.tc_decls_types.{
   rowArgNames,
   sigConstraintsOf,
 }
+
+fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
+fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

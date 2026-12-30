@@ -552,8 +552,9 @@ numFloatWord = "core::Num|Float|"
 -- The word must be INJECTIVE over type identities: a type name has no dot, so
 -- the last dot separates the module id from the name, and a word with no dot
 -- is a prelude or builtin type.  It is not an identifier; a backend spells it
--- into a symbol through `private_mangle.injectiveIdent`, never `sanitizeId`,
--- whose many-to-one mapping would merge `a.b.T` with `a_b.T` (#1950's lesson).
+-- into a symbol through `private_mangle.injectiveIdent`: a many-to-one
+-- mapping, such as writing `_` for every other character, would merge `a.b.T` with
+-- `a_b.T`.
 --
 -- >>> typeTagOf (OriginModule "core") "Result"
 -- "Result"

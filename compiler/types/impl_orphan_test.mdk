@@ -7,10 +7,12 @@ import string.{split}
 import test.{Expectation(..), expectEach, expectEqual, fail}
 import test_process.{underRoot}
 import types.impl_orphan.{
-  ImplOwner(..), ImplPlacement(..), builtinImplHome, implPlacement,
-  implPlacementAmong
+  ImplOwner(..), ImplPlacement(..), builtinImplHome, implPlacementAmong
 }
 import types.tc_diag_text.{orphanImplMsg}
+
+implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
+implPlacement = implPlacementAmong (_ => False)
 
 tyIn : String -> String -> Ty
 tyIn m n =

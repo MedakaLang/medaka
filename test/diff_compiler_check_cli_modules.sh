@@ -1668,7 +1668,7 @@ else
 fi
 
 # The type-head word must be injective, not merely module-qualified: `a.b`
-# and `a_b` are two module ids that `sanitizeId` merges, so a word built from
+# and `a_b` are two module ids that writing `_` for `.` merges, so a word built from
 # the sanitized id would send both `T`s to one impl again.  The word is
 # `<module id>.<T>` and a symbol spells it through `injectiveIdent`.
 mkdir -p "$TMP/san/a"

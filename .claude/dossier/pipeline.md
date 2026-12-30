@@ -4,7 +4,7 @@
 reads as a second elaboration path and is false: the prelude-only arm routes a no-import
 file through the degenerate 1-module list `[(rootId, decls)]`, and every arm of
 `exampleEnv` reaches `elaborateModules` — the doctest arm through the 1-module wrapper
-`elaborateOne`, the prop and `test "…"` arms through `prepareSingle`.
+`elaborateOneFacts`, the prop and `test "…"` arms through `prepareSingle`.
 
 What the no-import arm actually carries is a residual **flatten** — the prelude is
 concatenated into the user's decl list rather than being a node — which is why it must

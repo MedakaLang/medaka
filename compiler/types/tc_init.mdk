@@ -226,7 +226,6 @@ public export data InitViolation =
 
 -- The rules over every initialised value node (not a function, an impl, `main` or a
 -- constrained nullary binding), purity before cycles for each.
-export
 checkInitRules : InitInputs -> InitGraph -> List InitViolation
 checkInitRules inputs g0 =
   let g = atNodes g0
@@ -320,8 +319,7 @@ rulesOver inputs g values reads reach =
   let evaluates = readsAtInit reads readers
   let violations =
     flatMap
-      (n =>
-        purityViolation inputs n ++ cycleViolation reach evaluates labels n)
+      (n => purityViolation inputs n ++ cycleViolation reach evaluates labels n)
       values
   match reach
     Some r => joinCycles r violations
@@ -870,7 +868,6 @@ localMethodNames (_ :: rest) acc = localMethodNames rest acc
 -- ── the graph ────────────────────────────────────────────────────────────────
 
 -- The initialisation graph of a module's declarations: every node, with its mentions.
-export
 initGraphOf : InitInputs -> InitGraph
 initGraphOf = graphBy (w defaults _ raw => walkNodes w defaults 0 raw [])
 

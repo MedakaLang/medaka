@@ -464,8 +464,7 @@ ceRowInClosure closure cur row =
 -- a member OUT of this sequence re-orders every accumulated diagnostic after it.
 -- The super-impl check reads stage K too, taking [cycCe] and [cycIe] at the same ordinal.
 -- Both envs must be built over the same population: `deImpls` scoped to the reading
--- module (`ieScopedFor`) on the Module arm, `buildFlatImplEnv` of the one list the Flat
--- callers hand `cycCe`'s peer.
+-- module (`ieScopedFor`).
 -- Coherence reads stage K too, so this helper carries TWO `IE`s for the same reason it
 -- carries two `CE`s — [cohIe] is the env over the population [cohDecls] names (the USER
 -- boundary, trap #5) and [cycIe] is built over the module's scoped population.  They are the
@@ -699,7 +698,7 @@ addMethodRows mctx decls rows known = MethodRowUniverse {
 -- The module's `ModuleCtx` is minted here, before anything else runs, and returned
 -- beside the bindings: the driver continues from it.  [gctx] is the drive's graph
 -- record, which the driver passes (the previous record's `mcGraph`).  [runSeed] is its
--- match oracle and warnings (`seedCheckRun`); a driver that does not seed
+-- match oracle and warnings (`seedCheckRunOver`); a driver that does not seed
 -- (`cmCheckWorker`, the core passes) passes the previous record's (`checkRunResidue`).
 export
 checkBodyImpl : GraphCtx ->
@@ -817,11 +816,10 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
     ieScopedFor mid envs envs.deImpls
   let moduleImplUniv = ieUniverse scopedImpls
   -- Stash the impl universe the RESIDUAL REDUCER entails against (`residualPredsOf`, called
-  -- from each generalizing group's close).  This is NOT a third source: it is the SAME two
-  -- arm-gated sources the end-of-body obligation checkers consume — `buildImplUniverse prog`
-  -- on Flat, and the `IE` view on Module (which carries this module's own impls, its
-  -- ordinal being in the env's scope).  Built ONCE per module rather than per
-  -- group: rebuilding it inside the reducer would be O(decls) per SCC, i.e. quadratic.
+  -- from each generalizing group's close).  It is the view the end-of-body obligation
+  -- checkers consume, and carries this module's own impls (its ordinal is in the env's
+  -- scope).  Built once per module: rebuilding it inside the reducer would be O(decls)
+  -- per SCC, i.e. quadratic.
   mctx.mcCells.residualUnivRef := moduleImplUniv
   -- A name the module's scope binds to a value at rungs 2 to 5 is that value
   -- wherever it is written (docs/spec/SHADOW-SEMANTICS.md L5): it is no shadow,
@@ -829,20 +827,11 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   let classOf = scopeClassIn gctx mid
   let methodBound n = classOf n /= ScopeValue
   let sigs = sigsOf prog
-  -- Impl existence is read from ONE table, `bodyImplEnvRef`, seeded just below from the
-  -- module's scoped env (`ieImplExistsForHead`).  Do not add a prefix-keyed existence table
-  -- here: a cumulative TOPOLOGICAL PREFIX disagrees with S2's impl universe, which is the
-  -- import closure, so an importer shadow whose receiver's impl sat in a topologically later
-  -- module would answer "no impl" and call the standalone — a located reject became exit 0
-  -- printing a `Box` pointer fed to `n + 1`, discriminated by the order of two `import`
-  -- lines.  One substrate, one decision.
-  -- `bodyImplEnvRef` holds the impl population seated on `IE`'s shape, on BOTH arms: one ref,
-  -- so every reader has one substrate rather than an arm gate (see `buildFlatImplEnv` for the
-  -- measured hazard on a path where `IE` is empty).  Its readers are the three selection
-  -- legs, the route word and the shadow existence reads.  Derive the set:
-  -- `grep -n bodyImplEnvRef compiler/types/*.mdk`.
-  -- The Module arm is a pointer copy of the env `buildDeclEnvs` already built; it
-  -- deliberately does NOT re-derive, for the reason `moduleImplUniv` gives above.
+  -- Which impls exist is read from one table, `bodyImplEnvRef`: the env `buildDeclEnvs`
+  -- built, scoped to this module.  Do not add a prefix-keyed existence table here: a
+  -- cumulative topological prefix disagrees with S2's impl universe, which is the import
+  -- closure, so an impl in a topologically later module would be missed and the answer
+  -- would depend on the order of two `import` lines.
   mctx.mcCells.bodyImplEnvRef := scopedImpls
   -- Pre-inference ref setup (all pure/independent of the register+globalS block below,
   -- so order-safe): restore the cross-module dict accumulators `freshModuleCtx` just wiped.
@@ -859,7 +848,7 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
       (declTopFnNames prog0 ++ omKeys moduleSeed.msImportedNames)
   mctx.mcCells.standaloneValuesRef := namesToSet valueBound omEmpty
   -- #1351: the per-module copy of the identity-keyed dispatch-index universe, read by
-  -- `methodDispatchIdx` through `dispatchIdxScoped`.  Its bare-name peer was retired at L5.
+  -- `admittedReceiverMono` (`tc_shadow`).
   mctx.mcCells.methodDispatchIdxByIdRef :=
     gctx.crossRun.universeMethodDispatchIdxByIdRef.value
   -- The declared-prefix sidecar rides the IDS table — every
@@ -3730,7 +3719,7 @@ definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 
 -- ── per-module ISOLATED diagnostics (the analyzeProject typecheck stage) ────
 -- Like checkModuleFull but ALSO harvests THIS module's type diagnostics: it shares the
--- flat paths' seeding via `seedCheckRun` (matchOracle/matchWarnings)
+-- flat paths' seeding via `seedCheckRunOver` (matchOracle/matchWarnings)
 -- and runs coherence over the module's OWN decls, while keeping the
 -- module ISOLATED — only
 -- PUBLIC schemes/data of earlier modules are seeded (via seedVars/oracleAcc), so a
@@ -3738,7 +3727,7 @@ definerRowsOf rows = map (e => (fst e, fst (snd e))) rows
 -- flat prefix-concat diagnostics path had).  checkModuleFull calls `freshModuleCtx`,
 -- which clears typeErrors at module start, so the post-call typeErrors snapshot is
 -- exactly this module's contribution; matchWarnings starts from the seed's empty list
--- (`seedCheckRun`).  Returns (own value schemes, errs, warns) so the
+-- (`seedCheckRunOver`).  Returns (own value schemes, errs, warns) so the
 -- driver can thread accV/oracleAcc exactly as foldModules does.
 --
 -- Precondition: this is per-module, and the Module path consults the
@@ -4057,7 +4046,6 @@ ifaceMethodSlotKeys (_ :: rest) = ifaceMethodSlotKeys rest
 -- resolved discriminating-argument monos — the multi-module analogue of
 -- the shared `resolveArgStamps`; an unresolvable case stays RNone (arg-tag fallback).  A goal a
 -- given of the site's scopes states routes RDict (`givenFor`).
-export
 elabModuleStamp : ModuleCtx ->
   String ->
   List (String, Scheme) ->
@@ -4319,7 +4307,6 @@ tailDeclFaults declared d =
 -- Whether the graph declares [i], which resolve stamped on an occurrence spelled
 -- [n], and whether the module being checked types [n] from that declaration.  A
 -- drive with no mark sets declares everything.
-export
 globalStanding : ModuleCtx -> String -> Ident -> GlobalStanding
 globalStanding mctx =
   let declared = match mctx.mcGraph.markSetsRef.value

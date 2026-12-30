@@ -167,7 +167,6 @@ slotsGivenWithin gctx outer scope =
   flatMap (i => map (g => g.geSlot) (givensOfScope gctx i)) inner
 
 -- The one write to the given store.
-export
 pushGiven : GraphCtx ->
   GivenProvenance ->
   PredicateSlot ->

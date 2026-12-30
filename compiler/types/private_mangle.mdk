@@ -13,16 +13,11 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- arity-compatible types) — and equally bites any EXPORTED pair that happens to
 -- share a name.
 --
--- FIX — universal mangling: EVERY top-level FUNCTION binding (in core + every
--- module) is renamed to a module-qualified unique symbol `<mid>__<name>`, and
--- EVERY reference is rewritten IMPORT-AWARE to its resolved origin module's
--- mangled name.  Collisions are then avoided FOR MODULE IDS THAT DON'T COLLIDE
--- under `sanitizeId`'s mapping — NOT impossible by construction: `sanitizeId`
--- maps every non-`[A-Za-z0-9_]` char (including the loader's own `.` module-id
--- separator) to `_`, so a flat module `lib_plain.mdk` (id lib_plain) and a
--- nested module `lib/plain.mdk` (id `lib.plain`) sanitize to the identical
--- string and produce the identical `@mdk_<sym>` symbol for a same-named export
--- — a real, measured collision, not a hypothetical one. See #1677 (open).
+-- FIX — universal mangling: every top-level function binding (in core + every
+-- module) is renamed to a module-qualified unique symbol, written `<mid>__<name>`
+-- below, and every reference is rewritten import-aware to its resolved origin
+-- module's mangled name.  The module half of the symbol is an injective encoding of
+-- the module id (`mangledName`), so two modules' symbols never collide.
 --
 -- IMPORT-AWARE RESOLUTION is the crux.  For a (non-shadowed) reference to bare
 -- name `n` in unit `mid` we must know WHICH module's definition it binds:
@@ -81,13 +76,8 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 -- ctor is renamed `<owningMid>__<ctor>` at its DEFINITION (DData variant /
 -- DNewtype con) AND at every USE site (EVar construct, PCon / PRec match,
 -- ERecordCreate, EVariantUpdate), import-aware (a `import M.{T(..)}` maps T's ctors
--- to `<M>__<ctor>`).  Collisions are then avoided FOR MODULE IDS THAT DON'T COLLIDE
--- under `sanitizeId`'s mapping — NOT impossible by construction; this reuses the same
--- `mangledName`/`sanitizeId` as the function path above, so it is presumed equally
--- exposed to the same non-injective-id collision (presumed, not independently
--- reproduced — see #1677, routed to #1319 as owed follow-up). Where ids don't collide,
--- the per-site owning module comes from the importing unit's scope, so construct and
--- match always agree.  The gates diff OUTPUT, so a consistent ctor rename is invisible.
+-- to `<M>__<ctor>`).  The per-site owning module comes from the importing unit's
+-- scope, so construct and match always agree.  The gates diff OUTPUT, so a consistent ctor rename is invisible.
 --
 -- This runs PER UNIT, AFTER elaborateModules and over the trees it produced (#2809):
 -- elaboration reads the import structure the mangler does not rewrite (a `DUse` member
@@ -629,7 +619,6 @@ collisionEntry renamed (key, target)
 -- so each `export import` reads a surface already built.  Core's surface is
 -- `coreExports` and never enters `known`. Re-exported core names come from
 -- the explicit core surface passed to `buildExports`.
-export
 unitSurfaces : List (String, List Decl) -> List (String, ModuleExports)
 unitSurfaces units = surfacesGo (coreExportsOf units) omEmpty units
 
@@ -1318,19 +1307,6 @@ mangledName : String -> String -> String
 mangledName mid name = encodePair mid name
 
 export
-sanitizeId : String -> String
-sanitizeId s = sanitizeGo (stringToChars s) 0 []
-
-sanitizeGo : Array Char -> Int -> List String -> String
-sanitizeGo cs i acc =
-  if i >= arrayLength cs then
-    joinWith "" (reverseL acc)
-  else
-    let c = charToStr (arrayGetUnsafe i cs)
-    let c2 = if safeChar c then c else "_"
-    sanitizeGo cs (i + 1) (c2 :: acc)
-
-export
 safeChar : String -> Bool
 safeChar c =
   c >= "a" && c <= "z"
@@ -1338,20 +1314,17 @@ safeChar c =
     || c >= "0" && c <= "9"
     || c == "_"
 
--- #1950: encode an ARBITRARY String as a legal emitted identifier, INJECTIVELY.
--- This is the ONE definition of that encoding: `core_ir_lower.stampImplSymbols`
--- calls it to spell every impl symbol, and both backends read that stamp, so they
--- and the injectivity guard cannot drift apart about what symbol was emitted.
+-- Encode an arbitrary String as a legal emitted identifier, injectively.  This is the
+-- one definition of that encoding: `core_ir_lower.stampImplSymbols` calls it to spell
+-- every impl symbol, and both backends read that stamp, so they and the injectivity
+-- guard cannot drift apart about what symbol was emitted.
 --
--- ⚠️ It is NOT `sanitizeId`, and must never be reimplemented as a wrapper over it.
--- `sanitizeId` is MANY-TO-ONE — everything outside [A-Za-z0-9_] becomes `_` — which
--- is exactly #1950: the canonical impl keys `main::Sz|(Q A_B C)|` and
--- `main::Sz|(Q A B_C)|` both sanitize to `main__Sz__Q_A_B_C__`, so two DISTINCT
--- impls of one method were minted under one symbol (`run` answered correctly,
--- `build` died at clang with a raw `invalid redefinition of function`).
+-- Writing `_` for every character outside [A-Za-z0-9_] would not do: the distinct impl
+-- keys `main::Sz|(Q A_B C)|` and `main::Sz|(Q A B_C)|` would share the symbol
+-- `main__Sz__Q_A_B_C__`, and clang refuses the redefinition.
 --
--- The encoding is two branches with DISJOINT IMAGES, which is what makes it
--- injective on all of `String` and not merely on the keys we happen to mint today:
+-- The encoding is two branches with disjoint images, which is what makes it injective
+-- on all of `String` and not only on the keys that are minted:
 --   * a string already spelled only in [A-Za-z0-9_] that does NOT start with the
 --     two-character marker `zZ` maps to ITSELF.  That covers every prelude and
 --     builtin head tag (`Int`, `List`, `__tuple2__`), so their symbols read as

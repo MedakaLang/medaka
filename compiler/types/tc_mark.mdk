@@ -659,7 +659,6 @@ argRwOf mc dn onDict granted = ArgRw mc.mcRp dn mc.mcAn onDict granted
 -- Mark the declarations of one module that are not binding groups (impl, default,
 -- prop and test bodies) with the module's final dict-name set.  Binding
 -- groups were marked on the schedule (`markGroupClauses`) and are left alone.
-export
 markTailDecls : ModuleCtx ->
   MarkCtx ->
   OrdMap Unit ->
@@ -982,7 +981,6 @@ markGroupClauses mm env members grouped =
     grouped
     members
 
-export
 mapGroupClauses : ((List Pat, Expr) -> (List Pat, Expr)) ->
   List String ->
   OrdMap (List (List Pat, Expr)) ->
@@ -1072,7 +1070,6 @@ placeholderMonoOf callee placeholders = match lookupAssoc callee placeholders
 -- `funDefs` collects clauses from but this walk passes through would drop those
 -- clauses' marks from the returned tree without a panic (the reverse direction
 -- panics in `popMarkedClause`).
-export
 rebuildGroupDecls : OrdMap (List (List Pat, Expr)) -> List Decl -> List Decl
 rebuildGroupDecls grouped prog = go omEmpty [] prog
   where
@@ -1231,7 +1228,6 @@ aliasesMarked rows marked =
 -- nameable in `core`, so no `core.mdk` occurrence is one of its method occurrences.
 -- Same fail-OPEN guard as `methodMarkCtx`: an absent graph index leaves the sets
 -- unfiltered rather than emptying them.
-export
 moduleMarkCtx : GraphCtx -> MarkSets -> String -> List Decl -> MarkCtx
 moduleMarkCtx gctx ms mid prog =
   let candidates = methodMarkCtx gctx ms mid prog

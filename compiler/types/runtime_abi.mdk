@@ -6,7 +6,6 @@ import types.repr.{ppTy}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omLookup}
 import support.util.{listLen, escStr, joinWith, sentinelExternName}
 
-export
 runtimeAbiIndex : OrdMap CallableShape
 runtimeAbiIndex = omFromPairs runtimeAbiRows omEmpty
 

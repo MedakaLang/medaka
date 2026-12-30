@@ -31,12 +31,12 @@ import fs.{walkFiles}
 import test_process.{underRoot}
 import types.module_interface_sexp.{
   ModuleSection(..), SectionReader, decodeModuleFileGated,
-  decodeModuleFileGatedWith, decodeModuleSectionGated,
+  decodeModuleFileGatedWith, decodeModuleSectionGatedWith,
   decodeModuleSectionGatedWith, decodeModuleSectionCarriedWith,
   encodeModuleFile, encodeModuleFileCarrying, factsFileCodec,
   factsFileCodecReading, factsSectionReader, fullSectionReader, keyDifference,
-  moduleFormatVersion, readModuleFileKey, sectionBody, sectionLine, diagNode,
-  interfaceNode, joinsNode
+  moduleFormatVersion, readModuleFileKeyWith, sectionBody, sectionLine,
+  diagNode, interfaceNode, joinsNode
 }
 import types.effect_domain.{Param(..)}
 import types.effect_rows.{Atom, atomWith, builtinLabel}
@@ -46,6 +46,24 @@ import types.interface_sexp_test.{withBadTyvarId}
 import types.publish.{PubScheme, TcDiag(..), Behind(..), ppPubScheme}
 import types.runtime_types.{BinderRow(..), RuntimeType}
 import types.tc_types.{MethodGrant(..), PublishedInvocationView(..)}
+
+-- The key a file's header claims, read off that line alone: the version and the
+-- header's shape are checked, the digest and the sections are not.
+readModuleFileKey : String -> Result InterfaceFault FileKey
+readModuleFileKey = readModuleFileKeyWith factsFileCodec
+
+-- The writer's high-water and the one interface of the file valid under a join
+-- [holds] accepts, read over the receiver's in-process [receiver] key once [gate]
+-- has found the header's key fresh; `None` when no section lists such a join.  The
+-- order is `decodeModuleFileGated`'s, but the index is the one digest checked
+-- before the choice, and only the chosen section is hashed and decoded.
+decodeModuleSectionGated : (FileKey -> Option String) ->
+  (List (List Atom) -> Bool) ->
+  ModuleKey ->
+  String ->
+  Result InterfaceFault (Int, Option ModuleInterface)
+decodeModuleSectionGated =
+  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 

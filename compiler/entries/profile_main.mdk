@@ -535,7 +535,7 @@ wasmStage on True _outputs runtimeDecls live cprog declsOp =
 
 -- typecheck: HM inference over desugared runtime + core ++ target
 
--- elaborate: install* dict-route table builders + elaborateOne (dict-route stamping)
+-- elaborate: install* dict-route table builders + elaborateOneFacts (dict-route stamping)
 
 -- dce: dead-code filter over the elaborated program (reachable-name closure)
 

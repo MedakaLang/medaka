@@ -1738,7 +1738,6 @@ graphCoherenceConflict mctx =
 -- True for a DImpl whose head types carry NO type variable (a monomorphic receiver like
 -- `Eq Outer` / `Debug (List Int)`); False for a parametric head (`Eq (List a)`) and every
 -- non-impl decl (which contributes no impl body regardless).
-export
 implHeadGround : Decl -> Bool
 implHeadGround (DAttrib _ d) = implHeadGround d
 implHeadGround (DImpl { tys, ... }) = isEmptyL (flatMap tyVarNames tys)
@@ -1748,7 +1747,6 @@ implHeadGround _ = False
 -- receiver like `Eq (List a)`); False for a ground head and every non-impl decl.  The
 -- exact complement of implHeadGround over DImpl decls, so the two filters partition the
 -- impls without double-inferring any (and both skip non-impl decls).
-export
 implHeadParametric : Decl -> Bool
 implHeadParametric (DAttrib _ d) = implHeadParametric d
 implHeadParametric (DImpl { tys, ... }) = isNonEmptyL (flatMap tyVarNames tys)
@@ -1840,7 +1838,6 @@ inferDefaultClauses env iface sig mname xs0 = go xs0
 -- infer each impl-with-`requires`' return-position method bodies; the interface
 -- method declarations come from the identity-keyed ClassEnv row at [cur].
 -- Each impl is inferred at the span `locatedImpls` paired it with.
-export
 inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
 inferImplBodies env ce cur xs0 = go xs0
   where
@@ -1995,7 +1992,6 @@ derivingTypeLoc (DNewtype { newtypeNameLoc, ... }) = newtypeNameLoc
 derivingTypeLoc _ = None
 
 -- `Some` for an impl, holding its interface name's span.
-export
 implDeclLoc : Decl -> Option (Option Loc)
 implDeclLoc (DAttrib _ d) = implDeclLoc d
 implDeclLoc (DImpl { implSource, ... }) = Some (implIfaceLoc implSource)

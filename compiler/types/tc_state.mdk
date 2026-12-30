@@ -1,5 +1,5 @@
 -- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
--- check-run and module seed mints `seedCheckRun` and `plainModuleSeed`, and the span carries
+-- check-run and module seed mints `seedCheckRunOver` and `plainModuleSeed`, and the span carries
 -- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process interners cell and
 -- its high-water carries to and from a graph run (`raiseToHighWater`, `noteHighWater`), and the
 -- `Windowed` channel ops.
@@ -40,7 +40,7 @@ import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
+import frontend.exhaust.{OracleAcc, buildOracleOver, builtinOracle}
 import hash_map as HM
 import support.name_index.{niEmpty}
 import support.ordmap.{omEmpty, omKeys}
@@ -69,21 +69,6 @@ checkRunResidue : ModuleCtx -> CheckRunSeed
 checkRunResidue m = CheckRunSeed {
   crsOracle = m.mcCells.matchOracle.value,
   crsWarnings = m.mcCells.matchWarnings.value,
-}
-
--- #415 item 1: the seeding PREAMBLE every runtime-seeded entry point runs before its
--- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
--- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
--- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
--- oracle over its own decls FIRST, then the drive's accumulated public data decls, through
--- `seedCheckRunOver` — see the P0-9 note there, that order is load-bearing).
--- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
--- warnings list.
-export
-seedCheckRun : List Decl -> CheckRunSeed
-seedCheckRun oracleDecls = CheckRunSeed {
-  crsOracle = buildOracle oracleDecls,
-  crsWarnings = [],
 }
 
 -- `seedCheckRun (front ++ ds)`, where [acc] is `oracleAccExtend` applied to the
@@ -123,11 +108,10 @@ enterStampCtx saved ctx =
 -- and are seeded by the core pass.
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
---     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
---     boolean existence reads read the module-scoped `bodyImplEnvRef` instead
---     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
---     universe for that test -- see `docs/spec/SHADOW-SEMANTICS.md`'s
---     closure-vs-prefix distinction.)
+--     (Do not add an impl key-bucket accumulator beside this list: which impls exist
+--     is read from the module-scoped `bodyImplEnvRef`, and a cumulative topological
+--     prefix is the wrong universe for that test -- see
+--     `docs/spec/SHADOW-SEMANTICS.md`'s closure-vs-prefix distinction.)
 --   * interface name -> REQUIRED-method names, read via checkImplCompletenessMap's
 --     ceRequiredAt lookup on CE (typecheck.mdk:23989/6924). Interface names are
 --     NOT globally unique across modules (only within one) -- the correction,
@@ -461,7 +445,7 @@ noteHighWater gctx =
   lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value r.tyvarCounter.value
   lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value r.effvarCounter.value
 
--- A test probe's graph record: every field fresh, as a process's first record.
+-- A graph record outside any drive: every field fresh, as a process's first record.
 export
 probeGraphCtx : Unit -> GraphCtx
 probeGraphCtx _ = initialGraphCtx builtinCtors (freshGraphRun ())
@@ -769,7 +753,6 @@ mctxAtIfSome : Option Loc -> ModuleCtx -> ModuleCtx
 mctxAtIfSome None mctx = mctx
 mctxAtIfSome loc mctx = mctxAt loc mctx
 
-export
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAt loc dyn =
   if sameSpan loc dyn.dcModule.mcLoc then
@@ -1205,7 +1188,6 @@ export
 defaultReceiverOrdinal : Int
 defaultReceiverOrdinal = -1
 
-export
 emptyImplUniverse : ImplUniverse
 emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 

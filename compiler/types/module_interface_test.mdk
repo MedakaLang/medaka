@@ -22,8 +22,9 @@ import list.{filter, drop, take, sort, indexed, zip}
 import support.ordmap.{OrdMap, omEmpty, omFromPairs, omKeys, omLookup}
 import types.module_interface.{
   ModuleInterface(..), FrozenExport(..), ModuleKey(..), FileKey(..),
-  fileKeyText, fileKeysOf, applyModuleInterface, applyModuleTrees,
-  currentModuleInterfaces, retainModuleInterfaces, seedModuleInterfaces
+  fileKeyText, fileKeysFromDigests, ModuleSource, applyModuleInterface,
+  applyModuleTrees, currentModuleInterfaces, retainModuleInterfaces,
+  seedModuleInterfaces
 }
 import types.module_tree_ids.{treeIdProblem}
 import types.module_tree_sexp.{encodeTreePayload, decodeTreePayload}
@@ -57,6 +58,27 @@ import types.typecheck.{
   elaborateModulesChainReport
 }
 import support.util.{joinNl, contains, dedup, filterList}
+
+-- The file key of each module, given the digest function, the format version, the
+-- two prelude digests and the compiler identity once, and the loaded modules in load
+-- order.  An import is read from the keys already made, so a module reaching
+-- another that loads after it, or none, takes no digest for it, as the prelude
+-- takes none.  The digest must be a cryptographic hash of its text, because a
+-- weak one would let an edited import hide; callers pass
+-- `types.interface_frame.sha256Hex`.
+fileKeysOf : (String -> String) ->
+  Int ->
+  List String ->
+  String ->
+  List ModuleSource ->
+  List FileKey
+fileKeysOf digest format prelude compiler modules =
+  fileKeysFromDigests
+    digest
+    format
+    prelude
+    compiler
+    (map ((mid, src, imports) => (mid, digest src, imports)) modules)
 
 -- ── fixtures ────────────────────────────────────────────────────────────────
 

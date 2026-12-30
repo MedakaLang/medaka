@@ -25,7 +25,6 @@ import test.{expectEqual, expectNotEqual, expectTrue}
 import types.registry.{
   HeadKey(..),
   headA,
-  regInsertCheckedK,
   headU,
   headZ,
   identIfaceFooM,
@@ -114,9 +113,6 @@ identKeys idents = joinWith "" (map identKey idents)
 
 regKeyTabs : RegKey -> List TabKey
 regKeyTabs (RegKey keys _) = keys
-
-regInsertChecked : Ident -> v -> Registry v -> (Registry v, Bool)
-regInsertChecked ident v r = regInsertCheckedK (regKeyOf ident) v r
 
 -- Same order caveat as `regEntries`.
 regKeys : Registry v -> List RegKey
@@ -403,19 +399,6 @@ test "identity tuples are ordered and their rendering concatenates" =
       identKeys [identTypeFooM, identTypeBarM]
         == identKey identTypeFooM ++ identKey identTypeBarM,
       identKeys [identTypeFooM] == identKey identTypeFooM,
-    ]
-
--- `regInsertChecked`'s overwrite signal fires both ways.
-test "regInsertChecked reports overwrite and freshness" =
-  expectEqual
-    [True, False]
-    [
-      snd
-        (regInsertChecked
-          identTypeFooM
-          99
-          (regInsert identTypeFooM 1 regEmpty)),
-      snd (regInsertChecked identTypeFooM 99 regEmpty),
     ]
 
 -- ── F4: `regEntries` hands back the ORIGINAL identities ────────────────────

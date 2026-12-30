@@ -8,7 +8,7 @@
 -- `recordNegatedLitRange`), literal inference (`inferNumLit`) and the classes of open
 -- literals (`recordNumlitLoc`, `markNumlitOpTaint`), the method-occurrence
 -- obligation (`mkMethodOccObl`), variable instantiation
--- (`instantiateVarTrackedId`) and the ordinary-return probes
+-- (`instantiateVarTrackedWithSubst`) and the ordinary-return probes
 -- (`methodReturnResolutionMutationProbe`, `methodReturnTemplatePresenceProbe`).  Each test
 -- builds the module record, environment and graph it reads; none reaches the inference
 -- recursion.  `typecheck_test` drives `cellGoalInnerAliasing` (defined here), which reads the
@@ -87,7 +87,7 @@ import types.tc_occurrence.{
   freshEvId,
   ifaceMethodSchemeRows,
   inferNumLit,
-  instantiateVarTrackedId,
+  instantiateVarTrackedWithSubst,
   isGrantOnlyEv,
   markNumlitOpTaint,
   methodConstraintNames,
@@ -237,6 +237,12 @@ import types.repr.{
 import types.tc_occurrence.{
   recordSite,
 }
+
+-- The type one use of [x], bound at id [id], is given.
+instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
+instantiateVarTrackedId env x id s =
+  let inst = instantiateVarTrackedWithSubst env x id s
+  inst.mtiBody
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

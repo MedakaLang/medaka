@@ -4,9 +4,14 @@ import test.{Expectation, expectAll, expectEqual}
 import frontend.ast.{EffParamTy(..)}
 import types.effect_authority.{Authority(..), Authvar(..), plainBinder}
 import types.effect_domain.{Param(..)}
+import types.capability_policy.{manifestAllowed}
+import types.capability_manifest.{
+  CapabilityManifest(..), EntryKey(..), InvocationProtocol(..),
+  ManifestRequest(..)
+}
+import types.manifest_publish.{freezeAtoms}
 import types.effect_policy.{
-  PolicyVerdict(..), buildCallGraph, policyRefusals, viaChain, CallGraph,
-  EffectTable
+  PolicyVerdict(..), buildCallGraph, viaChain, CallGraph, EffectTable
 }
 import types.effect_rows.{Atom(..), EffLabel(..), atomBuiltin, atomLabel}
 import types.effect_param_decode.{atomOfLabel}
@@ -16,6 +21,25 @@ import list.{drop, take, sort}
 import support.ordmap.{omEmpty, omFromNames, omFromPairs, omLookup}
 import frontend.desugar.{desugar}
 import frontend.parser.{parse}
+
+-- The verdict of [policy] over [atoms], through the judgment a whole manifest gets.
+policyRefusals : List (String, Param) ->
+  List Atom ->
+  List (String, EffParamTy) ->
+  PolicyVerdict
+policyRefusals domains atoms policy =
+  manifestAllowed
+    domains
+    CapabilityManifest {
+      request = ManifestRequest {
+        entry = EntryKey { moduleId = "", binding = "probe" },
+        protocol = HostInvocation,
+      },
+      atoms = freezeAtoms domains atoms,
+      unanswered = [],
+      answered = [],
+    }
+    policy
 
 -- The effect domains before any drive registered one: what no-drive callers read.
 noDomains : List (String, Param)

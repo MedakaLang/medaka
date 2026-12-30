@@ -82,7 +82,7 @@ public export data Mono =
   --     (`dispHeadTab`) and the emitted route word, and eval and the core IR's
   --     constructor-to-type table spell a value's type the same way.  The word
   --     is injective over type identities; a backend escapes it into a symbol
-  --     with `injectiveIdent`, never the many-to-one `sanitizeId`.
+  --     with `injectiveIdent`, never by replacing its characters with `_`.
   --
   -- SO A LEDGERED RETEST IS STILL NOT AN IDENTITY COMPARISON, AND PROMOTING
   -- ONE AS A TIDY-UP STILL CHANGES ACCEPTANCE — that is exactly what A-2.2b did
@@ -482,7 +482,6 @@ contextText classes residuals =
 
 -- Each residual as `lower <= upper`, under the naming context the body was
 -- rendered in, so a binder reads the same on both sides of `=>`.
-export
 renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
 renderResiduals ctx cnt residual =
   sortUniqS
@@ -659,7 +658,6 @@ nameOf ctx cnt id = match typeNameOf id !ctx
 -- authority takes its binder's own name (`ppAuthvarName`), so a letter handed
 -- out later must skip it, or `<Net a | a>` would name two variables one way.
 -- `e` is an effect variable's (`effectNameOf`), whichever of the two is met first.
-export
 assignName : Ref TypeNames -> Ref Int -> Int -> String
 assignName ctx cnt id = go ()
   where
@@ -730,7 +728,6 @@ ppAuthArg ctx cnt q = match authNorm q
 
 -- `T @p` outside an arrow domain (an arrow domain renders as the named
 -- argument `(p : T)` in `ppFun`, the form a signature writes).
-export
 ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
 ppQual ctx cnt prec inner q
   | authIsTop q = ppGo ctx cnt prec inner
@@ -759,7 +756,6 @@ ppAuthority ctx cnt q =
 -- A signature binder's own name where it has one and is not already taken by
 -- a different variable in this context; otherwise a letter from a private
 -- namespace, as an effect variable takes one.
-export
 ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
 ppAuthvarName ctx cnt cell =
   let key = authvarId cell + 2000000
@@ -777,7 +773,6 @@ ppAuthvarName ctx cnt cell =
 -- Render a row sitting in type-argument position (the `e` of `Async e a`).  Bare
 -- open tail → the row var's name (reads `Async e a`); labels → `<IO>`/`<IO | e>`;
 -- closed empty → `<>`.
-export
 ppEffArg : Ref TypeNames -> Ref Int -> EffRow -> String
 ppEffArg ctx cnt r = match effrowNorm r
   EffRow labels tail =>
@@ -820,13 +815,11 @@ ppEffArgFmt l t
   | t == "" = "<" ++ l ++ ">"
   | otherwise = "<\{l} | \{t}>"
 
-export
 ppVar : Ref TypeNames -> Ref Int -> Ref Tyvar -> String
 ppVar ctx cnt cell = match !cell
   Unbound id _ => nameOf ctx cnt id
   Link _ => "_"
 
-export
 ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
 ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
   -- a fully-saturated `__tupleN__` spine renders back to surface `(e1, …, eN)`
@@ -836,7 +829,6 @@ ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
     let sb = ppGo ctx cnt 3 b
     wrapIf (prec > 2) "\{sa} \{sb}"
 
-export
 ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppFun ctx cnt prec a eff b =
   let sa = ppDomain ctx cnt a
@@ -892,7 +884,6 @@ ppEach ctx cnt prec xs0 = go xs0
       let s = ppGo ctx cnt prec t
       s :: go ts
 
-export
 wrapIf : Bool -> String -> String
 wrapIf True s = "(" ++ s ++ ")"
 wrapIf False s = s
@@ -959,14 +950,12 @@ export
 tupleTagArity : String -> Option Int
 tupleTagArity n = if startsWith "__tuple" n then tupleTagArityGo n 2 else None
 
-export
 tupleTagArityGo : String -> Int -> Option Int
 tupleTagArityGo n k
   | k > 32 = None
   | tupleHeadTagTc k == n = Some k
   | otherwise = tupleTagArityGo n (k + 1)
 
-export
 commaStr : Int -> String
 commaStr n = if n <= 0 then "" else "," ++ commaStr (n - 1)
 
@@ -1035,13 +1024,11 @@ ppEffAtomTy : EffAtomTy -> String
 ppEffAtomTy a = effAtomSurface escStr a
 
 -- single constraint: no outer parens; multiple: wrap in parens (mirrors OCaml)
-export
 ppConstraints : List Constraint -> String
 ppConstraints [c] = ppConstraint c
 ppConstraints cs = "(" ++ joinWith ", " (map ppConstraint cs) ++ ")"
 
 -- argument of `->`: wrap TyFun (prec>=1) but not TyApp (prec<2)
-export
 ppTyFunArg : Ty -> String
 ppTyFunArg (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyFunArg t = ppTy t
@@ -1055,7 +1042,6 @@ ppTyAtom (TyApp a b) = "(" ++ ppTy (TyApp a b) ++ ")"
 ppTyAtom (t@(TyQual _ _ _)) = "(\{ppTy t})"
 ppTyAtom t = ppTy t
 
-export
 ppConstraint : Constraint -> String
 ppConstraint (Constraint { constraintHead = iface, constraintArgs = [] }) =
   iface

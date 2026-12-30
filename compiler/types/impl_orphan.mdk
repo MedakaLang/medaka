@@ -37,7 +37,6 @@ public export data ImplPlacement =
 
 -- The stdlib module that carries a builtin type's impls, `None` when it is the
 -- prelude.  The name is for the diagnostic; ownership is `ImplOwner`'s.
-export
 builtinTypeHome : String -> Option String
 builtinTypeHome "U8" = Some "u8"
 builtinTypeHome "U16" = Some "u16"
@@ -105,11 +104,7 @@ ifaceHome (IfaceRef { irName, irOrigin }) = match originHome irName irOrigin
   Some h => [h]
   None => []
 
-export
-implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
-implPlacement = implPlacementAmong (_ => False)
-
--- `implPlacement` for a module that is one increment of a module: [increment]
+-- Where an impl sits in a module that is one increment of a module: [increment]
 -- holds of the id of each other increment, whose declarations are the owner's.
 export
 implPlacementAmong : (String -> Bool) ->

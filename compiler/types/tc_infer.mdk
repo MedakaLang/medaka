@@ -440,7 +440,7 @@ infer _env (ELit l) = litType l
 infer env (ENumLit n ev _) = inferNumLit env n ev
 infer env (EWideLit hi lo ev lx) = inferWideLit env hi lo ev lx
 infer env (EVar x) = inferVar env x
--- A stamped reference threads its binding id to instantiateVarTrackedId so
+-- A stamped reference threads its binding id to instantiateVarTrackedWithSubst so
 -- obligation lookup keys by (name, id).
 infer env (ERef x r) = inferRef env x r
 infer env (EApp f x) = inferAppExpr env f x
@@ -1851,7 +1851,6 @@ inferVarSchemeId env x id s = match lookupMethodRow env x
 -- The span of an application's outermost argument (Bite 3): peel any ELoc
 -- wrapper on the `EApp` head, then read the argument Expr's span (an unwrapped
 -- argument included).  Non-EApp shapes (never passed as `appExpr`) return None.
-export
 appArgLoc : Expr -> Option Loc
 appArgLoc (ELoc _ e) = appArgLoc e
 appArgLoc (EApp _ x) = exprSpanLoc x
@@ -3821,7 +3820,7 @@ processLetGroup env binds =
   -- generalization then orphans, Int defaulting quietly satisfies it, and a
   -- scheme-var instantiation sails through check into an eval panic / native
   -- SEGFAULT.  Register the group
-  -- exactly as processSCC does; instantiateVarTrackedId's per-use re-recording
+  -- exactly as processSCC does; instantiateVarTrackedWithSubst's per-use re-recording
   -- then feeds the same call-obligation window every checker reads.  Name
   -- collisions across bodies are safe: the obligation ids are the scheme's own
   -- quantified ids, and substMonos skips entries whose ids a different scheme's

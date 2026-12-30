@@ -1169,7 +1169,6 @@ indexRowEqCheck mctx _ _ l1 l2 =
 -- SOUNDNESS (Phase 146): an open row (an inference-synthesized arrow, i.e. a
 -- concrete value's latent effect) meeting a closed bound — its own labels must
 -- not exceed the bound, else they escape.  [escaping] = open labels \ bound.
-export
 effectLeakCheck : ModuleCtx -> List Atom -> List Atom -> Unit
 effectLeakCheck mctx escaping bound =
   effectLeakIn mctx mctx.mcCells.currentFn.value escaping bound
@@ -3663,7 +3662,7 @@ xmodVecObl s v
 -- map each (iface, scheme-var-id VECTOR) through the instantiation subst to this
 -- call's monos, pushing ONE joint obligation per predicate onto the call channel
 -- (`Windowed UObligation`).  [originId] is the occurrence's own #837 binding
--- id (threaded from instantiateVarTrackedId's [id] — the binding this re-instantiation
+-- id (threaded from instantiateVarTrackedWithSubst's [id] — the binding this re-instantiation
 -- was deferred by; 0 = anchorless), stored on the record so a later increment (I2) can
 -- read it without a second migration.  If ANY id is absent from the subst (shouldn't
 -- happen for a quantified var) the whole predicate is skipped — a partial vector would

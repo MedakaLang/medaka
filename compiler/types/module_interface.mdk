@@ -157,28 +157,6 @@ fileKeyText k =
 -- of its direct imports.
 export type ModuleSource = (String, String, List String)
 
--- The file key of each module, given the digest function, the format version, the
--- two prelude digests and the compiler identity once, and the loaded modules in load
--- order.  An import is read from the keys already made, so a module reaching
--- another that loads after it, or none, takes no digest for it, as the prelude
--- takes none.  The digest must be a cryptographic hash of its text, because a
--- weak one would let an edited import hide; callers pass
--- `types.interface_frame.sha256Hex`.
-export
-fileKeysOf : (String -> String) ->
-  Int ->
-  List String ->
-  String ->
-  List ModuleSource ->
-  List FileKey
-fileKeysOf digest format prelude compiler modules =
-  fileKeysFromDigests
-    digest
-    format
-    prelude
-    compiler
-    (map ((mid, src, imports) => (mid, digest src, imports)) modules)
-
 -- Each row carries the digest of the exact source loaded for that module.
 export
 fileKeysFromDigests : (String -> String) ->

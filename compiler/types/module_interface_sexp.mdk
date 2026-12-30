@@ -371,7 +371,6 @@ export
 encodeModuleFile : FileKey -> Int -> List ModuleSection -> String
 encodeModuleFile = encodeModuleFileWith factsFileCodec
 
-export
 encodeModuleFileWith : ModuleFileCodec ->
   FileKey ->
   Int ->
@@ -739,12 +738,6 @@ keyDifference expected k
 headerFieldCount : Int
 headerFieldCount = 8
 
--- The key a file's header claims, read off that line alone: the version and the
--- header's shape are checked, the digest and the sections are not.
-export
-readModuleFileKey : String -> Result InterfaceFault FileKey
-readModuleFileKey = readModuleFileKeyWith factsFileCodec
-
 export
 readModuleFileKeyWith : ModuleFileCodec ->
   String ->
@@ -940,20 +933,6 @@ decodeModuleFileGatedWith codec gate receiver text = do
   _ <- readCarried carried rest
   sections <- traverse (readSection codec receiver rest) entries
   Ok (high, sections)
-
--- The writer's high-water and the one interface of the file valid under a join
--- [holds] accepts, read over the receiver's in-process [receiver] key once [gate]
--- has found the header's key fresh; `None` when no section lists such a join.  The
--- order is `decodeModuleFileGated`'s, but the index is the one digest checked
--- before the choice, and only the chosen section is hashed and decoded.
-export
-decodeModuleSectionGated : (FileKey -> Option String) ->
-  (List (List Atom) -> Bool) ->
-  ModuleKey ->
-  String ->
-  Result InterfaceFault (Int, Option ModuleInterface)
-decodeModuleSectionGated =
-  decodeModuleSectionGatedWith (factsFileCodecReading fullSectionReader)
 
 export
 decodeModuleSectionGatedWith : ModuleFileCodec ->

@@ -5710,7 +5710,7 @@ test "a local literal is defaulted at its own boundary and checks" =
 
 -- ── the method-return solver, the discharge memo and the route stamps through one check ──
 
--- `elaborateOne`'s decls beside the evidence table of the drive that built them.
+-- `elaborateOneFacts`'s decls beside the evidence table of the drive that built them.
 elaborateOneEvidence : DriveInputs ->
   List Decl ->
   List Decl ->

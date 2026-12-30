@@ -23,7 +23,7 @@ import types.tc_solve_check.{
   numConstrainedIds,
   funSlotTableAfterPass,
   goalPredsOver,
-  predicateSlotTableWithoutArgs,
+  predicateSlotRowWithoutArgs,
   predicateSlotView,
   setFunConstraintEntry,
   setFunPredicateSlots,
@@ -43,6 +43,10 @@ import types.tc_mono.{monoTyvarIds, peelQual, tyvarId}
 import types.tc_solve.{ifaceRefBare}
 import types.tc_solve_check.{inferredPredicateSlots}
 import types.tc_state.{initialModuleCtx, probeGraphCtx}
+
+predicateSlotTableWithoutArgs : List (a, List PredicateSlot) ->
+  List (a, List PredicateSlot)
+predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 

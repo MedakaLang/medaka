@@ -506,7 +506,6 @@ ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 -- deliberately NOT spelled `ifaceRefBare ""`: that name is the residual worklist for a
 -- goal whose identity is UNRECOVERABLE, and "no interface at all" is a different fact
 -- that must not pollute the grep.
-export
 ifaceRefNone : IfaceRef
 ifaceRefNone = IfaceRef { irName = "", irOrigin = OriginUnresolved }
 
@@ -643,7 +642,6 @@ solvedOnWalk mctx walk iface args solve =
 -- effect variable it minted is in the types [monosOf] reads off the result.  A second
 -- run would mint fresh ones in their place.  Variables minted only to test a unification
 -- do not reach the result.
-export
 solvedReusably : ModuleCtx -> (a -> List Mono) -> (Unit -> a) -> (Bool, a)
 solvedReusably mctx monosOf act =
   let marks = mintMarks mctx.mcGraph

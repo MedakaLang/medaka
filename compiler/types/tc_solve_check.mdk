@@ -314,7 +314,6 @@ import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
 import map as IdMap
 
-export
 predicateSlotView : PredicateSlot -> (CSlot, List Mono)
 predicateSlotView s = match s.psBoundIds
   [] =>
@@ -326,11 +325,6 @@ predicateSlotView s = match s.psBoundIds
     },
     predicateSlotKnownArgs s.psArgs,
   )
-
-export
-predicateSlotTableWithoutArgs : List (a, List PredicateSlot) ->
-  List (a, List PredicateSlot)
-predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 
 -- Project a `UObligation` to the tuple `(iface, argument vector, loc)` that the many
 -- downstream consumers (registerLocalScheme/registerSchemeObligations/
@@ -529,7 +523,6 @@ stripFront n (e :: rest)
 -- made.  Two predicates kept apart there can become one type later, when inference
 -- solves a row or an authority they mention; the binding then keeps two slots for it,
 -- and a second dedup on one side only would leave the sides counting differently.
-export
 dedupPredicateSlots : List PredicateSlot -> List PredicateSlot
 dedupPredicateSlots slots =
   dedupBy (s => cslotVecKey (predicateSlotView s)) slots
@@ -2944,7 +2937,6 @@ checkReqOne sx univ walk iface args loc scope
 -- goal's is (EFFECTS-SEMANTICS §6.9), and its context and its supers' are
 -- walked.  A goal over type variables alone is its own residual: no instance
 -- reduces it, a blanket one included.
-export
 holdReducedGoal : SiteCtx ->
   ImplUniverse ->
   ReqWalk ->

@@ -224,7 +224,6 @@ tabKeyRender (TkBare ns name) = lenKey4 (nsTag ns) "bare" "" name
 -- calls.  Injective on its own: each element contributes exactly four
 -- netstrings, on BOTH `TabKey` arms, so a stream of `4n` netstrings decodes to
 -- exactly one list.
-export
 tabKeys : List TabKey -> String
 tabKeys keys = joinWith "" (map tabKeyRender keys)
 
@@ -271,13 +270,6 @@ ordKey n = lenKey "\{n}"
 --     through `headTyconTy`/`headTyconMono`, and those projections answer
 --     `TkBare` on the flat path for exactly the reason A-2.3 gives. Keying them
 --     by `Ident` alone is not merely lossy, it is unconstructible.
---
--- ⚠️ THE TWO UNITS LANDED SEPARATELY AND THEIR MINTS ARE A UNION, NOT A CHOICE.
--- A-2.4 (#1270) contributed `regKeyTabAt`; A-2.2b (#1274) contributed
--- `regKeyNTab` and `regKeyNTabAt`; `git`'s conflict puts all three in ONE hunk,
--- so "take either side" would have deleted a mint that has live callers. All
--- three are below. Whoever holds the next conflict in this block owes the same
--- discipline — union the mints, reconcile the prose.
 --
 -- The widening is answer-preserving for identity-bearing keys: `regKeyOf`,
 -- `regKeyN`, `regKeyAt` and `regKeyNAt` still take `Ident`s and wrap them in
@@ -345,19 +337,6 @@ regKeyTabAt key slot = RegKey [key] [slot]
 export
 regKeyNTab : List TabKey -> RegKey
 regKeyNTab keys = RegKey keys []
-
--- The `TabKey` peer of `regKeyNAt` — an identity TUPLE plus ordinals, which is
--- what a key over a whole ARGUMENT VECTOR needs: the ordinal block carries the
--- vector's arity and the indices of the positions the identity block came
--- from, so two vectors differing only in WHICH position is absent stay apart
--- (#607). `checkCallObligationsU`'s dedup key is the first user.
-export
-regKeyNTabAt : List TabKey -> List Int -> RegKey
-regKeyNTabAt keys ords = RegKey keys ords
-
-export
-regKeyOrdinals : RegKey -> List Int
-regKeyOrdinals (RegKey _ ords) = ords
 
 -- OPAQUE, exactly as `identKey` is. The leading key-count netstring is what
 -- makes the identity block and the ordinal block unambiguously separable
@@ -458,14 +437,8 @@ export
 regLookupK : RegKey -> Registry v -> Option v
 regLookupK k (Registry m) = bucketsGet k m
 
-export
 regLookup : Ident -> Registry v -> Option v
 regLookup ident r = regLookupK (regKeyOf ident) r
-
-export
-regInsertCheckedK : RegKey -> v -> Registry v -> (Registry v, Bool)
-regInsertCheckedK k v (Registry m) =
-  (Registry (bucketsUpdate k (_ => v) m), isSome (bucketsGet k m))
 
 -- NOT `fst (regInsertCheckedK …)`: that form did the `has` tree walk
 -- and threw the answer away. The overwrite signal costs a lookup, so the
@@ -477,7 +450,6 @@ regInsertK k v (Registry m) = Registry (bucketsUpdate k (_ => v) m)
 regInsert : Ident -> v -> Registry v -> Registry v
 regInsert ident v r = regInsertK (regKeyOf ident) v r
 
-export
 regDeleteK : RegKey -> Registry v -> Registry v
 regDeleteK k (Registry m) = Registry (bucketsDelete k m)
 
@@ -490,7 +462,6 @@ regDelete ident r = regDeleteK (regKeyOf ident) r
 regEntries : Registry v -> List (RegKey, v)
 regEntries (Registry m) = bucketsEntries m
 
-export
 regSize : Registry v -> Int
 regSize (Registry m) = bucketsSize m
 
@@ -498,12 +469,10 @@ regSize (Registry m) = bucketsSize m
 -- enumerates the alias table, computes a cyclic set, then rebuilds the table
 -- without those entries. The predicate takes the whole `(key, value)` pair
 -- so it drops straight into `filterList`'s shape, matching the existing site.
-export
 regFilter : ((RegKey, v) -> Bool) -> Registry v -> Registry v
 regFilter p (Registry m) = regFromEntries (filterList p (bucketsUnordered m))
 
 -- Last entry wins on a duplicate key, matching `regInsert`.
-export
 regFromEntries : List (RegKey, v) -> Registry v
 regFromEntries entries = regFromEntriesGo entries regEmpty
 
@@ -516,7 +485,6 @@ regFromEntriesGo ((k, v) :: rest) acc =
 -- copies whole tables between the two in both directions). RIGHT-BIASED: an
 -- entry in `newer` wins over the same key in `older`, which is what a
 -- last-write-wins table's copy has always meant.
-export
 regMerge : Registry v -> Registry v -> Registry v
 regMerge older (Registry newer) =
   regFromEntriesGo (bucketsUnordered newer) older
@@ -638,7 +606,6 @@ sregSize (SetRegistry m) = bucketsSize m
 sregKeys : SetRegistry -> List RegKey
 sregKeys (SetRegistry m) = map fst (bucketsEntries m)
 
-export
 sregMerge : SetRegistry -> SetRegistry -> SetRegistry
 sregMerge older newer = sregMergeGo (sregKeys newer) older
 
@@ -796,7 +763,6 @@ tabKeysEq _ _ = False
 -- so a prepend still shadows, which is the overlay ordering
 -- the registration of interface parameter kinds relies on (a module's own decls are registered as a
 -- FRONT overlay over the accumulated universe).
-export
 lookupReg : RegKey -> List (RegKey, v) -> Option v
 lookupReg _ [] = None
 lookupReg k ((k2, v) :: rest) =
@@ -922,7 +888,6 @@ headKeyOfCon origin name = HkDecl (tabKeyOf NsType origin name)
 -- same-named types share a name (#1397).  Dispatch keys read `headKeyTag`
 -- below, and `grep -nw headKeyName compiler/types/typecheck.mdk` prints
 -- nothing.
-export
 headKeyName : HeadKey -> String
 headKeyName (HkDecl k) = tabKeyName k
 headKeyName (HkRigid name) = name

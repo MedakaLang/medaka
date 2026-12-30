@@ -161,7 +161,7 @@ isMainTypeSig _ = False
 -- Medaka identifier can never begin with a digit, so no user declaration — top
 -- level, interface method, or local — can be spelled this way, which is what
 -- makes a reference to it uncapturable rather than merely unlikely to be
--- captured.  (`sanitizeId` is applied to the MODULE id, not the name, so this
+-- captured.  (`mangledName` encodes the MODULE id and keeps the name, so this
 -- reaches the backends verbatim as the tail of `mdk_<core>__0autoprintln`;
 -- digits are legal there, unlike `#`/`$`.)
 export

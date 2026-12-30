@@ -95,16 +95,6 @@ freshScope store parent level moduleId owner =
   store.ssNext := i + 1
   sid
 
-export
-givenVisibleFrom : ScopeStore -> ScopeId -> ScopeId -> Bool
-givenVisibleFrom store useScope0 binderScope = go useScope0
-  where
-    go useScope
-      | useScope == binderScope = True
-      | otherwise = match (scopeFrame store useScope).sfParent
-        Some parent => go parent
-        None => False
-
 -- `givenVisibleFrom` with the use site's side read once: the ordinals of the use
 -- scope and each of its ancestors, innermost first.  A scan testing many givens
 -- against one use site walks the parent chain once instead of once per given.
@@ -133,18 +123,6 @@ enclosingDefaultBody store sid =
     _ => match frame.sfParent
       Some parent => enclosingDefaultBody store parent
       None => None
-
--- The nearest enclosing scope that is not a local binding's or an annotation's own: the
--- scope whose binder owns the enclosing declaration's dictionary parameters.
-export
-declarationScope : ScopeStore -> ScopeId -> ScopeId
-declarationScope store sid =
-  let frame = scopeFrame store sid
-  match frame.sfOwner
-    LocalBindingOwner _ | AnnotationOwner => match frame.sfParent
-      Some parent => declarationScope store parent
-      None => sid
-    _ => sid
 
 export
 binderAt : ScopeId -> Int -> EvidenceBinderId

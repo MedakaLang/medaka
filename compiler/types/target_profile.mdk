@@ -62,7 +62,6 @@ grantsLabel p label = any (g => fst g == label) (profileGrants p)
 -- Can a program performing this label run under the profile?  `IO` is the
 -- join of the host labels the profile grants (`ioJoinGrants`), so it is
 -- reached exactly when that join is non-empty.
-export
 reachesLabel : TargetProfile -> String -> Bool
 reachesLabel p "IO" = isNonEmptyL (ioJoinGrants (Some p))
 reachesLabel p label = grantsLabel p label

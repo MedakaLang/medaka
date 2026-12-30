@@ -915,7 +915,6 @@ constraintVarNamesTy (TyConstrained cs t) =
 constraintVarNamesTy (TyEffect _ _ t) = constraintVarNamesTy t
 constraintVarNamesTy _ = []
 
-export
 constraintArgVarNames : Constraint -> List String
 constraintArgVarNames (Constraint { constraintArgs = tys }) =
   flatMap tyVarNames tys
@@ -1354,7 +1353,6 @@ binderIsPattern gctx domains pats n = match lookupAssoc n domains
   Some None => False
   None => contains n pats
 
-export
 dedupBinders : List (String, Param) ->
   List (String, Param) ->
   List (String, Param)
@@ -2036,7 +2034,6 @@ export
 constraintIface : Constraint -> String
 constraintIface (Constraint { constraintHead = n }) = n
 
-export
 constraintVarNames : Constraint -> List String
 constraintVarNames (Constraint { constraintArgs = args }) =
   flatMap tyVarNames args
@@ -2597,7 +2594,6 @@ loadDataUniverse mctx mid =
       (_ => aliasTable [])
       (omLookup mid mctx.mcGraph.declEnvsRef.value.deAliasesBefore)
 
-export
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 graphAliasRow (DAttrib _ d) = graphAliasRow d
 graphAliasRow (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) =

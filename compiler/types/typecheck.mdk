@@ -39,7 +39,7 @@
 -- including inferred constraints and names selected through aliases.
 --
 -- Single-file consumers are one-module projections of the same graph driver. There
--- is no second stamper order; `checkOne*` and `elaborateOne`
+-- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
 import types.invocation_basis.{
@@ -594,29 +594,15 @@ bindingGrantArity o _ sch =
   if o.doGrantsEnabled then listLen (grantOrder sch) else 0
 
 -- ── 1-module wrapper over the multi-module path ────────────────────────────
--- elaborateOne runs the SINGLE program [resolved] (one module: the user's decls, the live
--- prelude ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
--- 1-module list, returning the flat shape its callers consume:
--- core2 (dict-passed core) ++ the dict-passed module's decls.
+-- elaborateOneFacts runs the single program [resolved] (one module: the user's decls, the
+-- live prelude already shadow-dropped by the caller) through elaborateModules as the
+-- degenerate 1-module list.  It returns the flat shape its callers consume (the dict-passed
+-- core ++ the dict-passed module's decls) with the `ProgramFacts` value its elaboration
+-- built, for a caller that lowers the flat decls.
 --
--- The 1-module case automatically satisfies that shape's invariants — one
--- `freshModuleCtx` (one module ⇒ one checkModuleFullImpl), zero imports ⇒ the full
--- constraint set, and elaborateModules runs the eval-dict layer unconditionally
--- (ARGSTAMP-UNIFY Phase 4), so the return-position constrained-fn dict layer is
--- present here too.
---
--- The wrapper keeps the prelude separate so its implicit bindings obey the
--- same selection rules as a multi-module run. The one-module comparison
--- is test/diff_compiler_flat_vs_onemodule.sh (ARCH B-2.1-a): it now pins the
--- own acceptance and diagnostics, and grades the relation only through a clause
--- true on both sides of the #1564 fix — every arm that ACCEPTS must compute the
--- same value.  Read its header before changing either arm.
-export
-elaborateOne : DriveInputs -> ResolvedProgram -> List Decl
-elaborateOne inputs resolved = fst (elaborateOneFacts inputs resolved)
-
--- `elaborateOne` with the `ProgramFacts` value its elaboration built, for a caller that lowers
--- the flat decls.
+-- The prelude stays separate so its implicit bindings obey the same selection rules as a
+-- multi-module run.  `test/diff_compiler_flat_vs_onemodule.sh` compares the one-module path
+-- with the split-module one.
 export
 elaborateOneFacts : DriveInputs -> ResolvedProgram -> (List Decl, ProgramFacts)
 elaborateOneFacts inputs resolved =
@@ -1253,7 +1239,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
 -- into it.  [run] is a graph run core was not checked in; it takes the interface's
 -- id counters and existential cells and nothing else of core's.  Core's module
 -- record is not carried: the diagnostics worker seeds each module from its own
--- decls (`seedCheckRun`), and `cmCheckWorker` seeds its first module from this
+-- decls (`seedCheckRunOver`), and `cmCheckWorker` seeds its first module from this
 -- blank record, an empty oracle (the one core was checked from) and no warning.
 -- The interface's externs join the drive's catalog, whose own rows lose to them on
 -- a collision, so a hit leaves the catalog a miss would and never shrinks it.
@@ -1327,7 +1313,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- S-emit-interleave-leak (#2049), TREES only: THE EMIT DRIVER OWNS ITS OWN
   -- (empty) ctor oracle.  A module checked without a `CheckRunSeed` carries the
   -- previous module record's `matchOracle`, and the tree arm's core pass is one
-  -- (the seed is `seedCheckRun`'s, reached from `checkModuleFullDiags`
+  -- (the seed is `seedCheckRunOver`'s, reached from `checkModuleFullDiags`
   -- only).  So every `oGetCtors`
   -- reader the tree arm reaches — `ctorSiblingWithholdingName`, `matchCol0Type` —
   -- would read whatever the LAST CHECK RUN IN THIS PROCESS left behind.
@@ -1352,7 +1338,7 @@ graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
   -- whose oracle is empty, so no reader can see a previous run's residue, no matter
   -- which arm (or none) ran before.  It is what the core pass below runs against; each
   -- user module then overwrites it from its own decls (`checkModuleFullDiags` →
-  -- `seedCheckRun`).
+  -- `seedCheckRunOver`).
   --
   -- A process holding the prelude's elaborated trees (`types/prelude_elab.mdk`)
   -- starts every lineage past the evidence ordinals those trees carry, so no drive
@@ -2653,9 +2639,9 @@ checkModulesEntryHasErrors inputs resolved =
   isNonEmptyL errs
 
 -- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
--- The scheme/diagnostic-tree analogue of `elaborateOne` (above): runs a SINGLE
+-- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
 -- program through the `Module` arm as a degenerate one-entry module list, the
--- same way `elaborateOne` runs it through `elaborateModules`.  `checkModulesEntryFull`
+-- same way `elaborateOneFacts` runs it through `elaborateModules`.  `checkModulesEntryFull`
 -- is the entry-report projection of the one whole-graph driver (see the file header
 -- and `driveGraphK`) — it therefore performs BOTH halves of the
 -- two-part safety property a standalone `Module`-arm caller must uphold
@@ -2750,7 +2736,7 @@ checkOneReportKGraph args =
 -- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
 -- entry-report/-hasErrors functions above rather than duplicating the rendering
 -- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
--- is named `"__user__"` by the caller, as `elaborateOne`'s own rootId convention for
+-- is named `"__user__"` by the caller, as `elaborateOneFacts`'s own rootId convention for
 -- a bare/no-import file does (`entry_support.mdk`).
 export
 checkOneToLinesWithRuntime : DriveInputs ->

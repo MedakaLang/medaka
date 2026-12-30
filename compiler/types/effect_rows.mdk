@@ -10,8 +10,8 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import types.effect_domain.{Param}
 import types.effect_authority.{
   Authority(..), Authvar, GrantShape(..), authJoin, authJoinOnto, authSub,
-  authConst, authDomainTop, authvarDefaultName, authvarName, authGrantShape,
-  authIsTop, authNorm, renderAuthorityWith
+  authDomainTop, authvarDefaultName, authvarName, authGrantShape, authIsTop,
+  authNorm, renderAuthorityWith
 }
 import frontend.ast.{TyConOrigin(..)}
 import map.{Map, entries, has, insert}
@@ -110,11 +110,6 @@ narrowFileAtom atom = match atomLabelOf atom
     contains label runtimeBoundLabels && not (authIsTop (atomAuth atom))
   _ => False
 
--- The concrete parameter an atom carries, when nothing symbolic is left in it.
-export
-atomConst : Atom -> Option Param
-atomConst (Atom _ a) = authConst a
-
 export
 atomBuiltin : String -> Param -> Atom
 atomBuiltin n p = Atom (builtinLabel n) (AConst p)
@@ -137,7 +132,6 @@ renderAtom a = renderAtomWith authvarDefaultName a
 -- parser folds back into one atom; the join form ` (a | b)` is not one.  The
 -- empty authority (a least solution nothing bounded below) keeps its label
 -- and renders ` {}`, the empty set: a label must never vanish from a row.
-export
 renderAtomWith : (Ref Authvar -> String) -> Atom -> String
 renderAtomWith name a = labelledAtom name (atomLabel a) a
 
@@ -246,7 +240,6 @@ wholeHostAtom atom = match atomLabelOf atom
     authIsTop (atomAuth atom) && anyList (== label) hostLabels
   _ => False
 
-export
 atomInsert : Atom -> List Atom -> List Atom
 atomInsert x [] = [x]
 atomInsert x (y :: ys) = match stringCompare (sortKey x) (sortKey y)

@@ -2283,7 +2283,7 @@ public export data PendingJoin = PendingJoin {
 }
 
 -- The match oracle and the warnings list a module's check starts from
--- (`seedCheckRun`): the oracle built from the module's decls and an empty list.
+-- (`seedCheckRunOver`): the oracle built from the module's decls and an empty list.
 public export data CheckRunSeed = CheckRunSeed {
   crsOracle : Oracle,
   crsWarnings : List TcDiag,

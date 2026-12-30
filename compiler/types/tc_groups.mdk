@@ -713,7 +713,6 @@ calleeIsValue env name ref
 
 -- Generalize a value RHS; value-restrict (monomorphize, lowering free vars)
 -- otherwise.  monoScheme leaves the mono ungeneralized.
-export
 genBindingRestricted : DynCtx ->
   Map Int Unit ->
   List AuthResidual ->

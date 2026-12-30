@@ -373,7 +373,6 @@ declEnvPolarityEntries tab (_ :: rest) = declEnvPolarityEntries tab rest
 -- nothing yet.  Reading the ref here would have made cross-module transitivity
 -- silently lenient while the single-file path tightened — the split
 -- `[WT-multi-module-check]` names.
-export
 inferParamPolarities : List (TabKey, List Polarity) ->
   List String ->
   List (Option KindAnn) ->
@@ -397,7 +396,6 @@ inferParamPolarities tab params anns variants =
 -- externs this walk never sees, so a parameter with no occurrence here is not
 -- phantom, it is unread, and every parameter is held invariant
 -- (EFFECTS-SEMANTICS §6.8: an unknown parameter requires equality).
-export
 dataParamPolarities : List (TabKey, List Polarity) ->
   Bool ->
   List String ->

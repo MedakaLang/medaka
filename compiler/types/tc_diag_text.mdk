@@ -2402,22 +2402,6 @@ annotTooGeneralMsg ty =
     ++ ppTy ty
     ++ "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"
 
--- recover the sig-tyvar NAME for a constraint var id (for a readable message);
--- falls back to "a" if the id isn't found among the member's sig tyvars.
-export
-varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
-varNameForId sigTvMaps m id = match findSigTvMap m sigTvMaps
-  None => "a"
-  Some tvMap => optionOr "a" (findTvName id tvMap)
-
-findSigTvMap : String ->
-  List (String, Ty, List (String, Mono)) ->
-  Option (List (String, Mono))
-findSigTvMap _ [] = None
-findSigTvMap m ((n, _, tvMap) :: rest)
-  | n == m = Some tvMap
-  | otherwise = findSigTvMap m rest
-
 -- wording mirrors `cohCrossModuleMsg`'s shape — name the thing, then name BOTH owners —
 -- without reusing its sentence, which is about a conflicting `impl` and would misname
 -- this cause.

@@ -584,7 +584,6 @@ declEnvImportClosure edges rows mid seed =
     None => seed
   declEnvReachFrom edges [mid] initial
 
-export
 declEnvReachFrom : OrdMap (List String) ->
   List String ->
   OrdMap Unit ->
@@ -643,16 +642,11 @@ declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 -- substrate, since that pair is exactly the key #1265 is the first-match over.
 -- A method name enters an `IE` row only as PAYLOAD (the row's method list).
 --
--- `IE` is read, and it decides acceptance: "the registry exists" and "the registry
--- answers" are the two halves the arc's progress metric separates.
--- The Module arm's obligation universe — the table `checkCallObligationsU` asks
+-- The obligation universe — the table `checkCallObligationsU` asks
 -- "does an impl exist for this goal", i.e. the table behind every `No impl of X
 -- for Y` on the multi-module path — is a view of the module's scoped `IE`
 -- (`ieUniverse`); no separate accumulator holds it.
 --
--- what is still not read: the row's `InstRef` and method list, both payload for
--- A-3.7 (coherence) and B-2. The standalone decl-list helpers still build their own
--- `buildImplUniverse` over its whole program — that shim retires at E-4, not here.
 
 export
 instRefMid : InstRef -> String
@@ -843,9 +837,7 @@ ieIndexRows rows = go (reverseL rows) emptyImplEnv
 -- that direction (a filing moved into `ieInsertRowAt` doubles their expected
 -- lists).
 --
--- Both paths, Module (`ieAddRows`) and Flat (`buildFlatImplEnv`), index through
--- `ieIndexRows`, so an index added here reaches both; `ieAddRows` also merges each
--- index it names.
+-- An index added here must also be named in `ieAddRows`, which merges each index.
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
 ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
   ieInsertRowKeys (oblIfaceKeys ir) r (ieFileRowByHead r env)
@@ -894,7 +886,6 @@ ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
 --
 -- The rows are scoped to the env's module (`scopeRows`); a reader never sees a row
 -- outside the scope by going through this accessor.
-export
 ieHeadRows : Option HeadKey -> ImplEnv -> List ImplRow
 ieHeadRows hd env =
   scopeRows env.ieScope (mregLookupK (headBucketKey hd) env.ieByHead)
@@ -2080,17 +2071,13 @@ originMethodName : ModuleCtx -> String -> String
 originMethodName mctx name =
   optionOr name (niLookup name mctx.mcCells.aliasMethodOriginsRef.value)
 
--- One `methodIfaceHere`, not two.  Leg 1 (this reader) and Leg 3
--- (`ieImplExistsForHead`) both need "which declaration does this module admit for
--- [name]", and they must get it from the SAME read — S2-DECL (b) is precisely the rule
--- that both halves come from one declaration, so two near-duplicate readers of
--- `methodEntryHere` would be the defect wearing the fix's clothes.  The definition
--- lives with `MethodEnv`; this site consumes it.
+-- [name]'s dispatch index in the declaration of the interface given, which the caller
+-- reads from `methodIfaceHere`: S2-DECL (b) takes the receiver position and the
+-- interface from one declaration.
 --
--- `sameTyConHead`, not a bare `irName` compare: this is a LOOKUP, where a false HIT is a wrong dispatch index (silent
--- wrongness) and a false MISS routes the call site to the standalone instead of falling back
--- to a bare-name answer — see `:9088-9101` for why that is a routing change, not a
--- free miss.
+-- `sameTyConHead`, not a bare `irName` compare: this is a lookup, where a false hit is
+-- a wrong dispatch index (silent wrongness) and a false miss routes the call site to
+-- the standalone.
 export
 lookupIdxById : IfaceRef ->
   String ->
@@ -2254,7 +2241,6 @@ public export data KindReads = KindReads {
 -- the kind built from theirs (`argKindOf`), so `f Option` fixes
 -- `f : (Type -> Type) -> Type`; and its arguments sit at the parameter kinds
 -- its known kind gives (`varSlots`), so `f h` then fixes `h : Type -> Type`.
-export
 kindUses : KindReads ->
   List (String, Kind) ->
   Option Kind ->
@@ -2676,7 +2662,6 @@ headKindsIn index o n = match tabNameLookup index (tyTabKey o n)
 -- A builtin head's parameter kinds: a tuple takes a `Type` per component,
 -- `List`, `Ref` and `Array` take one, and every other primitive none.  A head
 -- the language provides carries `OriginBuiltin`, and only such a head does.
-export
 builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
 builtinParamKinds OriginBuiltin n
   | contains n ["List", "Ref", "Array"] = Some [KType]
@@ -3028,14 +3013,12 @@ constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
       n :: _ => [n]
       [] => []
 
--- the shared retest, and it is spelling-KEYED THROUGH `dispHeadTab` ON PURPOSE —
--- it must be the same projection the bucketing applies, never A STRONGER ONE.
--- Every head comparison in this file bottoms out here (`headTabEq`
--- and `ieImplExistsForHeadGo`), and the buckets they scan are filed by `ieFileRowByHead` =
--- `regKeyRender (regKeyOfTab (dispHeadTab …))`.  So a retest that compared `HeadKey`s
--- STRUCTURALLY (`hd == Some hk`, which `deriving Eq` makes an IDENTITY comparison)
--- would be strictly stronger than the bucket it is scanning, and would answer False
--- wherever the two sides' ORIGINS differ.
+-- The retest a scan of one head bucket owes, spelling-keyed through `dispHeadTab` on
+-- purpose: it must be the projection the bucketing applies, never a stronger one.  The
+-- buckets are filed by `ieFileRowByHead` = `regKeyRender (regKeyOfTab (dispHeadTab …))`,
+-- so a retest that compared `HeadKey`s structurally (`hd == goal`, which `deriving Eq`
+-- makes an identity comparison) would be stronger than the bucket it is scanning, and
+-- would answer False wherever the two sides' origins differ.
 --
 -- That is the normal case, not a corner.  Neither projection GUARANTEES an
 -- identity — both bottom out in `tabKeyOf`, which answers `TkBare` for an
@@ -3056,96 +3039,17 @@ constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
 -- goal side is neither SUPPLIED nor CANONICAL until the follow-on semantics
 -- unit — which is why this site belongs IN that ledger and not outside it.
 -- Corpus: `test/shadow_fixtures/i11_importer_extern_receiver`.
--- This derivation lives on the primitive every retest shares; `headTabOf` and
--- `ieImplExistsForHeadGo` cite it from here.
+-- `dispHeadTab`'s ledger has the enrolment rule.
 --
--- `None` is a headless (fully-general) entry, which lives in the headless
--- bucket and so cannot be reached from a `Some hk` head lookup at all; False
--- is both the unreachable answer and the pre-A-2.2b one (`noneHeadTag` never
--- equalled a projected head name).
-headTabIs : Option HeadKey -> TabKey -> Bool
-headTabIs (Some hk) goal = dispHeadTab hk == goal
-headTabIs None _ = False
-
--- `headTabIs` widened to a goal that may itself be HEADLESS, for the counting
--- scans whose goal is an `Option HeadKey` rather than the bare `HeadKey` an existence test has.
--- Same rule, same reason: both sides go through `dispHeadTab`, so the retest is
--- exactly the partition the entries were filed under and never a stronger one
--- (see the note on `headTabIs` for what a stronger one costs, and
--- `dispHeadTab`'s ledger for the enrolment rule).
---
--- The headless arm answers True on purpose: the headless bucket's every entry
--- carries `None`, and pre-A-2.2b this was the literal
--- `"__none__" == "__none__"` those entries were filed under.  The mixed arms are
--- False, which is likewise what a name-vs-`noneHeadTag` compare answered — minus
--- the forgery, since a head that SPELLS `__none__` can no longer reach the
--- headless bucket at all (`headBucketKey`).
+-- Two headless sides are equal: every entry of the headless bucket carries `None`.
 headTabEq : Option HeadKey -> Option TabKey -> Bool
-headTabEq hd (Some goal) = headTabIs hd goal
-headTabEq None None = True
-headTabEq (Some _) None = False
+headTabEq hd goal = headTabOf hd == goal
 
--- the goal-side projection, hoisted OUT of the scans above: Medaka is strict, so
+-- the goal-side projection, hoisted out of the scans: Medaka is strict, so
 -- projecting inside the per-entry arm would rebuild the same `TabKey` once per
 -- entry in the bucket.
 headTabOf : Option HeadKey -> Option TabKey
-headTabOf None = None
-headTabOf (Some hk) = Some (dispHeadTab hk)
-
--- #2188: the SAME query with the admitted declaration supplied by the CALLER rather than
--- projected from the single-winner table.  The one caller that supplies it is the
--- admitted-set cardinality decision (`checkAdmittedOccObls`), which must ask the query
--- once per admitted declaration — `methodIfaceHere` cannot express that, because it is a
--- cardinality-1 projection by construction.  The body is `ieImplExistsForHead`'s former
--- body verbatim; the three existence READS above are unchanged and still route through
--- the single-argument spelling, so no read has been split off from the set.
-export
-ieImplExistsForHeadOf : ModuleCtx ->
-  ImplEnv ->
-  String ->
-  HeadKey ->
-  Option (List IfaceRef) ->
-  Bool
--- #1386: a row's method set is keyed by the method's own DECLARED name, so an
--- alias-qualified occurrence is resolved to its origin here — once per query, beside
--- the admitted declaration, never inside the row scan.
-ieImplExistsForHeadOf mctx env name hk admitted =
-  ieImplExistsForHeadGo
-    mctx.mcGraph
-    (ieHeadRows (Some hk) env)
-    (originMethodName mctx name)
-    (dispHeadTab hk)
-    admitted
-
--- STILL SPELLING-KEYED, THROUGH `dispHeadTab`/`headTabIs` — the retest keeps the
--- projection strength of the bucket it scans and NOT a stronger one.  The BUCKET is the
--- scoped head bucket, not a topological prefix; the RETEST has no shape of its own.  The
--- full derivation is the note on `headTabIs`: a structural `HeadKey`
--- compare here re-opens #1111's S0 (`debug (stringLength "xy")` printing the
--- standalone's answer at exit 0), because the impl side and the goal side are measured
--- to disagree on ORIGIN per provenance.  `univReceiverTag tys` is the same head
--- projection `ieFileRowByHead` files each row under, so the two sides of `headTabIs`
--- are the partition, exactly as every head retest owes it.
--- The last field lists supplied methods only. An admitted interface's defaults
--- answer too, through the same predicate used by instance selection.
---
--- #1351/#1664 Leg 3: the row's 3rd field, `IfaceRef`, was ALREADY THERE and was
--- discarded by this pattern (`ImplRow _ _ _ tys _ ms`).  Nothing about `ImplRow`
--- widened; the retest stopped throwing away the identity it was already carrying.
-ieImplExistsForHeadGo : GraphCtx ->
-  List ImplRow ->
-  String ->
-  TabKey ->
-  Option (List IfaceRef) ->
-  Bool
-ieImplExistsForHeadGo gctx xs0 name goal admitted = go xs0
-  where
-    go [] = False
-    go ((r@(ImplRow _ _ ir tys _ ms _)) :: rest)
-      | headTabIs (univReceiverTag tys) goal
-        && ieRowAdmittedBy ir admitted
-        && ieRowAnswersMethod gctx r ms name admitted = True
-      | otherwise = go rest
+headTabOf hd = map dispHeadTab hd
 
 -- Does this row's interface match the declaration the querying module admits?
 --
@@ -3175,7 +3079,7 @@ ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces
 --   • Key strength is unchanged.  Both sides still project through `dispHeadTab`
 --     (`headTabEq`), i.e. the head tycon spelling, as a head-tycon name
 --     compare always did.  A structural
---     `HeadKey` compare here would re-open #1111 — see `headTabIs`'s note.
+--     `HeadKey` compare here would re-open #1111 — see `headTabEq`'s note.
 --   • The `requires`-only filter is kept (`ieRequiringByHead`).  `ImplBuckets` was
 --     built by the entry builder, whose `match reqs [] => []` arm drops every impl with
 --     no context, so the predecessor could only ever answer True for a
@@ -3246,12 +3150,6 @@ ceRowDoneKey r = regKeyRender (ceRowKey r)
 -- `implMethodNameTc` and its callers route through the module-scoped `IE`
 -- (`ieSelectRowByIface`); a headless impl's own `requires` is discharged the
 -- same way, through `ieSelectRowByIface` with the iface known.
---
--- There is a SECOND SET beyond the registrars (who writes a bucket): the
--- READERS that index a single head bucket DIRECTLY, without the headless
--- union `ieCandidatesFor*` applies -- `ieImplExistsForHead`. Audit this set as
--- a SET, not one member at a time -- [T-GLOBAL-TABLE]'s discipline for any table
--- a new AST constructor or a new bucket population could reach.
 export
 implMethodNameTc : ImplMethod -> String
 implMethodNameTc (ImplMethod n _ _) = n
@@ -3447,7 +3345,6 @@ ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =
   sameTyConHead ir.irName ir.irOrigin iface.irName iface.irOrigin
 
-export
 ieEntriesForGoals : List ImplRow -> List Mono -> List KeyEntry
 ieEntriesForGoals xs0 goals = go xs0
   where
@@ -3472,11 +3369,7 @@ ieEntriesForGoals xs0 goals = go xs0
 -- other).  §6 C1 is a condition on the instances of ONE class (`match(IE, C τ̄)`);
 -- a set drawn across two classes is a candidate-set DEFORMATION, not a program.
 --
--- The admitted declaration is the SAME one `ieImplExistsForHeadGo` already tests
--- for the EXISTENCE read (`ieRowAdmittedBy`, `methodAdmissionHere`), through the same
--- comparator — `ieRowIfaceMatches` (`sameTyConHead` over `irName`/`irOrigin`), NOT a
--- bare `irName` compare and NOT a deliberately spelling-only
--- test.  Selection is this shape's SECOND consumer; the existence read was its first.
+-- The admitted declaration is `methodAdmissionHere`'s, tested by `ieRowAdmittedBy`.
 --
 -- `None` (this module's scope decides nothing for [name]) falls back to the
 -- BARE-NAME ANSWER — every row passes, i.e. today's behaviour exactly.  The
@@ -3773,8 +3666,8 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- spelling, not only for keys built from one: a retest that compares heads
 -- without going through it silently strengthens from spelling-equality to
 -- identity-equality and reroutes calls whose receiver came from an
--- unstamped extern signature (the `ieImplExistsForHeadGo` S0). Enrolment rule: if a site's answer would change
--- when the head half becomes an identity, it goes through this function.
+-- unstamped extern signature (`headTabEq`).  Enrolment rule: if a site's answer
+-- would change when the head half becomes an identity, it goes through this function.
 -- See `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` § "9.4 Data shape, key,
 -- and identity" for the full derivation.
 --
@@ -3943,7 +3836,6 @@ ordinaryValueScheme : Scheme -> ValueScheme
 ordinaryValueScheme scheme =
   ValueScheme { vsScheme = scheme, vsDeclared = None }
 
-export
 methodEnvBinding : MethodSchemeRow -> EnvBinding
 methodEnvBinding row = EnvBinding {
   ebValue = ordinaryValueScheme row.msrScheme,
@@ -4579,43 +4471,9 @@ builtinIfaceRef gctx c =
 
 -- test-only observation: declarations whose only callers are tests and probes.
 
--- ── ARCH B-2.1-a2 history: standalone-decl-list `ImplEnv` ────────────────────
---
--- `buildImplEnv` above needs an ENVELOPE (`List DeclEnvModule`), which only the
--- graph driver builds (`buildDeclEnvs` ← `graphPreamble`, reached from `driveGraphK`
--- and from `checkModules`'s read of it).
--- The retired single-program path reached this helper through `checkBodyImpl`;
--- by `medaka check <no-import file>`, `lsp`, `repl`, `doc`, and `lint`'s policy pass
--- — never calls it, so `declEnvsRef.deImpls` is `emptyImplEnv` there.  The
--- `snapshot` tool and the `llvm_emit_typed_main` / `wasm_emit_typed_main` entries
--- are NOT on this list: they elaborate through `elaborateModules`, which is the
--- graph driver, so they build a real envelope.
--- That emptiness is the hazard RUN-B-017 probe 3 MEASURED: FLAT is
--- already whole-program and already CORRECT on #1564's shape (it accepts and prints
--- `wrap(int)` where the four-module program rejects), so a later bite that repoints
--- the evidence reader onto an EMPTY Flat `IE` is a correct→broken regression on the
--- busiest verbs in the CLI.  This function removes that emptiness FIRST, additively.
--- `bodyImplEnvRef` is read: the SELECTION legs read it (`concreteReqMatchByIface`,
--- `rowRouteKey`, `implDictRoutesForRow`/`argImplDictRoutesForEncl`),
--- and B-2.1-g added the METHOD-keyed route word (`keyForSite`) plus all three shadow
--- existence reads (`ieImplExistsForHead`).  Derive the set, do not trust a list:
--- `grep -n bodyImplEnvRef compiler/types/typecheck.mdk`.
---
--- One flat program is ONE scope, so every row takes ordinal 0 and [mid], the
--- id the caller gives that scope.  `InstRef`'s `seq` still runs across the whole
--- program, so identities stay unique within the compile, exactly as on Module.
--- Consequence, stated rather than left to be found: `instRefMid` cannot
--- distinguish a prelude impl from a user impl on FLAT.  B-2's route naming must not
--- key on `mid` for that reason — which is what the `InstRef` header already says
--- ("derive a NAME from (module id, interface identity, head) — content, not
--- position"), one path further.
---
--- RUN-B-007's declaration-index ruling depends on `ieRows` and every bucket being
--- ASCENDING by `instRefSeq`: the rows are in hand as one forward-ordered list, and
--- `ieIndexRows` keeps it in each bucket.
---
--- The env keeps its default scope, which admits every row: a path with no import
--- graph has nothing to scope.
+-- The impl env of a bare declaration list, for a probe that has no envelope to hand
+-- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the
+-- env keeps its default scope, which admits every row.
 export
 buildFlatImplEnv : String -> List Decl -> ImplEnv
 buildFlatImplEnv mid prog =

@@ -57,7 +57,6 @@ readInvocationView : PublishedInvocationView -> InvocationView
 readInvocationView (PublishedInvocationView ctors pols kinds) =
   frozenInvocationView (InvocationView (map (c => c.psScheme) ctors) pols kinds)
 
-export
 requestedViewModules : List ManifestSelector -> OrdMap Unit
 requestedViewModules =
   fold
@@ -66,7 +65,6 @@ requestedViewModules =
       EntryOverPrelude _ _ => mods)
     omEmpty
 
-export
 requestedWrapperViewModules : List ManifestSelector ->
   Option EntryKey ->
   OrdMap Unit

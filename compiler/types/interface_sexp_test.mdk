@@ -1,4 +1,3 @@
-import types.interface_sexp.{invocationViewSExp, invocationViewOfSExp}
 -- Tests for the interface codec: every published row of every stdlib module,
 -- of a battery of synthetic signatures and of a residual-bearing module, and
 -- every field of the prelude's interface value, survives encode, render, parse
@@ -28,24 +27,24 @@ import support.sexp_value.{
 }
 import test_process.{underRoot, mdkModuleStem, testFileStem, withScratchDir}
 import types.interface_sexp.{
-  bindingSExp, bindingOfSExp, pubSchemeSExp, pubSchemeOfSExp, ifaceRefSExp,
-  ifaceRefOfSExp, nested, listSExp, listOfSExp, pairSExp, pairOfSExp,
-  tripleSExp, tripleOfSExp, optionSExp, optionOfSExp, unitSExp, unitOfSExp,
-  ordMapSExp, ordMapOfSExp, intMapSExp, intMapOfSExp, surfaceNode,
-  surfaceTyOfSExp, variantSExp, variantOfSExp, tabKeySExp, tabKeyOfSExp,
-  dataVisSExp, dataVisOfSExp, recordInfoSExp, recordInfoOfSExp,
-  predicateSlotSExp, predicateSlotOfSExp, methodPredicateSlotSExp,
-  methodPredicateSlotOfSExp, cDeclaredPrefixSExp, cDeclaredPrefixOfSExp,
-  builtinClassesSExp, spellingPopSExp, spellingPopOfSExp, atomSExp,
-  PreludeInterfaceFile(..), InterfaceSection(..), interfaceFormatVersion,
-  cacheOfSections, encodeInterface, decodeInterface, readInterface,
-  readInterfaceGated, renderFault, monoNode, schemeNode, paramNode, originNode,
-  rooted, decMono, decScheme, decRow, decParam, decOrigin, decClasses, Reader,
-  atomOfSExp, atomUnder, effLabelOfSExp, effLabelUnder, monoUnder, effRowUnder,
-  authorityOfSExp, authorityUnder, vecOblOfSExp, vecOblUnder, pubSchemeUnder,
-  ifaceRefUnder, bindingUnder, variantUnder, tabKeyUnder, dataVisUnder,
-  recordInfoUnder, predicateSlotUnder, methodPredicateSlotUnder,
-  cDeclaredPrefixUnder
+  invocationViewSExp, bindingSExp, pubSchemeSExp, ifaceRefSExp, nested,
+  listSExp, listOfSExp, pairSExp, pairOfSExp, tripleSExp, tripleOfSExp,
+  optionSExp, optionOfSExp, unitSExp, unitOfSExp, ordMapSExp, ordMapOfSExp,
+  intMapSExp, intMapOfSExp, surfaceNode, variantSExp, tabKeySExp, dataVisSExp,
+  recordInfoSExp, predicateSlotSExp, methodPredicateSlotSExp,
+  cDeclaredPrefixSExp, builtinClassesSExp, spellingPopSExp, spellingPopOfSExp,
+  atomSExp, PreludeInterfaceFile(..), InterfaceSection(..),
+  interfaceFormatVersion, cacheOfSections, encodeInterface, decodeInterface,
+  readInterface, readInterfaceGated, renderFault, monoNode, schemeNode,
+  paramNode, originNode, rooted, decMono, decScheme, decRow, decParam,
+  decOrigin, decClasses, Reader, atomUnder, effLabelUnder, monoUnder,
+  effRowUnder, authorityUnder, vecOblUnder, pubSchemeUnder, ifaceRefUnder,
+  bindingUnder, variantUnder, tabKeyUnder, dataVisUnder, recordInfoUnder,
+  predicateSlotUnder, methodPredicateSlotUnder, cDeclaredPrefixUnder,
+  FixedRoot(..), atomRoot, effLabelRoot, authorityRoot, vecOblRoot,
+  pubSchemeRoot, ifaceRefRoot, bindingRoot, decSurface, variantRoot, tabKeyRoot,
+  dataVisRoot, recordInfoRoot, predicateSlotRoot, methodPredicateSlotRoot,
+  cDeclaredPrefixRoot, decInvocationView
 }
 import types.interface_frame.{sha256Hex, InterfaceFault}
 import types.prelude_interface.{
@@ -59,9 +58,9 @@ import types.registry.{
   SpellingPop, spRows, spFloor, spCollided, spInsert, spEmpty
 }
 import types.repr.{
-  Mono(..), Tyvar(..), Scheme(..), IfaceRef(..), ppMonosShared, ppTy
+  Mono(..), Tyvar(..), Scheme(..), IfaceRef(..), ppMonosShared, ppTy, VecObl
 }
-import types.effect_rows.{EffRow(..), Effvar(..), Atom, atomBuiltin}
+import types.effect_rows.{EffRow(..), Effvar(..), Atom, atomBuiltin, EffLabel}
 import types.effect_authority.{Authority(..)}
 import types.effect_domain.{Param(..)}
 import types.tc_types.{
@@ -74,6 +73,60 @@ import types.typecheck.{
   checkModulesChainReportFor, checkModulesEntryFullReportK, defaultDriveInputs,
   driveInputsFor, entrySplit
 }
+
+readFixed : FixedRoot a -> SExp -> Result SexpError a
+readFixed (FixedRoot root dec) node = dec root node
+
+atomOfSExp : SExp -> Result SexpError Atom
+atomOfSExp = readFixed atomRoot
+
+effLabelOfSExp : SExp -> Result SexpError EffLabel
+effLabelOfSExp = readFixed effLabelRoot
+
+authorityOfSExp : SExp -> Result SexpError Authority
+authorityOfSExp = readFixed authorityRoot
+
+vecOblOfSExp : SExp -> Result SexpError VecObl
+vecOblOfSExp = readFixed vecOblRoot
+
+pubSchemeOfSExp : SExp -> Result SexpError PubScheme
+pubSchemeOfSExp = readFixed pubSchemeRoot
+
+ifaceRefOfSExp : SExp -> Result SexpError IfaceRef
+ifaceRefOfSExp = readFixed ifaceRefRoot
+
+bindingOfSExp : SExp -> Result SexpError (String, PubScheme)
+bindingOfSExp = readFixed bindingRoot
+
+surfaceTyRoot : FixedRoot Ty
+surfaceTyRoot = FixedRoot "ty" decSurface
+
+surfaceTyOfSExp : SExp -> Result SexpError Ty
+surfaceTyOfSExp = readFixed surfaceTyRoot
+
+variantOfSExp : SExp -> Result SexpError Variant
+variantOfSExp = readFixed variantRoot
+
+tabKeyOfSExp : SExp -> Result SexpError TabKey
+tabKeyOfSExp = readFixed tabKeyRoot
+
+dataVisOfSExp : SExp -> Result SexpError DataVis
+dataVisOfSExp = readFixed dataVisRoot
+
+recordInfoOfSExp : SExp -> Result SexpError RecordInfo
+recordInfoOfSExp = readFixed recordInfoRoot
+
+predicateSlotOfSExp : SExp -> Result SexpError PredicateSlot
+predicateSlotOfSExp = readFixed predicateSlotRoot
+
+methodPredicateSlotOfSExp : SExp -> Result SexpError MethodPredicateSlot
+methodPredicateSlotOfSExp = readFixed methodPredicateSlotRoot
+
+cDeclaredPrefixOfSExp : SExp -> Result SexpError CDeclaredPrefix
+cDeclaredPrefixOfSExp = readFixed cDeclaredPrefixRoot
+
+invocationViewOfSExp : SExp -> Result SexpError PublishedInvocationView
+invocationViewOfSExp = decInvocationView "invocation-view"
 
 monoSExp : Mono -> SExp
 monoSExp m = monoNode (snd (zonkMono emptyZonk m))
