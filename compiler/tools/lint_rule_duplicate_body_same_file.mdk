@@ -3,8 +3,8 @@
 import frontend.ast.{Loc(..), Expr(..), Decl(..)}
 import frontend.parser.{Positions(..)}
 import driver.diagnostics.{Severity(..)}
-import support.util.{listLen, filterList, reverseL, joinWith, sortUniqS}
-import hash_map.{HashMap, new, insertInPlace, has, getOr}
+import support.util.{listLen, filterList, joinWith}
+import list.{sortOn}
 import tools.lint_core.{
   Category(..),
   DupClause(..),
@@ -20,6 +20,7 @@ import tools.lint_core.{
   factDupClauses,
   noFix,
 }
+import tools.lint_dup.{bucketsWhere}
 import tools.lint_shared.{lineLoc, ruleNameDuplicateBody}
 
 export
@@ -64,12 +65,8 @@ dupSameFileComplexityThreshold = 20
 -- reported once for each clause, and one whose clauses are all small is not
 -- reported: within a file every body meets every other, so joining the clauses
 -- would need a floor of its own.
-sameFileOccOfClause : DupClause -> List (String, Int, String)
-sameFileOccOfClause c =
-  if c.dcCost >= dupSameFileComplexityThreshold && not c.dcPure then
-    [(c.dcName, c.dcLine, c.dcKey)]
-  else
-    []
+isComparedInFile : DupClause -> Bool
+isComparedInFile c = c.dcCost >= dupSameFileComplexityThreshold && not c.dcPure
 
 ruleDuplicateBodySameFile : StdlibIndex ->
   String ->
@@ -78,86 +75,22 @@ ruleDuplicateBodySameFile : StdlibIndex ->
   List Decl ->
   List Finding
 ruleDuplicateBodySameFile _ _ facts _ _ =
-  let occs = flatMap sameFileOccOfClause (factDupClauses facts)
-  let groups = sameFileGroupByKey occs
-  let live =
-    filterList
-      (k => listLen (getOr [] k groups) >= 2)
-      (sameFileDistinctKeys occs)
-  flatMap
-    (k => emitSameFileGroup (reverseL (getOr [] k groups)))
-    (sortUniqS live)
+  factDupClauses facts
+    |> filterList isComparedInFile
+    |> bucketsWhere (c => c.dcKey) (same => listLen same >= 2)
+    |> flatMap sameFileFindings
 
-sameFileGroupByKey : List (String, Int, String) ->
-  HashMap String (List (String, Int, String))
-sameFileGroupByKey occs =
-  let m = new ()
-  sameFileGroupGo m occs
-  m
+sameFileFindings : List DupClause -> List Finding
+sameFileFindings same = map (sameFileFinding same) (sortOn (c => c.dcLine) same)
 
-sameFileGroupGo : HashMap String (List (String, Int, String)) ->
-  List (String, Int, String) ->
-  Unit
-sameFileGroupGo _ [] = ()
-sameFileGroupGo m (o :: rest) =
-  insertInPlace (sameFileOccKey o) (o :: getOr [] (sameFileOccKey o) m) m
-  sameFileGroupGo m rest
-
-sameFileDistinctKeys : List (String, Int, String) -> List String
-sameFileDistinctKeys occs =
-  let seen = new ()
-  sameFileDistinctGo seen occs
-
-sameFileDistinctGo : HashMap String Unit ->
-  List (String, Int, String) ->
-  List String
-sameFileDistinctGo _ [] = []
-sameFileDistinctGo seen (o :: rest)
-  | has (sameFileOccKey o) seen = sameFileDistinctGo seen rest
-  | otherwise =
-    insertInPlace (sameFileOccKey o) () seen
-    sameFileOccKey o :: sameFileDistinctGo seen rest
-
-sameFileOccName : (String, Int, String) -> String
-sameFileOccName (n, _, _) = n
-
-sameFileOccLine : (String, Int, String) -> Int
-sameFileOccLine (_, l, _) = l
-
-sameFileOccKey : (String, Int, String) -> String
-sameFileOccKey (_, _, k) = k
-
--- emit findings for one same-file structural-key group (≥2 occurrences,
--- guaranteed by the `live` pre-filter above; the ≥2 check is re-asserted here
--- too, for the same "must not depend on the caller having filtered" reason
--- `emitDupGroup` states above).
-emitSameFileGroup : List (String, Int, String) -> List Finding
-emitSameFileGroup grp =
-  if listLen grp < 2 then
-    []
-  else
-    map (sameFileFinding grp) (sortSameFileOccs grp)
-
-sameFileFinding : List (String, Int, String) -> (String, Int, String) -> Finding
-sameFileFinding grp occ =
-  let others = filterList (o => sameFileOccName o /= sameFileOccName occ) grp
+sameFileFinding : List DupClause -> DupClause -> Finding
+sameFileFinding same c =
+  let others = filterList (/= c.dcName) (map (other => other.dcName) same)
   Finding {
     rule = ruleNameDuplicateBody,
     message =
-      "function '\{sameFileOccName occ}' has a body structurally identical to '\{joinWith "', '" (map sameFileOccName others)}' in this same file — consolidate into one function",
+      "function '\{c.dcName}' has a body structurally identical to '\{joinWith "', '" others}' in this same file — consolidate into one function",
     severity = SevWarning,
-    loc = Some (lineLoc "" (sameFileOccLine occ)),
+    loc = Some (lineLoc "" c.dcLine),
     fix = noFix,
   }
-
-sortSameFileOccs : List (String, Int, String) -> List (String, Int, String)
-sortSameFileOccs [] = []
-sortSameFileOccs (x :: xs) = sameFileInsert x (sortSameFileOccs xs)
-
-sameFileInsert : (String, Int, String) ->
-  List (String, Int, String) ->
-  List (String, Int, String)
-sameFileInsert x [] = [x]
-sameFileInsert x (y :: ys)
-  | sameFileOccLine x <= sameFileOccLine y = x :: y :: ys
-  | otherwise = y :: sameFileInsert x ys

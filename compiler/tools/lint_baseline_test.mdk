@@ -11,6 +11,7 @@ import test.{expectEqual, expectTrue}
 import tools.lint_baseline.{
   LintExempt(..),
   baselineAllowed,
+  Overrun(..),
   baselineViolations,
   exemptMissingFileErr,
   exemptRulesFor,
@@ -88,7 +89,7 @@ test "an entry missing the count field fails closed rather than assuming 0" = ex
 -- The invariant that matters most: a file that HAS findings for a rule but no
 -- baseline row for that (file, rule) is a violation, never an "assume clean".
 test "findings for a rule with no baseline row is a violation, not a pass" = expectEqual
-  (Some [("rule-x", 1, None)])
+  (Some [Overrun { rule = "rule-x", found = 1, allowed = None }])
   (match parseLintBaseline "origin.toml" ""
     Err _ => None
     Ok base => Some (baselineViolations base "a.mdk" ["rule-x"]))

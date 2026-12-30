@@ -224,11 +224,8 @@ visExported VisPublic = True
 
 -- `T a b` for a type named `T` with parameters `a b`.
 resultTy : String -> List String -> Ty
-resultTy name params = applyVars (tyConUnresolved name None) params
-
-applyVars : Ty -> List String -> Ty
-applyVars t [] = t
-applyVars t (p :: rest) = applyVars (TyApp t (TyVar p)) rest
+resultTy name params =
+  fold (t p => TyApp t (TyVar p)) (tyConUnresolved name None) params
 
 -- `f1 -> f2 -> ... -> result`.
 funTy : List Ty -> Ty -> Ty
@@ -847,7 +844,10 @@ depNamed roots (name, depRoot) =
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
   let m = new ()
-  groupInto (reverse rows) m
+  -- prepending the rows last-first keeps each name's rows in input order
+  each
+    (r => insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m)
+    (reverse rows)
   let signed = filterList isExportedSigValue rows
   IndexScope {
     ixsByName = m,
@@ -887,13 +887,6 @@ rowName r = r.ixrName
 
 rowModule : IndexRow -> String
 rowModule r = r.ixrModule
-
--- Prepending the rows last-first keeps each name's rows in input order.
-groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
-groupInto [] _ = ()
-groupInto (r :: rest) m =
-  insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m
-  groupInto rest m
 
 sortedUnique : List String -> List String
 sortedUnique xs = dropRepeats (sortBy stringCompare xs)

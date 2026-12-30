@@ -88,6 +88,7 @@ import tools.lint.{
   FixRun(..),
   runParts,
   isFindingError,
+  LintedSource(..),
   lintFileDiagTripleParsed,
   lintParseSource,
   LintedFile(..),
@@ -134,6 +135,7 @@ import tools.lint_baseline.{
   applyBaselineToFindings,
   baselineDiagViolations,
   baselineKeyOf,
+  Overrun,
   baselineViolationLine,
   baselineViolations,
   noExempt,
@@ -476,9 +478,7 @@ runLintJsonCmd run files =
 -- that no file is read twice.  `medaka lint --json` and the MCP server fold them
 -- into their own files' diagnostics.
 export
-projectJsonFindings : LintRun ->
-  List (String, String, List Diag, Positions, List Decl) ->
-  <IO> List Finding
+projectJsonFindings : LintRun -> List LintedSource -> <IO> List Finding
 projectJsonFindings run quads =
   activeProjectFindings run (map (quadSummaries run.lrOnly run.lrDisable) quads)
     |> applySuppressionsMulti (map quadToSrc quads)
@@ -498,32 +498,27 @@ activeProjectFindings run summaries =
 export
 quadSummaries : List String ->
   List String ->
-  (String, String, List Diag, Positions, List Decl) ->
+  LintedSource ->
   <IO> (String, List (String, Summary))
-quadSummaries only disable (path, src, _, pos, decls) =
-  let facts = withCanonPath (canonicalOrSelf path) (mkFileFacts src decls pos)
-  (path, fileSummaries only disable path facts pos decls)
+quadSummaries only disable (LintedSource { path, source, positions, decls, ... }) =
+  let facts =
+    withCanonPath (canonicalOrSelf path) (mkFileFacts source decls positions)
+  (path, fileSummaries only disable path facts positions decls)
 
 export
-quadToSrc : (String, String, List Diag, Positions, List Decl) ->
-  (String, String)
-quadToSrc (path, src, _, _, _) = (path, src)
+quadToSrc : LintedSource -> (String, String)
+quadToSrc file = (file.path, file.source)
 
 export
-dropQuadParse : (String, String, List Diag, Positions, List Decl) ->
-  (String, String, List Diag)
-dropQuadParse (path, src, diags, _, _) = (path, src, diags)
+dropQuadParse : LintedSource -> (String, String, List Diag)
+dropQuadParse file = (file.path, file.source, file.diags)
 
 -- Every file's diagnostics with its parse, which the project rules read, in order.
 export
-lintFilesToDiagQuads : LintRun ->
-  List String ->
-  <IO> List (String, String, List Diag, Positions, List Decl)
+lintFilesToDiagQuads : LintRun -> List String -> <IO> List LintedSource
 lintFilesToDiagQuads run = map (fileDiagQuad run)
 
-fileDiagQuad : LintRun ->
-  String ->
-  <IO> (String, String, List Diag, Positions, List Decl)
+fileDiagQuad : LintRun -> String -> <IO> LintedSource
 fileDiagQuad run file =
   let disable = run.lrDisable ++ fileDisabledFor run file
   applyBaselineQuad
@@ -533,13 +528,13 @@ fileDiagQuad run file =
 -- Reports on stderr what the text path does: stdout stays one JSON document, and a
 -- reader of the terminal still learns which count moved.
 applyBaselineQuad : Option (String, LintBaseline) ->
-  (String, String, List Diag, Positions, List Decl) ->
-  <IO> (String, String, List Diag, Positions, List Decl)
+  LintedSource ->
+  <IO> LintedSource
 applyBaselineQuad None quad = quad
-applyBaselineQuad (Some (cwd, base)) (path, src, diags, pos, decls) =
-  let key = baselineKeyOf cwd path
-  reportBaselineViolations key (baselineDiagViolations base key diags)
-  (path, src, applyBaselineToDiags base key diags, pos, decls)
+applyBaselineQuad (Some (cwd, base)) file =
+  let key = baselineKeyOf cwd file.path
+  reportBaselineViolations key (baselineDiagViolations base key file.diags)
+  { file | diags = applyBaselineToDiags base key file.diags }
 
 -- Every file's diagnostics alone, for `--write-baseline`.
 export
@@ -565,11 +560,9 @@ applyBaselineFindings (Some (cwd, base)) target findings =
 
 -- On stderr, beside the promoted findings on stdout: the finding text says what
 -- the rule found, this says which count moved and what it was allowed to be.
-reportBaselineViolations : String -> List (String, Int, Option Int) -> <IO> Unit
-reportBaselineViolations _ [] = ()
-reportBaselineViolations key (v :: rest) =
-  ePutStrLn "medaka lint: baseline: \{baselineViolationLine key v}"
-  reportBaselineViolations key rest
+reportBaselineViolations : String -> List Overrun -> <IO> Unit
+reportBaselineViolations key = each (over =>
+  ePutStrLn "medaka lint: baseline: \{baselineViolationLine key over}")
 
 export
 baselineFileCodes : String ->
@@ -708,13 +701,10 @@ inactiveInternalRuleUse internalFlag names files =
     firstInactiveTarget (joinWith ", " named) files
 
 firstInactiveTarget : String -> List String -> <IO> Option String
-firstInactiveTarget _ [] = None
-firstInactiveTarget named (f :: rest) =
-  if internalActiveFor False f then
-    firstInactiveTarget named rest
-  else
-    Some
-      "internal rule \{named} is not active for `\{f}`; pass --internal or set `[lint] internal = true` in the project's medaka.toml"
+firstInactiveTarget named files =
+  find (f => not (internalActiveFor False f)) files
+    |> map (f =>
+      "internal rule \{named} is not active for `\{f}`; pass --internal or set `[lint] internal = true` in the project's medaka.toml")
 
 -- The project-rule tier sees every target at once, so its internal-scope rules
 -- cannot be switched off by a per-file disable list.  Their findings are

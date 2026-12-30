@@ -18,7 +18,7 @@ import tools.lint_core.{
   mkProjectRule,
 }
 import tools.lint_shared.{ruleNameDuplicateBody}
-import tools.lint_dup.{dupJoin, dupOccsOfClauses}
+import tools.lint_dup.{DupOcc(..), dupJoin, dupOccsOfClauses}
 
 export
 rule : ProjectRule
@@ -49,15 +49,16 @@ summarizeDuplicateBody : String ->
 summarizeDuplicateBody path facts _ _ =
   DupOccs (map dropPath (dupOccsOfClauses path (factDupClauses facts)))
 
-dropPath : (String, Int, String, String) -> (Int, String, String)
-dropPath (_, line, name, key) = (line, name, key)
+dropPath : DupOcc -> (Int, String, String)
+dropPath occ = (occ.occLine, occ.occName, occ.occKey)
 
 evaluateDuplicateBody : ProjectIndex -> List (String, Summary) -> List Finding
 evaluateDuplicateBody _ files = dupJoin (flatMap occsOfFile files)
 
-occsOfFile : (String, Summary) -> List (String, Int, String, String)
+occsOfFile : (String, Summary) -> List DupOcc
 occsOfFile (path, DupOccs occs) = map (withPath path) occs
 occsOfFile (_, TwinFuns _ _) = []
 
-withPath : String -> (Int, String, String) -> (String, Int, String, String)
-withPath path (line, name, key) = (path, line, name, key)
+withPath : String -> (Int, String, String) -> DupOcc
+withPath path (line, name, key) =
+  DupOcc { occFile = path, occLine = line, occName = name, occKey = key }

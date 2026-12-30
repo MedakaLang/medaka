@@ -8,7 +8,8 @@ import driver.diagnostics.{Severity(..)}
 import support.util.{
   listLen, allList, filterList, reverseL, joinWith, sortUniqS
 }
-import hash_map.{HashMap, new, insertInPlace, has, getOr}
+import hash_map.{HashMap, new, insertInPlace, has, getOr, keys}
+import list.{reverse, sortOn}
 import ir.sexp.{exprSexp, patSexp}
 import tools.lint_core.{DupClause(..), Finding(..), noFix}
 import tools.lint_shared.{lineLoc, isCtorName, ruleNameDuplicateBody, unwrapLoc}
@@ -96,25 +97,43 @@ appArgsRev e = match unwrapLoc e
   EApp f a => a :: appArgsRev f
   _ => []
 
+-- One occurrence of a body: where the finding would stand, the function's name and
+-- the key that equal bodies share.
+public export data DupOcc = DupOcc {
+  occFile : String,
+  occLine : Int,
+  occName : String,
+  occKey : String,
+}
+
 -- The join: the occurrences of every file to findings.  A cached run reaches it with
 -- the occurrences it read back and a fresh run with those it computed, so both
 -- report the same.  The occurrences are what may be stored, never the findings: a
 -- finding names file A because of file B, and a stored one would outlive an edit to
 -- B that retracts it.
---
--- The occurrences are put in buckets by key in one pass, and only the keys of
--- buckets that can report are sorted: a scan of all occurrences for each key is
--- quadratic in the size of the tree.
 export
-dupJoin : List (String, Int, String, String) -> List Finding
+dupJoin : List DupOcc -> List Finding
 dupJoin occs =
-  let groups = groupOccsByKey occs
-  let live =
-    filterList (k => dupGroupFires (getOr [] k groups)) (dupDistinctKeys occs)
-  dedupeFindings
-    (flatMap
-      (k => emitDupGroup (reverseL (getOr [] k groups)))
-      (sortUniqS live))
+  bucketsWhere (occ => occ.occKey) spansFiles occs
+    |> flatMap emitDupGroup
+    |> dedupeFindings
+
+-- The items by key, each bucket in the items' order: the buckets `wanted` holds of,
+-- in key order.  One pass fills the buckets and only the keys of the wanted ones are
+-- sorted, since a scan of all items for each key is quadratic in the size of the tree.
+export
+bucketsWhere : (a -> String) -> (List a -> Bool) -> List a -> List (List a)
+bucketsWhere keyOf wanted items =
+  let buckets = new ()
+  each
+    (item =>
+      let key = keyOf item
+      insertInPlace key (item :: getOr [] key buckets) buckets)
+    items
+  keys buckets
+    |> filter (key => wanted (getOr [] key buckets))
+    |> sortUniqS
+    |> map (key => reverse (getOr [] key buckets))
 
 -- Both occurrence grains can key the SAME duplicate pair: a multi-clause
 -- function whose every clause matches another's fires once per matching clause
@@ -149,59 +168,17 @@ dupLocKey : Option Loc -> String
 dupLocKey (Some (Loc file line col _ _)) = "\{file}:\{line}:\{col}"
 dupLocKey None = "-"
 
--- key → its occurrences, in one linear pass.  Each bucket accumulates REVERSED
--- (prepend is O(1)); `dupJoin` reverses on the way out so the occurrence order
--- reaching `emitDupGroup` matches the old filter-in-input-order behaviour.
--- (`sortDupOccs` sorts them anyway — this only keeps the pre-sort list identical
--- so the two implementations are diffable.)
-groupOccsByKey : List (String, Int, String, String) ->
-  HashMap String (List (String, Int, String, String))
-groupOccsByKey occs =
-  let m = new ()
-  groupOccsGo m occs
-  m
+-- A group can report when its occurrences are in two files or more.
+spansFiles : List DupOcc -> Bool
+spansFiles occs = listLen (distinctFiles occs) >= 2
 
-groupOccsGo : HashMap String (List (String, Int, String, String)) ->
-  List (String, Int, String, String) ->
-  Unit
-groupOccsGo _ [] = ()
-groupOccsGo m (o :: rest) =
-  insertInPlace (occKey o) (o :: getOr [] (occKey o) m) m
-  groupOccsGo m rest
+distinctFiles : List DupOcc -> List String
+distinctFiles occs = sortUniqS (map (occ => occ.occFile) occs)
 
--- Distinct keys in first-appearance order.  `keys` on the HashMap would do this
--- too, but its order is bucket order — a function of the hash, so it would make
--- the output depend on table internals.  This is deterministic by construction,
--- and `dupJoin` sorts the survivors regardless.  (A `HashMap String Unit` as the
--- seen-set, rather than a HashSet, only because hash_set's `new`/`has` would
--- collide with hash_map's under this module's flat import list.)
-dupDistinctKeys : List (String, Int, String, String) -> List String
-dupDistinctKeys occs =
-  let seen = new ()
-  dupDistinctGo seen occs
-
-dupDistinctGo : HashMap String Unit ->
-  List (String, Int, String, String) ->
-  List String
-dupDistinctGo _ [] = []
-dupDistinctGo seen (o :: rest)
-  | has (occKey o) seen = dupDistinctGo seen rest
-  | otherwise =
-    insertInPlace (occKey o) () seen
-    occKey o :: dupDistinctGo seen rest
-
--- Can this key's group emit at all?  ≥2 occurrences spanning ≥2 distinct files.
--- Cheap pre-filter so the sort and `emitDupGroup` only ever see live groups.
-dupGroupFires : List (String, Int, String, String) -> Bool
-dupGroupFires grp =
-  listLen grp >= 2 && listLen (sortUniqS (map occFile grp)) >= 2
-
--- one occurrence per eligible top-level CLAUSE, plus one per eligible
--- multi-clause FUNCTION: (file, line, name, key)
+-- One occurrence per eligible top-level clause, plus one per eligible function of
+-- several clauses.
 export
-dupOccsOfClauses : String ->
-  List DupClause ->
-  List (String, Int, String, String)
+dupOccsOfClauses : String -> List DupClause -> List DupOcc
 dupOccsOfClauses path clauses =
   flatMap (dupOccsOfGroup path) (dupClauseGroups clauses)
 
@@ -240,34 +217,41 @@ dupSpanName nm (c :: rest)
     (c :: same, others)
   | otherwise = ([], c :: rest)
 
-dupOccsOfGroup : String -> List DupClause -> List (String, Int, String, String)
+dupOccsOfGroup : String -> List DupClause -> List DupOcc
 dupOccsOfGroup path cs = dupClauseOccs path cs ++ dupAggregateOcc path cs
 
 -- Clause grain: each clause that clears the floor on its own, keyed and reported
 -- at its own line.
-dupClauseOccs : String -> List DupClause -> List (String, Int, String, String)
-dupClauseOccs _ [] = []
-dupClauseOccs path (c :: cs)
-  | c.dcCost >= dupComplexityThreshold && not c.dcPure =
-    (path, c.dcLine, c.dcName, c.dcKey) :: dupClauseOccs path cs
-  | otherwise = dupClauseOccs path cs
+dupClauseOccs : String -> List DupClause -> List DupOcc
+dupClauseOccs path cs = map (clauseOcc path) (filterList reportsAlone cs)
+
+reportsAlone : DupClause -> Bool
+reportsAlone c = c.dcCost >= dupComplexityThreshold && not c.dcPure
+
+clauseOcc : String -> DupClause -> DupOcc
+clauseOcc path c = DupOcc {
+  occFile = path,
+  occLine = c.dcLine,
+  occName = c.dcName,
+  occKey = c.dcKey,
+}
 
 -- Function grain.  The group is eligible when the COMBINED body clears the floor
 -- and at least one clause is real logic: a function all of whose clauses are
 -- pure data is data.  A one-clause group has nothing to aggregate — its function
 -- grain is byte-for-byte its clause grain — so it yields nothing here.
-dupAggregateOcc : String -> List DupClause -> List (String, Int, String, String)
+dupAggregateOcc : String -> List DupClause -> List DupOcc
 dupAggregateOcc _ [] = []
 dupAggregateOcc _ [_] = []
 dupAggregateOcc path (c :: cs)
   | dupGroupCost (c :: cs) >= dupComplexityThreshold
     && not (allList dcPureOf (c :: cs)) = [
-    (
-      path,
-      dupAnchorLine (c :: cs) c.dcLine,
-      c.dcName,
-      joinWith "\n" (map dcKeyOf (c :: cs)),
-    ),
+    DupOcc {
+      occFile = path,
+      occLine = dupAnchorLine (c :: cs) c.dcLine,
+      occName = c.dcName,
+      occKey = joinWith "\n" (map dcKeyOf (c :: cs)),
+    },
   ]
   | otherwise = []
 
@@ -282,10 +266,8 @@ dupAggregateOcc path (c :: cs)
 -- directive to preserve, so it anchors at its first clause, where a reader looks
 -- to find the function.
 dupAnchorLine : List DupClause -> Int -> Int
-dupAnchorLine [] fallback = fallback
-dupAnchorLine (c :: cs) fallback
-  | c.dcCost >= dupComplexityThreshold && not c.dcPure = c.dcLine
-  | otherwise = dupAnchorLine cs fallback
+dupAnchorLine cs fallback =
+  option fallback (c => c.dcLine) (find reportsAlone cs)
 
 dcKeyOf : DupClause -> String
 dcKeyOf c = c.dcKey
@@ -294,70 +276,26 @@ dcPureOf : DupClause -> Bool
 dcPureOf c = c.dcPure
 
 dupGroupCost : List DupClause -> Int
-dupGroupCost [] = 0
-dupGroupCost (c :: cs) = c.dcCost + dupGroupCost cs
+dupGroupCost cs = sum (map (c => c.dcCost) cs)
 
 locLineOf : Option Loc -> Int
 locLineOf (Some (Loc _ l _ _ _)) = l
 locLineOf None = 1
 
-occFile : (String, Int, String, String) -> String
-occFile (f, _, _, _) = f
+-- The findings of one group of equal bodies that spans two files or more.
+emitDupGroup : List DupOcc -> List Finding
+emitDupGroup occs =
+  let files = distinctFiles occs
+  map (dupFinding files) (sortOn (occ => (occ.occFile, occ.occLine)) occs)
 
-occLine : (String, Int, String, String) -> Int
-occLine (_, l, _, _) = l
-
-occName : (String, Int, String, String) -> String
-occName (_, _, n, _) = n
-
-occKey : (String, Int, String, String) -> String
-occKey (_, _, _, k) = k
-
--- emit findings for one structural-key group, but only when it spans ≥2 files.
--- Takes the group itself; `dupJoin` bucketed the occurrences by key and already
--- dropped the groups that cannot fire (see `dupGroupFires`).  The ≥2-file check
--- stays here regardless — this function's contract is "≥2 files or nothing", and
--- it must not depend on its caller having filtered.
-emitDupGroup : List (String, Int, String, String) -> List Finding
-emitDupGroup grp =
-  let distinctFiles = sortUniqS (map occFile grp)
-  if listLen distinctFiles < 2 then
-    []
-  else
-    map (dupFinding distinctFiles) (sortDupOccs grp)
-
-dupFinding : List String -> (String, Int, String, String) -> Finding
-dupFinding distinctFiles occ =
-  let file = occFile occ
-  let line = occLine occ
-  let others = filterList (/= file) distinctFiles
+dupFinding : List String -> DupOcc -> Finding
+dupFinding files (DupOcc { occFile, occLine, occName, ... }) =
+  let others = filterList (/= occFile) files
   Finding {
     rule = ruleNameDuplicateBody,
     message =
-      "function '\{occName occ}' has a body structurally identical to a definition in \{joinWith ", " others} — consolidate into a shared module",
+      "function '\{occName}' has a body structurally identical to a definition in \{joinWith ", " others} — consolidate into a shared module",
     severity = SevWarning,
-    loc = Some (lineLoc file line),
+    loc = Some (lineLoc occFile occLine),
     fix = noFix,
   }
-
--- insertion sort occurrences by (file, line) for deterministic output.
-sortDupOccs : List (String, Int, String, String) ->
-  List (String, Int, String, String)
-sortDupOccs [] = []
-sortDupOccs (x :: xs) = dupInsert x (sortDupOccs xs)
-
-dupInsert : (String, Int, String, String) ->
-  List (String, Int, String, String) ->
-  List (String, Int, String, String)
-dupInsert x [] = [x]
-dupInsert x (y :: ys)
-  | dupOccLe x y = x :: y :: ys
-  | otherwise = y :: dupInsert x ys
-
-dupOccLe : (String, Int, String, String) ->
-  (String, Int, String, String) ->
-  Bool
-dupOccLe a b = match stringCompare (occFile a) (occFile b)
-  Lt => True
-  Gt => False
-  Eq => occLine a <= occLine b

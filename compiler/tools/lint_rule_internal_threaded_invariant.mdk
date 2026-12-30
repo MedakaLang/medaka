@@ -49,6 +49,7 @@ import tools.lint_recursion.{
 }
 import tools.lint_scope.{FileScopes}
 import tools.lint_shared.{
+  countVar,
   indentWidth,
   isCodeText,
   isCtorRef,
@@ -103,7 +104,8 @@ data Group = Group String (Option Loc) (List Clause) Int
 
 -- Adjacent clauses of one name make one function.
 functionGroups : List (Decl, Option Loc) -> List Group
-functionGroups dls = foldRight joinClause [] (flatMap clauseOf (withNext dls))
+functionGroups dls =
+  foldRight joinGroups [] (flatMap clauseGroup (withNext dls))
 
 -- Each declaration with the start line of the one after it.
 withNext : List (Decl, Option Loc) -> List (Decl, Option Loc, Int)
@@ -114,20 +116,21 @@ startOf : List (Decl, Option Loc) -> Int
 startOf ((_, Some (Loc _ l _ _ _)) :: _) = l
 startOf _ = 0
 
-clauseOf : (Decl, Option Loc, Int) -> List (String, Option Loc, Int, Clause)
-clauseOf (DFunDef _ n ps body (Loc _ l _ _ _) _, loc, next) =
-  [(n, loc, next, Clause l ps body)]
-clauseOf (DAttrib _ d, loc, next) = map unplaced (clauseOf (d, loc, next))
-clauseOf _ = []
+-- A clause as a function of its own.
+clauseGroup : (Decl, Option Loc, Int) -> List Group
+clauseGroup (DFunDef _ n ps body (Loc _ l _ _ _) _, loc, next) =
+  [Group n loc [Clause l ps body] next]
+clauseGroup (DAttrib _ d, loc, next) = map unplaced (clauseGroup (d, loc, next))
+clauseGroup _ = []
 
-unplaced : (String, Option Loc, Int, Clause) ->
-  (String, Option Loc, Int, Clause)
-unplaced (n, loc, next, Clause _ ps body) = (n, loc, next, Clause 0 ps body)
+unplaced : Group -> Group
+unplaced (Group n loc cs next) =
+  Group n loc (map ((Clause _ ps body) => Clause 0 ps body) cs) next
 
-joinClause : (String, Option Loc, Int, Clause) -> List Group -> List Group
-joinClause (n, loc, _, c) ((Group m _ cs next) :: rest)
-  | n == m = Group n loc (c :: cs) next :: rest
-joinClause (n, loc, next, c) groups = Group n loc [c] next :: groups
+joinGroups : Group -> List Group -> List Group
+joinGroups (Group n loc cs _) ((Group m _ later next) :: rest)
+  | n == m = Group n loc (cs ++ later) next :: rest
+joinGroups g groups = g :: groups
 
 -- ── one function ─────────────────────────────────────────────────────────────
 
@@ -493,11 +496,6 @@ lineFits plan sp l =
 usedBeyondCalls : Plan -> List Expr -> String -> Bool
 usedBeyondCalls plan bodies v =
   sum (map (countVar v) bodies) > listLen plan.plCalls
-
-countVar : String -> Expr -> Int
-countVar x e = match unwrapLoc e
-  EVar w => if w == x then 1 else 0
-  e2 => sum (map (countVar x) (childExprs e2))
 
 -- Whether the lambda-lift pass may leave the `go` of this function local, as
 -- far as syntax tells: more than `liftArityCap` parameters in total, or a

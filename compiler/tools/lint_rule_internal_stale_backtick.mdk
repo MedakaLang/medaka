@@ -88,18 +88,12 @@ codeWords lines prose = go 0
     words = new ()
     go i
       | i >= arrayLength lines =
-        wordsOfLines (doctestInputs prose) words
+        each (l => lineWordsInto l words) (doctestInputs prose)
         words
       | has i inBlock = go (i + 1)
       | otherwise =
         lineWordsInto (arrayGetUnsafe i lines) words
         go (i + 1)
-
-wordsOfLines : List String -> HashSet String -> Unit
-wordsOfLines [] _ = ()
-wordsOfLines (l :: rest) words =
-  lineWordsInto l words
-  wordsOfLines rest words
 
 -- The inputs of the file's doctests, `-- > e` or `> e` inside a block comment.
 -- `medaka test` runs them, so a name one binds or uses is as live as code.

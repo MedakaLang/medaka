@@ -126,10 +126,9 @@ import tools.lint_cmd.{
   projectJsonFindings,
   dropQuadParse,
 }
-import frontend.ast.{Decl, Loc(..)}
+import frontend.ast.{Loc(..)}
 import frontend.desugar.{desugarStamped}
 import frontend.parser.{
-  Positions,
   parseResult,
   parseErrorLine,
   parseErrorCol,
@@ -141,6 +140,7 @@ import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding,
+  LintedSource,
   lintFileDiagTripleParsed,
   mergeProjectIntoTriples,
   splitLintNames,
@@ -2158,7 +2158,7 @@ lintPathsToDiagQuads : StdlibIndex ->
   List String ->
   List String ->
   List String ->
-  <IO> List (String, String, List Diag, Positions, List Decl)
+  <IO> List LintedSource
 lintPathsToDiagQuads idx disable only deny paths =
   map
     (f =>
@@ -2176,7 +2176,7 @@ projectMcpFindings : StdlibIndex ->
   List String ->
   List String ->
   List String ->
-  List (String, String, List Diag, Positions, List Decl) ->
+  List LintedSource ->
   <IO> List Finding
 projectMcpFindings idx disable only deny =
   projectJsonFindings (lintRunOf idx disable only deny)

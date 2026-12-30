@@ -211,10 +211,7 @@ setup e =
   ()
 
 runMkdirs : List String -> <IO, FileRead, FileWrite, Exec> Unit
-runMkdirs [] = ()
-runMkdirs (d :: rest) =
-  resultOrPanic "test setup: makeDir d" (makeDir d)
-  runMkdirs rest
+runMkdirs = each (d => resultOrPanic "test setup: makeDir d" (makeDir d))
 
 -- One file's result of one run: whether its rules ran this run, whether its
 -- shard is rewritten, the index key it is stored under, and what the probe said

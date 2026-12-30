@@ -738,6 +738,14 @@ mentionsVar x e = match unwrapLoc e
   EVar w => w == x
   e2 => anyList (mentionsVar x) (childExprs e2)
 
+-- How often `x` occurs in `e`.  A nested binder of the same name only makes this
+-- count more.
+export
+countVar : String -> Expr -> Int
+countVar x e = match unwrapLoc e
+  EVar w => if w == x then 1 else 0
+  e2 => sum (map (countVar x) (childExprs e2))
+
 implMethodsBodyKey : List ImplMethod -> String
 implMethodsBodyKey ms = joinNl (map implMethodBodySexp ms)
 
