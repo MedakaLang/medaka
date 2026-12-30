@@ -1,0 +1,469 @@
+-- Writing the module's text: fresh names and the scope they are counted in, lines
+-- and `define` headers with their linkage, each registered with the symbol registry.
+
+import backend.emit_support.{bindingOrigin}
+import backend.llvm_emit_input.{EmitInput}
+import backend.llvm_emit_state.{
+  TrmcCtx(..), GDispCtx(..), ClauseReturn(..), Emit, bufRef, emitHalfWhole,
+  packageMode, toldOrigin, unitMode
+}
+import backend.llvm_emit_types.{LTy}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  LlvmSymbol(..), Prototype(..), SymbolDefect, SymbolRegistry, declareSymbol,
+  defineSymbol, prototypeText, unresolved, waitingNames
+}
+import backend.llvm_text_coverage.{CallModifier(..), currentDefine, enterDefine}
+import frontend.ast.{Loc}
+import ir.extern_lower.{externRuntimeKey}
+import list.{head}
+import support.ordmap.{omInsert, omLookup}
+import support.symbol_encoding.{encodeComponent}
+import support.symbol_origin.{SymbolOrigin(..)}
+import support.util.{reverseL}
+import types.symbol_origins as SO
+
+-- The function attributes after the parameter list of each define emitted for
+-- top-level function [name], its raw worker included: ` noinline`
+-- when `@noinline` marks it, so LLVM keeps it a symbol of its own however small
+-- or singly called it is.
+export
+fnAttrs : Emit -> String -> String
+fnAttrs e name = match omLookup name e.input.noInlineFns
+  Some _ => " noinline"
+  None => ""
+
+-- an emit-time environment: source name -> (its LLVM operand, its static type).
+-- A "register" is any LLVM operand text: a `%tN`, or an immediate like `5` for a
+-- tagged-int constant (constants are used inline, emitting no instruction).
+
+-- ── emitter plumbing ────────────────────────────────────────────────────────
+-- TWO gensym namespaces (issue #118, "per-define deterministic numbering"):
+--
+--   * `freshId` — the PER-SCOPE counter (`e.counters`, keyed by the scope WORD,
+--     the same string the name carries).  Feeds every name that must be unique
+--     across the whole LLVM module: `@.strc.<scope>.N` string constants,
+--     `@mdk_dc.<scope>.N` constant dict cells, and every lifted-define name
+--     (`@mdk_lam.<scope>.N`, `@mdk_eta_<f>.<scope>.N`, `@mdk_pap_*`,
+--     `@mdk_methval_*`, …).  A scope is an emitting MODULE id, an impl group's
+--     own key, or `program` (`setScope*` below).  Uniqueness comes from the
+--     (scope, N) PAIR, which is why every minted name carries both;
+--     `LGeneratedName` is the one place that spelling lives and all 20 mint sites
+--     call it.  Each scope's counter starts at `e.counter0` and counts up within
+--     the scope; it is never reset within one emission.
+--
+--     THE PARSE RULE, and why the separator is `.`: a minted name is
+--     `<family>[_<subject>] "." <scope> "." <N>`.  Both `<family>_<subject>` and
+--     `<scope>` contain `_` freely (`mdk_eta_core__fst`, frontend_lexer), so an
+--     `_` separator would not be injective — `mdk_eta_a_b_c_1` could split three
+--     ways.  `.` is legal in an unquoted LLVM identifier and is OUTSIDE the
+--     mangled alphabet: `private_mangle.safeChar` admits only `[A-Za-z0-9_]`, so
+--     neither a sanitized subject nor an `injectiveIdent` image nor a scope word
+--     can contain one.  Splitting from the RIGHT at the last two `.` therefore
+--     recovers (subject, scope, N) exactly, whatever the subject holds.
+--
+--   * `freshLocal` — the PER-DEFINE counter (`e.defineCounter`).  Feeds `%tN` SSA
+--     registers (`freshReg`) and block labels (`then{N}`, `divok{N}`, `clause{N}`,
+--     …).  Both are FUNCTION-scoped in LLVM, so restarting them at 0 in each
+--     `define` is legal — and it is what makes a define's text depend only on that
+--     define, not on how much code was emitted before it.
+--
+-- Reset by `beginDefine` at the top of every `define`; saved+restored by
+-- `endDefine` around the side-buffer swap that emits a lifted define INSIDE
+-- another define's emission (see `DefScope`).
+--
+-- Static data cells count apart (`generatedName`), so a constant that becomes or
+-- stops being static renames no dictionary, lambda or string.
+--
+-- #2726: scoping `freshId` per module is what makes a one-module source edit a
+-- one-module text edit.  With ONE never-reset counter, adding a lambda to
+-- `frontend/lexer.mdk` shifted every id minted after it and renamed 2,892 of the
+-- compiler's 13,922 defines; per scope, it renames one.
+freshId : Emit -> Int
+freshId e =
+  -- keyed on the WORD, not on `!e.curModule`: the word is what the emitted name
+  -- carries, so two scopes that share a word must share a counter or they would
+  -- mint the same name twice.
+  nextOfCounter e (scopeWord e)
+
+nextOfCounter : Emit -> String -> Int
+nextOfCounter e k =
+  let n = optionOr e.counter0 (omLookup k !e.counters)
+  e.counters := omInsert k (n + 1) !e.counters
+  n
+
+-- The current scope as an LLVM-name-safe word.  `curModule` may hold an impl
+-- group's key (`impl:List_eq`), and `:` is not in LLVM's unquoted-identifier set,
+-- so the NAME form maps it to `_` while the marker keeps the readable spelling.
+export
+scopeWord : Emit -> String
+scopeWord e = !e.curModule
+
+export
+generatedName : Emit -> LN.GeneratedFamily -> String -> String
+generatedName e family subject =
+  let ordinal = match family
+    -- `|` is outside the alphabet of a scope word, so the key is no scope's.
+    LN.GenDataCell => nextOfCounter e "\{scopeWord e}|data"
+    _ => freshId e
+  LN.llvmName (LN.LGeneratedName family (scopeWord e) subject ordinal)
+
+export
+scopeProgram : String
+scopeProgram = "program"
+
+-- The scope of the image's registration tables.  They list every module's
+-- constant cells, so they change whenever any module gains or loses one; in a
+-- scope of their own, nothing imports from the partition that changes.
+export
+scopeImage : String
+scopeImage = "image"
+
+export
+setScope : Emit -> String -> Unit
+setScope e s =
+  e.curModule := s
+  e.bindLinkage := ""
+
+-- Run `act` attributed to `program` and restore the demanding scope afterwards.
+-- The callers are the demand-emitted WHOLE-PROGRAM entities — method-table slot
+-- wrappers, super-count globals, the none-discriminant cell — each emitted once,
+-- from inside whichever module's
+-- body first needs it.  Drawing their gensyms from that module's counter would
+-- make one module's ids depend on another module's demand order, which is the
+-- coupling #2726 exists to remove.
+export
+withProgramScope : Emit -> (Unit -> Unit) -> Unit
+withProgramScope e act = withScope e scopeProgram act
+
+export
+withScope : Emit -> String -> (Unit -> Unit) -> Unit
+withScope e scope act =
+  let saved = !e.curModule
+  let linkage = !e.bindLinkage
+  setScope e scope
+  let _ = act ()
+  setScope e saved
+  e.bindLinkage := linkage
+
+-- Attribute what follows to the module that owns `bindName`.  A generated
+-- function goes with the function it was made for: a copy's name is a digest of
+-- the caller's own code, so in `program` every edit of that code would change the
+-- one partition that all the others import from.
+export
+setScopeOfBind : Emit -> String -> Unit
+setScopeOfBind e bind = match e.symbolOrigins
+  None => setScope e scopeProgram
+  Some origins => match omLookup bind origins.functions
+    None => panic ("llvm: missing symbol origin for " ++ bind)
+    Some origin =>
+      match SO.ownerModule origins.functions bind
+        Some mid => setScope e ("module." ++ encodeComponent mid)
+        None => setScope e scopeProgram
+      e.bindLinkage := unitLinkage e.input origin
+
+-- The head a unit defines a function of [origin] with, `""` for the unit's
+-- ordinary one.  A local the lift pass made top level is named from its
+-- function alone, and an inlined copy of that function in another unit lifts
+-- a local of the same name, so it stays internal.
+export
+unitLinkage : EmitInput -> SO.SymbolOrigin -> String
+unitLinkage input origin =
+  if unitMode input then match origin
+    SO.GeneratedOrigin "lifted-local" _ => "define internal"
+    _ => ""
+  else
+    ""
+
+-- The marker line that precedes every TOP-LEVEL entity, naming the scope its
+-- gensyms were drawn from.  `;` is LLVM's line comment, so it is inert IR and a
+-- pure partitioning aid for the consumer (#2727/#2752).
+--
+-- Column 0 is load-bearing: a consumer keys on `^; mdk-module` to find entity
+-- boundaries, so a marker inside a define's body would read as a boundary that is
+-- not one (#2753 review S3-9).  There are none: this is called only from
+-- `beginDefine` and `emitGlobal`, both of which write at top level.
+markScope : Emit -> Unit
+markScope e = emit e "; mdk-module \{!e.curModule}"
+
+export
+freshLocal : Emit -> Int
+freshLocal e =
+  let n = !e.defineCounter
+  e.defineCounter := n + 1
+  n
+
+export
+freshReg : Emit -> String
+freshReg e = "%t" ++ intToString (freshLocal e)
+
+-- ── the per-define gensym scope (issue #118) ────────────────────────────────
+-- Everything keyed on, or counting, a FUNCTION-SCOPED name: the `%tN`/label
+-- counter plus the two tables keyed BY the closure cell's word —
+-- `e.closureRetTy` and `e.directFn` (full account: their own doc comments
+-- above).  Once `%tN` restarts per define, a register name is only
+-- unique WITHIN a define, so a table entry keyed by one must be scoped the same
+-- way or `%t5` in one function would answer a lookup for `%t5` in another (a
+-- wrong closure at an indirect call = silent miscompile).  Not every entry
+-- needs this protection — a `ptrtoint (ptr @mdk_cc_N to i64)` constant key is
+-- already globally unique (its `<scope>_N` word is minted once by `freshId`,
+-- which never repeats a pair within an emission) regardless of
+-- scoping — but clearing per define costs nothing on that subset and is load-
+-- bearing on the `%tN`-keyed one, so both tables are scoped uniformly.
+--
+-- Tail contexts contain labels and slots belonging to their own define.
+data DefScope =
+  DefScope Int (List String) (List (String, LTy)) (List (String, (String, Int))) TrmcCtx GDispCtx ClauseReturn CallModifier String
+
+-- Start a fresh `define` scope, returning the enclosing one (for `endDefine`).
+--
+-- #2726: this is also the ONE place the `; mdk-module` marker is written for a
+-- `define`.  Every `define` line in this file is emitted immediately after a
+-- `beginDefine` call and nowhere else (25 of each), so marking here gives
+-- exactly one marker per define, in the right buffer: at a side-buffer swap the
+-- caller has already redirected `e.buf` before calling, so the marker lands at
+-- the head of the spliced lifted define rather than in the enclosing one.
+export
+beginDefine : Emit -> DefScope
+beginDefine e =
+  let saved =
+    DefScope
+      !e.defineCounter
+      !e.entryAllocas
+      !e.closureRetTy
+      !e.directFn
+      !e.trmcCtx
+      !e.gDispCtx
+      !e.clauseReturn
+      !e.nativeCallModifier
+      (currentDefine !e.coverage)
+  markScope e
+  e.defineCounter := 0
+  e.entryAllocas := []
+  e.closureRetTy := []
+  e.directFn := []
+  e.trmcCtx := TrmcOff
+  e.gDispCtx := GDispOff
+  e.clauseReturn := JoinValue
+  e.nativeCallModifier := OrdinaryCall
+  saved
+
+-- restore the enclosing `define` scope (only needed where a define NESTS inside
+-- another's emission, i.e. at each bufRef save/restore swap).
+export
+endDefine : Emit -> DefScope -> Unit
+endDefine e (DefScope n al rt df trmc gd st modifier caller) =
+  e.coverage := enterDefine caller !e.coverage
+  e.defineCounter := n
+  e.entryAllocas := al
+  e.closureRetTy := rt
+  e.directFn := df
+  e.trmcCtx := trmc
+  e.gDispCtx := gd
+  e.clauseReturn := st
+  e.nativeCallModifier := modifier
+
+export
+emit : Emit -> String -> Unit
+emit e line = let buf = e.buf in buf := line :: !buf
+
+-- ── the physical-symbol registry (backend/llvm_symbols.mdk) ─────────────────
+
+-- Apply one registry step: keep the registry it returns, or keep the defect it
+-- found.
+export
+registerL : Emit ->
+  (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
+  Unit
+registerL e step = match step !e.symbols
+  Ok reg => e.symbols := reg
+  Err d => e.symbolDefects := d :: !e.symbolDefects
+
+-- Where a define's text goes: the buffer at top level, or the side buffer a
+-- lifted define is spliced into `lams` from.
+public export data DefineSite = TopLevelDefine | LiftedDefine
+
+-- The header line of a define of `@<sym>` with [proto], registered as it is
+-- written.  Inside `emitAsDeclares` a top-level define is the other half's, so it
+-- is registered as declared and kept for the `declare` it becomes.
+export
+defineHeader : Emit -> DefineSite -> String -> Prototype -> Unit
+defineHeader e site sym proto =
+  defineHeaderAs e (defineHeadAt e site) site sym proto
+
+export
+defineHeaderAs : Emit -> String -> DefineSite -> String -> Prototype -> Unit
+defineHeaderAs e head site sym proto =
+  let origin = !e.symOrigin
+  e.coverage := enterDefine sym !e.coverage
+  let _ = match (site, !e.hiddenDefines)
+    (TopLevelDefine, Some walked) =>
+      registerL e (declareSymbol (Generated sym) proto origin)
+      e.hiddenDefines := Some ((sym, proto) :: walked)
+    _ =>
+      registerL e (defineSymbol (Generated sym) proto origin)
+      if head == "define internal" then
+        e.internalDefines := omInsert sym proto !e.internalDefines
+      else if toldOrigin e.input origin then
+        e.exported := omInsert sym proto !e.exported
+      else if unitMode e.input then
+        e.keptSymbols := omInsert sym proto !e.keptSymbols
+  emit e "\{head} \{prototypeText sym proto} {"
+
+-- the origin of what the module writes outside any binding (the preamble and
+-- the user externs' declares)
+export
+moduleOrigin : SymbolOrigin
+moduleOrigin = SymbolOrigin "module" "" 0 0
+
+-- Attribute the symbols written next to the binding [name] at [loc].
+export
+setSymOrigin : Emit -> String -> Loc -> Unit
+setSymOrigin e name loc = e.symOrigin := bindingOrigin name loc
+
+-- Every defect this emission found, in the order found, then (when [closed]) one
+-- for each symbol a call still waits for.
+export
+symbolDefectsL : Emit -> Bool -> List SymbolDefect
+symbolDefectsL e closed =
+  reverseL !e.symbolDefects ++ (if closed then unresolved !e.symbols else [])
+
+-- A constant-size `alloca` belongs in its define's entry block, where LLVM can
+-- promote it to a register; one emitted mid-function, past a branch, is a dynamic
+-- alloca that blocks promotion and inlining.  The line is held per define and
+-- [closeDefine] splices it in after `entry:`.
+export
+emitEntryAlloca : Emit -> String -> Unit
+emitEntryAlloca e line = e.entryAllocas := line :: !e.entryAllocas
+
+-- Close the current define: its entry allocas (held newest-first) go right after
+-- the nearest `entry:` in the buffer, in emission order, then the closing brace.
+-- The buffer is newest-first, so the held lines splice in as they are.
+export
+closeDefine : Emit -> Unit
+closeDefine e =
+  e.buf := spliceAfterEntry !e.entryAllocas !e.buf
+  e.entryAllocas := []
+  emit e "}"
+
+spliceAfterEntry : List String -> List String -> List String
+spliceAfterEntry [] buf = buf
+spliceAfterEntry newestFirst buf = spliceGo newestFirst buf []
+
+spliceGo : List String -> List String -> List String -> List String
+spliceGo _ [] _ = panic "internal error: define has no entry label"
+spliceGo newestFirst (l :: rest) acc =
+  if l == "entry:" then
+    reverseL acc ++ newestFirst ++ (l :: rest)
+  else
+    spliceGo newestFirst rest (l :: acc)
+
+-- Declare each symbol the unit's text names and another unit defines.  A name
+-- no unit exports stays waiting, and the registry reports it.
+export
+declareForeign : Emit -> Unit
+declareForeign e = match e.input.unitInput
+  None => ()
+  Some unit =>
+    setScope e scopeProgram
+    markScope e
+    each
+      (name => match omLookup name unit.unitForeign.ufSymbols
+        None => ()
+        Some proto =>
+          e.declaredForeign := name :: !e.declaredForeign
+          registerL e (declareSymbol (Generated name) proto moduleOrigin)
+          emit e (match proto
+            DataProto ty => "@\{name} = external global \{ty}"
+            FuncProto _ _ _ _ => "declare \{prototypeText name proto}"))
+      (waitingNames !e.symbols)
+
+-- [kind] (`global`, `constant`) with the linkage a package's definitions take.
+export
+packageLinkage : Emit -> String -> String
+packageLinkage e kind = if packageMode e.input then "internal \{kind}" else kind
+
+-- [kind] with the linkage of a definition other units read: a top-level value's
+-- cell, a site table.  In a unit it is `weak`.  lld copies a definition into each
+-- module that reads it, unless another may stand in for it at link time, and it
+-- compiles a module again whenever one it copied from changes.  A `weak` cell is
+-- read where it is defined, so an edit to its unit compiles that unit alone
+-- (test/build_native_medaka.sh, "CROSS-PARTITION IMPORTING").
+export
+sharedLinkage : Emit -> String -> String
+sharedLinkage e kind =
+  if unitMode e.input then "weak \{kind}" else packageLinkage e kind
+
+-- The head of every function `define` except `@mdk_program_main`, the one symbol
+-- the C runtime calls.  A whole-mode module is the only Medaka code in its link,
+-- so its functions are `internal`, and clang drops the ones nothing reaches before
+-- optimising them.  On a small program that is most of the prelude's impls, and
+-- most of its compile time.  The two halves of a prelude-object build call each
+-- other's symbols, so their defines keep external linkage.  A text partitioner
+-- that splits a whole-mode module (`test/lib/pcg_partition.sh`) must promote
+-- these to hidden visibility, as it does `internal` globals.
+defineHead : Emit -> String
+defineHead e =
+  if e.input.emitHalf == emitHalfWhole && not (unitMode e.input) then
+    "define internal"
+  else
+    "define"
+
+-- The head of a define at [site].  A unit's lifted defines are its own, so
+-- they stay internal; its top-level ones are what other units call.
+defineHeadAt : Emit -> DefineSite -> String
+defineHeadAt e LiftedDefine =
+  if unitMode e.input then "define internal" else defineHead e
+defineHeadAt e TopLevelDefine = match !e.bindLinkage
+  "" => defineHead e
+  head => head
+
+-- Run `act` (an ordinary emitFn/emitGroup), then throw its BODY TEXT away and keep
+-- only a `declare` per define it produced.
+--
+-- Running it and discarding the output is the whole point, not waste: emitting a
+-- prelude body is what REGISTERS the slot wrappers that `prelude.o`
+-- only declares, so the program half defines exactly the set the prelude half
+-- demanded.  The lifted lambdas/strings/
+-- dict-cells it also produces land (dead) in `e.lams` and are dropped by
+-- `--gc-sections` — they cost IR lines, not correctness, and their names cannot
+-- collide with prelude.o's (disjoint gensym range, see programHalfIdBase).
+--
+-- Each `declare` is rendered from the prototype the walk's own `defineHeader`
+-- registered, never re-derived, which is what makes the two halves' ABI
+-- impossible to drift apart.  It also handles, for free, the cases where a bind
+-- emits no define (a TMC dispatch-group MEMBER) or more than one (a raw
+-- worker): whatever was written at top level is exactly what gets declared.  A
+-- lifted define the walk writes stays a definition in `lams`.
+export
+emitAsDeclares : Emit -> (Unit -> Unit) -> Unit
+emitAsDeclares e act =
+  let saved = (bufRef e).value
+  let outer = !e.hiddenDefines
+  bufRef e := []
+  e.hiddenDefines := Some []
+  let _ = act ()
+  let walked = optionOr [] !e.hiddenDefines
+  e.hiddenDefines := outer
+  bufRef e := saved
+  emitDeclares e (reverseL walked)
+
+emitDeclares : Emit -> List (String, Prototype) -> Unit
+emitDeclares _ [] = ()
+emitDeclares e ((sym, proto) :: rest) =
+  emit e ("declare " ++ prototypeText sym proto)
+  emitDeclares e rest
+
+-- emit each constant preamble line in order; the strings live in
+-- backend.llvm_preamble (pure data) so this module's `emit`/`Emit` machinery
+-- stays here without a circular import.
+export
+emitLines : Emit -> List String -> Unit
+emitLines _ [] = ()
+emitLines e (line :: rest) =
+  emit e line
+  emitLines e rest
+
+export
+runtimeName : Emit -> String -> String
+runtimeName e symbol = optionOr "" (externRuntimeKey e.externFacts symbol)

@@ -606,7 +606,7 @@ test "gap census rejects an injected raw call in a compiled child" = withScratch
     match copy
       Err e => fail e
       Ok (0, _, _) =>
-        let emitter = dir ++ "/compiler/backend/llvm_emit.mdk"
+        let emitter = dir ++ "/compiler/backend/llvm_emit_text.mdk"
         let probe = dir ++ "/compiler/backend/gap_guard_probe_test.mdk"
         let hole = "  emit e \"\\{head} \\{prototypeText sym proto} {\""
         let insert =
@@ -652,7 +652,7 @@ test "llvm concatenated raw call refuses complete publication" = withScratchDir
   ]
     Err e => fail e
     Ok (0, _, _) =>
-      let emitter = dir ++ "/compiler/backend/llvm_emit.mdk"
+      let emitter = dir ++ "/compiler/backend/llvm_emit_text.mdk"
       let entry = dir ++ "/compiler/entries/llvm_emit_modules_main.mdk"
       let controlPath = dir ++ "/control.mdk"
       let sourcePath = dir ++ "/program.mdk"
