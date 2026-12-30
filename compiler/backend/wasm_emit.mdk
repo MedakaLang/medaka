@@ -90,8 +90,8 @@ import backend.emit_support.{
   moduleInitBinds, rngBound, siteLiteralLoc
 }
 import backend.wasm_symbols.{
-  SymbolDefect, WasmShape(..), WasmSymbol(..), checkRef, checkTypeUse,
-  declareSymbol, defineSymbol, elemNames
+  SymbolDefect, WasmShape(..), WasmSymbol(..), checkRef, declareSymbol,
+  defineSymbol, elemNames
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
@@ -117,8 +117,8 @@ import backend.wasm_emit_params.{
   wParamDecl, wParamId, zipPats
 }
 import backend.wasm_emit_state.{
-  ConstCell(..), WGapMode(..), WasmEmit(..), emitDemandW, freshLamId,
-  freshWasmEmit, gapEventsOfW, physicalPlanW, seedPhysicalW
+  WGapMode(..), WasmEmit(..), emitDemandW, freshLamId, freshWasmEmit,
+  gapEventsOfW, physicalPlanW, seedPhysicalW
 }
 import backend.wasm_emit_or_arms.{
   OrArm(..), orArms, orBlockExit, orBodyEnv, withOrBodies
@@ -143,6 +143,10 @@ import backend.wasm_emit_registry.{
 import backend.wasm_emit_calls.{
   CallEndW(..), applyLocalW, applyPackedW, applyW, boxIntW, callFnAtW, callFnW,
   callOrJumpW, endValueW, rtCallW, selfLoopBodyW, unboxIntW
+}
+import backend.wasm_emit_constants.{
+  constantLinesW, hoistConstW, staticOpOk, wConstClos, wConstClosGlobalLines,
+  wConstDict
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -439,92 +443,6 @@ rngStateW = "$mdk_rng_state"
 rngSeededW : String
 rngSeededW = "$mdk_rng_seeded"
 
--- ── S-4: capture-free closure hoisting (the WasmGC peer of S-1/S-2's LLVM cells) ──
--- A `$clos` struct whose capture set is EMPTY has fields that are ALL constant: the
--- code pointer is `ref.func $lam`, the arity is an `i32.const`, and the env is a
--- zero-length `array.new_fixed $argarr 0`.  Such a struct is identical at every entry
--- to the enclosing function, so it need not be rebuilt per entry: emit it ONCE as an
--- IMMUTABLE module global and read it with a single `global.get`.
---
--- This is NOT a port of the LLVM mechanism — that one hoists a flat `[2 x i64]`
--- `internal constant` cell and hands back a `ptrtoint` constant-expression (F8).  The
--- WasmGC representation is a GC struct, so the analogue is a global whose INITIALIZER
--- is a `struct.new`, which needs wasm-GC constant expressions.  Confirmed accepted by
--- this project's whole toolchain before the mechanism was written: `wasm-tools parse`,
--- `wasm-tools validate --features=all`, and the Node engine `test/wasm/run.js` uses
--- all accept `(global $g (ref $clos) (struct.new $clos (ref.func $l) (i32.const N)
--- (array.new_fixed $argarr 0)))` and read back field `$arity` correctly.  There is no
--- prior const-initialized global in this file (every other one is `mut` + a runtime
--- store), so that probe — not precedent — is what licenses this.
---
--- `ref.func` inside a global initializer self-declares the function reference (the
--- validator's `refs` set is collected from module fields OUTSIDE function bodies,
--- globals included), so no `(elem declare)` entry is required for validity — but the
--- call sites keep their existing `noteFuncRef` anyway, since the lifted code function
--- is also reachable through ordinary code paths.
---
--- SOUND because a `$clos` struct is never mutated after construction on any path: its
--- three fields are IMMUTABLE in the type (`$clos` declares no `mut` field).  Filling the
--- slots of a let-group's cycle writes an `$env` array, and only the array of a closure
--- built at that use site (`installLgCycle`): a hoisted one has an empty array.
---
--- Deduped by initializer TEXT: two references to the same capture-free closure share
--- one global.  That is observationally safe here for the same reason it is in LLVM —
--- a closure value has no identity in this language (no reference equality on
--- functions), and `$mdk_apply`/`$mdk_pap` only READ the struct, allocating any partial
--- application into a fresh cell.
-wConstClos : Prog -> String -> Int -> List String
-wConstClos prog lamName arity =
-  let emit = progEmit prog
-  noteClosureMadeW emit arity
-  let origin = (progFnCtx prog).origin
-  -- a global's initializer declares its own function reference, so only the
-  -- function and the `$clos` type have to exist
-  registerW emit (checkRef (WasmFunc (symNameW lamName)) origin)
-  if emit.closureChecked then
-    registerW emit (checkTypeUse "argarr" (symNameW lamName) origin)
-  hoistConstW
-    prog
-    "$clos"
-    "(struct.new $\{WC.closTypeName arity} (i32.const \{intToString arity}) (array.new_fixed $argarr 0) (ref.func \{lamName}))"
-
--- A dictionary whose every part is known at compile time is one immutable global,
--- built once at instantiation, instead of a table allocated at each use.  Its
--- initializer is a constant expression over `ref.func` of the slot functions and
--- the slot closures' globals, so it shares the closure globals' list and dedup.
-wConstDict : Prog -> String -> List String
-wConstDict prog initBody =
-  let emit = progEmit prog
-  if emit.closureChecked then
-    registerW
-      emit
-      (checkTypeUse "dict" "constant dictionary" (progFnCtx prog).origin)
-  hoistConstW prog "$dict" initBody
-
--- The global holding [initBody] of reference type [ty], hoisted on its first use
--- and shared by every later one: two equal initializers name one global.  An
--- initializer may read only globals hoisted before it, since the section keeps
--- hoisting order.
-hoistConstW : Prog -> String -> String -> List String
-hoistConstW prog ty initBody =
-  let emit = progEmit prog
-  match omLookup initBody !emit.constClosIdx
-    Some g => [globalW prog "global.get" g]
-    None =>
-      let g = "$" ++ WN.wasmName (WN.WConstGlobal !emit.nextConstClosId)
-      registerW
-        emit
-        (declareSymbol
-          (WasmGlobal (symNameW g))
-          GlobalDecl
-          (progFnCtx prog).origin)
-      emit.nextConstClosId := !emit.nextConstClosId + 1
-      emit.constClosIdx := omInsert initBody g !emit.constClosIdx
-      emit.constClosCells :=
-        ConstCell { global = g, ty = ty, init = initBody }
-          :: !emit.constClosCells
-      [globalW prog "global.get" g]
-
 -- The longest string, in bytes, a static root spells with `array.new_fixed`: each byte
 -- is one constant instruction, so a longer string is read from the global `$__init`
 -- fills and its root falls back to the allocating form.
@@ -535,22 +453,6 @@ staticStringCap = 256
 -- would fill its global.
 shortStringCap : Int
 shortStringCap = 8
-
--- the instructions of a constant expression as the text of a global's initializer
-constantLinesW : List String -> String
-constantLinesW ins = "\n    " ++ joinWith "\n    " ins ++ "\n  "
-
--- Whether [ins] is allowed in a global initializer: constants, `struct.new`,
--- `array.new_fixed`, and a read of an earlier hoisted (immutable) global.
-staticOpOk : String -> Bool
-staticOpOk ins =
-  startsWith "i32.const " ins
-    || startsWith "i64.const " ins
-    || startsWith "f64.const " ins
-    || ins == "ref.i31"
-    || startsWith "struct.new " ins
-    || startsWith "array.new_fixed " ins
-    || startsWith ("global.get $" ++ WN.constGlobalPrefix) ins
 
 -- A `CStatic` root: when every instruction of its emission is a constant expression,
 -- one immutable global built at instantiation and a `global.get` here (the initializer
@@ -568,17 +470,6 @@ emitStaticRef prog env d x =
     emitRefExpr prog env d x
   else
     ins
-
--- the hoisted globals, in emission order.  Drained by emitRefProgram AFTER every body
--- has been emitted (the same after-body discipline the data segments and trap import use), so
--- this must be bound late even though the lines are placed with the other globals.
-wConstClosGlobalLines : WasmEmit -> List String
-wConstClosGlobalLines emit =
-  map oneConstClosGlobal (reverseL !emit.constClosCells)
-
-oneConstClosGlobal : ConstCell -> String
-oneConstClosGlobal cell =
-  "  (global \{cell.global} (ref \{cell.ty}) \{cell.init})"
 
 -- The module text, or the physical defects that keep it from being written.
 export
