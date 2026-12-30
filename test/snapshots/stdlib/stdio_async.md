@@ -1,5 +1,5 @@
 # META
-source_lines=193
+source_lines=196
 stages=DESUGAR,MARK
 # SOURCE
 {- | The program's own standard input and output as a byte channel, for
@@ -30,7 +30,9 @@ stages=DESUGAR,MARK
 
    This works only in a program built with `medaka build`. -}
 
-import async.{Async, Wait, liftIO, awaitAny, waitRead, waitWrite, yield}
+import async.{
+  Async, Wait, liftIO, awaitAny, checkpoint, waitRead, waitWrite, yield
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes, adoptByteBlockUnsafe, lendByteBlockUnsafe}
@@ -133,19 +135,20 @@ readUntil : Stdio ->
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
 readUntil (stdio@(Stdio token inFd _)) limit deadline cancelToken =
-  deferThen
-    (liftIO (_ => match stop deadline cancelToken
-      Some True => deferPure (Ok ReadCancelled)
-      Some False => deferPure (Ok ReadTimedOut)
-      None => match stdioTryReadRaw token limit
-        Ok (Some block) =>
-          let bytes = adoptByteBlockUnsafe block
-          deferPure
-            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-        Ok None => deferThen (park deadline cancelToken [waitRead inFd]) (_ =>
-          readUntil stdio limit deadline cancelToken)
-        Err err => deferPure (Err (decodeError err))))
-    identity
+  checkpoint
+    (deferThen
+      (liftIO (_ => match stop deadline cancelToken
+        Some True => deferPure (Ok ReadCancelled)
+        Some False => deferPure (Ok ReadTimedOut)
+        None => match stdioTryReadRaw token limit
+          Ok (Some block) =>
+            let bytes = adoptByteBlockUnsafe block
+            deferPure
+              (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
+          Ok None => deferThen (park deadline cancelToken [waitRead inFd]) (_ =>
+            readUntil stdio limit deadline cancelToken)
+          Err err => deferPure (Err (decodeError err))))
+      identity)
 
 {- | Writes all of `bytes`, parking whenever standard output is full.
 
@@ -161,7 +164,7 @@ writeUntil : Stdio ->
   CancelToken ->
   Async <Clock, Stdout | e> (Result (StdioError, Int) WriteResult)
 writeUntil stdio bytes deadline cancelToken =
-  writeFrom 0 stdio bytes deadline cancelToken
+  checkpoint (writeFrom 0 stdio bytes deadline cancelToken)
 
 -- `writeUntil` with the first `offset` bytes already written.
 writeFrom : Int ->
@@ -196,7 +199,7 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
           Err err => deferPure (Err (decodeError err, offset))))
     identity
 # DESUGAR
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -219,13 +222,13 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
 (DTypeSig true "release" (TyFun (TyCon "Stdio") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Unit")))))
 (DFunDef false "release" ((PCon "Stdio" (PVar "token") PWild PWild)) (EMatch (EApp (EVar "stdioReleaseRaw") (EVar "token")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
 (DTypeSig true "readUntil" (TyFun (TyCon "Stdio") (TyFun (TyCon "Int") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdin") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "ReadResult"))))))))
-(DFunDef false "readUntil" ((PAs "stdio" (PCon "Stdio" (PVar "token") (PVar "inFd") PWild)) (PVar "limit") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "ReadCancelled")))) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "ReadTimedOut")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "stdioTryReadRaw") (EVar "token")) (EVar "limit")) (arm (PCon "Ok" (PCon "Some" (PVar "block"))) () (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "adoptByteBlockUnsafe") (EVar "block"))) (DoExpr (EApp (EVar "deferPure") (EApp (EVar "Ok") (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EVar "EndOfStream") (EApp (EVar "Read") (EVar "bytes")))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitRead") (EVar "inFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "stdio")) (EVar "limit")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "err"))))))))))) (EVar "identity")))
+(DFunDef false "readUntil" ((PAs "stdio" (PCon "Stdio" (PVar "token") (PVar "inFd") PWild)) (PVar "limit") (PVar "deadline") (PVar "cancelToken")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "ReadCancelled")))) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EVar "ReadTimedOut")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "stdioTryReadRaw") (EVar "token")) (EVar "limit")) (arm (PCon "Ok" (PCon "Some" (PVar "block"))) () (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "adoptByteBlockUnsafe") (EVar "block"))) (DoExpr (EApp (EVar "deferPure") (EApp (EVar "Ok") (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EVar "EndOfStream") (EApp (EVar "Read") (EVar "bytes")))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitRead") (EVar "inFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "stdio")) (EVar "limit")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "err"))))))))))) (EVar "identity"))))
 (DTypeSig true "writeUntil" (TyFun (TyCon "Stdio") (TyFun (TyCon "Bytes") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdout") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "StdioError") (TyCon "Int"))) (TyCon "WriteResult"))))))))
-(DFunDef false "writeUntil" ((PVar "stdio") (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (ELit (LInt 0))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken")))
+(DFunDef false "writeUntil" ((PVar "stdio") (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (ELit (LInt 0))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))
 (DTypeSig false "writeFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Stdio") (TyFun (TyCon "Bytes") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdout") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "StdioError") (TyCon "Int"))) (TyCon "WriteResult")))))))))
 (DFunDef false "writeFrom" ((PVar "offset") (PAs "stdio" (PCon "Stdio" (PVar "token") PWild (PVar "outFd"))) (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "WriteCancelled") (EVar "offset"))))) (arm (PCon "Some" (PCon "False")) () (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "WriteTimedOut") (EVar "offset"))))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes"))) (EApp (EVar "deferPure") (EApp (EVar "Ok") (EApp (EVar "Written") (EVar "offset")))) (EMatch (EApp (EApp (EApp (EApp (EVar "stdioTryWriteRaw") (EVar "token")) (EApp (EVar "lendByteBlockUnsafe") (EVar "bytes"))) (EVar "offset")) (EApp (EApp (EVar "min") (ELit (LInt 4096))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (EBinOp "+" (EVar "offset") (EVar "n"))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitWrite") (EVar "outFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (EVar "offset")) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EVar "deferPure") (EApp (EVar "Err") (ETuple (EApp (EVar "decodeError") (EVar "err")) (EVar "offset")))))))))))) (EVar "identity")))
 # MARK
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "waitRead" false) (mem "waitWrite" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Wait" false) (mem "liftIO" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "waitRead" false) (mem "waitWrite" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -248,8 +251,8 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
 (DTypeSig true "release" (TyFun (TyCon "Stdio") (TyEffect ("Stdin" "Stdout") None (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "Unit")))))
 (DFunDef false "release" ((PCon "Stdio" (PVar "token") PWild PWild)) (EMatch (EApp (EVar "stdioReleaseRaw") (EVar "token")) (arm (PCon "Ok" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "e"))))))
 (DTypeSig true "readUntil" (TyFun (TyCon "Stdio") (TyFun (TyCon "Int") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdin") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "StdioError")) (TyCon "ReadResult"))))))))
-(DFunDef false "readUntil" ((PAs "stdio" (PCon "Stdio" (PVar "token") (PVar "inFd") PWild)) (PVar "limit") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "ReadCancelled")))) (arm (PCon "Some" (PCon "False")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "ReadTimedOut")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "stdioTryReadRaw") (EVar "token")) (EVar "limit")) (arm (PCon "Ok" (PCon "Some" (PVar "block"))) () (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "adoptByteBlockUnsafe") (EVar "block"))) (DoExpr (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EVar "EndOfStream") (EApp (EVar "Read") (EVar "bytes")))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitRead") (EVar "inFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "stdio")) (EVar "limit")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "err"))))))))))) (EVar "identity")))
+(DFunDef false "readUntil" ((PAs "stdio" (PCon "Stdio" (PVar "token") (PVar "inFd") PWild)) (PVar "limit") (PVar "deadline") (PVar "cancelToken")) (EApp (EVar "checkpoint") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "ReadCancelled")))) (arm (PCon "Some" (PCon "False")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EVar "ReadTimedOut")))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "stdioTryReadRaw") (EVar "token")) (EVar "limit")) (arm (PCon "Ok" (PCon "Some" (PVar "block"))) () (EBlock (DoLet false false (PVar "bytes") (EApp (EVar "adoptByteBlockUnsafe") (EVar "block"))) (DoExpr (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EIf (EBinOp "==" (EApp (EVar "B.length") (EVar "bytes")) (ELit (LInt 0))) (EVar "EndOfStream") (EApp (EVar "Read") (EVar "bytes")))))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitRead") (EVar "inFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "readUntil") (EVar "stdio")) (EVar "limit")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EApp (EVar "decodeError") (EVar "err"))))))))))) (EVar "identity"))))
 (DTypeSig true "writeUntil" (TyFun (TyCon "Stdio") (TyFun (TyCon "Bytes") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdout") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "StdioError") (TyCon "Int"))) (TyCon "WriteResult"))))))))
-(DFunDef false "writeUntil" ((PVar "stdio") (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (ELit (LInt 0))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken")))
+(DFunDef false "writeUntil" ((PVar "stdio") (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EVar "checkpoint") (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (ELit (LInt 0))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))
 (DTypeSig false "writeFrom" (TyFun (TyCon "Int") (TyFun (TyCon "Stdio") (TyFun (TyCon "Bytes") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Stdout") (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyTuple (TyCon "StdioError") (TyCon "Int"))) (TyCon "WriteResult")))))))))
 (DFunDef false "writeFrom" ((PVar "offset") (PAs "stdio" (PCon "Stdio" (PVar "token") PWild (PVar "outFd"))) (PVar "bytes") (PVar "deadline") (PVar "cancelToken")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EMatch (EApp (EApp (EVar "stop") (EVar "deadline")) (EVar "cancelToken")) (arm (PCon "Some" (PCon "True")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "WriteCancelled") (EVar "offset"))))) (arm (PCon "Some" (PCon "False")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "WriteTimedOut") (EVar "offset"))))) (arm (PCon "None") () (EIf (EBinOp "==" (EVar "offset") (EApp (EVar "B.length") (EVar "bytes"))) (EApp (EMethodRef "deferPure") (EApp (EVar "Ok") (EApp (EVar "Written") (EVar "offset")))) (EMatch (EApp (EApp (EApp (EApp (EVar "stdioTryWriteRaw") (EVar "token")) (EApp (EVar "lendByteBlockUnsafe") (EVar "bytes"))) (EVar "offset")) (EApp (EApp (EMethodRef "min") (ELit (LInt 4096))) (EBinOp "-" (EApp (EVar "B.length") (EVar "bytes")) (EVar "offset")))) (arm (PCon "Ok" (PCon "Some" (PVar "n"))) () (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (EBinOp "+" (EVar "offset") (EVar "n"))) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Ok" (PCon "None")) () (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "park") (EVar "deadline")) (EVar "cancelToken")) (EListLit (EApp (EVar "waitWrite") (EVar "outFd"))))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EVar "writeFrom") (EVar "offset")) (EVar "stdio")) (EVar "bytes")) (EVar "deadline")) (EVar "cancelToken"))))) (arm (PCon "Err" (PVar "err")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (ETuple (EApp (EVar "decodeError") (EVar "err")) (EVar "offset")))))))))))) (EVar "identity")))

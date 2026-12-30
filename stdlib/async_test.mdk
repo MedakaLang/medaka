@@ -13,6 +13,7 @@ import async.{
   drive,
   endWatching,
   freeCtx,
+  isEventSet,
   liftIO,
   newEvent,
   newScheduler,
@@ -290,6 +291,49 @@ lineAfterCancel = defer
 
 test "a semaphore's line drops the tasks that were cancelled while they waited for a permit" =
   expectEqual 0 (run lineAfterCancel)
+
+-- How long the line is, how many of the tasks in it have given up, and the
+-- count the semaphore keeps of those.
+lineState : Semaphore -> (Int, Int, Int)
+lineState (Semaphore _ waiting gaveUp) =
+  (D.size !waiting, count isEventSet (toList !waiting), !gaveUp)
+
+-- Waits in the line of `sem`, inside a region that `stop` cancels when `cut`
+-- says so.
+queuedFor : Semaphore -> Async.Event -> Bool -> Async e Unit
+queuedFor sem stop True =
+  deferMap (_ => ()) (until (waitEvent stop) (withPermit sem (Done ())))
+queuedFor sem _ False = withPermit sem (Done ())
+
+-- Five tasks wait for the one permit, and those numbered in `cut` are
+-- cancelled there.  Answers the line as the semaphore has it then, and again
+-- once the permit has gone round the tasks that were left.
+lineAround : List Int -> Async <> ((Int, Int, Int), (Int, Int, Int))
+lineAround cut = defer
+  sem <- newSemaphore 1
+  hold <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  spawn (withPermit sem (awaitAny [waitEvent hold]))
+  yield
+  fold
+    (queued k =>
+      deferThen queued (_ => spawn (queuedFor sem stop (elem k cut))))
+    (Done ())
+    [1..=5]
+  yieldTimes 4
+  liftIO (_ => setEventInPlace stop)
+  yieldTimes 4
+  before <- liftIO (_ => lineState sem)
+  liftIO (_ => setEventInPlace hold)
+  yieldTimes 40
+  after <- liftIO (_ => lineState sem)
+  Done (before, after)
+
+test "a semaphore counts the tasks that gave up in its line, and forgets each as it passes it over" =
+  expectEqual ((5, 1, 1), (0, 0, 0)) (run (lineAround [2]))
+
+test "a semaphore's count of the tasks that gave up starts again when the line is rebuilt" =
+  expectEqual ((2, 0, 0), (0, 0, 0)) (run (lineAround [1, 2, 3]))
 
 test "withPermit answers the value of its task, in input order under concurrent" =
   expectEqual [0, 1, 2, 3, 4, 5] (valuesOf (semRun 2 6))

@@ -44,7 +44,9 @@
    This works in a program built with `medaka build` and under `medaka run`.
    It does not work in the browser or in `medaka repl`. -}
 
-import async.{Async, awaitAny, liftIO, onCancel, spawn, waitFlag, waitRead}
+import async.{
+  Async, awaitAny, checkpoint, liftIO, onCancel, spawn, waitFlag, waitRead
+}
 import async.cancel_token.{CancelToken}
 import io_error.{IoError, fromHostText}
 
@@ -122,7 +124,10 @@ withWatch signals body = defer
    one of them. -}
 export
 next : Watch -> Async <Clock, Signal | e> (Option Signal)
-next watch = defer
+next watch = checkpoint (arrived watch)
+
+arrived : Watch -> Async <Clock, Signal | e> (Option Signal)
+arrived watch = defer
   found <- liftIO (_ => takeOne watch)
   match found
     Some answer => deferPure answer

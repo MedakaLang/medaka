@@ -131,6 +131,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
 - [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
+- [`checkpoint`](async.md#checkpoint): `Async e a -> Async e a`
 - [`until`](async.md#until): `Wait e -> Async e a -> Async e (Option a)`
 - [`timeout`](async.md#timeout): `Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)`
 - [`bracket`](async.md#bracket): `Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a`

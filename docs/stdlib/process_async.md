@@ -281,7 +281,8 @@ the kill ended is still `Killed`.
 
 `KillTimedOut` leaves the process running and undisposed, since a kill
 is not always immediate. There is no `CancelToken`: a stop is cleanup,
-and is not itself cancelled. A child started with `process.OwnGroup`
+and is not itself cancelled, by a token or with the task that asked for
+it. A child started with `process.OwnGroup`
 takes its group with it. A signal or wait that fails is an `Err`, and so
 is stopping a child that has already been collected.
 

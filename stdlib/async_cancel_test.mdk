@@ -12,6 +12,7 @@ import async.{
   await,
   awaitAny,
   bracket,
+  checkpoint,
   concurrent,
   concurrentAtMost,
   finally,
@@ -176,7 +177,7 @@ throughSetEvent log stop = defer
   note log "through it a second time"
   deferPure 4
 
-test "an event that is set lets a cancelled task through its wait once, and the second wait on it ends the task" =
+test "a cancelled task goes on past a wait for an event that is set once, and ends at its second" =
   let stop = newEvent ()
   let log = Ref []
   let answer = run (until (waitEvent stop) (throughSetEvent log stop))
@@ -206,6 +207,184 @@ test "a task that only yields ends at a yield once it is cancelled" =
     setAfter 6 stop
     until (waitEvent stop) (spin ()))
   expectEqual None answer
+
+-- ── the next operation that can wait ───────────────────────────────────────
+
+-- Sends 1, 2, 3 and on, `most` values at most.
+produce : Channel Int -> Int -> Async e Unit
+produce ch most = go 1
+  where
+    go k =
+      if k > most then
+        deferPure ()
+      else
+        deferThen (Channel.send ch k) (_ => go (k + 1))
+
+-- Receives `most` values at most, and answers how many it took.
+consume : Channel Int -> Int -> Async e Int
+consume ch most = go 0
+  where
+    go taken =
+      if taken >= most then
+        deferPure taken
+      else
+        deferThen (Channel.recv ch) (_ => go (taken + 1))
+
+-- A sender and a receiver on one channel.  Neither waits for long: each wait
+-- is served by the other task, and most operations find the channel neither
+-- full nor empty and do not wait at all.
+pipeline : Int -> Async e Int
+pipeline most = defer
+  ch <- Channel.new 2
+  spawn (produce ch most)
+  consume ch most
+
+-- `step` again and again, `most` times at most, answering how often it ran.
+repeated : Int -> Async e a -> Async e Int
+repeated most step = go 0
+  where
+    go ran =
+      if ran >= most then deferPure ran else deferThen step (_ => go (ran + 1))
+
+-- What a region around `loop` answers when it is cancelled after 20 turns.
+-- A loop that cancelling does not end runs its 20,000 rounds and answers
+-- `Some`.
+cutLoop : Async <> Int -> Option Int
+cutLoop loop =
+  let stop = newEvent ()
+  run (defer
+    setAfter 20 stop
+    until (waitEvent stop) loop)
+
+test "two cancelled tasks that serve each other's waits both end" =
+  expectEqual None (cutLoop (pipeline 20000))
+
+test "a cancelled task whose waits are served at once ends at the next one all the same" =
+  expectEqual
+    [None, None, None]
+    [
+      cutLoop (repeated 20000 (deferThen (spawnTask (deferPure 1)) await)),
+      cutLoop (repeated 20000 (concurrent [deferPure 1, deferPure 2])),
+      cutLoop
+        (deferThen (newSemaphore 1) (sem =>
+          repeated 20000 (withPermit sem (deferPure 1)))),
+    ]
+
+-- `operation` begun by a task that is already cancelled: the task cancels its
+-- own region and takes steps enough for that to arrive, none of them a wait.
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
+
+test "an operation begun by a cancelled task does not start: nothing is taken, sent or entered" =
+  let log = Ref []
+  let seen = run (defer
+    full <- Channel.new 2
+    fill full [1, 2]
+    roomy <- Channel.new 2
+    sem <- newSemaphore 1
+    done <- spawnTask (deferPure 1)
+    yields 2
+    received <- cancelledBefore (Channel.recv full)
+    sent <- cancelledBefore (Channel.send roomy 9)
+    entered <- cancelledBefore (withPermit sem (note log "inside the permit"))
+    awaited <- cancelledBefore (await done)
+    joined <- cancelledBefore (join done)
+    checked <- cancelledBefore (checkpoint (note log "past the checkpoint"))
+    Channel.close full
+    Channel.close roomy
+    kept <- drainInto [] full
+    arrived <- drainInto [] roomy
+    withPermit sem (note log "the permit is free")
+    deferPure (
+      [
+        isSome received,
+        isSome sent,
+        isSome entered,
+        isSome awaited,
+        isSome joined,
+        isSome checked,
+      ],
+      finished done,
+      sort kept,
+      arrived,
+    ))
+  expectEqual
+    (
+      ([False, False, False, False, False, False], Some 1, [1, 2], []),
+      ["the permit is free"],
+    )
+    (seen, reverse !log)
+
+-- Waits for `gate`, then puts back the ticket it finds in its slot.
+visitor : Event -> Ref (Option Int) -> Ref Int -> Async e Unit
+visitor gate slot back = defer
+  awaitAny [waitEvent gate]
+  liftIO (_ => match !slot
+    Some n =>
+      slot := None
+      back := !back + n
+    None => ())
+
+-- Hands every slot a ticket, opens the gate and cancels the region, all in one
+-- step.
+openAndCancel : List (Ref (Option Int)) -> Event -> Event -> Unit
+openAndCancel slots gate stop =
+  each (slot => slot := Some 1) slots
+  setEventInPlace gate
+  setEventInPlace stop
+
+test "every task that waits on one event goes on when it is set as they are cancelled" =
+  let gate = newEvent ()
+  let stop = newEvent ()
+  let back = Ref 0
+  let slots = [Ref None, Ref None, Ref None]
+  let answer = run (defer
+    spawn
+      (deferThen (idle 20) (_ => liftIO (_ => openAndCancel slots gate stop)))
+    until
+      (waitEvent stop)
+      (concurrent (map (slot => visitor gate slot back) slots)))
+  expectEqual (None, 3) (map (_ => ()) answer, !back)
+
+taker : Ref (List String) -> Task Int -> String -> Async e Unit
+taker log t name = deferThen (await t) (v => note log "\{name} took \{debug v}")
+
+-- Finishes with 42 once `gate` is set, cancelling the region in the step
+-- before the one it finishes in.
+answering : Event -> Event -> Async e Int
+answering gate stop = deferThen (awaitAny [waitEvent gate]) (_ => liftIO (_ =>
+  setEventInPlace stop
+  42))
+
+-- Three tasks of a region and its own task await `t`, which then finishes as
+-- the region is cancelled.
+awaitedByAll : Ref (List String) -> Event -> Task Int -> Async e Unit
+awaitedByAll log gate t = defer
+  spawn (taker log t "a")
+  spawn (taker log t "b")
+  spawn (taker log t "c")
+  idle 10
+  liftIO (_ => setEventInPlace gate)
+  taker log t "the region's task"
+
+test "tasks that await one task all take its value when it finishes as they are cancelled" =
+  let log = Ref []
+  let stop = newEvent ()
+  let gate = newEvent ()
+  let answer = run (defer
+    t <- spawnTask (answering gate stop)
+    until (waitEvent stop) (awaitedByAll log gate t))
+  expectEqual
+    (
+      Some (),
+      ["a took 42", "b took 42", "c took 42", "the region's task took 42"],
+    )
+    (answer, sort !log)
 
 test "timeout answers None once the time has run out, and Some before, without waiting the time out" =
   let late =
@@ -432,6 +611,24 @@ threeDeep log =
   finally
     (onCancel (finally (forever ()) (note log "inner")) (note log "middle"))
     (note log "outer")
+
+-- Cancels the region it runs in, then waits, as a release that has more to
+-- do than one step.
+slowRelease : Ref (List String) -> Event -> Async e Unit
+slowRelease log stop = defer
+  liftIO (_ => setEventInPlace stop)
+  yields 6
+  note log "the release ran to its end"
+
+test "a release that follows a finished task is not cancelled, though its region is by then" =
+  let stop = newEvent ()
+  let log = Ref []
+  let answer =
+    run
+      (until
+        (waitEvent stop)
+        (bracket (deferPure ()) (_ => slowRelease log stop) (_ => deferPure 1)))
+  expectEqual (Some 1, ["the release ran to its end"]) (answer, reverse !log)
 
 test "the finalizers of a cancelled task follow one another with no other task in between" =
   let stop = newEvent ()

@@ -35,8 +35,8 @@
    `async.cancel_token` module. -}
 
 import async.{
-  Async, Event, Wait, awaitAny, isEventSet, liftIO, newEvent, onCancel,
-  setEventInPlace, waitEvent
+  Async, Event, Wait, awaitAny, checkpoint, isEventSet, liftIO, newEvent,
+  onCancel, setEventInPlace, waitEvent
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -219,7 +219,7 @@ sendWith : (Unit -> <e> Option SendResult) ->
   a ->
   Async e SendResult
 sendWith stop extra ch x =
-  deferThen (liftIO (_ => sendNow stop extra ch x)) identity
+  checkpoint (deferThen (liftIO (_ => sendNow stop extra ch x)) identity)
 
 sendNow : (Unit -> <e> Option SendResult) ->
   List (Wait e) ->
@@ -269,7 +269,7 @@ recvWith : (Unit -> <e> Option (RecvResult a)) ->
   Channel a ->
   Async e (RecvResult a)
 recvWith stop extra ch =
-  deferThen (liftIO (_ => recvNow stop extra ch)) identity
+  checkpoint (deferThen (liftIO (_ => recvNow stop extra ch)) identity)
 
 recvNow : (Unit -> <e> Option (RecvResult a)) ->
   List (Wait e) ->
@@ -314,8 +314,10 @@ recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
 
 -- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
 -- its place in its line while it parks again.  A task cancelled here leaves
--- its line in the turn it is cancelled in, before any other task can serve it;
--- one that has been served is not cancelled here, since its event is set.
+-- its line in the turn it is cancelled in, before any other task can serve it.
+-- One that has been served is not cancelled here: its event is set, and a task
+-- that got past the `checkpoint` of its operation has not yet gone on past a
+-- wait as a cancelled task may once.
 parkUntil : Event -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
 parkUntil turn extra settle = go ()
   where

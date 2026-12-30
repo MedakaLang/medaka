@@ -47,6 +47,7 @@ import async.{
   spawn,
   sleep,
   awaitAny,
+  checkpoint,
   waitRead,
   waitWrite,
 }
@@ -111,9 +112,10 @@ connect : (host : String) ->
   Int ->
   Async <Clock, Net host | e> (Result IoError (Connection host))
 connect host port =
-  deferMap
-    (about (joinHostPort host port))
-    (deferThen (startConnect host port) (started => connectStarted started))
+  checkpoint
+    (deferMap
+      (about (joinHostPort host port))
+      (deferThen (startConnect host port) (started => connectStarted started)))
 
 startConnect : (host : String) ->
   Int ->
@@ -178,10 +180,11 @@ connectFrom : Limit ->
   Int ->
   Async <Clock, Net host | e> (Result IoError (Connection host))
 connectFrom limit host port =
-  deferMap
-    (about (joinHostPort host port))
-    (deferThen (startConnect host port) (started =>
-      connectLimitedStarted limit started))
+  checkpoint
+    (deferMap
+      (about (joinHostPort host port))
+      (deferThen (startConnect host port) (started =>
+        connectLimitedStarted limit started)))
 
 connectLimitedStarted : Limit ->
   Result String (Connection h) ->
@@ -226,7 +229,8 @@ abandonConnect conn why = deferThen (close conn) (_ => deferPure (Err why))
 export
 accept : Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))
 accept lis =
-  deferThen (liftIO (u => tryAccept lis)) (step => acceptStep lis step)
+  checkpoint
+    (deferThen (liftIO (u => tryAccept lis)) (step => acceptStep lis step))
 
 tryAccept : Listener a -> <Net a> Result String (Option (Connection a))
 tryAccept lis = do
@@ -252,7 +256,8 @@ acceptStep _ (Err e) = deferPure (Err (fromHostText e))
    an error. -}
 export
 recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
-recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)
+recv conn n =
+  checkpoint (deferThen (pendingRecv conn n) (step => recvStep conn n step))
 
 -- One non-blocking attempt as an `Async` step, shared by `recv` and the
 -- deadline-bearing loop below.
@@ -311,7 +316,8 @@ recvLimited : Limit ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Bytes)
 recvLimited limit conn n =
-  deferThen (pendingRecv conn n) (step => recvLimitedStep limit conn n step)
+  checkpoint
+    (deferThen (pendingRecv conn n) (step => recvLimitedStep limit conn n step))
 
 recvLimitedStep : Limit ->
   Connection h ->
@@ -342,7 +348,7 @@ recvWake limit conn n None = deferThen (parkLimited
 export
 send : Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)
 send conn bytes =
-  sendWindow conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+  checkpoint (sendWindow conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
 
 -- Every sending operation reads the payload's own block through a window
 -- `[off, end)`, so no retry or offset copies the bytes.
@@ -383,7 +389,7 @@ sendAll : Connection h ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendAll conn bytes =
-  sendFrom conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+  checkpoint (sendFrom conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
 
 -- The loop keeps an offset into the one block rather than slicing it, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
@@ -444,7 +450,8 @@ sendAllLimited : Limit ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendAllLimited limit conn bytes =
-  sendLimited limit conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
+  checkpoint
+    (sendLimited limit conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
 
 -- The limit is checked before every attempt, so no round of work runs past
 -- it unobserved.

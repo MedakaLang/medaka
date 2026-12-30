@@ -91,19 +91,19 @@ Tokens stay, for a task that is asked to stop and decides for itself.
 
 | Rule | Text |
 |---|---|
-| **C1** | A task is cancelled only where it parks (`Await`) or yields. A step is never cut in two, and a task that is running when it is cancelled goes on to its next wait. |
-| **C2** | A wait for an event that is set lets a cancelled task through, once for each event. A value handed to a task by setting an event (a channel slot, a permit, a finished task's value) is therefore never dropped: the task takes it and is cancelled at the wait after. That covers an event set before the task reached its wait, since a task joins a line in one step and waits in a later one and can be served in between. An event does it once, so a loop of waits on an event that stays set ends at its second wait. |
+| **C1** | A task is cancelled only where an operation that can wait begins, where it is parked, or where it yields. A step is never cut in two, and a task that is running when it is cancelled goes on until then. |
+| **C2** | A cancelled task ends at the next operation that can wait, whether or not the operation has to wait this time: every such operation of the library begins with `checkpoint`, which ends a cancelled task and adds no step. A task cancelled while it is inside one ends there too, with one exception that keeps a hand-off whole. When an event it waits on is set, it goes on, once: the event may be how another task handed it a value (a channel slot, a permit, a finished task's value), which would be lost with it. That covers an event set before the task reached its wait, since a task joins a line in one step and waits in a later one, and can be served in between. The task then ends where its next operation begins, before it joins another line. So once is enough for an operation that begins with `checkpoint`, and two cancelled tasks that serve each other's waits both end. |
 | **C3** | A finalizer (`bracket`'s release, `finally`, `onCancel`) runs once, is not itself cancelled, and may wait. Its first step runs in the scheduler turn the task is cancelled in, before any other task, so undoing a registration (leaving a channel's line) cannot be overtaken by a task that would serve the waiter. The finalizer around it starts in the step it ends in, so finalizers that do not wait all run in that turn. A release is applied to what was acquired when it runs, after the use. |
-| **C4** | `timeout` and `until` answer only after every task spawned inside them has finished or has been cancelled and has unwound. The answer is `None` when their task or one spawned inside was cut short, and `Some` only when all of them ran to their end, whether or not the trigger fired meanwhile. Tasks spawned by a finalizer or under `shield` are counted and waited for, and are not cancelled. |
-| **C5** | `await` on a cancelled task ends the awaiting task when that task is cancelled too, and otherwise panics, as a deadlock does. `async.task.join` is the total form and answers `None`. |
+| **C4** | `timeout` and `until` answer only after every task spawned inside them has finished or has been cancelled and has unwound. The answer is `None` when their task or one spawned inside was cut short, and `Some` only when all of them ran to their end, whether or not the trigger fired meanwhile. A task cut short by a region inside this one, for that region's own trigger, is that region's: it answers `None` and this one goes on. Tasks spawned by a finalizer or under `shield` are counted and waited for, and are not cancelled. |
+| **C5** | `await` on a cancelled task ends the awaiting task when that task is cancelled too, and otherwise panics, as a deadlock does. Code under `shield` or in a finalizer is not cancelled, so it gets the panic: it reads such a task with `async.task.join`, the total form, which answers `None`. |
 | **C6** | A program that uses none of this runs the same steps in the same order as before: the context a task is handed adds an argument to each bind and no step. The interleaving goldens of G1 did not move. |
 
 **The mechanism.** `steps` hands every task a context: the event that cancels it,
 the region its spawned tasks are counted in, and `abort`, the step it takes in
 place of parking once it is cancelled. `Then` receives the context with its
 continuation. A park inside a cancellable context adds the cancelling event to
-its waits and decides on waking (C1, C2); an event carries a mark that it has
-let a cancelled task through. `steps` and the continuation it is handed perform
+its waits and decides on waking (C1, C2); what cancels a task carries a mark,
+the task's own, that it has gone on past a served wait. `steps` and the continuation it is handed perform
 the task's row, so `abort` is called where the cancellation is seen and the
 frames follow one another without a turn in between (C3). A region records
 whether a task inside it was cut short (C4). A `bracket` puts its release in front
@@ -114,16 +114,32 @@ cancelled as well. A region is a body and a watcher task parked on the trigger;
 its event is a child of the event around it, so cancelling an outer region
 cancels the inner ones. No C and no extern was added.
 
-**Cost.** A loop of 8 million binds runs 4.2% more instructions (4.85 to 5.05
+**Cost.** A loop of 8 million binds runs 4.5% more instructions (4.85 to 5.06
 billion, `perf stat`, native), from the one more argument.
 
-**Rejected for C2: ending a cancelled task at whatever wait it reaches**, as
-Trio's checkpoints do. `Async` is abstract, so a module outside `async` can only
-join a line in one step and wait in a later one (`async.channel` does), and a
-task served between the two was cancelled with the value in its hands: 24 of
-3,000 random channel programs lost a value that way. It would need public
-combinators that register and park in one step, and every hand-off written
-without them would lose values silently.
+**Rejected for C2.** Three other rules were built and broken before this one.
+
+- *A wait for an event that is set always lets a cancelled task through.* Two
+  cancelled tasks that serve each other's waits never end: a sender and a
+  receiver on one channel ran on under a `timeout` that had fired. Kotlin's
+  channels had this rule, as atomic cancellation, and replaced it with a prompt
+  one in kotlinx.coroutines 1.4.0 (its `Channel` documentation, read
+  2026-12-29).
+- *Each event lets one task through.* The same pair still never ends, since
+  every wait has an event of its own, and of several tasks cancelled on one
+  event only the first goes on: three tasks handed a ticket each gave one back.
+- *A cancelled task ends at whatever wait it reaches, served or not*, checked
+  at the wait and not before the task joins a line. `Async` is abstract, so a
+  module outside `async` joins a line in one step and waits in a later one
+  (`async.channel` does), and a task served between the two was cancelled with
+  the value in its hands: 24 of 3,000 random channel programs lost a value.
+
+The rule adopted stops a cancelled task where an operation begins and does not
+take back a wake-up that was delivered, which is the shape of Trio's
+checkpoints (recalled, not read again for this). An operation written outside
+the library that joins a line begins with `checkpoint` too. Without it, a task
+that has gone on once can join the line, be served, and end at its wait with
+what it was handed.
 
 **Still to come**, in this order: scopes that own their tasks and can be
 cancelled by hand, `race`, and `concurrent` and `net_async.serve` built on them,

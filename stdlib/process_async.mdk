@@ -64,7 +64,8 @@
    running; stop it with `terminateUntil` before `process.dispose`. -}
 
 import async.{
-  Async, Wait, liftIO, awaitAny, waitRead, waitWrite, onCancel, sleep
+  Async, Wait, liftIO, awaitAny, checkpoint, waitRead, waitWrite, onCancel,
+  shield, sleep
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -168,17 +169,18 @@ readUntil : Process p ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError ReadResult)
 readUntil p stream limit deadline token =
-  deferThen
-    (liftIO (_ => match stop deadline token
-      Some True => deferPure (Ok ReadCancelled)
-      Some False => deferPure (Ok ReadTimedOut)
-      None => match tryRead p stream limit
-        Ok (Some bytes) =>
-          deferPure
-            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-        Ok None | Err ProcessBusy => parkRead p stream limit deadline token
-        Err err => deferPure (Err err)))
-    identity
+  checkpoint
+    (deferThen
+      (liftIO (_ => match stop deadline token
+        Some True => deferPure (Ok ReadCancelled)
+        Some False => deferPure (Ok ReadTimedOut)
+        None => match tryRead p stream limit
+          Ok (Some bytes) =>
+            deferPure
+              (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
+          Ok None | Err ProcessBusy => parkRead p stream limit deadline token
+          Err err => deferPure (Err err)))
+      identity)
 
 -- Parks until `stream` is readable or the read must stop, then reads again.
 parkRead : Process p ->
@@ -207,7 +209,8 @@ writeUntil : Process p ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result (ProcessError, Int) WriteResult)
-writeUntil p bytes deadline token = writeFrom 0 p bytes deadline token
+writeUntil p bytes deadline token =
+  checkpoint (writeFrom 0 p bytes deadline token)
 
 -- `writeUntil` with the first `offset` bytes already written.
 writeFrom : Int ->
@@ -307,7 +310,7 @@ waitUntil : Process p ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError WaitResult)
-waitUntil p deadline token = waitBounded p deadline [] token
+waitUntil p deadline token = checkpoint (waitBounded p deadline [] token)
 
 waitBounded : Process p ->
   Deadline ->
@@ -386,7 +389,7 @@ startUntil : (program : String) ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
-startUntil program opts deadline token = deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0)
+startUntil program opts deadline token = checkpoint (deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0))
   where
     go looks =
       deferThen
@@ -493,7 +496,8 @@ public export data StopResult =
 
    `KillTimedOut` leaves the process running and undisposed, since a kill
    is not always immediate. There is no `CancelToken`: a stop is cleanup,
-   and is not itself cancelled. A child started with `process.OwnGroup`
+   and is not itself cancelled, by a token or with the task that asked for
+   it. A child started with `process.OwnGroup`
    takes its group with it. A signal or wait that fails is an `Err`, and so
    is stopping a child that has already been collected. -}
 export
@@ -501,7 +505,13 @@ terminateUntil : Process p ->
   Duration ->
   Deadline ->
   Async <Clock, Exec p | e> (Result ProcessError StopResult)
-terminateUntil p grace deadline =
+terminateUntil p grace deadline = shield (stopOrKill p grace deadline)
+
+stopOrKill : Process p ->
+  Duration ->
+  Deadline ->
+  Async <Clock, Exec p | e> (Result ProcessError StopResult)
+stopOrKill p grace deadline =
   if toMillis grace <= 0 then
     killStage p deadline
   else

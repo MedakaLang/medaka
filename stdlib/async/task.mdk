@@ -10,7 +10,9 @@
    `join` waits for a task without a limit, and answers `None` for one that
    was cancelled, where `async.await` panics. -}
 
-import async.{Async, Task, awaitAny, finished, liftIO, waitTask, wasCancelled}
+import async.{
+  Async, Task, awaitAny, checkpoint, finished, liftIO, waitTask, wasCancelled
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 
@@ -25,7 +27,7 @@ import async.deadline.{Deadline}
    Some 7 -}
 export
 join : Task a -> Async e (Option a)
-join task = deferThen (awaitAny [waitTask task]) (_ => joined task)
+join task = checkpoint (deferThen (awaitAny [waitTask task]) (_ => joined task))
 
 joined : Task a -> Async e (Option a)
 joined task = match finished task
@@ -56,7 +58,7 @@ awaitUntil : Task a ->
   Deadline ->
   CancelToken ->
   Async <Clock | e> (AwaitResult a)
-awaitUntil task deadline token = go ()
+awaitUntil task deadline token = checkpoint (go ())
   where
     go _ = deferThen (liftIO (_ =>
       look task deadline token)) (seen => match seen

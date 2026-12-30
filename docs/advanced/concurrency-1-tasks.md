@@ -410,9 +410,11 @@ The program did not take five seconds. When the second task's 20 milliseconds
 were up it was *cancelled*: it stopped in its `sleep`, and the `deferPure 42`
 after the sleep never ran.
 
-A task is cancelled only where it waits, in a `sleep`, an `await` or one of the
-waiting operations of the next two chapters, or where it calls `yield`. A step
-is never cut in half. The task cannot tell that it is being cancelled and cannot
+A task is cancelled only at an operation that can wait, a `sleep`, an `await` or
+one of the waiting operations of the next two chapters, or where it calls
+`yield`. It ends there even when the operation would not have had to wait this
+time, so a loop that receives from a channel that is never empty still ends. A
+step is never cut in half. The task cannot tell that it is being cancelled and cannot
 carry on afterwards: the code that called `timeout` gets an ordinary value,
 `None`, and decides what happens next.
 

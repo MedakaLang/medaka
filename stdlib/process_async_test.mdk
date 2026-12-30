@@ -1,6 +1,6 @@
 import async.{
   Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await, until,
-  waitEvent, newEvent, setEventInPlace
+  timeout, waitEvent, newEvent, setEventInPlace
 }
 import async as Async
 import list.{replicate}
@@ -546,40 +546,83 @@ drainShell script limit ms prepare =
       mapErr debug drained
     _ => Err "the child did not start"
 
--- Launches a shell that writes `marker` after 300 ms, in a task that is
--- cancelled before it first waits for the launch, and says whether the shell
--- got that far.  A launch that settled before the task's first wait is
--- stopped here, and counts as one that did not.
-cancelledLaunch : String -> <Clock, Exec, FileRead> String
-cancelledLaunch marker =
+-- Launches a shell that writes a file of its own after 300 ms, in a region
+-- that is cancelled after `turns` turns of the scheduler.  The cancellation
+-- finds the launch not yet asked for, in flight, or over with the child
+-- started, as `turns` and the speed of the launch have it.  A child that
+-- started is its owner's to stop, and is stopped here.
+cancelledLaunch : String -> Int -> <Clock, Exec> Result String String
+cancelledLaunch dir turns =
   let stop = newEvent ()
   let deadline = run (Deadline.after (millis 5000))
   let opts = { options |
-    arguments = ["-c", "sleep 0.3; : > \"$1\"", "sh", marker],
+    arguments = ["-c", "sleep 0.3; : > \"$1\"", "sh", markerOf dir turns],
   }
   let outcome =
     run
-      (until
-        (waitEvent stop)
-        (deferThen (liftIO (_ => setEventInPlace stop)) (_ =>
-          startUntil "/bin/sh" opts deadline CancelToken.never)))
-  let ended = match outcome
-    None => "cancelled"
-    Some (Ok (Started p)) =>
-      let stopped = run (terminateUntil p (millis 0) deadline)
-      "started, then \{debug stopped} and \{debug (dispose p)}"
-    Some (Ok _) => "stopped by its deadline or token"
-    Some (Err e) => "failed: \{display e}"
-  let _ = run (sleep (millis 700))
-  "\{ended}; the child ran on: \{debug (fileExists marker)}"
+      (deferThen (spawn
+        (deferThen (yieldSteps turns) (_ => liftIO (_ =>
+          setEventInPlace stop)))) (_ =>
+        until
+          (waitEvent stop)
+          (startUntil "/bin/sh" opts deadline CancelToken.never)))
+  match outcome
+    None => Ok "cancelled"
+    Some (Ok (Started p)) => match (
+      run (terminateUntil p (millis 0) deadline),
+      dispose p,
+    )
+      (Ok (Killed _), Ok _) => Ok "started, and stopped by its owner"
+      (stopped, disposed) =>
+        Err "started, then \{debug stopped} and \{debug disposed}"
+    Some (Ok _) => Err "stopped by its deadline or token"
+    Some (Err e) => Err "failed: \{display e}"
 
-test "a launch whose task is cancelled is aborted, and its child does not run on" =
+markerOf : String -> Int -> String
+markerOf dir turns = "\{dir}/ran-\{intToString turns}"
+
+-- Which launches ended in a way they should not have, and which children ran
+-- on to write their marker.  Neither should hold any.
+launchesCutAt : List Int ->
+  String ->
+  <Clock, Exec, FileRead> (List (Result String String), List String)
+launchesCutAt cuts dir =
+  let ended = map (cancelledLaunch dir) cuts
+  run (sleep (millis 700))
+  (filter isErr ended, filter fileExists (map (markerOf dir) cuts))
+
+test "a launch whose task is cancelled leaves no child running, whenever the cancellation arrives" =
   expectEqual
-    (Ok "cancelled; the child ran on: False")
-    (withTempDir "medaka-process-async-cancel" (dir =>
-      cancelledLaunch "\{dir}/ran"))
+    (Ok ([], []))
+    (withTempDir "medaka-process-async-cancel" (launchesCutAt [0..=7]))
 
--- The directory is removed after `workDirAt` accepts it, so the launch is what
+-- Stops a child that ignores Terminate, with 300 ms of grace, from a task
+-- that is cancelled 50 ms in: the stop is in its grace then, with the kill
+-- still to come.
+stopWhileCancelled : Unit -> <Clock, Exec "/bin/sh"> Result String String
+stopWhileCancelled _ =
+  let start = deadlineIn boundMs
+  match run (startUntil "/bin/sh" stubborn start CancelToken.never)
+    Ok (Started p) =>
+      let ready = run (readUntil p ChildStdout 100 start CancelToken.never)
+      let stopped =
+        run
+          (timeout
+            (millis 50)
+            (terminateUntil p (millis 300) (deadlineIn boundMs)))
+      reapAfterStop p (optionOr (Ok KillTimedOut) stopped)
+      bestEffort "the child is already collected" (dispose p)
+      match (ready, stopped)
+        (Ok (Read _), Some (Ok (Killed _))) => Ok "killed"
+        (Ok (Read _), None) =>
+          Err "the stop was cancelled, and the child left running"
+        (Ok (Read _), Some other) => Err "the stop answered \{debug other}"
+        _ => Err "the child never reported ready"
+    _ => Err "the child did not start"
+
+test "a stop goes on to the kill though the task that asked for it is cancelled meanwhile" =
+  expectEqual (Ok "killed") (stopWhileCancelled ())
+
 -- finds it missing.
 test "a launch into a missing directory names it" =
   let deadline = run (Deadline.after (millis 5000))

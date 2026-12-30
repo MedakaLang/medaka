@@ -168,6 +168,11 @@ satisfied, so check again after waking and park again when the work
 still cannot proceed. Waiting on a descriptor together with a deadline
 is how an operation gives up after a time limit.
 
+A cancelled task ends here. There is one exception: when one of `waits`
+is an event that is set, the task goes on, once, since setting the event
+may be how another task handed it something. It then ends at the next
+operation that can wait.
+
 ## `waitRead`
 
 ```
@@ -310,8 +315,9 @@ The value of a spawned task, parking until the task has finished.
 Awaiting a task that has already finished continues at once. A task that
 was cancelled has no value: awaiting one is a mistake in the program and
 panics, unless the awaiting task was cancelled with it, which then ends
-here as at any other wait. `Task.join` of `async.task` answers `None` for
-a cancelled task instead.
+here as at any other wait. Code under `shield` or in a finalizer is not
+cancelled, so there `await` panics on a task that was. `Task.join` of
+`async.task` answers `None` for a cancelled task instead.
 
 ### `waitTask`
 
@@ -442,6 +448,28 @@ share two permits and never more than two are inside at once:
 
 ## Cancelling
 
+### `checkpoint`
+
+```
+checkpoint : Async e a -> Async e a
+checkpoint task
+```
+
+Ends the task here if it has been cancelled, and otherwise is `task`.
+
+Every operation of this module and of the modules built on it that can
+wait begins this way, so a cancelled task ends at the next of them
+whether or not the operation has to wait this time. Begin an operation
+of your own with it when the operation can finish without parking, as
+one that takes a value from a queue does while the queue has one, or
+when it waits in a line for another task to hand it something. It adds
+no step, and inside `shield` or a finalizer it does nothing.
+
+```medaka
+> run (checkpoint (deferPure 7))
+7
+```
+
 ### `until`
 
 ```
@@ -456,14 +484,17 @@ cancelled. The answer is `None` when one of them was cut short by that,
 and comes after the last of them has ended. It is `Some` with the task's
 value when the task and every task it spawned ran to their end.
 
-A cancelled task ends where it next waits or yields: in a `sleep`, an
-`await`, a channel or socket operation, or a `yield`. The code after that
-point does not run. A task that is running when it is cancelled goes on
-to its next wait. A wait for an event that is set lets it through, once
-for each event, so that a value or a permit handed to the task by
-setting the event is not lost; the task ends at the wait after. What has
-to happen either way belongs in `bracket` or `finally`. Nothing in the
-task can observe the cancellation or go on after it.
+A cancelled task ends at the next operation that can wait: a `sleep`, an
+`await`, a `withPermit`, a channel or socket operation, or at a `yield`.
+It ends there whether or not the operation has to wait this time, and the
+code after that point does not run. A task that is running when it is
+cancelled goes on until then. A task cancelled while it is inside such an
+operation ends there too, with one exception: when what it waited for has
+already been handed to it, it takes it, and ends at the next operation.
+So a value or a permit that another task hands over is not lost with the
+task that was to take it. What has to happen either way belongs in
+`bracket` or `finally`. Nothing in the task can observe the cancellation
+or go on after it.
 
 ```medaka
 > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
@@ -565,6 +596,10 @@ The cancellation takes effect at the first wait after `task` has
 finished. Tasks spawned inside are shielded with it. A shielded task
 that waits for long holds up the `timeout` or `until` that is trying to
 end, so shield only what must not be cut in two.
+
+A task spawned outside the shield may be cancelled while the shielded
+one runs, so read it with `async.task.join`: `await` panics on a task
+that was cancelled.
 
 ### `run`
 
