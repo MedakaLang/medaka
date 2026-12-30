@@ -1,0 +1,230 @@
+-- The instructions of the primitive operators over raw operands, and the seams
+-- between a boxed value and the raw one it holds.
+
+import backend.wasm_repr.{WasmRepr(..)}
+import backend.wasm_demand.{Env, selectWasmBin}
+import frontend.ast.{Lit(..), fixedWidthMask}
+import ir.core_ir.{CExpr(..)}
+import support.util.{contains, reverseL}
+import backend.wasm_emit_state.{emitDemandW}
+import backend.wasm_emit_prog.{
+  Prog(..), WasmProgramIndex(..), progEmit, progIndex
+}
+import backend.wasm_emit_gaps.{gapOr}
+import backend.wasm_emit_calls.{rtCallW}
+
+-- The low 63 bits of the i64 on the stack, bit 62 the sign: the `Int` it is.
+export
+lowIntBitsW : List String
+lowIntBitsW = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
+
+-- An i31-boxed integer's own i32; any other reference through [unbox].
+export
+i32OrW : List String -> List String -> List String
+i32OrW = unboxedW ((box, _) => if box == "ref.i31" then Some [] else None)
+
+-- [lines], which leave a reference, as the value it holds.  Where [isBox] answers
+-- for their last instruction (and the one before it), that instruction boxed the
+-- value: it is replaced by the answer.  Otherwise [unbox] follows.
+export
+unboxedW : ((String, String) -> Option (List String)) ->
+  List String ->
+  List String ->
+  List String
+unboxedW isBox unbox lines = match reverseL lines
+  last :: rest => match isBox (last, firstLineW rest)
+    Some instead => reverseL rest ++ instead
+    None => lines ++ unbox
+  [] => unbox
+
+firstLineW : List String -> String
+firstLineW [] = ""
+firstLineW (line :: _) = line
+
+-- Sign-extend the i64 on the stack from bit 62 — the `(x << 1) >> 1` pair that
+-- mirrors native's tag/untag shift.  Only a fixed-width (`U8`/`U16`/`U32`) scalar
+-- site still emits it, ahead of its mask, where it cannot change the kept low bits;
+-- an `Int` site checks instead of wrapping (`intChkCall`).
+export
+normInt64 : List String
+normInt64 = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
+
+-- The `Int` operators whose exact result can leave the 63-bit range, given operands
+-- already in it: `+ - *`, and `/` only at intMinBound / -1.  `%` and the
+-- comparisons cannot.
+export
+intOpCanOverflow : String -> Bool
+intOpCanOverflow op = contains op ["+", "-", "*", "/"]
+
+-- A call to the checked `Int` operator for `op` (`$mdk_int_add`… in
+-- `intRuntimeLines`): it leaves the exact result on the stack, or stops the
+-- program with E-INT-OVERFLOW.  Operands and result are raw 63-bit i64s, so the
+-- same call serves scalar and ref mode (ref mode reboxes after it).  The plan
+-- selects the helper (`intHelpers`); the registry refuses the call otherwise.
+export
+intChkCall : Prog -> String -> Int -> List String
+intChkCall prog op site = [
+  "i64.const " ++ intToString site,
+  rtCallW prog ("mdk_int_" ++ intChkName op) 3,
+]
+
+-- `Int` negation, checked the same way (`$mdk_int_neg`).
+export
+intChkNegCall : Prog -> Int -> List String
+intChkNegCall prog site =
+  ["i64.const " ++ intToString site, rtCallW prog "mdk_int_neg" 2]
+
+-- An `Int` shift (`$mdk_shift_left`/`$mdk_shift_right`, "left"/"right"): raw i64
+-- value and amount in, raw i64 out.  Its negative-amount panic streams the amount
+-- through the decimal trap seam.
+export
+intShiftCall : Prog -> String -> List String
+intShiftCall prog dir = [rtCallW prog ("mdk_shift_" ++ dir) 2]
+
+intChkName : String -> String
+intChkName "+" = "add"
+intChkName "-" = "sub"
+intChkName "*" = "mul"
+intChkName "/" = "div"
+intChkName op = panic ("wasm: no checked Int operator '" ++ op ++ "'")
+
+-- A `U8`/`U16`/`U32` arithmetic site (`CBinPrim`'s tag names the head) computes the
+-- Int op and then keeps the low `n` bits, so `+ - *` wrap modulo 2^n
+-- (`docs/design/INTEGER-TYPES-DESIGN.md` §4).  The mask is applied to the raw i64
+-- result, whose low 32 bits are exact even when the Int product overflowed 64 bits.
+-- `/` and `%` of in-range operands are already in range and take the Int path as is.
+-- An `I32` site sign-extends the low 32 bits instead, which also wraps
+-- `minBound / -1` (2^31 in the i64) back to `minBound`; its `%` cannot leave range.
+export
+fixedWidthWrapW : String -> String -> List String
+fixedWidthWrapW tag op = match fixedWidthMask tag
+  Some mask =>
+    if contains op ["+", "-", "*"] then
+      ["i64.const " ++ intToString mask, "i64.and"]
+    else
+      []
+  None =>
+    if tag == "I32" && contains op ["+", "-", "*", "/"] then
+      ["i64.extend32_s"]
+    else
+      []
+
+export
+binBranchW : Prog -> Env -> String -> CExpr -> CExpr -> String -> String
+binBranchW prog env op l r tag =
+  selectWasmBin
+    (progIndex prog).typeContext
+    (emitDemandW (progEmit prog)).stringOps
+    env
+    op
+    l
+    r
+    tag
+
+-- The signed i32 predicate of an ordering operator.
+export
+wasmBinOp32 : String -> String
+wasmBinOp32 "<" = "i32.lt_s"
+wasmBinOp32 ">" = "i32.gt_s"
+wasmBinOp32 "<=" = "i32.le_s"
+wasmBinOp32 ">=" = "i32.ge_s"
+wasmBinOp32 op = panic ("wasm: not an ordering operator '" ++ op ++ "'")
+
+-- a literal divisor whose quotient always exists and is in range
+export
+safeDivisorW : CExpr -> Bool
+safeDivisorW (CLit (LInt n)) = n /= 0 && n /= -1
+safeDivisorW _ = False
+
+export
+unboxU64W : List String
+unboxU64W = ["ref.cast (ref $u64)", "struct.get $u64 0"]
+
+export
+unboxI64W : List String
+unboxI64W = ["ref.cast (ref $i64)", "struct.get $i64 0"]
+
+export
+wasmU64Op : String -> String
+wasmU64Op "+" = "i64.add"
+wasmU64Op "-" = "i64.sub"
+wasmU64Op "*" = "i64.mul"
+wasmU64Op "/" = "i64.div_u"
+wasmU64Op "%" = "i64.rem_u"
+wasmU64Op "==" = "i64.eq"
+wasmU64Op "/=" = "i64.ne"
+wasmU64Op "<" = "i64.lt_u"
+wasmU64Op ">" = "i64.gt_u"
+wasmU64Op "<=" = "i64.le_u"
+wasmU64Op ">=" = "i64.ge_u"
+wasmU64Op op = panic ("wasm: not a U64 op '" ++ op ++ "'")
+
+-- A0: arithmetic op → the $mdk_value_<name> helper suffix.
+export
+valueArithName : String -> String
+valueArithName "+" = "add"
+valueArithName "-" = "sub"
+valueArithName "*" = "mul"
+valueArithName "/" = "div"
+valueArithName "%" = "mod"
+valueArithName op = panic ("wasm A0: not a value-arith op '" ++ op ++ "'")
+
+-- #305: the $mdk_value_* suffix for an ordering op.  Only `<`/`>`/`<=`/`>=` reach
+-- the ordering arms — `==`/`/=` are routed to $mdk_value_eq(_num) before them.
+export
+valueRelName : String -> String
+valueRelName "<" = "lt"
+valueRelName ">" = "gt"
+valueRelName "<=" = "le"
+valueRelName ">=" = "ge"
+valueRelName op = panic ("wasm: unsupported value ordering op " ++ op)
+
+export
+wasmFloatArith : String -> String
+wasmFloatArith "+" = "f64.add"
+wasmFloatArith "-" = "f64.sub"
+wasmFloatArith "*" = "f64.mul"
+wasmFloatArith "/" = "f64.div"
+wasmFloatArith op = panic ("wasm W8b: not a Float arith op '" ++ op ++ "'")
+
+export
+wasmFloatCmp : String -> String
+wasmFloatCmp "==" = "f64.eq"
+wasmFloatCmp "/=" = "f64.ne"
+wasmFloatCmp "<" = "f64.lt"
+wasmFloatCmp ">" = "f64.gt"
+wasmFloatCmp "<=" = "f64.le"
+wasmFloatCmp ">=" = "f64.ge"
+wasmFloatCmp op = panic ("wasm W8b: not a Float compare op '" ++ op ++ "'")
+
+-- Ref-mode Int arithmetic/comparison over the box/unbox seam (layer-17 §2.1):
+-- i64 throughout, so values outside +/-2^30 no longer truncate.  Division/modulo are
+-- i64 signed (i64.div_s/i64.rem_s) — matching native's truncated-toward-zero div and
+-- sign-of-dividend rem (medaka_rt.c).
+--
+-- Why there is no i32 peer: the ordering arms of emitValueCmpRef and
+-- emitValueCmpNumRef cannot compare a 3-way -1/0/1 against 0, because that
+-- derivation cannot express NaN's unorderedness.  They call the per-op IEEE
+-- $mdk_value_lt/le/gt/ge(_num) instead, so every surviving caller is on
+-- wasmBinOp64.
+export
+wasmBinOp64 : Prog -> String -> String
+wasmBinOp64 _ "+" = "i64.add"
+wasmBinOp64 _ "-" = "i64.sub"
+wasmBinOp64 _ "*" = "i64.mul"
+wasmBinOp64 _ "/" = "i64.div_s"
+wasmBinOp64 _ "%" = "i64.rem_s"
+wasmBinOp64 _ "==" = "i64.eq"
+wasmBinOp64 _ "/=" = "i64.ne"
+wasmBinOp64 _ "<" = "i64.lt_s"
+wasmBinOp64 _ ">" = "i64.gt_s"
+wasmBinOp64 _ "<=" = "i64.le_s"
+wasmBinOp64 _ ">=" = "i64.ge_s"
+wasmBinOp64 prog op =
+  gapOr prog ("unsupported i64 binary operator '" ++ op ++ "'") "0"
+
+-- the representation of an operator's result in a scalar program
+export
+binOpReprW : String -> WasmRepr
+binOpReprW op =
+  if contains op ["==", "/=", "<", ">", "<=", ">="] then WBool64 else WInt63
