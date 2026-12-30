@@ -98,7 +98,7 @@ import support.util.{
 import hash_map.{HashMap, new, get, insertInPlace, has}
 import hash_set as HS
 import set as S
-import list.{take, drop, indexed, last, unique, uniqueBy}
+import list.{take, drop, indexed, last, unique, uniqueBy, zip}
 import string.{indexOf, lines, split as splitString, stripPrefix}
 import array.{fromList}
 import tools.printer.{declToString}
@@ -179,7 +179,6 @@ import tools.lint_shared.{
   declLocList,
   proseComments,
   ruleNameDirectiveReason,
-  zipDeclPos,
 }
 import tools.lint_fix.{demoteOverComments}
 import tools.lint_dup.{dupClauseOfDecl}
@@ -437,48 +436,40 @@ lintProgramFacts : StdlibIndex ->
   List Decl ->
   List Finding
 lintProgramFacts idx rules path facts pos prog =
-  map snd (lintProgramRanked idx (ranked 0 rules) path facts pos prog)
+  map
+    snd
+    (lintProgramRanked idx (indexed rules) (LintedFile path facts pos prog))
 
 -- A rule's rank is its place in the roster the cache is keyed on, so findings
 -- computed in two runs (index-free rules in one, index-reading rules in a later
 -- one) merge back into the order a single run would have produced.
-export
-ranked : Int -> List Rule -> List (Int, Rule)
-ranked _ [] = []
-ranked i (r :: rest) = (i, r) :: ranked (i + 1) rest
+
+-- A parsed file as its rules are handed it.
+public export data LintedFile =
+  LintedFile String FileFacts Positions (List Decl)
 
 -- `lintProgramFacts` over rules that carry their rank; each finding comes back
 -- with the rank of the rule that made it.
 export
 lintProgramRanked : StdlibIndex ->
   List (Int, Rule) ->
-  String ->
-  FileFacts ->
-  Positions ->
-  List Decl ->
+  LintedFile ->
   List (Int, Finding)
-lintProgramRanked idx rules path facts pos prog =
+lintProgramRanked idx rules (file@(LintedFile _ facts _ _)) =
   let enabled = filterList rankedEnabled rules
-  let visitorSets =
-    flatMap (rf => ruleVisitors idx path facts pos prog (snd rf)) enabled
+  let visitorSets = flatMap (rf => ruleVisitors idx file (snd rf)) enabled
   let walked =
     if isEmptyL visitorSets then
       []
     else
       runVisitors visitorSets (factDeclLocs facts)
-  ruleFindings idx path facts pos prog enabled walked
+  ruleFindings idx file enabled walked
 
 rankedEnabled : (Int, Rule) -> Bool
 rankedEnabled (_, r) = r.enabled
 
-ruleVisitors : StdlibIndex ->
-  String ->
-  FileFacts ->
-  Positions ->
-  List Decl ->
-  Rule ->
-  List (List Visitor)
-ruleVisitors idx path facts pos prog r = match r.check
+ruleVisitors : StdlibIndex -> LintedFile -> Rule -> List (List Visitor)
+ruleVisitors idx (LintedFile path facts pos prog) r = match r.check
   WholeFile _ => []
   Visits visits => [visits (indexFor r idx) path facts pos prog]
 
@@ -492,14 +483,11 @@ indexFor r idx = if readsIndex r.meta then idx else emptyStdlibIndex
 
 -- `walked` holds one finding list per visitor rule, in `rules` order.
 ruleFindings : StdlibIndex ->
-  String ->
-  FileFacts ->
-  Positions ->
-  List Decl ->
+  LintedFile ->
   List (Int, Rule) ->
   List (List Finding) ->
   List (Int, Finding)
-ruleFindings idx path facts pos prog rs0 walked0 = go rs0 walked0
+ruleFindings idx (LintedFile path facts pos prog) rs0 walked0 = go rs0 walked0
   where
     go [] _ = []
     go ((rank, r) :: rs) walked = match r.check
@@ -837,10 +825,16 @@ indexForRun : Bool ->
   List String ->
   <IO> Result (List StdlibIndexError) StdlibIndex
 indexForRun keepAll only disable paths =
-  indexForRoster allRules "" keepAll only disable paths
+  indexForRosterIn
+    (lintStdlibDir ())
+    (stdlibShardDir ())
+    allRules
+    ""
+    keepAll
+    only
+    disable
+    paths
 
--- `indexForRun` over a given roster, with the project's rows read from `root`
--- (empty: from the project of each of `paths`).
 export
 indexForRoster : List Rule ->
   String ->
@@ -860,9 +854,9 @@ indexForRoster roster root keepAll only disable paths =
     disable
     paths
 
--- `indexForRoster` with the stdlib read from `sdir` and its row shards kept in
--- `shardDir` (empty: not cached), instead of from the environment.  A test
--- gives each run a stdlib copy of its own this way.
+-- `indexForRun` over a given roster, with the project's rows read from `root`
+-- (empty: from the project of each of `paths`), the stdlib from `sdir` and its row
+-- shards kept in `shardDir` (empty: not cached).
 export
 indexForRosterIn : String ->
   String ->
@@ -1194,7 +1188,7 @@ ruleReadsIndex r = readsIndex r.meta
 export
 rankedIndexRules : List Rule -> List (Int, Rule)
 rankedIndexRules roster =
-  filterList (rf => ruleReadsIndex (snd rf)) (ranked 0 roster)
+  filterList (rf => ruleReadsIndex (snd rf)) (indexed roster)
 
 -- A roster's findings, ranked, split into those of the index-free rules and
 -- those of the index-reading rules.
@@ -1314,7 +1308,7 @@ applyFixes limit only disable src prog pos =
   let orc = buildOracle prog
   let cmts = collectComments src
   let cmtLines = map commentLine cmts
-  let declPos = zipDeclPos prog (positionsDecls pos)
+  let declPos = zip prog (positionsDecls pos)
   let allFacts = mkFileFacts src prog pos
   let facts = if anyList ruleNeedsScopes rules then Some allFacts else None
   let live = liveFindingLines allFacts rules pos prog
@@ -1719,23 +1713,10 @@ findingToDiag f =
     (map fixToDiagFix (findingFixOf f))
     Alone
 
--- Run the full lint pipeline (all rules, inline `-- lint-disable-*` suppression,
--- then the `--disable`/`--only`/`--deny` CLI-flag-style filters) over ONE file
--- and return `(path, src, List Diag, Positions, List Decl)` — the per-file
--- triple `driver.diagnostics.cjAllToJson` expects, PLUS the parse the
--- project-rule tier (`runProjectRules`) summarizes.
--- Shared by `medaka lint --json` (medaka_cli.mdk) and the medaka_check MCP
--- tool (mcp.mdk) so both surfaces serialize through the SAME envelope
--- `check --json` uses, with the lint rule name landing in each diagnostic's
--- "code" (via `findingToDiag`).  A path that cannot be read has one unlocated
--- error, under the code `check --json` gives it. A `Finding` at a nested sub-expression (`exprRuleVisitors`)
--- carries THAT expression's own location,
--- not the enclosing decl's.
--- `idx` is the stdlib reference index.  It is a PARAMETER rather than something
--- this function builds, because both callers (`medaka lint --json`'s
--- `runLintJsonCmd` and `mcp.mdk`'s medaka_check) sequence this over a LIST of
--- paths — building the index here would re-parse the whole stdlib once per
--- target file instead of once per process.
+-- One file on disk linted for `medaka lint --json` and the MCP server: its path, its
+-- source, its diagnostics, and the parse the project rules summarize.  A path that
+-- cannot be read has one unlocated error, under the code `check --json` gives it.
+-- `idx` is a parameter because a caller lints a list of paths with one index.
 export
 lintFileDiagTripleParsed : StdlibIndex ->
   List String ->
@@ -1755,32 +1736,15 @@ lintSourceTriple : StdlibIndex ->
   String ->
   String ->
   <IO> (String, String, List Diag, Positions, List Decl)
-lintSourceTriple idx disable only deny path src =
-  match lintSourceFindings idx disable only deny path src
-    Err e => (path, src, parseFailureDiags path src e, Positions [] [] 0 [], [])
-    Ok (findings, pos, decls) =>
-      (path, src, map findingToDiag findings, pos, decls)
+lintSourceTriple idx disable only deny path src = match lintParseSource src
+  Err e => (path, src, parseFailureDiags path src e, Positions [] [] 0 [], [])
+  Ok (parsed@(decls, pos)) =>
+    let findings = lintParsedFindings idx disable only deny path src parsed
+    (path, src, map findingToDiag findings, pos, decls)
 
 -- What the rules find in `src` as the file at `path`, which need not hold it: an
 -- editor's buffer is linted before it is saved.  Each fix has the applicability
--- `--fix` would act on.
-export
-lintSourceFindings : StdlibIndex ->
-  List String ->
-  List String ->
-  List String ->
-  String ->
-  String ->
-  <IO> Result ParseError (List Finding, Positions, List Decl)
-lintSourceFindings idx disable only deny path src = do
-  (decls, pos) <- lintParseSource src
-  Ok (
-    lintParsedFindings idx disable only deny path src (decls, pos),
-    pos,
-    decls,
-  )
-
--- `lintSourceFindings` of a source whose parse, `lintParseSource src`, is at hand.
+-- `--fix` would act on.  The last argument is the parse, `lintParseSource src`.
 export
 lintParsedFindings : StdlibIndex ->
   List String ->
@@ -1800,22 +1764,6 @@ lintParsedFindings idx disable only deny path src (decls, pos) =
     path
     src
     (applyFindingFilters disable only deny allFindings)
-
--- `lintFileDiagTripleParsed`, dropping the parse — the shape every existing
--- caller that does not need the project-rule tier's inputs still wants.
-export
-lintFileDiagTriple : StdlibIndex ->
-  List String ->
-  List String ->
-  List String ->
-  String ->
-  <IO> (String, String, List Diag)
-lintFileDiagTriple idx disable only deny path =
-  dropParsedTriple (lintFileDiagTripleParsed idx disable only deny path)
-
-dropParsedTriple : (String, String, List Diag, Positions, List Decl) ->
-  (String, String, List Diag)
-dropParsedTriple (path, src, diags, _, _) = (path, src, diags)
 
 -- One finding per line: `<severity>: [<rule>] <message>` (location-stripped, the
 -- golden harness sorts).  Mirror of exhaust.mdk's `exhaustToLines`.  `src` is the
@@ -1882,7 +1830,7 @@ applySuppressions facts findings =
   applySuppressionsDirs (factDirectives facts) findings
 
 -- The same filter, but taking the file's ALREADY-PARSED directives instead of
--- re-deriving them from source.  `--cache` (#395) stores a file's directives in
+-- re-deriving them from source.  `--cache` stores a file's directives in
 -- its shard, so a cache hit has them in hand and must not re-run
 -- `collectDirectives` (which re-lexes the file — the very cost the cache
 -- exists to skip).  `applySuppressions` is this function plus the parse, so the
@@ -1930,7 +1878,7 @@ applySuppressionsMultiDirs dirTable findings =
   let table = dirTableMap dirTable
   filterList (f => not (findingSuppressedMulti table f)) findings
 
--- First row per path wins, as the list scan it replaces did.
+-- The first row of a path wins.
 dirTableMap : List (String, List Directive) -> HashMap String (List Directive)
 dirTableMap rows =
   let m = new ()

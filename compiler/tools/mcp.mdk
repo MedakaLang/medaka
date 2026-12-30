@@ -121,10 +121,9 @@ import tools.lsp.{
   unit,
 }
 import tools.lint_cmd.{
-  dropInactiveInternalProject,
   internalDisabledFor,
-  quadSummaries,
-  quadToSrc,
+  lintRunOf,
+  projectJsonFindings,
   dropQuadParse,
 }
 import frontend.ast.{Decl, Loc(..)}
@@ -142,12 +141,8 @@ import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import tools.lint.{
   Finding,
-  allProjectRules,
   lintFileDiagTripleParsed,
   mergeProjectIntoTriples,
-  runProjectRules,
-  applySuppressionsMulti,
-  applyFindingDeny,
   splitLintNames,
   StdlibIndexError(..),
   indexForRun,
@@ -2175,13 +2170,7 @@ lintPathsToDiagQuads idx disable only deny paths =
         f)
     paths
 
--- Run the project-rule tier (`runProjectRules`) over the summaries of the
--- parses `quads` already carries, honoring `only`/`disable` (inside
--- `runProjectRules`), inline `-- lint-disable-*` directives
--- (`applySuppressionsMulti`, each finding anchored to its own file), then
--- `deny` promotion — mirroring `lint_cmd.mdk`'s `projectJsonFindings` and the
--- human-text `runProjectReport` path.  Never renders; the caller folds the
--- result into the JSON triples via `mergeProjectIntoTriples`.
+-- The project rules' findings of a request, as `medaka lint --json` makes them.
 export
 projectMcpFindings : StdlibIndex ->
   List String ->
@@ -2189,15 +2178,8 @@ projectMcpFindings : StdlibIndex ->
   List String ->
   List (String, String, List Diag, Positions, List Decl) ->
   <IO> List Finding
-projectMcpFindings idx disable only deny quads =
-  let summaries = map (quadSummaries only disable) quads
-  let raw =
-    dropInactiveInternalProject
-      allProjectRules
-      False
-      (runProjectRules only disable idx summaries)
-  let suppressed = applySuppressionsMulti (map quadToSrc quads) raw
-  applyFindingDeny deny suppressed
+projectMcpFindings idx disable only deny =
+  projectJsonFindings (lintRunOf idx disable only deny)
 
 -- The handler of `lint`: run the lint pipeline (all rules, inline
 -- `-- lint-disable-*` suppression, then the `disable`/`only`/`deny` filters)

@@ -31,6 +31,7 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import support.pinned_paths.{pinnedRefusal}
 import support.replace_file.{rewriteSource}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import list.{indexed}
 import string as Str
 import json.{Json(..), jArray, jObject, render}
 import frontend.ast.{Decl, Loc(..)}
@@ -87,21 +88,21 @@ import tools.lint.{
   FixRun(..),
   runParts,
   isFindingError,
-  lintFileDiagTriple,
   lintFileDiagTripleParsed,
   lintParseSource,
+  LintedFile(..),
   lintProgramRanked,
   indexKeyFor,
   rankedIndexRules,
   splitByIndex,
   mkFileFacts,
   mkFileFactsAt,
+  withCanonPath,
   mkFileFactsIn,
   fixPlaceOf,
   localModStates,
   testSiblingSource,
   projectRuleSelected,
-  ranked,
   selectRules,
   mergeProjectIntoTriples,
   runProjectRules,
@@ -135,6 +136,7 @@ import tools.lint_baseline.{
   baselineKeyOf,
   baselineViolationLine,
   baselineViolations,
+  noExempt,
   diagCodeOf,
   exemptRulesFor,
   findingRuleOf,
@@ -447,10 +449,9 @@ lintCacheCtx True False =
 -- `medaka lint --json`: run the lint pipeline over every resolved target file
 -- and emit the SAME `{"files":[{"file":...,"diagnostics":[...]}]}` envelope
 -- `medaka check --json` emits (via `cjAllToJson`) — one schema for both
--- surfaces (#249).  Each `Finding` becomes a `Diag` via `findingToDiag`
+-- surfaces.  Each `Finding` becomes a `Diag` via `findingToDiag`
 -- (inside `lintFileDiagTripleParsed`), which stamps the lint RULE NAME into
--- the diagnostic's "code" field.  Cross-file rules DO participate (#2701
--- leg 3): the per-file pass already parses every target
+-- the diagnostic's "code" field.  Cross-file rules take part: the per-file pass already parses every target
 -- (`lintFileDiagTripleParsed`), and `--json` summarizes those parses and
 -- evaluates the project rules over them (the human-text path reaches the tier
 -- from entries instead, see `runProjectReport`).  Each
@@ -463,76 +464,45 @@ lintCacheCtx True False =
 -- Exit 1 iff any diagnostic is a
 -- hard error (severity 1) — matches `runCheckJsonCmd`'s convention.
 export
-runLintJsonCmd : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
-  List String ->
-  <IO> Unit
-runLintJsonCmd idx internalFlag exempt disableNames onlyNames denyNames baseCtx files =
-  let quads =
-    lintFilesToDiagQuads
-      idx
-      internalFlag
-      exempt
-      disableNames
-      onlyNames
-      denyNames
-      baseCtx
-      files
-  let triples = map dropQuadParse quads
-  let cross =
-    projectJsonFindings
-      idx
-      internalFlag
-      exempt
-      disableNames
-      onlyNames
-      denyNames
-      quads
-  let merged = mergeProjectIntoTriples cross triples
+runLintJsonCmd : LintRun -> List String -> <IO> Unit
+runLintJsonCmd run files =
+  let quads = lintFilesToDiagQuads run files
+  let cross = projectJsonFindings run quads
+  let merged = mergeProjectIntoTriples cross (map dropQuadParse quads)
   putStr (cjAllToJson merged)
   if anyList cjLintTripleHasErr merged then stageExit 1
 
--- The project-rule tier's JSON-path inputs, reused from the per-file parses
--- already sitting in `quads` (#394's no-second-read rule applies here too).
--- Mirrors `runProjectReport`: `--only`/`--disable` are honored inside
--- `runProjectRules`, inline `-- lint-disable-*` directives are applied via
--- `applySuppressionsMulti` (each finding anchors to its own file), then
--- `--deny` promotion.  Unlike the text path this never renders — the caller
--- folds the result into the JSON triples instead.  Exported so
--- `compiler/tools/lint_test.mdk`'s renderer-parity property can call the SAME
--- function `runLintJsonCmd` calls, rather than a reimplementation.
+-- The project rules' findings over the parses the per-file pass left in `quads`, so
+-- that no file is read twice.  `medaka lint --json` and the MCP server fold them
+-- into their own files' diagnostics.
 export
-projectJsonFindings : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
+projectJsonFindings : LintRun ->
   List (String, String, List Diag, Positions, List Decl) ->
   <IO> List Finding
-projectJsonFindings idx internalFlag exempt disableNames onlyNames denyNames quads =
-  let summaries = map (quadSummaries onlyNames disableNames) quads
-  let raw = runProjectRules onlyNames disableNames idx summaries
-  let active =
-    dropExemptFindings
-      exempt
-      (dropInactiveInternalProject allProjectRules internalFlag raw)
-  let suppressed = applySuppressionsMulti (map quadToSrc quads) active
-  applyFindingDeny denyNames suppressed
+projectJsonFindings run quads =
+  activeProjectFindings run (map (quadSummaries run.lrOnly run.lrDisable) quads)
+    |> applySuppressionsMulti (map quadToSrc quads)
+    |> applyFindingDeny run.lrDeny
+
+-- The project rules' findings over the files' summaries, without those of a rule
+-- that is off for the file a finding is in.
+activeProjectFindings : LintRun ->
+  List (String, List (String, Summary)) ->
+  <IO> List Finding
+activeProjectFindings run summaries =
+  runProjectRules run.lrOnly run.lrDisable run.lrIndex summaries
+    |> dropInactiveInternalProject allProjectRules run.lrInternal
+    |> dropExemptFindings run.lrExempt
 
 -- A parsed file's project-rule summaries, from the parse alone.
 export
 quadSummaries : List String ->
   List String ->
   (String, String, List Diag, Positions, List Decl) ->
-  (String, List (String, Summary))
+  <IO> (String, List (String, Summary))
 quadSummaries only disable (path, src, _, pos, decls) =
-  (path, fileSummaries only disable path (mkFileFacts src decls pos) pos decls)
+  let facts = withCanonPath (canonicalOrSelf path) (mkFileFacts src decls pos)
+  (path, fileSummaries only disable path facts pos decls)
 
 export
 quadToSrc : (String, String, List Diag, Positions, List Decl) ->
@@ -544,40 +514,24 @@ dropQuadParse : (String, String, List Diag, Positions, List Decl) ->
   (String, String, List Diag)
 dropQuadParse (path, src, diags, _, _) = (path, src, diags)
 
--- Sequence `lintFileDiagTripleParsed` over every target file, in order,
--- applying baseline promotion to the diagnostics while carrying the parse
--- along untouched — the cross-file tier's input.  Mirrors `lintFilesGo`'s
--- explicit recursion — this codebase sequences an `<IO>` list traversal by
--- hand, not via `map` over an effectful function.  Exported for the same
--- reason as `projectJsonFindings` above.
+-- Every file's diagnostics with its parse, which the project rules read, in order.
 export
-lintFilesToDiagQuads : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
+lintFilesToDiagQuads : LintRun ->
   List String ->
   <IO> List (String, String, List Diag, Positions, List Decl)
--- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
--- lint-disable-next-line rule-threaded-invariant
-lintFilesToDiagQuads _ _ _ _ _ _ _ [] = []
-lintFilesToDiagQuads idx internalFlag exempt disable only deny baseCtx (f :: rest) =
-  let fileDisable = disable ++ fileDisabledFor internalFlag exempt f
-  applyBaselineQuad
-      baseCtx
-      (lintFileDiagTripleParsed idx fileDisable only deny f)
-    :: lintFilesToDiagQuads
-      idx
-      internalFlag
-      exempt
-      disable
-      only
-      deny
-      baseCtx
-      rest
+lintFilesToDiagQuads run = map (fileDiagQuad run)
 
+fileDiagQuad : LintRun ->
+  String ->
+  <IO> (String, String, List Diag, Positions, List Decl)
+fileDiagQuad run file =
+  let disable = run.lrDisable ++ fileDisabledFor run file
+  applyBaselineQuad
+    run.lrBaseline
+    (lintFileDiagTripleParsed run.lrIndex disable run.lrOnly run.lrDeny file)
+
+-- Reports on stderr what the text path does: stdout stays one JSON document, and a
+-- reader of the terminal still learns which count moved.
 applyBaselineQuad : Option (String, LintBaseline) ->
   (String, String, List Diag, Positions, List Decl) ->
   <IO> (String, String, List Diag, Positions, List Decl)
@@ -587,49 +541,12 @@ applyBaselineQuad (Some (cwd, base)) (path, src, diags, pos, decls) =
   reportBaselineViolations key (baselineDiagViolations base key diags)
   (path, src, applyBaselineToDiags base key diags, pos, decls)
 
--- Sequence `lintFileDiagTriple` over every target file, in order.  Mirrors
--- `lintFilesGo`'s explicit recursion — this codebase sequences an `<IO>`
--- list traversal by hand, not via `map` over an effectful function.  Used by
--- `--write-baseline`, which needs only the per-file diagnostics, not the
--- cross-file tier's parse inputs.
+-- Every file's diagnostics alone, for `--write-baseline`.
 export
-lintFilesToDiagTriples : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
+lintFilesToDiagTriples : LintRun ->
   List String ->
   <IO> List (String, String, List Diag)
--- Bound: a where-local go would take 8 parameters and captures, past the lambda-lift cap of six, and an unlifted list builder loses the constant-stack loop.
--- lint-disable-next-line rule-threaded-invariant
-lintFilesToDiagTriples _ _ _ _ _ _ _ [] = []
-lintFilesToDiagTriples idx internalFlag exempt disable only deny baseCtx (f :: rest) =
-  let fileDisable = disable ++ fileDisabledFor internalFlag exempt f
-  applyBaselineTriple baseCtx (lintFileDiagTriple idx fileDisable only deny f)
-    :: lintFilesToDiagTriples
-      idx
-      internalFlag
-      exempt
-      disable
-      only
-      deny
-      baseCtx
-      rest
-
--- The `--json` half of the baseline promotion.  Reports the same stderr lines
--- the text path does: stdout stays exactly one JSON document (C4), so a machine
--- consumer that only reads the envelope still sees the promoted severity, and a
--- human reading the terminal still learns which count moved.
-applyBaselineTriple : Option (String, LintBaseline) ->
-  (String, String, List Diag) ->
-  <IO> (String, String, List Diag)
-applyBaselineTriple None triple = triple
-applyBaselineTriple (Some (cwd, base)) (path, src, diags) =
-  let key = baselineKeyOf cwd path
-  reportBaselineViolations key (baselineDiagViolations base key diags)
-  (path, src, applyBaselineToDiags base key diags)
+lintFilesToDiagTriples run = map (file => dropQuadParse (fileDiagQuad run file))
 
 cjLintTripleHasErr : (String, String, List Diag) -> Bool
 cjLintTripleHasErr (_, _, diags) = anyList diagIsError diags
@@ -677,28 +594,12 @@ baselineFileCodes cwd (path, _, diags) =
 -- test/diff_compiler_lint_cache.sh is exactly that edit and exists to catch
 -- anyone who tries it.
 export
-runProjectReport : StdlibIndex ->
-  Bool ->
-  LintExempt ->
-  List String ->
-  List String ->
-  List String ->
-  List LintEntry ->
-  <IO> Bool
-runProjectReport idx internalFlag exempt disableNames onlyNames denyNames entries =
-  let raw =
-    dropExemptFindings
-      exempt
-      (dropInactiveInternalProject
-        allProjectRules
-        internalFlag
-        (runProjectRules
-          onlyNames
-          disableNames
-          idx
-          (map entrySummaries entries)))
-  let suppressed = applySuppressionsMultiDirs (map entryDirTable entries) raw
-  reportProjectFindings (applyFindingDeny denyNames suppressed)
+runProjectReport : LintRun -> List LintEntry -> <IO> Bool
+runProjectReport run entries =
+  activeProjectFindings run (map entrySummaries entries)
+    |> applySuppressionsMultiDirs (map entryDirTable entries)
+    |> applyFindingDeny run.lrDeny
+    |> reportProjectFindings
 
 entrySummaries : LintEntry -> (String, List (String, Summary))
 entrySummaries e = (e.path, e.summaries)
@@ -771,9 +672,10 @@ internalDisabledFor internalFlag target =
 
 -- Everything switched off for one target beyond the run's own `--disable`: the
 -- inactive internal-scope rules and the target's `--exempt` row.
-fileDisabledFor : Bool -> LintExempt -> String -> <IO> List String
-fileDisabledFor internalFlag exempt target =
-  internalDisabledFor internalFlag target ++ exemptRulesFor exempt target
+fileDisabledFor : LintRun -> String -> <IO> List String
+fileDisabledFor run target =
+  internalDisabledFor run.lrInternal target
+    ++ exemptRulesFor run.lrExempt target
 
 -- The project tier's half of `--exempt`: a finding is dropped when its rule is
 -- exempt for the file it lands in.
@@ -877,16 +779,39 @@ memoStore key active =
   internalActivationMemo := omInsert key active !internalActivationMemo
   active
 
--- How one `medaka lint` run treats its files: `--internal` forces the
--- internal-scope rules on, `lrExempt` is the `--exempt` table (`noExempt`
--- without one), `--fix` rewrites instead of reporting, and
--- `lrMulti` (more than one target) adds the per-file "path:" header.
+-- What one run of the linter was asked for: the declaration index its rules read,
+-- `--disable`, `--only` and `--deny`, `--internal`, the `--exempt` table, the
+-- `--baseline` with the directory its rows are relative to, `--fix` with
+-- `--unsafe-fixes`, and whether it has more than one target, which adds a "path:"
+-- header to each file's report and runs the project rules.
 public export data LintRun = LintRun {
+  lrIndex : StdlibIndex,
+  lrDisable : List String,
+  lrOnly : List String,
+  lrDeny : List String,
   lrInternal : Bool,
   lrExempt : LintExempt,
+  lrBaseline : Option (String, LintBaseline),
   lrFix : Bool,
   lrUnsafe : Bool,
   lrMulti : Bool,
+}
+
+-- A run that reports one file with no table, given `--disable`, `--only` and
+-- `--deny`.
+export
+lintRunOf : StdlibIndex -> List String -> List String -> List String -> LintRun
+lintRunOf idx disable only deny = LintRun {
+  lrIndex = idx,
+  lrDisable = disable,
+  lrOnly = only,
+  lrDeny = deny,
+  lrInternal = False,
+  lrExempt = noExempt,
+  lrBaseline = None,
+  lrFix = False,
+  lrUnsafe = False,
+  lrMulti = False,
 }
 
 -- Fold over file list, running lint on each.  acc = whether any SevError seen.
@@ -901,42 +826,27 @@ public export data LintRun = LintRun {
 -- The per-file printing order is unchanged: each file's report is emitted
 -- (strictly) before the recursion.
 export
-lintFilesGo : StdlibIndex ->
-  LintRun ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
+lintFilesGo : LintRun ->
   Option (String, String) ->
   List String ->
-  Bool ->
   <IO> (Bool, List LintEntry)
-lintFilesGo idx run disableNames onlyNames denyNames baseCtx cacheCtx xs0 acc0 = go xs0 acc0
+lintFilesGo run cacheCtx files = go files False
   where
     go [] acc = (acc, [])
     go (f :: rest) acc =
-      let fileDisable =
-        disableNames ++ fileDisabledFor run.lrInternal run.lrExempt f
+      let disable = run.lrDisable ++ fileDisabledFor run f
       if run.lrFix then
-        let hadErr = lintOneFileFix idx run.lrUnsafe onlyNames fileDisable f
+        let hadErr =
+          lintOneFileFix run.lrIndex run.lrUnsafe run.lrOnly disable f
         go rest (acc || hadErr)
       else
         let (hadErr, entries) =
-          lintOneFileReport
-            idx
-            run.lrMulti
-            fileDisable
-            onlyNames
-            denyNames
-            baseCtx
-            cacheCtx
-            f
+          lintOneFileReport { run | lrDisable = disable } cacheCtx f
         let (restErr, restEntries) = go rest (acc || hadErr)
         (restErr, entries ++ restEntries)
 
 -- Lint a single file in report mode.
--- multiFile=False: output is byte-for-byte identical to single-file v1 behavior.
--- multiFile=True: prints "path:" header before findings (only when there are findings).
+-- With more than one target a "path:" header stands before a file's findings.
 -- Returns (hadError, entries): the 0-or-1 element list carries this file's
 -- LintEntry for the project-rule tier and the shard writer.
 --
@@ -946,52 +856,40 @@ lintFilesGo idx run disableNames onlyNames denyNames baseCtx cacheCtx xs0 acc0 =
 -- file is parsed and only the index-reading rules re-run.  Anything else is a
 -- miss.  `lint_cache.decodeEntry` owns that check; this function only decides
 -- when to ask.
-lintOneFileReport : StdlibIndex ->
-  Bool ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
+lintOneFileReport : LintRun ->
   Option (String, String) ->
   String ->
   <IO> (Bool, List LintEntry)
-lintOneFileReport idx multiFile disableNames onlyNames denyNames baseCtx cacheCtx target =
-  match readVerbTarget "lint" target
-    Err msg =>
-      ePutStrLn msg
-      (True, [])
-    Ok src =>
-      let wantSummaries =
-        multiFile && projectRuleSelected onlyNames disableNames
-      let found =
-        entryOfFile idx cacheCtx disableNames onlyNames wantSummaries target src
-      match found
-        Err e =>
-          each
-            (d => ePutStrLn (ppDiagCliSrc src target d))
-            (parseFailureDiags target src e)
-          (True, [])
-        Ok entry =>
-          lintOneFileRender
-            multiFile
-            disableNames
-            onlyNames
-            denyNames
-            baseCtx
-            target
-            src
-            entry
+lintOneFileReport run cacheCtx target = match readVerbTarget "lint" target
+  Err msg =>
+    ePutStrLn msg
+    (True, [])
+  Ok src =>
+    let wantSummaries =
+      run.lrMulti && projectRuleSelected run.lrOnly run.lrDisable
+    let found =
+      entryOfFile
+        run.lrIndex
+        cacheCtx
+        run.lrDisable
+        run.lrOnly
+        wantSummaries
+        target
+        src
+    match found
+      Err e =>
+        each
+          (d => ePutStrLn (ppDiagCliSrc src target d))
+          (parseFailureDiags target src e)
+        (True, [])
+      Ok entry => lintOneFileRender run target src entry
 
-lintOneFileRender : Bool ->
-  List String ->
-  List String ->
-  List String ->
-  Option (String, LintBaseline) ->
+lintOneFileRender : LintRun ->
   String ->
   String ->
   LintEntry ->
   <IO> (Bool, List LintEntry)
-lintOneFileRender multiFile disableNames onlyNames denyNames baseCtx target src entry =
+lintOneFileRender run target src entry =
   -- Suppress findings silenced by inline `-- lint-disable-*` directives before
   -- applying the CLI flag filters (--only/--disable/--deny).  Both the cached
   -- and uncached paths render from THIS one expression over the entry, so a
@@ -999,8 +897,8 @@ lintOneFileRender multiFile disableNames onlyNames denyNames baseCtx target src 
   -- them is where `entry` came from.
   let allFindings = applySuppressionsDirs entry.directives (entryFindings entry)
   let filtered =
-    applyFindingFilters disableNames onlyNames denyNames allFindings
-  let findings = applyBaselineFindings baseCtx target filtered
+    applyFindingFilters run.lrDisable run.lrOnly run.lrDeny allFindings
+  let findings = applyBaselineFindings run.lrBaseline target filtered
   -- `srcLinesArr` scans the whole of `src` — deferred until there is at
   -- least one finding to render, since a clean file (the common case
   -- across a large corpus) never needs it.
@@ -1011,7 +909,7 @@ lintOneFileRender multiFile disableNames onlyNames denyNames baseCtx target src 
       joinNl
         (map (f => ppDiagCliLines srcLines target (findingToDiag f)) findings)
   let hasOutput = stringLength output > 0
-  let _ = if multiFile && hasOutput then putStrLn (target ++ ":")
+  let _ = if run.lrMulti && hasOutput then putStrLn (target ++ ":")
   let _ = if hasOutput then putStrLn output
   (anyList isFindingError findings, [entry])
 
@@ -1148,7 +1046,7 @@ uncachedEntryOf idx disableNames onlyNames wantSummaries target src decls pos =
     path = target,
     contentHash = "",
     freeFindings =
-      lintProgramRanked idx (ranked 0 rules) target facts pos decls,
+      lintProgramRanked idx (indexed rules) (LintedFile target facts pos decls),
     indexFindings = [],
     indexKey = "",
     indexAnswers = [],
@@ -1179,7 +1077,10 @@ cachedEntryFrom : List Rule ->
 cachedEntryFrom roster _ view (ShardStale stale) target src _ decls pos =
   let (idx, facts) = mkFileFactsIn view target src decls pos
   let indexed =
-    lintProgramRanked idx (rankedIndexRules roster) target facts pos decls
+    lintProgramRanked
+      idx
+      (rankedIndexRules roster)
+      (LintedFile target facts pos decls)
   { stale |
     indexFindings = indexed,
     indexAnswers = stdlibRecorded idx,
@@ -1187,7 +1088,8 @@ cachedEntryFrom roster _ view (ShardStale stale) target src _ decls pos =
   }
 cachedEntryFrom roster key view _ target src hash decls pos =
   let (idx, facts) = mkFileFactsIn view target src decls pos
-  let all = lintProgramRanked idx (ranked 0 roster) target facts pos decls
+  let all =
+    lintProgramRanked idx (indexed roster) (LintedFile target facts pos decls)
   let (free, indexed) = splitByIndex roster all
   LintEntry {
     path = target,

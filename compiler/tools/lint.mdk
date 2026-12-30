@@ -71,18 +71,18 @@ export import tools.lint_walk.{
   findingToDiag,
   fixPlaceOf,
   fixPlaceFor,
-  indexForRoster,
+  indexForRosterIn,
   indexForRun,
   indexKeyFor,
   isFindingError,
-  lintFileDiagTriple,
   lintFileDiagTripleParsed,
   lintParsedFindings,
-  lintSourceFindings,
   lintParseSource,
   lintProgram,
   lintProgramFacts,
+  LintedFile(..),
   lintProgramRanked,
+  lintStdlibDir,
   lintToLines,
   siblingReadsOf,
   testSiblingSource,
@@ -90,10 +90,10 @@ export import tools.lint_walk.{
   mkFileFacts,
   mkFileFactsAt,
   mkFileFactsIn,
+  withCanonPath,
   localModStates,
   projectIndexNeeded,
   projectWildMods,
-  ranked,
   rankedIndexRules,
   rosterNeeds,
   runProjectRules,
@@ -146,7 +146,7 @@ fixParsed idx limit only disable place path src0 parsed0 = rounds LF.fixPassLimi
         mapErr
           (e => "\{path}: \{LF.fixErrorText e}")
           (LF.applyFixes
-            (editLinter idx editRules place src parsed)
+            (editLinter (EditRules idx editRules place) src parsed)
             limit
             path
             src)
@@ -203,7 +203,7 @@ fixLeftovers idx only disable place path src = match lintParseSource src
   Err _ => []
   Ok parsed =>
     let active = selectRules only disable
-    let found = editFindings idx active place path src parsed
+    let found = editFindings (EditRules idx active place) path src parsed
     let unsafeRules =
       map
         (r => r.name)
@@ -224,32 +224,31 @@ emitsEdits r = match r.meta.fixability
   NotFixable => False
   _ => isNone r.fix
 
+-- The rules whose fixes are applied, with the index and the place they read.
+data EditRules = EditRules StdlibIndex (List Rule) FixPlace
+
 -- The findings of a source under `rules`, or why it does not parse.  A finding
 -- that an inline directive suppresses carries no fix: the directive says the
 -- shape is deliberate.  `parsed` is the parse of `first`, which the first pass
 -- reads again.
-editLinter : StdlibIndex ->
-  List Rule ->
-  FixPlace ->
+editLinter : EditRules ->
   String ->
   (List Decl, Positions) ->
   String ->
   String ->
   Result String (List Finding)
-editLinter idx rules place first parsed path src =
+editLinter rules first parsed path src =
   if src == first then
-    Ok (editFindings idx rules place path src parsed)
+    Ok (editFindings rules path src parsed)
   else match lintParseSource src
     Err e => Err (parseFailure src path e)
-    Ok reparsed => Ok (editFindings idx rules place path src reparsed)
+    Ok reparsed => Ok (editFindings rules path src reparsed)
 
-editFindings : StdlibIndex ->
-  List Rule ->
-  FixPlace ->
+editFindings : EditRules ->
   String ->
   String ->
   (List Decl, Positions) ->
   List Finding
-editFindings idx rules place path src (decls, pos) =
+editFindings (EditRules idx rules place) path src (decls, pos) =
   let facts = withFixPlace place (mkFileFacts src decls pos)
   applySuppressions facts (lintProgramFacts idx rules path facts pos decls)
