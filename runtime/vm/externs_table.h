@@ -1038,6 +1038,14 @@ static int call_pathEntryExists(const mdk_vm_word *args, mdk_vm_word *result, co
   return mdk_vm_native_tag(mdk_path_entry_exists(args[0], args[1]), "Bool", result);
 }
 
+extern long long mdk_pool_room_wait(long long);
+static int call_poolRoomWaitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "Unit")) return 0;
+  *result = mdk_pool_room_wait(args[0]);
+  return 1;
+}
+
 extern double mdk_pow(double, double);
 static int call_pow(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
@@ -1274,12 +1282,53 @@ static int call_readFile(const mdk_vm_word *args, mdk_vm_word *result, const str
   return 1;
 }
 
+extern long long mdk_read_file_block_start(long long, long long);
+static int call_readFileBlockStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_read_file_block_start(args[0], args[1]);
+  return 1;
+}
+
 extern long long mdk_read_file_bytes(long long, long long);
 static int call_readFileBytes(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
   (void)source;
   if (!mdk_vm_native_word(args[0], "String")) return 0;
   if (!mdk_vm_native_list(args[1], 1)) return 0;
   *result = mdk_read_file_bytes(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_read_file_start(long long, long long);
+static int call_readFileStartRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "String")) return 0;
+  if (!mdk_vm_native_list(args[1], 1)) return 0;
+  *result = mdk_read_file_start(args[0], args[1]);
+  return 1;
+}
+
+extern long long mdk_read_job_cancel(long long);
+static int call_readJobCancelRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "FileReadJob")) return 0;
+  return mdk_vm_native_tag(mdk_read_job_cancel(args[0]), "Bool", result);
+}
+
+extern long long mdk_read_job_take(long long);
+static int call_readJobTakeRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "FileReadJob")) return 0;
+  *result = mdk_read_job_take(args[0]);
+  return 1;
+}
+
+extern long long mdk_read_job_wait(long long);
+static int call_readJobWaitRaw(const mdk_vm_word *args, mdk_vm_word *result, const struct mdk_source_location *source) {
+  (void)source;
+  if (!mdk_vm_native_word(args[0], "FileReadJob")) return 0;
+  *result = mdk_read_job_wait(args[0]);
   return 1;
 }
 
@@ -1931,6 +1980,7 @@ static const mdk_vm_extern externs[] = {
   {"panic", 1, call_panic, 0, 0},
   {"panicAt", 2, call_panicAt, 1, 0},
   {"pathEntryExists", 2, call_pathEntryExists, 0, 0},
+  {"poolRoomWaitRaw", 1, call_poolRoomWaitRaw, 0, 0},
   {"pow", 2, call_pow, 0, 0},
   {"processAbortStartRaw", 1, call_processAbortStartRaw, 0, 0},
   {"processCheckStartRaw", 1, call_processCheckStartRaw, 0, 0},
@@ -1957,7 +2007,12 @@ static const mdk_vm_extern externs[] = {
   {"readAllBytes", 1, call_readAllBytes, 0, 0},
   {"readExactly", 1, call_readExactly, 0, 0},
   {"readFile", 2, call_readFile, 0, 0},
+  {"readFileBlockStartRaw", 2, call_readFileBlockStartRaw, 0, 0},
   {"readFileBytes", 2, call_readFileBytes, 0, 0},
+  {"readFileStartRaw", 2, call_readFileStartRaw, 0, 0},
+  {"readJobCancelRaw", 1, call_readJobCancelRaw, 0, 0},
+  {"readJobTakeRaw", 1, call_readJobTakeRaw, 0, 0},
+  {"readJobWaitRaw", 1, call_readJobWaitRaw, 0, 0},
   {"readLine", 1, call_readLine, 0, 0},
   {"readLineOpt", 1, call_readLineOpt, 0, 0},
   {"readLink", 2, call_readLink, 0, 0},

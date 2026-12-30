@@ -1,5 +1,5 @@
 # META
-source_lines=266
+source_lines=267
 stages=DESUGAR,MARK
 # SOURCE
 -- The state of one emission: what its plan demands and what its bodies have made so
@@ -268,6 +268,7 @@ noteWasmUse _ UseClock = ()
 noteWasmUse emit UseStrToInt = emit.useStrToInt := True
 noteWasmUse emit UseStrReverse = emit.useStrReverse := True
 noteWasmUse emit UseStrJoin = emit.useStrJoin := True
+noteWasmUse emit UseReadJob = emit.useRefBox := True
 # DESUGAR
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true))))
 (DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemand" true) (mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
@@ -324,6 +325,7 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrToInt")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrToInt")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrReverse")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrReverse")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrJoin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrJoin")) (EVar "True")))
+(DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseReadJob")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")))
 # MARK
 (DUse false (UseGroup ("backend" "package_identity") ((mem "IdentityPlan" true))))
 (DUse false (UseGroup ("backend" "wasm_demand") ((mem "WasmDemand" true) (mem "WasmDemandPlan" false) (mem "hasWasmHelper" false))))
@@ -380,3 +382,4 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrToInt")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrToInt")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrReverse")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrReverse")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrJoin")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrJoin")) (EVar "True")))
+(DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseReadJob")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")))

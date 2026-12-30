@@ -1,5 +1,5 @@
 # META
-source_lines=2723
+source_lines=2732
 stages=TYPES
 diagnostics=TYPES
 # SOURCE
@@ -2713,6 +2713,15 @@ export extern data Process (p : Authority Exec)
    `process.submit` answers one, and `process.checkStart` and
    `process.abortStart` settle it. -}
 export extern data LaunchTicket (p : Authority Exec)
+
+-- # File reads
+
+{- | A read of a whole file that the runtime makes off the program's thread, at
+   the authority of the path it reads. `a` is what it reads, a `String` or a
+   `ByteBlock`.
+
+   Only the runtime produces one, through the read-start primitives. -}
+export extern data FileReadJob (p : Authority FileRead) a
 
 -- # Bytecode
 

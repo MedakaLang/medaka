@@ -79,6 +79,12 @@ fileCloseWriteRaw	EXACT	<FileWrite path>	(internal) The Int is a token in the ru
 readFile	EXACT	<FileRead path>	Confines the path as a read, then reads the file and validates it as UTF-8.
 copyFileRaw	LISTED	<FileRead src, FileWrite dst>	Confines the source as a read and the destination as a write. Between the two it stages the source's bytes in an unnamed temporary file (tmpfile(3)), which no path names and the program cannot reach.
 readFileBytes	EXACT	<FileRead path>	Confines the path as a read, then reads the file's bytes.
+readFileStartRaw	EXACT	<FileRead path>	(internal) Confines the path as a read and gives a thread of the pool the open and read of the file the path was judged to name, or makes them itself where the pool has no threads. Opens nothing for writing.
+readFileBlockStartRaw	EXACT	<FileRead path>	(internal) As readFileStartRaw, for the file's bytes.
+readJobTakeRaw	EXACT	<FileRead p>	(internal) Performs no I/O: hands over what the start's thread read, so the row carries the file content it gives. A word that is no job is refused, and each job's result is given once.
+readJobCancelRaw	EXACT	<FileRead p>	(internal) Performs no I/O beyond letting go of the job: a read not yet begun never runs, and one a thread is at work on lands as nothing. A word that is no job is left alone.
+readJobWaitRaw	PURE	-	(internal) Answers the number that names the job's wait, read from the job; a word that is no job answers the number of the pool's first job, a wait on which is over unless that job is in flight.
+poolRoomWaitRaw	PURE	-	(internal) Answers the fixed number that names a wait for the pool's room.
 writeFile	EXACT	<FileWrite path>	Confines the path as a write, then creates or truncates the file and writes the text.
 writeFileBytes	EXACT	<FileWrite path>	Confines the path as a write, then writes the low byte of each element.
 writeFileMode	EXACT	<FileWrite path>	Confines the path as a write, then creates or truncates the file with the mode's low twelve bits and writes the text.

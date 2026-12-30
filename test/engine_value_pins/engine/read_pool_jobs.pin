@@ -1,0 +1,11 @@
+seed: Ok ()
+text: Ok "one é two ✓\n"
+text is readFile's: True
+second take: Err EINVAL: the result of the read was taken before
+block bytes: 15
+block length is the text's: True
+cancel: True
+take after cancel: Err ECANCELED: the read was cancelled
+missing, at take: Err ENOENT
+missing is readFile's: True
+clean: Ok ()

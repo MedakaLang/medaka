@@ -2709,6 +2709,15 @@ export extern data Process (p : Authority Exec)
    `process.abortStart` settle it. -}
 export extern data LaunchTicket (p : Authority Exec)
 
+-- # File reads
+
+{- | A read of a whole file that the runtime makes off the program's thread, at
+   the authority of the path it reads. `a` is what it reads, a `String` or a
+   `ByteBlock`.
+
+   Only the runtime produces one, through the read-start primitives. -}
+export extern data FileReadJob (p : Authority FileRead) a
+
 -- # Bytecode
 
 -- Loaded bytecode is owned by a collector-scanned native handle.

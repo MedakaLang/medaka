@@ -1,0 +1,107 @@
+-- A ticker takes a turn every millisecond while a file of 64 MiB is read: by
+-- the blocking read, which holds the scheduler for as long as it takes, and by
+-- the read pool's, whose start returns with the read in flight.  Each line
+-- says whether the ticker had a turn between the start of the read and its
+-- result.
+--
+-- The count is set to nothing in the step that starts the read and looked at
+-- in the step that has the result, so a read that is over inside its own step
+-- (the blocking one, and the pool's when MEDAKA_IO_THREADS=0 makes it run its
+-- jobs inline) says False by construction, not by timing.  The pooled line's
+-- True is the one claim that rests on time: reading 64 MiB takes tens of
+-- milliseconds, an order of magnitude over the ticker's turn.
+--
+-- A True does not say where the reading was done: a pool that read on the
+-- program's thread between two parks would say it too.  pool_blocked_reads is
+-- what rules that out.
+import async.{
+  Async, Event, awaitAny, isEventSet, liftIO, newEvent, run, setEventInPlace,
+  sleep, waitRead
+}
+import async.scope.{Scope, scope}
+import fs.{removeTree}
+import string as String
+import time.duration.{millis}
+
+-- A turn every millisecond until `done` is set.
+ticker : Event -> Ref Int -> Async <Clock | e> Unit
+ticker done turns = deferThen (sleep (millis 1)) (_ =>
+  if isEventSet done then
+    deferPure ()
+  else
+    deferThen (liftIO (_ => turns := !turns + 1)) (_ => ticker done turns))
+
+-- The length a read answered, or -1, with the ticker's turns so far.
+measured : Ref Int -> Result String String -> (Int, Int)
+measured turns (Ok text) = (stringByteLength text, !turns)
+measured turns (Err _) = (-1, !turns)
+
+-- The blocking read, whole, in one step.
+blockingStep : Ref Int -> (path : String) -> <FileRead path> (Int, Int)
+blockingStep turns path =
+  turns := 0
+  measured turns (readFile path)
+
+-- A job's result if it has landed.
+taken : Ref Int -> FileReadJob p String -> <FileRead p> Option (Int, Int)
+taken turns job = map (measured turns) (readJobTakeRaw job)
+
+-- Starts the pool's read, and takes its result in the same step if it is
+-- there already.
+startStep : Ref Int ->
+  (path : String) ->
+  <FileRead path> Option (FileReadJob path String, Option (Int, Int))
+startStep turns path =
+  turns := 0
+  match readFileStartRaw path
+    Ok (Some job) => Some (job, taken turns job)
+    _ => None
+
+-- Parks on the job's number until its result can be taken.
+landed : Ref Int ->
+  FileReadJob p String ->
+  Async <Clock, FileRead p | e> (Int, Int)
+landed turns job = deferThen (awaitAny [
+  waitRead (readJobWaitRaw job),
+]) (_ => deferThen (liftIO (_ => taken turns job)) (answer => match answer
+  Some result => deferPure result
+  None => landed turns job))
+
+pooled : Ref Int ->
+  (path : String) ->
+  Async <Clock, FileRead path | e> (Int, Int)
+pooled turns path = deferThen (liftIO (_ =>
+  startStep turns path)) (started => match started
+  None => deferPure (-2, 0)
+  Some (_, Some result) => deferPure result
+  Some (job, None) => landed turns job)
+
+-- `read` with a ticker running beside it, which has parked once before the
+-- read starts.
+beside : (Ref Int -> Async <Clock, FileRead | e> (Int, Int)) ->
+  Async <Clock, FileRead | e> (Int, Int)
+beside read = scope (owner => defer
+  done <- liftIO (_ => newEvent ())
+  turns <- liftIO (_ => Ref 0)
+  Scope.spawn owner (ticker done turns)
+  sleep (millis 5)
+  result <- read turns
+  liftIO (_ => setEventInPlace done)
+  deferPure result)
+
+report : String -> (Int, Int) -> <Stdout> Unit
+report what (bytes, turns) =
+  println
+    "\{what}: \{intToString bytes} bytes, the ticker ran: \{debug (turns > 0)}"
+
+main = match makeTempDir "medaka-pool-"
+  Err _ => println "no temporary directory"
+  Ok dir =>
+    let file = "\{dir}/big.txt"
+    println
+      "seed: \{writeFile file (String.repeat (64 * 65536) "0123456789abcdef")}"
+    report
+      "blocking read"
+      (run (beside (turns => liftIO (_ => blockingStep turns file))))
+    report "pooled read" (run (beside (turns => pooled turns file)))
+    println "clean: \{removeTree dir}"

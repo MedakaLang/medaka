@@ -188,6 +188,35 @@ ioReadFileLines callW = [
   "      (else (struct.new $C_Err (i32.const 1) (\{callW "mdk_str_not_utf8" 1} (local.get $path))))))",
 ]
 
+-- A read job is a `$refbox` holding the read's `Result` struct until it is taken,
+-- then the i31 0, or the i31 1 after a cancel; no `Result` is an i31.  The two
+-- `Err` texts are the tree evaluator's (`pReadJobTake`).
+export
+readJobRuntimeLines : List String
+readJobRuntimeLines = [
+  "  (func $mdk_read_job_take (param $job (ref eq)) (result (ref eq))",
+  "    (local $cell (ref $refbox)) (local $held (ref eq))",
+  "    (local.set $cell (ref.cast (ref $refbox) (local.get $job)))",
+  "    (local.set $held (struct.get $refbox 0 (local.get $cell)))",
+  "    (struct.new $C_Some (i32.const 0)",
+  "      (if (result (ref eq)) (ref.test (ref i31) (local.get $held))",
+  "        (then (struct.new $C_Err (i32.const 1)",
+  "          (if (result (ref $str)) (i32.eqz (i31.get_u (ref.cast (ref i31) (local.get $held))))",
+  "            (then \{asciiStrWat "EINVAL: the result of the read was taken before"})",
+  "            (else \{asciiStrWat "ECANCELED: the read was cancelled"}))))",
+  "        (else",
+  "          (struct.set $refbox 0 (local.get $cell) (ref.i31 (i32.const 0)))",
+  "          (local.get $held)))))",
+  "  (func $mdk_read_job_cancel (param $job (ref eq)) (result (ref eq))",
+  "    (struct.set $refbox 0 (ref.cast (ref $refbox) (local.get $job)) (ref.i31 (i32.const 1)))",
+  "    (ref.i31 (i32.const 1)))",
+]
+
+-- A `$str` of ASCII text, whose byte count is its character count.
+asciiStrWat : String -> String
+asciiStrWat s =
+  "(struct.new $str (i32.const \{intToString (stringLength s)}) \{asciiU8arrWat s})"
+
 export
 ioFetchTextLines : WatCall -> List String
 ioFetchTextLines callW = [

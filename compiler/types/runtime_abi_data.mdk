@@ -1,3 +1,5 @@
+-- Generated from `stdlib/runtime.mdk` by `compiler/entries/runtime_abi_gen_main.mdk`,
+-- one row for each runtime extern: it grows with the extern catalog and is not split.
 import types.runtime_abi_types.{CallableShape(..)}
 
 export
@@ -275,6 +277,69 @@ runtimeAbiRows = [
       resultHead = "Result",
       canonicalSignature =
         "v1:(path : String) -> <FileRead path> Result String (Array Int)",
+    },
+  ),
+  (
+    "readFileStartRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String (Option (FileReadJob path String))",
+    },
+  ),
+  (
+    "readFileBlockStartRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 2,
+      parameterHeads = ["String"],
+      resultHead = "Result",
+      canonicalSignature =
+        "v1:(path : String) -> <FileRead path> Result String (Option (FileReadJob path ByteBlock))",
+    },
+  ),
+  (
+    "readJobTakeRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["FileReadJob"],
+      resultHead = "Option",
+      canonicalSignature =
+        "v1:FileReadJob p a -> <FileRead p> Option (Result String a)",
+    },
+  ),
+  (
+    "readJobCancelRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["FileReadJob"],
+      resultHead = "Bool",
+      canonicalSignature = "v1:FileReadJob p a -> <FileRead p> Bool",
+    },
+  ),
+  (
+    "readJobWaitRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["FileReadJob"],
+      resultHead = "Int",
+      canonicalSignature = "v1:FileReadJob p a -> Int",
+    },
+  ),
+  (
+    "poolRoomWaitRaw",
+    CallableShape {
+      writtenValueArity = 1,
+      loweredCoreArity = 1,
+      parameterHeads = ["Unit"],
+      resultHead = "Int",
+      canonicalSignature = "v1:Unit -> Int",
     },
   ),
   (

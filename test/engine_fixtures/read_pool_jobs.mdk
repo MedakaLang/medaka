@@ -1,0 +1,78 @@
+-- The read-pool externs: a job started and taken answers what `readFile`
+-- does, in both result forms; a second take and a take after a cancel are
+-- `Err`s; a missing file's error is `readFile`'s, and the take is where it
+-- surfaces.  The paths lie in a temporary directory, printed as `<dir>`.
+import async.{Async, awaitAny, liftIO, run, waitRead}
+import fs.{removeTree}
+import string.{replaceAll, split}
+
+finished : FileReadJob p a -> Async <Clock, FileRead p> (Result String a)
+finished job = defer
+  got <- liftIO (_ => readJobTakeRaw job)
+  settled job got
+
+settled : FileReadJob p a ->
+  Option (Result String a) ->
+  Async <Clock, FileRead p> (Result String a)
+settled _ (Some result) = deferPure result
+settled job None = defer
+  _ <- awaitAny [waitRead (readJobWaitRaw job)]
+  finished job
+
+withJob : Result String (Option (FileReadJob p a)) ->
+  (FileReadJob p a -> <Stdout, FileRead p, Clock> Unit) ->
+  <Stdout, FileRead p, Clock> Unit
+withJob (Err message) _ = println "refused at start: \{message}"
+withJob (Ok None) _ = println "no room"
+withJob (Ok (Some job)) use = use job
+
+shown : String -> Result String String -> String
+shown _ (Ok text) = "Ok \{debug text}"
+shown dir (Err message) = "Err \{replaceAll dir "<dir>" message}"
+
+textForm : String -> String -> <Stdout, FileRead, Clock> Unit
+textForm dir path = withJob (readFileStartRaw path) (job =>
+  let first = run (finished job)
+  println "text: \{shown dir first}"
+  println "text is readFile's: \{first == readFile path}"
+  println "second take: \{shown dir (run (finished job))}")
+
+blockForm : String -> <Stdout, FileRead, Clock> Unit
+blockForm path = withJob (readFileBlockStartRaw path) (job => match (
+  run (finished job),
+  readFile path,
+)
+  (Ok block, Ok text) =>
+    println "block bytes: \{byteBlockLength block}"
+    println
+      "block length is the text's: \{byteBlockLength block == stringByteLength text}"
+  _ => println "block: a read failed")
+
+cancelled : String -> <Stdout, FileRead, Clock> Unit
+cancelled path = withJob (readFileStartRaw path) (job =>
+  println "cancel: \{readJobCancelRaw job}"
+  println "take after cancel: \{shown path (run (finished job))}")
+
+-- The text after an error's token is the host's own, so only the token prints.
+token : Result String String -> String
+token (Ok _) = "Ok"
+token (Err message) = match split ":" message
+  first :: _ => "Err \{first}"
+  [] => "Err"
+
+missing : String -> <Stdout, FileRead, Clock> Unit
+missing path = withJob (readFileStartRaw path) (job =>
+  let taken = run (finished job)
+  println "missing, at take: \{token taken}"
+  println "missing is readFile's: \{taken == readFile path}")
+
+main = match makeTempDir "medaka-engine-"
+  Err _ => println "no temporary directory"
+  Ok dir =>
+    let file = "\{dir}/f.txt"
+    println "seed: \{writeFile file "one é two ✓\n"}"
+    textForm dir file
+    blockForm file
+    cancelled file
+    missing "\{dir}/absent.txt"
+    println "clean: \{removeTree dir}"

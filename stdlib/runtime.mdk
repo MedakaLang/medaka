@@ -158,6 +158,39 @@ extern copyFileRaw : (src : String) ->
 extern readFileBytes : (path : String) ->
   <FileRead path> Result String (Array Int)
 
+-- The reads of a whole file that a pool of threads makes off the program's
+-- thread.  A start gives the pool a read and answers a job; the program takes
+-- the job's result, or cancels it, and waits with `ioWatch` on the number
+-- `readJobWaitRaw` or `poolRoomWaitRaw` gives.  Every `Err` text opens with a
+-- token, as the other file primitives' do.
+
+-- | Starts a read of a file's contents as a string: `Err` when the read is
+-- refused or the path is bad, `Ok None` when the pool has no room, and
+-- `Ok (Some job)` with the read in flight.
+extern readFileStartRaw : (path : String) ->
+  <FileRead path> Result String (Option (FileReadJob path String))
+
+-- | `readFileStartRaw` for a file's contents as bytes.
+extern readFileBlockStartRaw : (path : String) ->
+  <FileRead path> Result String (Option (FileReadJob path ByteBlock))
+
+-- | The result of a job: `None` while it is in flight, and then, once, what
+-- the blocking primitive answers for the same file.  A later take, or a take
+-- of a cancelled job, is `Some` of an `Err`.
+extern readJobTakeRaw : FileReadJob p a -> <FileRead p> Option (Result String a)
+
+-- | Cancels a job and answers `True`: its read is dead, a take after it is an
+-- `Err`, and a wait on it is over. Cancelling it again changes nothing.
+extern readJobCancelRaw : FileReadJob p a -> <FileRead p> Bool
+
+-- | The number `ioWatch` waits on for a job to be ready to take. Take first,
+-- and wait only after a `None`: a target without threads finishes a job in its
+-- start, and has no `ioWatch` to wait with.
+extern readJobWaitRaw : FileReadJob p a -> Int
+
+-- | The number `ioWatch` waits on for the pool to have room.
+extern poolRoomWaitRaw : Unit -> Int
+
 -- | Writes a string to a file, replacing any existing contents.
 extern writeFile : (path : String) ->
   String ->

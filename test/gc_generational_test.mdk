@@ -51,8 +51,15 @@ mutantEnv = stressEnv ++ ["MEDAKA_GC_GEN_NOBARRIER=1"]
 -- A build takes the compiler's ordinary collector, so a row grades the mode of
 -- the program alone.
 build : String -> String -> <Exec, IO, FileRead> Expectation
-build src out =
-  match boundedVerbSeconds 300 (medakaBin ()) ["build", src, "-o", out]
+build = buildWith []
+
+-- `build` with further CLI flags.
+buildWith : List String -> String -> String -> <Exec, IO, FileRead> Expectation
+buildWith flags src out =
+  match (boundedVerbSeconds
+    300
+    (medakaBin ())
+    (["build"] ++ flags ++ [src, "-o", out]))
     Err e => fail "could not spawn the build of \{src}: \{e}"
     Ok (0, _, _) => pass
     Ok (code, o, e) =>
@@ -81,8 +88,8 @@ partials err =
   leadingInt ran - leadingInt (after " (" ran)
 
 -- Whether this link offers the mode at all, from the counters of one run.
-offered : String -> <Exec, IO, FileRead> Result String Bool
-offered bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
+offered : String -> List String -> <Exec, IO, FileRead> Result String Bool
+offered bin argv = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin] ++ argv)
   Err e => Err e
   Ok (code, _, err) =>
     if code == 127 then
@@ -104,12 +111,12 @@ onLinux () = match boundedVerb "uname" ["-s"]
   Ok (0, out, _) => trim out == "Linux"
   _ => False
 
--- `bin` in the mode prints what it prints without it, the check ran, and at
--- least one of the collections it ran was partial.
-sameInTheMode : String -> <Exec, IO, FileRead> Expectation
-sameInTheMode bin = match (
-  boundedVerbSeconds 300 bin [],
-  boundedVerbSeconds 300 "env" (stressEnv ++ [bin]),
+-- `bin` run with `argv` in the mode prints what it prints without it, the check
+-- ran, and at least one of the collections it ran was partial.
+sameInTheMode : String -> List String -> <Exec, IO, FileRead> Expectation
+sameInTheMode bin argv = match (
+  boundedVerbSeconds 300 bin argv,
+  boundedVerbSeconds 300 "env" (stressEnv ++ [bin] ++ argv),
 )
   (Err e, _) => fail "could not spawn \{bin}: \{e}"
   (_, Err e) => fail "could not spawn \{bin} in the mode: \{e}"
@@ -138,14 +145,16 @@ fixtureRow : String -> String -> <Exec, IO, FileRead> Expectation
 fixtureRow w name =
   let bin = "\{w}/\{name}"
   let built = build (underRoot "test/gc_generational_fixtures/\{name}.mdk") bin
-  labelFail name (expectAll [built, sameInTheMode bin])
+  labelFail name (expectAll [built, sameInTheMode bin []])
 
--- `rows w bin`, or a pass where the link does not offer the mode. A Linux
--- build links the vendored libgc, so there the mode missing is a failure.
+-- `rows ()`, or a pass where the link does not offer the mode, which one run of
+-- `bin` with `argv` decides. A Linux build links the vendored libgc, so there
+-- the mode missing is a failure.
 whereOffered : String ->
+  List String ->
   (Unit -> <Exec, IO, FileRead> Expectation) ->
   <Exec, IO, FileRead> Expectation
-whereOffered bin rows = match offered bin
+whereOffered bin argv rows = match offered bin argv
   Err e => fail "could not spawn \{bin}: \{e}"
   Ok True => rows ()
   Ok False =>
@@ -162,7 +171,7 @@ test "generational mode: a built program prints the same with the barrier checke
       build
         (underRoot "test/gc_generational_fixtures/heap_held_stores.mdk")
         probe,
-      whereOffered probe (_ => expectAll (map (fixtureRow w) fixtures)),
+      whereOffered probe [] (_ => expectAll (map (fixtureRow w) fixtures)),
     ])
 
 test "generational mode: the check stops a program whose barriers are no-ops" = withScratchDir
@@ -172,7 +181,7 @@ test "generational mode: the check stops a program whose barriers are no-ops" = 
       build
         (underRoot "test/gc_generational_fixtures/heap_held_stores.mdk")
         bin,
-      whereOffered bin (_ => mutantStopped bin),
+      whereOffered bin [] (_ => mutantStopped bin),
     ])
 
 -- The mode coming on while one large value is filled: `MEDAKA_GC_GENERATIONAL=2`
@@ -203,8 +212,23 @@ test "generational mode: a value being filled when the mode comes on keeps what 
         (underRoot
           "test/gc_generational_fixtures/switch_during_construction.mdk")
         bin,
-      whereOffered bin (_ =>
+      whereOffered bin [] (_ =>
         expectAll (map (switchedMidway bin) ["list", "array"])),
+    ])
+
+-- Reads on the runtime's pool, which its threads carry out while the program
+-- allocates and collects. The task count is the small one, since the full ten
+-- thousand take too long with collections forced.
+test "generational mode: reads through the pool print the same with the barrier checked at forced partial collections" = withScratchDir
+  (w =>
+    let bin = "\{w}/pool_reads_many"
+    let argv = ["500"]
+    expectAll [
+      buildWith
+        ["--allow-internal"]
+        (underRoot "test/async_fixtures/pool_reads_many.mdk")
+        bin,
+      whereOffered bin argv (_ => sameInTheMode bin argv),
     ])
 
 -- The compiler is the largest program there is to try: its `check` of one of
@@ -219,7 +243,7 @@ compilerCheck env =
 
 test "generational mode: the compiler checks one of its modules the same, and the check stops it without barriers" =
   let self = medakaBin ()
-  whereOffered self (_ => match (
+  whereOffered self [] (_ => match (
     compilerCheck [],
     compilerCheck modeEnv,
     compilerCheck (modeEnv ++ ["MEDAKA_GC_GEN_NOBARRIER=1"]),

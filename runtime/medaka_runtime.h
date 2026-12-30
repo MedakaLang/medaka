@@ -285,4 +285,7 @@ void mdk_args_scope_leave(struct mdk_args_scope *storage);
 int mdk_args_scope_active(void);
 int mdk_args_scope_holds(long long arguments);
 
+/* Whether the word is a read job this runtime produced. */
+int mdk_read_job_owner(long long word);
+
 #endif

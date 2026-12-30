@@ -562,6 +562,7 @@ The prelude: the types, interfaces, and functions every Medaka program can use w
   - [`fromRep`](core.md#generic): `Generic a => Rep -> a`
 - [`Process`](core.md#process): `extern data Process (p : Authority Exec)`
 - [`LaunchTicket`](core.md#launchticket): `extern data LaunchTicket (p : Authority Exec)`
+- [`FileReadJob`](core.md#filereadjob): `extern data FileReadJob (p : Authority FileRead) a`
 - [`VmProgram`](core.md#vmprogram): `extern data VmProgram`
 - [`VmSession`](core.md#vmsession): `extern data VmSession`
 - [`VmValue`](core.md#vmvalue): `extern data VmValue`

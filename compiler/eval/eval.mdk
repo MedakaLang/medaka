@@ -3758,6 +3758,15 @@ externBindings _ = [
   ("sleepMs", prim1M pSleepMs),
   ("allocBytes", prim1M pAllocBytes),
   ("regionEnter", prim1 pRegionEnter),
+  ("readFileStartRaw", prim2 (_ _ => tokenErr "ENOSYS" "file I/O unavailable")),
+  (
+    "readFileBlockStartRaw",
+    prim2 (_ _ => tokenErr "ENOSYS" "file I/O unavailable"),
+  ),
+  ("readJobTakeRaw", prim1 pReadJobTake),
+  ("readJobCancelRaw", prim1 pReadJobCancel),
+  ("readJobWaitRaw", prim1 (_ => VInt 0)),
+  ("poolRoomWaitRaw", prim1 (_ => VInt 0)),
   ("regionLeave", prim2 pRegionLeave),
   ("flushStdout", prim1M pFlushStdout),
   ("buildTarget", prim1M pBuildTarget),
@@ -5416,6 +5425,46 @@ pReadFile (VString path) = match readFile path
   Err m => VCon "Err" [VString m]
 pReadFile _ = panic "readFile: not a String"
 
+-- The tree evaluator has no pool: a start makes the blocking read and answers a
+-- job that holds its result, so no take finds one in flight.  The texts of a
+-- second take and of a take after a cancel are `mdk_read_job_take`'s.
+startedRead : Value e -> Value e
+startedRead result = VCon "Ok" [VCon "Some" [VRef (Ref result)]]
+
+pReadFileStart : Value e -> <FileRead | e> Value e
+pReadFileStart path = startedRead (pReadFile path)
+
+pReadFileBlockStart : Value e -> <FileRead | e> Value e
+pReadFileBlockStart (VString path) =
+  startedRead (resultToValue (mapResultOk VByteBlock (readFileBytes path)))
+pReadFileBlockStart _ = panic "readFileBlockStartRaw: not a String"
+
+-- A job's cell holds the result not yet taken, or one of these two.
+jobTaken : Value e
+jobTaken = VCon "$taken" []
+
+jobCancelled : Value e
+jobCancelled = VCon "$cancelled" []
+
+pReadJobTake : Value e -> <e> Value e
+pReadJobTake (VRef cell) =
+  let held = !cell
+  let answer = match held
+    VCon "$cancelled" _ => tokenErr "ECANCELED" "the read was cancelled"
+    VCon "$taken" _ =>
+      tokenErr "EINVAL" "the result of the read was taken before"
+    result =>
+      let _ = doSetRef cell jobTaken
+      result
+  VCon "Some" [answer]
+pReadJobTake _ = panic "readJobTakeRaw: not a read job"
+
+pReadJobCancel : Value e -> <e> Value e
+pReadJobCancel (VRef cell) =
+  let _ = doSetRef cell jobCancelled
+  VBool True
+pReadJobCancel _ = panic "readJobCancelRaw: not a read job"
+
 pHashFile : Value e -> <FileRead | e> Value e
 pHashFile (VString path) = match hashFile path
   Ok s => VCon "Ok" [VString s]
@@ -6015,6 +6064,10 @@ ioHostExterns _ = [
   ("fileCloseWriteRaw", grantedStreamClose pFileCloseWrite),
   ("readFile", granted1 False Follow pReadFile),
   ("readFileBytes", granted1 False Follow pReadFileBytes),
+  ("readFileStartRaw", granted1 False Follow pReadFileStart),
+  ("readFileBlockStartRaw", granted1 False Follow pReadFileBlockStart),
+  ("readJobTakeRaw", prim1 pReadJobTake),
+  ("readJobCancelRaw", prim1 pReadJobCancel),
   ("copyFileRaw", grantedCopy pCopyFile),
   ("hashFile", granted1 False Follow pHashFile),
   ("fileExists", granted1 False (Presence False) pFileExists),

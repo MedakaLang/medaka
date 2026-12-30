@@ -1,5 +1,5 @@
 # META
-source_lines=64
+source_lines=66
 stages=DESUGAR,MARK
 # SOURCE
 import support.ordmap.{OrdMap, omEmpty, omFromPairs}
@@ -12,6 +12,8 @@ runtimePathCount "rename" = 2
 runtimePathCount "renameLink" = 2
 runtimePathCount "copyFileRaw" = 2
 runtimePathCount "readFile" = 1
+runtimePathCount "readFileStartRaw" = 1
+runtimePathCount "readFileBlockStartRaw" = 1
 runtimePathCount "fileOpenReadRaw" = 1
 runtimePathCount "fileOpenWriteRaw" = 1
 runtimePathCount "fileOpenAppendRaw" = 1
@@ -75,6 +77,8 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "renameLink"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "readFileStartRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "readFileBlockStartRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenAppendRaw"))) (ELit (LInt 1)))
@@ -129,6 +133,8 @@ fileGrantExterns =
 (DFunDef false "runtimePathCount" ((PLit (LString "renameLink"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "copyFileRaw"))) (ELit (LInt 2)))
 (DFunDef false "runtimePathCount" ((PLit (LString "readFile"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "readFileStartRaw"))) (ELit (LInt 1)))
+(DFunDef false "runtimePathCount" ((PLit (LString "readFileBlockStartRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenReadRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenWriteRaw"))) (ELit (LInt 1)))
 (DFunDef false "runtimePathCount" ((PLit (LString "fileOpenAppendRaw"))) (ELit (LInt 1)))

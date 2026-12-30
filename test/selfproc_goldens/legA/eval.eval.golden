@@ -238,6 +238,8 @@ isLastParamClause : Value e -> Bool
 isMethodBinding : Value e -> Bool
 isNullary : List Pat -> Bool
 isPartial : Value e -> Bool
+jobCancelled : Value e
+jobTaken : Value e
 joinComponents : Bool -> List String -> String
 joinSp : List String -> String
 keepCand : String -> Value e -> Bool
@@ -454,7 +456,11 @@ pReadAll : Value e -> <Stdin | e> Value e
 pReadAllBytes : Value e -> <Stdin | e> Value e
 pReadExactly : Value e -> <Stdin | e> Value e
 pReadFile : Value e -> <FileRead | e> Value e
+pReadFileBlockStart : Value e -> <FileRead | e> Value e
 pReadFileBytes : Value e -> <FileRead | e> Value e
+pReadFileStart : Value e -> <FileRead | e> Value e
+pReadJobCancel : Value e -> <e> Value e
+pReadJobTake : Value e -> <e> Value e
 pReadLine : Value e -> <Stdin | e> Value e
 pReadLineOpt : Value e -> <Stdin | e> Value e
 pReadLink : Value e -> <FileRead | e> Value e
@@ -602,6 +608,7 @@ signExtend32 : Int -> Int
 sortByScore : List (Int, Value e) -> List (Int, Value e)
 sortGo : List (Int, Value e) -> List (Int, Value e) -> List (Int, Value e)
 stampDefiningFile : EvalEnv (Value e) -> <e> Unit
+startedRead : Value e -> Value e
 startsWithAt : String -> Bool
 statTuple : (Int, Bool, Bool, Float) -> Value e
 streamAnswer : Confined -> (Unit -> <IO> Value <IO>) -> <IO> Value <IO>

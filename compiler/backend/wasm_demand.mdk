@@ -1127,7 +1127,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       || isNonEmptyL source.tupleArities
       || any (hasUse source) [
         UseList, UseArray, UseRng, UseHash, UseFloat, UseU64, UseI64,
-        UseStrSearch, UseCharClass
+        UseStrSearch, UseCharClass, UseReadJob
       ]
       || isNonEmptyL hostKeys
       || isNonEmptyL js
@@ -1220,6 +1220,7 @@ sourceRoots source str clos keys js acc =
         (UseCharClass, "charClassRuntimeLines"),
         (UseEPut, "stderrRuntimeLines"),
         (UseStdinBytes, "ioReadAllBytesLines"),
+        (UseReadJob, "readJobRuntimeLines"),
       ]
   let acc =
     if hasUse source UseStrLeaf && hasUse source UseList then
@@ -1828,7 +1829,7 @@ representationOf source str acc =
       (omKeys acc.patternTuples)
   { source |
     uses = uses,
-    refBox = source.refBox || acc.refRead,
+    refBox = source.refBox || acc.refRead || contains "refbox" types,
     tupleArities = source.tupleArities ++ extraTuples,
   }
 
@@ -1951,6 +1952,7 @@ helperOrder = [
   "byteBlockRuntimeLines",
   "charFromCodeRuntimeLines",
   "charClassRuntimeLines",
+  "readJobRuntimeLines",
   "ioPushPathLines",
   "ioPushPathMoreLines",
   "ioPushGrantLines",
@@ -2237,6 +2239,8 @@ helperManifestWith _ _ _ "charClassRuntimeLines" =
       ("mdk_char_to_lower", 1),
     ]
     []
+helperManifestWith _ _ _ "readJobRuntimeLines" =
+  helperFunctions [("mdk_read_job_take", 1), ("mdk_read_job_cancel", 1)] []
 helperManifestWith _ _ _ "ioPushPathLines" =
   helperFunctions [("mdk_push_path", 1)] ["mdk_path_reset", "mdk_path_push"]
 helperManifestWith _ _ _ "ioPushPathMoreLines" =
@@ -2570,6 +2574,13 @@ helperNamedUses _ "strCodecRuntimeLines" =
 helperNamedUses _ "byteBlockRuntimeLines" =
   [(WasmType "arr", 6), (WasmType "str", 3), (WasmType "u8arr", 59)]
 helperNamedUses _ "charFromCodeRuntimeLines" = [(WasmType "C_Some", 1)]
+helperNamedUses _ "readJobRuntimeLines" = [
+  (WasmType "C_Err", 1),
+  (WasmType "C_Some", 1),
+  (WasmType "refbox", 6),
+  (WasmType "str", 3),
+  (WasmType "u8arr", 2),
+]
 helperNamedUses _ "ioPushPathLines" =
   [(WasmType "str", 2), (WasmType "u8arr", 2)]
 helperNamedUses _ "ioPushPathMoreLines" =
@@ -2920,6 +2931,8 @@ helperTypes : String -> List String
 helperTypes "appendRuntimeLines" = ["C_Cons", "str"]
 helperTypes "byteBlockRuntimeLines" = ["arr", "str", "u8arr"]
 helperTypes "charFromCodeRuntimeLines" = ["C_Some"]
+helperTypes "readJobRuntimeLines" =
+  ["C_Err", "C_Some", "refbox", "str", "u8arr"]
 helperTypes "closApplyLines" = closPhysicalTypes
 helperTypes "floatRuntimeLines" = ["float", "str", "u8arr"]
 helperTypes "floatFixedLines" = ["str", "u8arr"]

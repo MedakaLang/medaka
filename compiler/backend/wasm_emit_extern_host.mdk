@@ -38,6 +38,38 @@ hostExternW prog loc = row
     row "fileMode" = pathW prog "mdk_file_mode_io"
     row "isSymlink" = pathW prog "mdk_is_symlink_io"
     row "readLink" = pathW prog "mdk_read_link_io"
+    -- This target has no threads: a started read runs the blocking read here and
+    -- answers a finished job, whose cell holds that read's `Result`.
+    row "readFileStartRaw" =
+      runtimeW prog [jobTags, asStr, asRef] "mdk_read_file_io" startedReadW
+    -- A `ByteBlock` is the bare `$u8arr` the host's result channel gives.  The
+    -- grant is on top of the path, so it is sent first.
+    row "readFileBlockStartRaw" =
+      inlineW
+        [jobTags, asStr, asRef]
+        (_ =>
+          [
+              rtCallW prog "mdk_push_grant" 1,
+              rtCallW prog "mdk_push_path" 1,
+              rtCallW prog "mdk_read_file" 0,
+              "if (result (ref eq))",
+              "i32.const 0",
+              "i32.const 0",
+              rtCallW prog "mdk_io_result_bytes" 1,
+              "struct.new $C_Ok",
+              "else",
+              "i32.const 1",
+              rtCallW prog "mdk_io_result_to_str" 0,
+              "struct.new $C_Err",
+              "end",
+            ]
+            ++ startedReadW)
+    row "readJobTakeRaw" = runtimeW prog [asRef] "mdk_read_job_take" []
+    row "readJobCancelRaw" = runtimeW prog [asRef] "mdk_read_job_cancel" []
+    -- A job is finished when it is made and the pool is never full, so neither
+    -- number is waited on.
+    row ("readJobWaitRaw" | "poolRoomWaitRaw") =
+      inlineW [Discarded] (_ => emitLitRef prog (LInt 0))
     row "writeFile" = runtimeW prog [asStr, asStr, asRef] "mdk_write_file_io" []
     row "writeFileBytes" =
       runtimeW prog [asStr, asArray, asRef] "mdk_write_file_bytes_io" []
@@ -104,6 +136,14 @@ hostExternW prog loc = row
 
 pathW : Prog -> String -> Option ExternCallW
 pathW prog fn = runtimeW prog [asStr, asRef] fn []
+
+-- `Ok (Some job)` around a read's `Result`: the two tags go under it, and the job
+-- is a `$refbox` cell holding it.
+jobTags : OperandW
+jobTags = Constant ["i32.const 0", "i32.const 0"]
+
+startedReadW : List String
+startedReadW = ["struct.new $refbox", "struct.new $C_Some", "struct.new $C_Ok"]
 
 noReadinessW : Prog -> Int -> Option ExternCallW
 noReadinessW prog n = inlineW (replicate n Discarded) (_ =>

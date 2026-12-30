@@ -180,9 +180,11 @@ sequence on one thread, so the two forms share every line that decides a result.
 
 ### 3.2 Threads
 
-- **Made on demand.** The first start makes one worker; a start that finds no idle
-  worker and fewer than the cap makes another. A program that never starts a
-  pooled operation has no pool thread. A worker idle for ten seconds ends.
+- **Made on demand.** The first start makes one worker; a start makes a worker
+  for each queued job beyond the idle workers, while there are fewer than the cap,
+  so that a job does not wait behind one a worker is blocked in. A program that
+  never starts a pooled operation has no pool thread. A worker ends when it has
+  waited ten seconds without being woken for a job.
 - **Plain `pthread_create`, detached, every signal blocked**, as `mdk_lookup_spawn`
   makes the name-lookup thread (**read**, `runtime/medaka_rt.c`). A signal handler
   therefore never runs on a worker, and the collector never signals one (§3.10).
@@ -201,14 +203,20 @@ sequence on one thread, so the two forms share every line that decides a result.
   `landlock_restrict_self` and makes it again after (**read**,
   `runtime/medaka_rt.c`, `runtime/medaka_process.c`
   `mdk_process_launch_thread_retire`). The pool gets the same pair: retire ends
-  every idle worker and waits for running ones, and workers made later are made by
-  a thread already inside the domain.
+  every worker before its next job and waits for none, since a job a worker is at
+  work on was judged before the domain and can wait without limit, and workers
+  made later are made by a thread already inside the domain.
 - **Jobs in flight are bounded** at four times the cap. Each judged job holds one
   directory descriptor from start to work (§3.6), so an unbounded queue would trade
   a stall for `EMFILE`. A start that finds no room answers `Ok None`, the
   would-block convention of the `netTry*` externs (**read**, `stdlib/runtime.mdk`),
   and the task parks on the pool's room number (§3.5), which reports one parked
   task for each place freed, oldest first.
+- **A finished job holds its place until it lands**, and landing is the program
+  thread's: in `ioWatch`, and at every start before the start asks for a
+  descriptor of its own. A program that cancels its jobs, parks no task on the
+  pool and starts nothing more keeps their descriptors, at most one for each
+  place.
 
 ### 3.3 Records: who allocates what, and when
 
@@ -341,8 +349,12 @@ What start hands on depends on what the judgement (`mdk_place_take`) answered:
 - A stream operation is checked in start by `mdk_file_stream_check` ("Check the
   current authority on every operation": **read**). The worker gets the stream
   with its borrow count raised and takes the stream's own lock.
-- **Take carries the label too**, and re-checks as a stream operation does, so a
-  job handed to code with a narrower bound gives that code nothing.
+- **Take carries the label too**: its row is `<FileRead p>` at the job's own `p`,
+  and the job type does not vary in `p`, so code with a narrower or a wider bound
+  cannot be handed the job. Nothing is judged again at take, unlike a stream
+  operation: a take performs no I/O, and the read it hands over was judged at
+  start. (Amended 2026-12-30: the first form of this item had take re-check as a
+  stream operation does.)
 - The performed-call log (`call<TAB>name<TAB>…`, written by
   `mdk_performed_extern`) gets its line at start, on the program's thread, so the
   order of the log is the order tasks asked in.
@@ -798,6 +810,36 @@ V3-0 is independent. V3-1 needs nothing from the surface work; V3-2 and V3-3 nee
 `compiler/backend/wasm_emit.mdk`, and so is gated by the fixpoint (the steps of
 `test/CAPABILITY-MATRIX.md` § "How to add a new primitive").
 
+### 9.1 The ThreadSanitizer run
+
+The run a slice's gate asks for is made by hand: no check builds the runtime
+with a sanitizer. A program's IR is kept (`MEDAKA_NO_LTO=1 medaka build
+--no-confine --keep-ir`) and compiled alone with `clang -O1 -c`.
+`runtime/medaka_rt.c` is compiled with `-fsanitize=thread -g -O1 -pthread`, with
+`runtime/` and the vendored collector's headers on the include path, and the two
+objects are linked with `-fsanitize=thread`, the collector's archive and `-lm`.
+A program that starts a process or reads standard input needs
+`runtime/medaka_process.c` and `runtime/medaka_stdio.c` compiled and linked too,
+and a link by clang needs `-no-pie`. The same link without the sanitizer runs a
+program against a changed copy of the runtime, which is how a mutant of the pool
+is tried. gcc's sanitizer does for the runtime where clang's is not installed. The
+collector is not instrumented, so the program runs with
+`TSAN_OPTIONS=report_signal_unsafe=0`, under `setarch -R`. A run with no report
+counts only beside a seeded race which the same build does report.
+
+V3-1's run: `pool_reads_many` with ten thousand tasks, `pool_read_overlap`,
+`pool_blocked_reads`, `pool_cancel_lets_go`,
+`test/engine_fixtures/read_pool_jobs.mdk` and loops of start, cancel and take
+gave no report, and `mdk_pool_give` without the pool's lock gave reports. The sanitizer
+does not see the collector, so it says nothing of a cell let go while a worker
+writes it: `pool_blocked_reads` is the check of that.
+
+No gate reaches `mdk_pool_retire` with a job in flight, since a program takes
+its domain before its first start. The review of V3-1 linked a runtime that
+takes the domain in the middle of a run: an idle worker made before the domain
+took no job after it, a read queued across it was refused by the domain, and
+with the retire call removed the forbidden file was read.
+
 ## 10. Triage
 
 Each choice below was put to the three questions of the `decision-triage` skill:
@@ -814,7 +856,7 @@ change text she has ruled or approved, and are the ones to show her.
 | 4 | The worker fills the pinned, pointer-free cell the program will hold; a whole file is read in two phases | Q1: measured, §2.4: a copy at completion costs what the stall cost |
 | 5 | A completion is a wait on a third range of number in `ioWatch`; one wake descriptor; no change to `Wait` | Q1: `mdk_watch_add` already tells tokens from descriptors |
 | 6 | Authority is judged in start, on the asking thread; the final `openat` under the held directory is the worker's | Q1: thread-local bounds, collected grants, `mdk_process_submit_granted`, the effects claim |
-| 7 | Take carries the label and re-checks as a stream operation does | Q1: `mdk_file_stream_check` |
+| 7 | Take carries the label, at the job's own index, and judges nothing again | Q1: a take performs no I/O; the read was judged at start (amended 2026-12-30) |
 | 8 | One shim in three parts; the blocking extern is the three in sequence | Q1: the targets law's one meaning; it is what makes the inline binding and G14 free |
 | 9 | Jobs in flight are bounded; `Ok None` means no room; room is handed out oldest first | Q1: a judged job holds a descriptor; the `netTry*` convention |
 | 10 | One stream runs one job at a time in start order; no order between paths | Q1: the handle table's lock and borrow count. Q2: libuv gives none between requests (**recalled**) |
