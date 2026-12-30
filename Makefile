@@ -421,7 +421,7 @@ inlang-backend-global-plan-test:
 ##
 ## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
 inlang-backend-wasm-emit-tests:
-	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
+	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_dicts_test.mdk compiler/backend/wasm_emit_impl_entries_test.mdk compiler/backend/wasm_emit_types_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
 
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
