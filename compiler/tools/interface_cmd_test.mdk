@@ -27,7 +27,7 @@ import types.prelude_elab.{
   PreludeElab(..), encodeElabFile, elabKeyOf, readElabFile, readElabKey,
   renderElabFault
 }
-import driver.build_cmd.{readPreludeFile}
+import driver.prelude_sources.{readPreludeFile}
 import driver.interface_files.{
   readPreludeInterface, PreludeInputs(..), FileVerdict(..)
 }

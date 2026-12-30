@@ -1150,11 +1150,11 @@ projectFileRows dir stamp root path =
     Ok (digest, rows) => (digest, rows)
 
 -- `<MEDAKA_ROOT>/stdlib`, resolved exactly as the CLI resolves it (`support.util.envOr
--- "MEDAKA_ROOT" (exeDir ())`, `driver/build_cmd.mdk`) — an unset or empty
+-- "MEDAKA_ROOT" (exeDir ())`, `driver/install_root.mdk`) — an unset or empty
 -- var falls back to the running executable's own directory, so a relocated
 -- `medaka` still finds its stdlib.  Restated locally rather than imported so the
 -- lint graph — and with it `entries/lint_main.mdk`, the gate oracle — does not
--- pull in `driver/build_cmd.mdk`.  Same reason `tools/lsp.mdk` keeps its own.
+-- pull in `driver/install_root.mdk`.  Same reason `tools/lsp.mdk` keeps its own.
 -- Exported for `lint_cmd`, which finds a linked file's package over it.
 export
 lintStdlibDir : Unit -> <IO> String

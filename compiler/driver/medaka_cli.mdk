@@ -30,7 +30,8 @@ import tools.interface_cmd.{interfaceHelpText, runInterfaceCmd}
 import tools.new_cmd.{runNewCmd}
 import tools.fetch_cmd.{runFetch, fetchHelpText, fetchArgSpec}
 import tools.add_cmd.{runAdd, addHelpText, addArgSpec}
-import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.module_store.{checkMadeBy}
 import driver.source_closure.{noteMakers}
 import support.stage_count.{stageCountInit, stageDump, stageExit}

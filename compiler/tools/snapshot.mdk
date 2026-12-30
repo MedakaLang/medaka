@@ -384,7 +384,7 @@ blockOf ls = "\{joinNl ls}\n"
 -- byte-identity check caught the blanket normalizer red-handed on TWO of the
 -- compiler's own sources:
 --
---   • driver/build_cmd.mdk's mktemp template is `joinPath root "medaka_build_XXXXXX"`,
+--   • driver/scratch_dir.mdk's mktemp template is `joinPath root "medaka_build_XXXXXX"`,
 --     which has no leading slash, so the needle below does not match it.
 --
 -- `normTmp` is unconditional: `drop 6` assumes a 6-char mktemp suffix always follows the

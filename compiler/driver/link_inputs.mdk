@@ -1,0 +1,217 @@
+-- The packages and foreign libraries of a build, judged before its emitter runs.
+
+import driver.build_request.{BuildPaths(..)}
+import driver.clang_flags.{probeClang, clangMissingError}
+import driver.build_output.{couldNotWrite}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{joinWith}
+import driver.loader.{loadErrorMessage, packageGraphOfTyped, targetSearchRoots}
+import driver.package_graph.{PackageGraph, graphPackages}
+import driver.link_libraries.{
+  ForeignLib(..), LinkPlan(..), OtherLine(..), Remedy(..), emptyLinkPlan,
+  linkPlanOf
+}
+import support.manifest.{keyValueLine}
+import support.path.{joinPath}
+import driver.front_gate.{GateAsk}
+
+-- Where a build's entry lies: the stdlib directory, the entry's absolute path,
+-- and the directory its package is found from.
+public export data EntryPlace = EntryPlace {
+  epStdlibDir : String,
+  epInput : String,
+  epHome : String,
+}
+
+-- What `build` judges before any target-specific step, on either target: the
+-- graph of the packages, with every key of their manifests (`site-root` and
+-- `[foreign-libraries]` among them), for a `build` whose emitter child runs the
+-- front gate ([frontGate] `Some`).  A fault is the status `check` prints for
+-- it, and ends the build.  The `--json` route leaves it to the child, whose
+-- envelope carries it (`R-PACKAGE-MANIFEST`): printing it here would turn it
+-- into `R-BUILD-FAILED`.  `Ok None` = no graph to plan from.
+export
+judgedFirst : Option GateAsk ->
+  EntryPlace ->
+  <IO> Result String (Option PackageGraph)
+judgedFirst None _ = Ok None
+judgedFirst (Some ask) place = match targetGraph place.epStdlibDir place.epInput
+  Err fault => if ask.askDiagJson then Ok None else Err fault
+  Ok g => Ok (Some g)
+
+-- The package graph of the entry [input] over the roots a build of it searches,
+-- or the fault's text.
+export
+targetGraph : String -> String -> <IO> Result String PackageGraph
+targetGraph stdlibDir input =
+  match packageGraphOfTyped (targetSearchRoots stdlibDir input) input
+    Err fault => Err (loadErrorMessage fault)
+    Ok (_, g) => Ok g
+
+-- The libraries a native build of the entry [input] links, in link order, or
+-- the fault of its packages.
+export
+linkedLibraries : String -> String -> <IO> Result String (List ForeignLib)
+linkedLibraries stdlibDir input = do
+  g <- targetGraph stdlibDir input
+  (_, plan) <- planOfGraph "" g
+  Ok plan.lpLibs
+
+-- The directory of the build's root package, which the provenance stamp reads,
+-- and the plan of the link.  A library the linker does not find is its own
+-- error; a line that cannot name a library or a directory is the graph's fault,
+-- and the plan's own reading of it is a refusal the graph has already made.
+--
+-- A build with no front gate is a native test engine's probe, built in a
+-- scratch project whose manifest `scratchProbeManifest` wrote the target's
+-- libraries into: its plan is read here and judged nothing more.  It is the
+-- front gate that selects this route, not the absence of a graph: the `--json`
+-- route's `Ok None` leaves a fault of the packages to its child.
+export
+linkInputsOf : Option GateAsk ->
+  BuildPaths ->
+  String ->
+  EntryPlace ->
+  <IO> Result String (String, LinkPlan)
+linkInputsOf None _ _ place = do
+  g <- targetGraph place.epStdlibDir place.epInput
+  planOfGraph place.epHome g
+linkInputsOf frontGate paths tmpDir place = match judgedFirst frontGate place
+  Err status => Err status
+  -- The `--json` route leaves a fault of the packages to its child.
+  Ok None => Ok (place.epHome, emptyLinkPlan)
+  Ok (Some g) => judgedPlanOf (PlanSite paths.bpCc tmpDir place.epHome) g
+
+-- The root package's directory and the libraries of the link of the packages
+-- [g]; [home] stands for a graph with no root.
+planOfGraph : String -> PackageGraph -> <IO> Result String (String, LinkPlan)
+planOfGraph home g =
+  let root = match graphPackages g
+    r :: _ => r
+    [] => home
+  match linkPlanOf g
+    Err why => Err "error: \{why}"
+    Ok plan => Ok (root, plan)
+
+-- Where a plan's libraries are probed: the C compiler, the scratch directory it
+-- probes in, and the directory standing for a graph with no root.
+public export data PlanSite = PlanSite {
+  psCc : String,
+  psTmpDir : String,
+  psHome : String,
+}
+
+-- `planOfGraph`, with each library probed at [site].
+export
+judgedPlanOf : PlanSite -> PackageGraph -> <IO> Result String (String, LinkPlan)
+judgedPlanOf site g = do
+  (root, plan) <- planOfGraph site.psHome g
+  let manifest = "\{root}/medaka.toml"
+  if not (isEmpty plan.lpLibs) && isNone (probeClang site.psCc) then
+    Err (clangMissingError site.psCc)
+  else match foreignLibErr site.psCc site.psTmpDir manifest plan.lpLibs
+    Some why => Err why
+    None => Ok (root, plan)
+
+-- `-L<dir>`/`-l<name>` for each library, in link order.  A library with no
+-- search directory contributes `-l<name>` alone.
+export
+libLinkFlags : List ForeignLib -> List String
+libLinkFlags [] = []
+libLinkFlags (lib :: rest) =
+  let here =
+    if lib.flDir == "" then
+      ["-l\{lib.flName}"]
+    else
+      ["-L\{lib.flDir}", "-l\{lib.flName}"]
+  here ++ libLinkFlags rest
+
+-- Pre-link existence probe for each foreign library; `None` when all
+-- resolve.  WHY A PROBE AND NOT STDERR-SCRAPING: `ld: library not found for
+-- -lfoo` is one of several per-platform, per-linker spellings, and by the time
+-- it appears it is mixed into whatever else the real link reported — matching
+-- on it is a guess about someone else's wording.  WHY NOT AN fileExists SWEEP
+-- of a guessed `lib<name>.{so,dylib,a}` under a guessed set of directories: the
+-- linker's own search order (sysroot, -L, default dirs, per-distro multiarch
+-- paths) is not reconstructible from Medaka, so such a check would report
+-- "missing" for libraries that link fine.  Asking the ACTUAL linker to link an
+-- empty `main` against exactly this one library answers the exact question the
+-- real link will ask, deterministically, with no wording dependency — and the
+-- diagnostic below is then ours, not clang's.
+--
+-- Cost: one trivial clang invocation per library.  A build whose packages
+-- declare none pays nothing (the [] clause returns before the probe source is
+-- even written).  [rootManifest] is the root package's manifest.
+foreignLibErr : String ->
+  String ->
+  String ->
+  List ForeignLib ->
+  <IO> Option String
+foreignLibErr _ _ _ [] = None
+foreignLibErr cc tmpDir rootManifest libs =
+  let probeC = joinPath tmpDir "ffi_lib_probe.c"
+  match writeFile probeC "int main(void) { return 0; }\n"
+    Err e => Some (couldNotWrite "the foreign-library probe source" e)
+    Ok _ => foreignLibErrGo cc tmpDir rootManifest probeC libs
+
+foreignLibErrGo : String ->
+  String ->
+  String ->
+  String ->
+  List ForeignLib ->
+  <IO> Option String
+foreignLibErrGo cc tmpDir rootManifest probeC xs0 = go xs0
+  where
+    go [] = None
+    go (lib :: rest) =
+      let probeOut = joinPath tmpDir "ffi_lib_probe.out"
+      match runCommand cc ([probeC, "-o", probeOut] ++ libLinkFlags [lib])
+        Err e =>
+          Some
+            "error: could not run \{cc} to check the foreign library `\{lib.flName}`: \{e}"
+        -- bucket-adjacent, not fail-open and not converted: a probe failure here
+        -- deliberately replaces the probe's own stderr with missingLibMsg, a
+        -- purpose-built diagnostic naming the library/manifest line/searched
+        -- dirs — intentional UX, not lost information.
+        Ok (0, _, _) => go rest
+        Ok (_, _, _) => Some (missingLibMsg rootManifest lib)
+
+-- The missing-library diagnostic: names the library, where we looked, the
+-- manifest line that declared it, and the edit to the root manifest
+-- [rootManifest] that fixes it — instead of clang's bare `ld: library not found
+-- for -lfoo`.  A library a dependency declares is searched for in no directory
+-- of its own, so the edit is a root line: the dependency's directory spelled
+-- from the root project when there is one (`flRemedy`).  Each other dependency
+-- line of the name (`flAlso`) is named after it, since the deciding line is
+-- not the only one a user may mean to change.
+missingLibMsg : String -> ForeignLib -> String
+missingLibMsg rootManifest lib =
+  let name = lib.flName
+  let searched =
+    if lib.flDir == "" then
+      "the linker's default search path"
+    else
+      "\{lib.flDir} or on the linker's default search path"
+  let pointAt =
+    "point the key `\{name}` under [foreign-libraries] in \{rootManifest} at the directory holding it, such as `\{keyValueLine name "vendor/lib"}`"
+  let declaredAt =
+    "it is declared at \{lib.flManifest}:\{intToString lib.flLine}"
+  let fix =
+    if lib.flManifest == rootManifest then
+      pointAt
+    else match lib.flRemedy
+      NoRemedy => "\{declaredAt}; \{pointAt}"
+      CacheEntry =>
+        "\{declaredAt}, a package in the package cache, whose directory is not yours to point into; \{pointAt}"
+      WriteDir dir =>
+        "\{declaredAt}, whose directory is not searched; write `\{keyValueLine name dir}` under [foreign-libraries] in \{rootManifest}"
+  "error [\{BFfiLibNotFound}]: foreign library `\{name}` not found in \{searched}; \{fix}\{joinWith "" (map alsoClause lib.flAlso)}"
+
+-- `; it is also declared at <manifest>:<line> (`dir`)`, the directory left out
+-- when the line wrote none.
+alsoClause : OtherLine -> String
+alsoClause o =
+  let dir = match o.olDir
+    None => ""
+    Some d => " (`\{d}`)"
+  "; it is also declared at \{o.olManifest}:\{intToString o.olLine}\{dir}"

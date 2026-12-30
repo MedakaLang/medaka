@@ -9,7 +9,8 @@ import driver.cli_diagnostics.{takeShippedPrelude, dieMsg, orExit, unstaged}
 import types.capability_manifest.{
   EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
 }
-import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.linked_manifest.{noteLinked, withLinkedLibraries}
 import driver.interface_files.{PreludeInputs(..)}
 import support.util.{envOr, joinWith}

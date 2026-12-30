@@ -73,7 +73,7 @@ suggesting rule, ask what proves the suggestion is buildable.
 
 ## Concurrent `medaka build` is scratch-path safe — and this is load-bearing
 
-`build_cmd.mdk` stages every scratch file inside ONE `mktemp -d` unique to that build **process**.
+`scratch_dir.mdk` stages every scratch file inside ONE `mktemp -d` unique to that build **process**.
 
 ⚠️ Until 2026-07-13 the IR path was keyed on the **output basename** in global `/tmp`, so two
 concurrent builds writing `-o <somedir>/out` — different worktrees, different repos — clobbered each

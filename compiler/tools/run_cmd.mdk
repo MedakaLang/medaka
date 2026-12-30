@@ -17,7 +17,8 @@ import tools.run_drive.{
 }
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
-import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import types.prelude_decls.{SyntaxPart(..)}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{

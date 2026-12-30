@@ -9,20 +9,13 @@
 -- `node <root>/test/wasm/run.js`, with the same environment assignments ahead
 -- of the command, so the probe reads the same seed and section selector.
 
-import driver.build_cmd.{
-  BuildPaths,
-  BuildOptions,
-  BuildReport,
-  buildErr,
-  buildOk,
-  installedRoot,
-  ppBuildReport,
-  runBuildNativeRoots,
-  runBuildWasmRoots,
-  toolReachable,
-  wasmEmitterMissing,
-  wasmEmitterUnset,
-  wasmToolsRemedy,
+import driver.build_cmd.{runBuildNativeRoots}
+import driver.build_report.{BuildReport, buildErr, buildOk, ppBuildReport}
+import driver.install_root.{installedRoot}
+import driver.build_request.{BuildPaths, BuildOptions}
+import driver.wasm_build.{
+  runBuildWasmRoots, toolReachable, wasmEmitterMissing, wasmEmitterUnset,
+  wasmToolsRemedy
 }
 import tools.probe_transcript.{
   Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine

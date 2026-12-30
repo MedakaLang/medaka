@@ -16,7 +16,8 @@ import tools.target_parse.{
 import driver.loader.{
   namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
 }
-import driver.build_cmd.{readPreludeSources, installedRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
 import eval.eval.{currentEvalFile}

@@ -497,7 +497,7 @@ loadEntry cacheDir stamp indexKey answersHold path hash =
 --     Only a per-PROCESS temp dir is correct, and `randomInt` cannot supply one:
 --     the RNG is seeded identically per process BY DESIGN, so two concurrent
 --     runs would draw the SAME "random" name.  `mktemp -d` is the repo's proven
---     answer (build_cmd.mdk uses it for the same reason).
+--     answer (scratch_dir.mdk uses it for the same reason).
 --   * The temp dir must live INSIDE the cache dir, not /tmp: rename(2) fails
 --     with EXDEV across filesystems, and /tmp here is a RAM-backed tmpfs.
 export

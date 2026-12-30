@@ -755,8 +755,8 @@ esac
 # ── toolchain-missing messages (#2514 review F-4) ─────────────────────────
 # `medaka build` must name a missing clang/libgc and give the platform's
 # install command, never the raw "clang failed compiling ... / No such file
-# or directory" pair a bare exec failure prints (compiler/driver/build_cmd.mdk
-# probeClang/clangMissingError, libgcMissingError). Nothing previously
+# or directory" pair a bare exec failure prints (compiler/driver/clang_flags.mdk
+# probeClang/clangMissingError, find_libgc.mdk libgcMissingError). Nothing previously
 # regression-gated this behavior — a revert was only caught by the source-
 # shape snapshot (test/snapshots/compiler/build_cmd.md), not a behavioral
 # assertion. `CC=<bogus>` and `GC_PREFIX=<bogus>` trigger the two failure
@@ -786,7 +786,7 @@ esac
 # `--keep-ir` copy that failed — reached the plain CLI and vanished from the
 # machine channel.  A directory at `<out>.ll` makes that copy fail
 # deterministically without making the build fail (the note is best-effort by
-# design, see keepIrOutcome in compiler/driver/build_cmd.mdk).  Both arms must
+# design, see keepIrOutcome in compiler/driver/kept_ir.mdk).  Both arms must
 # exit 0: the plain one printing its long-standing wording unchanged, the JSON
 # one carrying the same warning as a W-KEEP-IR-FAILED diagnostic inside the one
 # {"files":[...]} envelope rather than on a second channel.

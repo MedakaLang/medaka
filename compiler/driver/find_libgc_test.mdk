@@ -1,0 +1,69 @@
+import test.{expectAll, expectEqual, expectFalse, fail}
+import driver.find_libgc.{gcStaticLibs, detectGCPrefix, gcSharedLibs, detectGC}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+import string.{contains}
+import support.util.{envOr}
+
+test "the static libgc flags put the archive where -lgc was and keep its deps" =
+  expectEqual
+    ["/usr/lib/libgc.a", "-lpthread", "-ldl"]
+    (gcStaticLibs "/usr/lib/libgc.a" ["-lgc", "-lpthread", "-ldl"])
+
+test "the static libgc flags keep a search directory and leave other libraries" =
+  expectEqual
+    ["-L/opt/gc/lib", "/opt/gc/lib/libgc.a", "-lgcc"]
+    (gcStaticLibs "/opt/gc/lib/libgc.a" ["-L/opt/gc/lib", "-lgc", "-lgcc"])
+
+test "the shared fallback turns the archive back into a search dir and -lgc" =
+  expectEqual
+    ["-L/usr/lib", "-lgc", "-lpthread", "-ldl"]
+    (gcSharedLibs ["/usr/lib/libgc.a", "-lpthread", "-ldl"])
+
+test "the shared fallback leaves flags with no libgc archive unchanged" = expectAll
+  [
+    expectEqual
+      ["-L/opt/gc/lib", "-lgc"]
+      (gcSharedLibs ["-L/opt/gc/lib", "-lgc"]),
+    expectEqual ["/opt/x/libgcx.a"] (gcSharedLibs ["/opt/x/libgcx.a"]),
+  ]
+
+-- A runtime directory at dir whose bdwgc/prefix holds include/gc.h and
+-- lib/libgc.a, as runtime/bdwgc/build.sh installs them.
+stageVendoredGc : String -> <IO, FileWrite> Result String Unit
+stageVendoredGc dir = do
+  _ <- makeDir "\{dir}/bdwgc"
+  _ <- makeDir "\{dir}/bdwgc/prefix"
+  _ <- makeDir "\{dir}/bdwgc/prefix/include"
+  _ <- makeDir "\{dir}/bdwgc/prefix/lib"
+  _ <- writeFile "\{dir}/bdwgc/prefix/include/gc.h" ""
+  writeFile "\{dir}/bdwgc/prefix/lib/libgc.a" ""
+
+-- What detectGC finds for a runtime directory staged by `stage`.
+detectedWith : (String -> <IO, FileWrite> Result String Unit) ->
+  <IO, FileWrite> Result String (String, Option (List String, List String))
+detectedWith stage = do
+  dir <- makeTempDir ()
+  let staged = stage dir
+  let found = detectGC "cc" dir dir
+  let _ = cleanupTempDir dir
+  map (_ => (dir, found)) staged
+
+test "the vendored libgc beside the runtime comes before any installed one, and GC_PREFIX before it" =
+  match detectedWith stageVendoredGc
+    Err e => fail e
+    Ok (dir, found) => match envOr "GC_PREFIX" ""
+      "" =>
+        expectEqual
+          (Some (
+            ["-I\{dir}/bdwgc/prefix/include"],
+            ["\{dir}/bdwgc/prefix/lib/libgc.a"],
+          ))
+          found
+      gcPrefix => expectEqual (detectGCPrefix gcPrefix) found
+
+test "a runtime directory with no vendored libgc falls through to an installed one" =
+  match detectedWith (_ => Ok ())
+    Err e => fail e
+    Ok (dir, found) => expectFalse (match found
+      Some (cflags, libs) => any (contains dir) (cflags ++ libs)
+      None => False)

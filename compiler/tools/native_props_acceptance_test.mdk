@@ -1,4 +1,4 @@
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import tools.native_fixture_test_support_test.{writeFixtureFiles}
 import test_process.{medakaBin, medakaRoot, boundedVerbSeconds}
 import test.{

@@ -7,11 +7,16 @@ import driver.cli_diagnostics.{
   reportDecls, dieMsg, reportChildTrees, cjSourceReadJson
 }
 import fs.{isDir}
-import driver.build_cmd.{
-  BuildTarget(..), BuildPaths(..), BuildOptions(..), defaultBuildOptions,
-  ppBuildReport, runBuild, emitRtObj, emitPreludeObj, buildCc, installedRoot,
-  readPreludeSources
+import driver.build_cmd.{runBuild}
+import driver.build_report.{ppBuildReport}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
+import driver.build_request.{
+  BuildTarget(..), BuildPaths(..), BuildOptions(..), defaultBuildOptions
 }
+import driver.clang_flags.{buildCc}
+import driver.prelude_object.{emitPreludeObj}
+import driver.runtime_object.{emitRtObj}
 import driver.interface_files.{
   PreludeInputs(..), SideFile(..), staleLine, checkPreludeElab,
   preludeDeclsVerdict, reportStaleLine

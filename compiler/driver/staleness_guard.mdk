@@ -3,7 +3,7 @@
 
 import driver.cli_diagnostics.{dieMsg}
 import tools.run_args.{runFlagGiven}
-import driver.build_cmd.{installedRoot}
+import driver.install_root.{installedRoot}
 import support.util.{envOr}
 import support.path.{joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}

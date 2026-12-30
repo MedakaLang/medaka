@@ -8,7 +8,7 @@
    and the refusal is the one `medaka check` prints.  The unreadable `[target]`
    selects no profile, and the analysis reports it as the manifest's fault. -}
 
-import driver.build_cmd.{makeTempDir, cleanupTempDir}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import driver.diagnostics.{analyzeProject, Diag(..), freshLoad, openQuery}
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.loader.{LoadError, loadErrorMessage, deriveProject}

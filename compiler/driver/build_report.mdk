@@ -1,0 +1,127 @@
+-- What a build says it did: the report's one human line, and beside it, as data, everything
+-- else the build learned on the way.
+
+import support.util.{joinWith}
+import driver.diagnostics.{Diag}
+import driver.diag_text.{ppDiag}
+
+-- What a build reports back.  `status` is the one human line the CLI prints
+-- ("built <in> -> <out>", or the error); everything else the build learned
+-- along the way rides BESIDE it as data rather than concatenated onto it, so a
+-- consumer that never renders `status` still sees it — `medaka build --json`
+-- would otherwise drop a keep-IR failure on the floor for that reason (#2243).
+--
+--   keptIr        = where --keep-ir copied the IR, when the copy succeeded
+--   keptIrScope   = what that file leaves out, when it is not the whole program
+--   emitterStderr = the emitter subprocess's own stderr, verbatim ("" = none)
+--   notes         = build-STAGE diagnostics (a failed keep-IR copy today)
+--   diagEnvelope  = the `--json` route's (entry key, `check --json` envelope)
+--                   the emitter child wrote, when it is the build's answer: a
+--                   front-end refusal, or a build that went on to succeed
+public export data BuildReport = BuildReport {
+  status : String,
+  keptIr : Option String,
+  keptIrScope : Option String,
+  emitterStderr : String,
+  notes : List Diag,
+  diagEnvelope : Option (String, String),
+}
+
+-- A build either succeeds (writing the binary) or fails; both arms report the
+-- same shape, since a build-stage note is worth surfacing whichever way the
+-- rest of the build went.  Spelled out at every use rather than hidden behind
+-- a one-armed alias so the `Result` instances (map/andThen) stay reachable.
+export
+buildOk : String -> Result BuildReport BuildReport
+buildOk status = Ok BuildReport {
+  status = status,
+  keptIr = None,
+  keptIrScope = None,
+  emitterStderr = "",
+  notes = [],
+  diagEnvelope = None,
+}
+
+export
+buildErr : String -> Result BuildReport BuildReport
+buildErr status = Err BuildReport {
+  status = status,
+  keptIr = None,
+  keptIrScope = None,
+  emitterStderr = "",
+  notes = [],
+  diagEnvelope = None,
+}
+
+-- Attach the build-stage findings to a report, whichever arm it is — a
+-- --keep-ir note and the emitter's stderr are worth seeing whether the rest of
+-- the build (clang / wasm-tools) went on to succeed or fail.
+export
+withBuildNotes : Option String ->
+  String ->
+  List Diag ->
+  Result BuildReport BuildReport ->
+  Result BuildReport BuildReport
+withBuildNotes kept emitErr ns (Ok r) =
+  Ok ({ r | keptIr = kept, emitterStderr = emitErr, notes = ns })
+withBuildNotes kept emitErr ns (Err r) =
+  Err ({ r | keptIr = kept, emitterStderr = emitErr, notes = ns })
+
+export
+withIrScope : Option String ->
+  Result BuildReport BuildReport ->
+  Result BuildReport BuildReport
+withIrScope scope (Ok r) = Ok ({ r | keptIrScope = scope })
+withIrScope scope (Err r) = Err ({ r | keptIrScope = scope })
+
+-- Put [ns], the notes the link plan drew, before the notes of the report,
+-- whichever arm it is: a build that fails later still reports them on the
+-- `--json` route, which the plain route has printed already.
+export
+withPlanNotes : List Diag ->
+  Result BuildReport BuildReport ->
+  Result BuildReport BuildReport
+withPlanNotes ns (Ok r) = Ok ({ r | notes = ns ++ r.notes })
+withPlanNotes ns (Err r) = Err ({ r | notes = ns ++ r.notes })
+
+-- The child's envelope rides on the report only when it is the build's
+-- answer: a build that went on to succeed, or (`refusedWith`) the child's own
+-- refusal.  A later failure (clang, wasm-tools) is reported as itself.
+export
+withEnvelopeOk : Option (String, String) ->
+  Result BuildReport BuildReport ->
+  Result BuildReport BuildReport
+withEnvelopeOk env (Ok r) = Ok ({ r | diagEnvelope = env })
+withEnvelopeOk _ err = err
+
+export
+refusedWith : Option (String, String) ->
+  String ->
+  Result BuildReport BuildReport
+refusedWith env status = Err BuildReport {
+  status = status,
+  keptIr = None,
+  keptIrScope = None,
+  emitterStderr = "",
+  notes = [],
+  diagEnvelope = env,
+}
+
+-- The plain-CLI rendering of a report: byte-for-byte what `medaka build`
+-- printed when these three facts were string-concatenated onto the status
+-- line.  Deliberately NOT `ppDiagCliLines`: that renders an unlocated Diag as
+-- "warning: <unknown location>: …", and a build note has never had
+-- — nor wanted — a location to point at.
+export
+ppBuildReport : BuildReport -> String
+ppBuildReport r =
+  r.status
+    ++ (match r.keptIr
+      Some p =>
+        "\nkept IR: \{p}\{optionOr "" (map (s => " (\{s})") r.keptIrScope)}"
+      None => "")
+    ++ joinWith "" (map (d => "\n" ++ ppDiag d) r.notes)
+    ++ (if stringLength r.emitterStderr == 0 then
+      ""
+    else
+      "\n" ++ r.emitterStderr)

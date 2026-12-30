@@ -12,10 +12,13 @@ import frontend.ast.{
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetPropLines}
 import driver.package_graph.{entryDirOf}
-import driver.build_cmd.{
-  makeTempDir, ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest,
-  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
-  installedRoot
+import driver.install_root.{installedRoot}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.loader.{
   findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,

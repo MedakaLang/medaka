@@ -1,0 +1,76 @@
+-- The IR a build keeps beside its output: whether it is asked to, where it goes, and what
+-- the build says of it.
+
+import driver.build_request.{BuildTarget(..)}
+import driver.build_output.{writeOutput}
+import support.path.{hostTextAt}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{envOr}
+import string.{replaceFirst}
+import driver.diagnostics.{Diag, Severity(..), mkDiag}
+
+-- ---- keep-IR (--keep-ir / MEDAKA_KEEP_IR) ----
+-- Normally the emitted IR lives ONLY inside the per-process scratch dir
+-- (makeTempDir) and is gone the instant the build returns — which is exactly
+-- the problem for the project's #1 bug class ("check green / build silently
+-- wrong"): the IR that actually produced the binary is the evidence, and by
+-- default we destroy it.  `--keep-ir` (or the env var, for a build shelled out
+-- by something else, e.g. a test harness) copies that IR to a PREDICTABLE
+-- path next to the output binary — outPath ++ ".ll" (native) / ".wat" (wasm)
+-- — and reports the path in the build's own result message.  Purely additive:
+-- with neither the flag nor the env var set, effectiveKeepIr is False and
+-- nothing about the scratch-dir lifecycle changes.
+--
+-- WHY "next to the output binary" is safe under concurrency, even though two
+-- DIFFERENT builds sharing one `-o` is the exact shape that broke IR-path
+-- uniqueness before (see makeTempDir's doc comment): here the compile itself
+-- never reads this path — the kept file is a copy of IR that a build already
+-- finished reading out of ITS OWN private tmpDir, written purely for the
+-- human afterward.  So a foreign build can never be compiled from another
+-- build's IR (the actual historical failure mode — a stable-looking WRONG
+-- binary).  What remains is the ordinary last-write-wins race on `outPath`
+-- itself when two builds target the same output path concurrently — a
+-- pre-existing, accepted property of sharing an output path (the binary at
+-- outPath already has it) — the kept-IR file just shares that same, already-
+-- understood race, not a new one.
+export
+effectiveKeepIr : Bool -> <IO> Bool
+effectiveKeepIr cliFlag = cliFlag || envOr "MEDAKA_KEEP_IR" "" /= ""
+
+-- The diagnostic code a failed keep-IR copy reports under.  Registered in
+-- compiler/DIAGNOSTIC-CODES-DESIGN.md alongside R-BUILD-FAILED.
+export
+keepIrFailedCode : DiagCode
+keepIrFailedCode = WKeepIrFailed
+
+-- Best-effort: a kept-IR write failure must never fail an otherwise-good
+-- build, so its outcome becomes report DATA either way — the destination path
+-- on success, a warning `Diag` on failure.  Returning the two separately (and
+-- not a rendered string) is what lets `build --json` report the failure at all
+-- (#2243); the plain CLI's wording is reassembled by `ppBuildReport`.
+export
+keepIrOutcome : String -> String -> <IO> (Option String, List Diag)
+keepIrOutcome path contents = match writeOutput path contents
+  Ok _ => (Some path, [])
+  Err e => (
+    None,
+    [
+      mkDiag
+        SevWarning
+        keepIrFailedCode
+        "could not keep IR at \{path}: \{hostTextAt path e}"
+        None,
+    ],
+  )
+
+-- [ir] with [scope] as a comment under its first line, which is the ABI version.
+export
+labelledIr : Option String -> String -> String
+labelledIr None ir = ir
+labelledIr (Some scope) ir = replaceFirst "\n" "\n; \{scope}\n" ir
+
+-- Where `--keep-ir` leaves the IR of the program built at [out].
+export
+keptIrPath : BuildTarget -> String -> String
+keptIrPath TNative out = out ++ ".ll"
+keptIrPath TWasm out = out ++ ".wat"

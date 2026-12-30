@@ -49,16 +49,12 @@
 
 import support.path.{hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..), Expr, Pat(..), noDeclLoc, noBinderId}
-import driver.build_cmd.{
-  makeTempDir,
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  scratchProbeManifest,
-  cleanupTempDir,
-  probeBuildPaths,
-  BuildOptions(..),
-  BuildPaths(..),
-  probeBuildOptions,
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), BuildPaths(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import tools.probe_group.{
   GroupOffer(..),

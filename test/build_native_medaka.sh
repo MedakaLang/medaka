@@ -691,7 +691,7 @@ fi
 BUILD_DATE="$(date -u +%Y-%m-%d 2>/dev/null)"
 
 # ---- Resolve GC flags ----------------------------------------------------------
-# Same order and the same archive choice as detectGC in compiler/driver/build_cmd.mdk:
+# Same order and the same archive choice as detectGC in compiler/driver/find_libgc.mdk:
 # GC_PREFIX, then the vendored libgc (runtime/bdwgc/build.sh builds it and prints
 # its prefix), then pkg-config, then brew, then a bare -lgc probe. An install that
 # ships libgc.a links the archive, so the linker resolves libgc's thread-local
@@ -2917,7 +2917,7 @@ else
   # PROVENANCE OBJECT: the stamps live in their OWN translation unit, built
   # here and linked into ./medaka alone. runtime/medaka_rt.c declares them weak and
   # empty (the heap size weak 0), so every other consumer of that file — stage A,
-  # bootstrap_from_seed.sh, selfcompile_fixpoint.sh, build_cmd.mdk's rt.o for user
+  # bootstrap_from_seed.sh, selfcompile_fixpoint.sh, runtime_object.mdk's rt.o for user
   # builds — links no provenance object and reads "" / 0, the contract those paths
   # already had.
   #
@@ -3185,7 +3185,7 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
 fi
 
 # probe_env_keep: what `medaka test` hands the builder when it emits the probe of
-# a test of a module of this tree (compiler/driver/build_cmd.mdk, `builderProbe`):
+# a test of a module of this tree (compiler/driver/builder_probe.mdk, `builderProbe`):
 # the environment builder_emit gives it for the compiler's own units, so that the
 # unit this build made of a module is the one such a probe is linked from. Without
 # units or a builder there is none, and a probe is built whole by this tree's own

@@ -1,0 +1,223 @@
+-- A build's private scratch directory: where it is made, how it is removed, and the sweep
+-- of the ones a killed build left.
+
+import driver.build_report.{BuildReport(..), buildErr}
+import support.util.{envOr}
+import string.{split, startsWith, trimAscii}
+import io.{runCommandOk}
+import support.path.{joinPath, canonicalOrSelf}
+
+-- ---- per-invocation scratch directory ----
+-- SCRATCH-PATH INVARIANT.  Every temp file this driver stages — the emitted
+-- .ll / .wat, and the bare-`-lgc` probe source + probe binary — lives inside ONE
+-- directory created by `mktemp -d`, unique to this `medaka build` process, and
+-- removed before the driver returns.
+--
+-- This is the only scheme that is actually collision-proof.  Two earlier ones
+-- were not:
+--   * keying the IR path on the OUTPUT BASENAME (`/tmp/medaka_build_<base>.ll`)
+--     is only *basename*-safe.  /tmp is GLOBAL: two concurrent builds of
+--     DIFFERENT inputs that both write `-o <somedir>/out` — different worktrees,
+--     different sessions, different repos — collided on one
+--     /tmp/medaka_build_out.ll and linked each other's IR.  The failure was not
+--     a crash but a stable-looking WRONG binary.
+--   * the gc probe paths (/tmp/medaka_build_gcprobe.{c,out}) were FIXED — not
+--     uniquified at all.
+-- Even keying on the ABSOLUTE output path would not suffice: a rebuild racing
+-- itself writes the same output path.  mktemp -d allocates the directory
+-- atomically, so uniqueness depends on nothing but the process.  The 6-X
+-- template is accepted by both GNU and BSD mktemp (dual-platform).
+export
+makeTempDir : Unit -> <IO> Result String String
+makeTempDir _ =
+  let candidates =
+    scratchCandidatesFrom
+      (envOr "TMPDIR" "")
+      (envOr "MEDAKA_SCRATCH" defaultScratchRoot)
+  match firstScratchDir candidates
+    Ok dir => Ok dir
+    Err e => Err (trimAscii e)
+
+-- Returns the first candidate root that yields a directory.  When every
+-- candidate fails, the error names each one.
+firstScratchDir : List String -> <IO> Result String String
+firstScratchDir [] = Err "no scratch directory candidate"
+firstScratchDir [root] = makeScratchIn root
+firstScratchDir (root :: rest) = match makeScratchIn root
+  Ok dir => Ok dir
+  Err e => match firstScratchDir rest
+    Ok dir => Ok dir
+    Err e2 => Err "\{e}; \{e2}"
+
+-- [dir] as an absolute path, whatever `TMPDIR` spelled.  A diagnostic names a
+-- file of the scratch directory without a leading `./` (`displayPath`), and a
+-- probe's caller looks for the spelling it wrote.
+rootedDir : String -> <IO> String
+rootedDir dir = if startsWith "/" dir then dir else canonicalOrSelf dir
+
+-- A root that exists and can be written to takes the directory at once; any
+-- other is made first, or refused by name.
+makeScratchIn : String -> <IO> Result String String
+makeScratchIn root = match scratchDirIn root
+  Ok dir => Ok dir
+  Err _ => makeRootedScratch root
+
+-- `mkdir -p` alone succeeds on a directory the user cannot write to, so the
+-- write test is part of the same probe.
+makeRootedScratch : String -> <IO> Result String String
+makeRootedScratch root = match runCommand "sh" [
+  "-c",
+  "mkdir -p \"$1\" 2>/dev/null && test -w \"$1\" || { echo \"cannot use scratch root $1\" >&2; exit 1; }",
+  "sh",
+  root,
+]
+  Err e => Err e
+  Ok (0, _, _) => scratchDirIn root
+  Ok (_, _, err) => Err (trimAscii err)
+
+scratchDirIn : String -> <IO> Result String String
+scratchDirIn root = do
+  (out, _) <- runCommandOk "mktemp" [
+    "-d",
+    joinPath root "medaka_build_XXXXXX",
+  ]
+  let dir = trimAscii out
+  if dir == "" then Err "mktemp -d printed no path" else Ok (rootedDir dir)
+
+-- `mktemp -d` ignores TMPDIR once its template names a directory, so the root
+-- is spelled into the template.  Mirrors test/lib_scratch.sh's routing.
+export
+defaultScratchRoot : String
+defaultScratchRoot = "/var/tmp/medaka-scratch"
+
+-- `/tmp` spelled with or without its trailing slash is the same RAM-backed
+-- directory and routes the same way.
+isTmpRoot : String -> Bool
+isTmpRoot dir = dir == "/tmp" || dir == "/tmp/"
+
+-- An explicit TMPDIR other than /tmp is the user's choice and gets no fallback:
+-- an unusable one fails the build rather than landing on the RAM-backed /tmp.
+isExplicitScratch : String -> Bool
+isExplicitScratch tmpdir = tmpdir /= "" && not (isTmpRoot tmpdir)
+
+scratchCandidatesFrom : String -> String -> List String
+scratchCandidatesFrom tmpdir scratch =
+  if isExplicitScratch tmpdir then [tmpdir] else [scratch, "/tmp"]
+
+-- Runs `build` in a fresh scratch dir and tears it down after, whatever the
+-- outcome.  `res` is bound (and so fully forced: Medaka is strict) BEFORE
+-- cleanupTempDir runs, so the scratch files are still on disk while the
+-- build's last child reads them.
+export
+withBuildScratch : (String -> <IO> Result BuildReport BuildReport) ->
+  <IO> Result BuildReport BuildReport
+withBuildScratch build = match makeTempDir ()
+  Err e =>
+    buildErr "error: could not create a scratch directory for the build: \{e}"
+  Ok tmpDir =>
+    let res = build tmpDir
+    cleanupTempDir tmpDir
+    res
+
+-- Best-effort removal of every entry the build staged in the scratch dir: the
+-- flat files, and the directories a native probe stages (its shim package).
+removeEntries : String -> List String -> <IO> Unit
+removeEntries _ [] = ()
+removeEntries dir (n :: rest) =
+  removeEntry dir n
+  removeEntries dir rest
+
+-- One staged entry.  `removeFile` unlinks a file or a symbolic link itself and
+-- refuses a directory, so only a refused entry can be one, and it is entered
+-- (`cleanupTempDir`, the recursion) only when its real path is directly under
+-- `dir`'s own: a link whose unlink failed resolves elsewhere and is left, so the
+-- teardown never leaves the scratch dir.
+removeEntry : String -> String -> <IO> Unit
+removeEntry dir n =
+  let path = joinPath dir n
+  match removeFile path
+    Ok _ => ()
+    Err _ =>
+      if canonicalOrSelf path == joinPath (canonicalOrSelf dir) n then
+        cleanupTempDir path
+
+-- Tear the scratch dir down, its subdirectories with it, so a build leaks nothing into the
+-- scratch root.  Every Result is discarded on purpose: a cleanup failure must never fail an
+-- otherwise-good build.
+export
+cleanupTempDir : String -> <IO> Unit
+cleanupTempDir dir = match listDir dir
+  Err _ => ()
+  Ok entries =>
+    removeEntries dir entries
+    bestEffort
+      "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"
+      (removeDir dir)
+
+-- ---- startup sweep of leaked scratch dirs (issue #97) ----
+-- A build stages scratch under makeTempDir's medaka_build_* dir in the scratch root and removes
+-- it on the NORMAL exit path (cleanupTempDir).  A build KILLED before that runs —
+-- `timeout`, Ctrl-C, OOM, SIGKILL — leaks its dir.  Over a long multi-agent
+-- session these accumulated to 96% of a 16 GB RAM-backed tmpfs (1,041 dirs).  A
+-- signal trap cannot cover SIGKILL, so instead every build, at startup, sweeps
+-- dirs that are provably NOT in use BEFORE creating its own (issue #97 option 2).
+--
+-- CONCURRENCY SAFETY is the hard constraint: this is the exact file whose
+-- per-process-dir design fixed a 19/20 silent-WRONG-binary race, and a sweep that
+-- deletes a LIVE build's dir reintroduces it.  The guard is AGE: a dir is removed
+-- only if its mtime is older than 6 HOURS — far beyond any real build (seconds to
+-- minutes).  A just-created or in-progress dir has a recent mtime, so a
+-- concurrently-starting build (parallel worktrees on the same box) is never
+-- swept — the age gate IS the concurrency guard.  The predicate is evaluated by
+-- `find -mmin +360`, atomic w.r.t. the filesystem and supported by BOTH GNU find
+-- (Linux) and BSD find (macOS), so no "now" primitive is needed and the module
+-- stays self-contained.  The root is listed in-process and `find` is handed
+-- only the `medaka_build_*` entries, and is not run when there are none: a
+-- scratch root other tools share can hold tens of thousands of entries, and
+-- `find` stats every one of them (~155 ms of CPU per build at 58,000).
+--
+-- BEST-EFFORT: the sweep must never fail or slow a build.  Every failure mode —
+-- `find` absent, a foreign user's dir we cannot remove, a dir another process
+-- removed mid-sweep — is swallowed (the Err arm is (), and cleanupTempDir already
+-- discards every Result).  A leaked dir holds the files a build stages (program.ll,
+-- the gc probe, a stub .mdk / obj) and a native probe's shim package directory, so
+-- cleanupTempDir tears it down exactly as for a live build.
+export
+sweepStaleTempDirs : Unit -> <IO> Unit
+sweepStaleTempDirs _ =
+  sweepEachRoot
+    (sweepRootsFrom
+      (envOr "TMPDIR" "")
+      (envOr "MEDAKA_SCRATCH" defaultScratchRoot))
+
+-- Every root a build may have staged under, and /tmp.
+sweepRootsFrom : String -> String -> List String
+sweepRootsFrom tmpdir scratch =
+  if isExplicitScratch tmpdir then [tmpdir, "/tmp"] else [scratch, "/tmp"]
+
+sweepEachRoot : List String -> <IO> Unit
+sweepEachRoot [] = ()
+sweepEachRoot (r :: rest) =
+  sweepRoot r
+  sweepEachRoot rest
+
+-- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
+-- so the sweep never follows one out of the root.
+sweepRoot : String -> <IO> Unit
+sweepRoot root = match listDir root
+  Err _ => ()
+  Ok names => match filter (startsWith "medaka_build_") names
+    [] => ()
+    built =>
+      let findArgs =
+        map (joinPath root) built
+          ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
+      match runCommand "find" findArgs
+        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Err _ => ()
+
+sweepEachStale : List String -> <IO> Unit
+sweepEachStale [] = ()
+sweepEachStale (d :: rest) =
+  cleanupTempDir d
+  sweepEachStale rest

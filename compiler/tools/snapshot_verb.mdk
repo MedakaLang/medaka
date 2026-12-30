@@ -6,7 +6,7 @@ import driver.cli_diagnostics.{dieMsg}
 import tools.snapshot.{
   runSnapshotWorker, runSnapshotSupervisor, parseStages, SnapMode(..)
 }
-import driver.build_cmd.{installedRoot}
+import driver.install_root.{installedRoot}
 import support.util.{joinNl, joinWith, filterList}
 import support.stage_count.{stageExit}
 import args.{

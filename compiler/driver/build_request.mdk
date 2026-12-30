@@ -1,0 +1,113 @@
+-- What a build is asked for: its target, the files and programs it touches, and its switches.
+
+import driver.install_root.{installedRoot}
+import driver.clang_flags.{buildCc, BuildProfile(..)}
+import support.util.{envOr}
+import support.path.{joinPath}
+import types.target_profile.{TargetProfile}
+
+-- Backend target: TNative = the LLVM/clang native binary (default); TWasm =
+-- WasmGC via the wasm_emit entry + wasm-tools assemble/validate.
+public export data BuildTarget = TNative | TWasm
+
+-- ---- the build pipeline ----
+-- A build request is two values.  `BuildPaths` names the files and programs a
+-- build touches; none has a sensible default, so a caller always supplies all
+-- five.  `BuildOptions` holds the switches, which all default off.
+--
+-- BuildPaths:
+--   bpRoot   = repo root (assets live under it)
+--   bpMedaka = path to the medaka exe (for the emit shell-out)
+--   bpCc     = C compiler
+--   bpInput  = absolute path of the user .mdk entry
+--   bpOut    = output binary path
+public export data BuildPaths = BuildPaths {
+  bpRoot : String,
+  bpMedaka : String,
+  bpCc : String,
+  bpInput : String,
+  bpOut : String,
+}
+
+-- BuildOptions:
+--   boKeepIr = True iff `--keep-ir` was passed on the command line (OR'd with
+--              MEDAKA_KEEP_IR inside effectiveKeepIr)
+--   boQuietEmit = True on the `--json` route only.  On that route the
+--              child's verdict reaches stdout as the envelope it writes
+--              (`diagEnvelope`), so its stderr is not forwarded:
+--              docs/ops/CLI-CONFORMANCE.md exemplar X9 pins empty stderr for the
+--              `--json` route.  A failing emit still carries the child's text,
+--              through the report's `status` and into `cjBuildFailedJson`, so
+--              nothing goes silent.
+--   boStamp  = True iff `--stamp-build` was passed: link a provenance object so
+--              the binary's own `buildCommit`/`buildFingerprint`/`buildDate` read
+--              real strings instead of "" (see provenanceObject).  The wasm target
+--              has no such object and ignores it.
+--   boExtraRoots = additional search roots appended AFTER the P0-13 inputRoots
+--              set; the engine entries only (`runBuildNativeRoots`,
+--              `runBuildWasmRoots`).
+--   boStrictEmit = arms `MEDAKA_STRICT=1` for the emit subprocess only; the
+--              engine entries only.
+--   boProfile = which clang flags the link takes; native only.
+--   boRealTarget = the sibling target a synthesized test entry drives, handed to
+--              the emitter child; the engine entries only, the build verb
+--              always unsets it.
+--   boStandIns = the file of stand-in rows of a group build
+--              (`driver/diagnostics.standInText`), handed to the emitter child
+--              the same way; every other build hands it none.
+--   boConfine = the binary holds itself to the manifest of its `main` before
+--              `main` runs (`driver.confine_profile`); the build verb alone
+--              sets it, and `--no-confine` unsets it.  Native only.
+--   boHostProfile = the profile the emitter child checks the program against,
+--              when it is not the selected one: a test probe's own host.
+public export data BuildOptions = BuildOptions {
+  boKeepIr : Bool,
+  boQuietEmit : Bool,
+  boStamp : Bool,
+  boExtraRoots : List String,
+  boStrictEmit : Bool,
+  boProfile : BuildProfile,
+  boRealTarget : Option String,
+  boStandIns : Option String,
+  boConfine : Bool,
+  boHostProfile : Option TargetProfile,
+}
+
+-- Every switch off; a caller overrides only what it needs.
+export
+defaultBuildOptions : BuildOptions
+defaultBuildOptions = BuildOptions {
+  boKeepIr = False,
+  boQuietEmit = False,
+  boStamp = False,
+  boExtraRoots = [],
+  boStrictEmit = False,
+  boProfile = BuildNormal,
+  boRealTarget = None,
+  boStandIns = None,
+  boConfine = False,
+  boHostProfile = None,
+}
+
+-- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
+-- come from the environment, the entry and output vary per caller.
+export
+probeBuildPaths : String -> String -> <IO> BuildPaths
+probeBuildPaths input out =
+  let root = installedRoot ()
+  BuildPaths {
+    bpRoot = root,
+    bpMedaka = envOr "MEDAKA" (joinPath root "medaka"),
+    bpCc = buildCc (),
+    bpInput = input,
+    bpOut = out,
+  }
+
+-- What `medaka test`'s compiled engines ask for: a probe link, with the child's
+-- staleness check strict.
+export
+probeBuildOptions : BuildOptions
+probeBuildOptions = { defaultBuildOptions |
+  boStrictEmit = True,
+  boProfile = BuildProbe,
+}

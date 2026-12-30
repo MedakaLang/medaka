@@ -16,7 +16,7 @@
 --
 -- A process that loads the prelude's shipped declarations registers a decoder
 -- per text instead (`registerPreludeDecls`, called from
--- `compiler/driver/build_cmd.mdk` for the runtime and core texts). A decoder
+-- `compiler/driver/interface_files.mdk` for the runtime and core texts). A decoder
 -- that yields the tree stands in for the lex, parse and desugar of its text; one
 -- that yields `None` leaves the text to be parsed and desugared on first demand.
 --

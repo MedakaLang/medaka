@@ -2,12 +2,9 @@
 -- transcript primitive and probe identifier. A passing transcript proves the
 -- generated ordinary-test and doctest programs used their private aliases.
 
-import driver.build_cmd.{
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  cleanupTempDir,
-  makeTempDir,
-  scratchProbeManifest,
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import tools.probe_backend.{ProbeBackend(..), probeLinksLibraries}
 import path.{dirname}

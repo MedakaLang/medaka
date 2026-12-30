@@ -2,7 +2,7 @@
 -- invoke the public test command so the evaluator interpreter and emitted
 -- native probe consume exactly the same candidate order.
 
-import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import json.{Json, asArray, asInt, asString, get, parse, render}
 import string.{contains, endsWith}
 import support.util.{listLen}

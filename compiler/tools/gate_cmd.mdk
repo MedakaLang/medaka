@@ -38,7 +38,7 @@ import json.{
   get as jsonGet,
   asInt as jsonAsInt,
 }
-import driver.build_cmd.{installedRoot}
+import driver.install_root.{installedRoot}
 import support.replace_file.{rewriteSource, writeWhole}
 import driver.loader.{
   entrySearchRoots,
@@ -309,7 +309,7 @@ reverseSels [] acc = acc
 reverseSels (s :: ss) acc = reverseSels ss (s :: acc)
 
 -- `<MEDAKA_ROOT>/test/gates.toml` unless --registry overrides it.  MEDAKA_ROOT
--- resolves exe-relative like every other asset (build_cmd.installedRoot),
+-- resolves exe-relative like every other asset (install_root.installedRoot),
 -- so a relocated binary finds its own tree, not the cwd.
 registryPath : Option String -> <IO> String
 registryPath (Some p) = p
@@ -703,7 +703,7 @@ firstLineOf s = match splitNl s
 
 -- The invocation.  `runCommand` takes no environment and Medaka has no setEnv,
 -- so the environment goes through POSIX `env` — the same device
--- build_cmd.withEmitHalf uses.  The variables mirror run_gates.sh's exports
+-- emitter_call.withEmitHalf uses.  The variables mirror run_gates.sh's exports
 -- (defaults only: an explicit value in this process's environment already won,
 -- via envOr, before it got here).  `JOBS=1` because this runner is sequential
 -- (see the note on --jobs).

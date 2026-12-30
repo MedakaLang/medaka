@@ -1,0 +1,51 @@
+import test.{expectAll, expectEqual, fail}
+import driver.build_output.{keptBySystem, outputPathFault}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+
+test "a directory of /dev or /proc holds the system's links, and no other does" = expectAll
+  [
+    expectEqual
+      [True, True, True, True]
+      (map keptBySystem ["/dev", "/dev/fd", "/proc", "/proc/4127/fd"]),
+    expectEqual
+      [False, False, False, False]
+      (map keptBySystem ["/", "/devices", "/home/u/dev", "/procedures/x"]),
+  ]
+
+test "a build is refused an output it cannot write or that would replace a source" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let staged = [
+        writeFile "\{dir}/script" "main = 1\n",
+        writeFile "\{dir}/other.mdk" "",
+        writeFile "\{dir}/notes.txt" "keep me",
+        writeFile "\{dir}/empty" "",
+        writeFile "\{dir}/earlier" "\u{7f}ELF and more",
+      ]
+      let says = out => outputPathFault "\{dir}/script" "\{dir}/\{out}"
+      let verdicts = map says [
+        "", "none/app", "script", "other.mdk", "notes.txt", "empty", "earlier",
+        "app"
+      ]
+      cleanupTempDir dir
+      expectAll [
+        expectEqual [Ok (), Ok (), Ok (), Ok (), Ok ()] staged,
+        expectEqual
+          [
+            Some
+              "error: cannot write `\{dir}/`: it is a directory; name a file in it with `-o`",
+            Some
+              "error: cannot write `\{dir}/none/app`: there is no directory `\{dir}/none`; create it, or give `-o` another path",
+            Some
+              "error: the program would replace its own source `\{dir}/script`; name another file with `-o`",
+            Some
+              "error: `\{dir}/other.mdk` is a source file, which the program would replace; name another file with `-o`",
+            Some
+              "error: `\{dir}/notes.txt` exists and is not something `medaka build` made; remove it, or name another file with `-o`",
+            None,
+            None,
+            None,
+          ]
+          verdicts,
+      ]

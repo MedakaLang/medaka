@@ -25,7 +25,8 @@ import args.{
 }
 import list.{zip, unique, unsnoc}
 import string as S
-import driver.build_cmd.{readPreludeFile, installedRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeFile}
 import driver.prelude_write.{elaborateCore}
 import support.replace_file.{writeAllAtomically}
 import driver.interface_files.{

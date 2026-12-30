@@ -1,0 +1,313 @@
+-- The C runtime as an object: the cache every native link reads, and `--emit-rt-obj`.
+
+import driver.build_report.{BuildReport(..), buildErr}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.clang_flags.{
+  gcSectionsCflags, detectLto, ltoCflags, probeClang, clangMissingError,
+  clangOptFlag
+}
+import driver.find_libgc.{detectGC, libgcMissingError}
+import driver.build_output.{outputFault, finishedAt}
+import driver.native_abi.{nativeHeaderMatchesAbi, nativeAbiError}
+import support.util.{envOr}
+import string.{trimAscii}
+import io.{runCommandOk}
+import driver.build_vm_runtime.{
+  cachedDigestPath, cachedWhole, recordCached, runtimeDigest, touchEach
+}
+import driver.cc_version.{ccVersionText}
+import support.path.{dirOf, baseOf, cacheRootOf, joinPath}
+
+-- ---- the automatic C-runtime object cache ------------------------------
+-- MEASURED attribution of hello-world's ~1.5 s `medaka build` (this tree, this
+-- box; the `[perf]` sub-rows below report it live):
+--   typecheck            0.16 s
+--   emit-ir (subprocess) 0.12 s
+--   clang, of which:     1.33 s
+--       runtime/medaka_rt.c -> object   0.76 s   <-- THIS, 50% of the whole build
+--       program+prelude IR  -> object   0.51 s
+--       link                            0.04 s
+-- medaka_rt.c is a FIXED file: byte-for-byte the same object on every build of
+-- every program on the machine.  Recompiling it per build is pure waste, and
+-- because the cached object is compiled with exactly the flags the inline
+-- compile gets (ThinLTO bitcode when detectLto is on, a native object when it
+-- is off), substituting it changes nothing about the linked binary — proven
+-- byte-identical by test/diff_compiler_rt_obj.sh.  Under ThinLTO the runtime's
+-- code generation happens at link time, for only what the program reaches, so
+-- the object saves the front end and the optimizer, not the whole compile.
+--
+-- ⚠️ WHY ONLY THE RUNTIME, AND NOT THE PRELUDE.  The sibling MEDAKA_PRELUDE_OBJ
+-- fast path is deliberately NOT auto-enabled here.  Splitting the prelude into
+-- its own object costs cross-module inlining, and that cost is real and large —
+-- measured over test/bench_fixtures/* with prelude.o linked instead of inlined:
+--   dispatch  23,568 -> 28,424 bytes (+20.6%), runtime 0.20 -> 0.34 s (+70%)
+--   fib       runtime 0.33 -> 0.50 s (+52%)
+--   intsum    runtime 0.03 -> 0.12 s (+300%)
+-- which reproduces (and understates) issue #133's relayed +20% binary / +8.4%
+-- runtime claim.  The prelude object stays opt-in, for build-throughput-bound
+-- CI gates that do not care about the binaries they produce.
+--
+-- ⚠️ CACHE KEY.  NOT the compiler-source fingerprint (`liveSourceFingerprint`,
+-- medaka_cli.mdk) — that hashes `compiler/*.mdk` ONLY, and the object here does
+-- not depend on a single one of those files while it DOES depend on things that
+-- fingerprint cannot see: medaka_rt.c's own contents, the clang binary and its
+-- version, MEDAKA_CLANG_OPT, detectGC's discovered cflags, and whether the
+-- object is ThinLTO bitcode (detectLto).  Keying on the
+-- compiler fingerprint would be silently wrong the moment medaka_rt.c changed
+-- without a compiler-source edit alongside it.  What we hash, exactly and only:
+-- the cc name, `cc --version`, the full compile flag list (opt level + -pthread
+-- + gcSectionsCflags + detectGC's cflags + -flto=thin when on), and the
+-- contents of medaka_rt.c and of every header beside it.
+--
+-- ⚠️ KNOWN GAPS in that key — it is NOT a complete function of everything the
+-- object depends on.  Inputs
+-- that can change the emitted object WITHOUT changing the key:
+--   * the include search path from the environment (CPATH, C_INCLUDE_PATH) — a
+--     different gc.h found for the same cc/flags;
+--   * an IN-PLACE upgrade of a system header or of libgc that leaves the cc
+--     version string untouched (the .c source and flags are unchanged, so the
+--     key is too — system headers are not hashed);
+--   * on macOS, SDKROOT / MACOSX_DEPLOYMENT_TARGET, which retarget the compile
+--     without appearing in the flag list we hash.
+-- Each is low-probability on a developer box and none is silent-wrongness in the
+-- usual sense (a stale object still links and runs; it is stale, not wrong-for-
+-- this-program).  Widening the key to cover them is real design work — hashing a
+-- preprocessed translation unit, or the resolved header set — and is tracked as
+-- a follow-up rather than bolted on here.  The escape hatch in the meantime is
+-- MEDAKA_NO_OBJ_CACHE=1, or deleting the cache directory.
+--
+-- ⚠️ CONCURRENCY [G-BUILD-RACE].  The cache is written the same way the rest of
+-- this driver writes shared paths: compile into an `mktemp`-allocated file
+-- INSIDE the cache directory (so the rename is same-filesystem and therefore
+-- atomic), then `mv` it into place.  A racing build either sees the old absence
+-- and does the same work, or sees the finished object — never a partial one.
+--
+-- ⚠️ FAIL-OPEN, ALWAYS.  Every failure path here ends in either "" (the caller
+-- compiles medaka_rt.c inline exactly as before) or a fresh compile over the bad
+-- entry.  No cache problem — unset HOME, unwritable cache dir, an unreadable
+-- runtime source, a failed mv, a damaged object (cachedWhole) — may ever fail
+-- a build that would otherwise succeed.
+--
+-- Escape hatches: MEDAKA_NO_OBJ_CACHE (any non-empty value) disables it;
+-- MEDAKA_CACHE_DIR relocates it; an explicit MEDAKA_RT_OBJ still wins outright,
+-- so every existing CI caller (test/build_oracles.sh, the engines gates) is
+-- byte-for-byte unaffected.
+
+-- Where the object cache lives.  "" = no cache (disabled, or no home to put it
+-- in).  Per-USER and shared across projects on purpose: the object is a pure
+-- function of medaka_rt.c, its headers and the clang flags, identical for every
+-- project on the machine, so a per-project `.medaka/` would store N identical copies and
+-- litter user repositories with build droppings for no benefit.
+export
+objCacheDir : Unit -> <IO> String
+objCacheDir _ =
+  if envOr "MEDAKA_NO_OBJ_CACHE" "" /= "" then
+    ""
+  else
+    optionOr
+      ""
+      (cacheRootOf
+        (getEnv "MEDAKA_CACHE_DIR")
+        (getEnv "XDG_CACHE_HOME")
+        (getEnv "HOME"))
+
+-- An unreadable input disables object-cache reuse.  A compiler that cannot
+-- report its version is keyed by its name alone.
+rtObjCacheKey : String -> String -> String -> List String -> <IO> String
+rtObjCacheKey cc rtC optFlag rtCflags =
+  let flags = [optFlag, "-pthread"] ++ gcSectionsCflags ++ rtCflags
+  let version = resultOr "" (ccVersionText cc)
+  resultOr
+    ""
+    (runtimeDigest (debug (cc, version, flags)) (dirOf rtC) [baseOf rtC])
+
+-- Resolve the cached runtime object, populating the cache on a miss.  Returns
+-- the object path, or "" meaning "no cached object — compile the .c inline".
+export
+cachedRtObj : String -> String -> String -> List String -> <IO> String
+cachedRtObj cc rtC optFlag rtCflags =
+  let dir = objCacheDir ()
+  if dir == "" then
+    ""
+  else
+    let key = rtObjCacheKey cc rtC optFlag rtCflags
+    if key == "" then
+      ""
+    else
+      let objPath = joinPath dir "rt-\{key}.o"
+      let hit = cachedWhole objPath
+      if hit then
+        -- Refresh the entry's mtime on every hit (best-effort; a failed touch
+        -- costs nothing) so `sweepStaleObjCacheEntries` below ages out only
+        -- entries that are genuinely unused, never one this box still hits on
+        -- every build.
+        bestEffort
+          "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
+          (touchEach [objPath, cachedDigestPath objPath])
+        objPath
+      else
+        populateRtObj cc rtC optFlag rtCflags dir objPath
+
+-- Cache MISS: compile medaka_rt.c with EXACTLY the flags clangLinkGo would have
+-- applied to it inline (and exactly the flags emitRtObj uses — the same one
+-- reader for the opt level and the same detectGC cflags, so the three can never
+-- drift), into an mktemp file inside the cache dir, then atomically rename.
+populateRtObj : String ->
+  String ->
+  String ->
+  List String ->
+  String ->
+  String ->
+  <IO> String
+populateRtObj cc rtC optFlag rtCflags dir objPath =
+  match runCommand "mkdir" ["-p", dir]
+    -- fail-open-by-design (all 4 arms below): "" on any failure, per
+    -- cachedRtObj's contract above (caller skips the cache entirely and
+    -- compiles medaka_rt.c inline instead).
+
+    -- fail-open-by-design: mkdir failure -> "".
+    Ok (0, _, _) => match runCommand "mktemp" [joinPath dir "rtobj_XXXXXX"]
+      -- fail-open-by-design: mktemp failure -> "".
+      Ok (0, tOut, _) =>
+        let tmpObj = trimAscii tOut
+        if tmpObj == "" then
+          ""
+        else
+          let ccArgs =
+            [optFlag, "-pthread"]
+              ++ gcSectionsCflags
+              ++ rtCflags
+              ++ ["-c", rtC, "-o", tmpObj]
+          match runCommand cc ccArgs
+            -- fail-open-by-design: compile failure -> "".
+            Ok (0, _, _) => match runCommand "mv" ["-f", tmpObj, objPath]
+              -- fail-open-by-design: mv failure -> "".
+              Ok (0, _, _) =>
+                -- Opportunistic eviction on write (#2233 item 1) — same shape
+                -- as the shell build cache's cache_put -> cache_evict, and
+                -- best-effort like sweepStaleTempDirs: a population that just
+                -- succeeded must never be failed by a sweep of OTHER entries.
+                recordCached objPath
+                sweepStaleObjCacheEntries dir
+                objPath
+              _ =>
+                bestEffort
+                  "removing the half-built temp object after a failed mv; a leftover tmp file is harmless"
+                  (removeFile tmpObj)
+                ""
+            _ =>
+              bestEffort
+                "removing the half-built temp object after a failed compile; a leftover tmp file is harmless"
+                (removeFile tmpObj)
+              ""
+      _ => ""
+    _ => ""
+
+-- ---- object-cache eviction (#2233 item 1) ----
+-- The cache never removed anything: every past revision of medaka_rt.c (or
+-- of any compiler/-driven build config) leaves its keyed `rt-*.o` behind
+-- forever, one dead file per historical revision on a long-lived box.
+--
+-- Age, not a count cap, is the eviction signal, because objCacheDir is not
+-- guaranteed to hold only one entry class of one fixed size: today it holds
+-- `rt-*.o` (~127 KB each), and a directory-scoped cache like this one is
+-- expected to gain further entry classes over time (larger, more numerous
+-- ones included). A count cap sized for "one object per machine" is the
+-- wrong shape the moment a second class with different size/cardinality
+-- shares the directory.
+--
+-- The sweep is nonetheless restricted to this cache's own entry names
+-- (`rt-*.o`, the `vm-*.a`, `process-*.a` and `stdio-*.a` archives of
+-- driver/build_vm_runtime.mdk, and the `.sha256` of each), because
+-- MEDAKA_CACHE_DIR is a user-supplied path: a user may point it at a directory
+-- that holds things medaka did not create, and deleting those would be silent
+-- data loss no build has any business causing. A future entry class adds its own pattern here; that is a
+-- deliberately larger obligation than a shape-agnostic sweep, and the smaller
+-- one is not available to a cache that does not own its directory.
+-- Every reader refreshes an entry's mtime on a HIT, so this can never sweep a
+-- file this box is still actually using.
+--
+-- Same concurrency reasoning as sweepStaleTempDirs (age is the guard: a
+-- write in progress has a fresh mtime and is never swept), and the same
+-- BEST-EFFORT contract as everything else in this file — `find` absent, an
+-- unwritable directory, a file another process just removed: every failure
+-- is swallowed, because a sweep must never fail a build that would otherwise
+-- succeed.
+sweepStaleObjCacheEntries : String -> <IO> Unit
+sweepStaleObjCacheEntries dir =
+  let findArgs = [
+    dir, "-maxdepth", "1", "-type", "f", "(", "-name", "rt-*.o", "-o", "-name",
+    "rt-*.o.sha256", "-o", "-name", "vm-*.a", "-o", "-name", "vm-*.a.sha256",
+    "-o", "-name", "process-*.a", "-o", "-name", "process-*.a.sha256", "-o",
+    "-name", "stdio-*.a", "-o", "-name", "stdio-*.a.sha256", ")", "-mtime",
+    "+30", "-delete"
+  ]
+  match runCommand "find" findArgs
+    Ok _ => ()
+    Err _ => ()
+
+-- The `[perf] rt-obj` row's ops field: which of the three runtime-object paths
+-- this build actually took, so the row is self-explaining in a log.
+export
+rtObjNote : String -> String -> String
+rtObjNote rtObjEnv rtCached =
+  if rtObjEnv /= "" && rtCached == rtObjEnv then
+    "MEDAKA_RT_OBJ (explicit)"
+  else if rtCached == "" then
+    "inline (no cache)"
+  else
+    "cache \{rtCached}"
+
+-- ---- precompile the C runtime object (`medaka build --emit-rt-obj <path>`) ----
+-- Compile runtime/medaka_rt.c to a standalone object with EXACTLY the flags
+-- clangLink would apply to it inline — the same clangOptFlag opt level, the same
+-- `-pthread`, and the same detectGC-derived gcCflags — so linking the resulting
+-- object is indistinguishable from compiling the .c inline (proven byte-identical
+-- by test/diff_compiler_rt_obj.sh).  gcLibs / -lm are link-only and correctly
+-- omitted from a `-c` compile.  Having the COMPILER decide the flags (rather than
+-- a gate hand-rolling `clang -c medaka_rt.c` with guessed flags) is the whole
+-- point: it removes the drift surface that this optimization keeps rediscovering.
+-- Under detectLto the object is ThinLTO bitcode, which `ld -r` cannot merge; a
+-- caller that needs a native object sets MEDAKA_NO_LTO for this command and for
+-- the builds that link it.
+export
+emitRtObj : String -> String -> String -> <IO> Result BuildReport BuildReport
+emitRtObj cc root outObjPath = match outputFault "--emit-rt-obj" outObjPath
+  Some why => buildErr why
+  None =>
+    if not (nativeHeaderMatchesAbi root) then
+      buildErr nativeAbiError
+    else match probeClang cc
+      None => buildErr (clangMissingError cc)
+      Some _ => emitRtObjGo cc root outObjPath
+
+emitRtObjGo : String -> String -> String -> <IO> Result BuildReport BuildReport
+emitRtObjGo cc root outObjPath = match makeTempDir ()
+  Err e =>
+    buildErr
+      "error: could not create a scratch directory for the runtime compile: \{e}"
+  Ok tmpDir =>
+    let res = match detectGC cc (joinPath root "runtime") tmpDir
+      None => buildErr (libgcMissingError ())
+      Some (gcCflags, _gcLibs) =>
+        let optFlag = clangOptFlag ()
+        let rtC = joinPath root "runtime/medaka_rt.c"
+        -- -c (compile-only): the section-GC LINK flag has no meaning here — only
+        -- the compile flags (gcSectionsCflags) apply, and they must match
+        -- clangLink's exactly so the prebuilt object is indistinguishable from
+        -- an inline compile (test/diff_compiler_rt_obj.sh).
+        let ccArgs =
+          made =>
+            [optFlag, "-pthread"]
+              ++ gcSectionsCflags
+              ++ gcCflags
+              ++ ltoCflags (detectLto cc)
+              ++ ["-c", rtC, "-o", made]
+        finishedAt
+          tmpDir
+          outObjPath
+          (made => match runCommandOk cc (ccArgs made)
+            Err e => Err "error: compiling runtime object failed\n\{e}"
+            Ok _ => Ok "compiled runtime object -> \{outObjPath}")
+    cleanupTempDir tmpDir
+    res

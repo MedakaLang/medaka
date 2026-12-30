@@ -718,7 +718,7 @@ no second scheduler. Its raw externs `stdioOpenRaw`, `stdioTryReadRaw`,
 `stdioTryWriteRaw`, `stdioFdRaw` and `stdioReleaseRaw` are declared in
 `stdlib/runtime.mdk` over an opaque `StdioToken`; they are not in
 `internalExterns`. The native unit is `runtime/medaka_stdio.c` with
-`runtime/medaka_stdio.h`, archived by `build_cmd` and linked only by programs
+`runtime/medaka_stdio.h`, archived by `driver/build_vm_runtime.mdk` and linked only by programs
 that use it.
 
 Behavior:

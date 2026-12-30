@@ -1,0 +1,130 @@
+-- Finds Boehm GC for a link: its compile flags and its libraries, static where it can be.
+
+import driver.clang_flags.{onDarwin}
+import support.util.{envOr}
+import string.{endsWith, trimAscii, words}
+import support.path.{dirOf, joinPath}
+
+-- ---- Boehm GC flag detection (GC_PREFIX → vendored → pkg-config → brew → bare -lgc) ----
+-- Returns Some (cflags, libs) or None.  GC_PREFIX, when set, names a Boehm GC
+-- install prefix directly and skips every other probe.  Otherwise the vendored
+-- libgc comes first: `bdwgc/prefix` under runtimeDir, the runtime this build
+-- compiles, as runtime/bdwgc/build.sh installs it.  tmpDir is the caller's
+-- per-invocation scratch dir (the bare-lgc probe is staged inside it).
+export
+detectGC : String -> String -> String -> <IO> Option (List String, List String)
+detectGC cc runtimeDir tmpDir =
+  let gcPrefix = envOr "GC_PREFIX" ""
+  let vendored = joinPath runtimeDir "bdwgc/prefix"
+  if gcPrefix /= "" then
+    detectGCPrefix gcPrefix
+  else if fileExists (joinPath vendored "include/gc.h") then
+    detectGCPrefix vendored
+  else match runCommand "pkg-config" ["--exists", "bdw-gc"]
+    -- fail-open-by-design: a pkg-config miss falls through to the brew probe.
+    Ok (0, _, _) =>
+      let cflags = gcQuery "pkg-config" ["--cflags", "bdw-gc"]
+      let archive =
+        gcArchiveIn (gcQuery "pkg-config" ["--variable=libdir", "bdw-gc"])
+      let libs =
+        if archive == "" then
+          words (gcQuery "pkg-config" ["--libs", "bdw-gc"])
+        else
+          gcStaticLibs
+            archive
+            (words (gcQuery "pkg-config" ["--static", "--libs", "bdw-gc"]))
+      Some (words cflags, libs)
+    _ => detectGCBrew cc tmpDir
+
+-- The path of the static libgc archive in libDir, or "" when there is none.
+-- Linking the archive instead of the shared library lets the linker resolve
+-- libgc's thread-local free-list lookup and its internal calls directly, and
+-- every allocation pays for those (#503).  Where no archive is installed the
+-- build keeps `-lgc`, so a produced binary then needs libgc at run time.
+gcArchiveIn : String -> <IO> String
+gcArchiveIn libDir =
+  let archive = joinPath libDir "libgc.a"
+  if libDir /= "" && fileExists archive then archive else ""
+
+-- `pkg-config --static --libs` with `-lgc` replaced by the archive path, which
+-- keeps the archive's own dependencies (`-lpthread`, `-ldl` on older glibc).
+gcStaticLibs : String -> List String -> List String
+gcStaticLibs archive libs = map (t => if t == "-lgc" then archive else t) libs
+
+-- The inverse, for the link retry: each libgc archive path becomes `-L<its dir>
+-- -lgc`.  Flags with no archive come back unchanged.
+export
+gcSharedLibs : List String -> List String
+gcSharedLibs libs = flatMap gcSharedFlag libs
+
+gcSharedFlag : String -> List String
+gcSharedFlag t =
+  if t == "libgc.a" || endsWith "/libgc.a" t then
+    ["-L" ++ dirOf t, "-lgc"]
+  else
+    [t]
+
+-- Link flags for a Boehm GC install prefix: its archive if it has one.
+gcPrefixLibs : String -> <IO> List String
+gcPrefixLibs prefix =
+  let libDir = joinPath prefix "lib"
+  let archive = gcArchiveIn libDir
+  if archive == "" then ["-L" ++ libDir, "-lgc"] else [archive]
+
+-- GC_PREFIX override: same header check and flag shape as detectGCBrew's
+-- discovered prefix, but skips the `brew --prefix` shell-out since the
+-- caller already knows the path — the deterministic construction for
+-- "libgc genuinely unfindable" (a nonexistent GC_PREFIX can never resolve,
+-- unlike a bare -lgc probe whose failure is entangled with PATH/toolchain
+-- state — see detectGCBare's caller-facing note).
+detectGCPrefix : String -> <IO> Option (List String, List String)
+detectGCPrefix prefix =
+  if fileExists (joinPath prefix "include/gc.h") then
+    Some (["-I" ++ joinPath prefix "include"], gcPrefixLibs prefix)
+  else
+    None
+
+-- fail-open-by-design: a nonzero exit here reports "" — same fallback as
+-- a spawn failure below — since the caller has no better flags to offer.
+gcQuery : String -> List String -> <IO> String
+gcQuery prog args = match runCommand prog args
+  Ok (_, out, _) => trimAscii out
+  Err _ => ""
+
+detectGCBrew : String -> String -> <IO> Option (List String, List String)
+detectGCBrew cc tmpDir = match runCommand "brew" ["--prefix", "bdw-gc"]
+  -- fail-open-by-design: a brew miss falls through to the bare -lgc probe.
+  Ok (0, out, _) =>
+    let prefix = trimAscii out
+    if prefix /= "" && fileExists (joinPath prefix "include/gc.h") then
+      Some (["-I" ++ joinPath prefix "include"], gcPrefixLibs prefix)
+    else
+      detectGCBare cc tmpDir
+  _ => detectGCBare cc tmpDir
+
+-- Bare -lgc probe: compile a trivial gc.h program from a temp source.  Both the
+-- probe source and its output binary go in the per-invocation scratch dir — they
+-- must not be fixed /tmp paths, which two concurrent builds race on.
+detectGCBare : String -> String -> <IO> Option (List String, List String)
+detectGCBare cc tmpDir =
+  let probe = joinPath tmpDir "gcprobe.c"
+  let probeOut = joinPath tmpDir "gcprobe.out"
+  match writeFile probe "#include <gc.h>\nint main(void){return 0;}\n"
+    -- fail-open-by-design: a failed bare-lgc probe reports "no libgc found"
+    -- (None), the final detectGC arm, not a build error of its own.
+    Err _ => None
+    Ok _ => match runCommand cc [probe, "-lgc", "-o", probeOut]
+      Ok (0, _, _) => Some ([], ["-lgc"])
+      _ => None
+
+-- Single platform-aware message for every detectGC failure (issue #2514) —
+-- called from all three `None => buildErr …` sites so the three copies —
+-- otherwise identical, macOS-only-advice literal strings even on Linux —
+-- can't drift again.
+export
+libgcMissingError : Unit -> <IO> String
+libgcMissingError _ =
+  if onDarwin () then
+    "error: libgc not found; install it with `brew install bdw-gc` or set GC_PREFIX to its prefix"
+  else
+    "error: libgc not found; install it with `apt install libgc-dev` or set GC_PREFIX to its prefix"

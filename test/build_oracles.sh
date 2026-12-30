@@ -166,7 +166,7 @@ _partitioned() {
 
 # An oracle is a program over the compiler's own modules, so in a development tree the
 # builder emits it from the units the tree's build stored (MEDAKA_BUILD_BUILDER,
-# `builderOf` in compiler/driver/build_cmd.mdk;
+# `builderOf` in compiler/driver/builder_probe.mdk;
 # docs/design/SEPARATE-COMPILATION-DESIGN.md §7.3): the entry and the modules edited
 # since the build are lowered and compiled where a whole build lowers and compiles
 # the program. A tree holds the builder's environment (.medaka/builder/probe.env)

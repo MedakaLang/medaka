@@ -1,5 +1,5 @@
 import tools.stdlib_fingerprint.{stdlibFingerprint}
-import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import test.{expectEqual, expectNotEqual, expectOkThen}
 
 -- The fingerprint of a stdlib holding [files] (module path, text) and the

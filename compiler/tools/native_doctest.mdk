@@ -48,17 +48,13 @@
 --
 import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..)}
-import driver.build_cmd.{
-  makeTempDir,
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  scratchProbeManifest,
-  cleanupTempDir,
-  probeBuildPaths,
-  BuildOptions(..),
-  BuildReport,
-  ppBuildReport,
-  probeBuildOptions,
+import driver.build_report.{BuildReport, ppBuildReport}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.loader.{isPreludeFile, targetEntryRoots}
 import support.util.{joinNl, splitNl}

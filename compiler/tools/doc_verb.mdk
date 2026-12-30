@@ -4,7 +4,8 @@
 import driver.cli_args.{requireArgs}
 import driver.cli_diagnostics.{dieMsg, orExit, seedCheckPrelude}
 import fs.{errCode, isDir}
-import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import support.util.{testFileSuffix, endsWith, contains}
 import support.stage_count.{stageExit}
 import support.path.{joinPath, pathFailure}

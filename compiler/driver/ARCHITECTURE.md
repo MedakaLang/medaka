@@ -36,7 +36,26 @@ them). It turns argv and a root file into a dependency-ordered module list, runs
 | `errors_beside.mdk` | Which name and type errors of the declarations that parse are reported in a file where another does not: only those that repairing the syntax cannot take away. Every verb that refuses such a file goes through it; the check itself is its parameter, over a text with the broken lines made empty | `errorsBeside` |
 | `judge_text.mdk` | That check for a verb with no session or store of its own | `judgeText` |
 | `source_stamp.mdk` | The source fingerprint the staleness guard compares with the binary's, reused from `<root>/.medaka/source-stamp` while no source file's path, size or modification time has changed | `sourceFingerprint` |
-| `build_cmd.mdk` | `medaka build`: shells out to a fresh emitter process, then clang, the C runtime and Boehm GC; native and wasm targets | `runBuild`, `runBuildNative` |
+| `build_cmd.mdk` | `medaka build`: judges the output path, then runs a native build's steps in order (libraries judged, emitter child, link), and the native entry a test engine's probe is built through | `runBuild`, `runBuildNativeRoots` |
+| `build_request.mdk` | What a build is asked for: its target, the files and programs it touches, its switches | `BuildPaths`, `BuildOptions`, `probeBuildOptions` |
+| `build_report.mdk` | What a build says it did: one human line, and beside it, as data, everything else it learned | `BuildReport`, `ppBuildReport` |
+| `install_root.mdk` | Where this medaka is installed, from its environment or its own executable's directory | `installedRoot`, `installedStdlib` |
+| `prelude_sources.mdk` | The installed `runtime.mdk` and `core.mdk`, read and checked for a verb that needs them | `readPreludeSources` |
+| `scratch_dir.mdk` | A build's private scratch directory: where it is made, how it is removed, the sweep of the ones a killed build left | `makeTempDir`, `cleanupTempDir`, `sweepStaleTempDirs` |
+| `scratch_project.mdk` | The scratch project a native test probe is compiled in: its manifest and the shim package it reaches the stdlib through | `scratchProbeManifest` |
+| `builder_probe.mdk` | The builder of a development tree, and whether it emits a program of that tree | `builderProbe`, `builderOf` |
+| `link_inputs.mdk` | The packages and foreign libraries of a build, judged before its emitter runs | `linkInputsOf`, `linkedLibraries` |
+| `emitter_call.mdk` | Runs the emitter child: the environment it is handed, and what its two streams hold | `runEmitterFor` |
+| `native_abi.mdk` | Whether emitted IR and a tree's runtime header are of the native runtime ABI this compiler links | `nativeIrMatchesAbi` |
+| `clang_flags.mdk` | The C compiler of a native build and the flags its version and the platform call for | `buildCc`, `detectLto`, `resolveProfile` |
+| `find_libgc.mdk` | Boehm GC for a link: its compile flags and its libraries, static where it can be | `detectGC` |
+| `runtime_object.mdk` | The C runtime as an object: the cache every native link reads, and `--emit-rt-obj` | `cachedRtObj`, `emitRtObj` |
+| `prelude_object.mdk` | The prelude as an object of its own: `--emit-prelude-obj`, and the variable that has a build link one | `preludeObjOf`, `emitPreludeObj` |
+| `build_stamp.mdk` | The provenance a binary carries under `--stamp-build`, as an object to link | `provenanceObject` |
+| `clang_link.mdk` | Links a native program: its IR and units, the C runtime, Boehm GC and the libraries | `clangLink` |
+| `wasm_build.mdk` | `medaka build --target wasm`: the emitter's WAT assembled, validated and stripped, and the loaders an edge build writes beside it | `runBuildWasm`, `runBuildWasmRoots` |
+| `build_output.mdk` | Puts what a build made at the path it was asked for: the refusals of a path a build must not take, and files placed whole | `outputPathFault`, `finishedAt`, `writeOutput` |
+| `kept_ir.mdk` | The IR a build keeps beside its output | `effectiveKeepIr`, `keepIrOutcome` |
 | `interface_files.mdk` | Which interface files a process reads for its stdlib modules, their verdicts and stale lines, and the caches they seed; where a module's own file lies, the key of its import closure now and its verdict against the file's header; the seed of the module cache from those files for `check` and a `run` whose drive serves the stdlib | `loadPreludeInterface`, `loadPreludeElab`, `preludeDeclsVerdict`, `staleLine`, `moduleFileKeys`, `moduleFileVerdicts`, `loadsStdlibModule` |
 | `build_vm_runtime.mdk` | Native VM link inputs, archive fallback and atomic cache publication, keyed by compiler, flags and every VM source/header | `linkVmRuntime` |
 | `vm_probe.mdk` | Internal typed scalar value probes: elaborate located source graphs with checked entry manifests and scalar result proofs, then compile, execute or write an Int object for runtime profiling | `compileVmInt`, `compileVmScalar`, `runVmSource`, `runVmModules`, `writeVmIntObject` |
@@ -55,7 +74,7 @@ A stdlib module that `check`, `check --json` and MCP serve from a fresh `.mdki` 
 - `test/arch_boundaries_test.mdk` and `test/arch_goldens/layering.golden`: layering.
 - `test/stage_counts_test.mdk` with `test/arch_goldens/stage_counts.golden`: how many times each stage ran per verb.
 - `test/diff_compiler_cli_reject_floor_test.mdk`: flag rejection across the dispatcher.
-- `compiler/driver/build_cmd_test.mdk` and `diagnostics_test.mdk`: module-local tests.
+- `compiler/driver/clang_flags_test.mdk` and `diagnostics_test.mdk`: module-local tests.
 
 ## Where the design lives
 - `docs/ops/CLI-CONFORMANCE.md` for verb conventions; `compiler/BOOTSTRAP.md` for building.

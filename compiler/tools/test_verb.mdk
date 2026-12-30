@@ -7,7 +7,8 @@ import driver.cli_diagnostics.{
   flushStaleNoticeProse, dieMsg, seedCheckPrelude, reportChildTrees, testDie,
   testExit
 }
-import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs(..), shippedInputs}
 import support.stage_count.{stageExit}
 import support.path.{canonicalOrSelf}

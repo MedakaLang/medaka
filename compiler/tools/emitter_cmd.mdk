@@ -206,7 +206,7 @@ srcNameFromArgs (_ :: _ :: entry :: _) = entry
 srcNameFromArgs _ = ""
 
 -- Which half of the module to emit.  `MEDAKA_EMIT_HALF` is set by `medaka build`
--- (compiler/driver/build_cmd.mdk), never by a user:
+-- (compiler/driver/emitter_call.mdk), never by a user:
 --   unset      0, the whole module
 --   "prelude"  1, core.mdk alone, as the shared `prelude.o`
 --   "program"  2, this program only, declaring what `prelude.o` defines
