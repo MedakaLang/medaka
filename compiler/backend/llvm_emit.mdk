@@ -1,34 +1,3 @@
-import support.region.{RegionSite(..), withRegion}
-import backend.native_call_plan.{
-  NativeArgument(..), NativeResult(..), NativeCall, emitterCall
-}
-import backend.float_reads.{FloatReads, floatReads}
-import frontend.route.{routeMemo, RouteMemo, routeOnce}
-import backend.package_identity.{
-  PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan(..),
-  IdentityDefect, packSite
-}
-import backend.runtime_layout.{
-  abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot, optionNoneWord,
-  optionWordStep, closureCaptureStart
-}
-import ir.constructor_facts.{
-  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
-}
-import frontend.runtime_constructors.{
-  RuntimeOwner(..), RuntimeCtorId(..), namedRuntimeCtor, runtimeCtorFact,
-  runtimeRoster, runtimeCtorName, runtimeOwnerWord
-}
-import types.symbol_origins.{CoreSymbolOrigins}
-import types.symbol_origins as SO
-import backend.llvm_symbol_names as LN
-import ir.core_locs.{mapEntryLocs}
-import support.symbol_encoding.{encodeComponent, encodePair, hashName}
-import ir.core_walk.{
-  fieldExpr, foldExpr, foldExprScoped, guardBinders, patBinders
-}
-import ir.match_decision.{sharedArms}
-import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 -- Core IR -> textual LLVM IR, the native backend (STAGE2-DESIGN.md §2.4).  It
 -- emits text and shells out to clang; there is no llc/opt step and no C++
 -- binding.  The emitted binary's stdout is diffed byte-for-byte against the
@@ -116,152 +85,49 @@ import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
 --            cp_count is cached either way, so stringLength is O(1).
 --            GC-managed under Boehm for free (aligned pointer, low bit 0).
 
-import types.extern_source.{ExternBindingKind(..)}
+import backend.core_validate.{
+  ExternFinding, findingBinding, isUnprovidedOn, renderExternFinding,
+  renderExternRefusal, unrefusedExternMessage, validateForEmission,
+  coreDefectMessage, externFindingsOf
+}
+import backend.emit_plan.{
+  EmitPlan, MethodSlot(..), MethodTables, SlotCallee, interfaceSlots,
+  lookupMethodResult, planEntryMainIsUnit, planEntryMainIsFloat
+}
+import backend.emit_support.{
+  bindNameMap, moduleInitBinds, ftLabelOf, isFallthroughSentinel,
+  labelFallthrough, rngBound, appParts, appSourceLoc, siteLiteralLoc,
+  siteLiteralLocOf, isExactCall, isTailCall, implEntryDeclaredArity, nthArm,
+  bindingOrigin
+}
+import backend.emit_target.{Backend(..)}
+import backend.extern_catalog.{
+  LlvmFamily(..), llvmFamily, isLlvmExternFamily, RuntimeExternDomain
+}
 import backend.extern_requirements.{
   ExternRequirements, RequirementBinding(..), requirementFacts
 }
-import backend.emit_target.{Backend(..)}
-import frontend.ast.{
-  hostSymbol,
-  isWildPat,
-  Lit(..),
-  Pat(..),
-  Addr(..),
-  Route(..),
-  Loc(..),
-  BinderId(..),
-  RecPatField(..),
-  noDeclLoc,
-  fixedWidthMask,
-  isU64Head,
-  isFixedIntHead,
-  isI32Head,
-  isI64Head,
-  isBoxed64Head,
-  isTaggedFixedHead,
-}
-import ir.extern_types.{ExternDeclFact(..)}
-import ir.extern_lower.{externRuntimeKey}
-import types.runtime_abi_types.{CallableShape(..)}
-import ir.core_ir.{
-  CExpr(..),
-  MethodEvidence(..),
-  givenNames,
-  isGivenRooted,
-  isRuntimeBoundHead,
-  runtimeBoundKind,
-  receiverEvidence,
-  entryTag,
-  CField(..),
-  CBind(..),
-  CClause(..),
-  CStmt(..),
-  CProgram(..),
-  DeclFacts,
-  MethodResultFact,
-  noDeclFacts,
-  CArm(..),
-  CGuard(..),
-  CTree(..),
-  CTBranch(..),
-  CHead(..),
-  CImplEntry(..),
-  CImplBody(..),
-  ImplSym(..),
-  FailSite(..),
-  CallMode(..),
-  CallSite(..),
-  intNumKey,
-  intNumTestName,
-  siteRefOf,
-  siteSentinelName,
-  leadingDictParams,
-  entryBody,
-  entryIdentity,
-  entryKey,
-  entryMethod,
-  ifaceWordOfKey,
-}
-import ir.unit_rows.{binderlessEntry}
-import ir.core_codec.{
-  Writer,
-  Reader,
-  encodeStream,
-  decodeStream,
-  refuse,
-  wInt,
-  wStr,
-  wBool,
-  wList,
-  wOpt,
-  wEntry,
-  rInt,
-  rStr,
-  rBool,
-  rList,
-  rOpt,
-  rEntry,
-}
-import ir.core_ir_lower.{
-  ArityEnv(..),
-  callModeFor,
-  compileTree,
-  canonPat,
-  definedArityOf,
-  patNeedsGuard,
-  programArities,
-}
-import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
-import map as BM
-import support.util.{
-  preludeModuleId,
-  reverseL,
-  joinNl,
-  lookupAssoc,
-  listLen,
-  contains,
-  filterList,
-  allList,
-  anyList,
-  startsWith,
-  dedup,
-  dedupBy,
-  lenKey,
-  isNonEmptyL,
-  isEmptyL,
-  u64HalvesHex,
-  joinWith,
-  splitOnChar,
-}
-import backend.llvm_vm_bridge.{
-  VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback,
-  tailsToExport
+import backend.float_reads.{FloatReads, floatReads}
+import backend.global_plan.{ModuleInit, initialisedModules}
+import backend.impl_groups.{ImplClauseGroup}
+import backend.let_group_uses.{closureUses}
+import backend.llvm_emit_types.{
+  fieldNameToLTy, LTy(..), FnSig(..), isLocal, RawKind(..), RawWorker(..),
+  rawKindOfHead, rawKindOfStamp, rawKindTy, isRawWord, isRawF64, isRaw32,
+  sameRawKind, w32LocalLTy, isStrLTy, isU64LTy, isI64LTy, isLTUnknown,
+  keepInEnv, envMergeL, dedupS, DiscRep(..), rawWorkerKey, runtimeLTy
 }
 import backend.llvm_preamble.{
   RuntimeDecl(..), callsBack, declareLine, declareRuntime, ffiRuntimeDecls,
   preambleLines, runtimeDecls, runtimePrototype, sideEffectDecl, siteTrapDecl
 }
+import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
-  CallConvention(..),
-  LlvmParam(..),
-  LlvmSymbol(..),
-  ModuleScope(..),
-  Prototype(..),
-  SymbolDefect,
-  SymbolRegistry,
-  checkRef,
-  checkCall,
-  CallShape(..),
-  declareSymbol,
-  defineSymbol,
-  emptyRegistry,
-  excuseSymbol,
-  prototypeText,
-  registeredPrototype,
-  retuneRegistry,
-  unresolved,
-  unwrapRegistry,
-  waitingNames,
+  CallConvention(..), LlvmParam(..), LlvmSymbol(..), ModuleScope(..),
+  Prototype(..), SymbolDefect, SymbolRegistry, checkRef, checkCall,
+  CallShape(..), declareSymbol, defineSymbol, emptyRegistry, excuseSymbol,
+  prototypeText, registeredPrototype, retuneRegistry, unresolved,
+  unwrapRegistry, waitingNames
 }
 import backend.llvm_text_coverage.{
   CallCoverage, CallModifier(..), CoveragePolicy(..), checkedCallWithConvention,
@@ -269,97 +135,91 @@ import backend.llvm_text_coverage.{
   anchorCalls, fastDefines, finishCheckedText, finishUncheckedText,
   retuneCoverage, unwrappedDefines
 }
-import support.symbol_origin.{SymbolOrigin(..)}
-import backend.extern_catalog.{
-  LlvmFamily(..), llvmFamily, isLlvmExternFamily, RuntimeExternDomain
+import backend.llvm_vm_bridge.{
+  VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback,
+  tailsToExport
 }
-import backend.core_validate.{
-  ExternFinding, findingBinding, isUnprovidedOn, renderExternFinding,
-  renderExternRefusal, unrefusedExternMessage, validateForEmission,
-  coreDefectMessage, externFindingsOf
+import backend.native_call_plan.{
+  NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
-import support.ordmap.{
-  OrdMap,
-  omDelete,
-  omInsert,
-  omLookup,
-  omHasKey,
-  omFromNames,
-  omFromPairs,
-  omMapValues,
-  omSize,
-  omEmpty,
-  omKeys,
-  restrictedPairs,
+import backend.package_identity.{
+  PackageSiteMap, packageRangeToken, packageRangeRows, IdentityPlan,
+  IdentityDefect, packSite
 }
--- backend-agnostic TRMC eligibility analysis (lifted out per WASMGC-TRMC-DESIGN §5/§7-Stage-0;
--- also consumed by wasm_emit.mdk from Stage 1).  The structural CExpr helpers (freeVars/
--- flattenApp/lengthS/pattern + bind helpers) live there too so the analysis is self-contained.
-import backend.trmc_analysis.{
-  SelfRef(..),
-  methodSelf,
-  flattenApp,
-  lengthS,
-  freeVars,
-  freeVarsClauses,
-  bindName,
-  bindNames,
-  isCtorTail,
-  isSelfSatApp,
-  selfFree,
-  consTailArgs,
-  ctorTailName,
-  ctorTailLeadFields,
-  ctorTailSelfIdx,
-  DispGroup(..),
-  dispRootOf,
-  dispMembersOf,
-  dispEntriesOf,
-  dispGroupOf,
-  dispIsBaseLeaf,
-  dispSpineParts,
-  dispCallee,
-  dispSaturates,
-  dropFirstN,
-  clauseArityOf,
-  lastStmtExpr,
-}
-import backend.impl_groups.{ImplClauseGroup(..)}
-import backend.let_group_uses.{closureUses}
-import backend.global_plan.{ModuleInit(..), initialisedModules}
 import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackageInstance, PackagePlan(..),
   planPackage, exportRowsFor, instanceRowsFor
 }
-import backend.emit_plan.{
-  EmitPlan(..),
-  MethodSlot(..),
-  MethodTables(..),
-  InstanceTable(..),
-  SlotCallee(..),
-  interfaceSlots,
-  lookupMethodResult,
-  planEntryMainIsUnit,
-  planEntryMainIsFloat,
+import backend.runtime_layout.{
+  abiVersion, ctorTagShift, reservedTypeBase, closureCodeSlot, optionNoneWord,
+  optionWordStep, closureCaptureStart
 }
+import backend.trmc_analysis.{
+  SelfRef(..), methodSelf, flattenApp, lengthS, freeVars, freeVarsClauses,
+  bindName, bindNames, isCtorTail, isSelfSatApp, selfFree, consTailArgs,
+  ctorTailName, ctorTailLeadFields, ctorTailSelfIdx, DispGroup, dispRootOf,
+  dispMembersOf, dispEntriesOf, dispGroupOf, dispIsBaseLeaf, dispSpineParts,
+  dispCallee, dispSaturates, dropFirstN, clauseArityOf, lastStmtExpr
+}
+import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn, isTrmcImpl}
+import frontend.ast.{
+  hostSymbol, isWildPat, Lit(..), Pat(..), Addr(..), Route(..), Loc,
+  BinderId(..), RecPatField(..), noDeclLoc, fixedWidthMask, isU64Head,
+  isFixedIntHead, isI32Head, isI64Head, isBoxed64Head, isTaggedFixedHead
+}
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
+import frontend.runtime_constructors.{
+  RuntimeOwner(..), namedRuntimeCtor, runtimeCtorFact, runtimeRoster,
+  runtimeCtorName, runtimeOwnerWord
+}
+import ir.constructor_facts.{
+  ConstructorFacts, declaredCtorArity, declaredCtorOwner, declaredCtorOrdinal
+}
+import ir.core_codec.{
+  Writer, Reader, encodeStream, decodeStream, refuse, wInt, wStr, wBool, wList,
+  wOpt, wEntry, rInt, rStr, rBool, rList, rOpt, rEntry
+}
+import ir.core_ir.{
+  CExpr(..), MethodEvidence(..), givenNames, isGivenRooted, isRuntimeBoundHead,
+  runtimeBoundKind, receiverEvidence, entryTag, CField(..), CBind(..),
+  CClause(..), CStmt(..), CProgram(..), DeclFacts, MethodResultFact,
+  noDeclFacts, CArm(..), CGuard(..), CTree(..), CTBranch(..), CHead(..),
+  CImplEntry(..), CImplBody(..), ImplSym(..), FailSite(..), CallMode(..),
+  CallSite(..), intNumKey, intNumTestName, siteRefOf, siteSentinelName,
+  leadingDictParams, entryBody, entryIdentity, entryKey, entryMethod,
+  ifaceWordOfKey
+}
+import ir.core_ir_lower.{
+  ArityEnv(..), callModeFor, compileTree, canonPat, definedArityOf,
+  patNeedsGuard, programArities
+}
+import ir.core_locs.{mapEntryLocs}
+import ir.core_walk.{
+  fieldExpr, foldExpr, foldExprScoped, guardBinders, patBinders
+}
+import ir.extern_lower.{externRuntimeKey}
+import ir.extern_types.{ExternDeclFact}
+import ir.match_decision.{sharedArms}
+import ir.unit_rows.{binderlessEntry}
 import list.{head, mapWithIndex, sortOn, zip}
-import backend.emit_support.{
-  bindNameMap,
-  moduleInitBinds,
-  ftLabelOf,
-  isFallthroughSentinel,
-  labelFallthrough,
-  rngBound,
-  appParts,
-  appSourceLoc,
-  siteLiteralLoc,
-  siteLiteralLocOf,
-  isExactCall,
-  isTailCall,
-  implEntryDeclaredArity,
-  nthArm,
-  bindingOrigin,
+import map as BM
+import support.ordmap.{
+  OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omFromPairs,
+  omMapValues, omSize, omEmpty, omKeys, restrictedPairs
 }
+import support.region.{RegionSite(..), withRegion}
+import support.symbol_encoding.{encodeComponent, encodePair, hashName}
+import support.symbol_origin.{SymbolOrigin(..)}
+import support.util.{
+  preludeModuleId, reverseL, joinNl, lookupAssoc, listLen, contains, filterList,
+  allList, anyList, startsWith, dedupBy, lenKey, isNonEmptyL, isEmptyL,
+  u64HalvesHex, joinWith, splitOnChar
+}
+import types.capability_manifest.{ManifestRequirement}
+import types.extern_source.{ExternBindingKind(..)}
+import types.runtime_types.{BinderRow, RuntimeType(..), binderOrdinal}
+import types.symbol_origins as SO
+import types.symbol_origins.{CoreSymbolOrigins}
 
 -- ── D4 emitter-completeness inventory (record-and-skip) ──────────────────────
 -- A MEASUREMENT scaffold for STAGE D4 (compiler/EMITTER-GAPS.md). Strict by default:
@@ -568,18 +428,6 @@ ctorFieldTypeNamesOf e con = match omLookup con e.input.ctorFieldIndex
   Some names => names
   None => []
 
--- map a scalar type-head NAME (a CBinPrim's stamped tag) to a definite scalar
--- LTy, or None when it is not a known scalar.
-fieldNameToLTy : String -> Option LTy
-fieldNameToLTy "Float" = Some LTFloat
-fieldNameToLTy "Bool" = Some LTBool
-fieldNameToLTy "Int" = Some LTInt
-fieldNameToLTy "Char" = Some LTChar
-fieldNameToLTy "String" = Some LTStr
-fieldNameToLTy "U64" = Some LTU64
-fieldNameToLTy "I64" = Some LTI64
-fieldNameToLTy n = if isTaggedFixedHead n then Some LTInt else None
-
 -- the impl currently being emitted: its type-head tag, and the NAMES of its
 -- params that are self-returning function callbacks (set in emitGroupBody).
 -- set the current-impl context for self-returning-fn-param typing; cleared after
@@ -619,86 +467,6 @@ gapStr : Emit -> String -> String
 gapStr e reason = match e.gapMode
   Record => let _ = noteGap e reason in "0"
   Strict => panic reason
-
--- the static type of a value, which picks the print routine and the
--- int-vs-float instruction (Core IR is type-erased; for this subset the type is
--- recoverable structurally as we emit).  `LTCon` is an ADT value — a
--- boxed heap-cell pointer word; it never reaches an arithmetic/print site in the
--- supported subset (constructor values flow only as scrutinees and call args,
--- which are LTy-agnostic uniform i64 words), so it carries no payload type.
--- `LTClosure` is a first-class function value — a boxed closure cell
--- pointer word, like `LTCon`.  It flows only as a call argument and as the head of
--- an indirect call (both LTy-agnostic uniform i64 words); it never reaches an
--- arithmetic or print site in the supported subset, so it carries no payload type.
--- `LTRef` is a mutable ref cell pointer word.  Like `LTCon`/`LTClosure`,
--- it never reaches an arithmetic or print site directly — so it carries no payload.
--- `LTStr` is a heap String value — a boxed cell
--- pointer word (RUNTIME-DESIGN.md §4: UTF-8 bytes + cached codepoint count).  It
--- flows as a call argument and reaches the top-level print site (mdk_print_str);
--- it never reaches an arithmetic site, so it carries no payload type.
--- `LTUnit` is the Unit return type of IO-output
--- externs (putStr/putStrLn/ePutStr/ePutStrLn).  Its operand word is never
--- inspected — only auto-printed as "()" by emitPrint.
--- `LTUnknown` tags the result of a `++` whose operand static LTy could NOT be
--- recovered (the runtime-dispatched @mdk_append fallback below).  Its VALUE is
--- always correct (mdk_append inspects the cell header: String → string append,
--- list → list append), but its static kind is genuinely unknown — it may be a
--- String (the dominant `splitLines`-style string-builder case) OR a list
--- (e.g. typecheck.mdk's `freeEffvars a ++ rowFreeEffvars r ++ freeEffvars b`,
--- `List Int`).  Crucially it must NOT be treated as a guaranteed String: a
--- CHAINED `++` over an LTUnknown left operand re-routes through @mdk_append
--- (runtime dispatch) rather than a DIRECT @mdk_string_append, which would read a
--- list cell as a String header and segfault.  Everywhere a guaranteed String is
--- treated specially (print, `==`/`/=`) LTUnknown follows LTStr, because those
--- sites are only reached for the string-builder case in practice.
--- LTNum (G3): a word whose runtime type the program does not state (an RTValue
--- binder or result, `runtimeLTy`), so an arithmetic operand of it could be an
--- Int OR a Float at runtime.  The emitter can't pick int- vs float-instructions
--- statically, so LTNum arithmetic/print route through the runtime
--- tag-dispatched @mdk_num_* helpers (low-bit discriminator).  Everywhere else
--- LTNum behaves like LTInt (its word rep IS the tagged-int/boxed-float word,
--- default-handled like a word), so concrete Int/Float paths are byte-unchanged;
--- only emitArith/emitPrint special-case it.
-data LTy =
-  | LTInt
-  | LTFloat
-  | LTBool
-  | LTCon
-  | LTClosure
-  | LTStr
-  | LTUnit
-  | LTChar
-  | LTUnknown
-  | LTNum
-  -- LTFloatU: the register holds an unboxed `double`, not an i64 word: a `let`'s
-  -- Float, or a parameter of a raw worker.  Every read through `lookupVarG` boxes
-  -- it back to an i64 word (escape coercion); only `floatVarReg` gives it raw.
-  | LTFloatU
-  -- LTFloatS: LTFloatU whose box is kept: the slot `boxSlot` names after the
-  -- register holds the box word, 0 until a read as a word makes the box.
-  | LTFloatS
-  -- LTU64: a boxed `U64` cell word (`boxU64`).  Its own constructor rather than
-  -- `LTCon` or `LTInt`, so a path keyed on the operand type (the unstamped
-  -- arithmetic and comparison fallbacks, unary minus, the auto-print) can take the
-  -- unsigned payload instead of an Int untag or a Float unbox.
-  | LTU64
-  -- LTI64: a boxed `I64` cell word (`boxI64`): U64's payload read signed, under
-  -- a header of its own, so the same LTy-keyed paths order, divide and print it
-  -- signed.
-  | LTI64
-  -- LTU64U: the register holds a `U64`'s raw 64-bit payload, not a cell word:
-  -- a `let` whose value is statically `U64`, or a `U64` parameter of a raw
-  -- worker (`rawWorkerOf`).  `emitU64Raw` reads it as is; every other read
-  -- goes through `lookupVarG`, which boxes it (escape coercion), as LTFloatU's do.
-  | LTU64U
-  -- LTU32U: the register is an `i32` holding a `U32`, not a tagged word: a `let`
-  -- whose value is statically `U32`, or a `U32` parameter of a raw worker
-  -- (`rawWorkerOf`).  `emitU32Raw` reads
-  -- it as is; `lookupVarG` retags it.
-  | LTU32U
-  -- LTI32U: LTU32U's `i32` holding an `I32`.  The bits are read the same way;
-  -- `lookupVarG` sign-extends where LTU32U zero-extends.
-  | LTI32U
 
 -- emitter state: the per-scope fresh-name counters, the output lines (accumulated in REVERSE
 -- — prepend is O(1); reverseL'd once at the end restores program order), the
@@ -742,7 +510,6 @@ data LTy =
 -- All declaration-derived semantic facts required by LLVM emission.  Callers
 -- construct this immutable value for each program; LLVM never reads installed
 -- semantic state from a previous emission.
-import types.capability_manifest.{ManifestRequirement}
 
 data EmitInputData = EmitInputData {
   manifestRequirement : ManifestRequirement,
@@ -989,14 +756,6 @@ data Emit = Emit {
   -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
   orScope : Ref (Option OrScope),
 }
-
--- a function's signature: its parameter types (in order) and its return
--- type, from its stamps (`bindSig`).  At the LLVM ABI every value is a uniform
--- i64 word regardless (Int immediate, Bool immediate, Float
--- boxed-pointer-as-i64), so a signature changes no `define`/`call` LLVM type: it
--- only drives the static LTy bookkeeping that picks int-vs-float instructions in
--- the body and the print routine for a result.
-data FnSig = FnSig (List LTy) LTy
 
 -- an emit-time environment: source name -> (its LLVM operand, its static type).
 -- A "register" is any LLVM operand text: a `%tN`, or an immediate like `5` for a
@@ -1934,11 +1693,6 @@ emitConstantVar _ "charMinBound" = ("1", LTChar)
 emitConstantVar _ "charMaxBound" = ("2228223", LTChar)
 emitConstantVar _ name = panic ("llvm: no constant " ++ name)
 
--- is `x` a local (let/param) binding in the current emit env?  Used to let a local
--- shadow the prelude math/bound constants (pi/e/intMaxBound/…) above.
-isLocal : OrdMap (String, LTy) -> String -> Bool
-isLocal env x = isSome (omLookup x env)
-
 -- a Mut-aware variable lookup used at the emit site (emitVar): a local (let/param)
 -- operand shadows everything, so the env is checked FIRST; otherwise the name may
 -- be a top-level value/`Ref` global → emit a `load i64, ptr @mdk_g_<x>`
@@ -1974,6 +1728,7 @@ lookupVarG e env x = match omLookup x env
         gapE
           e
           ("unbound variable '" ++ x ++ "' (not a local, ctor, or known fn)")
+
 -- A global its module's initialiser has not yet stored is still loaded from its
 -- cell, because the `load` runs when the instruction does.  Only a lambda body
 -- emitted inside an initialiser reaches here (a parser combinator's continuation
@@ -2606,82 +2361,10 @@ emitU64RawApp e env ex (CVar f _, args)
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
 
--- ── Raw workers: U64 and U32 across parameter and return (N5) ───────────────
--- An annotated single-clause function whose declared signature names `U64` or
--- `U32` in a parameter or the result gets a raw worker (`LRawWorker`): the same
--- body, with each such parameter held raw (a `U64` as its 64-bit payload,
--- LTU64U; a `U32` as an `i32`, LTU32U) and such a result returned raw.
--- The function's own symbol stays the uniform-ABI entry, a wrapper that unboxes or untags,
--- calls the worker, and boxes or retags.  A saturated direct call calls the
--- worker, so the value crosses the call with no cell and no tag, and a tail
--- self-call in the worker is a loop on raw registers.  The declared signature
--- is what typecheck checked, so a position is raw only where the program says
--- `U64` or `U32`.  An `I32` position is raw as a U32's is (RawI32, an `i32`),
--- and differs only where it is retagged: sign-extended, not zero-extended.
---
--- A function that computes with a `Float` it takes or returns has one too, with
--- or without a signature and whatever its clauses (`collectFloatWorkers`).  The
--- `Float` is raw as a `double` alone (RawF64), or as a `double` beside the word of
--- its box, 0 when it has none (RawF64B).
-data RawKind = RawWord | RawU64 | RawU32 | RawI32 | RawF64 | RawF64B
-
-data RawWorker = RawWorker Int (List RawKind) RawKind
-
-rawKindOfHead : String -> RawKind
-rawKindOfHead "U64" = RawU64
-rawKindOfHead "U32" = RawU32
-rawKindOfHead "I32" = RawI32
-rawKindOfHead _ = RawWord
-
--- the raw kind a value of runtime type [t] travels as in a raw worker
-rawKindOfStamp : RuntimeType -> RawKind
-rawKindOfStamp RTU64 = RawU64
-rawKindOfStamp RTU32 = RawU32
-rawKindOfStamp RTI32 = RawI32
-rawKindOfStamp _ = RawWord
-
--- the LLVM type a value of this kind travels as.
-rawKindTy : RawKind -> String
-rawKindTy RawU32 = "i32"
-rawKindTy RawI32 = "i32"
-rawKindTy RawF64 = "double"
-rawKindTy RawF64B = "{ double, i64 }"
-rawKindTy _ = "i64"
-
-isRawWord : RawKind -> Bool
-isRawWord RawWord = True
-isRawWord _ = False
-
--- a kind that holds a Float's `double`.
-isRawF64 : RawKind -> Bool
-isRawF64 RawF64 = True
-isRawF64 RawF64B = True
-isRawF64 _ = False
-
--- a kind held as an `i32` (a U32 or an I32).
-isRaw32 : RawKind -> Bool
-isRaw32 RawU32 = True
-isRaw32 RawI32 = True
-isRaw32 _ = False
-
-sameRawKind : RawKind -> RawKind -> Bool
-sameRawKind RawWord RawWord = True
-sameRawKind RawU64 RawU64 = True
-sameRawKind RawU32 RawU32 = True
-sameRawKind RawI32 RawI32 = True
-sameRawKind RawF64 RawF64 = True
-sameRawKind RawF64B RawF64B = True
-sameRawKind _ _ = False
-
 -- an `i32` register of kind `k` -> its tagged word.
 tagW32 : Emit -> RawKind -> String -> String
 tagW32 e RawI32 r = tagI32 e r
 tagW32 e _ r = tagU32 e r
-
--- the LTy of a local holding an `i32` of kind `k`.
-w32LocalLTy : RawKind -> LTy
-w32LocalLTy RawI32 = LTI32U
-w32LocalLTy _ = LTU32U
 
 rawWorkerRet : RawWorker -> RawKind
 rawWorkerRet (RawWorker _ _ r) = r
@@ -4156,6 +3839,7 @@ emitOperandWords e env exprs = go exprs
     go (x :: xs) =
       let (v, _) = emitExpr e env x
       v :: go xs
+
 -- LTUnknown: the left operand is itself a runtime-dispatched-append result
 -- (a CHAINED `++`, e.g. `a ++ b ++ c`).  Its kind is genuinely unknown — it
 -- may be a String OR a list (typecheck.mdk's `freeEffvars` builds `List Int`
@@ -4835,6 +4519,7 @@ emitIntDivZeroChecked e op li ri site =
   let res = freshReg e
   emit e "  \{res} = \{intOp op} i64 \{li}, \{ri}"
   (tagInt e res, LTInt)
+
 -- The zero-divisor branch of `/` or `%` on the raw divisor `ri`: the abort block,
 -- then the ok label the caller's instruction is emitted under.  Shared by Int's
 -- `sdiv`/`srem` and U64's `udiv`/`urem`, so both abort with the same message.
@@ -5193,6 +4878,7 @@ emitCmpW e env op l r =
     -- inherited the 3-way's NaN collapse, so a Float reaching here compared
     -- `nan == nan` as True.  @mdk_value_eq's `da == db` is IEEE. #305)
     _ => if isEqOp op then emitValueEq e op lv rv else emitValueCmp e op lv rv
+
 -- A boxed-string operand (EITHER side — a `""` literal forces it even when the
 -- other side's static LTy wasn't inferred to LTStr) routes `==`/`/=` through
 -- @mdk_string_eq; pointer identity (the integer arm) is WRONG for string cells.
@@ -5265,25 +4951,6 @@ emitValueEq e op lv rv
 
 isEqOp : String -> Bool
 isEqOp op = op == "==" || op == "/="
-
-isStrLTy : LTy -> Bool
-isStrLTy LTStr = True
--- LTUnknown (chained-`++` result) follows LTStr for `==`/`/=`: route through the
--- runtime string/value discriminator rather than a pointer-identity icmp.
-isStrLTy LTUnknown = True
-isStrLTy _ = False
-
-isU64LTy : LTy -> Bool
-isU64LTy LTU64 = True
-isU64LTy _ = False
-
-isI64LTy : LTy -> Bool
-isI64LTy LTI64 = True
-isI64LTy _ = False
-
-isLTUnknown : LTy -> Bool
-isLTUnknown LTUnknown = True
-isLTUnknown _ = False
 
 -- String `==`/`/=`: pointer identity is WRONG for boxed string cells, so route
 -- content equality through @mdk_string_eq (the same helper the pattern-match
@@ -5650,6 +5317,7 @@ emitGroupBindDefine e env lamName name arity clauses captured site =
   lamsRef e := lamLines ++ (lamsRef e).value
   endDefine e scope
   bufRef e := saved
+
 -- A lifted define is a FRESH function: its clause chain's last-clause
 -- fallthrough must be @mdk_oob (non-exhaustive abort), NOT the enclosing
 -- function's leftover next-clause label.  Without this the lifted `go`'s final
@@ -5688,6 +5356,7 @@ emitLetGroupKnot e env run runNames =
   let (cells, env2) = knotAlloc e env cellEnv run
   knotPatch e env2 cells
   env2
+
 -- pass 2: back-patch each cell's capture fields with real words from env2.
 
 -- shadow-insert a placeholder env entry per run name (word "0", LTClosure) over
@@ -6376,6 +6045,7 @@ emitMethod e _env name iface siteArity RNone _implRoutes _methRoutes argOps _ =
   emitMethodArgDispatch e name iface siteArity argOps
 emitMethod e _env name _iface _siteArity (RScalar tag) _implRoutes _methRoutes _argOps _ =
   gapE e "scalar route \{tag} for method '\{name}'"
+
 -- native backend: a method whose RESULT mentions the interface/self
 -- type variable (map/ap/andThen) returns the CONTAINER; type its
 -- RKey-dispatched result as the impl's own type (tagToLTy tag) so a
@@ -8866,6 +8536,7 @@ emitGroupDefine e (ImplGroup method tag key _ positions arity clauses fname) =
     clearCurImplSelfFns e
     closeDefine e
     emit e ""
+
 -- native backend: set the self-returning-fn-param context for this impl body so
 -- `emitIndirect` types `f x` (a callback returning the container) as the impl's
 -- own type.  The self-fn positions come from the method's signature (keyed by
@@ -9135,6 +8806,7 @@ emitClauseResult e env arity clauses outer site =
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{slot}"
   r
+
 -- Emit the clauses as a CHAIN of single-clause decision trees sharing one result
 -- slot + end label.  Each clause passes the NEXT clause's
 -- entry block to emitTree, so a pattern miss (CTFail) or a guard fallthrough
@@ -10003,44 +9675,6 @@ capWords e env names = go names
       let (op, _) = lookupVarG e env c
       op :: go rest
 
--- keep only the names present as keys in the emit env (the capturable locals);
--- drop free names that resolve to top-level globals (known fns / ctors).
-keepInEnv : OrdMap (String, LTy) -> List String -> List String
-keepInEnv _ [] = []
-keepInEnv env (k :: rest) =
-  if envHasKey env k then k :: keepInEnv env rest else keepInEnv env rest
-
-envHasKey : OrdMap (String, LTy) -> String -> Bool
-envHasKey env k = omHasKey k env
-
--- left-biased env union — `left`'s bindings win a same-name collision.  Mirrors
--- a `left ++ right` first-match-wins list concat (which composes a
--- closure's captures/self-ref/params into one starting env), but O(|left| log n)
--- instead of a linear scan per later lookup.
-envMergeL : OrdMap (String, LTy) -> OrdMap (String, LTy) -> OrdMap (String, LTy)
-envMergeL left right = envMergeLKeys (omKeys left) left right
-
-envMergeLKeys : List String ->
-  OrdMap (String, LTy) ->
-  OrdMap (String, LTy) ->
-  OrdMap (String, LTy)
-envMergeLKeys xs0 left right = go xs0
-  where
-    go [] = right
-    go (k :: rest) = match omLookup k left
-      Some v => omInsert k v (go rest)
-      None => go rest
-
--- #242/#623: order-preserving dedup keeping the LAST occurrence of each name —
--- NOT the same function as `support.util.dedup`, which keeps the FIRST (#623's
--- "`dedup` could replace `dedupS` directly" is WRONG: on [a,b,a] this yields
--- [b,a] and `dedup` yields [a,b], and the order feeds emitted-definition order).
--- Reversing on both sides turns last-wins into first-wins, so the O(n²)
--- `contains`-per-element scan routes through the canonical O(n·log n)
--- OrdMap-backed `dedup` with the result byte-identical.
-dedupS : List String -> List String
-dedupS xs = reverseL (dedup (reverseL xs))
-
 -- ── ADT constructors + pattern matching ───────────────────────────
 -- VALUE REPRESENTATION (RUNTIME-DESIGN.md §8.4 "Option A", extended from the
 -- slice-1 Float box): an ADT value is a BOXED heap cell with a one-word header.
@@ -10446,6 +10080,7 @@ emitDecisionAs e env k scrut arms tree =
   let r = freshReg e
   emit e "  \{r} = load \{rawKindTy k}, ptr \{slot}"
   (r, !rty)
+
 -- A `match` in expression position is self-contained: its own non-exhaustive
 -- CTFail is a genuine abort, NOT the enclosing clause-chain's fallthrough.  Save
 -- + null the fallthrough label across the tree so a body-level match emitted
@@ -10572,6 +10207,7 @@ emitLeafBody e env body slot endL rty = match !e.gDispCtx
   GDispOff => match !e.trmcCtx
     TrmcOn _ _ _ _ _ _ => emitTrmcBody e env body
     TrmcOff => emitArmBody e env body slot endL rty
+
 -- TRMC (TRMC-DESIGN.md): when a destination-passing loop is active (multi-clause
 -- eligible fn — emitClauseTree's clause-selection tree), the clause body is a
 -- TAIL leaf → descend it via emitTrmcBody (cons-into-dest+loop / store+exit)
@@ -11300,6 +10936,7 @@ emitSwitch e env roots arms (foc :: rest) (branches@((CTBranch h _) :: _)) dft s
         rty
         exh
     None => gapSwitchHead e slot endL
+
 -- HUnit is irrefutable (Unit has exactly one inhabitant): no discriminant test
 -- needed.  Drop the focus occurrence and descend into the single branch body.
 -- This closes gap #12 (the 6 Arbitrary impls in core.mdk and any user f()=…).
@@ -11371,31 +11008,6 @@ coveredCtorNames [] = []
 coveredCtorNames ((CTBranch h _) :: rest) = match conHeadInfo h
   Some (c, _) => c :: coveredCtorNames rest
   None => coveredCtorNames rest
-
--- #2848: how a scrutinee's own constructor roster lets a discriminant test be
--- cheaper than the generic immediate/boxed phi dance (`loadDiscriminant`).
---   RepAllImm     every ctor of the type is nullary ⇒ every value is ONE immediate
---                 word ⇒ the scrutinee word IS the discriminant, compared against
---                 the ctor's whole immediate encoding.  No instruction at all.
---   RepAllBox     every ctor takes fields ⇒ every value is a boxed cell ⇒ the
---                 header `load` is the tag (pointer-guarded: `loadTagGuarded`).
---   RepTwoSplit c exactly two ctors, `c` nullary and the other boxed ⇒ one compare
---                 against `c`'s immediate word decides `c`, and the guarded header
---                 load answers the other — branchless, no blocks, no phi.
---   RepMixed      unproven (≥3 ctors of both shapes, or a roster that cannot be
---                 determined) ⇒ the generic `loadDiscriminant`, unchanged.
---   RepOption     `Some`/`None`, which have no cell (see `noneWord`) ⇒ the
---                 register is 1 for the `None` word and 0 for any other.  It
---                 loads nothing, and unlike the cases above it is a premise: on
---                 a word that is no `Option` it answers `Some`.
--- Every case is derived POSITIVELY from the constructor table; anything not proved
--- lands in RepMixed.  Each case is also TOTAL on an arbitrary word, which is what
--- bounds the cost of getting one wrong: a rep that does not describe the actual
--- scrutinee yields a discriminant matching no constructor of the claimed type, so
--- the switch takes its default (the next clause, or the
--- `@mdk_nonexhaustive_match` abort) instead of a wrong arm or a wild load.  The
--- fast paths are therefore an optimisation only — never a soundness premise.
-data DiscRep = RepAllImm | RepAllBox | RepTwoSplit String | RepMixed | RepOption
 
 -- the declared arity of a reserved built-in constructor — the ones Core has
 -- no entry for (List/Option/Result/Ordering, mirroring `reservedTag`'s roster).
@@ -12068,6 +11680,7 @@ emitTrmcLoopBody e self arity slotTys clauses single singlePats singleBody site 
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{hole}"
   emit e ("  ret i64 " ++ r)
+
 -- mutable param slots, seeded from the incoming %argK words.
 
 -- reload the params into fresh regs for THIS iteration (each loop re-executes
@@ -12318,6 +11931,7 @@ emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
     (dropFirstN (lengthS pslots - lengthS argOps) pslots)
     argOps
   emit e ("  br label %" ++ loopL)
+
 -- emit the leading (non-last) field values FIRST (left-to-right), then alloc.
 
 -- store the leading fields at their positional offsets (field 0 at +8, …).  The
@@ -12759,24 +12373,6 @@ refineRawWorkers e binds prevKey0 fuel0 = go prevKey0 fuel0
       else
         e.rawWorkers := withForeignRaw e next
         go key (fuel - 1)
-
--- a textual key of a worker map, to see a pass change nothing.
-rawWorkerKey : OrdMap RawWorker -> String
-rawWorkerKey m =
-  joinNl (map (k => rawWorkerEntryKey k (omLookup k m)) (omKeys m))
-
-rawWorkerEntryKey : String -> Option RawWorker -> String
-rawWorkerEntryKey k (Some (RawWorker _ ks r)) =
-  "\{k}:\{joinNl (map rawKindKey ks)}>\{rawKindKey r};"
-rawWorkerEntryKey k None = k
-
-rawKindKey : RawKind -> String
-rawKindKey RawWord = "w"
-rawKindKey RawU64 = "u"
-rawKindKey RawU32 = "i"
-rawKindKey RawI32 = "s"
-rawKindKey RawF64 = "d"
-rawKindKey RawF64B = "b"
 
 -- A raw result is kept only when every call in tail position returns without
 -- a box or a retag between it and the `ret`: a call of a worker whose result is
@@ -13900,26 +13496,6 @@ returnLTy e bid = match (stampRow e bid).brReturns
     panic
       "llvm: function binder #\{intToString (binderOrdinal bid)} has no return stamp (internal error)"
 
--- The emitter's static type for a value of runtime type [t].  The fixed-width
--- integers narrower than 64 bits are Int's tagged word.  `RTValue` is a word the
--- program states nothing about: arithmetic over it dispatches on the word's
--- runtime tag (`LTNum`), and every other site treats it as a word.
-runtimeLTy : RuntimeType -> LTy
-runtimeLTy RTInt = LTInt
-runtimeLTy RTFloat = LTFloat
-runtimeLTy RTBool = LTBool
-runtimeLTy RTChar = LTChar
-runtimeLTy RTString = LTStr
-runtimeLTy RTUnit = LTUnit
-runtimeLTy RTU64 = LTU64
-runtimeLTy RTI64 = LTI64
-runtimeLTy RTU32 = LTInt
-runtimeLTy RTI32 = LTInt
-runtimeLTy RTU16 = LTInt
-runtimeLTy RTU8 = LTInt
-runtimeLTy RTCon = LTCon
-runtimeLTy RTValue = LTNum
-
 -- the static type of a value a literal pattern or expression states
 litTy : Lit -> LTy
 litTy (LInt _) = LTInt
@@ -14658,6 +14234,7 @@ emitRangeList e env lo hi incl =
   let r = freshReg e
   emit e "  \{r} = load i64, ptr \{acc}"
   (r, LTCon)
+
 -- Seed the accumulator with Nil.
 
 -- Counter starts at count-1 (back-to-front).
