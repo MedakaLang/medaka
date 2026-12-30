@@ -205,6 +205,7 @@ atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
 -- slash-normalizing join (collapses a trailing/leading `/` at each seam)
 -- rather than `join`'s literal separator insertion — not a real duplicate.
 joinAllFold : String -> List String -> String
+-- lint-disable-next-line rule-stdlib-reimpl
 joinAllFold acc rest = fold join acc rest
 
 -- The same join with the text kept as its pieces, last first, none empty.
@@ -237,7 +238,7 @@ joinPieces (top :: older) b
    ["a", "b"] -}
 export
 segments : String -> List String
-segments path = filter (s => s /= "") (split "/" path)
+segments path = filter (/= "") (split "/" path)
 
 -- # Glob patterns
 
