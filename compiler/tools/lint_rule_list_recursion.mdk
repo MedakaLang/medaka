@@ -1,0 +1,75 @@
+-- lint rule rule-list-recursion: a two-clause recursion over a list that is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call the function.
+
+import frontend.ast.{Decl, Expr, Loc, Pat}
+import frontend.parser.{Positions(..)}
+import driver.diagnostics.{Severity(..)}
+import map as M
+import tools.lint_core.{
+  Category(..),
+  FileFacts(..),
+  Finding(..),
+  Fixability(..),
+  Ratchet(..),
+  Rule,
+  RuleMeta(..),
+  Scope(..),
+  StdlibIndex,
+  factDeclLocs,
+  mkRule,
+  noFix,
+}
+import tools.lint_list_shape.{libraryLoopOf}
+import tools.lint_shared.{
+  clauseTable,
+  dedupeNamesLoc,
+  ruleNameListRecursion,
+  topDefNameL,
+}
+
+export
+rule : Rule
+rule =
+  mkRule
+    RuleMeta {
+      name = ruleNameListRecursion,
+      summary =
+        "recursion over a list is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call it",
+      doc =
+        "A top-level function with one clause for the empty list and one for `x :: xs`, whose self-call changes nothing but the list, is a library function with its argument written into the body. The library's name says what the loop does before a reader has checked the recursion. The names found are `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` and `zipWith`; `map` is found where the element is a tuple or not used, and `rule-clause-map` finds the rest. `sum` with an expression for each element is `sum (map f xs)`.\n\nA function is not reported when its step clause matches only some elements, when the self-call changes another argument besides the list (except the one accumulator of a `fold`), when the tail is used outside the self-call, when a branch does two self-calls, or when the module itself defines the function that would be suggested. A local `go` is not looked at.\n\nBefore:\n  openGates _ [] = []\n  openGates rows (g :: gs)\n    | isClosed g rows = openGates rows gs\n    | otherwise = g :: openGates rows gs\nAfter:\n  openGates rows gs = filter (g => not (isClosed g rows)) gs",
+      category = Complexity,
+      scope = Universal,
+      ratchet = Gated,
+      defaultSeverity = SevWarning,
+      fixability = NotFixable,
+      needs = [],
+    }
+    ruleListRecursion
+    None
+
+ruleListRecursion : StdlibIndex ->
+  String ->
+  FileFacts ->
+  Positions ->
+  List Decl ->
+  List Finding
+ruleListRecursion _ _ facts _ prog =
+  let table = clauseTable prog
+  flatMap
+    (loopFinding table)
+    (dedupeNamesLoc (flatMap topDefNameL (factDeclLocs facts)))
+
+loopFinding : M.Map String (List (List Pat, Expr)) ->
+  (String, Option Loc) ->
+  List Finding
+loopFinding table (name, loc) = match libraryLoopOf name table
+  None => []
+  Some found => [
+    Finding {
+      rule = ruleNameListRecursion,
+      message =
+        "`\{name}` is `\{found}` written as a recursion. Call `\{found}`",
+      severity = SevWarning,
+      loc = loc,
+      fix = noFix,
+    },
+  ]
