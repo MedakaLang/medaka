@@ -8,13 +8,14 @@ import test.{expectAll, expectNone, expectTrue}
 
 import frontend.resolve.{buildEnv, userModuleId}
 import frontend.resolve_builtins.{builtinNames}
-import frontend.resolve_env.{Scope(..)}
+import frontend.resolve_env.{Env, Scope(..)}
 import frontend.resolve_suggest.{suggestNameFuzzy, suggestTypeFuzzy}
 import frontend.resolve_trust.{openGuard}
 
 -- Directly observes the #2800 claim: a freshly built `Env` carries no pool
 -- yet, and one fuzzy lookup materializes it.
 -- The environment of a user module that declares and imports nothing.
+emptyModuleEnv : Unit -> Env
 emptyModuleEnv () =
   buildEnv
     userModuleId
