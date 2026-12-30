@@ -73,7 +73,7 @@ for f in "$ROOT"/test/diff_fixtures/*.mdk; do
   want="$(cat "$golden")"
   # --types: preserve the full prelude+user scheme dump these goldens capture
   # (bare `check`, since audit #6, filters the dump down to the file's own
-  # bindings — see checkRoute in medaka_cli.mdk).
+  # bindings — see checkRoute in tools/check_verb.mdk).
   got="$(MEDAKA_ROOT="$ROOT" bound "$MEDAKA" check --types "$f" 2>/dev/null | strip_unit | LC_ALL=C sort)"
   if [ "$got" = "$want" ]; then pass=$((pass+1)); printf 'ok   check/%s\n' "$name"
   else fail=$((fail+1)); printf 'FAIL check/%s\n' "$name"
@@ -735,7 +735,7 @@ esac
 
 # ── version provenance (issue #74 W8) ─────────────────────────────────────
 # `--version`/`version` must print version + commit + build date, all from
-# ONE definition (compiler/driver/medaka_cli.mdk's `medakaVersionString`).
+# ONE definition (compiler/driver/version.mdk's `medakaVersionString`).
 # Pin the SHAPE only — "medaka <ver> (<parenthesized commit+date group>)" —
 # never the literal commit/date, which would break on every future commit.
 # Both invocation forms must produce the SAME line.

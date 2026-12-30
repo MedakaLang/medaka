@@ -594,7 +594,7 @@ promote_binary() {
 # Both fingerprints exclude `*_test.mdk`: a test sibling (compiler/types/registry_test.mdk
 # and peers) is never linked into the emitter or the CLI, so hashing one would make
 # editing a test rebuild the compiler and — because the baked FP_COMPILER is recomputed
-# at runtime — make every ./medaka invocation warn stale. medaka_cli.mdk's
+# at runtime — make every ./medaka invocation warn stale. staleness_guard.mdk's
 # `liveSourceFingerprint` carries the identical exclusion and the same `find -H` walk (a symlinked
 # `compiler/` or `stdlib/` is followed); the exclusion, `-H` and the sort must move together.
 # FORCE_EMITTER_REBUILD=1 overrides the FP_FULL skip regardless.
