@@ -156,7 +156,6 @@ fixtureNames = [
   "promissory-reader",
   "regex-literal",
   "rem-parity",
-  "renamed-twin",
   "reslice-in-loop",
   "self-shadow-extern",
   "shell-interpolation",
@@ -1020,7 +1019,5 @@ test "rule-eager-default: resultOrElse runs its default on an Err only" =
   ]
 
 test "rule-list-recursion fixture" = fixtureHolds "list-recursion"
-
-test "rule-renamed-twin fixture" = fixtureHolds "renamed-twin"
 
 test "rule-tuple-result fixture" = fixtureHolds "tuple-result"

@@ -408,7 +408,7 @@ nthArm : List CArm -> Int -> Option CArm
 -- the oracle the native backend is differenced against; sharing a helper with it
 -- would let one defect move both arms of the differential in step, which is the
 -- one failure mode the engine-agreement gates cannot see.
--- lint-disable-next-line rule-duplicate-body, rule-renamed-twin
+-- lint-disable-next-line rule-duplicate-body
 nthArm (a :: _) 0 = Some a
 nthArm (_ :: rest) n = nthArm rest (n - 1)
 nthArm [] _ = None

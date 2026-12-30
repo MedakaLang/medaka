@@ -70,7 +70,6 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-comment-provenance-id`](#rule-comment-provenance-id) | internal | style | gated | not-fixable | file |
 | [`rule-comment-stale-backtick`](#rule-comment-stale-backtick) | internal | style | gated | not-fixable | file |
 | [`rule-doctest-equals-true`](#rule-doctest-equals-true) | internal | style | gated | not-fixable | file |
-| [`rule-renamed-twin`](#rule-renamed-twin) | universal | complexity | gated | not-fixable | cross |
 
 ## rule-match-on-param
 
@@ -1009,22 +1008,4 @@ Before:
 After:
   -- > reverse [1, 2]
   -- [2, 1]
-```
-
-## rule-renamed-twin
-
-top-level function is another one with its local names changed. Keep one of them and call it
-
-Two top-level functions that differ only in the names of their parameters, their local bindings and themselves are one function written twice, and a fix to one leaves the other wrong. The functions they call have to be the same too, or twins of each other in turn, so a copy that renamed its helper as well is still found. Keep one function, export it from the lower of the two modules, and call it. When the types differ, the one kept takes a type variable where they differ.
-
-Two functions that read or update record fields are compared by their declared types as well, since a field belongs to one record. Functions of two projects are compared only when one of them is an exported stdlib function, which is then the one to call. A function whose body is data, or a string with names put in, is not reported: two of those may agree by chance. Bodies that agree in every name are `rule-duplicate-body`'s.
-
-```
-Before:
-  a.mdk: zipKeys (k :: ks) (v :: vs) = (k, v) :: zipKeys ks vs
-         zipKeys _ _ = []
-  b.mdk: pairUp (x :: xs) (y :: ys) = (x, y) :: pairUp xs ys
-         pairUp _ _ = []
-After:
-  one definition, imported where needed; here it is the stdlib's `list.zip`
 ```
