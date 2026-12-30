@@ -112,7 +112,7 @@ import backend.wasm_emit_switch.{
 import backend.wasm_emit_pattern.{
   bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
 }
-import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..), unitW}
+import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..)}
 import backend.wasm_emit_extern_strings.{stringExternW}
 import backend.wasm_emit_extern_scalars.{scalarExternW}
 import backend.wasm_emit_extern_host.{hostExternW, indexTrapW, messageTrapW}
@@ -2599,7 +2599,7 @@ litTestW prog _ _ = gapLP prog "ref-mode: unexpected literal switch head"
 (DUse false (UseGroup ("backend" "wasm_emit_dicts") ((mem "callSlotW" false) (mem "isDictRouteW" false) (mem "missesArity" false) (mem "routeWitnesses" false) (mem "slotArityW" false) (mem "slotFieldW" false) (mem "slotIndexW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_switch") ((mem "branchOrdMapW" false) (mem "conSwitchBodies" false) (mem "conSwitchOpen" false) (mem "conSwitchSlots" false) (mem "switchFieldOccs" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_pattern") ((mem "bindParamAliases" false) (mem "bindPatRef" false) (mem "clausePatCodeEnv" false) (mem "envBind" false) (mem "patTestBind" false))))
-(DUse false (UseGroup ("backend" "wasm_emit_extern_call") ((mem "ExternCallW" true) (mem "OperandW" true) (mem "unitW" false))))
+(DUse false (UseGroup ("backend" "wasm_emit_extern_call") ((mem "ExternCallW" true) (mem "OperandW" true))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_strings") ((mem "stringExternW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_scalars") ((mem "scalarExternW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_host") ((mem "hostExternW" false) (mem "indexTrapW" false) (mem "messageTrapW" false))))
@@ -2947,7 +2947,7 @@ litTestW prog _ _ = gapLP prog "ref-mode: unexpected literal switch head"
 (DUse false (UseGroup ("backend" "wasm_emit_dicts") ((mem "callSlotW" false) (mem "isDictRouteW" false) (mem "missesArity" false) (mem "routeWitnesses" false) (mem "slotArityW" false) (mem "slotFieldW" false) (mem "slotIndexW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_switch") ((mem "branchOrdMapW" false) (mem "conSwitchBodies" false) (mem "conSwitchOpen" false) (mem "conSwitchSlots" false) (mem "switchFieldOccs" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_pattern") ((mem "bindParamAliases" false) (mem "bindPatRef" false) (mem "clausePatCodeEnv" false) (mem "envBind" false) (mem "patTestBind" false))))
-(DUse false (UseGroup ("backend" "wasm_emit_extern_call") ((mem "ExternCallW" true) (mem "OperandW" true) (mem "unitW" false))))
+(DUse false (UseGroup ("backend" "wasm_emit_extern_call") ((mem "ExternCallW" true) (mem "OperandW" true))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_strings") ((mem "stringExternW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_scalars") ((mem "scalarExternW" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_extern_host") ((mem "hostExternW" false) (mem "indexTrapW" false) (mem "messageTrapW" false))))

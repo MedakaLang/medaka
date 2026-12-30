@@ -44,7 +44,7 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 --
 -- EXCLUDED (never mangled):
 --   • the ENTRY unit's `main` — the emitter emits it as `@main`, the program entry
---     point (llvm_emit.mdk `isFnBind (CBind "main" _ _) = False`); renaming it would
+--     point (llvm_emit_shapes.mdk `isFnBind (CBind "main" _ _) = False`); renaming it would
 --     lose the entry.  Only the entry unit (the LAST unit: the loader hands modules
 --     dependency-first) keeps the key `main` unrenamed.  Any other
 --     unit's `main` is an ordinary top-level name and mangles to `<mid>__main`, so it
@@ -57,7 +57,7 @@ import types.symbol_origins.{SymbolOrigins, emptyOrigins, addUnitOrigins}
 --   • interface/impl method names, dict names — they have their own naming in the
 --     emitter (impl keys), and are not DFunDef/DData binders this pass touches.
 --   • RESERVED constructors (Some/None/Ok/Err/Lt/Eq/Gt/True/False) — the
---     emitter gives these fixed reserved tags (llvm_emit.mdk `reservedTag`); mangling
+--     emitter gives these fixed reserved tags (llvm_emit_ctors.mdk `reservedTag`); mangling
 --     would lose the tag.  Excluded at the ctor-export step (`isReservedCtor`).
 --     `Cons`/`Nil` are not among them: source spells the built-in list `::`/`[]`, so
 --     a declared `Cons` or `Nil` is an ordinary constructor and is mangled, and the

@@ -484,7 +484,7 @@ warnTriple (p, s, ds) = (p, s, filterWarnings ds)
 -- with zero diagnostic. Re-parse the user's RAW entry decls here (located, so
 -- the parser's position state is this source's and an import-member loc points
 -- into this file) and block on either shape with a located ERROR before ever
--- reaching the emitter, as `run` and `build` do. (Mirrors driver/diagnostics.mdk's `mainEntryError`; the
+-- reaching the emitter, as `run` and `build` do. (Mirrors driver/main_shape.mdk's `mainEntryError`; the
 -- function-shape half is duplicated per this entry's F5 self-contained
 -- convention, the missing-`main` half is the driver's `missingMainDiag`.)
 -- `warnTriples` carries the (already error-filtered) warning diags per source

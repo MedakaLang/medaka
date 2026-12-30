@@ -1792,7 +1792,7 @@ findingLine f = "\{ppSeverity f.severity}: [\{f.rule}] \{f.message}"
 -- sees them and no rule can observe a directive.  Instead findings are produced
 -- FIRST by `lintProgram`, then FILTERED here using the lexer's out-of-band
 -- comment side channel (`collectComments src`).  The two lint entry points
--- (`compiler/driver/medaka_cli.mdk` report arm + this module's `lintToLines`,
+-- (`compiler/tools/lint_verb.mdk` report arm + this module's `lintToLines`,
 -- used by `compiler/entries/lint_main.mdk`) call `applySuppressions facts findings`
 -- right after `lintProgram`.  A finding's line comes from its `loc`; a finding
 -- without a `loc` can only be silenced by a whole-file directive.  A next-line

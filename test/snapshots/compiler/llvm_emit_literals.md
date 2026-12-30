@@ -158,7 +158,7 @@ hex2 : Int -> String
 hex2 b = hexDigit (b / 16) ++ hexDigit (b % 16)
 
 -- Uppercase `A`-`F`, matching LLVM's own textual convention for `\HH` string
--- escapes.  The WAT emitter's `hexDigitW` (backend/wasm_emit.mdk) is the same
+-- escapes.  The WAT emitter's `hexDigitW` (backend/wasm_emit_literals.mdk) is the same
 -- function over lowercase and stays separate on purpose: both grammars accept
 -- either case and assemble to identical bytes, but `wasm-tools print`
 -- normalizes escapes to lowercase, so only lowercase keeps emitted WAT equal to

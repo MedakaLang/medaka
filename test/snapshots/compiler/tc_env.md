@@ -3512,7 +3512,7 @@ ifaceMethodIdentPair origin (IfaceMethod mname _ _ _) =
 --
 -- `local` and `origin` are ALWAYS EQUAL here, so `reexportRenamed` never renames.
 -- The parser refuses `export import m as A` and `export import m.{a as b}`
--- (`compiler/frontend/parser.mdk:2369,2376`), so no program renames on re-export.  The
+-- (`compiler/frontend/parse_imports.mdk`), so no program renames on re-export.  The
 -- generality is kept (it costs one `filterList`, and it is the shape a future
 -- `export import … as …` would need) but it is dead today and must not be cited as
 -- behaviour.

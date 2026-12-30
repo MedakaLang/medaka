@@ -189,7 +189,7 @@ methodContextRow ifaceWord (IfaceMethod mname mty _ _) =
 -- ── constructor → DECLARED field type-head names (native backend, Gap E2) ────
 -- Per data-constructor name: the head type-name of each declared field, IN
 -- DECLARED ORDER (e.g. `Rect Float Float` → ("Rect", ["Float","Float"])).  The
--- LLVM emitter (`bindFields`) reads it to type a match-bound field VARIABLE from
+-- LLVM emitter reads it to type a match-bound field VARIABLE from
 -- the ctor's declared field type (an untyped field read as Int is integer arith
 -- on a boxed-Float word → SIGSEGV; Gap E2).  A field whose type is not a simple
 -- type-constructor head (polymorphic `TyVar`, applied/function/tuple types) maps

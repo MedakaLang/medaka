@@ -1624,7 +1624,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
 -- #2246: this is the multi-module `analyzeProject` path's ONLY producer of
 -- `mainSchemeRef`.  S-3 (#2234) made `mainShapeWarnings` pure — it now READS the ref
 -- rather than re-elaborating — which was correct for every caller that had a
--- producer, but `checkJsonFile`'s multi-module arm (driver/diagnostics.mdk) had NONE:
+-- producer, but `check --json` of several modules had NONE:
 -- `analyzeProject` → `checkChainReport` → here, and nothing on that chain wrote it.
 -- Both directions of that hole are pinned:
 --   * fresh process — the ref is `None`, `mainIsUnitNow` answers False on `None`,

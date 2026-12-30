@@ -889,7 +889,7 @@ ceSuperHead (Super { superHead = h, ... }) = h
 --
 -- NAMED, NOT A WILDCARD — this tree's documented convention for a closed
 -- sum like `TyConOrigin`, not a style preference of this block's.
--- `resolve.mdk:3783/3894/4087` and `originPhrase` (`typecheck.mdk`, pinned in
+-- The resolver (`resolve_*.mdk`) and `originPhrase` (`effect_rows.mdk`, pinned in
 -- origin-unresolved allow-list below) all enumerate `TyConOrigin`'s three
 -- inhabitants explicitly *"so a fourth inhabitant is made to show up"* at
 -- every match, rather than being silently absorbed by a wildcard — a

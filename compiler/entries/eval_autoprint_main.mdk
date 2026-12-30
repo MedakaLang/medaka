@@ -9,7 +9,7 @@ import types.capability_manifest.{EntryKey(..)}
 -- (driver/main_autoprint.mdk) that every verb applies to a bare VALUE `main`
 -- (`main = 1 + 2`) — the shape essentially every fixture in test/llvm_fixtures/
 -- and test/wasm/fixtures/ uses.  `medaka run` applies the same wrap
--- (`executedTrees` in driver/medaka_cli.mdk's run arms); this probe keeps the
+-- (`executedTrees` in driver/main_autoprint.mdk); this probe keeps the
 -- interpreter arm free of the CLI's check gate and argument handling.
 --
 -- Like every compiler/entries/*.mdk this is a probe driver — not compiled into the

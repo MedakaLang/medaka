@@ -931,7 +931,7 @@ standInModules standIns mods =
 -- directory (e.g. both compiler and stdlib).  Omitting them degrades to a
 -- bare loader `unknown module: X` with no hint that ROOT arguments are the
 -- fix.  Same gate + suffix convention as `loadErrorDiag`'s
--- `availableModulesHint` (compiler/driver/diagnostics.mdk); every other loader
+-- `availableModulesHint` (compiler/driver/loader.mdk); every other loader
 -- error (cycle / unreadable file) passes through unchanged.
 moduleLoadHint : LoadError -> String
 moduleLoadHint (e@(LoadUnknownModule _ _ _)) = stringConcat [

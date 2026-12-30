@@ -108,7 +108,7 @@ import backend.wasm_emit_switch.{
 import backend.wasm_emit_pattern.{
   bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
 }
-import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..), unitW}
+import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..)}
 import backend.wasm_emit_extern_strings.{stringExternW}
 import backend.wasm_emit_extern_scalars.{scalarExternW}
 import backend.wasm_emit_extern_host.{hostExternW, indexTrapW, messageTrapW}

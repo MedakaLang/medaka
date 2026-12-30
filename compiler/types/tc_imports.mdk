@@ -466,7 +466,7 @@ registerCachedRecord mctx o tyName key ri =
 -- because an IMPORTER can rename a re-exported member (`import r1.{pick as pk}` — an
 -- ordinary import with an as-alias on a name that happens to be re-exported).  A
 -- RE-EXPORT hop itself cannot rename: `export import u.{pick as pk}` is a hard parse
--- error (`parser.mdk:2379`), so that is not the motivating shape.  The qual tables are
+-- error (`frontend/parse_imports.mdk`), so that is not the motivating shape.  The qual tables are
 -- keyed `(definer, ORIGINAL exported name)`, so carrying only the definer would key them
 -- with the local spelling, MISS, and — via `hasImportDefiner` — read that miss as
 -- "genuinely unconstrained", silently dropping the callee's dict.  Both halves of the

@@ -99,7 +99,7 @@ entryPair (_ :: rest) = entryPair rest
 -- Find the top-level `main`'s param list among a module's decls (skipping @attr
 -- wrappers), so the caller can require an EMPTY param list (a value main — a
 -- function-shaped `main () =`/`main x =` is diagnosed instead, see
--- `mainEntryError` in driver/diagnostics.mdk, and is NEVER auto-printed).
+-- `mainEntryError` in driver/main_shape.mdk, and is NEVER auto-printed).
 findMainParams : List Decl -> Option (List Pat)
 findMainParams [] = None
 findMainParams ((DAttrib _ d) :: rest) = findMainParams (d :: rest)

@@ -709,7 +709,7 @@ tconBuiltin n = TCon n OriginBuiltin
 
 -- The builtin unsaturated tuple head (`__tupleN__`).  `OriginBuiltin` for the
 -- same reason and by the same authority as the parser's own
--- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parser.mdk:2132`) — the tuple
+-- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parse_types.mdk`) — the tuple
 -- heads sit beside `primitiveTypes` in resolve's `builtinNames`.
 tconTupleHead : Int -> Mono
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
@@ -2042,8 +2042,8 @@ matchStep (TyCon { tyConName = n, tyConOrigin = o }) m = match peelQual m
   TCon n2 o2 => if sameTyConHead n o n2 o2 then MOk else MFail
   -- #1110 ANSWER-PRESERVING, and it really does fire — the twin of `tupleSpine`'s
   -- rigid arm.  A real head is uppercase-initial OR one of the four reserved
-  -- `__tupleN__` tags (`tupleCtorTyName`, `compiler/frontend/parser.mdk:2137-2141`,
-  -- minted via `tyConBuiltin` at `:2131`), and `__tupleN__` is ALSO a legal rigid
+  -- `__tupleN__` tags (`tupleCtorTyName`, `compiler/frontend/parse_types.mdk`,
+  -- minted via `tyConBuiltin`), and `__tupleN__` is ALSO a legal rigid
   -- spelling: `scanAt` (`compiler/frontend/lex_scan.mdk`) admits a
   -- leading `_`, so `data Bad = Bad __tuple2__` binds a type PARAMETER and both
   -- rigid producers can mint `TRigid "__tuple2__"`.  Measured: without this arm

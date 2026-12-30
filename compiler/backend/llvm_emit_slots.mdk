@@ -323,8 +323,7 @@ implRoutesForDefine e name ent methRoutes implRoutes =
     (maxInt 0 (implReqCount e name ent - lengthS methRoutes))
     implRoutes
 
--- the first [n] routes ([] for n <= 0 or a shorter list) — the local `takeN` this
--- module's truncating callers need, with no new import.  Exact peer of wasm_emit's
+-- The first `n` routes ([] for n <= 0, all of a shorter list).  Exact peer of wasm_emit's
 -- `takeRoutesW`, which the wasm arm has used for the SAME truncation since #717
 -- (`emitMethodRef`'s RKey arm).  That arm's comment reads "Native gets away with it
 -- (LLVM cdecl silently ignores extra args)"; #1648 is the measurement that it does
