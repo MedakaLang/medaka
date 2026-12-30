@@ -1724,8 +1724,8 @@ returnRowE : ModuleCtx ->
 returnRowE mctx etbl tvs ty = match leadingRowE mctx etbl tvs ty
   Some (labels, tail, etbl2, tvs2, inner) =>
     let row = writtenRowE mctx etbl2 labels tail
-    let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
-    (row, etbl3, tvs3, under)
+    let under = underRowsE mctx labels tail etbl2 tvs2 inner
+    (row, under.stSigVars, under.stVars, under.stTy)
   None => (pureRow, etbl, tvs, ty)
 
 -- A written row is read in two places: before an arrow's result
@@ -1746,7 +1746,7 @@ leadingRowE mctx etbl tvs ty =
   if leadsWithRow
     mctx.mcCells.aliasTableRef.value
     ty then match aliasScopeE mctx etbl tvs ty
-    Some (etbl2, tvs2, rhs) => leadingRowE mctx etbl2 tvs2 rhs
+    Some scoped => leadingRowE mctx scoped.stSigVars scoped.stVars scoped.stTy
     None => None
   else
     None
@@ -1767,6 +1767,14 @@ leadsWithRow aliases ty =
         _ => False
     _ => False
 
+-- A written type with the scope it converts in: its row variables and
+-- authority binders, and the variable each written name has.
+data ScopedTy = ScopedTy {
+  stSigVars : SigVars,
+  stVars : List (String, Mono),
+  stTy : Ty,
+}
+
 -- What stands under the row a reader took, [outer] with the tail names
 -- [outerTail].  One row leads a result, so a second row under it
 -- (`<A> (<B> T)`, or `<A> N T` for an alias `N a = <B> a`) is on no arrow: its
@@ -1779,7 +1787,7 @@ underRowsE : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   Ty ->
-  (SigVars, List (String, Mono), Ty)
+  ScopedTy
 underRowsE mctx outer outerTail etbl0 tvs0 ty0 = go etbl0 tvs0 ty0
   where
     go etbl tvs ty = match leadingRowE mctx etbl tvs ty
@@ -1794,7 +1802,7 @@ underRowsE mctx outer outerTail etbl0 tvs0 ty0 = go etbl0 tvs0 ty0
               (shownRow place.rpScope etbl0 outer outerTail)
               (shownRow place.rpScope etbl2 labels tail))
         go etbl2 tvs2 inner
-      None => (etbl, tvs, ty)
+      None => ScopedTy { stSigVars = etbl, stVars = tvs, stTy = ty }
 
 -- A row written where neither reader stands: a type argument, a tuple's
 -- component, an arrow's domain, a field.  Nothing would carry its atoms, so it
@@ -1968,8 +1976,8 @@ fromAstTypeE mctx etbl tvs written =
   match leadingRowE mctx etbl tvs ty
     Some (labels, tail, etbl2, tvs2, inner) =>
       checkEffectAtoms mctx labels
-      let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx etbl3 tvs3 under
+      let under = underRowsE mctx labels tail etbl2 tvs2 inner
+      fromAstPartE mctx under.stSigVars under.stVars under.stTy
     None => fromAstPartE mctx etbl tvs ty
 
 -- A type in a place where no reader takes a row: everything under a type's
@@ -2341,8 +2349,8 @@ aliasPartE mctx etbl tvs use written =
     Some (labels, tail, etbl2, tvs2, inner) =>
       checkEffectAtoms mctx labels
       refuseStrayRow mctx (aliasPlace use) etbl2 labels tail
-      let (etbl3, tvs3, under) = underRowsE mctx labels tail etbl2 tvs2 inner
-      fromAstPartE mctx etbl3 tvs3 under
+      let under = underRowsE mctx labels tail etbl2 tvs2 inner
+      fromAstPartE mctx under.stSigVars under.stVars under.stTy
     None => fromAstPartE mctx etbl tvs rhs
 
 -- The scope an applied alias's right-hand side elaborates in: the caller's,
@@ -2391,7 +2399,7 @@ aliasScopeE : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   Ty ->
-  Option (SigVars, List (String, Mono), Ty)
+  Option ScopedTy
 aliasScopeE mctx etbl tvs ty =
   if isEmptyL mctx.mcCells.aliasTableRef.value.atRows then
     None
@@ -2402,7 +2410,11 @@ aliasScopeE mctx etbl tvs ty =
         Some (params, rhs) if listLen params == listLen args =>
           let use = aliasUseOf mctx etbl key n loc params args
           let (etbl2, tvs2) = aliasArgScope mctx etbl tvs key use params args
-          Some (etbl2, tvs2, locateTyAt loc rhs)
+          Some ScopedTy {
+            stSigVars = etbl2,
+            stVars = tvs2,
+            stTy = locateTyAt loc rhs,
+          }
         _ => None
     _ => None
 
