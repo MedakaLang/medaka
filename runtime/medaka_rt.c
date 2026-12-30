@@ -6696,10 +6696,13 @@ static const char *mdk_confine_failed(const char *what) {
 static int mdk_confine_rule_held(int fd, uint64_t rights);
 
 /* With MEDAKA_CONFINE_RULES=1 in the environment, one line on standard error
- * for each rule the profile asks the kernel for: what it lets through and
- * the path it is on.  The words are the rights asked for, before the kernel
- * drops the ones its version does not know, so a test reads the same line on
- * every kernel.  A rule on a file holds only what a file can be given. */
+ * for each rule the profile asks the kernel for by a path: what it lets
+ * through and the path it is on.  The rule on a held run's temporary
+ * directory is asked for by its descriptor and is not said.  The words are
+ * the rights asked for, before the kernel drops the ones its version does not
+ * know, so a test reads the same line on every kernel.  A rule on a file
+ * holds only what a file can be given.  The lines are said as the rules are
+ * made, which is before the kernel takes the profile. */
 static void mdk_confine_say(const char *path, int fd, uint64_t rights) {
   static int asked = -1;
   static const struct { uint64_t bits; const char *word; } words[] = {

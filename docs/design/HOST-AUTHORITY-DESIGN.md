@@ -530,8 +530,10 @@ the unit store's key.
   with neither writes no temporary file its own bounds do not judge, and a
   directory costs a second process for the life of the run.
 - *Listing the rules:* `MEDAKA_CONFINE_RULES=1` in the environment makes the
-  profile say each file rule it asks the kernel for, on standard error
-  (`mdk_confine_say`; `docs/ops/TOOLING-REFERENCE.md`). A test can then pin
+  profile say each file rule it asks the kernel for, on standard error, but
+  the one on a held run's temporary directory
+  (`mdk_confine_say`; `docs/ops/TOOLING-REFERENCE.md`). The lines are what
+  the profile asks for, said before the kernel takes it. A test can then pin
   which directory an element is ruled on without starting a program that
   tries what the rule should refuse.
 - *Off switches:* `medaka build --no-confine`, and `MEDAKA_CONFINE=off` in

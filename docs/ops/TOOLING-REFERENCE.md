@@ -363,8 +363,11 @@ medaka: rule: list write remove make at /srv/app/out
 - The first lines are the system's own programs, libraries and devices,
   which every held program is given. The rule on a held run's temporary
   directory is not listed.
-- Nothing is said where no profile is installed (`MEDAKA_CONFINE=off`, a
-  system that cannot hold the program).
+- The lines say what the profile asks for, and are said before the kernel
+  takes it. Nothing is said where no profile is made (`MEDAKA_CONFINE=off`,
+  a system that cannot hold the program). A program that is refused its
+  profile after the rules are made, as the seventeenth inside sixteen is, has
+  said them.
 
 `test/exec_bound_test.mdk` reads these lines to pin which directory a
 pattern is ruled on.
