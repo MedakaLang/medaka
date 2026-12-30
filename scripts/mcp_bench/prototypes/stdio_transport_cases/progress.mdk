@@ -1,4 +1,5 @@
-import async.{run, spawn, sleep, liftIO, yield}
+import async.{run, sleep, liftIO, yield}
+import async.scope.{Scope, scope}
 import array.{fromList}
 import bytes as B
 import time.duration.{millis}
@@ -50,15 +51,16 @@ main = match acquire ()
     let canceller =
       deferThen (sleep (millis 20)) (_ => CancelToken.cancel parkedToken)
     match (run
-      (deferThen (spawn canceller) (_ =>
-        readUntil lease 16 future parkedToken)))
+      (scope (owner => deferThen (Scope.spawn owner canceller) (_ =>
+        readUntil lease 16 future parkedToken))))
       Ok ReadCancelled => ()
       _ => panic "parked cancel"
     transportStageRaw 10
     let reader = readUntil lease 16 future CancelToken.never
     let peer =
       deferThen (sleep (millis 20)) (_ => liftIO (_ => transportStageRaw 11))
-    let result = run (deferThen (spawn peer) (_ => reader))
+    let result =
+      run (scope (owner => deferThen (Scope.spawn owner peer) (_ => reader)))
     match result
       Ok (Read chunk) =>
         match run (writeUntil lease chunk future CancelToken.never)
@@ -80,8 +82,8 @@ main = match acquire ()
           (millis 0)) (_ => deferThen yield (_ => liftIO (_ =>
           transportStageRaw 13)))
         match (run
-          (deferThen (spawn peerWrite) (_ =>
-            writeUntil lease suffix future CancelToken.never)))
+          (scope (owner => deferThen (Scope.spawn owner peerWrite) (_ =>
+            writeUntil lease suffix future CancelToken.never))))
           Ok (Written n) => require (n == B.length suffix) "short resume"
           _ => panic "resume failed"
       _ => panic "write did not time out"
@@ -90,8 +92,8 @@ main = match acquire ()
     let stopWriter =
       deferThen (sleep (millis 20)) (_ => CancelToken.cancel writeToken)
     match (run
-      (deferThen (spawn stopWriter) (_ =>
-        writeUntil lease bytes future writeToken)))
+      (scope (owner => deferThen (Scope.spawn owner stopWriter) (_ =>
+        writeUntil lease bytes future writeToken))))
       Ok (WriteCancelled count) =>
         require
           (count > 0 && count < B.length bytes)
@@ -109,8 +111,8 @@ main = match acquire ()
       transportStageRaw 15)))
     let failedCount =
       match (run
-        (deferThen (spawn closePeer) (_ =>
-          writeUntil lease bytes future CancelToken.never)))
+        (scope (owner => deferThen (Scope.spawn owner closePeer) (_ =>
+          writeUntil lease bytes future CancelToken.never))))
         Err (_, count) =>
           transportStageRaw (300000 + count)
           count

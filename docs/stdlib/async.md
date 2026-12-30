@@ -20,21 +20,20 @@ others: it hands its body a `Scope`, the operations of `async.scope`
 start a task through it, and the scope ends only when those tasks have,
 cancelling them when it is cancelled. `await` waits for the value of
 such a task, `race` runs several tasks for the value of the first to
-finish, and `concurrent`
-runs a list of tasks and collects their results in input order.
-`concurrentAtMost` does the same with a limit on how many of the tasks
-run at once. A `Semaphore` made with `newSemaphore` limits the same way
-for tasks that wait for each other: each takes a permit with
-`withPermit` only around its own work.
+finish, and `concurrent` runs a list of tasks and collects their
+results in input order. `concurrentAtMost` does the same with a limit
+on how many of the tasks run at once. A `Semaphore` made with
+`newSemaphore` limits the same way for tasks that wait for each other:
+each takes a permit with `withPermit` only around its own work.
 
 `timeout` runs a task for at most a duration, and `until` runs one
 until a wait is satisfied. A task they end early is cancelled, and with
 it the tasks of the scopes it opened: each stops where it next waits or
-yields, and the code after that point does not run. `bracket` and `finally` hold
-what has to happen either way, such as closing a connection, and
-`onCancel` what has to be undone only then. A task cannot tell that it
-is being cancelled, and cannot go on afterwards: one that should be
-asked to stop and decide for itself takes a token of
+yields, and the code after that point does not run. `bracket` and
+`finally` hold what has to happen either way, such as closing a
+connection, and `onCancel` what has to be undone only then. A task
+cannot tell that it is being cancelled, and cannot go on afterwards:
+one that should be asked to stop and decide for itself takes a token of
 `async.cancel_token` instead.
 
 `run` returns once the program has finished, which is after every task
@@ -521,12 +520,13 @@ until trigger task
 Runs `task` until `trigger` is satisfied.
 
 Once the trigger is satisfied, the task is cancelled, and with it the
-tasks of the scopes opened inside. The answer is `None` when one of them was cut short by that, and comes
-after the last of them has ended. It is `Some` with the task's value
-when all of them ran to their end. A task that a scope inside cancelled
-itself, with `Scope.cancel` or as the loser of a `race`, does not make
-the answer `None`. A task started inside through a `Scope` from outside
-belongs to that scope, and not to the `until`.
+tasks of the scopes opened inside. The answer is `None` when one of
+them was cut short by that, and comes after the last of them has ended.
+It is `Some` with the task's value when all of them ran to their end. A
+task that a scope inside cancelled itself, with `Scope.cancel` or as
+the loser of a `race`, does not make the answer `None`. A task started
+inside through a `Scope` from outside belongs to that scope, and not to
+the `until`.
 
 A cancelled task ends at the next operation that can wait: a `sleep`, an
 `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
@@ -707,11 +707,11 @@ Runs `use` on what `acquire` answers, and `release` on it afterwards.
 cancelled inside `use`. It is not cancelled itself, nor are the tasks of
 a scope it opens, and it may wait. A task it starts through a `Scope`
 from outside is that scope's, and is cancelled when that scope is. When
-the task is cancelled, the first step of
-`release` runs in that same turn, with no other task in between, so a
-release that only has to undo a registration does it in one `liftIO`
-step; a release around this one starts in the turn this one ends. A
-release that should not wait for long takes a `timeout` of its own.
+the task is cancelled, the first step of `release` runs in that same
+turn, with no other task in between, so a release that only has to undo
+a registration does it in one `liftIO` step; a release around this one
+starts in the turn this one ends. A release that should not wait for
+long takes a `timeout` of its own.
 
 A task that `use` started through a scope it opened is cancelled with
 it, so a `release` that waits for such a task reads it with
@@ -772,9 +772,9 @@ follows a shielded step can use its value. A loop that does nothing but
 shielded work reaches no such operation and is never cancelled: give it
 a `checkpoint`. The tasks of a scope opened inside are shielded with
 it; a task started inside through a `Scope` from outside is that
-scope's, and is not. A shielded
-task that waits for long holds up the `timeout` or `until` that is
-trying to end, so shield only what must not be cut in two.
+scope's, and is not. A shielded task that waits for long holds up the
+`timeout` or `until` that is trying to end, so shield only what must
+not be cut in two.
 
 A task started outside the shield may be cancelled while the shielded
 one runs, so read it with `async.task.join`: `await` panics on a task

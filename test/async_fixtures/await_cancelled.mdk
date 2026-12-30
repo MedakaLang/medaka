@@ -1,0 +1,26 @@
+-- A task is cancelled before it has a value, and the task that started it,
+-- which is not cancelled, awaits it.  There is no value to answer, so the
+-- `await` is a coded panic: `async.task.join` is the read that answers `None`.
+-- Compute-only, and graded under `medaka run` for its exit status and the
+-- stderr line.
+import async.{Async, await, awaitAny, liftIO, newEvent, run, waitEvent}
+import async.scope.{Scope, scope}
+
+-- Parks on an event nothing sets, so it has no value when it is cancelled.
+parked : Async <Stdout> Int
+parked = defer
+  never <- liftIO (_ => newEvent ())
+  awaitAny [waitEvent never]
+  deferPure 1
+
+awaited : Async <Stdout> Int
+awaited = scope (owner => defer
+  task <- Scope.spawnTask owner parked
+  Scope.cancel owner
+  await task)
+
+main : <Stdout> Unit
+main =
+  putStrLn "start"
+  let n = run awaited
+  putStrLn "the await answered \{intToString n}"

@@ -138,7 +138,9 @@ still asleep, and the scope did not end there. When a call of `scope` answers,
 no task started through its handle is running any more, so a task cannot
 outlive the scope it belongs to. There is no other way to start a task. A
 function that starts a task and returns while the task goes on takes the
-`Scope` of its caller as an argument and starts the task through that.
+`Scope` of its caller as an argument and starts the task through that. A
+service that already passes a record of its state to such functions keeps the
+`Scope` in that record.
 
 ## Getting results back
 
@@ -511,7 +513,9 @@ None
 `concurrent` that started them. No task of a scope opened inside a `timeout` is
 still running when it answers. The answer is `None` whenever something inside
 was stopped that way, even if the task `timeout` was given already had its
-value: a `Some` means that everything inside ran to its end.
+value: a `Some` means that the `timeout` cut nothing short. What a scope inside
+cancelled itself does not count, as the sections on `Scope.cancel` and `race`
+below show.
 
 ## Stopping on something other than the clock
 

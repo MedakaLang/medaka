@@ -105,7 +105,7 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 13
+declaredFixtureCount = 14
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
@@ -124,9 +124,14 @@ deadlockFixture : String
 deadlockFixture = "async_deadlock"
 
 -- | Fixtures graded under `medaka run` alone, each with the line its stderr
--- must hold: a scope's rules, which are the library's and not an engine's.
+-- must hold: the rules of a scope and of its tasks, which are the library's
+-- and not an engine's.
 scopeRoster : List (String, String)
 scopeRoster = [
+  (
+    "await_cancelled",
+    "runtime error [E-PANIC]: async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task",
+  ),
   (
     "scope_cut_spawn",
     "runtime error [E-PANIC]: async: a task was spawned through a scope that has ended",
@@ -154,7 +159,7 @@ roster : List String
 roster =
   exitZeroRoster ++ [deadlockFixture] ++ map fst scopeRoster ++ ioPollTrapRoster
 
-test "diff_async: exactly 13 fixtures on disk, matching the roster" =
+test "diff_async: exactly 14 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found

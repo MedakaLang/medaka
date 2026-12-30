@@ -91,8 +91,9 @@ export data Supervisor = Supervisor {
 
 {- | A supervisor with no workers yet.
 
-   Its workers' tasks are started through `owner`, which therefore ends only
-   after `close`. -}
+   Its workers' tasks are started through `owner`, so once a worker has
+   started, `owner` ends only after the worker is stopped, as `close` stops
+   them all. -}
 export
 newSupervisor : Scope -> Config -> Async e Supervisor
 newSupervisor owner config = defer

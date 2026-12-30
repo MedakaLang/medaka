@@ -333,6 +333,51 @@ test "Scope.cancel ends the tasks of a scope under shield" =
           deferPure 7)))
   expectEqual (7, ["task released"]) (got, !log)
 
+-- A task that takes its time, and says whether it finished or was cut short:
+-- "outside released" alone is a task that was cancelled.
+outsider : Ref (List String) -> Async e Unit
+outsider log =
+  finally
+    (deferThen (yields 40) (_ => note log "outside finished"))
+    (note log "outside released")
+
+test "a task started inside an until through a scope from outside is not cut with the until" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        got <- cutAfter 6 (defer
+          Scope.spawn owner (outsider log)
+          forever ()
+          deferPure 7)
+        note log "region answered"
+        deferPure got))
+  expectEqual
+    (None, ["region answered", "outside finished", "outside released"])
+    (got, reverse !log)
+
+test "a task started under a shield through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        shield (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
+
+test "a task started in a finalizer through a scope from outside is cancelled with that scope" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        finally (deferPure ()) (Scope.spawn owner (outsider log))
+        idle 2
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["outside released"]) (got, reverse !log)
+
 -- A task that takes something, holds it through `work`, and takes five
 -- steps to give it back.
 holder : Ref (List String) -> Int -> Async e Unit -> Async e Unit

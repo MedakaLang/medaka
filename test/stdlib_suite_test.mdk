@@ -165,7 +165,7 @@ suites = [
   ("async/deadline", (5, VmAndNative)),
   ("async/deadline_test", (11, VmAndNative)),
   ("async/scope", (4, VmAndNative)),
-  ("async/scope_test", (26, VmAndNative)),
+  ("async/scope_test", (29, VmAndNative)),
   ("async/task", (2, VmAndNative)),
   ("async/task_test", (8, VmAndNative)),
   ("async_cancel_test", (66, VmAndNative)),
@@ -630,7 +630,7 @@ test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
 test "stdlib/async/scope.mdk executed >= 4 assertions" =
   floorExpectation "async/scope"
 
-test "stdlib/async/scope_test.mdk executed >= 26 assertions" =
+test "stdlib/async/scope_test.mdk executed >= 29 assertions" =
   floorExpectation "async/scope_test"
 
 test "stdlib/async/task.mdk executed >= 2 assertions" =
