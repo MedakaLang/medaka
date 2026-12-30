@@ -306,6 +306,22 @@ runs `body` with a new private directory under `TMPDIR` (or `/tmp`) and removes 
 and everything in it afterwards; `removeTree path` removes a path of your own the
 same way and never follows a link.
 
+A walk reads within the tree its root's grant names, and its type says so:
+`walkFiles "tree"` performs `FileRead "tree/*"`, and each path it returns can
+be read under that same grant. So a function that walks one tree and reads
+what it finds can be given a row that names the tree,
+`<FileRead "tree/*">`, and a policy that grants `tree/*` is enough to run
+it. Under such a grant a link that leads out of the tree is an entry the walk
+cannot read: an `Err` from `walkFiles`, one of the problems from
+`walkFilesLenient`. So is a link whose target climbs above the tree to come
+back into it or is written as an absolute path, and an entry more than 127
+directories down. A root written as a literal is such a grant even in a
+script that declares no row. A root built from a literal and a text read at
+run time, `"tree/\{name}"`, is held to the part the checker sees, `tree`. A
+root with no literal part, such as one read from the arguments, has no
+bound, and its walk follows links. Write the root without a `/` at its end:
+each path is the root, a `/` and the path below it.
+
 `fs.readLines` is used to count lines rather than `string.lines`: see
 [Line counts](#line-counts) below.
 
@@ -858,7 +874,7 @@ are also the prelude's list functions, so import the module under a name
 
 ```medaka
 import fs as F
-import fs.{walkDir}
+import fs.{listDir}
 import list.{sortOn, tally}
 import path.{basename}
 import string as S
@@ -880,7 +896,7 @@ main =
   println (debug (fold (+) 0 [1, 2, 3]))
   println (debug (any (> 2) [1, 2, 3]))
   println (debug (F.isFile "no-such-file"))
-  println (debug (walkDir "no-such-dir"))
+  println (debug (listDir "no-such-dir"))
 ```
 
 ```medaka-expect

@@ -678,33 +678,56 @@ Err NotADirectory
 ### `walkDir`
 
 ```
-walkDir : String -> <FileRead> Result IoError (List String)
+walkDir : (root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))
 walkDir root
 ```
 
 Every path under a directory, files and subdirectories both, depth
 first.
 
-Each result is the full path, joined onto `root`. `Err` on the first
-directory that cannot be read or entry that cannot be examined. The
-error's subject is the path that failed.
+Each result is `root`, a `/` and the path below it, so a root is written
+without a trailing `/`. `Err` on the first directory that cannot be read
+or entry that cannot be examined. The error's subject is the path that
+failed.
+
+The walk reads within the bound the checker knows for `root`. Its row is
+`FileRead root` and each result carries that bound, so a program granted
+`"src/*"` can call `walkDir "src"` and read what it lists. For a root
+written as a literal the bound is the tree under it, whether or not a
+signature names it. For a root built from a literal and a text read at
+run time, such as `"src/\{name}"`, it is the tree under the part the
+checker sees, `src`, so a link from one directory of `src` into another
+is followed. The walk is held to that tree as every bounded file call
+is. A symbolic link whose target climbs above the tree, even to come
+back into it, or is written as an absolute path, is an entry that cannot
+be examined (`io_error.NotCapable`), and an entry more than 127
+directories below the top of the tree is `io_error.InvalidInput`
+(`ENAMETOOLONG`). A root the checker knows no bound for, such as a
+`String` read from the arguments, makes the row the whole `FileRead`:
+links are followed, and the limit of 127 does not apply.
 
 ### `walkFiles`
 
 ```
-walkFiles : String -> <FileRead> Result IoError (List String)
+walkFiles : (root : String @FileRead*) -> <FileRead root> Result IoError (List (String @root))
 walkFiles root
 ```
 
 Every regular file under `root`, in plain string order.
 
-Each result is the full path, joined onto `root`; directories are not
+Each result is `root`, a `/` and the path below it; directories are not
 listed, and `Ok []` means there are no files. `Err` on the first
 directory that cannot be read or entry that cannot be examined. The order
 does not depend on the host's `listDir` order, so the result is stable.
 Symbolic links are followed through `stat`, as `walkDir` does, so a link
 to a directory is walked and a link loop reports an `Err`. An error's
 subject is the path that failed.
+
+The row is `FileRead root` and each result carries that bound, as for
+`walkDir`, which says which tree a walk is held to and what it refuses
+there: a link that leads out of the tree is an `Err`
+(`io_error.NotCapable`), and a root with no bound of its own is the whole
+label.
 
 A working tree can hold two kinds of entry that cannot be examined. A
 dangling link is one, which an editor leaves as a lock file. An entry whose
@@ -722,20 +745,22 @@ Err NotFound
 ### `walkFilesSkipping`
 
 ```
-walkFilesSkipping : (String -> <e> Bool) -> String -> <FileRead | e> Result IoError (List String)
+walkFilesSkipping : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> Result IoError (List (String @root))
 walkFilesSkipping skip root
 ```
 
 `walkFiles`, but a directory whose path satisfies `skip` is not entered.
 
 The path the predicate sees is the one `walkFiles` would report for that
-directory, joined onto `root`. `root` itself is never tested, so a
-predicate that holds for it still walks it.
+directory. `root` itself is never tested, so a predicate that holds for it
+still walks it.
 An `Err` has the shape `walkFiles` gives it.
 
 `skip` may perform effects of its own. It is asked once for each directory
 the walk reaches, in the order the host lists a directory's entries, which
-is not the sorted order of the result.
+is not the sorted order of the result. The path it is given is a plain
+`String`, so a `skip` that reads the directory it is asked about puts the
+whole `FileRead` in the walk's row.
 
 ```medaka
 > mapErr (e => e.kind) (walkFilesSkipping (_ => True) "stdlib/no-such-walk-doctest-dir")
@@ -745,14 +770,14 @@ Err NotFound
 ### `walkFilesLenient`
 
 ```
-walkFilesLenient : String -> <FileRead> (List String, List IoError)
+walkFilesLenient : (root : String @FileRead*) -> <FileRead root> (List (String @root), List IoError)
 walkFilesLenient root
 ```
 
 `walkFiles` for a tree that may hold entries it cannot read: the regular
 files under `root`, and an error for each entry that could not be read.
 
-The files are listed as `walkFiles` lists them, each joined onto `root` and
+The files are listed as `walkFiles` lists them, each under `root` and
 in the same order. Each error is the one `walkFiles` would have stopped
 with, its subject the path that failed, and the errors are in walk order. A
 directory that cannot be read, an entry that cannot be examined and a
@@ -763,6 +788,11 @@ file. A symbolic link to a directory is neither listed nor entered, so a
 link that points at its own parent cannot trap the walk. A `root` that
 cannot be read gives no files and one error.
 
+The row is `FileRead root` and each file carries that bound, as for
+`walkDir`. A link that leads out of the tree the walk is held to, to a
+file or to a directory, is one of the errors (`io_error.NotCapable`), not
+a file, and so is each other entry `walkDir` says a held walk refuses.
+
 ```medaka
 > map (e => e.kind) (snd (walkFilesLenient "stdlib/no-such-walk-doctest-dir"))
 [NotFound]
@@ -771,13 +801,13 @@ cannot be read gives no files and one error.
 ### `walkFilesLenientSkipping`
 
 ```
-walkFilesLenientSkipping : (String -> <e> Bool) -> String -> <FileRead | e> (List String, List IoError)
+walkFilesLenientSkipping : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root), List IoError)
 walkFilesLenientSkipping skip root
 ```
 
 `walkFilesLenient`, but a directory whose path satisfies `skip` is not
 entered, as `walkFilesSkipping` skips one: the predicate sees the path
-joined onto `root`, and `root` itself is never tested. A skipped
+the walk would report, and `root` itself is never tested. A skipped
 directory adds no files and no errors.
 
 ```medaka
@@ -788,7 +818,7 @@ directory adds no files and no errors.
 ### `walkTree`
 
 ```
-walkTree : (String -> <e> Bool) -> String -> <FileRead | e> (List (String, FileKind), List IoError)
+walkTree : (String -> <e> Bool) -> (root : String @FileRead*) -> <FileRead root | e> (List (String @root, FileKind), List IoError)
 walkTree keep root
 ```
 
@@ -796,14 +826,15 @@ Every entry under `root` with its `FileKind`, and an error for each part
 of the tree that could not be read.
 
 The entries come in the order `walkFilesLenient` lists files: sorted as
-`walkFiles` sorts, a directory ahead of its contents, each path joined onto
-`root`. `root` itself is not listed. A kind is judged as `entryKind` judges
+`walkFiles` sorts, a directory ahead of its contents, each path `root`, a
+`/` and the path below it. `root` itself is not listed. A kind is judged as
+`entryKind` judges
 it, without following a link. A directory is listed and then entered. A
 symbolic link is listed and never followed, whatever it points at, so a
 dangling link is a listed `SymbolicLink`, not a problem, and a link to its
 own parent cannot trap the walk.
 
-`keep` sees each entry's joined path before the entry is examined, and
+`keep` sees each entry's path before the entry is examined, and
 `root` is never tested. An entry that `keep` refuses is not listed, not
 examined and not entered, and it adds no problem. `keep` may perform
 effects of its own, and is asked once for each entry, in the order the host
@@ -811,9 +842,14 @@ lists a directory's entries.
 
 An error is an entry that could not be examined, a directory that could not
 be read, or a `root` that cannot be read, which gives no entries and one
-error. Its subject is the path as the walk joined it onto the root. An entry
+error. Its subject is the path as the walk spelled it. An entry
 whose name is not UTF-8 is `io_error.InvalidData`. The errors are in walk
 order.
+
+The row is `FileRead root` and each path carries that bound, as for
+`walkDir`. No link is followed, so a link that leads out of the tree the
+walk is held to is listed like any other. An entry deeper than a held
+walk goes is one of the errors.
 
 ```medaka
 > fst (walkTree (_ => True) "stdlib/no-such-walk-doctest-dir")
