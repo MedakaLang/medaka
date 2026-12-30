@@ -311,7 +311,7 @@ runStaged on targetPath rsrc csrc tsrc =
   if isEmpty (resolvedErrors resolved) then
     let facts =
       withSymbolOrigins origins (factsWithEvidence evTable externFacts)
-    backendStages on targetPath declsOp rDecls outputs facts input live
+    backendStages on targetPath declsOp rDecls facts input live
   -- fmt: the whole comment-preserving format pass (collectComments +
   -- parseWithPositions + formatParsed).  Profiled because it was NOT before, and
   -- an unprofiled pass is where a quadratic hides: the comment side-channel's
@@ -365,12 +365,11 @@ backendStages : Bool ->
   String ->
   String ->
   List Decl ->
-  DriveOutputs ->
   ProgramFacts ->
   EmitInput ->
   List Decl ->
   <IO> Unit
-backendStages on targetPath declsOp rDecls outputs facts input live =
+backendStages on targetPath declsOp rDecls facts input live =
   let tLw0 = now ()
   let aLw0 = allocSnap ()
   let oLw0 = opSnap ()
@@ -408,26 +407,18 @@ backendStages on targetPath declsOp rDecls outputs facts input live =
   -- only, never assembled/run), and is opt-in via MEDAKA_PERF_WASM (see
   -- `wasmStage` below) because it is ~10x slower than llvm_emit on identical
   -- input. Full backend-divergence spec: `docs/spec/WASM-SEMANTICS.md` §6.
-  wasmStage on (perfWasmEnabled ()) outputs rDecls live cprog declsOp
+  if perfWasmEnabled () then wasmStage on rDecls live cprog declsOp
 
--- The `wasm-emit` stage, which runs only when the second argument is True.
+-- The `wasm-emit` stage, which its caller runs only under `MEDAKA_PERF_WASM`.
 --
--- The switch is a clause and not a guard on `emitPhaseAO`: an argument is
+-- The switch is at the call and not a guard on `emitPhaseAO`: an argument is
 -- evaluated before the call, so `wasmText cprog` passed to anything would run
 -- whether or not its row is printed.  The caller has forced every argument for an
 -- earlier stage.
 --
 -- The indexes built here are read by this stage alone and are outside its timer.
-wasmStage : Bool ->
-  Bool ->
-  DriveOutputs ->
-  List Decl ->
-  List Decl ->
-  CProgram ->
-  String ->
-  <IO> Unit
-wasmStage _ False _ _ _ _ _ = ()
-wasmStage on True _outputs runtimeDecls live cprog declsOp =
+wasmStage : Bool -> List Decl -> List Decl -> CProgram -> String -> <IO> Unit
+wasmStage on runtimeDecls live cprog declsOp =
   let input =
     makeWasmEmitInput
       RawUnchecked

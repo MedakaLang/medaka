@@ -162,10 +162,4 @@ codemodFaultLine _ file (KeptAsWritten line) =
 emitCodemodWarns : (List Decl -> List String) -> String -> String -> <IO> Unit
 emitCodemodWarns warnFn file src =
   let (decls, _) = parseWithPositions src
-  emitWarnLines file (warnFn decls)
-
-emitWarnLines : String -> List String -> <IO> Unit
-emitWarnLines _ [] = ()
-emitWarnLines file (w :: ws) =
-  ePutStrLn "\{file}: warning: \{w}"
-  emitWarnLines file ws
+  each (w => ePutStrLn "\{file}: warning: \{w}") (warnFn decls)

@@ -314,7 +314,7 @@ cjGraphParts : String ->
   <IO> (CheckJson, Bool)
 cjGraphParts target stdlibDir mods results =
   let hasErr = anyErrorIn results
-  let mainWarns = match (hasErr, lastDecls mods)
+  let mainWarns = match (hasErr, map snd (last mods))
     (False, Some edecls) => mainShapeWarnings [] [] [] edecls
     _ => []
   let triples = map readDiagSrc results
@@ -322,12 +322,6 @@ cjGraphParts target stdlibDir mods results =
   let relTriples = map (relDiagTriple root) triples
   let entryKey = relDiagPath root target
   (CjParts entryKey (cjFoldIntoFile entryKey mainWarns relTriples), hasErr)
-
--- The entry of a loaded graph is its last module.
-lastDecls : List (String, List Decl) -> Option (List Decl)
-lastDecls [] = None
-lastDecls [(_, ds)] = Some ds
-lastDecls (_ :: rest) = lastDecls rest
 
 -- The envelope of a failed load, for an entry that parses.  A parse error of an
 -- imported module is under that module's file and rendered against its source.

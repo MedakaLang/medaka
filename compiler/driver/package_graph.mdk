@@ -1370,12 +1370,8 @@ present : LineFact -> Bool
 present lf = lf.lfOnDisk == ADirectory
 
 lineTargets : List LineFact -> List (String, String)
-lineTargets [] = []
-lineTargets (lf :: rest) =
-  if present lf then
-    (lf.lfCanon, lf.lfLine.dlRoot) :: lineTargets rest
-  else
-    lineTargets rest
+lineTargets lines =
+  map (lf => (lf.lfCanon, lf.lfLine.dlRoot)) (filter present lines)
 
 -- The top-level module or directory named [name] in the declaring package's
 -- directory [dir], else in the root package's directory [rootDir], else in the

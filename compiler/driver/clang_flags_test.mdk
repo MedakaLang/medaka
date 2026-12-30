@@ -1,6 +1,7 @@
 import test.{expectAll, expectEqual, fail}
 import driver.clang_flags.{
-  profileClang, lldBeside, plainLinkFlags, BuildProfile(..), ltoCacheFlags
+  profileClang, lldBeside, plainLinkFlags, LinkerChoice(..), BuildProfile(..),
+  ltoCacheFlags
 }
 import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import driver.cc_version.{installedDir}
@@ -76,8 +77,10 @@ test "a link with no lld, no LTO, no object cache or a comma in the cache path k
 
 test "a link that is not ThinLTO's takes lld when one stands beside clang, off Darwin, unless the system's is asked for" = expectAll
   [
-    expectEqual ["-fuse-ld=lld"] (plainLinkFlags False True (_ => False)),
-    expectEqual [] (plainLinkFlags True True (_ => False)),
-    expectEqual [] (plainLinkFlags False False (_ => False)),
-    expectEqual [] (plainLinkFlags False True (_ => True)),
+    expectEqual
+      ["-fuse-ld=lld"]
+      (plainLinkFlags LldWhereBeside True (_ => False)),
+    expectEqual [] (plainLinkFlags SystemLinker True (_ => False)),
+    expectEqual [] (plainLinkFlags LldWhereBeside False (_ => False)),
+    expectEqual [] (plainLinkFlags LldWhereBeside True (_ => True)),
   ]

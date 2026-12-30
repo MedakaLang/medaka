@@ -266,9 +266,8 @@ targetUnit entryMid exports (mid, decls) =
     scopeDecl = scoped,
   }
 
--- The entry unit is the LAST one: the loader hands modules dependency-first (the
--- invariant `driver/main_autoprint.entryPair` also reads), and a single-file
--- program is the sole module after core.
+-- The entry unit is the LAST one: the loader hands modules dependency-first, and a
+-- single-file program is the sole module after core.
 entryUnitMid : List (String, List Decl) -> String
 entryUnitMid units = match last units
   Some (mid, _) => mid

@@ -39,7 +39,7 @@ import backend.native_call_plan.{NativeCall, inertCalls, nativeCalls}
 import types.runtime_abi_data.{runtimeAbiRows}
 import types.runtime_abi_types.{CallableShape}
 import map as M
-import frontend.ast.{Decl(..), ExternDecl(..), Ty(..)}
+import frontend.ast.{Decl(..), ExternDecl(..), Ty(..), externDecls}
 import frontend.parser.{parse}
 import eval.eval.{externBindings, ioExternBindings, testCapableExterns}
 import set as S
@@ -172,12 +172,6 @@ hasEffect (TyConstrained _ t) = hasEffect t
 hasEffect (TyQual t _ _) = hasEffect t
 hasEffect _ = False
 
-externDeclsOf : List Decl -> List ExternDecl
-externDeclsOf [] = []
-externDeclsOf ((DExtern ed) :: rest) = ed :: externDeclsOf rest
-externDeclsOf ((DAttrib _ d) :: rest) = externDeclsOf (d :: rest)
-externDeclsOf (_ :: rest) = externDeclsOf rest
-
 nameSet : List (String, a) -> S.Set String
 nameSet bs = S.fromList (map fst bs)
 
@@ -259,7 +253,7 @@ declaredExterns : List Decl -> List (String, Bool)
 declaredExterns decls =
   map
     (ed => (sentinelExternName ed.edName, hasEffect ed.edTy))
-    (externDeclsOf decls)
+    (externDecls decls)
 
 rowsOf : M.Map String Cell -> List Decl -> List EngineRow
 rowsOf vm decls =

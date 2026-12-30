@@ -103,12 +103,7 @@ codemodWarnDecls (Codemod { warn, ... }) args decls = warn args decls
 
 export
 findCodemod : String -> Option Codemod
-findCodemod name = findCodemodGo name allCodemods
-
-findCodemodGo : String -> List Codemod -> Option Codemod
-findCodemodGo _ [] = None
-findCodemodGo name (c :: rest) =
-  if codemodName c == name then Some c else findCodemodGo name rest
+findCodemod name = find (c => codemodName c == name) allCodemods
 
 -- Registry listing for the bare `medaka codemod` invocation.
 export
@@ -262,12 +257,7 @@ atomKey a = effAtomSurface escStr a
 warnEffectLabels : List String -> List Decl -> List String
 warnEffectLabels args decls = match parseEffectArgs args []
   Err _ => []
-  Ok acts => declEffectWarns acts decls
-
-declEffectWarns : List (String, EffAction) -> List Decl -> List String
-declEffectWarns _ [] = []
-declEffectWarns acts (d :: ds) =
-  declEffectWarn acts d ++ declEffectWarns acts ds
+  Ok acts => flatMap (declEffectWarn acts) decls
 
 declEffectWarn : List (String, EffAction) -> Decl -> List String
 declEffectWarn acts (DEffect _ name _ _ _ _) = match lookupAssoc name acts

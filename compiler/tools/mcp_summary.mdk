@@ -19,6 +19,7 @@ textField key j = andThen (get key j) asString
 textOr : String -> String -> Json -> String
 textOr absent key j = optionOr absent (textField key j)
 
+export
 intField : String -> Json -> Option Int
 intField key j = andThen (get key j) asInt
 

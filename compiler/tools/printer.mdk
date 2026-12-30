@@ -2203,12 +2203,8 @@ docHasHardline (FlatAlt _ b) = docHasHardline b
 docHasHardline (Alt a _) = docHasHardline a
 docHasHardline (AltBelow _ a _) = docHasHardline a
 docHasHardline (Hang _ d) = docHasHardline d
-docHasHardline (Fill _ ds) = docsHaveHardline ds
+docHasHardline (Fill _ ds) = any docHasHardline ds
 docHasHardline (Nil | Text _ | Line | Softline) = False
-
-docsHaveHardline : List Doc -> Bool
-docsHaveHardline [] = False
-docsHaveHardline (d :: ds) = docHasHardline d || docsHaveHardline ds
 
 -- An arm's start is its pattern's position, which a bare constructor pattern
 -- (`None =>`) does not carry — the parser records every arm's start position

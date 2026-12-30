@@ -83,10 +83,6 @@ gradeEvidenceMarkers = [
   "expectEqual 1 code",
 ]
 
-anyMarker : List String -> String -> Bool
-anyMarker [] _ = False
-anyMarker (m :: ms) src = strContains m src || anyMarker ms src
-
 {- | Structural grading evidence: a chunk whose text contains a match arm
    of the shape `Ok (<int literal>, ...) =>` — a spawn result tuple
    destructured directly on its exit code, with no marker string anywhere
@@ -276,7 +272,7 @@ textAt cs i width = stringFromChars (sliceClamped i (i + width) cs)
 -- registers can never drift apart between them.
 hasGradingEvidence : String -> Bool
 hasGradingEvidence text =
-  anyMarker gradeEvidenceMarkers text
+  any (m => strContains m text) gradeEvidenceMarkers
     || hasOkIntTuple text
     || gradesExitName text
 
@@ -731,6 +727,4 @@ gradeViolations resolve name file src =
 
 export
 nativeGradeViolations : String -> List Gate -> <IO> List String
-nativeGradeViolations _ [] = []
-nativeGradeViolations root (g :: gs) =
-  nativeGradeErrors root g ++ nativeGradeViolations root gs
+nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates

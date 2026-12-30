@@ -14,6 +14,7 @@
 -- native property probe. Custom Arbitrary methods remain program code and may
 -- consume their own program RNG state.
 
+import list.{zip}
 import frontend.ast.{
   Decl(..),
   Expr,
@@ -29,6 +30,7 @@ import tools.doctest.{printedUnder}
 import support.util.{joinWith, listLen, lookupAssoc, isEmptyL, startsWith}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omLookup}
 import tools.prop_plan.{
+  planArgs,
   deleteEach,
   prepend,
   prependBefore,
@@ -344,19 +346,15 @@ helperFailureCustoms ge names xs0 = go xs0
 -- This deliberately records names only: validating helpers must observe the
 -- caller's original cells without forcing or rebuilding its root environment.
 envBindingNames : EvalEnv (Value e) -> OrdMap Unit
-envBindingNames env = bindingNamesFrames (envFrameCells env) omEmpty
-
-bindingNamesFrames : List (List (String, Ref (Value e))) ->
-  OrdMap Unit ->
-  OrdMap Unit
-bindingNamesFrames [] names = names
-bindingNamesFrames (frame :: rest) names =
-  bindingNamesFrames rest (bindingNamesFrame frame names)
+envBindingNames env =
+  fold
+    (names frame => bindingNamesFrame frame names)
+    omEmpty
+    (envFrameCells env)
 
 bindingNamesFrame : List (String, Ref (Value e)) -> OrdMap Unit -> OrdMap Unit
-bindingNamesFrame [] names = names
-bindingNamesFrame ((name, _) :: rest) names =
-  bindingNamesFrame rest (omInsert name () names)
+bindingNamesFrame frame names =
+  fold (acc (name, _) => omInsert name () acc) names frame
 
 ensureCustomRandomState : EvalEnv (Value e) -> <e> Unit
 ensureCustomRandomState env =
@@ -442,7 +440,7 @@ chooseWeight _ =
 choosePlanCtor : List PlanCtor -> List Int -> PlanCtor
 choosePlanCtor [] _ = panic "property runner: nominal type has no constructors"
 choosePlanCtor ctors weights =
-  let total = sumWeights weights
+  let total = sum weights
   if total <= 0 then
     panic "property runner: planner produced no finite constructor"
   else
@@ -456,10 +454,6 @@ choosePlanCtorAt (_ :: ctors) (weight :: weights) n =
   choosePlanCtorAt ctors weights (n - weight)
 choosePlanCtorAt [] _ _ =
   panic "property runner: constructor weights were empty"
-
-sumWeights : List Int -> Int
-sumWeights [] = 0
-sumWeights (n :: rest) = n + sumWeights rest
 
 nthList : List a -> Int -> a
 nthList (x :: _) 0 = x
@@ -745,7 +739,7 @@ shrinkNominalFields ge env nominal ctors (VCon runtime values) =
       Ok fields =>
         map
           (vs => VCon runtime vs)
-          (shrinkPlanValues ge env (fieldPlans fields) values)
+          (shrinkPlanValues ge env (map snd fields) values)
       Err _ => []
     None => []
 shrinkNominalFields ge env nominal ctors (VRecord runtime fields) =
@@ -753,8 +747,8 @@ shrinkNominalFields ge env nominal ctors (VRecord runtime fields) =
     Some ctor => match instantiateCtor (genEnvPlan ge) nominal ctor
       Ok plans =>
         map
-          (vs => VRecord runtime (zipNames (fieldNames fields) vs))
-          (shrinkPlanValues ge env (fieldPlans plans) (fieldValues fields))
+          (vs => VRecord runtime (zip (map fst fields) vs))
+          (shrinkPlanValues ge env (map snd plans) (map snd fields))
       Err _ => []
     None => []
 shrinkNominalFields _ _ _ _ _ = []
@@ -763,24 +757,6 @@ planCtorRuntime : String -> List PlanCtor -> Option PlanCtor
 planCtorRuntime _ [] = None
 planCtorRuntime runtime ((ctor@(PlanCtor _ actual _)) :: rest) =
   if runtime == actual then Some ctor else planCtorRuntime runtime rest
-
-fieldPlans : List (Option String, GenPlan) -> List GenPlan
-fieldPlans [] = []
-fieldPlans ((_, plan) :: rest) = plan :: fieldPlans rest
-
-fieldNames : List (String, Value e) -> List String
-fieldNames [] = []
-fieldNames ((name, _) :: rest) = name :: fieldNames rest
-
-fieldValues : List (String, Value e) -> List (Value e)
-fieldValues [] = []
-fieldValues ((_, value) :: rest) = value :: fieldValues rest
-
-zipNames : List String -> List (Value e) -> List (String, Value e)
-zipNames [] _ = []
-zipNames _ [] = []
-zipNames (name :: names) (value :: values) =
-  (name, value) :: zipNames names values
 
 -- ── greedy shrink ───────────────────────────────────────────────────────────
 
@@ -875,20 +851,14 @@ isProp _ = False
 
 export
 filterProps : List Decl -> List Decl
-filterProps decls = filterDecls isProp decls
-
-filterDecls : (Decl -> Bool) -> List Decl -> List Decl
-filterDecls _ [] = []
-filterDecls p (d :: rest)
-  | p d = d :: filterDecls p rest
-  | otherwise = filterDecls p rest
+filterProps decls = filter isProp decls
 
 -- `medaka test --filter <substring>` (#2295): keep only props whose name
 -- contains that substring. `None` (no `--filter` given) is a no-op.
 export
 filterPropsByName : Option String -> List Decl -> List Decl
 filterPropsByName None decls = decls
-filterPropsByName (Some sub) decls = filterDecls (propNameMatches sub) decls
+filterPropsByName (Some sub) decls = filter (propNameMatches sub) decls
 
 propNameMatches : String -> Decl -> Bool
 propNameMatches sub (DProp _ name _ _ _) = substringMatch sub name
@@ -1271,7 +1241,7 @@ renderShown _ GUnit value = Atom (ppValue value)
 renderShown env (GList plan) (VList values) =
   Atom ("[" ++ renderPlanValues env plan values ++ "]")
 renderShown env (GArray plan) (VArray values) =
-  Atom ("[|" ++ renderPlanValues env plan (arrayValues values) ++ "|]")
+  Atom ("[|" ++ renderPlanValues env plan (toList values) ++ "|]")
 renderShown _ (GOption _) (VCon "None" []) = Atom "None"
 renderShown env (GOption plan) (VCon "Some" [value]) =
   Applied ("Some " ++ shownArg (renderShown env plan value))
@@ -1284,7 +1254,7 @@ renderShown env (GTuple plans) (VTuple values) =
 renderShown env (nominal@(GNominal key _)) value =
   renderNominalValue env nominal key value
 renderShown env (GCustom (CustomPlan key carrier _)) value =
-  match displayCarrierPlans env (carrierArgs carrier)
+  match displayCarrierPlans env (planArgs carrier)
     Some args => renderNominalValue env (GNominal key args) key value
     None => hiddenType key
 renderShown _ _ _ = Atom "<value>"
@@ -1301,16 +1271,6 @@ renderPlanValues env plan xs0 = go xs0
     go [] = ""
     go [value] = renderPlanValue env plan value
     go (value :: rest) = "\{renderPlanValue env plan value}, \{go rest}"
-
-arrayValues : Array a -> List a
-arrayValues values = arrayValuesGo values 0 (arrayLength values)
-
-arrayValuesGo : Array a -> Int -> Int -> List a
-arrayValuesGo values index0 size = go index0
-  where
-    go index
-      | index >= size = []
-      | otherwise = arrayGetUnsafe index values :: go (index + 1)
 
 renderPlanValuePairs : PlanEnv -> List GenPlan -> List (Value e) -> String
 renderPlanValuePairs _ [] [] = ""
@@ -1349,7 +1309,7 @@ renderVisibleNominal env nominal key ctors (VCon runtime values) =
   match runtimeCtor runtime ctors
     Some ctor => match instantiateCtor env nominal ctor
       Ok (fields@((Some _, _) :: _)) =>
-        renderNamedCtor env ctor fields (zipNames (filterMap fst fields) values)
+        renderNamedCtor env ctor fields (zip (filterMap fst fields) values)
       Ok fields => renderPositionalCtor env ctor fields values
       Err _ => hiddenType key
     None => hiddenType key
@@ -1411,13 +1371,6 @@ renderNamedFields env xs0 values = go xs0
       None => name ++ " = <value>"
     go ((None, _) :: _) = "<value>"
 
-carrierArgs : Ty -> List Ty
-carrierArgs carrier = carrierArgsGo [] carrier
-
-carrierArgsGo : List Ty -> Ty -> List Ty
-carrierArgsGo acc (TyApp head arg) = carrierArgsGo (arg :: acc) head
-carrierArgsGo acc _ = acc
-
 displayCarrierPlans : PlanEnv -> List Ty -> Option (List GenPlan)
 displayCarrierPlans _ [] = Some []
 displayCarrierPlans env (ty :: rest) = match (
@@ -1429,8 +1382,4 @@ displayCarrierPlans env (ty :: rest) = match (
 
 export
 hasProps : List Decl -> Bool
-hasProps decls = anyDecl isProp decls
-
-anyDecl : (Decl -> Bool) -> List Decl -> Bool
-anyDecl _ [] = False
-anyDecl p (d :: rest) = p d || anyDecl p rest
+hasProps decls = any isProp decls

@@ -137,10 +137,8 @@ boundFrameNameSet frames =
 insertFrameNames : List (List (String, Ref (Value e))) ->
   HashMap String Unit ->
   Unit
-insertFrameNames [] _ = ()
-insertFrameNames (frame :: rest) names =
-  insertNames (map fst frame) names
-  insertFrameNames rest names
+insertFrameNames frames names =
+  each (frame => insertNames (map fst frame) names) frames
 
 -- Every `extern` the corpus declares that the environment does not bind, in
 -- declaration order and without duplicates.

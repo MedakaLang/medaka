@@ -46,7 +46,7 @@ import tools.index_entry.{Extra, decodeEntry, encodeEntry}
 import tools.index_maker.{makerOf}
 import tools.index_wire.{markedBelow}
 import tools.refindex.{Held}
-import tools.run_cache.{binaryIdentity}
+import tools.run_cache.{binaryIdentity, modifiedAt}
 
 -- [stDir] holds the entries, and [stScope] is what each of them says it is for;
 -- [stView] is the directory [stDir] is in, beside those of other scopes.  [stMade]
@@ -296,11 +296,6 @@ removeScope view name =
   bestEffort "a directory with a file of another kind stays" (removeDir dir)
 
 -- When the file [path] was last written, or zero for none.
-modifiedAt : String -> <IO> Float
-modifiedAt path = match statFile path
-  Ok (_, _, _, at) => at
-  Err _ => 0.0
-
 -- Whether [name] is one `scopeName` gives: the directories a view holds beside
 -- those are not the store's to remove.
 isScopeName : String -> Bool

@@ -520,7 +520,7 @@ check_origin_observers() {
   echo "  ok: $1 only observes OriginUnresolved"
 }
 check_origin_observers compiler/tools/prop_plan.mdk \
-  'hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = listLength defs > 1' || exit 1
+  'hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = length defs > 1' || exit 1
 check_origin_observers compiler/tools/prop_runner_test.mdk \
   'stampBuiltinTy (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =' || exit 1
 check_origin_observers compiler/tools/native_props_test.mdk \

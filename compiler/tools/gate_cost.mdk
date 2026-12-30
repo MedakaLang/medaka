@@ -8,6 +8,7 @@
    So a join on `name` finds no cost for those gates; join on
    `baselineKey g.run`, and treat a miss as an error, never as a cost of zero. -}
 
+import list.{reverse}
 import json.{Json(..), asArray, asBool, asInt, asString, get, parse}
 import support.util.{
   contains,
@@ -168,7 +169,7 @@ costSampleInts : String ->
 costSampleInts sect i n arr k0 len acc0 = go k0 acc0
   where
     go k acc
-      | k >= len = Ok (reverseInts acc [])
+      | k >= len = Ok (reverse acc)
       | otherwise = match asInt (arrayGetUnsafe k arr)
         None =>
           Err
@@ -220,7 +221,7 @@ costSampleRunStrs : String ->
 costSampleRunStrs sect i n arr k0 len acc0 = go k0 acc0
   where
     go k acc
-      | k >= len = Ok (reverseStrs acc [])
+      | k >= len = Ok (reverse acc)
       | otherwise = match asString (arrayGetUnsafe k arr)
         None =>
           Err
@@ -234,14 +235,6 @@ blankRuns n
   | n <= 0 = []
   | otherwise = "" :: blankRuns (n - 1)
 
-reverseStrs : List String -> List String -> List String
-reverseStrs [] acc = acc
-reverseStrs (x :: xs) acc = reverseStrs xs (x :: acc)
-
-reverseInts : List Int -> List Int -> List Int
-reverseInts [] acc = acc
-reverseInts (x :: xs) acc = reverseInts xs (x :: acc)
-
 orNull : Option Json -> Json
 orNull None = JNull
 orNull (Some j) = j
@@ -254,14 +247,10 @@ costEntries : Array Json ->
 costEntries arr i0 n acc0 = go i0 acc0
   where
     go i acc
-      | i >= n = Ok (reverseCosts acc [])
+      | i >= n = Ok (reverse acc)
       | otherwise = match costEntry "gates" i (arrayGetUnsafe i arr)
         Err m => Err m
         Ok c => go (i + 1) (c :: acc)
-
-reverseCosts : List GateCost -> List GateCost -> List GateCost
-reverseCosts [] acc = acc
-reverseCosts (c :: cs) acc = reverseCosts cs (c :: acc)
 
 {- | Parse a cost baseline's JSON source into its per-gate costs, in file
    order.  An empty `gates` array is an error for the same reason an empty
@@ -318,14 +307,10 @@ oracleEntries : Array Json ->
 oracleEntries arr i0 n acc0 = go i0 acc0
   where
     go i acc
-      | i >= n = Ok (reverseOracles acc [])
+      | i >= n = Ok (reverse acc)
       | otherwise = match oracleEntry i (arrayGetUnsafe i arr)
         Err m => Err m
         Ok c => go (i + 1) (c :: acc)
-
-reverseOracles : List OracleCost -> List OracleCost -> List OracleCost
-reverseOracles [] acc = acc
-reverseOracles (c :: cs) acc = reverseOracles cs (c :: acc)
 
 {- | Parse a baseline's `oracles[]` section.  A baseline without the section
    (an older one) reads as no oracle rows; a row that is not
@@ -386,6 +371,7 @@ costInsert x (y :: ys)
   | x <= y = x :: y :: ys
   | otherwise = y :: costInsert x ys
 
+export
 costNth : Int -> List Int -> Int
 costNth _ [] = 0
 costNth i (x :: xs)
@@ -408,12 +394,7 @@ costNth i (x :: xs)
    agree on ASCII, which is all a repository path here holds. -}
 export
 gateSetDigest : List String -> Int
-gateSetDigest ns = gateSetDigestGo ns 0
-
-gateSetDigestGo : List String -> Int -> Int
-gateSetDigestGo [] acc = acc
-gateSetDigestGo (n :: ns) acc =
-  gateSetDigestGo ns ((acc + gateNameHash n) % costHashMod)
+gateSetDigest ns = fold (acc n => (acc + gateNameHash n) % costHashMod) 0 ns
 
 {- | One gate key's hash: the classic `h = h * 131 + c` polynomial, reduced
    mod 2^31-1 at every step so the running value never leaves the range awk's
@@ -501,14 +482,10 @@ runEntries : Array Json ->
 runEntries arr i0 n acc0 = go i0 acc0
   where
     go i acc
-      | i >= n = Ok (reverseRuns acc [])
+      | i >= n = Ok (reverse acc)
       | otherwise = match runEntry i (arrayGetUnsafe i arr)
         Err m => Err m
         Ok r => go (i + 1) (r :: acc)
-
-reverseRuns : List RunRecord -> List RunRecord -> List RunRecord
-reverseRuns [] acc = acc
-reverseRuns (r :: rs) acc = reverseRuns rs (r :: acc)
 
 {- | Parse a cost baseline's `runs[]` provenance rows, in file order (oldest
    first — the ingester appends new runs after old ones, dropping only past
@@ -541,16 +518,10 @@ latestRunGo sh (r :: rs) acc
    gate over a ~200-row baseline, and a scan beats standing a map up for it. -}
 export
 costOf : String -> List GateCost -> Option Int
-costOf run cs = costOfKey (baselineKey run) cs
+costOf run cs = map (c => c.medianMs) (costRowOf run cs)
 
 -- The key is derived ONCE, not per element: `baselineKey` inside the loop
 -- would re-split the path 202 times per gate, 40k times per run.
-costOfKey : String -> List GateCost -> Option Int
-costOfKey _ [] = None
-costOfKey k (c :: cs)
-  | c.name == k = Some c.medianMs
-  | otherwise = costOfKey k cs
-
 {- | The whole baseline row for the gate whose script path is `run`, not just
    its median.  `costOf` answers what the packer SCHEDULES by; this answers
    what the packer's estimate was DERIVED from, which is what stating an
@@ -558,13 +529,9 @@ costOfKey k (c :: cs)
    "a miss is a miss, never a zero" contract. -}
 export
 costRowOf : String -> List GateCost -> Option GateCost
-costRowOf run cs = costRowOfKey (baselineKey run) cs
-
-costRowOfKey : String -> List GateCost -> Option GateCost
-costRowOfKey _ [] = None
-costRowOfKey k (c :: cs)
-  | c.name == k = Some c
-  | otherwise = costRowOfKey k cs
+costRowOf run cs =
+  let key = baselineKey run
+  find (c => c.name == key) cs
 
 {- | Baseline rows whose key names no gate in `liveKeys` — a cost history kept
    for a gate the registry no longer declares.  The reverse direction of
@@ -585,10 +552,8 @@ costRowOfKey k (c :: cs)
    ["gone"] -}
 export
 orphanBaselineNames : List String -> List GateCost -> List String
-orphanBaselineNames _ [] = []
-orphanBaselineNames liveKeys (c :: cs)
-  | contains c.name liveKeys = orphanBaselineNames liveKeys cs
-  | otherwise = c.name :: orphanBaselineNames liveKeys cs
+orphanBaselineNames liveKeys cs =
+  filterMap (c => if contains c.name liveKeys then None else Some c.name) cs
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 

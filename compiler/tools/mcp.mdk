@@ -75,14 +75,16 @@ import tools.mcp_edits.{
 import tools.rename_check.{fieldReaders}
 import tools.text_edits.{lineEdits}
 import tools.mcp_schema.{argumentFault}
-import tools.mcp_summary.{counted, diagnosticsSummary, fileLines, items}
+import tools.mcp_summary.{
+  counted, diagnosticsSummary, fileLines, intField, items
+}
 import tools.mcp_changed.{
   Change(..), Changed(..), changeOf, changedSince, checkWithDependents, homeOf,
   inProject, manifestsByPlace, nothingChanged, placeOf
 }
 import tools.mcp_navigation.{
-  asksForSearch, definitionReply, fileUsesReply, findSchema, identifiersOnLine,
-  implementationsReply, referencesReply, searchReply
+  asksForSearch, boolField, definitionReply, fileUsesReply, findSchema,
+  identifiersOnLine, implementationsReply, referencesReply, searchReply
 }
 import tools.mcp_identity.{identityKey, identityRequested, workerIdentity}
 import tools.request_id.{requestIdIn}
@@ -98,7 +100,7 @@ import support.source_index.{
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
 import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
-import driver.diag_json.{cjAllToJson, cjFileEntry}
+import driver.diag_json.{cjAllToJson, cjTriple}
 import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
@@ -148,12 +150,13 @@ import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{
-  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName, noneNotRun
+  cliAllDoctestRunsOk, cliNotRunField, cliPrimaryEngineName, noneNotRun
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{
   GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
-  gradedRows, propLineField
+  cliCountPassedGradedProps, cliCountFailedGradedProps, gradedRows,
+  propLineField
 }
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
@@ -177,7 +180,6 @@ import tools.doctest.{
 }
 import tools.prop_runner.{
   propResultName,
-  propResultPassed,
   propResultDetail,
   propResultEngine,
   propResultSeed,
@@ -202,7 +204,7 @@ import tools.test_pins_report.{
   knownRedCountProps,
 }
 import support.util.{joinWith, envOr}
-import list.{zipWith, take, lookup, reverse}
+import list.{findMap, zipWith, take, lookup, reverse}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
 
@@ -230,13 +232,6 @@ negotiateVersion msg =
     None => mcpLatestVersion
 
 -- ── field accessors (fieldOr, fieldStr, methodOf, responseMsg, errorMsg: lsp.mdk)
-
--- Integer field accessor (for tool args like `line`/`col`).  None when absent or
--- not a JInt — the caller reports the missing/invalid argument as an isError result.
-fieldInt : String -> Json -> Option Int
-fieldInt key j = do
-  v <- get key j
-  asInt v
 
 -- ── stdio transport ──────────────────────────────────────────────────────────
 
@@ -546,7 +541,7 @@ callTool state prelude name given =
 -- A caller counts lines from 1, as a file reader and `medaka check` do; what answers
 -- counts them from 0, as the language server does.
 lineFromZero : Json -> Json
-lineFromZero args = match (asObject args, fieldInt "line" args)
+lineFromZero args = match (asObject args, intField "line" args)
   (Some members, Some line) =>
     jObject
       (map
@@ -831,7 +826,7 @@ runCheckTool session toolchain args = match (
       toolArgError "medaka_check: 'paths' is a non-empty array of strings"
     Some paths => checkAsked session toolchain args paths
   (None, None, Some _) if any
-    (key => fieldBoolOr key False args)
+    (key => boolField key False args)
     [
       "fix",
       "lint",
@@ -924,7 +919,7 @@ withStyle : Bool ->
   (Unit -> <IO> ToolReply) ->
   <IO> ToolReply
 withStyle says args files check =
-  let fix = fieldBoolOr "fix" False args
+  let fix = boolField "fix" False args
   let formatting =
     if (fix || says) && not (isEmpty files) then
       let reply = fmtFiles (not fix) files
@@ -936,7 +931,7 @@ withStyle says args files check =
       []
   let checked = check ()
   let style =
-    if fieldBoolOr "lint" False args
+    if boolField "lint" False args
       && not checked.isError then match filter parses files
       [] => []
       parsed => [
@@ -1004,8 +999,8 @@ checkChanged : Session ->
   Change ->
   <IO> ToolReply
 checkChanged session toolchain args said change =
-  let limit = max 1 (optionOr dependentsLimit (fieldInt "limit" args))
-  let within = max 0 (optionOr dependentsSeconds (fieldInt "seconds" args))
+  let limit = max 1 (optionOr dependentsLimit (intField "limit" args))
+  let within = max 0 (optionOr dependentsSeconds (intField "seconds" args))
   let started = monotonicSec ()
   let inTime () = monotonicSec () - started < intToFloat within
   let found =
@@ -1539,11 +1534,11 @@ identColDesc pair =
 typeAt : PreludeInputs -> Json -> <IO> TypeAt
 typeAt prelude args = match (
   fieldStr "file" args,
-  fieldInt "line" args,
+  intField "line" args,
 )
   (Some path, Some line) => match readFile path
     Err e => TypeRefused (cannotReadFile "medaka_explain" path e)
-    Ok src => match (fieldInt "col" args, fieldSymbol args)
+    Ok src => match (intField "col" args, fieldSymbol args)
       -- The name decides and the column chooses among its places on the line, so
       -- a column counted another way still finds the name.
       (Some col, Some symbol) =>
@@ -1895,14 +1890,6 @@ outlineFile state args = match fieldStr "file" args
 
 -- ── medaka_check tool: `fix` ───────────────────────────────────────────────────────────
 
--- Boolean field accessor with a default: absent key or a non-boolean JSON
--- value both fall back to `dflt` (an argument-shape error, not a crash — the
--- caller reports it, same policy as fieldStr/fieldInt).
-fieldBoolOr : String -> Bool -> Json -> Bool
-fieldBoolOr key dflt j = match get key j
-  Some (JBool b) => b
-  _ => dflt
-
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
 fmtOutcome src = match tokenizeWithOffsetPairs src
@@ -2117,10 +2104,12 @@ runLintTool args = match pathsArg args
 -- The first of [paths] that is not a readable file. The lint pipeline takes one
 -- for an empty source, which has no findings.
 firstUnreadable : List String -> <FileRead> Option (String, String)
-firstUnreadable [] = None
-firstUnreadable (path :: rest) = match readFile path
+firstUnreadable paths = findMap readFailure paths
+
+readFailure : String -> <FileRead> Option (String, String)
+readFailure path = match readFile path
   Err e => Some (path, e)
-  Ok _ => firstUnreadable rest
+  Ok _ => None
 
 lintReadable : List String -> Json -> <IO> ToolReply
 lintReadable paths args =
@@ -2290,21 +2279,6 @@ pinField : Option String -> List (String, Json)
 pinField None = []
 pinField (Some detail) = [("pin", JString detail)]
 
-allPropsPass : List GradedProp -> Bool
-allPropsPass [] = True
-allPropsPass (p :: rest) = gradedPropPassed p && allPropsPass rest
-
-countPassProps : List GradedProp -> Int
-countPassProps [] = 0
-countPassProps (p :: rest) =
-  (if propResultPassed (gradedPropRaw p) && gradedPropPassed p then 1 else 0)
-    + countPassProps rest
-
-countFailProps : List GradedProp -> Int
-countFailProps [] = 0
-countFailProps (p :: rest) =
-  (if gradedPropPassed p then 0 else 1) + countFailProps rest
-
 -- The first (a call runs exactly one engine) doctest run, keyed off whichever engine actually
 -- ran it — `runTestGradedReport` tags each `RunResult` by the `Engine`
 -- that produced it, so this never has to assume which one that was.
@@ -2318,15 +2292,10 @@ primaryDoctestRun ((_, run) :: _) = run
 testReportOk : Result TestReportError GradedReport -> Bool
 testReportOk (Err _) = False
 testReportOk (Ok graded) =
-  allDoctestRunsOk graded.doctests
-    && allPropsPass graded.props
+  cliAllDoctestRunsOk graded.doctests
+    && all gradedPropPassed graded.props
     && cliCountFailedGradedTests graded.tests == 0
     && noneNotRun graded.notRun
-
-allDoctestRunsOk : List (Engine, RunResult) -> Bool
-allDoctestRunsOk [] = True
-allDoctestRunsOk ((_, run) :: rest) =
-  runFailed run == 0 && runErrors run == 0 && allDoctestRunsOk rest
 
 -- Setup, parse, and typecheck failures expose `typeError`; on rejection,
 -- `doctests`/`properties`/`summary` are then the untouched empty defaults
@@ -2341,15 +2310,12 @@ typeErrorField (Err (TestDiagnosticError triples)) = [
     "typeError",
     JString (joinWith "\n" (flatMap testDiagnosticMessages triples)),
   ),
-  ("typeDiagnostics", jArray (map testDiagnosticFile triples)),
+  ("typeDiagnostics", jArray (map cjTriple triples)),
 ]
 
 testDiagnosticMessages : (String, String, List Diag) -> List String
 testDiagnosticMessages (_, _, diags) =
   map messageText (filter diagIsError diags)
-
-testDiagnosticFile : (String, String, List Diag) -> Json
-testDiagnosticFile (path, src, diags) = cjFileEntry path src diags
 
 -- One `test "…"` declaration's row.  A pass gives no operands: a file has many,
 -- and what a passing comparison compared is not what a caller reads.
@@ -2378,7 +2344,7 @@ testRowJson row =
 -- caveat INTO the payload (not just the tool description) so a consumer that
 -- never read the description is still told what these results cover — and,
 -- like the description, both are DERIVED from the engines that actually ran
--- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
+-- (the doctest runs), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
 testReportJson : String ->
   List Engine ->
@@ -2387,8 +2353,7 @@ testReportJson : String ->
 testReportJson path requested outcome =
   let GradedReport { doctests, props, propLines, tests, notRun } =
     gradedRows outcome
-  let engines =
-    if isOk outcome then cliDoctestRunEngineNames doctests else requested
+  let engines = if isOk outcome then map fst doctests else requested
   jObject
     ([
         ("file", JString path),
@@ -2410,7 +2375,7 @@ testReportJson path requested outcome =
               "passed",
               JInt
                 (runPassed (primaryDoctestRun doctests)
-                  + countPassProps props
+                  + cliCountPassedGradedProps props
                   + cliCountPassedGradedTests tests),
             ),
             (
@@ -2418,7 +2383,7 @@ testReportJson path requested outcome =
               JInt
                 (runFailed (primaryDoctestRun doctests)
                   + runErrors (primaryDoctestRun doctests)
-                  + countFailProps props
+                  + cliCountFailedGradedProps props
                   + cliCountFailedGradedTests tests),
             ),
             (

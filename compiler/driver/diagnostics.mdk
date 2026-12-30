@@ -1,3 +1,4 @@
+import list.{lookup, zipWith}
 import driver.stdlib_exports.{hintResErrors, noStdlibExports, hintResErrorPairs}
 import driver.stage_diags.{
   diagOfResError, diagOfTypeError, diagOfTypeWarning, deriveErrToDiag,
@@ -138,16 +139,22 @@ analyzeFrom exportsFor modName runtimeSrc coreSrc raw =
       exportsFor
       modName
       False
-      True
+      InternalAllowed
       TrustNoProject
       runtimeSrc
       coreSrc
       raw).foDiags
 
+-- Whether the guard on the internal externs is lifted for a file.
+public export data InternalExterns =
+  | InternalAllowed
+  | InternalGuarded
+  deriving (Eq)
+
 -- One file through `frontEnd` and the check drive, with nothing kept beside the
 -- drive's report: the faces that render only diagnostics (the LSP's
 -- single-document path, the playground, `check --json`'s inline source).
--- `allowInternal` lifts the internal-extern guard; where it does not, [cls] is
+-- `InternalAllowed` lifts the internal-extern guard; where it does not, [cls] is
 -- the file's class for the guard's remedy.  No loader saw the file, so
 -- [ofStdlib] is the caller's word that it is a stdlib module's text; the profile
 -- is the one the process selected.
@@ -155,18 +162,18 @@ export
 fileFront : (List String -> <e> List (String, List String)) ->
   String ->
   Bool ->
-  Bool ->
+  InternalExterns ->
   TrustClass ->
   String ->
   String ->
   List Decl ->
   <e> FrontOutput CheckDrive
-fileFront exportsFor modName ofStdlib allowInternal cls runtimeSrc coreSrc raw = frontEnd
+fileFront exportsFor modName ofStdlib internals cls runtimeSrc coreSrc raw = frontEnd
   exportsFor
   (checkDriveReport "")
   FrontInput {
     fiInputs = driveInputsFor !selectedProfile ofStdlib [],
-    fiAllowInternal = allowInternal,
+    fiAllowInternal = internals == InternalAllowed,
     fiTrusted = [],
     fiClasses = ownClasses cls,
     fiRuntimeSrc = runtimeSrc,
@@ -963,13 +970,6 @@ analyzeToLines runtimeSrc coreSrc progSrc =
 -- A per-file bucket of diagnostics, in dependency order.  Newest pushed last.
 -- file → reversed-or-forward diag list; we keep forward order by appending.
 
--- Look a file's bucket up in the assoc list (None = not seeded yet).
-lookupBucket : String -> List (String, List Diag) -> Option (List Diag)
-lookupBucket _ [] = None
-lookupBucket f ((k, v) :: rest)
-  | k == f = Some v
-  | otherwise = lookupBucket f rest
-
 -- Replace (or insert) a file's bucket.  Preserves order: an existing key keeps
 -- its position; a new key is appended at the end (so files appear in load order).
 putBucket : String ->
@@ -988,14 +988,14 @@ pushDiag : String ->
   Diag ->
   List (String, List Diag) ->
   List (String, List Diag)
-pushDiag f d buckets = match lookupBucket f buckets
+pushDiag f d buckets = match lookup f buckets
   None => putBucket f [d] buckets
   Some ds => putBucket f (ds ++ [d]) buckets
 
 -- Seed an empty bucket for a file (no-op if already present) so a clean file
 -- still appears in the result with `[]` (mirror the empty-bucket seeding).
 seedBucket : String -> List (String, List Diag) -> List (String, List Diag)
-seedBucket f buckets = match lookupBucket f buckets
+seedBucket f buckets = match lookup f buckets
   None => putBucket f [] buckets
   Some _ => buckets
 
@@ -1010,7 +1010,7 @@ pushDiags : String ->
   List (String, List Diag) ->
   List (String, List Diag)
 pushDiags _ [] buckets = buckets
-pushDiags f ds buckets = match lookupBucket f buckets
+pushDiags f ds buckets = match lookup f buckets
   None => putBucket f ds buckets
   Some existing => putBucket f (existing ++ ds) buckets
 
@@ -1024,13 +1024,7 @@ pushDiags f ds buckets = match lookupBucket f buckets
 -- project's downstream analysis).  A buffer that parses updates the cache.
 
 cachePut : String -> String -> List (String, String) -> List (String, String)
-cachePut f v xs = (f, v) :: cacheRemove f xs
-
-cacheRemove : String -> List (String, String) -> List (String, String)
-cacheRemove _ [] = []
-cacheRemove f ((k, v) :: rest)
-  | k == f = cacheRemove f rest
-  | otherwise = (k, v) :: cacheRemove f rest
+cachePut f v xs = (f, v) :: filter ((k, _) => k /= f) xs
 
 -- The wrapped read callback.  `cacheRef` persists last-good sources across
 -- analyses (threaded by the caller); `staleRef` collects this round's parse
@@ -1586,22 +1580,18 @@ midPath (_, p, _) = p
 
 export
 seedAll : List String -> List (String, List Diag) -> List (String, List Diag)
-seedAll [] buckets = buckets
-seedAll (f :: fs) buckets = seedAll fs (seedBucket f buckets)
+seedAll files buckets = fold (acc f => seedBucket f acc) buckets files
 
 -- Append the collected stale parse-error diagnostics into their files' buckets
 -- (seeding the bucket first so the file appears even if it produced nothing else).
 appendStale : Ref (List (String, Diag)) ->
   List (String, List Diag) ->
   List (String, List Diag)
-appendStale staleRef buckets = foldStale !staleRef buckets
-
-foldStale : List (String, Diag) ->
-  List (String, List Diag) ->
-  List (String, List Diag)
-foldStale [] buckets = buckets
-foldStale ((path, d) :: rest) buckets =
-  foldStale rest (pushDiag path d (seedBucket path buckets))
+appendStale staleRef buckets =
+  fold
+    (acc (path, d) => pushDiag path d (seedBucket path acc))
+    buckets
+    !staleRef
 
 -- ── resolve pass (per module, threading exports) ────────────────────────────
 -- Mirror analyze_project's resolve loop: resolveModuleIn per module in dependency
@@ -2045,22 +2035,13 @@ servedResolve exportsFor walk chainKey trees mods modPairs =
       (map ((rk, ck) => chainFullKey rk ck chainKey) walk.rwPreludeKey)
       omEmpty
       omEmpty
-      (desugaredTriples mods modPairs)
+      -- Each module with the desugared tree `desugarModule` memoized for the
+      -- typecheck half: desugaring again here would do it twice per analyze, and
+      -- resolve reads no route cell, so sharing the one tree is byte-identical.
+      (zipWith ((mid, path, _) (_, decls) => (mid, path, decls)) mods modPairs)
       (seedAll (map midPath mods) [])
       []
   (buckets, assembleResolved walk resolved)
-
--- (modId, path, DESUGARED decls), pairing each module with the tree
--- `desugarModule` already memoized for the typecheck half.  `resolvePass` must not
--- run its own raw `desugar prog` over the whole graph and throw the trees away,
--- which desugars twice per analyze; resolve reads no route cell, so sharing
--- the one tree is byte-identical.
-desugaredTriples : List (String, String, List Decl) ->
-  List (String, List Decl) ->
-  List (String, String, List Decl)
-desugaredTriples ((mid, path, _) :: ms) ((_, decls) :: ps) =
-  (mid, path, decls) :: desugaredTriples ms ps
-desugaredTriples _ _ = []
 
 -- The desugared `(modId, decls)` pairs a graph's analyze buckets against, for a
 -- caller that must hand the SAME trees to a graph driver.  Shares
@@ -2189,7 +2170,7 @@ resolveBlockedMods : List (String, List Diag) ->
   OrdMap Unit
 resolveBlockedMods _ blocked [] = blocked
 resolveBlockedMods buckets blocked ((mid, path, prog) :: rest) =
-  let rejected = match lookupBucket path buckets
+  let rejected = match lookup path buckets
     Some ds => resolveRejected ds
     None => False
   let blocks = rejected || anyList (m => omHasKey m blocked) (useModuleIds prog)
@@ -2223,7 +2204,7 @@ foldModuleTc passes graph k0 i0 ms0 b0 = go k0 i0 ms0 b0
           (mid, path, prog)
           (_ => servedOrRawDiags passes known (mid, path, prog))
       let (tcErrs, tcWarns) = optionOr ([], []) (omLookup mid passes.rpTc)
-      let tcReported = match lookupBucket path buckets
+      let tcReported = match lookup path buckets
         Some existing => not (resolveRejected existing)
         None => True
       let errDiags = if tcReported then map diagOfTypeError tcErrs else []

@@ -368,17 +368,13 @@ lenTokensShareType len minCount toks =
   match matching
     [] => False
     (DecTok _ _ _ ty0) :: _ =>
-      countToks matching >= minCount && allSameType ty0 matching
+      length matching >= minCount && allSameType ty0 matching
 
 filterLen : Int -> List DecTok -> List DecTok
 filterLen _ [] = []
 filterLen len ((DecTok l c ln ty) :: rest)
   | ln == len = DecTok l c ln ty :: filterLen len rest
   | otherwise = filterLen len rest
-
-countToks : List DecTok -> Int
-countToks [] = 0
-countToks (_ :: rest) = 1 + countToks rest
 
 allSameType : Int -> List DecTok -> Bool
 allSameType _ [] = True

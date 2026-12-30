@@ -445,14 +445,8 @@ armAlone backend target tsrc (PropArm plan modules) =
   PropOut (runNativePropPlan backend target tsrc modules plan)
 
 -- Every arm output `pick` accepts, in arm order.
-armOuts : (ArmOut -> Option a) -> List ArmOut -> List a
-armOuts _ [] = []
-armOuts pick (out :: rest) = match pick out
-  Some x => x :: armOuts pick rest
-  None => armOuts pick rest
-
 doctestOut : List ArmOut -> RunResult
-doctestOut outs = match armOuts docResult outs
+doctestOut outs = match filterMap docResult outs
   result :: _ => result
   [] => RunResult 0 0 0 0 []
 
@@ -461,14 +455,14 @@ docResult (DocOut result) = Some result
 docResult _ = None
 
 testOuts : List ArmOut -> List (List ExResult)
-testOuts outs = armOuts testResult outs
+testOuts outs = filterMap testResult outs
 
 testResult : ArmOut -> Option (List ExResult)
 testResult (TestOut results) = Some results
 testResult _ = None
 
 propOut : List ArmOut -> List PropResult
-propOut outs = match armOuts propResult outs
+propOut outs = match filterMap propResult outs
   rows :: _ => rows
   [] => []
 
