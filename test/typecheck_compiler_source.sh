@@ -1494,12 +1494,12 @@ printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
 for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
-  'processLetGroup inferLetBinds' 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  'processLetGroup inferLetBinds' 'blockRecLet blockLet'; do
   require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
 done
-for reader in 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
-  require_typecheck_arm ${reader% *} ${reader#* } 'inferRecursiveValue env x'
-done
+require_typecheck_arm blockRecLet blockLet 'inferRecursiveValue env x'
+# An inline recursive `let` is a block's, so it needs no level or summary scope of its own.
+require_typecheck_arm inferRecLet inferRecursiveValue 'blockRecLet '
 require_typecheck_arm finishValueEffectsKeeping settleOpenLocal 'settleOpenLocal dyn disposition monos'
 require_typecheck_arm_flat settleOpenLocal localRole 'exitLevel dyn.dcModule () settleLocalBoundary dyn disposition members'
 
