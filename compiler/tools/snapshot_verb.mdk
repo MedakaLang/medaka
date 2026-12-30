@@ -15,52 +15,22 @@ import args.{
 }
 import support.cli_targets.{expandLintTarget}
 
--- ── snapshot ──────────────────────────────────────────────────────────────
+-- ── snapshot ────────────────────────────────────────────────────────────────
 -- `medaka snapshot [--check | --new | --bless] [--out <dir>] [--isolate] <paths...>`
 --
--- Directory targets are expanded by the SAME `expandLintTarget`/`collectMdkFiles`
--- pair `medaka lint` and `medaka fmt` already use — dir-vs-file discrimination,
--- dotfile skipping and recursion all live in one place.
+-- Exactly one mode is required, since one of them rewrites the expectations.  The
+-- modes and the limits on `--bless` are described in tools/snapshot.mdk.
 --
--- `--worker` is INTERNAL: the supervisor re-spawns this same binary with it (that is
--- the whole crash-resume mechanism, see tools/snapshot.mdk).  `--isolate` forces one
--- process per fixture and is a DEBUG aid only — the steady-state answer to a known
--- crasher is `isolate=true` in its `# META`.
+-- `--worker` is internal: the supervisor starts this binary again with it.
+-- `--isolate` gives every fixture a process of its own, for debugging; a fixture
+-- known to crash says `isolate=true` in its `# META`.
 --
--- The three modes are mutually exclusive and one is REQUIRED (an unqualified `medaka
--- snapshot <paths>` exits): "what do you want me to do with these files" has no safe
--- default when one of the answers is "rewrite the expectations".
---
---   --check  compare; write nothing.                                    (the gate)
---   --new    create a MISSING snapshot; never touch an existing one.
---   --bless  rewrite an EXISTING snapshot; never create one; and REFUSE outright if any
---            differing section carries diagnostic prose.  The three locks are argued in
---            tools/snapshot.mdk's header block; the SCOPE lock is enforced right here.
---
--- SCOPE (lock 1).  `--bless` requires explicit targets, and `assertBlessIsScoped` below
--- is the enforcement.  Yes, `files == []` already exits on the usage line — but that is
--- an accident of "no targets means nothing to do", and a later refactor that gave the
--- command a default corpus would silently turn `medaka snapshot --bless` into
--- bless-the-world.  Naming what you approve is the ONLY friction that survives with no CI in the loop, so it gets
--- its own guard with its own reason attached, not a side effect of another check.
---
--- Targets are FIXTURES (`.mdk`), never snapshot `.md` files — in either direction, for
--- every mode.  `--out` flattens fixtures from five different roots into one snapshot
--- dir by basename, so the `.md` -> fixture map is not invertible and a `.md` target
--- could not be resolved back to the source it must re-render.
---
--- A snapshot target that does not exist is a HARNESS error, not a fixture outcome.
---
--- Without this guard, an unreadable path was RENDERED as a snapshot whose entire
--- body was `# CRASH: cannot read fixture` — and `--check` then compared that section
--- against itself, matched, and reported PASS. Forever. So a typo'd path, or a
--- DELETED fixture, silently became a permanently-passing snapshot that tested
--- nothing.
---
--- That is exactly the silent-green bug class this whole harness was built to
--- REPLACE (see TESTING-DESIGN.md §2.3: a missing oracle exiting 2 = SKIP let
--- a fresh clone run zero tests and print "0 failed"). Never let "I could not read
--- it" become an expected output. Fail loudly, up front.
+-- A target is a fixture or a directory of them, expanded as `medaka lint` expands
+-- one, and never a snapshot: `--out` names files by their last segment, so the path
+-- of the fixture cannot be had from the `.md`.
+
+-- Refuses a target that does not exist.  Rendered, it would be a snapshot that says
+-- the fixture cannot be read, which every later `--check` would match.
 assertSnapshotTargetsExist : List String -> <IO> Unit
 assertSnapshotTargetsExist files =
   let missing = filter (f => not (fileExists f)) files

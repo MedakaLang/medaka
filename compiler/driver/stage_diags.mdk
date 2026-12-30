@@ -123,17 +123,8 @@ diagOfTypeWarning : TcDiag -> Diag
 diagOfTypeWarning (TcDiag code _ loc w help _ _) =
   Diag SevWarning (Coded code) (stripWarnPrefix w) loc help None Alone
 
--- Strip the leading "Warning: " prefix that exhaust/typecheck include in their
--- warning strings, so ppDiag emits "warning: <msg>" not "warning: Warning: <msg>".
--- Convert an exhaustiveness warning (message + optional per-group loc) to a Diag,
--- keying the stable code off the message shape: a constructor-coverage warning on
--- a multi-clause function is `W-NONEXHAUSTIVE-CLAUSES`; a guard gap stays
--- `W-GUARD-INEXHAUSTIVE`.
--- #421: an unknown `deriving (…)` name.  An ERROR, not a warning: the clause
--- silently generated NOTHING, so the program is already broken — it just fails
--- later and elsewhere ("No impl of Banana for X" at the first use site), or never,
--- if that impl is only needed on a rare path.  Naming it where it is written is
--- the whole point.
+-- An unknown name in a `deriving` clause, which is an error because the clause
+-- generates nothing: the program would fail later, where the missing impl is used.
 export
 deriveErrToDiag : (String, Option Loc) -> Diag
 deriveErrToDiag (msg, loc) = mkDiag SevError RCannotDerive msg loc
@@ -143,20 +134,12 @@ guardWarnToDiag : (DiagCode, String, Option Loc) -> Diag
 guardWarnToDiag (code, msg, loc) =
   mkDiag SevWarning code (stripWarnPrefix msg) loc
 
--- #1375 clause (b) / #1499.  An interface method whose name equals a PRELUDE
--- standalone shadows it: under the adopted clause (a) the bare name denotes the
--- INTERFACE METHOD, so the prelude function is no longer reachable by its bare
--- name anywhere in this module.  Located on the method NAME's own span
--- (`IfaceMethod`'s 4th field, ast.mdk).
+-- An interface method with the name of a prelude function, which can then not be
+-- reached by its bare name in this module.  It is located on the method's name.
 --
--- NO machine-applicable `fix`, deliberately: a `Fix` is a SINGLE-SPAN
--- replacement, and the repair (renaming the method) is a multi-site edit — a
--- one-span fix would rewrite the declaration and leave every call site broken.
---
--- The help text names the shim recovery only.  `import core as C` and
--- `import core.{n as pn}` are measured BROKEN today, so naming them would bake a
--- fact that rots the moment prelude aliasing lands; the negative list lives in
--- docs/spec/SHADOW-SEMANTICS.md.
+-- It carries no `fix`, since a fix replaces one span and renaming the method is an
+-- edit at every call too.  The help names only the recovery that works; the others
+-- are in docs/spec/SHADOW-SEMANTICS.md.
 export
 preludeShadowWarnToDiag : String -> (String, String, Option Loc) -> Diag
 preludeShadowWarnToDiag modName (_, mname, loc) =

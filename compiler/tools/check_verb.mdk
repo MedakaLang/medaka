@@ -212,12 +212,9 @@ runCheckCmd argv =
             each notice (toList stale)
             served
           if jsonMode then
-            -- E: `--types` requests a human-text scheme dump; the `--json`
-            -- envelope has no field for one (structured diagnostics only), so
-            -- rather than silently drop the flag (the S-2/S-3/S-4 residual),
-            -- name the no-op on stderr — stdout stays the plain JSON envelope,
-            -- byte-identical to `--json` alone (diff_native_cli/--json goldens
-            -- unaffected).
+            -- The envelope has no field for the schemes `--types` asks for, so
+            -- stderr says that the flag does nothing and stdout stays the
+            -- envelope.
             let _ =
               if typesMode then
                 ePutStrLn
@@ -277,9 +274,8 @@ runCheckCmd argv =
                   let mods = map dropPathTriple first
                   let (trusted, classes) =
                     projectTrust target roots stdlibDir mods
-                  -- #2072: the FFI-stamp discriminator, handed to typecheck alongside the
-                  -- #1713 reference-trust set above.  Different predicate, deliberately: this
-                  -- one is stdlib-root ownership with no `allow-internal` opt-out.
+                  -- Who may stamp an FFI declaration: by the stdlib's root alone,
+                  -- where `trusted` also follows `--allow-internal`.
                   let (flatStdlib, ownedStdlib) =
                     stdlibOwnership target roots stdlibDir mods
                   let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
@@ -393,29 +389,17 @@ runCheckCmd argv =
         "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
       stageExit 1
 
--- One front-end run (`frontEnd`, driven by `checkFrontDrive`), then the report
--- by module count: a single loaded module (no non-core imports) ⇒ the
--- single-file runCheck (byte-identical full dump); >1 module ⇒ the multi-module
--- import-resolving report.  `mods` is dependency-first, entry last.
--- `target` is passed for positioned error output (Stage-A: file:line:col: message).
+-- One run of the front end (`checkFrontDrive`), then the report by module count.
+-- `mods` is in dependency order, the entry last; [target] is the path the errors
+-- name.
 --
--- Bare `medaka check` on a clean single-file
--- program would dump the ~120-line prelude `=== TYPES ===` scheme corpus
--- ahead of the user's own bindings — noisy and beginner-unfriendly. `typesMode`
--- (the `--types` flag) opts back into that full dump, byte-identical to the
--- historical behaviour (preserves the diff_native_cli goldens, which now pass
--- `--types`). Bare `check` instead keeps only the lines naming one of the
--- user's OWN top-level bindings (`userSchemeLines`) — filtering happens HERE,
--- CLI-only, so the probe-driven goldens (check_main.mdk et al., which call
--- `runCheck`/`checkModulesEntryLines` directly) keep dumping unconditionally.
+-- A clean program's schemes are printed for the user's own bindings alone
+-- (`userSchemeLines`), and with `--types` for the prelude's too.  The filter is here
+-- and not in `runCheck` or `checkModulesEntryLines`, whose whole dump the probe
+-- entries print.
 --
--- BUGFIX (internal-extern noise on stdlib/compiler self-checks): `trusted`
--- (projectTrust, owning-root based) lifts the guard for EVERY module
--- count, so `medaka check` on a bare stdlib file (e.g. `stdlib/array.mdk`, no
--- non-core imports ⇒ the single-file arm) does not flag its OWN legitimate
--- internal-extern calls unless the flag is passed every time.
--- S-3/#164: the single-file arm analyses the loader's parsed, real-span `decls`
--- for its one module, so the entry is not parsed a second time.
+-- `trusted` (`projectTrust`) holds for every module count, so a stdlib file checked
+-- on its own may call its internal externs.
 checkRoute : Bool ->
   (Unit -> <IO> OrdMap Unit) ->
   CheckPlan ->
@@ -472,15 +456,8 @@ checkFileReport typesMode entry file decls front =
         Some d => checkTargetGate entry d.cdDrive
         None => ()
       putStrLn (displayText report)
-      -- #916: a clean single-file check gave no unambiguous success signal —
-      -- "no error lines among the interface dump" was the only tell, and on a
-      -- file whose filtered dump is EMPTY (no top-level bindings the dump
-      -- names, e.g. a `main`-only script) there was no output at all. Print
-      -- one terse trailing line naming the file and how many of ITS OWN
-      -- declarations were checked, ADDITIVE to the (still byte-identical)
-      -- scheme dump above so `--types`/`--json`/dict_semantics's exact-line
-      -- scheme assertions are unaffected. `--types` keeps the historical
-      -- unadorned full dump (still the byte-identical escape hatch).
+      -- A last line that says the check passed, since a file whose bindings the
+      -- dump does not name prints nothing else.  `--types` prints the dump alone.
       let _ =
         if typesMode then () else putStrLn (checkOkLine entry.typed filtered)
       -- The main-shape warning reads the raw entry decls alone, so its first
@@ -508,13 +485,8 @@ checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
 checkProjectReport foreignOf entry mods front = match front.foDriven
   None => dieMsg (ppDiagBuckets front.foDiags)
   Some dump => match locatedProjectDiags foreignOf front.foDiags
-    -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
-    -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
-    -- across ALL modules — reusing the exact analyzeProject surface `--json`
-    -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
-    -- also dropped every imported-module error's location).  Clean ⇒ the schemes
-    -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
-    -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
+    -- The errors of every module, located as `--json` locates them, on stderr
+    -- (docs/ops/CLI-CONFORMANCE.md C4).
     (Some errText, _, _) =>
       emitAbortTotal ()
       ePutStrLn errText
@@ -560,24 +532,14 @@ checkTargetGate entry drive =
 --   range:        end, start
 --   position:     character, line
 
--- Run check --json.  Loads the graph once with the located loader and runs one `frontEnd` over it
--- (`checkJsonFileParts`), enveloped by module count as `checkRoute` reports.
--- When the load fails, the ENTRY's parse errors are detected FIRST via
--- parseResult; an IMPORTED module's are reported by the loader itself (#100),
--- attributed to that module.
--- Output: {"files":[{"file":<path>,"diagnostics":[...]}]}
--- Exits 1 if any error diagnostic; 0 otherwise.
--- The routing (parse error, load error, one module, several) is
--- `checkJsonFileParts` (driver/check_json.mdk), shared with the `medaka mcp`
--- medaka_check tool.  This driver prints the JSON and gates the exit code, and
--- on a clean program folds in the selected profile's refusal (`checkTargetJson`).
--- `target` is `readFile`'d FIRST (mirrors the medaka_check MCP handler,
--- `runCheckTool` in tools/mcp.mdk) so a nonexistent/unreadable path reports a
--- file-not-found diagnostic instead of falling into `checkJsonFileParts`'s import
--- loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
--- diagnostic (`checkJsonFileParts` reads the path itself via `readFileSafe`, which
--- swallows the error as `""`). The text read here is the text checked: the
--- load and the rendering take it through `cfRead`, so the target is read once.
+-- `medaka check --json`: prints {"files":[{"file":<path>,"diagnostics":[...]}]} and
+-- exits 1 when a diagnostic is an error.  The check is `checkJsonFileParts`
+-- (driver/check_json.mdk), which the medaka_check tool of `medaka mcp` runs too;
+-- on a clean program the target profile's refusal joins it (`checkTargetJson`).
+--
+-- The target is read first, so that a path that cannot be read is reported as that
+-- and not as an unknown module.  The load and the rendering take the text read here
+-- (`cfRead`), so it is read once.
 runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
@@ -637,11 +599,8 @@ userSchemeLines decls report =
   let names = omFromNames (topLevelNames decls) omEmpty
   joinNl (filter (namesUserBinding names) (splitNl report))
 
--- #916: the terse "clean check" success line. `filtered` is the ALREADY
--- user-scheme-filtered dump (empty string when a file names no bindings the
--- dump would show, e.g. a `main`-only script) — count its non-empty lines
--- rather than re-deriving from `decls`, so the number always matches what
--- the reader can see printed just above it.
+-- The line a clean check ends with.  `filtered` is the dump printed above it, whose
+-- lines are counted, so the number is of what the reader sees.
 checkOkLine : String -> String -> String
 checkOkLine target filtered =
   let n = count (/= "") (splitNl filtered)

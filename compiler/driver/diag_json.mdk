@@ -13,10 +13,9 @@ import support.source_index.{
 import frontend.ast.{Decl(..), Loc(..)}
 import backend.llvm_symbols as LlvmSymbols
 
--- ── check --json JSON shaping ────────────────────────────────────────────────
--- Shared by medaka_cli.mdk (`medaka check --json`) and playground_main.mdk
--- (wasm playground), so the two print the same bytes. Keys are in alphabetical
--- order:
+-- ── the JSON of a check ─────────────────────────────────────────────────────
+-- `medaka check --json`, `medaka mcp` and the playground print it.  Keys are in
+-- alphabetical order:
 --   file entry:   file, diagnostics
 --   diagnostic:   message, range, severity, source
 --   range:        end, start
@@ -193,7 +192,7 @@ cjAllToJson triples = cjAllToJsonWith [] triples
 -- envelope, never silenced: suppressing the staleness warning under `--json`
 -- would make a stale binary invisible to every machine consumer, which is a
 -- severity INCREASE ([W-QUIETER]), not a fix.  Same shape as `noticedResult`
--- (compiler/tools/mcp.mdk), which already splices a `staleBinary` field onto an
+-- (compiler/tools/mcp.mdk), which already splices a "staleBinary" field onto an
 -- MCP tool result rather than inventing a second channel.
 export
 cjAllToJsonWith : List (String, Json) ->
@@ -204,15 +203,10 @@ cjAllToJsonWith extra triples =
     (jObject
       ([("files", JArray (arrayFromList (map cjTriple triples)))] ++ extra))
 
--- Fold [extra] into the ONE (path, src, diags) triple whose path matches
--- [path] (the entry always has a bucket, even a clean one — `seedAll`), so an
--- extra diagnostic lands INSIDE the entry file's existing `diagnostics`
--- array instead of manufacturing a second, duplicate `{"file": ...}` entry for
--- the same path.  A no-match ([] extra, or a path `analyzeProject` never
--- bucketed) leaves the list untouched.  It folds the main-shape warning below
--- and the target refusal; `build --json`'s build-stage notes (#2243) are
--- folded the same way into the envelope the emitter child wrote
--- (`driver/front_gate.envelopeWithNotes`).
+-- Adds [extra] to the diagnostics of the file [path], which has a bucket even when
+-- it is clean (`seedAll`), so that no file has two entries.  A path with no bucket
+-- leaves the list as it is.  `driver/front_gate.envelopeWithNotes` does the same to
+-- the envelope an emitter child wrote.
 export
 cjFoldIntoFile : String ->
   List Diag ->

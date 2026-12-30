@@ -43,30 +43,16 @@ export
 ppDiagCli : String -> Diag -> String
 ppDiagCli file diag = ppDiagCliSrc "" file diag
 
--- Stage-C: carat-aware renderer.  `src` carries the file's source text.
--- #1500: the header now leads with "<severity>: " so a human reading stderr
--- (or an agent grepping it as text, not `--json`) can tell a fatal error from
--- an advisory warning without tracking the exit code.
+-- One diagnostic of [file], whose source is [src], as the command line prints it.
 export
 ppDiagCliSrc : String -> String -> Diag -> String
 ppDiagCliSrc src file diag = ppDiagCliLines (srcLinesArr src) file diag
 
--- #2044: the same renderer, taking the file's lines ALREADY SPLIT.  Rendering
--- one file's N diagnostics through `ppDiagCliSrc` re-walked the whole source
--- from byte 0 (a fresh `stringToChars src`) once per diagnostic — Θ(N·|src|),
--- quadratic for a file whose size scales with its diagnostic count.  Callers
--- that map a renderer over one file's diagnostics hoist `srcLinesArr` OUT of
--- the map and call this; `ppDiagCliSrc` stays as the thin single-diagnostic
--- wrapper.  Output is byte-identical by construction — this IS the old body,
--- with `nthLine src sl` replaced by an index into the pre-split array.
+-- `ppDiagCliSrc` over the file's split lines.  A caller with several diagnostics of
+-- one file splits it once, outside its `map`, since splitting costs the whole file.
 --
--- THIS is the one place a human-channel path becomes display text,
--- so `displayPath` is applied HERE and nowhere else.  Normalising at the four
--- individual multi-module call sites (as F2b first did) fixed only the arms that
--- happened to be listed: `medaka check main.mdk` agreed afterwards, but `medaka
--- check ./main.mdk` then diverged the OTHER way — the module-graph arm stripped
--- the prefix while the single-file arm, which echoes `target` exactly as typed,
--- kept it.  One renderer, one normalisation, and no call site can be missed.
+-- A path is changed for display here (`displayPath`) and not at the callers, so
+-- that every arm of a verb names a file the same way.
 export
 ppDiagCliLines : SrcLines -> String -> Diag -> String
 ppDiagCliLines srcLines file diag = ppShownDiag srcLines file (shownDiag diag)
@@ -133,14 +119,10 @@ helpLine : Option String -> String
 helpLine None = ""
 helpLine (Some h) = "\n  help: \{h}"
 
--- #2544 (M4): render the residual an elaboration returned — the `run`/`build`
--- verbs and the emit driver's #2089 gate print these where they would otherwise print a
--- deflection or nothing.  Same face `check` renders through (`ppDiagCliLines`).  A
--- `Loc` carries no file on the elaborate path, so each entry arrives tagged with its
--- MODULE id and `pathMap` (the loader's modId → path map) names the file; a module
--- the map does not know (the emit driver has no paths) renders under its id with no
--- source snippet, and a diagnostic with no location renders as the `<unknown
--- location>` line that renderer already has.
+-- The diagnostics an elaboration left standing, as `check` prints them.  A `Loc`
+-- names no file here, so each comes with its module's id, and `pathMap` gives the
+-- file.  A module it does not know is printed under its id with no source, and a
+-- diagnostic with no location under `<unknown location>`.
 export
 renderTcDiags : List (String, String) ->
   List (String, TcDiag) ->
@@ -188,28 +170,20 @@ ppDiagBucketLines ((file, diags) :: rest) =
   let srcLines = srcLinesArr (readFileSafe file)
   map (ppDiagCliLines srcLines file) diags ++ ppDiagBucketLines rest
 
--- One file, two spellings, in one tool.  The loader records a module it found
--- under the search root `"."` as `./<file>`, while the single-file arm echoes
--- the target as typed, so one file could be named two ways in one run.  The
--- `./` is stripped here, at the render boundary, and from both arms: a user who
--- types `./main.mdk` gets that spelling back from the single-file arm, so
--- stripping only the module-graph arm would move the divergence, not remove
--- it.  Called from `ppDiagCliLines` and `ppMainEntryError`.
+-- [file] as a reader sees it, without a leading `./`.  The loader names a module
+-- found under the root `"."` `./<file>`, and the single-file arm has the target as
+-- typed, so both are stripped, here and not in the loader, which reads by the path
+-- it records.
 --
--- Not in the loader: the path it records is the one it reads.
---
--- Residual: `--json` still emits `"file":"./main.mdk"` (its paths come straight
--- off the loader's own list, not through any renderer), as does eval's
--- runtime-panic attribution (MedakaLang/medaka#2400).
+-- A `--json` envelope and the evaluator's panics still print `./main.mdk`
+-- (MedakaLang/medaka#2400).
 export
 displayPath : String -> String
 displayPath path
   | startsWith "./" path = displayText (stringSlice 2 (stringLength path) path)
   | otherwise = displayText path
 
--- `spaces n` = a string of n space characters (the oracle's `String.make col ' '`).
--- One allocation, not n of them (the old `" " ++ spaces (n-1)` was O(col²) per
--- rendered diagnostic — #2044's second rider).
+-- A string of n spaces, in one allocation.
 spaces : Int -> String
 spaces n
   | n <= 0 = ""
@@ -282,10 +256,8 @@ export
 ppDiagsOrBare : String -> String -> List Diag -> String
 ppDiagsOrBare src file ds =
   joinNl (map (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) file)) ds)
--- readFile that yields "" on error (any real read failure surfaces as a diag).
--- Shared with medaka_cli's driver code (which imports it) so the two don't
--- diverge — the one canonical "read a target, tolerate a missing file" helper.
--- The stdin entry has no file: its text is the one the loader parsed.
+-- The text of a file, or "" when it cannot be read.  The stdin entry has no file:
+-- its text is the one the loader parsed.
 export
 readFileSafe : String -> <IO> String
 readFileSafe path =

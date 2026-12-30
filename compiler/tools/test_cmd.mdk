@@ -69,20 +69,13 @@ import tools.test_trees.{
 import tools.test_walk.{walkAckEnv, walkAckLine}
 import tools.test_worker.{evalWorkerFor, interpretedDoctests}
 
--- Returns True iff every doctest AND every prop passed.  A file that parses
--- clean with zero doctests/props is vacuously True (nothing ran, nothing
--- failed).  A read error — on either prelude source OR the target itself —
--- returns False (P0-212): a file that couldn't even be opened is a FAILURE,
--- not a vacuous pass, so callers that gate `exit 1` on this Bool (rather than
--- on the printed report, since the report is prose, not a signal) see it.
--- `options.engines` selects the engine(s) that run doctests, `test "…"`
--- declarations and properties — `[EngNative]` (the default),
--- `[EngInterp]` under `--engines eval`, or an explicit `--engines eval,native`
--- list. Each selected engine reports its own results.
--- `options.cases` is the prop sample count (`--cases`); `options.filter` keeps
--- the doctests, `test "…"` and `prop "…"` whose names contain it (`--filter`).
--- The prelude is read from the directory of `runtimeP`, so `coreP` must be the
--- `core.mdk` beside it; any other path is refused.
+-- Whether every doctest, `test "…"` and `prop "…"` of the file passed.  A file with
+-- none passed; one that cannot be read, or whose prelude cannot, did not.
+--
+-- `options.engines` names the engines, each of which reports its own results,
+-- `options.cases` the samples a property takes, and `options.filter` a text the
+-- names of what runs contain.  The prelude is read from the directory of `runtimeP`,
+-- so `coreP` must be the `core.mdk` beside it; any other path is refused.
 export
 runTest : TestOptions ->
   Report ->
@@ -456,15 +449,11 @@ runPropsPinned report run trees rows
         },
       )
 
--- ── test phase (Phase 127 restored 2026-07-11) ───────────────────────────────
--- Symmetric with the prop phase: only runs (and prints) if the file declares
--- `test "…"` decls.  Each body is evaluated to an `Expectation` VALUE (panics are
--- NOT caught — a genuinely-crashing body aborts the run), and the pass/fail is
--- reported with the SAME shape as the doctest phase (RunResult/ExResult + loc +
--- summary + exit code), per P0-6.  Discovery reads the same shared elaboration
--- the prop phase does, and — like it — pulls the DTest bodies from the
--- ELABORATED root module so their `expectEqual`/… call sites carry the dict
--- argument (`import test`'s constrained assertions).
+-- ── test phase ──────────────────────────────────────────────────────────────
+-- Runs, and prints, only for a file that declares `test "…"`.  Each body is
+-- evaluated to an `Expectation` and reported as a doctest is.  A panic in a body is
+-- not caught and ends the run.  The bodies come from the elaborated root module, so
+-- that their calls of `expectEqual` and the like carry the dictionary argument.
 
 -- `engines` selects the execution engine(s) the same way the doctest phase's
 -- does, and each engine's block is labelled when there is more than one.

@@ -37,13 +37,10 @@ import support.util.{lookupAssoc, anyList}
 import backend.llvm_symbols as LlvmSymbols
 
 -- ── check → structured-diagnostics JSON ─────────────────────────────────────
---
--- Shared by `medaka check --json` (runCheckJsonCmd in medaka_cli) and the
--- `medaka mcp` medaka_check tool.  Both return (jsonString, hasError): the
--- {"files":[...]} JSON `medaka check --json` emits, plus whether any diagnostic
--- is a hard error (severity 1).  The caller decides what to do — the CLI prints +
--- The errors of a file that does not parse, as the {"files":[...]} JSON string.
--- Uses the same serializer as other diagnostics, including typed edits.
+-- What `medaka check --json` prints, and what the medaka_check tool of
+-- `medaka mcp` answers from.
+
+-- The envelope of a file that does not parse, with the errors' typed edits.
 cjParseErrJson : TextJudge -> String -> String -> ParseError -> <IO> String
 cjParseErrJson judge target src e =
   cjAllToJson [(target, src, errorsBeside (judge target) target src e)]
@@ -99,10 +96,9 @@ sourceCheckFiles = CheckFiles {
   cfTrace = None,
 }
 
--- The same check, one step before serialization — see `CheckJson`.  `medaka
--- check --json` runs this rather than `checkJsonFile` so it can fold the
--- target refusal into the SAME `{"files":[…]}` envelope, judged from the drive
--- it hands back. The caller selects its stdlib readers through [files].
+-- The same check before it is rendered (`CheckJson`), with the drive's outputs, by
+-- which `medaka check --json` puts the target refusal in the same envelope.
+-- [files] reads the sources.
 export
 checkJsonFileParts : CheckFiles ->
   Bool ->
@@ -197,11 +193,10 @@ checkedFront files allowInternal prelude target modsWithPath policyOf =
   let stdlibDir = prelude.pnStdlibDir
   let roots = targetSearchRoots stdlibDir target
   let mods = map dropPathTriple modsWithPath
-  -- #1362: one trust set guards every module count, as on human `check`.
+  -- One trust set guards every module count, as in the human report.
   let (trusted, classes) = projectTrust target roots stdlibDir mods
-  -- #2072: the FFI-stamp discriminator (stdlib-root ownership, NO
-  -- `allow-internal` opt-out) — see `stdlibOwnedMods` in loader.mdk for
-  -- why it is not `trusted` above.
+  -- Who may stamp an FFI declaration: by the stdlib's root alone, where `trusted`
+  -- also follows `--allow-internal` (`stdlibOwnedMods` in loader.mdk).
   let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
   let served = files.cfSeed ownedStdlib modsWithPath
   let chainKey = chainKeyOf target roots
@@ -307,11 +302,10 @@ judgeQuery exportsFor query =
     [] => []
     buckets => option [] identity (lookupAssoc query.pqLoad.plEntry buckets)
 
--- The multi-module envelope over the per-file diagnostic buckets of a loaded
--- graph, its paths relative to the install root.  #1236: the main-shape warning
--- joins it only on a clean project, read off the entry (the last loaded
--- module), whose located decls give it the `Loc` every other diagnostic on that
--- file carries; the drive that produced `results` must have run.
+-- The envelope of a loaded graph from its files' diagnostics, with paths relative
+-- to the install root.  On a program with no error the main-shape warning joins it,
+-- read off the entry, which is the last loaded module; the drive that produced
+-- `results` must have run.
 export
 cjGraphParts : String ->
   String ->
@@ -335,11 +329,8 @@ lastDecls [] = None
 lastDecls [(_, ds)] = Some ds
 lastDecls (_ :: rest) = lastDecls rest
 
--- The loader's `Err` rendered as a `check --json` envelope, for an entry whose
--- own parse was already found clean.  #100: a parse/lex error in an IMPORTED
--- module serializes exactly like one in the entry — same `P-*`/`L-*` code, same
--- real range — only attributed to the MODULE's file and rendered against the
--- module's OWN source.
+-- The envelope of a failed load, for an entry that parses.  A parse error of an
+-- imported module is under that module's file and rendered against its source.
 export
 checkJsonLoadErr : TextJudge ->
   String ->
