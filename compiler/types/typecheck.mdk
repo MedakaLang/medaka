@@ -633,19 +633,9 @@ preludeReturnPosDictNames preludeDecls allDecls =
     (n => anyMember (declBodyVars n preludeDecls) rpNames)
     (constrainedSigNames preludeDecls)
 
--- D3b-2: the PRELUDE's `=>`-constrained fns that dispatch a method in ARGUMENT
--- position (the ~23 helpers: neq/elem/any/all/find/count/sum/product/maximum/
--- minimum/clamp/flatMap/flat/debugListItems/displayListItems/hashListItems/print/
--- println).  These stay OUT of the eval/golden dict set — arg-tag resolves them in
--- ceval (tagged values) and the goldens type-check with them on RKey — but the
--- NATIVE emit path MUST dict-pass them: arg-tag cannot dispatch on a PRIMITIVE
--- element (an `Int`/`String` immediate carries no cell tag).  The arg-position
--- analogue of preludeReturnPosDictNames: every constrained prelude fn that is NOT
--- already return-position.  Wired (alongside preludeReturnPosDictNames) into the
--- emit + dict_pp-oracle drivers ONLY (llvm_emit_typed_main / core_ir_dict_pp_main),
--- which no golden driver shares — so module/`=== TYPES ===`/eval goldens stay
--- byte-identical; the body sites route RDict $dict_<method>_<slot> through the same
--- givens registerConstraintRegs already registers for return-position.
+-- The prelude's constrained functions that dispatch a method on an argument only: every
+-- constrained one that `preludeReturnPosDictNames` leaves out.  A native or Wasm driver
+-- passes these dictionaries too, because an unboxed `Int` carries no tag to dispatch on.
 export
 preludeArgPosDictNames : List Decl -> List Decl -> List String
 preludeArgPosDictNames preludeDecls allDecls =
@@ -664,15 +654,9 @@ declBodyVarsOf _ _ = []
 
 -- extern declarations become top-level schemes (like interface methods)
 --
--- 🚨 #1280: THE STAMPING WALK IS PART OF THIS FUNCTION, NOT OF ITS CALLERS, AND
--- THAT IS THE FIX.  Every other tree that reaches typecheck has already been
--- through `stampTyOrigins` at a driver (`stampGraphTyOrigins` on the module arm,
--- the retired single-program stamping path).
--- `runtimeDecls` was the one tree that reached a `Scheme` without ever entering
--- that walk on EITHER arm, so every `Mono` `fromAstTypeE` built out of an extern's
--- declared type carried `OriginUnresolved` — the SUPPLY half of the dispatch-key
--- blocker recorded at `dispHeadTab`, and the absent head #1279 bridges two
--- distinct identities through.
+-- This function stamps the origins of the types it reads, because the catalog reaches
+-- the checker without the stamping walk that a program's modules go through.  An extern
+-- with an unresolved origin in its type would give `dispHeadTab` a head with no identity.
 --
 -- The catalog is no module and has no scope of its own: its heads and labels are
 -- stamped from the prelude rung alone of the prelude the drive checks the
@@ -680,21 +664,8 @@ declBodyVarsOf _ _ = []
 -- declaring module and the language's by the builtin origin, the identity every
 -- other occurrence of those names carries.
 --
--- 🚨 FILTER BEFORE STAMPING, AND THAT ORDER IS PERFORMANCE, NOT STYLE.  The first
--- cut here was `externSchemesGo (stampTyOrigins scope decls)`, which is a no-op
--- difference for `runtimeDecls` (every element IS a `DExtern`) and wrong-shaped at
--- the `checkBodyImpl` call site, where `decls` is the WHOLE MODULE.  Read the
--- chain rather than take this on trust: `stampTyOrigins` is `map
--- (stampDeclTyOrigins scope)`, and `stampDeclTyOrigins` is `mapOriginsInDecl`,
--- i.e. a full `mapTyInDecl` REBUILD of the decl — so that shape reconstructs every
--- declaration in the program and then discards all but the externs, in a stage
--- `compiler/AGENTS.md` calls GC-bound.  Filtering first makes the walk
--- proportional to the externs, which is all this function reads.
---
--- ⚠️ THE MECHANISM ABOVE IS READ OFF THE SOURCE; THE MAGNITUDE WAS NOT MEASURED.
--- No before/after allocation number was taken, so this is a shape argument, not a
--- perf result — do not cite it as one.  It needs no number to be the right shape:
--- rebuilding what you are about to throw away is never the cheaper branch.
+-- The externs are filtered out before the stamping, because stamping rebuilds every
+-- declaration it is given.
 externSchemes : ModuleCtx -> PreludeAnswer -> List Decl -> List (String, Scheme)
 externSchemes mctx prelude decls =
   let ds = externDecls decls
@@ -1301,29 +1272,12 @@ graphPreamble : DriveInputs ->
   List (String, List Decl) ->
   GraphPreamble
 graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
-  -- S-emit-interleave-leak (#2049), TREES only: THE EMIT DRIVER OWNS ITS OWN
-  -- (empty) ctor oracle.  A module checked without a `CheckRunSeed` carries the
-  -- previous module record's `matchOracle`, and the tree arm's core pass is one
-  -- (the seed is `seedCheckRunOver`'s, reached from `checkModuleFullDiags`
-  -- only).  So every `oGetCtors`
-  -- reader the tree arm reaches — `ctorSiblingWithholdingName`, `matchCol0Type` —
-  -- would read whatever the LAST CHECK RUN IN THIS PROCESS left behind.
-  --
-  -- Such a residue would be hidden only by a key mismatch, not removed: `typeCtors` is
-  -- keyed by DECLARATION IDENTITY (`tabKeyOf NsType <dataOrigin> <tyname>`), the flat
-  -- entries build it from UNSTAMPED decls (`TkBare` rows), and this arm's readers mint
-  -- `TkIdent` for a module-stamped head — so every lookup would MISS and every reader
-  -- fall through its fail-open `None` arm.  A `Module`-arm re-check interleaved between
-  -- two elaborations (the emit path's async-wrap re-check) writes rows under the entry
-  -- module's OWN identity, i.e. under exactly the key these readers mint — so the
-  -- lookups would start HITTING, against rows built from the UN-MANGLED tree while the
-  -- drive walks the MANGLED one.  Then `ctorSiblingWithholdingName` reads the
-  -- un-mangled ctor `A` as a sibling of the mangled survivor and false-rejects `a.k`
-  -- with `Field 'k' is not declared by every constructor of 'A'`; `Display` cannot
-  -- ground, the `println` route stays RNone, and the emitter writes a NULL dict word
-  -- (`i64 0`) — SILENTLY on `runEmitWith`'s own path
-  -- (`compiler/entries/entry_support.mdk`), which never reads `hadTypeErrors` after
-  -- the call: clean exit 0, SIGSEGV at runtime.  The empty oracle below keeps it closed.
+  -- The drive owns its constructor oracle, which starts empty.  A module checked without
+  -- a `CheckRunSeed` carries the previous record's `matchOracle`, and the core pass of
+  -- the tree arm is one, so without this each reader of `oGetCtors` there would see what
+  -- the last check run in the process left.  A re-check of the same module between two
+  -- elaborations leaves rows under the very keys these readers mint, built from a tree
+  -- that was not mangled, and they would then refuse a valid field read.
   --
   -- The module record starts from `initialModuleCtx` of the minted graph record,
   -- whose oracle is empty, so no reader can see a previous run's residue, no matter
@@ -1486,33 +1440,11 @@ treeArmHit inputs coreDecls gctx = do
 -- The schemes-only worker returns each module's bindings for the dependent
 -- modules and its published schemes for the caller.
 --
--- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
--- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
--- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; and
--- a user module keyed by any other loses the qualified cross-module tables (below).
--- The perf-gate path reads neither accumulator.
---
--- 🚨 THIS IS NOT ATTRIBUTION-ONLY, AND THE FIRST DRAFT OF THIS COMMENT SAID IT WAS.
--- Another key makes `crossModuleSchemeOblsQualRef` and its three sibling qual tables
--- unreadable on this driver — their readers derive `src` from a real import path
--- (`useModId`), so they missed universally — which means an INFERRED
--- cross-module obligation was SILENTLY DROPPED from the importer's scheme.  MEASURED,
--- two arms, same fixture and `MEDAKA_ROOT`, only the probe differing:
---
---   p.mdk      export f x = "\{x}!"        -- Display a, INFERRED (no signature)
---   entry.mdk  import p.{f} / g v = f v
---
---   before:  g : a -> String              ← the `Display a =>` context is GONE
---   after:   g : Display a => a -> String  (and `medaka check`, an untouched driver
---                                           routing through `analyzeProject`, agrees)
---
--- That reached users through `projectEntrySchemes` — LSP project hover reported the
--- unconstrained type.  Pinned at
--- `test/check_module_fixtures/inferred_cross_module_obligation/`, whose header records
--- why the other eight fixtures were blind to the shape (all signatured or
--- interface-method-typed, so their contexts are DECLARED and ride the module seed).
--- An under-claimed fix is one nobody writes a test for, which is exactly what happened
--- between this comment's first draft and adversarial review.
+-- Each module is checked under the id that `foldModules` hands over.  Under another id
+-- the readers of the qualified cross-module tables, which derive theirs from the import
+-- path (`useModId`), would all miss, and an importer's scheme would lose the obligations
+-- that were inferred and not written.
+-- `test/check_module_fixtures/inferred_cross_module_obligation/` pins that.
 cmCheckWorker : ModuleCtx ->
   String ->
   ModuleSeed ->
@@ -2524,24 +2456,12 @@ checkModulesEntryFullK inputs preludeKey resolved =
     checkModulesEntryFullSplitK inputs False preludeKey resolved
   (schemes, errs, warns)
 
--- S-full-env-scheme-entry (#1116): the SAME driver, but ALSO returning the
--- prelude's own schemes — the `coreSchemes` `graphPreamble` already
--- computes and this function has always had in scope but dropped on the floor.
--- Nothing else changes: `checkModulesEntryFull` above is this minus the first
--- component, so every existing caller is byte-identical.
+-- `checkModulesEntryFullK` with the prelude's own schemes in front, which the drive
+-- computes anyway.
 --
--- 🚨 The two lists are returned SEPARATE, and in this order — `(coreSchemes,
--- ownSchemes, …)` — precisely so a caller CANNOT accidentally get #2054's
--- shape.  A consumer that wants one flat env for a first-match lookup
--- (`lookupSchemeL`, `lookupAssoc`) must concat OWN FIRST: `own ++ core`.  With
--- the prelude first, a user top-level binding that shadows a prelude name
--- (`isEven x = "s"`) would lose the linear-scan race to the prelude's
--- `Int -> Bool`, which is exactly the class of defect #2054 pins on the Flat
--- arm.  The Module arm's own fold is NOT affected — `checkModulesEntryFromDiags`'
--- terminal clause still returns only the terminal module's own schemes, and no
--- re-checking or re-unification against `coreSchemes` happens here: the
--- prelude list is carried out for LOOKUP only, alongside (never merged with)
--- the module's own entry for the same bare name.
+-- The two lists are apart because a flat environment for a first-match lookup must be
+-- built as `own ++ core`: with the prelude first, a program's own `isEven` would lose to
+-- the prelude's.  The prelude's schemes are for lookup only and are not checked again.
 -- `preludeKey`: the prelude key for the prelude interface (see `checkCoreMemoized`);
 -- `None` = unkeyed, no cache.
 checkModulesEntryFullSplitK : DriveInputs ->

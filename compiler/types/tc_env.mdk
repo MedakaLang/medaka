@@ -257,58 +257,19 @@ rangedOver gctx l pat = pat && domainHasPatterns (dtopFor gctx l)
 -- decls, so a "current module" id would attribute every imported type to the
 -- importer).
 --
--- ── What changed, and what drains ─────────────────────────────────────────
--- Both tables are grown per-module across the WHOLE import graph and used to
--- be read by BARE NAME, so `lookupAssoc`'s first-match over a prepend meant
--- the module that registered last won for every importer, regardless of which
--- module's type was actually in scope at the use site.  Three tracked defects
--- were that one sentence: #1069 (a written row erased to its wrapped type,
--- silently, exit 0), #1090 (the same table rejecting a VALID signature with
--- T-EFFECT-KIND-MISMATCH — same collision, opposite symptom, selected by the
--- row's SPELLING at the use site, not by arity) and #1070's alias row (`v : T`
--- resolving to the wrong module's `Float`, wrong VALUE at run time, all three
--- engines agreeing).
+-- ── A miss is silent (`appFallback`) ──────────────────────────────────────
+-- A lookup misses for one of these heads, and none of them can be reported here:
+--   1. A builtin (`Int`, `List`, `Ref`, a tuple).  It has no declaration and so no row,
+--      and it is by far the most common.
+--   2. An alias looked up in `dataParamKindsRef`; T-ALIAS-ARITY judges its saturation.
+--   3. A name that resolve has already rejected.
+--   4. A head whose module declares no such type while another module does.  The key
+--      keeps the two apart, and answering with the other module's row would be wrong.
 --
--- ── MISS POLICY: a miss stays a silent `appFallback`.  Derivation ─────────
--- Every path that reaches `appFallback` (or the equivalent abstention at the
--- other readers) after this change, enumerated:
---   1. A BUILTIN HEAD.  `Int`/`Float`/`String`/`Char`/`Bool`/`Unit`/`List`/
---      `Ref`/`Array` and the tuple heads have NO declaration anywhere (checked
---      tree-wide, not assumed: no `data`/`newtype`/`type` declares any of those
---      names in `stdlib/`, `compiler/` or `sqlite/`), so they have no row in
---      either table and never had one.  This is the case the pre-existing
---      comment on `checkGradedImplHead` already names ("a builtin like `Int`,
---      whose kinds this compiler records nowhere").  It is COMMON and CORRECT.
---   2. an alias head looked up in `dataParamKindsRef` — an alias lives in the
---      other table, and its saturation is already policed by T-ALIAS-ARITY.
---   3. an arity mismatch (`listLen kinds /= listLen args`) — a guard the hot
---      readers apply AFTER the lookup; unchanged by this unit.
---   4. A name with no declaration at all, in a program resolve has already
---      rejected — errors accumulate here rather than exiting, so typecheck
---      still runs over the broken tree.
---   5. new with this unit: a head whose identity names a module that declares
---      no such type, while some OTHER module in the graph does.  That is
---      exactly #1069/#1090/#1070, and abstaining is the FIX, not a residual.
--- So "miss ⇒ hard diagnostic" is not available: case 1 alone would reject
--- every `x : List Int` ever written, and nothing at the read site can tell
--- case 1 from case 5 — the compiler records no kinds for builtins, which is
--- the very reason case 1 exists.  Cases 2–4 are equally legitimate.  A miss
--- therefore keeps doing what it does today.
--- Note what this does NOT say: the drains above do not come from the miss
--- policy, they come from the KEY.  Under bare-name keying #1069's lookup HIT
--- the wrong module's row; under identity keying it hits its own row.  Case 5
--- is the residue (a genuinely absent type), not the mechanism.
---
--- `TkBare` is not a fallback the graph path can reach. `tabKeyEq`
--- (`types/registry.mdk`) never equates a `TkIdent` with a `TkBare`, in either
--- direction, so an identity-bearing lookup can neither hit a bare row nor be hit by one
--- — re-creating the bug "with extra steps" is structurally excluded rather than avoided
--- by care.  What makes that safe rather than a new silent hole is that the two halves
--- cannot mix within one run: an occurrence acquires identity from the resolved graph's
--- module scope (`name_scope`, read through `ScopeAnswers`), whose every layer is
--- derived from declarations that the SAME pass stamps (own / imported / prelude), plus
--- a builtin layer whose names have no declarations (case 1 above).  So
--- "identity-bearing occurrence, unstamped declaration" has no producer.
+-- `tabKeyEq` never equates a `TkIdent` with a `TkBare`, so a lookup with an identity
+-- neither finds a bare row nor is found by one.  That loses nothing, because the two do
+-- not mix within a run: an occurrence takes its identity from a module scope
+-- (`name_scope`) whose layers come from declarations that the same pass stamps.
 export
 tyTabKey : TyConOrigin -> String -> TabKey
 tyTabKey o n = tabKeyOf NsType o n
@@ -1521,25 +1482,12 @@ ceLookupAt key cur env = do
 ceLookupGraph : RegKey -> ClassEnv -> Option CeRow
 ceLookupGraph key env = regLookupK key env.ceByKey
 
--- ── the ROW-SET reads, and why there are exactly two ─────────
--- `ceLookupAt` above answers "what does interface I mean here"; the two
--- relocated SCANS (W1 acyclicity, phantom methods) instead need a POPULATION,
--- and they need two DIFFERENT ones.  Both go through `declEnvVisibleAt` — the
--- name-axis ordinal predicate, per A-3.1's routing rule.  This used to end "so
--- A-3.6 still has a single body to delete"; A-3.6 (#1558) split the predicate
--- instead, and `CE` stayed on this one.  The routing rule is what survived and it
--- is why the split cost nothing here.
---
--- the two are not interchangeable, and picking the wrong one is a silent
--- widening rather than a loud one.  `ceRowsVisibleAt` is the reading module's
--- whole PREFIX (prelude + every earlier module + itself) — the population
--- `checkInterfaceCycles` needs.
--- `ceRowsOwnedBy` is the reading module ALONE — it reproduces what
--- `checkPhantomMethods` is handed today (`prog` on the Module arm, the
--- driver-staged USER decls on Flat).  Feeding the prefix to phantom-methods
--- would re-report every imported interface's phantom method once per importing
--- module; feeding own-only to the cycle scan would drop a cycle that closes
--- through an imported superinterface.
+-- ── the two reads of a set of rows ────────────────────────────────────────
+-- `ceRowsVisibleAt` gives the rows of the prelude, of every earlier module and of the
+-- reader: what `checkInterfaceCycles` needs, since a cycle may close through an imported
+-- superinterface.  `ceRowsOwnedBy` gives the reader's own: what `checkPhantomMethods`
+-- needs, since the wider set would report an imported interface's phantom method once
+-- for each importing module.
 export
 ceRowsVisibleAt : Int -> ClassEnv -> List CeRow
 ceRowsVisibleAt cur env =
@@ -2761,45 +2709,16 @@ kindIsIndex (KRow | KAuth _ _) = True
 kindIsIndex (KType | KArrow _ _) = False
 
 -- ── the slot key shape ──────────
--- Stage K's `CE` keys a slot as an (identity, slot) pair: `ceRowKey` is
--- `regKeyOfTab (ifaceTabKey o name)` and the slot is supplied POSITIONALLY by
--- `ceRowParamKinds`, so there is no composite key to mint.  The derivation
--- below is why `declGradedScope` carries its scope as an argument.
+-- `CE` finds an interface's row by `ceRowKey`, and a slot's kinds by its position in the
+-- row (`ceRowParamKinds`).
 --
--- ONE key shape: the interface's IDENTITY plus the slot ORDINAL
--- (`regKeyTabAt (ifaceTabKey o iface) i`).  It was the bare string
--- `"\{iface}@\{i}"` until this unit, which is #1257: an ordinary interface and a
--- graded one, same bare name, unrelated modules, one shared key.
--- the slot is an ordinal and stays one.  It is deliberately NOT spliced into the
--- identity's name field — `"Same@0"` is not the name of anything, and putting it
--- there re-creates a bare-string composite inside the very identity that exists to
--- remove one (see `RegKey`'s doc-comment in `types/registry.mdk`).
--- An earlier cut of #822 ALSO stored the bare typaram NAME, so that the
--- elaboration seams — which see a `TyVar h` spine head carrying no interface
--- context — could look it up.  That was an S0: `rowArgNames`/`fromAstTypeE` are the
--- GENERAL signature elaborators (sigToSchemeTvs, astTypeFreshTbl), not an
--- interface-method-only seam, so a program-global `f ↦ [KRow, KType]` was adopted by
--- every unrelated `f a b` in the program — a plain top-level signature
--- (`bad : f Int a -> f String a` type-checked, both arguments erased to `<>` by
--- rowArgOf's catch-all), every OTHER module through the data universe (which is not
--- import-scoped), and the prelude itself (arity-1 `[KRow]` collides with `Mappable`/
--- `Applicative`/`Thenable`/`Foldable`, turning one clean diagnostic into 45
--- mislocated ones).  Poisoning could not save it: an interface-local type-parameter
--- name is simply not a program-global key.  The scope now travels as an explicit
--- argument instead — see declGradedScope and rowArgNamesIn.
--- (`o` is the DECLARATION's identity — `DInterface.ifaceOrigin`, threaded from
--- `registerData`'s record pattern.  Same source, same reason, as
--- `recordParamKinds`' `dataOrigin`: it must not come from ambient state, because
--- `registerAllData` also runs over OTHER modules' decls.)
--- The scope derived straight from the declaration being elaborated, from the
--- kinds its parameters declare (`declaredSlotKinds`).  No name, no table, no
--- lookup — structurally unforgeable.
--- EFFECTS-SEMANTICS §6.3 / §6.8: the graded scope is now DECLARED — an
--- interface parameter is graded iff its head writes an arrow kind with an
--- `Effect` or an `Authority` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
--- (`ifaceParamKindsOf`) is retired as a SOURCE of kinds and survives only as
--- the evidence `checkDeclaredKinds` uses to tell the author which parameter
--- needed the annotation.  [anns] is positional with [typarams].
+-- A type parameter's name is no key: `rowArgNames`/`fromAstTypeE` elaborate every
+-- signature, so a table from `f` to its kinds would be read by every unrelated `f a b` of
+-- the program.  The scope is therefore an argument (`rowArgNamesIn`), and it comes from
+-- the declaration being elaborated.  An interface parameter is graded iff its head writes
+-- an arrow kind with an `Effect` or an `Authority` in it
+-- (`(f : Effect -> Type -> Type)`, EFFECTS-SEMANTICS §6.3, §6.8).  [anns] is positional
+-- with the parameters.
 export
 declGradedScope : GraphCtx ->
   List String ->
@@ -3181,32 +3100,13 @@ ieRowIfaceMatches ir iface =
 -- The METHOD-keyed candidate scan.  Same
 -- method-name membership test, same head match, same order.
 --
--- ── #1182: the candidate key now has an interface component ──────────────────
--- It used to admit a row on `contains name ms` ALONE, so two impls of two
--- DIFFERENT interfaces that merely share a method SPELLING landed in ONE candidate
--- set and were ranked against each other by `pickMostSpecificEntry`.  Their head
--- vectors are ⊑-incomparable for a reason that has nothing to do with overlap, so
--- the selector fell to the head of the list and the declaration order of the two
--- `impl` BLOCKS decided which body ran — silently, at exit 0, on both engines
--- (`test/must_fail_fixtures/1182-two-ifaces-same-method-name-order-decides`: the
--- entry imports the method name from `a1` ONLY, so the occurrence has exactly one
--- binding, and it printed `2` — A2's body — under one ordering and `1` under the
--- other).  §6 C1 is a condition on the instances of ONE class (`match(IE, C τ̄)`);
--- a set drawn across two classes is a candidate-set DEFORMATION, not a program.
+-- A row must also belong to an interface the occurrence can denote ([admitted], from
+-- `methodAdmissionHere`; `ieRowAdmittedBy` tests it).  Two interfaces may share a method
+-- name, and ranking their impls against each other would let the order of the `impl`
+-- blocks pick a body: DICT-SEMANTICS §6 C1 is a condition on the instances of one class.
 --
--- The admitted declaration is `methodAdmissionHere`'s, tested by `ieRowAdmittedBy`.
---
--- `None` (this module's scope decides nothing for [name]) falls back to the
--- BARE-NAME ANSWER — every row passes, i.e. today's behaviour exactly.  The
--- derivation is `ieRowAdmittedBy`'s own doc-comment and is not restated here; the
--- consequence that IS specific to this site is recorded on `candsOneIface`.  Two or
--- more admitted declarations are `Some []`, not `None`, and admit no row
--- (`methodAdmissionHere`).
---
--- BEHAVIOUR-narrowing by design ([W-QUIETER] in the opposite direction): supplying
--- identity REMOVES candidates, so a program that used to dispatch by accident can now
--- fail to find an impl.  That is the point — the removed candidates implement an
--- interface the occurrence does not name.
+-- `None` says that this module's scope decides nothing for [name], and every row passes.
+-- Two or more declarations are `Some []`, which admits no row.
 --
 -- this narrows what the scan ASKS, never which modules' instances may answer: the
 -- env's scope decides that (`DICT-SEMANTICS.md` §8 I5), and `ieHeadRows … env`
@@ -4013,33 +3913,15 @@ variantNamed n ((Variant cn _) :: rest) = cn == n || variantNamed n rest
 -- own name.  Declared names come first: a module that both declares and re-exports a
 -- name answers with its own binding, matching first-match resolution elsewhere.
 --
--- RUN-XMOD-066: THIS IS A table lookup, not A walk, and that is load-bearing for ci.
--- The first cut recursed per call: `flatMap` over every row of `deModules` to find [mid],
--- then a fresh recursive walk per `export import`.  Nothing shares a subresult, so a
--- re-export CHAIN costs O(depth * modules) per importer and a branching re-export DAG
--- costs Fibonacci-many walks (round-3 breaker, F4).  A fuel bound of 64 capped the depth
--- and not the work: `test/diff_compiler_perf_scaling.sh`'s modules shape — 400 modules
--- in one `export import` chain — went from 1.69 s to 2.49 s of typecheck at N=400, with
--- the ADDED term growing 3.2x per doubling of N against ~2x for everything else, and CI's
--- `gates (types)` failed it twice deterministically as SUPERLINEAR (TIME).  A comment
--- landed here calling that cost "acceptable" (RUN-XMOD-064); it was measurably wrong and
--- is retracted.
+-- A table lookup and not a walk: re-exports share no result, so a walk per importer costs
+-- the length of a re-export chain for each module, and more on a branching graph.
+-- `declEnvDefinerIndex` derives the whole table once per graph, by module id, and the
+-- envelope holds it as `deDefiners`.
 --
--- The whole answer is now derived ONCE per graph, in `declEnvDefinerIndex`, and lives on
--- the envelope as `deDefiners` — a real `OrdMap` keyed by module id, O(log modules) to
--- read, NOT a `List` scanned per lookup (this tree's thirteen quadratics are all "a List
--- used as a set or a map"; a memo that reintroduced the scan would be the fourteenth).
+-- The key is the loader's module id, as `deOrdIndex`'s is and as `useModId` gives every
+-- reader.
 --
--- KEY SCOPING.  The key is the loader's module id — the SAME `demId` `deOrdIndex` is
--- keyed by and the same one `useModId` produces at every reader.  Two positions in
--- the module graph cannot collide on it, because a module id names a `deModules` row and
--- `declEnvModulesFrom` builds exactly one row per loader module; and it cannot collide
--- ACROSS graphs, because the table is a field of the envelope rather than a program-global
--- ref — see `declEnvDefinerIndex` for why that is the point.
---
--- Empty when the envelope is (Flat / loader-less drivers), exactly as before: a miss
--- answers `[]`, which is the fail-closed-on-absent-identity discipline the whole seam
--- takes.
+-- Without a loader the envelope is empty, and a miss answers `[]`.
 export
 graphPubDefiners : GraphCtx -> String -> List (String, (String, String))
 graphPubDefiners gctx mid = definersIn gctx.declEnvsRef.value.deDefiners mid

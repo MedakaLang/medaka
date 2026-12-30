@@ -54,10 +54,9 @@ export
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
 callUOblsWindow mctx mark = wWindow mctx.mcCells.obls mark
 
--- The entries a channel gained since `mark` — this module's own, in the order the
--- per-module list used to hold them.  [now] is the channel's length, read off its own
--- counter: measuring the RUN-WIDE list here instead made every windowed read cost the
--- whole graph, which is the module-count superlinearity #2724 measures.
+-- The entries a channel gained since [mark], newest first.  [now] is the channel's length
+-- by its own counter: measuring the run-wide list instead would make every windowed read
+-- cost the whole graph.
 export
 moduleWindow : Int -> Int -> List a -> List a
 moduleWindow now mark xs = take (now - mark) xs

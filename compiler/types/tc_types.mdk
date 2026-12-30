@@ -1188,28 +1188,20 @@ public export data Resting a = Resting {
   rsOn : List (Ref Tyvar),
 }
 
--- U1b (#1482): ONE dict slot of a constrained callee — the interface the slot
--- discharges, paired with the scheme-var id it is keyed on.
---
--- This exists so that NO consumer of a callee's constraint slots ever holds two
--- parallel lists again.  `qualConstraintFor` used to return `(List Int, List String)`
--- built from two INDEPENDENT table lookups each defaulting to `[]` — a hit on the ids
--- table with a miss on the ifaces table produced a length mismatch BY CONSTRUCTION, not
--- by corruption, which the downstream zips then silently truncated away.  `CSlot` construction
--- is now the single place an id list meets an iface list, and the mismatch policy lives
--- there, once.
+-- One dictionary slot of a constrained callee: the interface that the slot discharges,
+-- with the scheme variable it is keyed on.  They are one value so that no reader holds
+-- the ids and the interfaces as two lists that could differ in length.
 --
 -- [csId] is 0 for a predicate over no type variable: its lead is its first argument.
 public export data CSlot = CSlot { csIface : IfaceRef, csId : Int }
 
--- B-4 (#1318): a non-authoritative view of ONE predicate-owned dictionary slot.
--- `PSArgsUnknown` is not `PSArgsKnown []`: the former means the legacy argument-vector
--- row was absent or its prefix ended before this slot, while the latter is a known
--- nullary predicate.  [psBoundIds] is likewise the whole ordered id projection for the
--- predicate.  Function slots currently contribute one lead id; impl-`requires` slots
--- contribute every id in their argument vector.
+-- The argument vector of a dictionary slot.  `PSArgsUnknown` says that no vector was
+-- recorded for the slot, and `PSArgsKnown []` that its predicate has no argument; an
+-- `Option` would let `optionOr []` make one of the other.
+-- lint-disable-next-line rule-clone-type
 public export data PredicateSlotArgs = PSArgsUnknown | PSArgsKnown (List Mono)
 
+-- [psBoundIds] holds the predicate's quantified variables in order, the lead one first.
 public export data PredicateSlot = PredicateSlot {
   psIface : IfaceRef,
   psArgs : PredicateSlotArgs,
@@ -1609,34 +1601,12 @@ public export data MethodReturnRequest = MethodReturnRequest {
   mrrResolution : Ref (Option MethodReturnResolution),
 }
 
--- B-2.2-f (#1113): how many of a constrained callee's slots were PRESENT BEFORE
--- the transitive super expansion APPENDED any.
--- That wording is the correction, and the direction of the old one matters.  This
--- comment used to say "DECLARED by its own `=>` context", which is FALSE on a live
--- path: `setFunConstraintEntry`'s second caller mints slots from INFERRED constraint
--- ids, with no `=>` context anywhere, and those are recorded as `CDPLen` too.  The
--- BEHAVIOUR is right — the operative property is "not appended by
--- the super expansion", and an inferred slot is not appended — but a reader taking the
--- old definition literally would conclude the inferred path OVER-records and "fix" it
--- by lowering the count, withholding identity from real slots.  Do not.
--- Carried per ENTRY, beside the ids table (never inside `CSlot`) — the
--- recursive-call arm (`realizeRecDictApps` -> `slotRoutes`) reads
--- `funPredicateSlotsRef` as a bare `List Int` and constructs no `CSlot` at all, so a
--- per-slot field could not serve it.
+-- How many of a constrained callee's slots came before those that the transitive super
+-- expansion appended.  An inferred slot counts as well as a written one.
 --
--- two-valued on purpose.  Absence is NOT `0` and NOT `Option Int`:
---   * `0` is a genuinely RECORDED state (`registerMember` guards on the constraint
---     list, not on the surviving slots, so an entry with zero declared slots is real),
---     so spelling absence `0` makes the two indistinguishable;
---   * `Option Int` collapses at the read site through one invisible `optionOr 0`
---     (99 uses of `optionOr` in `compiler/`), which is exactly the erasure this
---     distinction exists to survive.
--- `CDPUnknown` has no prelude eliminator and the token exists nowhere else in the
--- tree, so "is any site collapsing absence into a length?" is one grep.
---
--- FAIL-CLOSED: `CDPUnknown` means WITHHOLD identity (behaves as prefix 0).  The
--- opposite default stamps identity onto APPENDED super slots, which is the defect this
--- sidecar exists to prevent.
+-- `CDPUnknown` says that no count was recorded, which is neither a count of 0, a state
+-- that is recorded, nor an `Option` that `optionOr 0` could turn into one.
+-- lint-disable-next-line rule-clone-type
 public export data CDeclaredPrefix = CDPUnknown | CDPLen Int
 
 -- B-2.2-f (#1113): the result of the ONE declared-slot resolution.  The slots and the
@@ -2097,9 +2067,8 @@ public export data GraphRun = GraphRun {
   -- given of a sibling scope, or of another module, never answers it.
   gGiven : Ref (Map Int ScopeGivens),
   moduleRanges : Ref (List (String, GraphMarks)),
-  -- #2548: one `StampCtx` per module that finished elaborating, NEWEST FIRST, cut at
-  -- the point that module's stampers used to run.  `drainStampQueue` replays them in
-  -- module order at graph end.  See `StampCtx`.
+  -- one `StampCtx` per module that finished elaborating, newest first; `drainStampQueue`
+  -- reads them in module order at graph end
   stampCtxs : Ref (List StampCtx),
   -- the channel's length, maintained by `pushGoal`, so a mark is
   -- O(1) — `goalsMark` is taken at every `let` and SCC bracket
@@ -2973,50 +2942,27 @@ public export data CtorFieldConflict =
   | CtorSlotsDiffer String Int String Int
   | CtorTypesDiffer String Mono String Mono
 
--- ── §8 I7: The built-in classes, and why they are a closed enum ─────────────────
--- `DICT-SEMANTICS.md` §8 I7 (ratified 2026-08-10): *an OPERATOR's class, and a numeric
--- literal's class, are fixed by the language definition.  They are not resolved by
--- name, and no user declaration can capture them.*  The eight synthetic occurrences in
--- `compiler/types/typecheck.mdk` (the five operator handlers, `inferNumLitBare`, and the two `Num` gates)
--- have no AST node and no declaration site to read an origin from, so P1 (#1446) needs
--- a supply route for them that is neither invented nor user-writable.
+-- ── the built-in classes ──────────────────────────────────────────────────
+-- An operator's class, and a numeric literal's, are fixed by the language and no
+-- declaration can capture them (`DICT-SEMANTICS.md` §8 I7).  Their occurrences have no
+-- node to read an origin from, so the origin comes from this enumeration.
 --
--- the key is this enum, not a name, and that is the whole point.  The obvious route
--- — re-value the registered-interface table (`OrdMap Unit` → `OrdMap TyConOrigin`) and have the
--- operators read the origin they already gate on — was considered and REJECTED: that
--- table was written by the per-method registrar for every interface, prelude
--- or user, so a user `interface Num` would both satisfy the gate and SUPPLY the origin.
--- That is exactly the capture I7 qualification 4 forbids, reached through the gate.
--- With a four-constructor enum the capture is not merely unlikely, it is
--- UNREPRESENTABLE: there is no way to name a fifth built-in class, and the only
--- population path reads a PRELUDE declaration list (`seedBuiltinClasses`).
+-- It is an enumeration and not a name because a table of interfaces by name holds a
+-- program's own `interface Num` too, which would then supply the operator's class.  Its
+-- only source is the prelude's declarations (`seedBuiltinClasses`).
 --
--- The member set is DERIVED from the synthetic sites, not chosen:
---   grep -n 'recordIfaceObligation B' compiler/types/typecheck.mdk   -- the 5 operators
--- plus `inferNumLitBare`'s direct `Num`.  `Num`/`Eq`/`Ord`/`Semigroup`, and no others —
--- `Display`/`Mappable`/… are ordinary interfaces reached only through a named method
--- occurrence, which is an I4 occurrence resolved by name and needs nothing from here.
+-- The members are the classes that `recordIfaceObligation` is called with.  The other
+-- interfaces are reached through a named method, whose occurrence carries its own origin.
 public export data BuiltinClass = BNum | BEq | BOrd | BSemigroup
 
--- The four classes' identities AND their PRESENCE, read off the PRELUDE's own
--- `DInterface` declarations.  (Named `…Origins` until #1539; it carries the presence
--- half too now, so the name would have lied.)
+-- The four classes' origins, and whether the prelude declares each, read off the
+-- prelude's own `DInterface` declarations.
 --
--- Origin: plain `TyConOrigin` rather than `Option TyConOrigin` because
--- `OriginUnresolved` is the honest answer in both of the cases an `Option` would
--- distinguish — a prelude-free program (nothing declares the class, and nothing
--- implements it either, so any key answers the same) and a prelude whose declarations
--- this pass sees unstamped (the prelude-FLATTENED internal passes) — and in both the
--- impl side keys `TkBare` too, so writer and reader stay symmetric.  No sentinel, no
--- per-site decision about an empty origin (§8 I6.3).
---
--- presence is a separate field and cannot be derived from the origin (#1539).  The
--- second bullet above is exactly why: on the prelude-FLATTENED arms a PRESENT prelude
--- declares `Num` with `OriginUnresolved`, so `bcNum == OriginUnresolved` does NOT mean
--- "no prelude".  A gate that read the origin as a presence test would answer False with
--- the prelude loaded and switch every operator's obligation OFF — no golden would move,
--- because a check that stops firing moves no output, which `AGENTS.md` grades as a
--- severity INCREASE.  The two questions are independent; keep two fields.
+-- An origin is `OriginUnresolved` when no prelude declares the class, and also when the
+-- prelude's declarations are unstamped.  Impls key a `TkBare` in both cases, so the two
+-- sides still meet.  The presence is a field of its own for the second case: a gate that
+-- read it off the origin would switch every operator's obligation off, silently, with the
+-- prelude loaded.
 public export data BuiltinClasses = BuiltinClasses {
   bcNum : TyConOrigin,  -- one field per BuiltinClass constructor; keep these two comments (#829)
   bcEq : TyConOrigin,
@@ -3867,8 +3813,7 @@ public export data MarkCtx = MarkCtx {
 
 -- ── #2548 / DICT §6.2 T4: the stamper order, written once ────────────────────
 -- One step per route-stamping resolver, plus the Float literal stamp.  #1116: the
--- sequence is a VALUE rather than nine hand-copied calls, so the schedule that
--- runs it states its order in one vocabulary.
+-- sequence is a value, so the schedule that runs it states its order in one vocabulary.
 public export data StampStep =
   | SSNumlitFloats
   | SSReturnSites
@@ -3880,20 +3825,14 @@ public export data StampStep =
   | SSDictApps
   | SSMethodDicts
 
--- Everything one module's stampers read, cut at the moment they used to run.
+-- Everything one module's stampers read, taken when the module finished elaborating.
 --
--- `scModuleCtx` is the module record captured by reference, its run fields whole
--- rather than field by field.  `checkBodyImpl` mints a fresh `ModuleCtx` for the next
--- module, so the record captured here is frozen from that point on and replaying it
--- reproduces, exactly, the tables the per-module drain read — including the ones a
--- graph-end read would silently get wrong (`funPredicateSlotsRef` is scoped to its
--- module and its importers, so at graph end it is the ENTRY module's table, missing
--- every earlier module's rows; `realizeRecDictApps` reads it).
--- Naming a subset of fields here would make the drain's correctness depend on a
--- reachability argument over `entail`'s transitive reads, which nothing checks.
--- What is deliberately NOT captured is the tyvar substitution, which is not on
--- `ModuleCtx` at all: the drain therefore resolves every module's goals against the
--- FINAL, whole-graph solution, which is the point of draining at quiescence.
+-- `scModuleCtx` is the whole module record by reference.  The next module gets a fresh
+-- record, so this one no longer changes and the drain reads the module's own tables, such
+-- as `funPredicateSlotsRef`, which at graph end holds the entry module's rows only.  The
+-- whole record and not chosen fields, because nothing checks which ones `entail` reads.
+-- The substitution is not in it, so the drain resolves every module's goals against the
+-- solution of the whole graph.
 --
 -- The module-input fields differ from the live record, because each is a per-module
 -- table whose size grows with the graph, and holding every module's until the drain
