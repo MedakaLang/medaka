@@ -621,6 +621,7 @@ runDeclHooks ctx d acc0 xs0 = go acc0 xs0
     go acc [] = acc
     go acc ((DeclHook i cb) :: rest) = go (pushTagged i (cb ctx d) acc) rest
 
+-- A direct loop, as in `walkDecls`: it runs for every hook on every node.
 pushTagged : Int -> List Finding -> List (Int, Finding) -> List (Int, Finding)
 pushTagged _ [] acc = acc
 pushTagged i (f :: fs) acc = pushTagged i fs ((i, f) :: acc)
