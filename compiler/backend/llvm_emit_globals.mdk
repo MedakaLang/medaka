@@ -1,0 +1,107 @@
+-- Module globals: the registry of top-level values, and the lines that define a
+-- global.
+
+import backend.llvm_emit_state.{
+  Emit, lamsRef, toldBinding, unitMode, hiddenBind
+}
+import backend.llvm_emit_text.{
+  setScopeOfBind, registerL, setSymOrigin, sharedLinkage
+}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{
+  LlvmSymbol(..), Prototype(..), declareSymbol, defineSymbol
+}
+import backend.trmc_analysis.{bindName}
+import ir.core_ir.{CBind(..)}
+import support.ordmap.{OrdMap, omInsert, omEmpty}
+
+-- ── globals registry ────────────────────────────────────────────
+-- the top-level value/`Ref` globals registry ref: `name -> (initialised?, LTy)`.
+-- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
+-- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
+-- flips its flag.
+export
+globalsRegRef : Emit -> Ref (OrdMap (Bool, LTy))
+globalsRegRef e = e.globalsReg
+
+-- mark a global initialised, recording the static type its rhs computed to.
+export
+markGlobalInit : Emit -> String -> LTy -> Unit
+markGlobalInit e name ty =
+  let gr = globalsRegRef e
+  gr := omInsert name (True, ty) !gr
+
+-- ── string literals + string externs ─────────
+-- emit a module-scope line (a private string-literal global) into the side buffer
+-- the lifted-lambda defines also use — LLVM module-item order is irrelevant, so a
+-- `@.str.N = … constant …` appended after @main is sound (same discipline as the
+-- lifted `define`s).
+-- #2726: `lams` is reversed on the way out, so consing the marker AFTER the line
+-- puts it BEFORE the line in the emitted text.
+export
+emitGlobal : Emit -> String -> Unit
+emitGlobal e line =
+  lamsRef e := line :: "; mdk-module \{!e.curModule}" :: (lamsRef e).value
+
+-- the initial globals registry: every value binding's name registered
+-- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
+-- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
+export
+initGlobalsReg : List CBind -> OrdMap (Bool, LTy)
+initGlobalsReg [] = omEmpty
+initGlobalsReg (b :: rest) =
+  omInsert (bindName b) (False, LTInt) (initGlobalsReg rest)
+
+-- a fully-initialised globals registry: every value binding registered `True` with
+-- a placeholder LTy.  The D4 gaps probe uses this so a function body referencing a
+-- top-level value binding resolves to a global load (no spurious gap) — the probe
+-- discards the emitted text, so the placeholder LTy is immaterial.
+export
+initGlobalsRegReady : List CBind -> OrdMap (Bool, LTy)
+initGlobalsRegReady [] = omEmpty
+initGlobalsRegReady (b :: rest) =
+  omInsert (bindName b) (True, LTInt) (initGlobalsRegReady rest)
+
+-- emit a zero-initialised module global `@mdk_g_<name> = global i64 0` for each
+-- value binding (into the side buffer, like string-literal globals — LLVM module
+-- item order is irrelevant).  Its module's initialiser stores the binding's
+-- computed word here; references anywhere load it back.
+export
+emitGlobalDecls : Emit -> List CBind -> Unit
+emitGlobalDecls _ [] = ()
+emitGlobalDecls e ((CBind name _ site _) :: rest) =
+  setScopeOfBind e name
+  setSymOrigin e name site
+  -- A prelude value's storage is defined, and initialised, by `mdk.init.core` in
+  -- prelude.o, so the program half only declares it (issue #118).
+  let external = hiddenBind e name
+  registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
+  if toldBinding e.input name then
+    e.exported :=
+      omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
+  else if unitMode e.input then
+    e.keptSymbols :=
+      omInsert
+        (LN.llvmName (LN.LUserGlobal name))
+        (DataProto "i64")
+        !e.keptSymbols
+  let linkage = sharedLinkage e "global"
+  let line =
+    if external then
+      "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
+    else
+      "@\{LN.llvmName (LN.LUserGlobal name)} = \{linkage} i64 0"
+  emitGlobal e line
+  emitGlobalDecls e rest
+
+-- Register the value global `@<sym>` of LLVM type [ty]: declared when the other
+-- half defines it ([external]), defined otherwise.
+export
+registerGlobal : Emit -> Bool -> String -> String -> Unit
+registerGlobal e external sym ty =
+  let origin = !e.symOrigin
+  if external then
+    registerL e (declareSymbol (Generated sym) (DataProto ty) origin)
+  else
+    registerL e (defineSymbol (Generated sym) (DataProto ty) origin)

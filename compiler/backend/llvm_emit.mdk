@@ -114,6 +114,10 @@ import backend.llvm_emit_calls.{
   i64Ops, symRef, sourceCallModifier, closureCall, nativeIndirectCall,
   emitDirectTailCall
 }
+import backend.llvm_emit_globals.{
+  globalsRegRef, markGlobalInit, emitGlobal, initGlobalsReg,
+  initGlobalsRegReady, emitGlobalDecls, registerGlobal
+}
 export import backend.llvm_emit_input.{
   EmitInput, makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks
 }
@@ -155,9 +159,9 @@ import backend.llvm_preamble.{
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
   CallConvention(..), LlvmParam(..), LlvmSymbol(..), ModuleScope(..),
-  Prototype(..), SymbolDefect, SymbolRegistry, declareSymbol, defineSymbol,
-  emptyRegistry, excuseSymbol, prototypeText, registeredPrototype,
-  retuneRegistry, unwrapRegistry
+  Prototype(..), SymbolDefect, SymbolRegistry, declareSymbol, emptyRegistry,
+  excuseSymbol, prototypeText, registeredPrototype, retuneRegistry,
+  unwrapRegistry
 }
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), emptyCoverage, anchorCalls, fastDefines,
@@ -657,20 +661,6 @@ implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
 ctorTypeOf : Emit -> String -> Option String
 ctorTypeOf e name = declaredCtorOwner e.constructorFacts name
 
--- ── globals registry ────────────────────────────────────────────
--- the top-level value/`Ref` globals registry ref: `name -> (initialised?, LTy)`.
--- `emitVar` consults it (via lookupVarG) to lower a value-binding reference to a
--- `load i64, ptr @mdk_g_<name>`; a module's initialiser computes each rhs and
--- flips its flag.
-globalsRegRef : Emit -> Ref (OrdMap (Bool, LTy))
-globalsRegRef e = e.globalsReg
-
--- mark a global initialised, recording the static type its rhs computed to.
-markGlobalInit : Emit -> String -> LTy -> Unit
-markGlobalInit e name ty =
-  let gr = globalsRegRef e
-  gr := omInsert name (True, ty) !gr
-
 ctorsOfType : Emit -> String -> List String
 ctorsOfType e ty = match omLookup ty e.constructorFacts.rosters
   Some cs => cs
@@ -1046,17 +1036,6 @@ emitCell64Lit e prefix tag hi lo =
     "@\{gid} = private unnamed_addr constant { i64, i64 } { i64 \{intToString tag}, i64 u0x\{u64HalvesHex hi lo} }"
   noteStaticCell e gid 2
   "ptrtoint (ptr @" ++ symRef e gid ++ " to i64)"
-
--- ── string literals + string externs ─────────
--- emit a module-scope line (a private string-literal global) into the side buffer
--- the lifted-lambda defines also use — LLVM module-item order is irrelevant, so a
--- `@.str.N = … constant …` appended after @main is sound (same discipline as the
--- lifted `define`s).
--- #2726: `lams` is reversed on the way out, so consing the marker AFTER the line
--- puts it BEFORE the line in the emitted text.
-emitGlobal : Emit -> String -> Unit
-emitGlobal e line =
-  lamsRef e := line :: "; mdk-module \{!e.curModule}" :: (lamsRef e).value
 
 -- the raw UTF-8 bytes of a string literal, in order.  `stringToChars` yields the
 -- source codepoints; `utf8Bytes` re-encodes each to its UTF-8 byte sequence, so the
@@ -11801,64 +11780,6 @@ valBinds : List CBind -> List CBind
 valBinds [] = []
 valBinds ((CBind "main" _cs _ _) :: rest) = valBinds rest
 valBinds (b :: rest) = if isFnBind b then valBinds rest else b :: valBinds rest
-
--- the initial globals registry: every value binding's name registered
--- UNinitialised (`False`) with a placeholder LTy.  Its module's initialiser flips
--- each to `(True, <its rhs LTy>)` as it emits the rhs (`emitTopGlobals`).
-initGlobalsReg : List CBind -> OrdMap (Bool, LTy)
-initGlobalsReg [] = omEmpty
-initGlobalsReg (b :: rest) =
-  omInsert (bindName b) (False, LTInt) (initGlobalsReg rest)
-
--- a fully-initialised globals registry: every value binding registered `True` with
--- a placeholder LTy.  The D4 gaps probe uses this so a function body referencing a
--- top-level value binding resolves to a global load (no spurious gap) — the probe
--- discards the emitted text, so the placeholder LTy is immaterial.
-initGlobalsRegReady : List CBind -> OrdMap (Bool, LTy)
-initGlobalsRegReady [] = omEmpty
-initGlobalsRegReady (b :: rest) =
-  omInsert (bindName b) (True, LTInt) (initGlobalsRegReady rest)
-
--- emit a zero-initialised module global `@mdk_g_<name> = global i64 0` for each
--- value binding (into the side buffer, like string-literal globals — LLVM module
--- item order is irrelevant).  Its module's initialiser stores the binding's
--- computed word here; references anywhere load it back.
-emitGlobalDecls : Emit -> List CBind -> Unit
-emitGlobalDecls _ [] = ()
-emitGlobalDecls e ((CBind name _ site _) :: rest) =
-  setScopeOfBind e name
-  setSymOrigin e name site
-  -- A prelude value's storage is defined, and initialised, by `mdk.init.core` in
-  -- prelude.o, so the program half only declares it (issue #118).
-  let external = hiddenBind e name
-  registerGlobal e external (LN.llvmName (LN.LUserGlobal name)) "i64"
-  if toldBinding e.input name then
-    e.exported :=
-      omInsert (LN.llvmName (LN.LUserGlobal name)) (DataProto "i64") !e.exported
-  else if unitMode e.input then
-    e.keptSymbols :=
-      omInsert
-        (LN.llvmName (LN.LUserGlobal name))
-        (DataProto "i64")
-        !e.keptSymbols
-  let linkage = sharedLinkage e "global"
-  let line =
-    if external then
-      "@" ++ LN.llvmName (LN.LUserGlobal name) ++ " = external global i64"
-    else
-      "@\{LN.llvmName (LN.LUserGlobal name)} = \{linkage} i64 0"
-  emitGlobal e line
-  emitGlobalDecls e rest
-
--- Register the value global `@<sym>` of LLVM type [ty]: declared when the other
--- half defines it ([external]), defined otherwise.
-registerGlobal : Emit -> Bool -> String -> String -> Unit
-registerGlobal e external sym ty =
-  let origin = !e.symOrigin
-  if external then
-    registerL e (declareSymbol (Generated sym) (DataProto ty) origin)
-  else
-    registerL e (defineSymbol (Generated sym) (DataProto ty) origin)
 
 -- ── static types from binder stamps ────────────────────────────────────────
 -- Core carries what every binder holds at run time (`DeclFacts.factBinders`, as
