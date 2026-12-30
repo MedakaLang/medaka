@@ -32,7 +32,6 @@ emitProgramGaps
 emitProgramRecord
 emitRangeArray
 emitRangeList
-emitRecordUpdate
 emitSiteLiteral
 emitSwitch
 emitTree
@@ -42,11 +41,8 @@ emitU64Bin
 emitUn
 emitValueCmp
 emitVar
-emitVariantUpdate
 hex2
 hexDigit
-implEntryIfaceWord
-indexImplGroupEntries
 isCtor
 isFfiExtern
 isFnBind
