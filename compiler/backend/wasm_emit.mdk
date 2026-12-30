@@ -1,3 +1,12 @@
+-- The WasmGC emitter: Core IR to one WAT module, the peer of `llvm_emit.mdk`
+-- (`archive/design/WASMGC-DESIGN.md`).
+--
+-- A program is in one of two representations, chosen by its plan and never mixed.  In
+-- a scalar program every value is an i64.  In any other every value is a `(ref eq)`:
+-- an `Int` that fits, a `Bool`, a `Char`, a `Unit` and a constructor without fields
+-- are `i31` immediates, and the rest are structs and arrays.  A function's body is a
+-- flat list of instructions that leaves its result on the stack.
+
 import backend.package_identity.{IdentityPlan(..), packSite}
 import frontend.route.{
   routeMemo, RouteMemo, routeAnswer, noteRoute, routeOnce, sharedRoutes,
@@ -35,196 +44,6 @@ import ir.match_decision.{sharedArms}
 import backend.wasm_let_groups.{
   LgCapture(..), LgCycle(..), LgMember(..), planLgCycles
 }
--- ── Value initialisation ────────────────────────────────────────────
--- Strict: one `$f.init.<module>` per module with a value stores that module's values
--- in `GlobalInitPlan.moduleOrder`; the module's `start` function calls them in module
--- order, prelude first.  Init runs in `start`, not `mdk_main`, because
--- playground/compile.mjs re-enters `mdk_main` on one instance and the initialisers
--- must run once.  A panic or `exit` in an initialiser surfaces the same from `start`
--- as from `mdk_main` on every host (stdout, stderr, exit code equal to native):
---   host (test/wasm/run.js --profile)   ex            b2631 / two failing
---   wasmgc/node                         exit 3, none  exit 1, E-PANIC, no `before`
---   wasmgc/browser-worker               `exit` withheld, named CapabilityError;
---                                       the panic line is the coded stderr line
--- (the one wording difference is the `instantiate failed:` prefix on an uncoded
--- message; a coded trap and a named capability error carry none).
---
--- WasmGC backend emitter — WASMGC-DESIGN.md §7.  Peer of `backend.llvm_emit`:
--- consumes the SAME backend-neutral Core IR (`ir.core_ir`) the LLVM emitter
--- consumes (lowered by the SAME `core_ir_lower.lowerProgramEmitWith`) and produces a
--- complete WAT text module (assembled by `wasm-tools parse`, run under a WasmGC
--- engine).  `emitProgram : WasmEmitInput -> CProgram -> String`.
---
--- ── W2 SCOPE (immediates + arithmetic) ─────────────────────────────
--- Scalar / arithmetic subset on raw i32: CLit Int/Bool/Unit, CVar (fn/global/
--- local), CBinPrim int arith+cmp, CUnOp `-`, CIf, CLet/CSLet/CBlock via
--- locals, top-level fns (incl recursion), value-bindings→globals, value-main
--- auto-print.
---
--- ── W3 SCOPE (ADTs + match) ────────────────────────────────────────
--- User `data` types + `match` (CDecision/CTree), incl the reserved Option/Result/
--- Ordering ADTs.  W3 adds:
---   * a §3.4 dynamic type section: per payload-ctor `struct` (discriminant field 0
---     + one `(ref eq)` per field) under a per-datatype root struct, plus the
---     reserved Option/Result/Ordering roots/structs.
---   * construction: `CApp (CVar ctor) args` → `struct.new` (payload) / `ref.i31
---     globalNullaryTag` (nullary); a nullary `CVar ctor` likewise.
---   * match: `CDecision`/`CTree` → discriminant extraction (i31 nullary vs struct
---     payload) feeding a `br_table` on the dense per-type ordinal, then field
---     extraction via `ref.cast` + `struct.get`, leaf re-match for var bindings.
---
--- ── W4 SCOPE (closures + call_ref + guaranteed TCO) ────────────────
--- Higher-order code + tail-call optimization (WASMGC-DESIGN §4).  W4 adds:
---   * Closure ABI (§4.1): a CLam is lambda-lifted to a top-level function; the closure
---     is a `$closN` struct `{ arity:i32; env:$argarr; code }` under the (ref eq) unitype,
---     where N is the arity up to `directArityMax` and the code takes N (ref eq)
---     parameters after `self`; a longer one is a `$closn`, whose `$codety` code takes
---     its arguments in an `$argarr`.  The arity is in the struct (§11): every apply
---     site reads it from the value, never a name-keyed table, which kills the native
---     backend's table-miss miscompile class by construction.  Captures live in the
---     `env` array, which a lifted fn reads from `self`.  A capture-free top-level fn used as a VALUE gets a wrapper closure
---     (`$mdk_w_<name>`, env = []).
---   * Application (§4.1): a saturated direct call to a known top-level fn → `call`
---     (the fast path, unchanged).  Anything else (partial / over application; an
---     indirect call to a closure value) → `call $mdk_apN`, or past `directArityMax`
---     arguments an $argarr + `call $__mdk_apply` (both in wasm_preamble): EXACT → call_ref; UNDER → build a PAP
---     closure (code = $mdk_pap, remaining arity); OVER → saturate `arity` args, then
---     re-apply the surplus to the result.
---   * TCO (§4.2): at TAIL positions (descending if/let/block/decision-arm tails) a
---     saturated direct call → `return_call`; an indirect / non-saturated call →
---     `return_call $__mdk_apply` (which itself `return_call_ref`s the exact case).
---     Guaranteed constant-stack (Wasm 3.0 / Node 24).  The common emitRefTail
---     dispatcher handles raw i64 direct calls and boxed ref calls.
---   * Multi-clause / pattern-param top-level fns: coalesced into one wasm func that
---     dispatches over its synthetic positional params (a fallthrough clause chain
---     testing literal/ctor params + binding PVar params), reusing the W3 match
---     machinery.  A program using any of {CLam, indirect/HOF application, multi-
---     clause-or-pattern-param fn, a top-level fn referenced as a value} forces the
---     uniform (ref eq) rep (`useClos`), since a closure captures heterogeneous values.
---
--- ── W6 SCOPE (strings + the byte-level IO path) ────────────────────
--- The temporary W2 IO scaffold (JS-side decimal/bool/newline formatting via
--- mdk_write_int/mdk_write_bool) is COLLAPSED: the module produces its own output
--- bytes through real codegen + ONE byte-level host import `env.mdk_write_byte(i32)`
--- (§6 / §10 fork e).  W6 adds:
---   * §3.3 String rep: `(type $str (sub (struct $cp_count i32 $bytes (ref $u8arr))))`
---     + `(type $u8arr (array (mut i8)))` — UTF-8 bytes + cached codepoint count, so
---     stringLength is O(1) (mirrors the locked native rep, RUNTIME-DESIGN §7 dec 2).
---     Emitted into the rec group only when the program uses strings (`useStr`).
---   * String literals (`CLit (LString _)`): bytes in a passive data segment, built at
---     start in one global for each distinct literal; a short one is a constant.  cp_count
---     computed at emit time (UTF-8 codec, peer to llvm_emit.strBytes/utf8Bytes).
---   * Char literals (`CLit (LChar _)`): the codepoint as an i31 immediate.
---   * Externs: `intToString` (decimal → $str, byte-matches medaka_rt.c incl. neg/zero),
---     `stringLength` (O(1) cp_count), `putStr`/`putStrLn` (byte-write), `flushStdout`
---     (no-op).  Value-main auto-print routes Int→$mdk_print_int / Bool→$mdk_print_bool
---     / String→$mdk_print_strln; a Unit main (putStrLn …) auto-prints nothing.
---   * A program using strings forces ref-mode (a String is a boxed (ref eq) value).
---
--- ── W6b RESIDUAL GAPS AS OF THIS SLICE (#383: verify against CURRENT source, not
---    this snapshot — every one of these except the pattern-guard row has since
---    closed; grep the extern name to see its real implementation) ─────────────
---   * charToStr (needs a codepoint→$str runtime) — CLOSED, the `WasmStr` family.
---     stringConcat (`List String` → W7 list support) — CLOSED, the `WasmStr` family +
---     `strConcatRuntimeLines`.  `++` String concat — CLOSED (`op == "++"`).
---     floatToString (Float → W6b) — CLOSED, W8b (below).  The remaining string
---     externs (stringSlice/stringIndexOf/stringCompare/toUpper/…) — CLOSED,
---     the `WasmStr` family.  ePutStr/ePutStrLn (stderr byte-write import) — CLOSED
---     (`WasmEmit.useEPut`).  RNG + remaining externs → W8, CLOSED there.
---   * Refutable pattern guards (`p <- e`) in a match arm — STILL a gap (both
---     tail and non-tail arms `gapLP`, ~line 6494/7310/7318; ledgered live as
---     `llvm/guard_refut_ctor` in test/engine_divergence.txt).
---   * A CLetGroup — CLOSED, W9 (`emitLetGroupWith`).
---
--- ── W7 SCOPE (collections) ─────────────────────────────────────────
--- List / Tuple / Array / Record / Ref, ranges, index/slice (§3.3 heap aggregates +
--- §8.6 (ref eq) unitype).  KEY DESIGN: List/Tuple/Record reuse the W3 ctor machinery
--- via SYNTHETIC ctors so construction + the discriminant br_table + field extraction
--- stay uniform (peer to the LLVM backend's Cons/Nil/$tuple synthetic names):
---   * List: ctors Cons (ord 0, struct $C_Cons {tag,head,tail}) / Nil (ord 1, an i31).
---     `CList` = right-nested struct.new spine; `CRangeList` = a back-to-front counted
---     cons loop; the HCons/HNil match heads map through `conHeadInfo`→("Cons",2)/
---     ("Nil",0), so the §3.4 i31-vs-struct discriminant read selects Nil vs Cons.
---   * Tuple n: a per-arity synthetic ctor "Tup<n>" (type "$Tuple<n>", single-ctor),
---     struct $C_Tup<n> {tag + n (ref eq)}.  `CTuple` = struct.new; HTuple n drives the
---     same (single-slot) br_table; tuple-pattern fields extract via struct.get i+1.
---   * Array: $arr = (array (mut (ref eq))).  `CArray` = array.new_fixed; `CRangeArray`
---     = a counted fill loop; `array index` = a bounds-checked array.get (i<0 || i>=len →
---     `unreachable`, matching native @mdk_oob's abort — both abort with empty stdout);
---     `array slice` = array.new + array.copy.  Array temps are (ref null $arr) scratch
---     locals (`ref.as_non_null` before array ops).
---   * Record: a named-field ctor is ALREADY a W3 user ctor (its $C_<name> struct is
---     declared), so `CRecord` = positional struct.new in declared field order;
---     `CFieldAccess` = struct.get at 1+field-index (from WasmEmitInput's declared
---     record order, then this Prog's immutable construction fallback); `CRecordUpdate`/`CVariantUpdate` = struct.new
---     copying the unchanged fields (struct.get of a stashed base) + the overrides.
---   * Ref: $refbox = a 1-field mutable struct (declared on use; the Ref/setRef
---     externs' full lowering rides on W8's extern surface — the type is reserved).
--- The range/index/slice/record-update codegen uses depth-keyed typed scratch locals
--- ($__rli<d>/$__raarr<d>/…); a function declares the ones its body references (w7Local).
---
--- ── W8b SCOPE (Float + the last externs; MVP-completing) ──────────
--- Float is now a boxed (struct $float (f64)) (ref eq).  CLOSED this slice:
---   * Float LITERALS — `f64.const <floatToString-text>` + `struct.new $float` (the same
---     rendering the LLVM oracle bakes into its const — shortest-round-trip since #57,
---     NOT `%.12g`, see wasm_preamble.mdk's W8b Float section — so the parsed double is
---     byte-identical across clang and wasm-tools).  pi/e likewise.
---   * Float ARITHMETIC / COMPARISON — read off the binder stamps (Core carries each
---     binder's runtime type) via `cexprIsFloat`: a Float lit / pi/e / Float-returning
---     extern or function / Float binop / a variable stamped Float.  Unbox→f64 op→rebox
---     (arith) or →i31 Bool (compare).  Unary `-` → f64.neg.
---   * Float EXTERNS — intToFloat/floatToInt/hashFloat/randomFloat are pure WAT (the
---     boxed-Float conversions; hashFloat = reinterpret+mix64; randomFloat = SplitMix64
---     → f64 in [-1,1), the medaka_rt.c offset).  floatToString is a HOST IMPORT (the
---     shortest-round-trip formatter, #57; the JS host reproduces it byte-for-byte via
---     `toExponential()` reformatted through the same exponent threshold —
---     the ONE host-dependent formatter, a clean parallel to the deferred IO/WASI seam).
---   * stringIndexOf / stringCompare — pure WAT building the Option Int / Ordering result
---     directly (byte search → Some/None; memcmp+length → Lt/Eq/Gt).
---   * Float value-main auto-print → WFloat → unbox → $mdk_float_to_str → print + '\n'.
--- This CLOSED the previously-gapped real-prelude `impl Num/Debug/Display/Hash Float`
--- validation (those impls are retained whole by DCE in every real-prelude program; the
--- modules gate went 0/9-gap → 9/9-ok).
--- REMAINING DEFERRED after W8b, AS OF THIS SLICE (#383: all three below are now
--- CLOSED — see WASMGC-DESIGN.md's "IMPLEMENTATION STATUS" note for the authoritative
--- current summary; this comment is the historical W8b-era snapshot, kept for the
--- narrative, not a live status):
---   * stringToFloat — CLOSED (layer-6): a real host import (`mdk_str_to_float`, the
---     host's strtod), not a trap stub — no deferred-Float trap path
---     remains; see ~line 1005 / 2143 / 2216.
---   * The IO/WASI surface (readFile/args/getEnv/fileExists/exit) — CLOSED (W12): real
---     host imports (the plan's host keys) and `ioHostRuntimeLines`.
---     The file externs are all lowered since; `runCommand` (explicitly named in this
---     bullet's original scope) has no wasm equivalent at all (no wasm profile grants
---     Exec). Its row in `backend.extern_catalog` is the source of truth, `PERMANENT`;
---     don't infer "IO is done" from this comment.
---   * self-host-on-WasmGC — CLOSED (layers 12/16): `wasm_emit_modules_main` compiles
---     Medaka programs to working WasmGC modules end-to-end; the in-browser playground
---     (`playground/dist/playground.wasm`) is live. Detail: `WASM-SELFHOST-ROADMAP.md`.
---
-
--- ── VALUE-REP DECISION (resolve per the slice guardrail) ─────────────────────
--- W2 used raw i32 for every value.  ADT values force a uniform §8.6 rep.  CHOICE:
--- **per-PROGRAM split.**  A program with NO ADTs (no `data` decl, no CDecision)
--- emits the W2 raw-i32 shape VERBATIM (the 15 W2 fixtures stay byte-identical — the
--- gate is output-diff, so this is the safe-and-simple half).  A program that uses
--- ANY ADT switches WHOLESALE to the §8.6 uniform `(ref eq)` rep: every value slot
--- (param / local / global / fn result) is `(ref eq)`; Int/Bool/Unit/nullary-ctors
--- are `i31ref` immediates (`ref.i31`); payload ctors are typed structs.  Arithmetic
--- unboxes its operands (`i31.get_s`) and re-boxes the result.  WHY per-program (not
--- per-function): a per-function split needs the callee's signature to agree at each
--- call site, i.e. real cross-fn rep inference; the gate is output-diff so the extra
--- boxing in ref-mode is invisible, and per-program keeps the two reps from ever
--- meeting inside one module — strictly simpler to keep CORRECT, which is the
--- guardrail's tie-breaker.  (Perf — the monomorphic-i32 fast path — is a later
--- slice.)  The mode is computed once in `emitProgram` (`programUsesAdt`) and
--- threaded as `Prog.useRef`.
---
--- ── WAT lowering strategy ────────────────────────────────────────────────────
--- A wasm function body is an INSTRUCTION SEQUENCE leaving its result on the stack.
--- `emitExpr` returns a flat list of instruction lines.  In ref-mode the value left
--- on the stack is always `(ref eq)`; in scalar-mode it is i32.
-
 import backend.extern_requirements.{requirementFacts}
 import types.extern_source.{ExternBindingKind(..)}
 import backend.emit_target.{Backend(..)}
@@ -277,7 +96,7 @@ import ir.core_ir.{
   siteSentinelName,
   ifaceWordOfKey,
 }
-import list.{chunks, get, indexed, partition, range, replicate, zip}
+import list.{chunks, drop, get, indexed, partition, range, replicate, zip}
 import map.{values}
 import types.runtime_types.{BinderRow(..), RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
@@ -303,6 +122,8 @@ import support.ordmap.{
   omSize,
 }
 import support.util.{
+  anyList,
+  dedup,
   joinNl,
   joinWith,
   lenKey,
@@ -417,6 +238,7 @@ import backend.wasm_preamble.{
   jsffiWrapperId,
   jsCrossableHead,
 }
+import types.capability_manifest.{ManifestRequirement}
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
 data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
@@ -602,7 +424,6 @@ freshWasmEmit mode = WasmEmit {
 }
 
 -- Declaration-derived facts are indexed once for each emission.
-import types.capability_manifest.{ManifestRequirement}
 
 data WasmEmitInputData =
   WasmEmitInputData (OrdMap (List Int)) RuntimeExternDomain ManifestRequirement
@@ -1237,36 +1058,6 @@ canonFn prog n =
   else
     n
 
--- ── program entry ────────────────────────────────────────────────────────────
--- Names of lifted defines whose body is fully determined by the name (the eta-wrap
--- ctor `$mdk_wctor_<C>` and extern `$mdk_ext_<name>` closures) — they dedup so a
--- ctor/extern referenced point-free at MORE THAN ONE site emits its lifted (func …)
--- ONCE.  `noteFuncRef` already deduped the matching `(elem declare)`, but `addLifted`
--- did not dedup the define, so a second use-site duplicated the func → "duplicate func
--- identifier" at wasm-tools assembly (`$mdk_lamN` names are unique, so they still route
--- through the plain `addLifted`).  Per-emission `WasmEmit` state owns its dedup set.
--- perf #382: both named-lift and function-reference sets preserve O(log n) membership;
--- companion lists retain insertion order for their module-end drains.
-
--- ── W6 string state ──────────────────────────────────────────────────────────
--- `useStr` records whether the program uses any String/Char literal, the
--- byte-level IO externs (putStr/putStrLn/…), or a String-returning extern
--- (intToString/charToStr/stringConcat/…) — any of which forces the §3.3 `$str`
--- aggregate + the byte-write runtime into the module (and ref-mode, since a String
--- is a boxed (ref eq) value).  `WasmEmit.stringSegments` accumulates the passive data
--- segments for the string literals no constant spells: one `(data $strseg_N "…")` per
--- DISTINCT byte payload (`freshStrSeg` interns by content), copied into its global by
--- `$__init`. Both segment state and `useStr` itself belong
--- to each fresh `WasmEmit` record (a `Ref Bool` field, not an ambient cell).
--- ── gap census (mirrors LLVM's per-emission gap recording) ───────────────────
--- The WasmGC emitter normally `panic`s at the first node it can't lower (`gap`).
--- In CENSUS mode the gap helpers instead RECORD the reason and return a
--- type-appropriate placeholder so emission CONTINUES, surfacing EVERY gap over the
--- whole compiler graph in one run (the LLVM-self-hosting playbook).  Default
--- (record OFF) is behaviourally identical to today — every gap still `panic`s the
--- same message, so the existing gates stay green.
--- The event log and its attribution travel only in `WasmEmit`; no gap state is
--- shared between public emission calls.
 gapEventsOfW : WasmEmit -> List String
 gapEventsOfW emit = reverseL !emit.gapLog
 
@@ -1346,67 +1137,7 @@ unprovidedExternW emit name = match emit.gapMode
   WGapRecord => []
   WGapStrict => panic (unrefusedExternMessage WasmBackend name)
 
--- ── W7 collection state ──────────────────────────────────────────────────────
--- Which collection reps the program actually uses (gates their type-section decls,
--- peer to `useStr`).  `useList`: any CList/CRangeList or a HCons/HNil match
--- head → the cons-cell `$C_Cons` + root `$T_List` (Nil is an i31).  `useArray`:
--- any CArray/CRangeArray/array index/array slice → the `$arr` (array (mut (ref eq))) type.
--- `useRefBox`: any Ref/setRef/.value → the `$refbox` 1-field mutable struct.
--- `tupleArities`: the distinct tuple arities present (CTuple / HTuple) → one
--- per-arity struct `$C_TupN`.  Records reuse the EXISTING per-ctor struct ($C_<ctor>,
--- already declared by the W3 ctor type section since a named-field ctor is in the
--- ctor table) — they need no new type, only the field-order table below.
--- ── W8 extern-use state ──────────────────────────────────────────────────────
--- Which W8 LEAF runtime groups the program reaches (gates their preamble
--- emission, peer to useStr).  useStrLeaf: any pure-WAT string leaf op
--- (++/charToStr/stringConcat/stringSlice/toUpper/toLower) → the strLeafRuntime.
--- The per-emission RNG/hash observations live in WasmEmit; `WasmEmit.useEPut` gates the
--- stderr import + runtime.
--- B5 (RUNTIME-TRAP-UNIFY §3 (5)): per-emission event set while a coded runtime trap
--- writes stderr bytes. Body emission precedes late scalar/ref import bindings, so strict
--- lets expose this physical fact without ambient authority.
-
--- W8b: the program uses Float (a Float literal, a Float extern, or a Float arith op).
--- Forces ref-mode (a Float is a boxed (ref eq) $float struct) + gates the Float runtime
--- (floatRuntimeLines + the floatToString host import).  WasmEmit.useFloatHash / useFloatRng
--- gate the hashFloat / randomFloat runtimes (which need the shared mix64 / next_u64).
-
--- W8b: the program uses stringIndexOf / stringCompare (the strSearchRuntime).
--- WasmEmit.useValueCmp records layer-9 per-emission demand from a ref-mode
--- `==`/`/=`/ordering binop in a string-using program for the runtime-shape-dispatched
--- $mdk_value_eq / $mdk_value_cmp
--- (Core IR is type-erased, so a String `==` cannot be told from an Int `==` statically;
--- the old i31-only lowering trapped `illegal cast` on a String operand).  Its producer
--- also forces useStrSearch so $mdk_str_compare (the byte comparator) is in scope.
-
--- A0/A1 (poly-`Num`-on-Float): the program routes an arithmetic binop through the
--- runtime value-tag-dispatched $mdk_value_add/sub/mul/div/mod helpers (a polymorphic
--- `Num a` operand — see isPolyNumOperand).  Gates valueArithRuntimeLines.
--- A1 (poly-`Num`-on-Float): the pattern-var names bound at the CURRENT function's
--- POLYMORPHIC `Num`/`Ord` param positions — a param whose declared type head is a type
--- VARIABLE (lowercase-initial) used arithmetically, OR (no declared sig) any param used
--- arithmetically.  The wasm peer of native's LTNum seed.  A binop with
--- such an operand routes to the runtime value-dispatch helper instead of the trapping
--- inline int primitive; the static Int/Float fast paths (declared `Int`/`Float`, literals,
--- structural Float) are unchanged.  Seeded (and reset to []) per fn in emitRefFnBind.
--- W12: the program uses any IO host-surface extern (readFile / fileExists / args /
--- getEnv / exit).  Gates the IO host imports + the byte-channel marshaling runtime.
--- All of these touch a $str (path/result), so they also force useStr.
--- W8b: the names KNOWN to hold a Float in the CURRENT function/impl body — set while
--- emitting an `impl Num Float` (etc.) method, whose params are Float but appear as bare
--- CVars the structural detector can't otherwise see.  `cexprIsFloat` consults this so
--- `add a b = a + b` lowers to f64 ops.  Reset to [] before every non-Float-impl body.
--- #288: top-level nullary value bindings whose RHS is statically Float (e.g.
--- `nan = 0.0 / 0.0`).  A `global.get` of such a binding carries no static Float
--- tag at the USE site, so a `nan <= nan` comparison would fall to the poly
--- runtime-dispatched path.  Seeding these names (in emitRefProgram, before any body
--- emission) lets `cexprIsFloat` recognize the operand as Float so the comparison
--- lowers to inline `f64.le`/`f64.ge` (IEEE-correct, NaN → False), mirroring native's
--- fcmp on a global whose stamp is Float.
--- (#305: the poly path is IEEE-correct at NaN too now — ordering there calls the
--- per-op $mdk_value_lt/le/gt/ge rather than comparing a 3-way against 0 — so this
--- seeding is a code-quality win (inline f64, no call), no longer a correctness fix.)
--- convert one ctorFieldTypeNames entry to (ctorName, [floatFieldIndex, …]).
+-- The segment of the literal [bytes]: one, and one global, for each distinct payload.
 freshStrSeg : Prog -> List Int -> Int
 freshStrSeg prog bytes =
   let emit = progEmit prog
@@ -2253,10 +1984,6 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 cFieldExpr : CField -> CExpr
 cFieldExpr (CField _ _ e) = e
 
-anyList : (a -> Bool) -> List a -> Bool
-anyList _ [] = False
-anyList p (x :: xs) = if p x then True else anyList p xs
-
 -- ════════════════════════════════════════════════════════════════════════════
 -- Raw physical values and function-local storage.
 -- ════════════════════════════════════════════════════════════════════════════
@@ -2934,7 +2661,7 @@ emitRefInit prog plan groups =
     None => []
   let mainLocals =
     if rawProgramW prog then [] else flatMap collectExprLocals mainBodies
-  let mainLocalDecls = map (l => "  " ++ localDeclRef l) (dedupKeep mainLocals)
+  let mainLocalDecls = map (l => "  " ++ localDeclRef l) (dedup mainLocals)
   let mainW7Decls = map ("  " ++ _) (w7LocalDecls mainProg)
   -- `start` runs only the value initialisers; `main` is the exported
   -- `mdk_main`, which every host calls after instantiation.  A module
@@ -2976,7 +2703,7 @@ emitRefModuleInit prog bindMap row =
   let valInit = flatMap (emitRefValInit initProg) binds
   let valLocals =
     if rawProgramW prog then [] else flatMap collectBindLocals binds
-  let localDecls = map (l => "  " ++ localDeclRef l) (dedupKeep valLocals)
+  let localDecls = map (l => "  " ++ localDeclRef l) (dedup valLocals)
   let w7Decls = map ("  " ++ _) (w7LocalDecls initProg)
   ["  (func $" ++ moduleInitW row.module]
     ++ numericDeclsW initProg
@@ -3288,9 +3015,7 @@ emitOrdinaryFnW outer name params arity clauses =
     if rawProgramW prog then
       []
     else
-      filterList
-        (notIn (sourceParams params))
-        (dedupKeep (clauseLocals clauses))
+      filterList (notIn (sourceParams params)) (dedup (clauseLocals clauses))
   let paramDecls =
     if rawProgramW prog then
       map (_ => " (param i64)") params
@@ -4756,7 +4481,7 @@ emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
         selfLoopBodyW prog (emitClausesImpl prog fnName params arity clauses)
       let allLocals = clauseLocals clauses
       let extraLocals =
-        filterList (notIn (sourceParams params)) (dedupKeep allLocals)
+        filterList (notIn (sourceParams params)) (dedup allLocals)
       defineFnW prog fnName (FuncParams arity)
       let sig =
         "  (func $\{fnName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
@@ -8326,9 +8051,6 @@ wTrmcDedupCtors ((n, i) :: rest) seen =
   else
     (n, i) :: wTrmcDedupCtors rest (n :: seen)
 
-snd : (a, b) -> b
-snd (_, b) = b
-
 -- The (constructor, recursive field) of each leaf of `wTrmcCtorTailExprs`.
 wTrmcCtorTailsOf : Prog -> SelfRef -> Int -> CExpr -> List (String, Int)
 wTrmcCtorTailsOf prog self arity ex0 =
@@ -8468,8 +8190,7 @@ emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
         (k => "(local " ++ wTrmcTempL k ++ " (ref null eq))")
         (range 0 (arity + 1))
   let allLocals = clauseLocals clauses
-  let extraLocals =
-    filterList (notIn (sourceParams params)) (dedupKeep allLocals)
+  let extraLocals = filterList (notIn (sourceParams params)) (dedup allLocals)
   let localDecls = map localDeclRef extraLocals
   let w7Decls = w7LocalDecls prog
   defineFnW prog funcSym (FuncParams (listLen params))
@@ -8710,8 +8431,7 @@ emitWDispMemberFn prog grp emitName origName arity clauses =
       prog
   let bodyLines = emitClausesRef dprog origName params arity clauses
   let allLocals = clauseLocals clauses
-  let extraLocals =
-    filterList (notIn (sourceParams params)) (dedupKeep allLocals)
+  let extraLocals = filterList (notIn (sourceParams params)) (dedup allLocals)
   let physicalName = if emitName == origName then userFnW origName else emitName
   defineFnW prog physicalName (FuncParams arity)
   let sig =
@@ -8997,7 +8717,7 @@ emitTreeTail prog env arity d root occs0 arms x0 = go occs0 x0
     go _occs (CTLeaf i) = emitLeafTail prog env arity root arms i
     go occs (CTGuard i fail) =
       emitGuardArmTail prog env arity d root occs arms i fail
-    go occs (CTDrop sub) = go (tailList occs) sub
+    go occs (CTDrop sub) = go (drop 1 occs) sub
     go occs (CTSwitch branches dft) =
       emitSwitchTail prog env arity d root occs arms branches dft
 
@@ -9233,7 +8953,7 @@ emitClosure prog env _d pats body =
   -- subtracts, so the captures are computed over the real bound names.
   let boundVars = flatMap patBinders pats
   let captured =
-    filterList (c => envHas c env) (dedupKeep (freeVars boundVars body))
+    filterList (c => envHas c env) (dedup (freeVars boundVars body))
   noteFuncRef prog lamName
   addLifted
     prog
@@ -9273,7 +8993,7 @@ emitLamDefine outer lamName pats captured capEnv body =
   -- each param i: load $args[i] into a synthetic local `$__lp<i>`, then bind its
   -- (possibly-destructuring) pattern against that local, as a clause head does.
   let synthPs = synthWParams arity
-  let capPrologue = flatMap (capLoadAt arity) (zipIdx captured 0)
+  let capPrologue = flatMap (capLoadAt arity) (indexed captured)
   let missLabel = labelName WN.WClause 0
   let (paramTests, paramBinds, bodyEnv) =
     clausePatCodeEnv prog capEnv pats synthPs missLabel
@@ -9281,7 +9001,7 @@ emitLamDefine outer lamName pats captured capEnv body =
   let bodyLocals =
     filterList
       (notIn (captured ++ patBoundVars))
-      (dedupKeep (collectExprLocals body))
+      (dedup (collectExprLocals body))
   let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
   let localLines =
     selfLocal
@@ -9319,8 +9039,8 @@ selfClosureW arity True =
   )
 
 -- load captured var i: $s.selfclosure.0.$env[i] → its local.
-capLoadAt : Int -> (String, Int) -> List String
-capLoadAt arity (c, i) = [
+capLoadAt : Int -> (Int, String) -> List String
+capLoadAt arity (i, c) = [
   "local.get \{syntheticLocalName WN.WSelfClosure 0}",
   "struct.get $\{WC.closTypeName arity} $env",
   "i32.const " ++ intToString i,
@@ -9408,7 +9128,7 @@ bindLgFunctions prog env gid binds =
   let cycles =
     planLgCycles
       (x => envHas x env)
-      (map (b => (b, dedupKeep (freeVarsOfBind b))) binds)
+      (map (b => (b, dedup (freeVarsOfBind b))) binds)
   let bound =
     fold
       (scope (CBind name clauses _ bid) =>
@@ -9506,7 +9226,7 @@ emitLgLifted prog gid groupEnv m =
         bindLoc
         (sitePackedW (progEmit prog) bindLoc)
       |> progWithSelfLoop (symNameW lamName) params True
-  let capPrologue = flatMap (capLoadAt arity) (zipIdx captured 0)
+  let capPrologue = flatMap (capLoadAt arity) (indexed captured)
   let selfPrologue =
     if m.readsSelf then
       [
@@ -9528,7 +9248,7 @@ emitLgLifted prog gid groupEnv m =
       params
       arity
       clauses
-  let boundLocals = dedupKeep (clauseLocals clauses)
+  let boundLocals = dedup (clauseLocals clauses)
   let bodyLocals = filterList (notIn (captured ++ siblings)) boundLocals
   let closed = capPrologue ++ selfPrologue ++ constPrologue
   -- a body that binds the name of a capture or a sibling again overwrites its local,
@@ -9559,10 +9279,6 @@ lgArity m = clauseArityOf (lgClauses m.bind)
 
 lgClauses : CBind -> List CClause
 lgClauses (CBind _ clauses _ _) = clauses
-
-zipIdx : List String -> Int -> List (String, Int)
-zipIdx [] _ = []
-zipIdx (x :: xs) i = (x, i) :: zipIdx xs (i + 1)
 
 -- the names the clauses of a let-group binding read and do not bind
 freeVarsOfBind : CBind -> List String
@@ -10101,7 +9817,7 @@ emitTreeRef prog env d decLabel root occs0 arms x0 = go occs0 x0
     go _occs (CTLeaf i) = emitLeafRef prog env d decLabel root arms i
     go occs (CTGuard i fail) =
       emitGuardArmRef prog env d decLabel root occs arms i fail
-    go occs (CTDrop sub) = go (tailList occs) sub
+    go occs (CTDrop sub) = go (drop 1 occs) sub
     go occs (CTSwitch branches dft) =
       emitSwitchRef prog env d decLabel root occs arms branches dft
 
@@ -10840,7 +10556,7 @@ collectGuardLocals : CGuard -> List String
 collectGuardLocals (CGBool g) = collectExprLocals g
 -- The guard stash local is the slot emitGuardChainRef evaluates the RHS into before
 -- refutably matching `p` against it — declared here so it rides the normal body-local
--- path (dedupKeep collapses the repeats when a function has several such guards).
+-- path (`dedup` collapses the repeats when a function has several such guards).
 collectGuardLocals (CGBind p e) = patBinders p ++ collectExprLocals e
 
 -- ── operator tables (both modes) ─────────────────────────────────────────────
@@ -11368,30 +11084,6 @@ notIn : List String -> String -> Bool
 notIn xs =
   let names = omFromNames xs omEmpty
   x => not (omHasKey x names)
-
--- perf #382: dedup a String list keeping FIRST-seen order.  A `contains x acc`
--- membership test is O(kept) per element ⇒ O(k²), and `dedupKeep` is called ~20× across
--- emit (locals/free-var/num-poly/impl-value-use collection) — several on lists that grow
--- with program size, so the quadratic surfaced as superlinear wasm-emit OP counts on
--- dispatch-heavy code.  An OrdMap seen-set makes membership O(log k); `acc` still carries
--- the reversed first-seen order, so the deduped list is BYTE-IDENTICAL to the old result.
-dedupKeep : List String -> List String
-dedupKeep xs = reverseL (dedupGo xs omEmpty [])
-
-dedupGo : List String -> OrdMap Unit -> List String -> List String
-dedupGo [] _ acc = acc
-dedupGo (x :: xs) seen acc =
-  if omHasKey x seen then
-    dedupGo xs seen acc
-  else
-    dedupGo xs (omInsert x () seen) (x :: acc)
-
-fst : (a, b) -> a
-fst (x, _) = x
-
-tailList : List a -> List a
-tailList [] = []
-tailList (_ :: xs) = xs
 
 -- a readable tag for the unsupported-node gap message.
 ctag : CExpr -> String
