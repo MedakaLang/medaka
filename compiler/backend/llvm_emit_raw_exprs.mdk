@@ -1,0 +1,444 @@
+-- Which expressions can be computed raw, as an unboxed `double`, `i64` or `i32`,
+-- and which uses of a local need its word.
+
+import backend.emit_support.{appParts}
+import backend.llvm_emit_ctors.{ctorFieldTypeNamesOf}
+import backend.llvm_emit_externs.{isAnyExtern}
+import backend.llvm_emit_ops.{isArithOp, isCmpOp}
+import backend.llvm_emit_shapes.{nthStr}
+import backend.llvm_emit_sigs.{
+  rawWorkerRet, rawWorkerCall, rawWorkerReturning, rawWorkerReturning32
+}
+import backend.llvm_emit_state.{Emit}
+import backend.llvm_emit_text.{runtimeName}
+import backend.llvm_emit_types.{
+  fieldNameToLTy, LTy(..), isLocal, RawKind(..), RawWorker(..), rawKindOfHead,
+  sameRawKind
+}
+import backend.native_call_plan.{
+  NativeArgument(..), NativeResult(..), NativeCall, emitterCall
+}
+import backend.trmc_analysis.{flattenApp, lengthS, freeVars, lastStmtExpr}
+import frontend.ast.{
+  Lit(..), Pat(..), BinderId(..), isU64Head, isI32Head, isBoxed64Head,
+  isTaggedFixedHead
+}
+import ir.core_ir.{CExpr(..), CStmt(..), CArm(..)}
+import ir.core_walk.{guardBinders, patBinders}
+import map as BM
+import support.ordmap.{OrdMap, omInsert, omLookup}
+import support.util.{listLen, contains, filterList}
+import types.runtime_types.{RuntimeType(..)}
+
+-- Is `ex` statically a `U64` that `emitU64Raw` computes on payloads?  Conservative:
+-- a U64 literal, a local already holding a payload or cell, U64-stamped
+-- arithmetic, a U64-valued `if`, a saturated kernel or kernel wrapper returning a
+-- U64, and a saturated call of a worker with a raw result.  A false negative only
+-- keeps the boxed path.
+export
+staticIsU64 : Emit -> OrdMap (String, LTy) -> CExpr -> Bool
+staticIsU64 e env ex0 = go ex0
+  where
+    go (CLit (LU64 _ _)) = True
+    go (CVar x _) = match omLookup x env
+      Some (_, LTU64U) => True
+      Some (_, LTU64) => True
+      _ => False
+    go (CBinPrim op _ _ tag _) = isU64Head tag && isArithOp op
+    go (CIf _ t f) = go t && go f
+    go ex = match flattenApp ex []
+      (CVar f _, args) =>
+        if isLocal env f then
+          False
+        else if isU64RawKernel (runtimeName e f) (lengthS args) then
+          True
+        else
+          isSome (rawWorkerReturning e f (lengthS args) RawU64)
+      _ => False
+
+-- the heads computed as `i32`s.
+export
+isW32Head : String -> Bool
+isW32Head tag = tag == "U32" || isI32Head tag
+
+-- the kernels that keep an Int's low 32 bits: the same `trunc` for both.
+export
+isTruncate32 : String -> Bool
+isTruncate32 f = f == "u32Truncate" || f == "i32Truncate"
+
+-- whether a binder's stamp leaves room for a Float.
+export
+mayBeFloat : Emit -> BinderId -> Bool
+mayBeFloat e (BinderId _ n) = match BM.get n e.binderRows
+  Some row => row.brType == RTFloat || row.brType == RTValue
+  None => True
+
+export
+isFloatLit : CExpr -> Bool
+isFloatLit (CLit (LFloat _)) = True
+isFloatLit _ = False
+
+-- How far a `let`'s scope is searched for word reads: a bound, since a body of
+-- many `let`s searches from each of them.
+export
+floatLetBudget : Int
+floatLetBudget = 400
+
+-- Is `ex` statically a U32 or an I32 that `emitU32Raw` computes on `i32`s, and
+-- which?  Arithmetic stamped with either head, a local holding an `i32`, an `if`
+-- whose arms agree, `u32Truncate`/`i32Truncate`, and a call of a worker with an
+-- `i32` result.  RawWord when it is neither.
+export
+static32Kind : Emit -> OrdMap (String, LTy) -> CExpr -> RawKind
+static32Kind e env ex0 = go ex0
+  where
+    go (CVar x _) = match omLookup x env
+      Some (_, LTU32U) => RawU32
+      Some (_, LTI32U) => RawI32
+      _ => RawWord
+    go (CBinPrim op _ _ tag _) =
+      if isArithOp op then rawKindOfHead32 tag else RawWord
+    go (CIf _ t f) =
+      let k = go t
+      if sameRawKind k (go f) then k else RawWord
+    go ex = match flattenApp ex []
+      (CVar f _, args) =>
+        if isLocal env f then
+          RawWord
+        else if isTruncate32 (runtimeName e f) then
+          if lengthS args == 1 then
+            if runtimeName e f == "i32Truncate" then RawI32 else RawU32
+          else
+            RawWord
+        else match rawWorkerReturning32 e f (lengthS args)
+          Some (_, w) => rawWorkerRet w
+          None => RawWord
+      _ => RawWord
+
+-- the `i32` kind of a head: RawWord unless it is `U32` or `I32`.
+rawKindOfHead32 : String -> RawKind
+rawKindOfHead32 tag = if isW32Head tag then rawKindOfHead tag else RawWord
+
+-- ── where a raw U64 would be boxed ──────────────────────────────────────────
+-- How many occurrences of `x` in `ex` would read a raw U64 held in `x` as a
+-- word, which boxes it: every occurrence `emitU64Raw` would not read as a
+-- payload.  `raw` says whether `ex` itself is computed as a payload.  It
+-- over-counts where it cannot tell (a match, a lambda, a constructor), which
+-- only keeps a value boxed.  A worker parameter is held raw only at zero
+-- (`rawWorkerOf`), a `let` at one or fewer (`bindLetRaw`).
+export
+u64Escapes : Emit -> String -> Bool -> CExpr -> Int
+u64Escapes e x raw0 ex0 = go raw0 ex0
+  where
+    go raw (CVar y _) = if y == x && not raw then 1 else 0
+    go _ (CLit _) = 0
+    go _ (CBinPrim op l r tag _) =
+      let inner = isBoxed64Head tag && (isArithOp op || isCmpOp op)
+      go inner l + go inner r
+    go raw (CIf c t f) = go False c + go raw t + go raw f
+    go raw (CLet False (PVar y a bid) e1 e2) = match e1
+      CLam _ _ => occurrencesOf x (CLet False (PVar y a bid) e1 e2)
+      _ => go (u64Shaped e e1) e1 + (if y == x then 0 else go raw e2)
+    go raw (CLet False pat e1 e2) =
+      go False e1 + (if contains x (patBinders pat) then 0 else go raw e2)
+    go raw (CBlock stmts) = u64EscapesBlock e x raw stmts
+    -- a container literal or an access binds nothing, so its parts are read as
+    -- words (`U64.toIntTruncating x` inside one reads `x` as a payload).
+    go _ (CArray es) = u64EscapesWords e x es
+    go _ (CTuple es) = u64EscapesWords e x es
+    go _ (CList es) = u64EscapesWords e x es
+    go _ (CUnOp _ a _ _) = go False a
+    go _raw ex = match flattenApp ex []
+      (CVar f _, args) =>
+        if f == x then
+          occurrencesOf x ex
+        else
+          u64EscapesArgs e x (u64ArgRaw e f args) args
+      _ => occurrencesOf x ex
+
+u64EscapesBlock : Emit -> String -> Bool -> List CStmt -> Int
+u64EscapesBlock e x raw0 xs0 = go raw0 xs0
+  where
+    go raw [CSExpr ex] = u64Escapes e x raw ex
+    go _ ((CSExpr ex) :: rest) = u64Escapes e x False ex + go False rest
+    go raw ((CSLet _ (PVar y a bid) ex) :: rest) = match ex
+      CLam _ _ =>
+        occurrencesOf x (CBlock (CSLet False (PVar y a bid) ex :: rest))
+      _ =>
+        u64Escapes e x (u64Shaped e ex) ex + (if y == x then 0 else go raw rest)
+    go raw ((CSLet _ pat ex) :: rest) =
+      u64Escapes e x False ex
+        + (if contains x (patBinders pat) then 0 else go raw rest)
+    go raw ((CSAssign y ex) :: rest) =
+      u64Escapes e x False ex + (if y == x then 0 else go raw rest)
+    go _ [] = 0
+
+u64EscapesWords : Emit -> String -> List CExpr -> Int
+u64EscapesWords e x es = u64EscapesArgs e x [] es
+
+u64EscapesArgs : Emit -> String -> List Bool -> List CExpr -> Int
+u64EscapesArgs e x xs0 xs1 = go xs0 xs1
+  where
+    go (r :: rs) (a :: as_) = u64Escapes e x r a + go rs as_
+    go [] (a :: as_) = u64Escapes e x False a + go [] as_
+    go _ [] = 0
+
+-- which arguments of a call of `f` are read as payloads: a kernel's U64
+-- operands (directly or through its `u64` wrapper), and a raw worker's U64
+-- positions.
+u64ArgRaw : Emit -> String -> List CExpr -> List Bool
+u64ArgRaw e f args =
+  let key = runtimeName e f
+  let n = lengthS args
+  if key == "u64TruncateToInt" && n == 1 then
+    [True]
+  else if isW64RawKernel key n then
+    u64KernelArgRaw key
+  else match rawWorkerCall e f n
+    Some (_, RawWorker _ ks _) => map (k => sameRawKind k RawU64) ks
+    None => []
+
+u64KernelArgRaw : String -> List Bool
+u64KernelArgRaw "u64Truncate" = [False]
+u64KernelArgRaw "i64FromBits" = [True]
+u64KernelArgRaw "i64ToBits" = [True]
+u64KernelArgRaw "u64ShiftLeft" = [True, False]
+u64KernelArgRaw "u64ShiftRight" = [True, False]
+u64KernelArgRaw _ = [True, True]
+
+-- is `ex` computed as a payload wherever it is bound (the syntactic half of
+-- `staticIsU64`, for the analysis, which has no env)?
+u64Shaped : Emit -> CExpr -> Bool
+u64Shaped _ (CLit (LU64 _ _)) = True
+u64Shaped _ (CVar _ _) = True
+u64Shaped _ (CBinPrim op _ _ tag _) = isU64Head tag && isArithOp op
+u64Shaped e (CIf _ t f) = u64Shaped e t && u64Shaped e f
+u64Shaped e ex = match flattenApp ex []
+  (CVar f _, args) =>
+    if isU64RawKernel (runtimeName e f) (lengthS args) then
+      True
+    else
+      isSome (rawWorkerReturning e f (lengthS args) RawU64)
+  _ => False
+
+-- every free occurrence of `x` in `ex`.
+occurrencesOf : String -> CExpr -> Int
+occurrencesOf x ex = lengthS (filterList (== x) (freeVars [] ex))
+
+-- the kernels `emitU64Raw` computes on payloads whose result is a `U64`, at their
+-- full arity.
+isU64RawKernel : String -> Int -> Bool
+isU64RawKernel "u64Truncate" n = n == 1
+isU64RawKernel "i64ToBits" n = n == 1
+isU64RawKernel f n =
+  n == 2
+    && contains f [
+      "u64BitAnd", "u64BitOr", "u64BitXor", "u64ShiftLeft", "u64ShiftRight",
+      "u64MulHigh"
+    ]
+
+-- every kernel `emitU64Raw` computes on payloads: the U64-valued ones and
+-- `i64FromBits`, whose result is an I64.
+export
+isW64RawKernel : String -> Int -> Bool
+isW64RawKernel f n = isU64RawKernel f n || f == "i64FromBits" && n == 1
+
+-- ── float-expression fusion (unboxed double arithmetic) ─────────────────────
+-- Float arith/compare otherwise boxes a 16B cell at EVERY intermediate node and
+-- round-trips each result through a box even when the parent immediately
+-- re-consumes it.  Fusion computes a maximal float-arith subtree in unboxed
+-- `double` SSA registers and boxes ONCE at the boundary (and ZERO times when the
+-- consumer is a comparison).  Bit-identical results — box/unbox is a pure memory
+-- round-trip of the same double.  No ABI change; only the statically-Float path
+-- (the polymorphic LTNum path is untouched).
+
+-- a local whose binding is a Float, boxed (LTFloat) or in a `double` (LTFloatU).
+varIsKnownFloat : OrdMap (String, LTy) -> String -> Bool
+varIsKnownFloat env x = match omLookup x env
+  Some (_, LTFloat) => True
+  Some (_, LTFloatU) => True
+  Some (_, LTFloatS) => True
+  _ => False
+
+-- Is `ex` a Float that `emitFloatD` computes in a `double` without first
+-- emitting it as a boxed word: a Float literal, a Float local, or arithmetic
+-- typecheck stamped Float?  Where the fused path starts: any other Float (a
+-- call's result, a field) arrives boxed and takes the boxing path.
+export
+computesAsDouble : OrdMap (String, LTy) -> CExpr -> Bool
+computesAsDouble _ (CLit (LFloat _)) = True
+computesAsDouble env (CVar x _) = varIsKnownFloat env x
+computesAsDouble _ (CBinPrim op _ _ tag _) =
+  isArithOp op && scalarTagIsFloat tag
+computesAsDouble _ _ = False
+
+public export data FloatCall =
+  | FromInt CExpr
+  | FromNative NativeCall (List CExpr)
+  | FromWorker String RawWorker (List CExpr)
+
+export
+floatCallOf : Emit -> OrdMap (String, LTy) -> CExpr -> Option FloatCall
+floatCallOf e env ex = match appParts ex
+  (CVar f _, args, _) if not (isLocal env f) => match (runtimeName e f, args)
+    ("intToFloat", [a]) => Some (FromInt a)
+    (name, _) => match floatNative e f name (lengthS args)
+      Some plan => Some (FromNative plan args)
+      None =>
+        map
+          ((sym, w) => FromWorker sym w args)
+          (rawWorkerReturning e f (lengthS args) RawF64B)
+  _ => None
+
+-- the native call plan of extern [f], runtime name [name], when it returns a
+-- double for [n] arguments.
+floatNative : Emit -> String -> String -> Int -> Option NativeCall
+floatNative e f name n =
+  if isAnyExtern e f then match emitterCall name
+    Ok (Some plan) =>
+      if plan.result == BoxFloat && plan.shape.loweredCoreArity == n then
+        Some plan
+      else
+        None
+    _ => None
+  else
+    None
+
+-- Whether some leaf that gives [ex] its value is computed as a double, so that
+-- emitting [ex] as a word would box it.  [env]'s registers are not read, only
+-- which locals it holds and which of them are doubles.
+export
+floatComputes : Emit -> OrdMap (String, LTy) -> CExpr -> Bool
+floatComputes e env0 ex0 = go env0 ex0
+  where
+    go _ (CLit (LFloat _)) = True
+    go env (CVar x _) = match omLookup x env
+      Some (_, LTFloatU) => True
+      Some (_, LTFloatS) => True
+      _ => False
+    go _ (CBinPrim op _ _ tag _) = isArithOp op && scalarTagIsFloat tag
+    go _ (CUnOp "-" _ tag _) = scalarTagIsFloat tag
+    go env (CIf _ t f) = go env t || go env f
+    go env (CDecision _ arms _) = any (goArm env) arms
+    go env (CLet False (PVar x a bid) rhs body) = match rhs
+      CLam _ _ => False
+      _ => go (letLocals e (PVar x a bid) rhs env) body
+    go env (CBlock stmts) = match lastStmtExpr stmts
+      Some last => go (stmtsLocals e stmts env) last
+      None => False
+    go env ex = isSome (floatCallOf e env ex)
+    goArm env (CArm pat guards body) =
+      go
+        (fold
+          (acc x => wordLocal x acc)
+          (patsLocals [pat] env)
+          (flatMap guardBinders guards))
+        body
+    goArm _ (CArmAlt _ _ _) = False
+
+-- which arguments of a call of `f` under the locals [env] are read as a double: the
+-- Float positions of a raw worker that keeps no box, and the Float operands of the
+-- C runtime.  A local function reads each as a word.
+export
+argDoubles : Emit -> OrdMap (String, LTy) -> String -> Int -> List Bool
+argDoubles e env f n =
+  if isLocal env f then
+    []
+  else match rawWorkerCall e f n
+    Some (_, RawWorker _ kinds _) => map (sameRawKind RawF64) kinds
+    None =>
+      let name = runtimeName e f
+      if not (isAnyExtern e f) then
+        []
+      else if name == "floatToInt" then
+        [True]
+      else match emitterCall name
+        Ok (Some plan) => map (== UnboxFloat) plan.arguments
+        _ => []
+
+-- the register of a local held as a `double`.
+export
+floatVarReg : OrdMap (String, LTy) -> CExpr -> Option String
+floatVarReg env (CVar x _) = match omLookup x env
+  Some (reg, LTFloatU) => Some reg
+  Some (reg, LTFloatS) => Some reg
+  _ => None
+floatVarReg _ _ = None
+
+-- arithmetic preserves operand type (well-typed: both operands share a type).
+-- SHARED-FLOAT-RESIDUAL §3(C): [tag] is the typecheck-stamped scalar type of this
+-- arithmetic node (a supported primitive tag, or ""; from CBinPrim's RScalar route). When it is
+-- "Float" (fieldNameToLTy → LTFloat) route to the float path whatever the
+-- operands are; an absent tag (an untyped program) leaves it to the operands.
+export
+scalarTagIsFloat : String -> Bool
+scalarTagIsFloat tag = match fieldNameToLTy tag
+  Some LTFloat => True
+  _ => False
+
+-- #2356: the POSITIVE Int witness — typecheck stamped `RScalar "Int"` on this node
+-- because the operand mono grounded to concrete `Int` (resolveArithSite for
+-- arithmetic, stampOpRouteVal for comparison). It is a
+-- string equality on the stamp and NOT a test on the operands' LTy: `LTInt` is this
+-- emitter's default for an operand whose type it could not recover, so keying an
+-- inline `icmp` on LTy would order boxed String/Float heap addresses.  An empty or
+-- any other tag leaves the comparison on the runtime-discriminated path.
+-- A fixed-width head (`U8`/`U16`/`U32`) is a witness too: its value is a tagged
+-- Int word held in `0 .. 2^n - 1`, never negative, so the signed word compare
+-- orders it exactly as `Int` does; and so is `I32`, held sign-extended.  A `Char`
+-- is the immediate `(cp << 1) | 1` (runtime mdk_char_from_code), monotone in cp.
+export
+scalarTagIsInt : String -> Bool
+scalarTagIsInt tag = tag == "Int" || tag == "Char" || isTaggedFixedHead tag
+
+-- True when `ex` is a record field ACCESS of a declared-Float field.  Used ONLY to
+-- route arith to the float path (emitFloatArith unboxes the boxed-float field word
+-- in emitFloatD) — `r.dx + r.dy` over Float fields otherwise defaulted both
+-- operands to LTInt (emitFieldAccess always returns LTInt) and did INTEGER arith on
+-- boxed-float pointers → garbage.  Scoped to the arith ROUTING decision (no change
+-- to emitFieldAccess's returned LTy), so field accesses flowing elsewhere — e.g.
+-- arg-tag dispatch — keep LTInt and the emitter's own self-compile is unperturbed.
+export
+isFloatFieldAccess : Emit -> CExpr -> Bool
+isFloatFieldAccess e (CFieldAccess _ _ recName ord) =
+  isFloatFieldOrdinal e recName ord
+isFloatFieldAccess _ _ = False
+
+-- Is field `ord` of record `recName` declared Float?  The record and ordinal are
+-- the lowering's stamp, so two records that share a label at different
+-- positions route float arithmetic by the receiver's actual record.
+isFloatFieldOrdinal : Emit -> String -> Int -> Bool
+isFloatFieldOrdinal e recName ord =
+  if ord < 0 then
+    False
+  else
+    let tns = ctorFieldTypeNamesOf e recName
+    ord < listLen tns && nthStr tns ord == "Float"
+
+-- [env] with a local that is held as a word, or whose value is not known to be a
+-- `double`.
+export
+wordLocal : String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+wordLocal x env = omInsert x ("", LTUnknown) env
+
+export
+patsLocals : List Pat -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+patsLocals pats env =
+  fold (acc x => wordLocal x acc) env (flatMap patBinders pats)
+
+export
+letLocals : Emit -> Pat -> CExpr -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+letLocals e (PVar x _ _) rhs env =
+  if floatComputes e env rhs then
+    omInsert x ("", LTFloatU) env
+  else
+    wordLocal x env
+letLocals _ pat _ env = patsLocals [pat] env
+
+export
+stmtsLocals : Emit -> List CStmt -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+stmtsLocals e stmts env0 = fold step env0 stmts
+  where
+    step env (CSLet _ pat rhs) = letLocals e pat rhs env
+    step env (CSAssign x _) = wordLocal x env
+    step env (CSExpr _) = env
