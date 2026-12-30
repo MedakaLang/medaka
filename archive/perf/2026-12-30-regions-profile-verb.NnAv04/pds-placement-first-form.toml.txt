@@ -1,0 +1,153 @@
+# Region sites of pds/test/cost_curve_main.mdk, chosen by `medaka regions` from runs of the program.
+# `medaka build` makes each function below a region site; a region opens there
+# when the built program runs under MEDAKA_REGIONS=1.  Profile the program again
+# when what it allocates has changed.
+version = 1
+program = "pds/test/cost_curve_main.mdk"
+arguments = ["/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val/corpus", "bulk.synth.record", "500"]
+allocated = 828794816
+peak-memory = 91013120
+budget = 11376640
+floor = 1024
+survival = 200
+share = 5
+
+[[site]]
+function = "lib.server_core.handleBytesAnnouncing"
+calls = 1503
+bytes = 522299680
+largest = 829280
+copied = 10
+
+[[site]]
+function = "lib.mst.decodeNode"
+calls = 2842
+bytes = 49628992
+largest = 145088
+copied = 27
+
+[[site]]
+function = "shell.blockfile.readLeaves"
+calls = 256
+bytes = 41433552
+largest = 254320
+copied = 16
+
+[[site]]
+function = "lib.repo.nodeLinks"
+calls = 1421
+bytes = 32589936
+largest = 202656
+copied = 14
+
+[[site]]
+function = "lib.secp256k1.scalarMultiplySecret"
+calls = 3
+bytes = 17798768
+largest = 8902464
+copied = 0
+
+[[site]]
+function = "lib.blockstore.cidKey"
+calls = 37691
+bytes = 16614976
+largest = 16304
+copied = 0
+
+[[site]]
+function = "lib.blockstore.expectedCid"
+calls = 6722
+bytes = 16050784
+largest = 33024
+copied = 16
+
+[[site]]
+function = "lib.mst.mustEncodeNode"
+calls = 1422
+bytes = 13376384
+largest = 82032
+copied = 1
+
+[[site]]
+function = "lib.repo.cidKey"
+calls = 17840
+bytes = 13276736
+largest = 16224
+copied = 0
+
+[[site]]
+function = "lib.mst.validateBlockRows"
+calls = 1
+bytes = 11271904
+largest = 11271904
+copied = 6
+
+[[site]]
+function = "lib.cid.cidEqual"
+calls = 8145
+bytes = 9897648
+largest = 12288
+copied = 0
+
+[[site]]
+function = "lib.sign.publicKeyForSecret"
+calls = 1
+bytes = 9211392
+largest = 9211392
+copied = 0
+
+[[site]]
+function = "lib.blockstore.blockStoreGet"
+calls = 23947
+bytes = 7168048
+largest = 16304
+copied = 0
+
+[[site]]
+function = "lib.cid.cidForDagCbor"
+calls = 21790
+bytes = 6292448
+largest = 33024
+copied = 16
+
+[[site]]
+function = "lib.repo.recordBlocks"
+calls = 1
+bytes = 6161568
+largest = 6161568
+copied = 38
+
+[[site]]
+function = "shell.blockfile.fileLeaves"
+calls = 429
+bytes = 6074480
+largest = 40768
+copied = 25
+
+[[site]]
+function = "lib.mst.prepareEntries"
+calls = 1
+bytes = 5852720
+largest = 5852720
+copied = 47
+
+[[site]]
+function = "lib.repo.carSectionBytes"
+calls = 6421
+bytes = 5459408
+largest = 15904
+copied = 0
+
+[[site]]
+function = "lib.mst.validateDecoded"
+calls = 1421
+bytes = 5047712
+largest = 23936
+copied = 0
+
+[[site]]
+function = "shell.blobfile.blobFileRead"
+calls = 1
+bytes = 4171712
+largest = 4171712
+copied = 8

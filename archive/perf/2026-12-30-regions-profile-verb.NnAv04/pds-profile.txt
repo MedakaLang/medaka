@@ -1,0 +1,16 @@
+pds/test/cost_curve_main.mdk: 828813728 bytes allocated, in a heap that held 67960832 at most
+functions called: 771; with calls of 1024 bytes or more on average and never over 8495104: 171; of those, with regions that held 1024 bytes or more each and 5 thousandths of the program's bytes or more together, and copied out 200 thousandths or less: 50; placed, as the ones that still do with the others open: 9
+          held      copied     calls  largest call  function
+     269850624     5543064      1503        826176  lib.server_core.handleBytesAnnouncing
+      49204256      513536     32096         33024  crypto.sha256.digest
+      40124864     1347280      2842        140784  lib.mst.decodeNode
+      24132680      467720      1421        206592  lib.repo.nodeLinks
+      22262192      671984       256        254320  shell.blockfile.readLeaves
+       8340480           0      8145         16112  lib.cid.cidEqual
+       7055840       22752      1422         77808  lib.mst.mustEncodeNode
+       5532000      516320      2305         20160  lib.secp256k1.pointDoubleComplete
+       5055840      168528       429         40768  shell.blockfile.fileLeaves
+with regions at these the program opened 50419 regions, which held 431558776 of the 828813728 bytes it allocated (520 thousandths) and copied 9251184 out
+held, copied: the bytes in the arenas of the function's regions, and those copied out when they closed; largest call: the most the collector handed one call
+left out, entered again inside a call of themselves: json.wideFinish, json.wideOuter
+wrote /var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val5/pds.regions.toml

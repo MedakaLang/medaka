@@ -308,6 +308,7 @@ The tables below stay as narrative.
 | `W-GUARD-INEXHAUSTIVE` | live | guards may not be exhaustive (exhaust) |
 | `W-INCOMPARABLE-IMPLS` | live | **`⊑`-incomparable impls** (warning) |
 | `W-KEEP-IR-FAILED` | live | `medaka build`'s best-effort `--keep-ir` copy could not be written; the build itself succeeded |
+| `W-REGION-SITE-UNKNOWN` | live | `medaka build`: a function named as a region site (`<entry>.regions.toml`, `--regions`, or `MEDAKA_REGION_FUNCTIONS`) is not a top-level binding of the program or of the prelude, so no region is placed there: the placement is older than the program, or the name is written without its module (`compiler/driver/region_placement.mdk`). Span-less. A warning, so the exit status is unchanged |
 | `W-MAIN-MISSING` | live | the entry module has no `main` |
 | `W-MAIN-SHAPE` | live | `main` is declared as a function (`main () = ...`, `main x = ...`) instead of a zero-argument value |
 | `W-NONEXHAUSTIVE` | live | **non-exhaustive match** (warning); also a match whose coverage search ran out of its budget (`exhaust_search`), whose message says that and names no missing case |

@@ -1,0 +1,76 @@
+# Region sites chosen by `medaka regions` from runs of the program below.
+# `medaka build` makes each function below a region site; a region opens there
+# when the built program runs under MEDAKA_REGIONS=1.  Profile the program again
+# when what it allocates has changed.
+version = 1
+program = "compiler/driver/medaka_cli.mdk"
+arguments = ["check", "compiler/driver/medaka_cli.mdk"]
+allocated = 9742437392
+heap = 1864568832
+budget = 233071104
+floor = 1024
+survival = 200
+share = 5
+
+[[site]]
+function = "types.typecheck.graphModuleWorker"
+calls = 523
+largest = 196209088
+held = 5510156800
+copied = 419321120
+
+[[site]]
+function = "driver.loader.readModuleAt"
+calls = 523
+largest = 64727728
+held = 1534861496
+copied = 124082128
+
+[[site]]
+function = "frontend.resolve.resolveModuleBodies"
+calls = 523
+largest = 14387680
+held = 672480680
+copied = 63414928
+
+[[site]]
+function = "types.tc_stamp.runStampCtx"
+calls = 524
+largest = 23482352
+held = 320791696
+copied = 37105664
+
+[[site]]
+function = "driver.diagnostics.servedPass"
+calls = 523
+largest = 7579744
+held = 313332408
+copied = 14055520
+
+[[site]]
+function = "driver.diagnostics.desugaredPairUnless"
+calls = 523
+largest = 14524064
+held = 305708488
+copied = 56980632
+
+[[site]]
+function = "types.typecheck.moduleSeedFor"
+calls = 523
+largest = 2050416
+held = 185339344
+copied = 29150264
+
+[[site]]
+function = "types.typecheck.graphPreamble"
+calls = 1
+largest = 166180912
+held = 162247080
+copied = 16814256
+
+[[site]]
+function = "types.tc_decls.moduleBindingsUnder"
+calls = 1044
+largest = 1612816
+held = 48906904
+copied = 8151568

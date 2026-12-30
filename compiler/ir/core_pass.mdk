@@ -32,8 +32,8 @@ public export data CorePass c = CorePass {
 -- every instance of which is constructed by code in it: its entry bindings, from
 -- which the reach passes keep what a run can use (`ir.dispatch_reach`).
 -- [regionFunctions] names the functions a native lowering makes region sites
--- (`ir.core_region_sites`), a tool for testing and measuring the runtime's
--- regions: empty in every normal build.
+-- (`ir.core_region_sites`): empty unless the build read a placement or its
+-- environment named some.
 public export data PassConfig = PassConfig {
   lint : LintWhen,
   dumpAfter : List String,

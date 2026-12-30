@@ -125,6 +125,37 @@ binary's environment runs it once without the kernel's part, and
 `MEDAKA_CONFINE=require` makes it refuse to run where the kernel cannot hold
 it. The compiler's own binaries and `medaka test` probes carry no manifest.
 
+`medaka regions <file.mdk> [-- <argument>...]` chooses a program's region sites
+([Run-time regions](../design/RUNTIME-REGIONS-DESIGN.md), §12). It builds the
+program with every function counted, runs it several times with the
+arguments given and an empty standard input, and writes the functions whose calls
+allocate much and keep little to `<file>.regions.toml` beside the entry (`-o
+<path>` for another place). It prints what the regions at those functions held
+and copied out in the last of the runs. `--budget <bytes>` sets the most one
+call of a function may allocate for the function to be chosen; the default is
+an eighth of the most the program's heap held, and 1 MiB or more. A function
+entered again inside a call of itself is never chosen, and the verb names the
+ones it left out for that, as it names a function the program ended inside and
+one whose module's name a placement cannot hold (a file name with a comma or a
+`*`). The profile is of the one program: a program it
+starts is not counted. The runs must end with status 0, and a placement holds
+for runs that do the same work.
+
+`medaka build` reads the placement beside the entry when there is one and
+makes each function in it a region site. `--regions <file>` reads another
+placement and `--no-regions` reads none; `MEDAKA_REGION_FUNCTIONS` in the
+build's environment stands before the file beside the entry, and a flag before
+both. A function the file names that the program no longer has draws the
+warning `W-REGION-SITE-UNKNOWN`, and the build goes on without that site. A
+placement changes no program's output. A region opens at a site only when the
+binary runs under `MEDAKA_REGIONS=1`; without it the binary pays a call and a
+test at each site. With it or without, a site holds its function's stack frame
+until the call returns: a function that a loop enters again through a function
+value or a method then holds a frame for each turn, and a long loop runs out
+of stack. `medaka regions` places no function its runs saw entered again; a
+placement written by hand, and a run unlike the profiled ones, have no such
+guard.
+
 `medaka test --native` compiles each test file into a throwaway probe binary,
 which takes its own settings:
 

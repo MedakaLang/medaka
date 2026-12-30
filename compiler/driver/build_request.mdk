@@ -46,6 +46,11 @@ public export data BuildPaths = BuildPaths {
 --              unsets it.  Native only.
 --   boHostProfile = the profile the emitter child checks the program against, when it is not
 --              the selected one: a test probe's own host.
+--   boRegionFunctions = the functions the emitter child makes region sites, as
+--              `MEDAKA_REGION_FUNCTIONS` writes them
+--              (`driver.region_placement.regionFunctionsFor`); `None` hands on what this
+--              process's environment holds.  The build verb and `medaka regions` set it.
+--              Native only.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -57,6 +62,7 @@ public export data BuildOptions = BuildOptions {
   boStandIns : Option String,
   boConfine : Bool,
   boHostProfile : Option TargetProfile,
+  boRegionFunctions : Option String,
 }
 
 -- One build under way: what it was asked for, the scratch directory it works in, and what
@@ -82,6 +88,7 @@ defaultBuildOptions = BuildOptions {
   boStandIns = None,
   boConfine = False,
   boHostProfile = None,
+  boRegionFunctions = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`

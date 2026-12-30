@@ -1,5 +1,5 @@
 # META
-source_lines=108
+source_lines=115
 stages=DESUGAR,MARK
 # SOURCE
 -- What a build is asked for: its target, the files and programs it touches, and its switches.
@@ -50,6 +50,11 @@ public export data BuildPaths = BuildPaths {
 --              unsets it.  Native only.
 --   boHostProfile = the profile the emitter child checks the program against, when it is not
 --              the selected one: a test probe's own host.
+--   boRegionFunctions = the functions the emitter child makes region sites, as
+--              `MEDAKA_REGION_FUNCTIONS` writes them
+--              (`driver.region_placement.regionFunctionsFor`); `None` hands on what this
+--              process's environment holds.  The build verb and `medaka regions` set it.
+--              Native only.
 public export data BuildOptions = BuildOptions {
   boKeepIr : Bool,
   boQuietEmit : Bool,
@@ -61,6 +66,7 @@ public export data BuildOptions = BuildOptions {
   boStandIns : Option String,
   boConfine : Bool,
   boHostProfile : Option TargetProfile,
+  boRegionFunctions : Option String,
 }
 
 -- One build under way: what it was asked for, the scratch directory it works in, and what
@@ -86,6 +92,7 @@ defaultBuildOptions = BuildOptions {
   boStandIns = None,
   boConfine = False,
   boHostProfile = None,
+  boRegionFunctions = None,
 }
 
 -- The `BuildPaths` of a compiled engine's probe build: root, `medaka` and `cc`
@@ -119,10 +126,10 @@ probeBuildOptions = { defaultBuildOptions |
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false))))
 (DData Public "BuildTarget" () ((variant "TNative" (ConPos)) (variant "TWasm" (ConPos))) ())
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
-(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile")))))) ())
+(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (field "boRegionFunctions" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "BuildRun" () ((variant "BuildRun" (ConNamed (field "brPaths" (TyCon "BuildPaths")) (field "brTmpDir" (TyCon "String")) (field "brOptions" (TyCon "BuildOptions")) (field "brGate" (TyApp (TyCon "Option") (TyCon "GateAsk")))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
-(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")))))
+(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")) (fa "boRegionFunctions" (EVar "None")))))
 (DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
 (DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))
@@ -136,10 +143,10 @@ probeBuildOptions = { defaultBuildOptions |
 (DUse false (UseGroup ("types" "target_profile") ((mem "TargetProfile" false))))
 (DData Public "BuildTarget" () ((variant "TNative" (ConPos)) (variant "TWasm" (ConPos))) ())
 (DData Public "BuildPaths" () ((variant "BuildPaths" (ConNamed (field "bpRoot" (TyCon "String")) (field "bpMedaka" (TyCon "String")) (field "bpCc" (TyCon "String")) (field "bpInput" (TyCon "String")) (field "bpOut" (TyCon "String"))))) ())
-(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile")))))) ())
+(DData Public "BuildOptions" () ((variant "BuildOptions" (ConNamed (field "boKeepIr" (TyCon "Bool")) (field "boQuietEmit" (TyCon "Bool")) (field "boStamp" (TyCon "Bool")) (field "boExtraRoots" (TyApp (TyCon "List") (TyCon "String"))) (field "boStrictEmit" (TyCon "Bool")) (field "boProfile" (TyCon "BuildProfile")) (field "boRealTarget" (TyApp (TyCon "Option") (TyCon "String"))) (field "boStandIns" (TyApp (TyCon "Option") (TyCon "String"))) (field "boConfine" (TyCon "Bool")) (field "boHostProfile" (TyApp (TyCon "Option") (TyCon "TargetProfile"))) (field "boRegionFunctions" (TyApp (TyCon "Option") (TyCon "String")))))) ())
 (DData Public "BuildRun" () ((variant "BuildRun" (ConNamed (field "brPaths" (TyCon "BuildPaths")) (field "brTmpDir" (TyCon "String")) (field "brOptions" (TyCon "BuildOptions")) (field "brGate" (TyApp (TyCon "Option") (TyCon "GateAsk")))))) ())
 (DTypeSig true "defaultBuildOptions" (TyCon "BuildOptions"))
-(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")))))
+(DFunDef false "defaultBuildOptions" () (ERecordCreate "BuildOptions" ((fa "boKeepIr" (EVar "False")) (fa "boQuietEmit" (EVar "False")) (fa "boStamp" (EVar "False")) (fa "boExtraRoots" (EListLit)) (fa "boStrictEmit" (EVar "False")) (fa "boProfile" (EVar "BuildNormal")) (fa "boRealTarget" (EVar "None")) (fa "boStandIns" (EVar "None")) (fa "boConfine" (EVar "False")) (fa "boHostProfile" (EVar "None")) (fa "boRegionFunctions" (EVar "None")))))
 (DTypeSig true "probeBuildPaths" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "BuildPaths")))))
 (DFunDef false "probeBuildPaths" ((PVar "input") (PVar "out")) (EBlock (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoExpr (ERecordCreate "BuildPaths" ((fa "bpRoot" (EVar "root")) (fa "bpMedaka" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA"))) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "medaka"))))) (fa "bpCc" (EApp (EVar "buildCc") (ELit LUnit))) (fa "bpInput" (EVar "input")) (fa "bpOut" (EVar "out")))))))
 (DTypeSig true "probeBuildOptions" (TyCon "BuildOptions"))

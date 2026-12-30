@@ -86,6 +86,8 @@ set of entries (#4141).
 | `new_cmd.mdk` | `medaka new`: project scaffolding | `newProject` |
 | `fetch_cmd.mdk` | `medaka fetch`: fills the package cache with the git entries a project's graph lacks; the one module that runs a networked `git` | `runFetch`, `remoteRefs`, `fetchEntry`, `isNotFetched` |
 | `add_cmd.mdk` | `medaka add`: pins one git dependency of the working directory's project, fetching it and what it needs | `runAdd` |
+| `regions_cmd.mdk` | `medaka regions`: runs a program built with no region site, and built with every function one, chooses the functions whose regions hold much and copy out little, and writes them as the placement `medaka build` reads | `runRegions`, `chosenSites`, `limitsFor` |
+| `regions_verb.mdk` | `medaka regions`: the two builds it profiles, made as `build` makes them and handed to `regions_cmd.mdk` | `runRegionsCmd` |
 | `syntax_cache.mdk` | Session-owned bounded FIFO reuse of exact prepared syntax | `lookupSyntax`, `insertSyntax`, `invalidateSyntax` |
 | `source_edits.mdk` | Validate and apply immutable source edits | `validateSourceEdits`, `applySourceEdits` |
 | `snapshot_syntax.mdk` | Binds a source revision to admitted syntax and the shared source index, or budget metadata alone | `prepareSnapshotSyntax`, `snapshotSyntaxSource` |

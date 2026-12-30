@@ -63,8 +63,8 @@ nativeIrScope () =
   else
     None
 
--- Builds [paths] for [target].  Of the options only `boKeepIr`, `boQuietEmit`, `boStamp` and
--- `boConfine` are read here (for wasm, the first two); the others are for `runBuildNativeRoots`
+-- Builds [paths] for [target].  Of the options only `boKeepIr`, `boQuietEmit`, `boStamp`,
+-- `boConfine` and `boRegionFunctions` are read here (for wasm, the first two); the others are for `runBuildNativeRoots`
 -- and `runBuildWasmRoots`.  [frontGate] is `Some` when the emitter child runs the program's
 -- front-end gate (`driver/front_gate.frontGate`), as it does for the `build` verb, whose own
 -- process does no front-end work; `askDiagJson` has the child also write its verdict as `check
@@ -123,6 +123,7 @@ runBuildNativeIn run =
     boQuietEmit = options.boQuietEmit,
     boStamp = options.boStamp,
     boConfine = options.boConfine,
+    boRegionFunctions = options.boRegionFunctions,
   }
   let verbRun = { run | brOptions = asked }
   let builder =

@@ -12,6 +12,10 @@ import types.capability_manifest.{
   InvocationProtocol(..)
 }
 import types.typecheck.{checkedFfiExternTypeNamesModules}
+import driver.diagnostic_value.{Diag(..), DiagId(..), Places(..), Severity(..)}
+import driver.region_placement.{unknownSiteHelp, unknownSites}
+import ir.core_region_sites.{regionFunctionsEnv}
+import support.diag_codes.{DiagCode(..)}
 -- Shared scaffolding for the per-stage probe entry points (compiler/entries/*.mdk).
 --
 -- Every `medaka run` probe repeats the same loader/setup boilerplate: read a
@@ -92,7 +96,8 @@ import driver.front_gate.{
 }
 export import support.util.{rootsOrDefault}
 import support.util.{
-  anyList, contains, dedup, filterList, isEmptyL, splitLast, startsWith, joinNl
+  anyList, contains, dedup, filterList, isEmptyL, preludeModuleId, splitLast,
+  startsWith, joinNl
 }
 import types.tc_types.{
   ElabResult(..), DriveInputs(..), DriveOutputs(..), StepKeys(..)
@@ -111,7 +116,7 @@ import support.stage_count.{stageBump, stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  rawPassRows, Diag, FrontInput(..), FrontDriveIn(..), servingTreeKeys,
+  rawPassRows, FrontInput(..), FrontDriveIn(..), servingTreeKeys,
   FrontOutput(..), FrontPolicy(..), ChainSteps(..), FrontProgram(..),
   GraphId(..), graphIdOf, frontNamedProgram, chainKeyOf, frontEnd,
   internalFrontWalk, siblingPairsOf
@@ -1318,7 +1323,11 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
         out.foReport
   match (ask.askFront, out.foDriven)
     (EmitResolved _, Some kept) =>
-      emitFullGate ask.askForeign modsWithPath out.foDiags out.foReport
+      emitFullGate
+        ask.askForeign
+        modsWithPath
+        (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
+        out.foReport
       emitTargetGate modsWithPath runtimeDecls kept.ekProfile kept.ekRefusal
       -- Every gate above exits on a failure, so only a clean drive reaches the
       -- store.  It is written before the emit, which then runs without the
@@ -1339,7 +1348,7 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
           front
           modsWithPath
           runtimeDecls
-          out.foDiags
+          (withRegionSiteWarnings coreDecls modsWithPath out.foDiags)
           out.foReport
           kept.ekProfile
           kept.ekRefusal
@@ -1352,6 +1361,51 @@ runEmitAsked ask requirement asyncDriver emitTail modsWithPath runtimeDecls core
     (EmitResolved _, None) =>
       failWith
         "error: the build's front end did not drive a graph its gate admitted"
+
+-- [buckets] with a warning, in the entry's own, for each function
+-- `MEDAKA_REGION_FUNCTIONS` names that the program does not have
+-- (`driver.region_placement.unknownSites`): a placement older than the
+-- program.  The prelude [coreDecls] is a module of the program here, since a
+-- census names its functions as it names any other.  The warnings are the
+-- build's and not the modules', so they join the buckets the gate prints and
+-- never the ones the check store keeps.
+withRegionSiteWarnings : List Decl ->
+  List (String, String, List Decl) ->
+  List (String, List Diag) ->
+  <IO> List (String, List Diag)
+withRegionSiteWarnings coreDecls modsWithPath buckets =
+  let asked = regionFunctionsSwitch (getEnv regionFunctionsEnv)
+  let unknown =
+    if isEmpty asked then
+      []
+    else
+      unknownSites
+        asked
+        ((preludeModuleId, coreDecls)
+          :: map ((mid, _, decls) => (mid, decls)) modsWithPath)
+  let warnings =
+    map
+      (name =>
+        Diag
+          SevWarning
+          (Coded WRegionSiteUnknown)
+          "region site `\{name}` names no function of this program, and no region is placed there"
+          None
+          (Some (unknownSiteHelp name))
+          None
+          Alone)
+      unknown
+  if isEmpty warnings then
+    buckets
+  else
+    let entry = entryPathOf modsWithPath
+    if any ((path, _) => path == entry) buckets then
+      map
+        ((path, diags) =>
+          if path == entry then (path, diags ++ warnings) else (path, diags))
+        buckets
+    else
+      buckets ++ [(entry, warnings)]
 
 -- The emit of a program the gate admitted, from the elaboration that judged it
 -- (`report`, whose checked trees are run): the driver's wrap is applied to
@@ -1640,8 +1694,8 @@ sitePath (Some base) path =
 -- the valid ones.  It also reads `MEDAKA_REGION_FUNCTIONS` (comma-separated
 -- names of the functions to make region sites: `m.f` as if its source held the
 -- region, `*m.f` as the optimiser left it, `*` for all it left:
--- `ir.core_region_sites`), whose names are not checked: one that no function
--- has makes no site.
+-- `ir.core_region_sites`).  A name that no function has makes no site; a
+-- gated build warns of each (`withRegionSiteWarnings`).
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () = passConfigFor []
@@ -1675,7 +1729,7 @@ passConfigFor ownPasses =
     interpreted = False,
     jitted = jittedOn,
     closedRoots = None,
-    regionFunctions = regionFunctionsSwitch (getEnv "MEDAKA_REGION_FUNCTIONS"),
+    regionFunctions = regionFunctionsSwitch (getEnv regionFunctionsEnv),
   }
 
 -- `MEDAKA_EMIT_AUDIT` (`1` on, `0` off; unset is on): whether the LLVM emitter

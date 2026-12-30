@@ -18,14 +18,17 @@ import compiler_cli_test_support.{
 }
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
-  expectEqualText, expectTextContainsAll, fail, labelFail, pass
+  expectEqualText, expectFalse, expectSatisfies, expectTextContainsAll, fail,
+  labelFail, pass
 }
 import fs.{makeDirAll}
 import env
+import int.{parse as parseInt}
 import string.{
-  contains, endsWith, join, replaceAll, split, startsWith, trimRight
+  contains, endsWith, join, replaceAll, split, startsWith, stripPrefix,
+  trimRight
 }
-import list.{head, reverse, zip}
+import list.{filterMap, head, reverse, zip}
 
 fixtures : Unit -> <IO> String
 fixtures () = underRoot "test/build_cmd_fixtures"
@@ -4004,3 +4007,273 @@ test "build_cmd: a program linked by the system's linker prints what one linked 
           ]
         (Err e, _) => fail e
         (_, Err e) => fail e)
+
+-- ── region placement ─────────────────────────────────────────────────────────
+
+-- Two functions that call themselves, so that each is still a function after
+-- the optimising passes and a placement can name it.
+sitedProgramSrc : String
+sitedProgramSrc =
+  """
+build : Int -> List Int
+build n = if n == 0 then [] else n :: build (n - 1)
+
+count : List Int -> Int -> Int
+count xs acc = match xs
+  [] => acc
+  _ :: rest => count rest (acc + 1)
+
+main = println (count (build 1000) 0)
+"""
+
+-- A placement file that names the functions [names].
+placementNaming : List String -> String
+placementNaming names =
+  join
+    "\n"
+    ("version = 1"
+      :: ""
+      :: flatMap (name => ["[[site]]", "function = \"\{name}\"", ""]) names)
+
+-- `medaka` with [argv] under the assignments [sets], and with no region
+-- functions named by the environment this test runs in.
+medakaUnder : List String ->
+  List String ->
+  <Exec, IO> Result String (Int, String, String)
+medakaUnder sets argv =
+  boundedInTree
+    600
+    "env"
+    (["-u", "MEDAKA_REGION_FUNCTIONS"] ++ sets ++ [medakaBin ()] ++ argv)
+
+-- What `medaka` with [argv] did, as text: its exit code, then what it wrote.
+medakaSaid : List String -> <Exec, IO> String
+medakaSaid argv = match medakaUnder [] argv
+  Err e => "could not spawn medaka: \{e}"
+  Ok (code, out, err) => "exit \{intToString code}\n\{out}\{err}"
+
+-- The functions the program at [bin] counts calls of under the runtime's
+-- census: the region sites of its build that a run enters.
+sitesEntered : String -> <Exec, IO> Result String (List String)
+sitesEntered bin =
+  let site line = match split ": calls " line
+    [head, _] => stripPrefix "regions-census " head
+    _ => None
+  match boundedInTree 60 "env" ["MEDAKA_REGIONS_CENSUS=1", bin]
+    Err e => Err "could not start \{bin}: \{e}"
+    Ok (0, _, err) => Ok (filterMap site (split "\n" err))
+    Ok (code, _, err) => Err "\{bin} exited \{intToString code}: \{err}"
+
+test "build makes the functions of the placement beside the entry region sites, and a flag or the environment stands before it" = withScratchDir
+  (w =>
+    let entry = "\{w}/prog.mdk"
+    let sitesOf sets flags name =
+      let argv = ["build", entry, "-o", "\{w}/\{name}"] ++ flags
+      match medakaUnder sets argv
+        Err e => Err "could not spawn the build of \{name}: \{e}"
+        Ok (0, _, _) => sitesEntered "\{w}/\{name}"
+        Ok (code, out, err) =>
+          Err "the build of \{name} exited \{intToString code}: \{out}\{err}"
+    let named = ["MEDAKA_REGION_FUNCTIONS=prog.count"]
+    let ran = do
+      _ <- writeTree w [
+        ("prog.mdk", sitedProgramSrc),
+        ("prog.regions.toml", placementNaming ["prog.build"]),
+        ("other.toml", placementNaming ["prog.count"]),
+      ]
+      beside <- sitesOf [] [] "beside"
+      none <- sitesOf [] ["--no-regions"] "none"
+      asked <- sitesOf [] ["--regions", "\{w}/other.toml"] "asked"
+      fromEnv <- sitesOf named [] "from-env"
+      flagFirst <- sitesOf named ["--no-regions"] "flag-first"
+      Ok [
+        ("the placement beside the entry", expectEqual ["prog.build"] beside),
+        ("--no-regions", expectEqual [] none),
+        ("--regions <file>", expectEqual ["prog.count"] asked),
+        ("MEDAKA_REGION_FUNCTIONS", expectEqual ["prog.count"] fromEnv),
+        ("a flag before the environment", expectEqual [] flagFirst),
+      ]
+    match ran
+      Err e => fail e
+      Ok rows => expectEach rows)
+
+test "build warns of a placement's function the program has not, and refuses a placement it cannot read" = withScratchDir
+  (w =>
+    let said flags =
+      medakaSaid (["build", "\{w}/prog.mdk", "-o", "\{w}/out"] ++ flags)
+    let files = [
+      ("prog.mdk", sitedProgramSrc),
+      (
+        "stale.toml",
+        placementNaming ["prog.gone", "prog.build", "core.optionOr", "count"],
+      ),
+      ("broken.toml", "version = 1\n\n[[site]]\ncalls = 3\n"),
+    ]
+    match writeTree w files
+      Err e => fail e
+      Ok () =>
+        let stale = said ["--regions", "\{w}/stale.toml"]
+        expectEach [
+          (
+            "a function that is gone",
+            expectTextContainsAll
+              [
+                "exit 0",
+                "warning:",
+                "region site `prog.gone` names no function of this program",
+                "`medaka regions` writes a new one",
+              ]
+              stale,
+          ),
+          (
+            "a function that is there",
+            expectFalse (contains "`prog.build`" stale),
+          ),
+          (
+            "a function written without its module",
+            expectTextContainsAll
+              [
+                "region site `count` names no function of this program",
+                "a function is named with its module, as `module.function`",
+              ]
+              stale,
+          ),
+          (
+            "a function of the prelude",
+            expectFalse (contains "`core.optionOr`" stale),
+          ),
+          (
+            "as JSON",
+            expectTextContainsAll
+              ["exit 0", "\"code\":\"W-REGION-SITE-UNKNOWN\"", "prog.gone"]
+              (said ["--regions", "\{w}/stale.toml", "--json"]),
+          ),
+          (
+            "both flags",
+            expectTextContainsAll
+              ["exit 1", "--regions and --no-regions cannot both be given"]
+              (said ["--regions", "\{w}/stale.toml", "--no-regions"]),
+          ),
+          (
+            "no such file",
+            expectTextContainsAll
+              ["exit 1", "\{w}/missing.toml"]
+              (said ["--regions", "\{w}/missing.toml"]),
+          ),
+          (
+            "a WasmGC build",
+            expectTextContainsAll
+              ["exit 1", "--regions places region sites in a native build"]
+              (said ["--target", "wasm", "--regions", "\{w}/stale.toml"]),
+          ),
+          (
+            "a site with no function",
+            expectTextContainsAll
+              ["exit 1", "broken.toml: [[site]] #1 has no `function`"]
+              (said ["--regions", "\{w}/broken.toml"]),
+          ),
+        ])
+
+-- [rows] of a profile that said [beside], or a pass where the program's link
+-- offers no regions and the verb said so.  A Linux build links the collector
+-- that has them, so there the refusal is a failure.
+whereRegions : String -> List (String, Expectation) -> <Exec, IO> Expectation
+whereRegions beside rows =
+  if contains "opened no region" beside && not (onLinux ()) then
+    pass
+  else
+    expectEach rows
+
+onLinux : Unit -> <Exec, IO> Bool
+onLinux () = match boundedInTree 60 "uname" ["-s"]
+  Ok (0, out, _) => startsWith "Linux" out
+  _ => False
+
+-- The most the placement [text] says its program's heap held, in bytes.
+heapIn : String -> Int
+heapIn text =
+  optionOr
+    0
+    (head
+      (filterMap
+        (line => flatMap parseInt (stripPrefix "heap = " line))
+        (split "\n" text)))
+
+-- The placement the verb chooses is `test/regions_test.mdk`'s to grade, where
+-- the link offers regions; here, that the verb runs and what it writes where.
+test "regions writes a placement beside the entry or where -o says, and none when the program's run fails" = withScratchDir
+  (w =>
+    let said argv = medakaSaid ("regions" :: argv)
+    let fileText path = resultOr "(no file)" (readFile path)
+    let files = [
+      ("prog.mdk", sitedProgramSrc),
+      ("fails.mdk", "main =\n  println \"before\"\n  exit 3\n"),
+    ]
+    match writeTree w files
+      Err e => fail e
+      Ok () =>
+        let beside = said ["\{w}/prog.mdk"]
+        let elsewhere = said [
+          "\{w}/prog.mdk",
+          "-o",
+          "\{w}/kept.toml",
+          "--",
+          "one",
+          "two words",
+        ]
+        let failing = said ["\{w}/fails.mdk"]
+        whereRegions
+          beside
+          [
+            (
+              "beside the entry",
+              expectTextContainsAll
+                ["exit 0", "wrote \{w}/prog.regions.toml"]
+                beside,
+            ),
+            (
+              "the file",
+              expectTextContainsAll
+                ["version = 1", "program = \"\{w}/prog.mdk\"", "arguments = []"]
+                (fileText "\{w}/prog.regions.toml"),
+            ),
+            (
+              -- `medaka` itself holds over 32 MiB, and the kernel's count of
+              -- a process's peak begins at that of the process that started it.
+              "the heap is the program's and not the profiler's",
+              expectSatisfies
+                "over 0 and under 32 MiB"
+                (heap => heap > 0 && heap < 32 * 1024 * 1024)
+                (heapIn (fileText "\{w}/prog.regions.toml")),
+            ),
+            (
+              "where -o says",
+              expectTextContainsAll ["exit 0", "wrote \{w}/kept.toml"] elsewhere,
+            ),
+            (
+              "the arguments of the runs",
+              expectTextContainsAll
+                ["arguments = [\"one\", \"two words\"]"]
+                (fileText "\{w}/kept.toml"),
+            ),
+            (
+              "a run that fails",
+              expectTextContainsAll ["exit 1", "ended with status 3"] failing,
+            ),
+            (
+              "writes no placement",
+              expectEqual "(no file)" (fileText "\{w}/fails.regions.toml"),
+            ),
+            (
+              "no program",
+              expectTextContainsAll
+                ["exit 1", "usage: medaka regions"]
+                (said []),
+            ),
+            (
+              "a budget that is no size",
+              expectTextContainsAll
+                ["exit 1", "--budget"]
+                (said ["\{w}/prog.mdk", "--budget", "0"]),
+            ),
+          ])

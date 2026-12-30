@@ -1,0 +1,76 @@
+# Region sites chosen by `medaka regions` from runs of the program below.
+# `medaka build` makes each function below a region site; a region opens there
+# when the built program runs under MEDAKA_REGIONS=1.  Profile the program again
+# when what it allocates has changed.
+version = 1
+program = "pds/test/cost_curve_main.mdk"
+arguments = ["/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pf/val/corpus", "bulk.synth.record", "500"]
+allocated = 828813728
+heap = 67960832
+budget = 8495104
+floor = 1024
+survival = 200
+share = 5
+
+[[site]]
+function = "lib.server_core.handleBytesAnnouncing"
+calls = 1503
+largest = 826176
+held = 269850624
+copied = 5543064
+
+[[site]]
+function = "crypto.sha256.digest"
+calls = 32096
+largest = 33024
+held = 49204256
+copied = 513536
+
+[[site]]
+function = "lib.mst.decodeNode"
+calls = 2842
+largest = 140784
+held = 40124864
+copied = 1347280
+
+[[site]]
+function = "lib.repo.nodeLinks"
+calls = 1421
+largest = 206592
+held = 24132680
+copied = 467720
+
+[[site]]
+function = "shell.blockfile.readLeaves"
+calls = 256
+largest = 254320
+held = 22262192
+copied = 671984
+
+[[site]]
+function = "lib.cid.cidEqual"
+calls = 8145
+largest = 16112
+held = 8340480
+copied = 0
+
+[[site]]
+function = "lib.mst.mustEncodeNode"
+calls = 1422
+largest = 77808
+held = 7055840
+copied = 22752
+
+[[site]]
+function = "lib.secp256k1.pointDoubleComplete"
+calls = 2305
+largest = 20160
+held = 5532000
+copied = 516320
+
+[[site]]
+function = "shell.blockfile.fileLeaves"
+calls = 429
+largest = 40768
+held = 5055840
+copied = 168528

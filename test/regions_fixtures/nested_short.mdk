@@ -1,0 +1,42 @@
+-- Two chosen functions that fall short in one run, one inside the other
+-- (compiler/tools/regions_cmd.mdk, `innerShort`).  `outer` calls `middle`,
+-- which calls `inner`; `middle` and `inner` are also called outside, so all
+-- three are chosen.  `inner` takes the cells of `middle`, and `middle` those
+-- of `outer`, so both fall short.  Without `middle`, the regions of `outer`
+-- hold what `middle` built there and copy out a tenth of it.
+
+upto : Int -> List Int
+upto n = if n == 0 then [] else n :: upto (n - 1)
+
+total : List Int -> Int -> Int
+total xs acc = match xs
+  [] => acc
+  x :: rest => total rest (acc + x)
+
+inner : Int -> Int -> Int
+inner k acc = if k == 0 then acc else inner (k - 1) (acc + total (upto 200) 0)
+
+middle : Int -> Int -> List Int
+middle k acc =
+  if k == 0 then
+    acc + inner 1 0 + total (upto 200) 0 :: upto 80
+  else
+    middle (k - 1) acc
+
+outer : Int -> Int -> List Int
+outer k acc =
+  if k == 0 then acc + total (middle 1 0) 0 :: upto 45 else outer (k - 1) acc
+
+loop : Int -> Int -> Int
+loop k acc =
+  if k == 0 then
+    acc
+  else
+    loop
+      (k - 1)
+      (acc
+        + total (outer 1 0) 0
+        + (if k % 8 == 0 then total (middle 1 0) 0 else 0)
+        + (if k % 4 == 0 then inner 1 0 else 0))
+
+main = println (loop 4000 0)
