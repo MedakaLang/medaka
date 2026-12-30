@@ -46,6 +46,7 @@ import ir.core_pass.{
   faultReport,
   jittedSwitch,
   lintSwitch,
+  regionFunctionsSwitch,
 }
 import ir.core_ir_lower.{
   emitPassNames,
@@ -1658,9 +1659,12 @@ sitePath (Some base) path =
 -- (`1` checks after every pass, `0` never; unset checks the program the last
 -- pass leaves, unlike `defaultPassConfig`, which library callers use unlinted),
 -- `MEDAKA_DUMP_CORE_AFTER`
--- (comma-separated names of `emitPasses`, `input`, or `all`) and
--- `MEDAKA_CORE_JITTED` (`1` lowers as for a jitted backend; unset is off).  A
--- value outside those is a usage error naming the valid ones.
+-- (comma-separated names of `emitPasses`, `input`, or `all`),
+-- `MEDAKA_CORE_JITTED` (`1` lowers as for a jitted backend; unset is off) and
+-- `MEDAKA_REGION_FUNCTIONS` (comma-separated names of the functions to make
+-- region sites: `m.f` as if its source held the region, `*m.f` as the optimiser
+-- left it, `*` for all it left: `ir.core_region_sites`).  A value outside those
+-- is a usage error naming the valid ones.
 export
 passConfigOfEnv : Unit -> <IO> PassConfig
 passConfigOfEnv () = passConfigFor []
@@ -1694,6 +1698,7 @@ passConfigFor ownPasses =
     interpreted = False,
     jitted = jittedOn,
     closedRoots = None,
+    regionFunctions = regionFunctionsSwitch (getEnv "MEDAKA_REGION_FUNCTIONS"),
   }
 
 -- `MEDAKA_EMIT_AUDIT` (`1` on, `0` off; unset is on): whether the LLVM emitter

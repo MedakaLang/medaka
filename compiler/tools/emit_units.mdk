@@ -1102,7 +1102,7 @@ configText config = joinNl [
   debug config.interpreted,
   debug config.jitted,
   join "," config.noInline,
-  join "," config.dumpAfter,
+  join "," (config.dumpAfter ++ ["region sites"] ++ config.regionFunctions),
   optionOr "" (getEnv "MEDAKA_UNIT_BODIES"),
   optionOr "" (getEnv "MEDAKA_UNIT_BODY_LIMIT"),
   optionOr "" (getEnv "MEDAKA_UNIT_SITES"),

@@ -1,0 +1,56 @@
+-- Functions for the compiler to make region sites (`MEDAKA_REGION_FUNCTIONS`,
+-- compiler/ir/core_region_sites.mdk).  The program opens no region itself.
+
+import list.{reverse}
+import map as M
+
+double : Int -> Int
+double n = n + n
+
+build : Int -> List Int
+build n = if n == 0 then [] else double n :: build (n - 1)
+
+-- Two functions on a cycle: neither is made a site.
+evenSteps : Int -> Bool
+evenSteps n = if n == 0 then True else oddSteps (n - 1)
+
+oddSteps : Int -> Bool
+oddSteps n = if n == 0 then False else evenSteps (n - 1)
+
+-- Takes a dictionary before its argument.
+largest : Ord a => List a -> Option a
+largest [] = None
+largest (x :: xs) = match largest xs
+  Some y if y > x => Some y
+  _ => Some x
+
+table : Int -> M.Map Int String
+table n = fold (acc k => M.insert k (intToString k) acc) M.empty (build n)
+
+-- A forwarder: the inliner takes every call of it.
+tableOf : Int -> M.Map Int String
+tableOf n = table n
+
+-- Writes a cell older than the call.
+note : Ref (List Int) -> Int -> Unit
+note seen n = seen := n :: !seen
+
+-- `allocBytes` counts the cells built between its two readings, in a region
+-- as outside one.
+counted : Int -> <IO> Bool
+counted n =
+  let before = allocBytes ()
+  let xs = build n
+  allocBytes () - before >= intToFloat (16 * length xs)
+
+main =
+  let seen = Ref []
+  let xs = reverse (build 2000)
+  note seen (length xs)
+  note seen (M.size (tableOf 3000))
+  note seen (M.size (tableOf 10))
+  println !seen
+  println (largest xs)
+  println (largest ["b", "c", "a"])
+  println (evenSteps 10001)
+  println (counted 2000)

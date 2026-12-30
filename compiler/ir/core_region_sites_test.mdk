@@ -1,0 +1,125 @@
+import ir.core_ir.{CProgram}
+import ir.core_opt_unfold_test.{expectCase, expectKept, passCaseWith}
+import ir.core_region_sites.{leftRegionSites, namedRegionSites}
+import test.{expectAll, expectEqual}
+-- Sibling test module for `compiler/ir/core_region_sites.mdk` ([P-TEST-SIBLING]).
+--
+-- `passCase` typechecks a source program, lowers it and applies the pass under
+-- test.  It returns the before and after sexp of one binding with the
+-- interpreter's answer on each: the interpreter opens no region, so the answer
+-- says the wrapper passes its arguments on and its result back.
+
+passCase : (CProgram -> CProgram) ->
+  String ->
+  String ->
+  (String, String, String, String)
+passCase pass = passCaseWith "" (_ _ p => p) (_ _ p => pass p)
+
+named : List String -> String -> String -> (String, String, String, String)
+named chosen = passCase (namedRegionSites chosen)
+
+src : String
+src =
+  """
+count : Int -> Int -> Int
+count acc n = if n == 0 then acc else count (acc + n) (n - 1)
+even : Int -> Bool
+even n = if n == 0 then True else odd (n - 1)
+odd : Int -> Bool
+odd n = if n == 0 then False else even (n - 1)
+limit : Int
+limit = 10
+interface Size a where
+  size : a -> Int
+impl Size Int where
+  size n = n
+most : Size a => a -> a -> a
+most a b = if size a > size b then a else b
+main = count 0 limit + most 3 4 + (if even limit then 100 else 0)
+"""
+
+countBody : String
+countBody =
+  "(CIf (CBinPrim \"==\" (CVar \"n\" AGlobal) (CLit (LInt 0)) \"Int\") (CVar \"acc\" AGlobal) (CApp (CVar \"count\" AGlobal) ((CBinPrim \"+\" (CVar \"acc\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CBinPrim \"-\" (CVar \"n\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))"
+
+-- The wrapper of the function [f] named [site], whose call of the body is [call].
+wrapper : String -> String -> String
+wrapper site call =
+  "(CLet false (PVar \"$rgt\") (CApp (CVar \"regionEnter\" AGlobal) ((CLit (LString \"\{site}\"))) CallDynamic false) (CApp (CVar \"regionLeave\" AGlobal) ((CVar \"$rgt\" AGlobal) \{call}) CallDynamic false))"
+
+test "a chosen function becomes a wrapper that runs its body in a region" =
+  expectCase
+    countBody
+    (wrapper
+      "count"
+      "(CApp (CVar \"$region$count\" AGlobal) ((CVar \"$rg0\" AGlobal) (CVar \"$rg1\" AGlobal)) CallDynamic false)")
+    "159"
+    (named ["count"] "count" src)
+
+-- One region holds the loop: the call inside is the body's own.
+test "the body calls itself and not the wrapper" =
+  expectCase
+    "no binding $region$count"
+    "(CIf (CBinPrim \"==\" (CVar \"n\" AGlobal) (CLit (LInt 0)) \"Int\") (CVar \"acc\" AGlobal) (CApp (CVar \"$region$count\" AGlobal) ((CBinPrim \"+\" (CVar \"acc\" AGlobal) (CVar \"n\" AGlobal) \"Int\") (CBinPrim \"-\" (CVar \"n\" AGlobal) (CLit (LInt 1)) \"Int\")) CallExact true))"
+    "159"
+    (named ["count"] "$region$count" src)
+
+test "a function nobody chose is left as written" =
+  expectKept countBody "159" (named ["most"] "count" src)
+
+-- A call around the cycle would hold a frame and a region open.
+test "a function on a cycle with another is left as written" =
+  let (before, after, outBefore, outAfter) = named ["even", "odd"] "even" src
+  expectAll [expectEqual before after, expectEqual outBefore outAfter]
+
+test "a value is left as written" =
+  expectKept "(CLit (LInt 10))" "159" (named ["limit"] "limit" src)
+
+-- The wrapper takes the dictionary under the name the function gave it, and
+-- hands it to the body as the body's given.
+test "a constrained function's wrapper passes its dictionary on" =
+  let (_, after, _, outAfter) = named ["most"] "most" src
+  expectAll [
+    expectEqual
+      (wrapper
+        "most"
+        "(CApp (CDict \"$region$most\" ((RDict \"$dict_most_0\"))) ((CVar \"$rg0\" AGlobal) (CVar \"$rg1\" AGlobal)) CallDynamic false)")
+      after,
+    expectEqual "159" outAfter,
+  ]
+
+test "a name after `*` is not chosen before the optimiser" = expectAll [
+  expectKept countBody "159" (named ["*"] "count" src),
+  expectKept countBody "159" (named ["*count"] "count" src),
+]
+
+test "a name after `*` is chosen among the functions the optimiser left" =
+  let left = passCase (leftRegionSites ["*count"])
+  let (mostBefore, mostAfter, _, _) = left "most" src
+  expectAll [
+    expectCase
+      countBody
+      (wrapper
+        "count"
+        "(CApp (CVar \"$region$count\" AGlobal) ((CVar \"$rg0\" AGlobal) (CVar \"$rg1\" AGlobal)) CallDynamic false)")
+      "159"
+      (left "count" src),
+    expectEqual mostBefore mostAfter,
+  ]
+
+test "`*` makes every function that is not on a cycle a site" =
+  let every = passCase (leftRegionSites ["*"])
+  let (evenBefore, evenAfter, _, _) = every "even" src
+  expectAll [
+    expectCase
+      countBody
+      (wrapper
+        "count"
+        "(CApp (CVar \"$region$count\" AGlobal) ((CVar \"$rg0\" AGlobal) (CVar \"$rg1\" AGlobal)) CallDynamic false)")
+      "159"
+      (every "count" src),
+    expectEqual evenBefore evenAfter,
+  ]
+
+test "a plain name chooses no function after the optimiser" =
+  expectKept countBody "159" (passCase (leftRegionSites ["count"]) "count" src)

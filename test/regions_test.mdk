@@ -19,7 +19,7 @@
 import test_process.{medakaBin, underRoot, boundedVerbSeconds, withScratchDir}
 import test.{
   Expectation, expectAll, expectAtLeast, expectEach, expectEqual,
-  expectTextContainsAll, fail, labelFail, pass
+  expectLessThan, expectTextContainsAll, fail, labelFail, pass
 }
 import string.{contains, split, takeWhile, trim, unwords}
 import char.{isDigit}
@@ -380,3 +380,206 @@ test "regions: a program run by the VM prints the same" =
         fixture "plain",
       ]
       modeEnv)
+
+-- ── functions the compiler makes sites ────────────────────────────────────
+
+-- `build` of the functions fixture with `MEDAKA_REGION_FUNCTIONS=chosen`: the
+-- compiler wraps each chosen function in a region of its own
+-- (compiler/ir/core_region_sites.mdk), and the fixture names none itself.
+buildSites : String -> String -> <Exec, IO, FileRead> Expectation
+buildSites chosen out =
+  let args = [
+    "MEDAKA_REGION_FUNCTIONS=\{chosen}",
+    medakaBin (),
+    "build",
+    fixture "function_sites",
+    "-o",
+    out,
+  ]
+  match boundedVerbSeconds 300 "env" args
+    Err e => fail "could not spawn the build: \{e}"
+    Ok (0, _, _) => pass
+    Ok (code, o, e) => fail "the build exited \{intToString code}: \{o}\{e}"
+
+-- `rows` over what `bin` writes to stderr under `env`, for a run that ends
+-- with code 0.
+withCounters : String ->
+  List String ->
+  (String -> <Exec, IO, FileRead> Expectation) ->
+  <Exec, IO, FileRead> Expectation
+withCounters bin env rows = match boundedVerbSeconds 300 "env" (env ++ [bin])
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok (0, _, err) => rows err
+  Ok (code, _, err) => fail "\{bin} exited \{intToString code}: \{err}"
+
+-- The regions of the site `name` on the counter lines `err`.
+regionsOf : String -> String -> Int
+regionsOf name = counter "regions-site function_sites.\{name}: regions "
+
+-- Every function of the fixture is a site but the two on a cycle and the
+-- forwarder, whose calls the inliner took; so are the library's functions it
+-- calls.
+test "regions: a program with every function a region prints the same" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    expectAll [
+      buildSites "*" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          inEachMode bin [],
+          withCounters bin modeEnv (err => expectAll [
+            labelFail "build" (expectEqual 4 (regionsOf "build" err)),
+            labelFail "table" (expectEqual 2 (regionsOf "table" err)),
+            labelFail "largest" (expectEqual 2 (regionsOf "largest" err)),
+            labelFail "a cycle" (expectEqual 0 (regionsOf "evenSteps" err)),
+            labelFail "a forwarder" (expectEqual 0 (regionsOf "tableOf" err)),
+            labelFail "the library" (expectAtLeast 300 (opened err - 7100)),
+          ]),
+        ]),
+    ])
+
+-- The inliner takes both calls of `tableOf`; a function chosen by name is
+-- wrapped before it runs, so each call still opens the region.
+test "regions: a function chosen by name is a site where its calls are inlined" = withScratchDir
+  (w =>
+    let bin = "\{w}/named"
+    expectAll [
+      buildSites "function_sites.tableOf" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          sameUnder 2 bin [] modeEnv,
+          withCounters bin modeEnv (err => expectAll [
+            labelFail "tableOf" (expectEqual 2 (regionsOf "tableOf" err)),
+            labelFail "no other site" (expectEqual 2 (opened err)),
+          ]),
+        ]),
+    ])
+
+-- After the optimiser no call of `tableOf` is left, so its name after `*`
+-- makes no site; `build` is still called.
+test "regions: a name after `*` chooses the function the optimiser left" = withScratchDir
+  (w =>
+    let bin = "\{w}/left"
+    expectAll [
+      buildSites "*function_sites.tableOf,*function_sites.build" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          sameUnder 4 bin [] modeEnv,
+          withCounters bin modeEnv (err => expectAll [
+            labelFail "build" (expectEqual 4 (regionsOf "build" err)),
+            labelFail "no other site" (expectEqual 4 (opened err)),
+          ]),
+        ]),
+    ])
+
+test "regions: a site listed by name is the only one opened" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let listed = modeEnv ++ ["MEDAKA_REGIONS_SITES=function_sites.build"]
+    expectAll [
+      buildSites "*" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          sameUnder 4 bin [] listed,
+          withCounters bin listed (err =>
+            labelFail "opened" (expectEqual 4 (opened err))),
+        ]),
+    ])
+
+test "regions: under MEDAKA_REGIONS_EVERY one call in so many opens a region" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let sampled = modeEnv ++ ["MEDAKA_REGIONS_EVERY=5"]
+    expectAll [
+      buildSites "*" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          sameUnder 1 bin [] sampled,
+          withCounters bin modeEnv (all => withCounters bin sampled (some =>
+            labelFail "a fifth" (expectEqual (opened all / 5) (opened some)))),
+        ]),
+    ])
+
+-- The census's line for the function `name` of the fixture, after the name.
+censusLine : String -> String -> String
+censusLine name err = match split "regions-census function_sites.\{name}: " err
+  _ :: rest :: _ => takeWhile (/= '\n') rest
+  _ => ""
+
+-- The census lines of the functions fixture.  `table` builds maps of 3,000
+-- keys and of 10 from lists of as many: its calls allocate well over 32,000
+-- bytes.
+censusRows : String -> Expectation
+censusRows err =
+  let calls name = counter "calls " (censusLine name err)
+  expectAll [
+    labelFail "build" (expectEqual 4 (calls "build")),
+    labelFail "double" (expectEqual 7010 (calls "double")),
+    labelFail "table" (expectEqual 2 (calls "table")),
+    labelFail
+      "bytes"
+      (expectAtLeast 32000 (counter "bytes " (censusLine "table" err))),
+    labelFail "no region" (expectEqual 0 (opened err)),
+  ]
+
+-- The census opens no region, so it is offered on every link.
+test "regions: the census counts each site's calls and the bytes allocated in them" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let census = ["MEDAKA_REGIONS_CENSUS=1"]
+    expectAll [
+      buildSites "*" bin,
+      sameUnder 0 bin [] census,
+      withCounters bin census censusRows,
+    ])
+
+-- With `build` and `table` listed.  No call of `table` is inside a call of
+-- `build`, so all of `table`'s bytes are outermost; two calls of `build` are
+-- inside `table`, and their 3,010 cells are not `build`'s outermost bytes.
+-- `counted` is not listed.
+outermostRows : String -> Expectation
+outermostRows err =
+  let bytes name = counter "bytes " (censusLine name err)
+  let outermost name = counter "outermost " (censusLine name err)
+  expectAll [
+    labelFail
+      "a site inside no other"
+      (expectEqual (bytes "table") (outermost "table")),
+    labelFail
+      "a site inside another"
+      (expectLessThan (bytes "build") (outermost "build")),
+    labelFail "its other calls" (expectAtLeast 32000 (outermost "build")),
+    labelFail "a site not listed" (expectEqual 0 (outermost "counted")),
+    labelFail "its bytes" (expectAtLeast 32000 (bytes "counted")),
+  ]
+
+test "regions: the census counts a listed site's bytes outside the other listed sites" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let census = [
+      "MEDAKA_REGIONS_CENSUS=1",
+      "MEDAKA_REGIONS_SITES=function_sites.build,function_sites.table",
+    ]
+    expectAll [buildSites "*" bin, withCounters bin census outermostRows])
+
+test "regions: MEDAKA_REGIONS_STATS_FILE takes the counters off stderr" = withScratchDir
+  (w =>
+    let bin = "\{w}/every"
+    let file = "\{w}/counters"
+    let env = ["MEDAKA_REGIONS=1", "MEDAKA_REGIONS_STATS_FILE=\{file}"]
+    expectAll [
+      buildSites "*" bin,
+      whereOffered
+        [bin]
+        (_ => expectAll [
+          withCounters bin env (err => labelFail "stderr" (expectEqual "" err)),
+          match readFile file
+            Ok text => labelFail "the file" (expectAtLeast 1 (opened text))
+            Err e => fail "no counters were written: \{e}",
+        ]),
+    ])

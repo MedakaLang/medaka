@@ -1,0 +1,30 @@
+#!/bin/sh
+# Builds each fixture plain and with every function a region site, runs the
+# first as built and the second under checked regions, and prints one line a
+# fixture: build and run codes, whether stdout agrees, and the regions opened.
+# usage: fixsweep.sh <out dir> <every> <fixture.mdk>...
+W=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/wt-out
+OUT=$1; EVERY=$2; shift 2
+mkdir -p "$OUT"
+cd "$W" || exit 2
+for f in "$@"; do
+  name=$(basename "$f" .mdk)
+  rm -f "$OUT/$name.stats"
+  nice -n 10 timeout 600 ./medaka build "$f" -o "$OUT/$name.plain" > "$OUT/$name.b0" 2>&1; b0=$?
+  nice -n 10 env MEDAKA_REGION_FUNCTIONS='*' timeout 600 ./medaka build "$f" -o "$OUT/$name.rz" > "$OUT/$name.b1" 2>&1; b1=$?
+  r0=-; r1=-; same=-; opened=0
+  if [ $b0 = 0 ] && [ $b1 = 0 ]; then
+    systemd-run --user --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 \
+      timeout 120 "$OUT/$name.plain" < /dev/null > "$OUT/$name.o0" 2> "$OUT/$name.e0"; r0=$?
+    systemd-run --user --quiet --scope -p MemoryMax=4G -p MemorySwapMax=0 \
+      env MEDAKA_REGIONS=1 MEDAKA_REGIONS_VERIFY=1 MEDAKA_REGIONS_EVERY="$EVERY" \
+      MEDAKA_REGIONS_STATS_FILE="$OUT/$name.stats" \
+      timeout 600 "$OUT/$name.rz" < /dev/null > "$OUT/$name.o1" 2> "$OUT/$name.e1"; r1=$?
+    if cmp -s "$OUT/$name.o0" "$OUT/$name.o1" && cmp -s "$OUT/$name.e0" "$OUT/$name.e1"; then same=same; else same=DIFF; fi
+    if [ -f "$OUT/$name.stats" ]; then
+      opened=$(grep '^regions: opened' "$OUT/$name.stats" | sed 's/^regions: opened \([0-9]*\) .*/\1/' | paste -sd+ - | bc)
+    fi
+    rm -f "$OUT/$name.plain" "$OUT/$name.rz"
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\topened=%s\n' "$name" "$b0" "$b1" "$r0" "$r1" "$same" "${opened:-0}"
+done

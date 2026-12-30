@@ -1,0 +1,125 @@
+-- Reads a census (`MEDAKA_REGIONS_CENSUS=1`, lines `regions-census <site>: calls
+-- N, bytes B (largest L), outermost T`) and prints a list of sites.
+--
+--   place.mdk eligible <census> <budget> <floor>
+--     the sites no call of which allocated over <budget> bytes and whose calls
+--     allocate <floor> bytes or more on average, comma-separated
+--   place.mdk candidates <census> <stats> <budget> <floor> <survival>
+--     of the eligible sites, those whose regions in the run that wrote <stats>
+--     (`MEDAKA_REGIONS=1`, lines `regions-site <site>: regions N, arena bytes A
+--     (largest L), copied out C, close T s`) copied out <survival> thousandths
+--     or less of what the site's calls allocated, comma-separated
+--   place.mdk table <census> <stats> <budget> <floor>
+--     the eligible sites with their survival, most bytes first, a line each
+--   place.mdk placement <census> <share>
+--     the sites whose outermost bytes are <share> thousandths or more of the
+--     program's allocation, largest first, a line each with the numbers
+--   place.mdk names <census> <share>
+--     those sites, comma-separated, each after `*`
+import fs.{readLines}
+import int as Int
+import map as M
+import list.{filterMap, sortBy, reverse}
+import string.{join, split, trim, stripPrefix}
+
+data Row = Row { site : String, calls : Int, bytes : Int, largest : Int, top : Int }
+
+number : String -> Int
+number s = optionOr 0 (Int.parse (trim s))
+
+-- "N, bytes B (largest L), outermost T"
+counts : String -> Option (Int, Int, Int, Int)
+counts rest = match split ", bytes " rest
+  [calls, more] => match split " (largest " more
+    [bytes, tail] => match split "), outermost " tail
+      [largest, top] => Some (number calls, number bytes, number largest, number top)
+      _ => None
+    _ => None
+  _ => None
+
+row : String -> Option Row
+row line = match stripPrefix "regions-census " line
+  None => None
+  Some body => match split ": calls " body
+    [site, rest] => match counts rest
+      Some (calls, bytes, largest, top) => Some (Row { site, calls, bytes, largest, top })
+      None => None
+    _ => None
+
+-- A site's regions in a run and the bytes its exits copied out.
+exits : String -> Option (String, (Int, Int))
+exits line = match stripPrefix "regions-site " line
+  None => None
+  Some body => match split ": regions " body
+    [site, rest] => match split ", arena bytes " rest
+      [regions, more] => match split "), copied out " more
+        [_, tail] => match split ", close " tail
+          [copied, _] => Some (site, (number regions, number copied))
+          _ => None
+        _ => None
+      _ => None
+    _ => None
+
+-- The thousandths of what [r]'s calls allocated that its regions copied out:
+-- the copies of the regions opened, over the bytes of as many calls.  None for
+-- a site no region of which opened.
+survival : M.Map String (Int, Int) -> Row -> Option Int
+survival seen r = match M.get r.site seen
+  Some (regions, copied) if regions > 0 && r.bytes > 0 =>
+    Some (copied * 1000 / (r.bytes * regions / r.calls + 1))
+  _ => None
+
+surviving : Int -> M.Map String (Int, Int) -> Row -> Bool
+surviving most seen r = match survival seen r
+  Some s => s <= most
+  None => False
+
+tableLine : M.Map String (Int, Int) -> Row -> String
+tableLine seen r =
+  let (regions, copied) = optionOr (0, 0) (M.get r.site seen)
+  "\{r.site}\tcalls \{intToString r.calls}\tbytes \{intToString r.bytes}\tlargest \{intToString r.largest}\tregions \{intToString regions}\tcopied \{intToString copied}\tsurvival \{optionOr "-" (map intToString (survival seen r))}"
+
+total : List Row -> Int
+total rows = fold (m (r : Row) => if r.bytes > m then r.bytes else m) 0 rows
+
+chosen : Int -> List Row -> List Row
+chosen share rows =
+  let all = total rows
+  reverse
+    (sortBy
+      ((a : Row) (b : Row) => compare a.top b.top)
+      (filter ((r : Row) => r.top * 1000 >= all * share && r.top > 0) rows))
+
+eligible : Int -> Int -> Row -> Bool
+eligible budget floor r =
+  r.largest <= budget && r.calls > 0 && r.bytes / r.calls >= floor
+
+line : Int -> Row -> String
+line all r =
+  "\{r.site}\tcalls \{intToString r.calls}\toutermost \{intToString r.top}\tlargest \{intToString r.largest}\tshare \{intToString (r.top * 1000 / all)}"
+
+main = match args ()
+  ["eligible", census, budget, floor] =>
+    let rows = filterMap row (resultOrPanic "census" (readLines census))
+    println (join "," (map ((r : Row) => r.site) (filter (eligible (number budget) (number floor)) rows)))
+  ["candidates", census, stats, budget, floor, most] =>
+    let rows = filterMap row (resultOrPanic "census" (readLines census))
+    let seen = M.fromList (filterMap exits (resultOrPanic "stats" (readLines stats)))
+    let ok r = eligible (number budget) (number floor) r && surviving (number most) seen r
+    println (join "," (map ((r : Row) => r.site) (filter ok rows)))
+  ["table", census, stats, budget, floor] =>
+    let rows = filterMap row (resultOrPanic "census" (readLines census))
+    let seen = M.fromList (filterMap exits (resultOrPanic "stats" (readLines stats)))
+    let picked = reverse (sortBy ((a : Row) (b : Row) => compare a.bytes b.bytes) (filter (eligible (number budget) (number floor)) rows))
+    println (join "\n" (map (tableLine seen) picked))
+  ["placement", census, share] =>
+    let rows = filterMap row (resultOrPanic "census" (readLines census))
+    let all = total rows
+    let picked = chosen (number share) rows
+    let covered = fold (n (r : Row) => n + r.top) 0 picked
+    println (join "\n" (map (line all) picked))
+    println "total \{intToString all}, covered \{intToString covered} (\{intToString (covered * 1000 / all)} thousandths) by \{intToString (length picked)} sites"
+  ["names", census, share] =>
+    let rows = filterMap row (resultOrPanic "census" (readLines census))
+    println (join "," (map ((r : Row) => "*" ++ r.site) (chosen (number share) rows)))
+  _ => println "usage: place.mdk eligible|placement|names <census> ..."

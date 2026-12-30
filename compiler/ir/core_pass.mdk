@@ -31,6 +31,9 @@ public export data CorePass c = CorePass {
 -- inliner runs one round, not two.  [closedRoots] is `Some` only for a program
 -- every instance of which is constructed by code in it: its entry bindings, from
 -- which the reach passes keep what a run can use (`ir.dispatch_reach`).
+-- [regionFunctions] names the functions a native lowering makes region sites
+-- (`ir.core_region_sites`), a tool for testing and measuring the runtime's
+-- regions: empty in every normal build.
 public export data PassConfig = PassConfig {
   lint : LintWhen,
   dumpAfter : List String,
@@ -39,6 +42,7 @@ public export data PassConfig = PassConfig {
   interpreted : Bool,
   jitted : Bool,
   closedRoots : Option (List String),
+  regionFunctions : List String,
 }
 
 -- When a run checks its program against `core_lint`.  `LintLast` checks the
@@ -63,6 +67,7 @@ defaultPassConfig = PassConfig {
   interpreted = False,
   jitted = False,
   closedRoots = None,
+  regionFunctions = [],
 }
 
 -- [config] for a backend a JIT compiles (`jitted`).
@@ -158,6 +163,13 @@ dumpSwitch passNames value =
     [] => Ok names
     bad :: _ =>
       Err "unknown pass name `\{bad}`; valid names: \{join ", " valid}"
+
+-- The functions an emit entry is asked to make region sites
+-- (`PassConfig.regionFunctions`): comma-separated names, none when unset.
+export
+regionFunctionsSwitch : Option String -> List String
+regionFunctionsSwitch None = []
+regionFunctionsSwitch (Some names) = filterList (/= "") (split "," names)
 
 -- Runs [passes] left to right over [start].  A pass that panics is not caught.
 -- Under `LintEveryPass` the start program is checked under the name `input` and

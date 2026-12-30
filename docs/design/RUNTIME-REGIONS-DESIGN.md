@@ -7,6 +7,11 @@ surface and a typed design are not decided and are not part of this document's c
 Measurements: `archive/perf/2026-12-28-runtime-region-prototype.gTsh43/REPORT.md` (the
 prototype) and §8 (this form).
 
+Since 2026-12-29 a build can also make chosen functions of any program region sites,
+with nothing written in the program's source (§12). That is a tool for testing the
+runtime and for measuring where a region pays. It is not a surface: no program's
+source names a region, and no normal build makes one.
+
 ## 1. The problem
 
 The collector is the largest single cost of the compiler's own work: in a `check` of
@@ -231,8 +236,11 @@ Read once, at the first `regionEnter`:
 |---|---|
 | `MEDAKA_REGIONS=1` | regions are opened; without it both calls only count |
 | `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a write of one into a cell ends the program at the write (a copy of many words into a cell is not looked at; a cell among them faults when it is read). For tests: a process that puts 64 GiB through one nesting depth has used its addresses up, and ends |
-| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened |
+| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12) |
+| `MEDAKA_REGIONS_EVERY=N` | of the calls that would open a region, every Nth does: for running a program that enters a site very many times under the check |
+| `MEDAKA_REGIONS_CENSUS=1` | without `MEDAKA_REGIONS=1`: no region is opened, and each site's calls and the bytes allocated inside them are counted and printed as the program ends (§12) |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
+| `MEDAKA_REGIONS_STATS_FILE=path` | the counters are added to the end of that file instead. The file is opened as the program starts, before a built binary holds itself to its effect row |
 | `MEDAKA_REGIONS_BREAK=N` | the exit skips one kind of cell it follows, for the test of the check: the cells the barrier listed (1), the result (2), the runtime's cells (3) |
 
 The mode needs the vendored libgc (8.2) and stays off without it, whatever the
@@ -263,11 +271,113 @@ are the same with regions on. `scenarios.mdk` there has one function
 for each way a cell leaves a region. A new way (a new kind of store into an older
 cell, a new static that holds a cell) needs a function there.
 
+The same file builds `function_sites.mdk` with its functions made sites by the build
+(§12) and requires: the same output with every function a region, in each of those
+modes; the regions each function opened, none for two functions on a cycle or for a
+forwarder the inliner took; that the forwarder chosen by name opens its region at
+each call, and after `*` makes no site; that a site listed by name is the only one
+opened; that `MEDAKA_REGIONS_EVERY` opens its share; the census's counts, and a
+listed site's bytes outside the other listed sites; that `allocBytes` counts a
+region's cells; and the counters in a file. `compiler/ir/core_region_sites_test.mdk` tests the pass on Core
+IR.
+
 The nightly job `regions-soak` runs gates of the merge tier that put the compiler's
 verbs over the most inputs with `MEDAKA_REGIONS=1` and the check on in every process
 they start. A red there is read as a cell the exit missed first.
 
-## 12. What is not done
+## 12. Functions made sites by the build
+
+`MEDAKA_REGION_FUNCTIONS`, read by `medaka build`, makes functions of the program
+region sites (`compiler/ir/core_region_sites.mdk`). A chosen function `f` becomes a
+wrapper that enters a region, calls the function's body under another name and
+leaves the region with the result, which is what `withRegion` does around a call.
+A function that calls itself keeps its loop: the calls inside are the body's, and
+one region holds them. The site is the function's name, `module.function`, passed
+to `regionEnter` as a string below the level of types; the runtime counts and
+switches a named site as it does a numbered one.
+
+| Value | Chooses |
+|---|---|
+| `m.f` | `f` of module `m`, wrapped before the optimising passes, as if its source held the region: a call the inliner takes carries its region with it |
+| `*m.f` | `f` as the optimising passes left it: its code is a normal build's, and a call the inliner took opens no region. These are the functions a census counts |
+| `*` | every function the optimising passes left |
+
+Several are separated by commas. A function is left alone when it takes no argument,
+since a top-level value is computed once, and when it is one of several top-level
+functions that call each other in a cycle: each turn of a loop written that way
+would hold a frame and a region open. A cycle through a function passed as an
+argument, or through an interface's method, is not seen, and such a loop does run
+out of stack when a function on it is chosen.
+
+### What a region holds
+
+A region keeps every cell allocated inside it until it closes: its arena, and the
+collected cells the arena refers to, because the collector scans an open arena as a
+root. A region around a whole run therefore holds what the run allocates, not what
+it keeps. `stdlib/json_test.mdk` allocates 3.6 GB and peaks at 295 MB; with a region
+around its test runner it passed 8 GiB and was stopped. A site is safe to open only
+if no one call of it allocates more than the program can hold, which is what the
+census's "largest" says.
+
+### The census
+
+`MEDAKA_REGIONS_CENSUS=1` opens no region and counts, for each site: its calls that
+are not inside another call of the same site; the bytes the collector handed out
+inside them; the most one call took; and "outermost", the part handed out inside no
+call of another site that `MEDAKA_REGIONS_SITES` lists. A build with `*` runs at
+about half speed, since every call enters and leaves, so it is a build for the
+census and for tests, and the program is built again with the sites chosen.
+
+A placement is read from three runs of a program built with `*`:
+
+1. A census. The eligible sites are those no call of which allocated more than a
+   budget, and whose calls allocate more than a floor on average.
+2. A run with regions at the eligible sites, for the bytes each site's exits copied
+   out. A site that returns most of what it builds gains nothing from a region and
+   pays for the copy; the candidates are the eligible sites that copied out less
+   than a fifth of what their calls allocated.
+3. A census with the candidates listed. The placement is the candidates that
+   allocate a share of the program's bytes outside every other candidate.
+
+The program is then built with those names, each after `*`.
+
+### What it found
+
+Report: `archive/perf/2026-12-30-regions-outside-the-compiler.9oq0Eb/REPORT.md`.
+
+With every function a region under the check, 182 of the 183 files of `stdlib/`
+report under `medaka test` what they report plain, and the 378 single-file programs
+of `test/engine_fixtures` print what they print plain: 162 million and 2.3 million
+regions. The file that differs is `stdlib/json_test.mdk`, for the reason under "What
+a region holds". The compiler built with `*` checks its own source to the same
+output under the check with regions at 761 of its functions, 3.1 million regions.
+No run used a cell its region had freed. The sweep found one fault in the runtime:
+`allocBytes` read the collector's count alone, so a region's cells were not counted.
+It now adds the arenas' bytes.
+
+CPU seconds, the mean of interleaved rounds:
+
+| Program | Sites placed | Share of its allocation | Plain | Regions on |
+|---|---:|---:|---:|---:|
+| PDS request driver, 9,000 requests | 1, around the request | 63% | 2.82 | 2.30 |
+| the same | 18, from the census | 96% | 2.82 | 2.14 |
+| the compiler's `check` of itself | 5, placed by hand (§7) | 77% | 24.89 | 15.05 |
+| the same | 9, from the census | 94% | 24.89 | 14.44 |
+| `stdlib/json_test.mdk` | 3, from the census | 4% | 4.98 | 4.95 |
+| the same | 12, by allocation alone | 74% | 4.98 | 5.90 |
+
+The compiler here is a `medaka build` of its source, which lacks the collector
+headroom `./medaka` links, so its plain figure is higher than §8's and the two rows
+compare placements with each other. Three of the census's nine sites enclose the
+three hand-placed sites `check` uses; the other six are new, and the nine take 17%
+less memory than the five.
+
+The last row is the case for step 2. The JSON library's largest allocators return
+what they build: regions at the twelve sites that allocate most copied 41% of their
+bytes back out, and the program ran 18% slower. With the survival ceiling the
+census leaves it three sites and no change in time.
+
+## 13. What is not done
 
 - **Default.** Nothing turns regions on. Turning them on for the compiler's verbs,
   as the generational mode's plan does after its soak, is a later decision.
@@ -280,4 +390,11 @@ they start. A red there is read as a cell the exit missed first.
   and skip the copy; that is the case for types, and it is open.
 - **macOS**, where the mode has not run, and **threads** other than the program's,
   which never open a region.
+- **Placement by the build.** The three runs of §12 are made by hand, and the
+  thresholds (budget, floor, survival) were set by hand for each program. A build
+  that reads a census and places regions itself is not built.
+- **Code that parks.** A region is the extent of a call on one thread. A handler
+  that returns an `Async` value is over before its work runs, so a region around it
+  holds nothing; the per-request region measured in §12 is around a synchronous
+  handler. Regions for a task that parks are not designed.
 - **A public surface.**

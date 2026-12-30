@@ -1,0 +1,30 @@
+#!/bin/sh
+# usage: measure-cc.sh <out.tsv> <rounds>
+# Interleaved rounds of `check compiler/driver/medaka_cli.mdk` by the compiler
+# built with the profile's sites; a line a run: variant, round, user s, sys s,
+# peak KB, exit code
+W=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/wt-out
+C=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/cc
+P=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/place
+OUT=$1; ROUNDS=$2
+NAMES=$(sed 's/\*//g' "$P/cc-256m/names.txt")
+: > "$OUT"
+cd "$W" || exit 2
+one() {
+  variant=$1; shift
+  systemd-run --user --quiet --scope -p MemoryMax=16G -p MemorySwapMax=0 \
+    env MEDAKA_ROOT="$W" MEDAKA_NO_CHECK_STORE=1 "$@" /usr/bin/time -o "$C/m.time" -f "%U\t%S\t%M" \
+    "$C/medaka.place" check compiler/driver/medaka_cli.mdk > "$C/m.$variant.out" 2> "$C/m.$variant.err"
+  rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(tail -1 "$C/m.time")" "$rc" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one off X=1
+  one hand MEDAKA_REGIONS=1 MEDAKA_REGIONS_SITES=1,2,3,4,5
+  one profile MEDAKA_REGIONS=1 "MEDAKA_REGIONS_SITES=$NAMES"
+  one both MEDAKA_REGIONS=1
+  one off-gen MEDAKA_GC_GENERATIONAL=1
+  one profile-gen MEDAKA_REGIONS=1 "MEDAKA_REGIONS_SITES=$NAMES" MEDAKA_GC_GENERATIONAL=1
+  r=$((r + 1))
+done

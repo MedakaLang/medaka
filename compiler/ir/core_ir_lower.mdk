@@ -33,6 +33,7 @@ import ir.core_opt_simplify.{simplifyProgram}
 import ir.core_opt_static.{markStaticData}
 import ir.core_opt_static_args.{specializeStaticArgs}
 import ir.core_opt_wrapper.{rewrapForwards, splitWrappedFunctions}
+import ir.core_region_sites.{leftRegionSites, namedRegionSites}
 import ir.let_group.{nestLetGroup}
 import ir.occurrence_work.{OccurrenceWork, isAtomicArg, occurrenceWork}
 import ir.constructor_facts.{
@@ -1112,6 +1113,7 @@ lowerProgramWithFactsConfigured config facts prog =
       pcInterpreted = False,
       pcJitted = False,
       pcClosedRoots = None,
+      pcRegionFunctions = [],
       pcLinked = noLinkedRows,
       pcEntries = [],
     }
@@ -1146,6 +1148,7 @@ lowerTypedProgramConfigured config facts prog =
       pcInterpreted = False,
       pcJitted = False,
       pcClosedRoots = None,
+      pcRegionFunctions = [],
       pcLinked = noLinkedRows,
       pcEntries = [],
     }
@@ -1487,6 +1490,7 @@ emitPassCtx config linked facts sited prog (CProgram _ _ _ entries _ _) = PassCt
   pcInterpreted = config.interpreted,
   pcJitted = config.jitted,
   pcClosedRoots = config.closedRoots,
+  pcRegionFunctions = config.regionFunctions,
   pcLinked = linked,
   pcEntries = entries,
 }
@@ -1778,6 +1782,7 @@ data PassCtx = PassCtx {
   pcInterpreted : Bool,
   pcJitted : Bool,
   pcClosedRoots : Option (List String),
+  pcRegionFunctions : List String,
   pcLinked : LinkedRows,
   -- the impl entries of the program as lowered, before any pass
   pcEntries : List CImplEntry,
@@ -1848,6 +1853,11 @@ emitPassesWith specialize =
       namedPass
         "take-tail-params"
         (c p => typedOnly c.pcLowering (takeTailParams c.pcWholeProgram) p),
+      -- after the passes that settle how many arguments a binding takes, and
+      -- before every pass that takes a call
+      namedPass
+        "named-region-sites"
+        (c p => nativeRegions c (namedRegionSites c.pcRegionFunctions) p),
       -- optimization slot: passes here run before the stamps below, so eta, call
       -- modes, tail marks and binder stamps all see their output
       -- typed lowering only: the rewrite preserves meaning only when elaboration
@@ -1909,6 +1919,10 @@ emitPassesWith specialize =
       namedPass
         "lift-local-functions"
         (c p => typedOnly c.pcLowering liftLocalFunctions p),
+      -- after every pass that makes a function or takes a call
+      namedPass
+        "left-region-sites"
+        (c p => nativeRegions c (leftRegionSites c.pcRegionFunctions) p),
       -- bytecode reads a trap's location from its call frames
       namedPass "site-generic-int" (c p =>
         if c.pcInterpreted then
@@ -1940,6 +1954,11 @@ typedOnly UntypedLowering _ p = p
 -- `typedOnly`, for a pass a jitted backend does itself (`PassConfig.jitted`).
 unlessJitted : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
 unlessJitted c f p = if c.pcJitted then p else typedOnly c.pcLowering f p
+
+-- A pass of `core_region_sites`: no backend but the native one has regions.
+nativeRegions : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram
+nativeRegions c f p =
+  if c.pcInterpreted || c.pcJitted then p else typedOnly c.pcLowering f p
 
 -- A pass that makes or reads the workers of `core_opt_wrapper`.
 nativeOnly : PassCtx -> (CProgram -> CProgram) -> CProgram -> CProgram

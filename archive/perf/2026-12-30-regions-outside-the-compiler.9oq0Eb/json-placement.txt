@@ -1,0 +1,4 @@
+list.replicateDbl	calls 40989	outermost 86164096	largest 4010592	share 24
+ts_json_test.objectsObjectValue	calls 3	outermost 30476272	largest 10161600	share 8
+ts_json_test.wideObjectText	calls 12	outermost 19905888	largest 3931856	share 5
+total 3564636704, covered 136546256 (38 thousandths) by 3 sites
