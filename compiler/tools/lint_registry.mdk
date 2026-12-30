@@ -33,6 +33,7 @@ import tools.lint_rule_hand_rolled_derivable as HandRolledDerivable
 import tools.lint_rule_bind_then_destructure as BindThenDestructure
 import tools.lint_rule_bind_chain_to_do as BindChainToDo
 import tools.lint_rule_duplicate_body as DuplicateBody
+import tools.lint_rule_renamed_twin as RenamedTwin
 import tools.lint_rule_duplicate_body_same_file as DuplicateBodySameFile
 import tools.lint_rule_internal_directive_reason as DirectiveReason
 import tools.lint_rule_dead_code as DeadCode
@@ -136,7 +137,7 @@ perFileRules = [
 -- with every other rule's, so a second entry keeps `--cache` on.
 export
 allProjectRules : List ProjectRule
-allProjectRules = [DuplicateBody.rule]
+allProjectRules = [DuplicateBody.rule, RenamedTwin.rule]
 
 -- Metadata a project rule may not carry.  A `Baselined` ratchet is enforced by
 -- a per-file count row, and a project finding has no file row to count
