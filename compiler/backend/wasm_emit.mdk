@@ -67,7 +67,7 @@ import backend.extern_catalog.{
 }
 import backend.core_validate.{
   coreDefectMessage, findingBinding, isUnprovidedOn, renderExternFinding,
-  renderExternRefusal, unrefusedExternMessage, validateForEmission
+  renderExternRefusal, validateForEmission
 }
 import support.ordmap.{
   OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert,
@@ -134,6 +134,9 @@ import backend.wasm_emit_prog.{
   progValMemberW, progWithCensus, progWithDisp, progWithFnCtx, progWithOrBlocks,
   progWithOrigin, progWithSelfLoop, progWithTrmc, rawProgramW, returnStamp,
   stampedAppW, userFnBinds, varStamp
+}
+import backend.wasm_emit_gaps.{
+  ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, ptag, unprovidedExternW
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -326,55 +329,6 @@ jsffiWrapperW prog imp =
       charTrap
       copyTrap)
   name
-
--- An event of the gap log: what the census binding of [prog] could not be lowered
--- for.
-noteGapW : Prog -> String -> Unit
-noteGapW prog reason =
-  noteGapAtW (progEmit prog) (progFnCtx prog).censusBinding reason
-
-noteGapAtW : WasmEmit -> String -> String -> Unit
-noteGapAtW emit binding reason =
-  emit.gapLog := "\{binding}\t\{reason}" :: !emit.gapLog
-
--- A construct this emitter has no lowering for: strict mode stops; record mode logs
--- the reason and goes on with [placeholder].
-gapOr : Prog -> String -> a -> a
-gapOr prog reason placeholder = match (progEmit prog).gapMode
-  WGapRecord =>
-    noteGapW prog reason
-    placeholder
-  WGapStrict => gap reason
-
--- What the emitter cannot verify it does not say: `gap` claims the lowering of a
--- construct is unwritten, which holds where a match over node, operator, extern or head
--- shapes has no arm for one.  A name, dictionary, instance, slot, constructor or arm
--- that a table does not hold, and an operand count or value representation the caller
--- should not have passed, have their cause in what built the input as often as here (an
--- interface method is a bare unbound name on a path that skips the typechecker), so
--- `missOr` reports what was observed, without the prefix.
-missOr : Prog -> String -> a -> a
-missOr prog reason placeholder = match (progEmit prog).gapMode
-  WGapRecord =>
-    noteGapW prog reason
-    placeholder
-  WGapStrict => panic reason
-
--- `gapOr` and `missOr` where instructions are wanted: none
-gapLP : Prog -> String -> List String
-gapLP prog reason = gapOr prog reason []
-
-missLP : Prog -> String -> List String
-missLP prog reason = missOr prog reason []
-
--- The fallthrough for a runtime extern wasm does not lower.  The extern check
--- (`refuseUnprovidedExternsW`) has already refused it in strict mode and
--- recorded it in record mode, so record mode adds no second event, and strict
--- mode reaching here means the two disagree about which references are free.
-unprovidedExternW : WasmEmit -> String -> List String
-unprovidedExternW emit name = match emit.gapMode
-  WGapRecord => []
-  WGapStrict => panic (unrefusedExternMessage WasmBackend name)
 
 -- The segment of the literal [bytes]: one, and one global, for each distinct payload.
 freshStrSeg : Prog -> List Int -> Int
@@ -9693,51 +9647,6 @@ notIn : List String -> String -> Bool
 notIn xs =
   let names = omFromNames xs omEmpty
   x => not (omHasKey x names)
-
--- a readable tag for the unsupported-node gap message.
-ctag : CExpr -> String
-ctag (CApp _ _ _) = "CApp (application)"
-ctag (CLam _ _) = "CLam (lambda — W4)"
-ctag (CMatch _ _) = "CMatch (ordered-arm match — needs the decision-tree form)"
-ctag (CDecision _ _ _) = "CDecision (match)"
-ctag (CTuple _) = "CTuple (W7)"
-ctag (CList _) = "CList (W7)"
-ctag (CArray _) = "CArray (W7)"
-ctag (CRecord _ _) = "CRecord (W7)"
-ctag (CFieldAccess _ _ _ _) = "CFieldAccess (W7)"
-ctag (CRecordUpdate _ _ _) = "CRecordUpdate (W7)"
-ctag (CVariantUpdate _ _ _) = "CVariantUpdate (W7)"
-ctag (CRangeList _ _ _) = "CRangeList (W7)"
-ctag (CRangeArray _ _ _) = "CRangeArray (W7)"
-ctag (CMethod _ _) = "CMethod (dispatch — W5)"
-ctag (CDict _ _) = "CDict (dispatch — W5)"
-ctag (CLetGroup _ _) = "CLetGroup (where/let-group — W4)"
-ctag (CStatic _) = "CStatic"
-ctag _ = "?"
-
--- a readable tag for an unsupported pattern.
-ptag : Pat -> String
-ptag (PVar _ _ _) = "PVar"
-ptag PWild = "PWild"
-ptag (PLit (LInt _)) = "PLit-LInt"
-ptag (PLit (LFloat _)) = "PLit-LFloat"
-ptag (PLit (LString _)) = "PLit-LString"
-ptag (PLit (LChar _)) = "PLit-LChar"
-ptag (PLit (LBool _)) = "PLit-LBool"
-ptag (PLit LUnit) = "PLit-LUnit"
-ptag (PCon _ _ _) = "PCon"
-ptag (PTuple _) = "PTuple (W7)"
-ptag (PCons _ _) = "PCons (list — W7)"
-ptag (PList _) = "PList (list — W7)"
-ptag (PAs _ _ _ _) = "PAs"
--- #380 (first half): without this arm a range-shaped residual gap fell to `_ = "?"` and
--- named no construct — which is why the #379 ledger rows read `… literal): ?`.
-ptag (PRng _ _ _) = "PRng"
-ptag _ = "?"
-
--- the W3 scope wall: any out-of-slice node lands here (an explicit hard stop).
-gap : String -> a
-gap msg = panic ("wasm_emit gap — " ++ msg)
 
 runtimeNameW : Prog -> String -> String
 runtimeNameW prog symbol =
