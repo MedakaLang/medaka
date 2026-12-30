@@ -558,7 +558,7 @@ _projects="$(git -C "$ROOT" ls-files '*medaka.toml' 2>/dev/null \
 # Manifests and `test/gates.toml` only, per the FS-derived rule this file
 # already uses for `$_projects` — NOT an import-name grep (an import name can
 # coincide with a stdlib module's name and would fabricate phantom edges).
-# `./medaka gate reach --json -- <path>` (compiler/tools/gate_cmd.mdk) is the
+# `./medaka gate reach --json -- <path>` (compiler/tools/gate_reach.mdk) is the
 # reference implementation these two derivations must agree with; read the
 # manifests/registry directly, as it does, rather than reverse-engineering its
 # source.

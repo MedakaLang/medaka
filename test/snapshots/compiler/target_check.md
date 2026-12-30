@@ -1,5 +1,5 @@
 # META
-source_lines=1241
+source_lines=1236
 stages=DESUGAR,MARK
 # SOURCE
 import support.diag_codes.{DiagCode(..)}
@@ -78,16 +78,11 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import types.tc_types.{DriveOutputs(..)}
-import driver.diagnostics.{
-  Diag(..),
-  Severity(..),
-  mkDiag,
-  cjFoldIntoFile,
-  ppDiagCliLines,
-  ppDiagCliOfFile,
-  readFileSafe,
-  srcLinesArr,
+import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
+import driver.diag_text.{
+  ppDiagCliLines, ppDiagCliOfFile, readFileSafe, srcLinesArr
 }
+import driver.diag_json.{cjFoldIntoFile}
 import support.util.{
   isNonEmptyL,
   lookupAssoc,
@@ -1268,7 +1263,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))
@@ -1529,7 +1526,9 @@ mainDefLoc (_ :: rest) = mainDefLoc rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodePair" false))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "TargetInputs" true) (mem "declaredText" false) (mem "effectRoute" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "DriveOutputs" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false) (mem "cjFoldIntoFile" false) (mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagCliLines" false) (mem "ppDiagCliOfFile" false) (mem "readFileSafe" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjFoldIntoFile" false))))
 (DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "lookupAssoc" false) (mem "joinWith" false) (mem "dedup" false) (mem "dedupBy" false) (mem "contains" false) (mem "anyList" false) (mem "initList" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "trim" false))))
 (DUse false (UseGroup ("list") ((mem "unique" false))))

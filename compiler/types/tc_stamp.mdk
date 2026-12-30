@@ -311,7 +311,7 @@ stampCtxOf mctx mid init goals numlits =
   let dropped = blankModuleCtx mctx.mcGraph mid
   StampCtx {
     scModule = mid,
-    scModuleCtx = moduleCtxFrom False mctx dropped dropped dropped dropped,
+    scModuleCtx = moduleCtxFrom mctx dropped dropped dropped dropped,
     scRpNames = mctx.mcGraph.crossRun.universeMethodRowsRef.value.mruReturnPos,
     scGoals = goals,
     scNumlits = numlits,

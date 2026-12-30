@@ -46,7 +46,7 @@ import frontend.parser.{parse, parseLocated}
 import types.repr.{AuthResidual(..), Mono(..), ppMono}
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_grants.{clausesOf}
-import types.tc_env.{addCtor, declTopFnNames, envFor, funDefs}
+import types.tc_env.{addCtor, declTopFnNames, funDefs}
 import types.tc_groups.{
   allEVars,
   checkAnnotTooGeneral,
@@ -69,22 +69,9 @@ import types.tc_groups.{
   sigConstraintArgTys,
   sigConstraints,
 }
-import types.tc_test_support.{
-  at,
-  boolM,
-  codesOf,
-  declsOf,
-  envsOf,
-  fresh,
-  ifaceOf,
-  intM,
-  inRootScope,
-  intTy,
-  noCtorOrigin,
-  oblOver,
-  pvar,
-  varM,
-  withFirstSig,
+import types.tc_test_support_test.{
+  at, boolM, codesOf, declsOf, envsOf, fresh, ifaceOf, intM, inRootScope, intTy,
+  noCtorOrigin, oblOver, pvar, varM, withFirstSig, envFor
 }
 import types.publish.{tcCode, tcLoc, tcMsg}
 import types.tc_state.{wAll}

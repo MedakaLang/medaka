@@ -13,6 +13,7 @@
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_alias.{expandAliasHeadTy, expandAliasHeadTyWith}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_env.{aliasTable}
 import types.tc_types.{
@@ -22,10 +23,6 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_diag.{pushTypeErrorAt}
-import types.tc_decls_types.{
-  expandAliasHeadTy,
-  expandAliasHeadTyWith,
-}
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),

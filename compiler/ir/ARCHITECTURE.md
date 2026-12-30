@@ -13,7 +13,16 @@ AST S-expression dump (`sexp.mdk`), kept here with the Core IR dumpers.
 |---|---|---|
 | `core_ir.mdk` | The Core IR itself: a serializable, backend-neutral representation that lives above any ISA; its `DeclFacts` carry the rows of a library the program links instead of lowering, with their lookup tables and the library's trivial unfoldings | `CProgram`, `CExpr`, `LinkedRows`, `linkedRowsOf`, `withLinkedRows`, `Unfolding` |
 | `core_specialize.mdk` | Bounded specialization of small recursive functions for closed dictionaries; preserves generic ABI and library bodies | `specializeDictionaries`, `specializeWith` |
-| `core_ir_lower.mdk` | Elaborated AST to Core IR lowering; reads the typechecker's dispatch cells out into immutable nodes | `lowerProgramWithFacts`, `lowerProgramEmitWith`, `lowerProgramEmitLinked`, `definedArityOf` |
+| `core_ir_lower.mdk` | Elaborated AST to Core IR lowering; reads the typechecker's dispatch cells out into immutable nodes | `lowerProgramWithFacts`, `lowerProgramEmitWith`, `lowerProgramEmitLinked` |
+| `lower_passes.mdk` | The Core passes a lowering runs after it has built the program, by the consumer it lowers for, and the facts they read | `PassCtx`, `interpPasses`, `emitPasses` |
+| `call_modes.mdk` | How each application calls its head: the arity a head is defined at, the eta pass, the call mode and the tail flag | `definedArityOf`, `programArities`, `stampCallModes`, `markTailSites` |
+| `match_tree.mdk` | The compilation of a match's arms into a decision tree | `compileArmsC`, `decisionOver` |
+| `let_checks.mdk` | Which refutable `let`s keep the decision that tests them | `patCanMiss`, `refoldProgram` |
+| `record_fields.mdk` | Record nodes in declared field order | `rewriteProgramRecPats` |
+| `binder_stamps.mdk` | An id and a row for every Core binder | `stampBinders` |
+| `trap_sites.mdk` | The source site of a `panic` or an index out of bounds, passed as an argument | `siteTrapCalls` |
+| `instance_symbols.mdk` | The unique symbol tag of each impl entry | `stampImplSymbolsWith` |
+| `method_facts.mdk` | Facts read off declarations: method arities and results, dictionary slot counts, constructor field types, foreign extern shapes | `methodResultFacts`, `ctorFieldTypeNames` |
 | `let_group.mdk` | A `where` group as nested groups of functions or of values; a value read before it is bound goes through a reference cell. The reference cycles of a group's functions | `nestLetGroup`, `byCycle` |
 | `occurrence_work.mdk` | Whether evaluating a method or constrained-function occurrence runs a body, which a pass asks before it moves or repeats one | `occurrenceWork`, `occurrenceRuns`, `isAtomicArg` |
 | `core_opt_name_lambdas.mdk` | A function that a block's `let` binds, which reaches Core as nested lambdas, as the one-member local function group a `where` gives | `nameLocalLambdas` |

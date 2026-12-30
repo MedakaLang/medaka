@@ -182,6 +182,7 @@ tyWithLoc : (Option Loc -> Option Loc) -> Ty -> Ty
 unlabelledTerm : EffParamTy -> EffParamTy
 unminted : EvId
 unopMethod : String -> Option String
+unplaced : Loc
 unwrittenOp : OpPlace
 useMemberAlias : UseMember -> Option String
 useMemberLoc : UseMember -> Loc

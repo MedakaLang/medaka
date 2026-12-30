@@ -1,0 +1,29 @@
+-- Sibling test module for `compiler/frontend/parse_patterns.mdk`.
+
+import frontend.parse_patterns.{parseParamAsPat, parsePatAtom, parseParamPat}
+import test.{expectEach}
+import frontend.parse_engine as E
+import ir.sexp.{patSexp}
+import frontend.parse_exprs_test.{sameOn}
+
+test "a parameter answers as the alternation of an as-pattern and a pattern atom" =
+  expectEach
+    (sameOn
+      patSexp
+      [
+        "x",
+        "x@y",
+        "x@(a, b)",
+        "x@",
+        "x@1",
+        "x @ y",
+        "_",
+        "(a, b)",
+        "(a",
+        "1",
+        "X",
+        ")",
+        "",
+      ]
+      (E.orElse parseParamAsPat parsePatAtom)
+      parseParamPat)

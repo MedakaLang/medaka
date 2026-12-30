@@ -3,15 +3,12 @@ source_lines=435
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_baseline.mdk — the per-(file, rule) finding-count baseline
--- behind `medaka lint --baseline` / `--write-baseline` (#2619), and the
--- hand-written path exemption table behind `--exempt` (last section).
+-- behind `medaka lint --baseline` / `--write-baseline`, and the hand-written path
+-- exemption table behind `--exempt` (last section).
 --
--- WHY.  `.githooks/pre-commit`'s `GATED_LINT_RULES` is a MAX RATCHET: a rule may
--- only be gated once the whole tree is at zero findings for it.  A rule whose
--- tree count is nonzero and not this sprint's to drain (`rule-stdlib-reimpl`)
--- therefore had no enforcement at all — it warned, and nothing stopped the count
--- from growing.  A baseline is the intermediate: the CURRENT per-file count is
--- pinned, a file may go down freely, and going UP is an error.
+-- A rule is gated outright only once the whole tree has no finding of it.  For the
+-- others the present count of each file is pinned: a file may go down freely, and
+-- going up is an error.
 --
 -- ── THE INVARIANT (hold every change in this file to it) ─────────────────────
 --   an unanswerable question is an error, never A PASS.
@@ -160,34 +157,36 @@ ruleCounts names = map (r => (r, occurrencesOf r names)) (sortUniqS names)
 occurrencesOf : String -> List String -> Int
 occurrencesOf r names = listLen (filterList (== r) names)
 
--- Every rule whose count for `file` is not covered by the baseline: `(rule,
--- actual, allowance)`, with `None` as the allowance when there is no row at all.
+-- A rule whose count for a file the baseline does not cover: the count found and the
+-- one allowed, `None` when there is no row at all.
+public export data Overrun = Overrun {
+  rule : String,
+  found : Int,
+  allowed : Option Int,
+} deriving (Eq, Debug)
+
+-- Every rule whose count for `file` is not covered by the baseline.
 export
-baselineViolations : LintBaseline ->
-  String ->
-  List String ->
-  List (String, Int, Option Int)
+baselineViolations : LintBaseline -> String -> List String -> List Overrun
 baselineViolations base file names =
   filterList
     baselineViolated
     (map (rc => baselineCheckOne base file rc) (ruleCounts names))
 
-baselineCheckOne : LintBaseline ->
-  String ->
-  (String, Int) ->
-  (String, Int, Option Int)
-baselineCheckOne base file (rule, n) = (rule, n, baselineAllowed base file rule)
+baselineCheckOne : LintBaseline -> String -> (String, Int) -> Overrun
+baselineCheckOne base file (rule, n) =
+  Overrun { rule = rule, found = n, allowed = baselineAllowed base file rule }
 
-baselineViolated : (String, Int, Option Int) -> Bool
-baselineViolated (_, _, None) = True
-baselineViolated (_, n, Some allowed) = n > allowed
+baselineViolated : Overrun -> Bool
+baselineViolated over = option True (over.found > _) over.allowed
 
 export
-baselineViolationLine : String -> (String, Int, Option Int) -> String
-baselineViolationLine file (rule, n, None) =
-  "\{file}: \{rule}: \{intToString n} finding(s) but no baseline row"
-baselineViolationLine file (rule, n, Some allowed) =
-  "\{file}: \{rule}: \{intToString n} finding(s) exceed the baseline of \{intToString allowed}"
+baselineViolationLine : String -> Overrun -> String
+baselineViolationLine file (Overrun { rule, found, allowed }) =
+  let missed = match allowed
+    None => "but no baseline row"
+    Some n => "exceed the baseline of \{intToString n}"
+  "\{file}: \{rule}: \{intToString found} finding(s) \{missed}"
 
 -- The rules a file busted, as a plain name list — the input both promotion
 -- surfaces below reduce to.
@@ -196,8 +195,8 @@ baselineBustedRules : LintBaseline -> String -> List String -> List String
 baselineBustedRules base file names =
   map (v => bustedRuleOf v) (baselineViolations base file names)
 
-bustedRuleOf : (String, Int, Option Int) -> String
-bustedRuleOf (rule, _, _) = rule
+bustedRuleOf : Overrun -> String
+bustedRuleOf over = over.rule
 
 -- ── promotion ───────────────────────────────────────────────────────────────
 --
@@ -218,10 +217,7 @@ applyBaselineToFindings base file findings =
 -- The `baselineViolations` of a file's serialized diagnostics, so a `--json`
 -- caller need not reach for the `code` accessor itself.
 export
-baselineDiagViolations : LintBaseline ->
-  String ->
-  List Diag ->
-  List (String, Int, Option Int)
+baselineDiagViolations : LintBaseline -> String -> List Diag -> List Overrun
 baselineDiagViolations base file diags =
   baselineViolations base file (map diagCodeOf diags)
 
@@ -270,9 +266,8 @@ renderLintBaseline perFile = stringConcat [
 
 export
 baselineRowsOf : List (String, List String) -> List BaselineRow
-baselineRowsOf [] = []
-baselineRowsOf ((file, names) :: rest) =
-  map (rc => baselineRowOf file rc) (ruleCounts names) ++ baselineRowsOf rest
+baselineRowsOf perFile =
+  flatMap ((file, names) => map (baselineRowOf file) (ruleCounts names)) perFile
 
 baselineRowOf : String -> (String, Int) -> BaselineRow
 baselineRowOf file (rule, n) =
@@ -291,11 +286,16 @@ isBaselineText : String -> Bool
 isBaselineText text =
   trim text == "" || holds "[[entry]]" text || holds baselineTitle text
 
+holdsBaseline : String -> <IO> Bool
+holdsBaseline path = match readFile path
+  Ok text => isBaselineText text
+  Err _ => False
+
 -- [text] as the baseline [out], which replaces a baseline and nothing else.
 export
 writeBaseline : String -> String -> <IO> Result String Unit
 writeBaseline out text =
-  if fileExists out && not (any isBaselineText (readFile out)) then
+  if fileExists out && not (holdsBaseline out) then
     Err
       "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"
   else
@@ -470,23 +470,24 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "ruleCounts" ((PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EApp (EVar "occurrencesOf") (EVar "r")) (EVar "names"))))) (EApp (EVar "sortUniqS") (EVar "names"))))
 (DTypeSig false "occurrencesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "occurrencesOf" ((PVar "r") (PVar "names")) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "names"))))
-(DTypeSig true "baselineViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DData Public "Overrun" () ((variant "Overrun" (ConNamed (field "rule" (TyCon "String")) (field "found" (TyCon "Int")) (field "allowed" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "Overrun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Overrun" ((rf "rule" (PVar "$der$a0")) (rf "found" (PVar "$der$a1")) (rf "allowed" (PVar "$der$a2"))) false) (PRec "Overrun" ((rf "rule" (PVar "$der$b0")) (rf "found" (PVar "$der$b1")) (rf "allowed" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "Overrun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Overrun" ((rf "rule" (PVar "$der$a0")) (rf "found" (PVar "$der$a1")) (rf "allowed" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Overrun {")) (ELit (LString " rule = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", found = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", allowed = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "baselineViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Overrun"))))))
 (DFunDef false "baselineViolations" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EVar "filterList") (EVar "baselineViolated")) (EApp (EApp (EVar "map") (ELam ((PVar "rc")) (EApp (EApp (EApp (EVar "baselineCheckOne") (EVar "base")) (EVar "file")) (EVar "rc")))) (EApp (EVar "ruleCounts") (EVar "names")))))
-(DTypeSig false "baselineCheckOne" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "baselineCheckOne" ((PVar "base") (PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ETuple (EVar "rule") (EVar "n") (EApp (EApp (EApp (EVar "baselineAllowed") (EVar "base")) (EVar "file")) (EVar "rule"))))
-(DTypeSig false "baselineViolated" (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "Bool")))
-(DFunDef false "baselineViolated" ((PTuple PWild PWild (PCon "None"))) (EVar "True"))
-(DFunDef false "baselineViolated" ((PTuple PWild (PVar "n") (PCon "Some" (PVar "allowed")))) (EBinOp ">" (EVar "n") (EVar "allowed")))
-(DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "String"))))
-(DFunDef false "baselineViolationLine" ((PVar "file") (PTuple (PVar "rule") (PVar "n") (PCon "None"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) but no baseline row"))))
-(DFunDef false "baselineViolationLine" ((PVar "file") (PTuple (PVar "rule") (PVar "n") (PCon "Some" (PVar "allowed")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) exceed the baseline of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "allowed")))) (ELit (LString ""))))
+(DTypeSig false "baselineCheckOne" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "Overrun")))))
+(DFunDef false "baselineCheckOne" ((PVar "base") (PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "Overrun" ((fa "rule" (EVar "rule")) (fa "found" (EVar "n")) (fa "allowed" (EApp (EApp (EApp (EVar "baselineAllowed") (EVar "base")) (EVar "file")) (EVar "rule"))))))
+(DTypeSig false "baselineViolated" (TyFun (TyCon "Overrun") (TyCon "Bool")))
+(DFunDef false "baselineViolated" ((PVar "over")) (EApp (EApp (EApp (EVar "option") (EVar "True")) (ELam ((PVar "$sec$s")) (EBinOp ">" (EFieldAccess (EVar "over") "found") (EVar "$sec$s")))) (EFieldAccess (EVar "over") "allowed")))
+(DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyCon "Overrun") (TyCon "String"))))
+(DFunDef false "baselineViolationLine" ((PVar "file") (PRec "Overrun" ((rf "rule" None) (rf "found" None) (rf "allowed" None)) false)) (EBlock (DoLet false false (PVar "missed") (EMatch (EVar "allowed") (arm (PCon "None") () (ELit (LString "but no baseline row"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "exceed the baseline of ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "found")))) (ELit (LString " finding(s) "))) (EApp (EVar "$core.display") (EVar "missed"))) (ELit (LString ""))))))
 (DTypeSig true "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "baselineBustedRules" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (EApp (EVar "bustedRuleOf") (EVar "v")))) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EVar "names"))))
-(DTypeSig false "bustedRuleOf" (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "String")))
-(DFunDef false "bustedRuleOf" ((PTuple (PVar "rule") PWild PWild)) (EVar "rule"))
+(DTypeSig false "bustedRuleOf" (TyFun (TyCon "Overrun") (TyCon "String")))
+(DFunDef false "bustedRuleOf" ((PVar "over")) (EFieldAccess (EVar "over") "rule"))
 (DTypeSig true "applyBaselineToFindings" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "applyBaselineToFindings" ((PVar "base") (PVar "file") (PVar "findings")) (EApp (EApp (EVar "applyFindingDeny") (EApp (EApp (EApp (EVar "baselineBustedRules") (EVar "base")) (EVar "file")) (EApp (EApp (EVar "map") (EVar "findingRuleOf")) (EVar "findings")))) (EVar "findings")))
-(DTypeSig true "baselineDiagViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DTypeSig true "baselineDiagViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Overrun"))))))
 (DFunDef false "baselineDiagViolations" ((PVar "base") (PVar "file") (PVar "diags")) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EApp (EApp (EVar "map") (EVar "diagCodeOf")) (EVar "diags"))))
 (DTypeSig true "applyBaselineToDiags" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "applyBaselineToDiags" ((PVar "base") (PVar "file") (PVar "diags")) (EApp (EApp (EVar "promoteDiags") (EApp (EApp (EApp (EVar "baselineBustedRules") (EVar "base")) (EVar "file")) (EApp (EApp (EVar "map") (EVar "diagCodeOf")) (EVar "diags")))) (EVar "diags")))
@@ -502,8 +503,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
 (DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
-(DFunDef false "baselineRowsOf" ((PList)) (EListLit))
-(DFunDef false "baselineRowsOf" ((PCons (PTuple (PVar "file") (PVar "names")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "rc")) (EApp (EApp (EVar "baselineRowOf") (EVar "file")) (EVar "rc")))) (EApp (EVar "ruleCounts") (EVar "names"))) (EApp (EVar "baselineRowsOf") (EVar "rest"))))
+(DFunDef false "baselineRowsOf" ((PVar "perFile")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "file") (PVar "names"))) (EApp (EApp (EVar "map") (EApp (EVar "baselineRowOf") (EVar "file"))) (EApp (EVar "ruleCounts") (EVar "names"))))) (EVar "perFile")))
 (DTypeSig false "baselineRowOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowOf" ((PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "BaselineRow" ((fa "file" (EVar "file")) (fa "rule" (EVar "rule")) (fa "count" (EVar "n")))))
 (DTypeSig false "baselineRowKey" (TyFun (TyCon "BaselineRow") (TyCon "String")))
@@ -512,8 +512,10 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "renderBaselineRow" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[[entry]]\nfile = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\"\nrule = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString "\"\ncount = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "count")))) (ELit (LString "\n"))))
 (DTypeSig false "isBaselineText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isBaselineText" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EApp (EApp (EVar "holds") (ELit (LString "[[entry]]"))) (EVar "text"))) (EApp (EApp (EVar "holds") (EVar "baselineTitle")) (EVar "text"))))
+(DTypeSig false "holdsBaseline" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "isBaselineText") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig true "writeBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "isBaselineText")) (EApp (EVar "readFile") (EVar "out"))))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
+(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EVar "holdsBaseline") (EVar "out")))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
 (DTypeSig false "baselineTitle" (TyCon "String"))
 (DFunDef false "baselineTitle" () (ELit (LString "# lint finding-count baseline")))
 (DTypeSig false "baselineFileHeader" (TyCon "String"))
@@ -569,23 +571,24 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "ruleCounts" ((PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "r")) (ETuple (EVar "r") (EApp (EApp (EVar "occurrencesOf") (EVar "r")) (EVar "names"))))) (EApp (EVar "sortUniqS") (EVar "names"))))
 (DTypeSig false "occurrencesOf" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Int"))))
 (DFunDef false "occurrencesOf" ((PVar "r") (PVar "names")) (EApp (EVar "listLen") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "==" (EVar "$sec$s") (EVar "r")))) (EVar "names"))))
-(DTypeSig true "baselineViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DData Public "Overrun" () ((variant "Overrun" (ConNamed (field "rule" (TyCon "String")) (field "found" (TyCon "Int")) (field "allowed" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
+(DImpl true "Eq" ((TyCon "Overrun")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "Overrun" ((rf "rule" (PVar "$der$a0")) (rf "found" (PVar "$der$a1")) (rf "allowed" (PVar "$der$a2"))) false) (PRec "Overrun" ((rf "rule" (PVar "$der$b0")) (rf "found" (PVar "$der$b1")) (rf "allowed" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
+(DImpl true "Debug" ((TyCon "Overrun")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "Overrun" ((rf "rule" (PVar "$der$a0")) (rf "found" (PVar "$der$a1")) (rf "allowed" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "Overrun {")) (ELit (LString " rule = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", found = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", allowed = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "baselineViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Overrun"))))))
 (DFunDef false "baselineViolations" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EVar "filterList") (EVar "baselineViolated")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "rc")) (EApp (EApp (EApp (EVar "baselineCheckOne") (EVar "base")) (EVar "file")) (EVar "rc")))) (EApp (EVar "ruleCounts") (EVar "names")))))
-(DTypeSig false "baselineCheckOne" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int")))))))
-(DFunDef false "baselineCheckOne" ((PVar "base") (PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ETuple (EVar "rule") (EVar "n") (EApp (EApp (EApp (EVar "baselineAllowed") (EVar "base")) (EVar "file")) (EVar "rule"))))
-(DTypeSig false "baselineViolated" (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "Bool")))
-(DFunDef false "baselineViolated" ((PTuple PWild PWild (PCon "None"))) (EVar "True"))
-(DFunDef false "baselineViolated" ((PTuple PWild (PVar "n") (PCon "Some" (PVar "allowed")))) (EBinOp ">" (EVar "n") (EVar "allowed")))
-(DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "String"))))
-(DFunDef false "baselineViolationLine" ((PVar "file") (PTuple (PVar "rule") (PVar "n") (PCon "None"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) but no baseline row"))))
-(DFunDef false "baselineViolationLine" ((PVar "file") (PTuple (PVar "rule") (PVar "n") (PCon "Some" (PVar "allowed")))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString " finding(s) exceed the baseline of "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "allowed")))) (ELit (LString ""))))
+(DTypeSig false "baselineCheckOne" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "Overrun")))))
+(DFunDef false "baselineCheckOne" ((PVar "base") (PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "Overrun" ((fa "rule" (EVar "rule")) (fa "found" (EVar "n")) (fa "allowed" (EApp (EApp (EApp (EVar "baselineAllowed") (EVar "base")) (EVar "file")) (EVar "rule"))))))
+(DTypeSig false "baselineViolated" (TyFun (TyCon "Overrun") (TyCon "Bool")))
+(DFunDef false "baselineViolated" ((PVar "over")) (EApp (EApp (EApp (EVar "option") (EVar "True")) (ELam ((PVar "$sec$s")) (EBinOp ">" (EFieldAccess (EVar "over") "found") (EVar "$sec$s")))) (EFieldAccess (EVar "over") "allowed")))
+(DTypeSig true "baselineViolationLine" (TyFun (TyCon "String") (TyFun (TyCon "Overrun") (TyCon "String"))))
+(DFunDef false "baselineViolationLine" ((PVar "file") (PRec "Overrun" ((rf "rule" None) (rf "found" None) (rf "allowed" None)) false)) (EBlock (DoLet false false (PVar "missed") (EMatch (EVar "allowed") (arm (PCon "None") () (ELit (LString "but no baseline row"))) (arm (PCon "Some" (PVar "n")) () (EBinOp "++" (EBinOp "++" (ELit (LString "exceed the baseline of ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "n")))) (ELit (LString "")))))) (DoExpr (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "rule"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "found")))) (ELit (LString " finding(s) "))) (EApp (EVar "$core.display") (EVar "missed"))) (ELit (LString ""))))))
 (DTypeSig true "baselineBustedRules" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "baselineBustedRules" ((PVar "base") (PVar "file") (PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (EApp (EVar "bustedRuleOf") (EVar "v")))) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EVar "names"))))
-(DTypeSig false "bustedRuleOf" (TyFun (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))) (TyCon "String")))
-(DFunDef false "bustedRuleOf" ((PTuple (PVar "rule") PWild PWild)) (EVar "rule"))
+(DTypeSig false "bustedRuleOf" (TyFun (TyCon "Overrun") (TyCon "String")))
+(DFunDef false "bustedRuleOf" ((PVar "over")) (EFieldAccess (EVar "over") "rule"))
 (DTypeSig true "applyBaselineToFindings" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Finding")) (TyApp (TyCon "List") (TyCon "Finding"))))))
 (DFunDef false "applyBaselineToFindings" ((PVar "base") (PVar "file") (PVar "findings")) (EApp (EApp (EVar "applyFindingDeny") (EApp (EApp (EApp (EVar "baselineBustedRules") (EVar "base")) (EVar "file")) (EApp (EApp (EMethodRef "map") (EVar "findingRuleOf")) (EVar "findings")))) (EVar "findings")))
-(DTypeSig true "baselineDiagViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))))
+(DTypeSig true "baselineDiagViolations" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Overrun"))))))
 (DFunDef false "baselineDiagViolations" ((PVar "base") (PVar "file") (PVar "diags")) (EApp (EApp (EApp (EVar "baselineViolations") (EVar "base")) (EVar "file")) (EApp (EApp (EMethodRef "map") (EVar "diagCodeOf")) (EVar "diags"))))
 (DTypeSig true "applyBaselineToDiags" (TyFun (TyCon "LintBaseline") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Diag")) (TyApp (TyCon "List") (TyCon "Diag"))))))
 (DFunDef false "applyBaselineToDiags" ((PVar "base") (PVar "file") (PVar "diags")) (EApp (EApp (EVar "promoteDiags") (EApp (EApp (EApp (EVar "baselineBustedRules") (EVar "base")) (EVar "file")) (EApp (EApp (EMethodRef "map") (EVar "diagCodeOf")) (EVar "diags")))) (EVar "diags")))
@@ -601,8 +604,7 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DTypeSig true "renderLintBaseline" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyCon "String")))
 (DFunDef false "renderLintBaseline" ((PVar "perFile")) (EApp (EVar "stringConcat") (EListLit (EVar "baselineFileHeader") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "renderBaselineRow")) (EApp (EApp (EVar "sortOn") (EVar "baselineRowKey")) (EApp (EVar "baselineRowsOf") (EVar "perFile"))))) (ELit (LString "\n")))))
 (DTypeSig true "baselineRowsOf" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "BaselineRow"))))
-(DFunDef false "baselineRowsOf" ((PList)) (EListLit))
-(DFunDef false "baselineRowsOf" ((PCons (PTuple (PVar "file") (PVar "names")) (PVar "rest"))) (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "rc")) (EApp (EApp (EVar "baselineRowOf") (EVar "file")) (EVar "rc")))) (EApp (EVar "ruleCounts") (EVar "names"))) (EApp (EVar "baselineRowsOf") (EVar "rest"))))
+(DFunDef false "baselineRowsOf" ((PVar "perFile")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "file") (PVar "names"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "baselineRowOf") (EVar "file"))) (EApp (EVar "ruleCounts") (EVar "names"))))) (EVar "perFile")))
 (DTypeSig false "baselineRowOf" (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "Int")) (TyCon "BaselineRow"))))
 (DFunDef false "baselineRowOf" ((PVar "file") (PTuple (PVar "rule") (PVar "n"))) (ERecordCreate "BaselineRow" ((fa "file" (EVar "file")) (fa "rule" (EVar "rule")) (fa "count" (EVar "n")))))
 (DTypeSig false "baselineRowKey" (TyFun (TyCon "BaselineRow") (TyCon "String")))
@@ -611,8 +613,10 @@ exemptRulesFor (LintExempt cwd rows) target =
 (DFunDef false "renderBaselineRow" ((PVar "r")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[[entry]]\nfile = \"")) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "file"))) (ELit (LString "\"\nrule = \""))) (EApp (EVar "$core.display") (EFieldAccess (EVar "r") "rule"))) (ELit (LString "\"\ncount = "))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "r") "count")))) (ELit (LString "\n"))))
 (DTypeSig false "isBaselineText" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isBaselineText" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EApp (EApp (EVar "holds") (ELit (LString "[[entry]]"))) (EVar "text"))) (EApp (EApp (EVar "holds") (EVar "baselineTitle")) (EVar "text"))))
+(DTypeSig false "holdsBaseline" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))))
+(DFunDef false "holdsBaseline" ((PVar "path")) (EMatch (EApp (EVar "readFile") (EVar "path")) (arm (PCon "Ok" (PVar "text")) () (EApp (EVar "isBaselineText") (EVar "text"))) (arm (PCon "Err" PWild) () (EVar "False"))))
 (DTypeSig true "writeBaseline" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))))
-(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "isBaselineText")) (EApp (EVar "readFile") (EVar "out"))))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
+(DFunDef false "writeBaseline" ((PVar "out") (PVar "text")) (EIf (EBinOp "&&" (EApp (EVar "fileExists") (EVar "out")) (EApp (EVar "not") (EApp (EVar "holdsBaseline") (EVar "out")))) (EApp (EVar "Err") (ELit (LString "it is not a baseline `--write-baseline` wrote; name another file, or delete it first"))) (EApp (EApp (EVar "writeWhole") (EVar "out")) (EVar "text"))))
 (DTypeSig false "baselineTitle" (TyCon "String"))
 (DFunDef false "baselineTitle" () (ELit (LString "# lint finding-count baseline")))
 (DTypeSig false "baselineFileHeader" (TyCon "String"))

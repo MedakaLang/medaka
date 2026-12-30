@@ -1,0 +1,51 @@
+-- Sibling test for `compiler/backend/wasm_emit_dicts.mdk` ([P-TEST-SIBLING]): the pieces
+-- of a method-table slot call that need no program around them.  A slot call itself is
+-- pinned end to end by the wasm fixtures (`test/wasm/fixtures_modules`).
+
+import backend.wasm_emit_dicts.{slotFieldW, slotParamsW}
+import backend.wasm_emit_lines.{gname}
+import backend.emit_plan.{MethodSlot(..)}
+import test.{expectAll, expectEqual}
+
+-- The cast traps on a word that is no `$dict`, so none is read as a table.
+test "a slot load reads the slot array field of the dictionary" =
+  expectEqual
+    [
+      "local.get $\{gname "d"}",
+      "ref.cast (ref $dict)",
+      "struct.get $dict 2",
+      "i32.const 3",
+      "array.get $slotarr",
+    ]
+    (slotFieldW "d" 2 "$slotarr" 3)
+
+-- A site with fewer or more arguments than the slot declares applies the slot's
+-- closure through `$__mdk_apply`, never the slot's function.
+test "a site whose argument count is not the declared one loads the slot's closure" =
+  expectEqual
+    [
+      "local.get $\{gname "d"}",
+      "ref.cast (ref $dict)",
+      "struct.get $dict 3",
+      "i32.const 1",
+      "array.get $dictarr",
+    ]
+    (slotFieldW "d" 3 "$dictarr" 1)
+
+test "a slot function takes the dictionary, the method-level dictionaries, then the values" = expectAll
+  [
+    expectEqual
+      "(param $sd (ref eq))"
+      (slotParamsW MethodSlot {
+        method = "m",
+        contextDicts = 0,
+        valueArity = 0,
+      }),
+    expectEqual
+      "(param $sd (ref eq)) (param $sm0 (ref eq)) (param $sa0 (ref eq)) (param $sa1 (ref eq))"
+      (slotParamsW MethodSlot {
+        method = "m",
+        contextDicts = 1,
+        valueArity = 2,
+      }),
+  ]

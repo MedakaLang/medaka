@@ -1,6 +1,2 @@
-backend.llvm_emit
-backend.wasm_emit
-backend.wasm_preamble
+backend.llvm_emit_expr
 eval.eval
-frontend.parser
-frontend.resolve

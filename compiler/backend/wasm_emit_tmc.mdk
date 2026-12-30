@@ -1,0 +1,391 @@
+-- Destination-passing loops: the locals, globals and cell links that a function whose
+-- tail builds a constructor around its own call works with.
+
+import backend.wasm_symbol_names as WN
+import backend.trmc_analysis.{
+  DispGroup(..), SelfRef(..), armBody, clauseBodyOf, ctorTailIsCons,
+  ctorTailName, ctorTailSelfIdx, dispRootOf, dispSpineParts, isCtorTail,
+  lastStmtExpr
+}
+import frontend.ast.{Pat(..), Route(..)}
+import ir.core_ir.{CClause(..), CExpr(..)}
+import support.util.{anyList, contains, joinWith, startsWith}
+import backend.emit_support.{ftPrefix, isFallthroughSentinel}
+import backend.wasm_emit_lines.{indent, symNameW, syntheticLocalName, userFnW}
+import backend.wasm_emit_params.{WParam(..), wParamDecl, wParamId}
+import backend.wasm_emit_prog.{Prog(..), canonFn, fnParamCountW, progFnMemberW}
+import backend.wasm_emit_registry.{globalW, typeNameW}
+import backend.wasm_emit_calls.{CallEndW(..), callFnW}
+import backend.wasm_emit_ctors.{
+  ctorArity, ctorOrdinal, ctorStructName, isCtor, syntheticCtorOrdinal
+}
+
+-- The jump a fall-through sentinel stands for.  `labelFallthrough` gives the sentinel of
+-- a clause body the label of its clause's block, and leaving that block goes on to the
+-- next clause.  One without a label is in no clause chain, where the typechecker proved
+-- the match exhaustive.
+export
+ftSentinelInstrs : String -> List String
+ftSentinelInstrs x =
+  if startsWith ftPrefix x then
+    ["br " ++ dropPrefix x ftPrefix]
+  else
+    ["unreachable"]
+
+export
+emitFtSentinel : String -> Option (List String)
+emitFtSentinel x =
+  if isFallthroughSentinel x then Some (ftSentinelInstrs x) else None
+
+dropPrefix : String -> String -> String
+dropPrefix s p = stringSlice (stringLength p) (stringLength s) s
+
+-- A function whose self-calls all lie under a constructor in tail position is a loop that
+-- builds its result front to back (`FnCtx.trmc`).  A leaf that conses makes a cell with
+-- its recursive field open, puts it in the open field of the last one, and jumps back
+-- with the self-call's arguments; so a list of any length takes one frame.
+--
+-- Its locals: the first cell, which is the result; the last cell, whose recursive field
+-- the next leaf fills; whether no cell is built yet; and a temporary for the new cell and
+-- for each argument, since an argument may read a parameter that another one replaces.
+-- Where leaves build more than one constructor, one more says which the last cell is.
+export
+wTrmcHeadL : String
+wTrmcHeadL = "\{syntheticLocalName WN.WTmcHead 0}"
+export
+wTrmcDestL : String
+wTrmcDestL = "\{syntheticLocalName WN.WTmcDest 0}"
+export
+wTrmcFirstL : String
+wTrmcFirstL = "\{syntheticLocalName WN.WTmcFirst 0}"
+export
+wTrmcTempL : Int -> String
+wTrmcTempL k = syntheticLocalName WN.WTmcTemp k
+export
+wTrmcDctorL : String
+wTrmcDctorL = "\{syntheticLocalName WN.WTmcDctor 0}"
+
+-- the function a group-internal edge to member [f] calls: the inner function of the
+-- root or of an entry (never its reset wrapper, which would restart the in-flight
+-- destination), else the member fn itself.
+export
+wDispEdgeTarget : String -> String -> List String -> String -> String
+wDispEdgeTarget root loopLbl entries f =
+  if f == root then
+    loopLbl
+  else if contains f entries then
+    wDispLoopName f
+  else
+    userFnW f
+
+-- Whether a self-recursive loop's leaves lie below [e]: the wrapper arms of
+-- `emitRefTailWrap`, which are the wrappers `trmc_analysis.trmcBodyOk` descends.
+-- A self-call under a wrapper this left out would be a call and not a jump.
+export
+isWTrmcWrapper : CExpr -> Bool
+isWTrmcWrapper (CLet _ _ _ _ | CLetGroup _ _) = True
+isWTrmcWrapper e = isWDispWrapper e
+
+-- Whether a dispatch group's leaves lie below [e]: the wrappers
+-- `trmc_analysis.dispLeavesOk` descends.
+export
+isWDispWrapper : CExpr -> Bool
+isWDispWrapper (CIf _ _ _) = True
+isWDispWrapper (CLet False (PVar _ _ _) _ _) = True
+isWDispWrapper (CLet False PWild _ _) = True
+isWDispWrapper (CBlock _) = True
+isWDispWrapper (CDecision _ _ _) = True
+isWDispWrapper _ = False
+
+-- The struct of a leaf's cell: the list's own for `h :: t`, which a constructor the
+-- program calls `Cons` is not.  A function's leaves are all the one or all the other.
+export
+trmcCellStruct : Bool -> String -> String
+trmcCellStruct True _ = "C_Cons"
+trmcCellStruct False ctorName = ctorStructName ctorName
+
+-- the ordinal in that cell
+export
+trmcCellOrdinal : Bool -> Prog -> String -> Int
+trmcCellOrdinal True _ ctorName = syntheticCtorOrdinal ctorName
+trmcCellOrdinal False prog ctorName = ctorOrdinal prog ctorName
+
+export
+wTrmcLinkParent : Prog ->
+  Bool ->
+  List (String, Int) ->
+  List String ->
+  List String
+wTrmcLinkParent prog isBuiltinList [(ctorName, selfIdx)] valInstrs =
+  wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs
+wTrmcLinkParent prog isBuiltinList ctorSet valInstrs =
+  wTrmcLinkChain prog isBuiltinList ctorSet 0 valInstrs
+
+wTrmcLinkOne : Prog -> Bool -> String -> Int -> List String -> List String
+wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs =
+  let cellStruct = trmcCellStruct isBuiltinList ctorName
+  [
+      "local.get " ++ wTrmcDestL,
+      "ref.cast (ref $" ++ typeNameW prog cellStruct ++ ")",
+    ]
+    ++ valInstrs
+    ++ ["struct.set $\{typeNameW prog cellStruct} \{intToString (selfIdx + 1)}"]
+
+wTrmcLinkChain : Prog ->
+  Bool ->
+  List (String, Int) ->
+  Int ->
+  List String ->
+  List String
+wTrmcLinkChain prog isBuiltinList xs0 k0 valInstrs = go xs0 k0
+  where
+    go [] _ = []
+    go [(ctorName, selfIdx)] _ =
+      wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs
+    go ((ctorName, selfIdx) :: rest) k =
+      [
+          "local.get " ++ wTrmcDctorL,
+          "i32.const " ++ intToString k,
+          "i32.eq",
+          "if",
+        ]
+        ++ indent (wTrmcLinkOne prog isBuiltinList ctorName selfIdx valInstrs)
+        ++ ["else"]
+        ++ indent (go rest (k + 1))
+        ++ ["end"]
+
+-- which constructor the last cell now is, where there is more than one
+export
+wTrmcRecordDctor : List (String, Int) -> String -> List String
+wTrmcRecordDctor [_] _ = []
+wTrmcRecordDctor ctorSet ctorName = [
+  "i32.const " ++ intToString (wTrmcCtorIndex ctorSet ctorName 0),
+  "local.set " ++ wTrmcDctorL,
+]
+
+wTrmcCtorIndex : List (String, Int) -> String -> Int -> Int
+wTrmcCtorIndex [] ctorName _ =
+  panic "`\{ctorName}` ends a list-building loop that does not know it"
+wTrmcCtorIndex ((n, _) :: rest) ctorName k =
+  if n == ctorName then k else wTrmcCtorIndex rest ctorName (k + 1)
+
+-- the temporaries into the parameters
+export
+wTrmcStoreSlots : List String -> List CExpr -> Int -> List String
+wTrmcStoreSlots pslots args base = wTrmcStoreGo pslots args base 0
+
+wTrmcStoreGo : List String -> List CExpr -> Int -> Int -> List String
+wTrmcStoreGo [] _ _ _ = []
+wTrmcStoreGo _ [] _ _ = []
+wTrmcStoreGo (p :: ps) (_ :: as_) base k =
+  [
+      "local.get " ++ wTrmcTempL (base + k),
+      "ref.as_non_null",
+      "local.set $" ++ p,
+    ]
+    ++ wTrmcStoreGo ps as_ base (k + 1)
+
+export
+clauseToPair : CClause -> (List Pat, CExpr)
+clauseToPair (CClause pats body) = (pats, body)
+
+-- The constructors of the function's leaves, each with the index of its recursive field,
+-- in the order they are first met.  There is at least one, and the field is always the
+-- last, so a constructor's name decides its index.
+export
+wTrmcCtorSet : Prog ->
+  SelfRef ->
+  Int ->
+  List (List Pat, CExpr) ->
+  List (String, Int)
+wTrmcCtorSet prog self arity pairs =
+  wTrmcDedupCtors
+    (flatMap (pr => wTrmcCtorTailsOf prog self arity (snd pr)) pairs)
+    []
+
+wTrmcDedupCtors : List (String, Int) -> List String -> List (String, Int)
+wTrmcDedupCtors [] _ = []
+wTrmcDedupCtors ((n, i) :: rest) seen =
+  -- Bound: `seen` holds the distinct constructor names of the tail leaves of one function's clauses.
+  -- lint-disable-next-line rule-list-as-set
+  if contains n seen then
+    wTrmcDedupCtors rest seen
+  else
+    (n, i) :: wTrmcDedupCtors rest (n :: seen)
+
+-- The (constructor, recursive field) of each leaf of `wTrmcCtorTailExprs`.
+wTrmcCtorTailsOf : Prog -> SelfRef -> Int -> CExpr -> List (String, Int)
+wTrmcCtorTailsOf prog self arity ex0 =
+  map
+    (ex => (ctorTailName ex, ctorTailSelfIdx ex))
+    (wTrmcCtorTailExprs prog self arity ex0)
+
+-- The cons and constructor leaves of [ex0] whose last field is the self-call:
+-- the leaves `trmc_analysis.trmcBodyHasCons` finds one of, and the ones
+-- `emitRefTail` reaches below the wrappers of `isWTrmcWrapper`.
+wTrmcCtorTailExprs : Prog -> SelfRef -> Int -> CExpr -> List CExpr
+wTrmcCtorTailExprs prog self arity ex0 = go ex0
+  where
+    go (CIf _ t f) = go t ++ go f
+    go (CLet _ _ _ b) = go b
+    go (CLetGroup _ b) = go b
+    go (CBlock stmts) = match lastStmtExpr stmts
+      Some ex => go ex
+      None => []
+    go (CDecision _ arms _) = flatMap (a => go (armBody a)) arms
+    go ex =
+      if isCtorTail
+        (c => isCtor prog c)
+        (c => ctorArity prog c)
+        self
+        arity
+        ex then
+        [ex]
+      else
+        []
+
+-- whether the function's leaves are `h :: t`
+export
+wTrmcBuildsBuiltinList : Prog -> SelfRef -> Int -> List CClause -> Bool
+wTrmcBuildsBuiltinList prog self arity clauses =
+  anyList
+    ctorTailIsCons
+    (flatMap (c => wTrmcCtorTailExprs prog self arity (clauseBodyOf c)) clauses)
+
+-- A dispatch group is a set of functions that call one another in tail position and cons
+-- onto each other's results: a lexer whose `scan` calls `scanLower`, which answers
+-- `tok :: scan rest`.  None is a loop of its own, and as plain functions they take a frame
+-- a token.  The plan finds the groups (`EmitPlan.dispGroups`).
+--
+-- The group's destination is in globals.  A member's leaf that conses onto a call of a
+-- member builds its cells with an open tail, links them into the last cell, and calls the
+-- member as a tail call; a leaf that only calls a member just calls it; any other closes
+-- the last cell and answers the first.
+--
+-- The root, and every member something outside the group calls, is two functions: the
+-- one of its own name starts a list and calls the inner one, which goes on with the list
+-- there is.  Calls between members go to the inner ones.
+
+-- The destination of a dispatch group: its first cell, the cell whose tail is still to be
+-- filled, and whether no cell is built yet.  Each root has its own three, since a member
+-- may call another group's root while its own list is unfinished.
+export
+wDispHeadL : String -> String
+wDispHeadL root = "$" ++ WN.wasmName (WN.WDispatchHead root)
+export
+wDispDestL : String -> String
+wDispDestL root = "$" ++ WN.wasmName (WN.WDispatchDest root)
+export
+wDispFirstL : String -> String
+wDispFirstL root = "$" ++ WN.wasmName (WN.WDispatchFirst root)
+
+-- the inner function of a root or an entry
+export
+wDispLoopName : String -> String
+wDispLoopName root = WN.wasmName (WN.WGenerated WN.WDispatch root 0)
+
+-- the names of the globals `wDispGlobalLines` declares, without their `$`
+export
+wDispGlobalNames : DispGroup -> List String
+wDispGlobalNames grp =
+  let root = dispRootOf grp
+  map symNameW [wDispHeadL root, wDispDestL root, wDispFirstL root]
+
+export
+wDispGlobalLines : DispGroup -> List String
+wDispGlobalLines grp =
+  let root = dispRootOf grp
+  [
+    "  (global " ++ wDispHeadL root ++ " (mut (ref null eq)) (ref.null eq))",
+    "  (global " ++ wDispDestL root ++ " (mut (ref null eq)) (ref.null eq))",
+    "  (global " ++ wDispFirstL root ++ " (mut i32) (i32.const 1))",
+  ]
+
+-- `dispSpineParts` over the functions of [prog], as the plan used it to find the groups
+export
+wDispSpineParts : Prog ->
+  (String -> Bool) ->
+  CExpr ->
+  Option (List CExpr, String, List Route, List CExpr)
+wDispSpineParts prog ok e =
+  dispSpineParts
+    (n => canonFn prog n)
+    (n => progFnMemberW prog n)
+    (n => fnParamCountW prog n)
+    ok
+    e
+
+export
+wDispIsRoot : DispGroup -> String -> Bool
+wDispIsRoot grp name = dispRootOf grp == name
+
+-- The comment that marks a function emitted as a loop or in a group, spelled alike by
+-- both backends: `test/tmc_census.sh` compares the two sets.
+export
+wTmcMarker : String -> String -> String
+wTmcMarker sym mode =
+  let name =
+    if startsWith "f.impl." sym then
+      "impl." ++ dropPrefix sym "f.impl."
+    else if startsWith "f.default." sym then
+      "default." ++ dropPrefix sym "f.default."
+    else
+      sym
+  "  ;; tmc: \{name} \{mode}"
+
+-- The function [name] of a root or an entry as everything outside the group calls it.  It
+-- saves the group's destination, empties it, calls the inner function, and puts the
+-- destination back, so a member that comes back in through a function value (which the
+-- plan does not see) builds a list of its own.  The call is no tail call, since the
+-- destination is put back after it.
+export
+wDispResetWrapper : Prog ->
+  String ->
+  String ->
+  String ->
+  List WParam ->
+  Int ->
+  List String
+wDispResetWrapper prog root name loopName params arity =
+  let sig =
+    "  (func $\{userFnW name}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
+  let locals = [
+    "(local \{syntheticLocalName WN.WDispSavedHead 0} (ref null eq))",
+    "(local \{syntheticLocalName WN.WDispSavedDest 0} (ref null eq))",
+    "(local \{syntheticLocalName WN.WDispSavedFirst 0} i32)",
+    "(local \{syntheticLocalName WN.WDispResult 0} (ref eq))",
+  ]
+  let get = g => globalW prog "global.get" g
+  let set = g => globalW prog "global.set" g
+  let save = [
+    get (wDispHeadL root),
+    "local.set \{syntheticLocalName WN.WDispSavedHead 0}",
+    get (wDispDestL root),
+    "local.set \{syntheticLocalName WN.WDispSavedDest 0}",
+    get (wDispFirstL root),
+    "local.set \{syntheticLocalName WN.WDispSavedFirst 0}",
+  ]
+  let reset = [
+    "i32.const 1",
+    set (wDispFirstL root),
+    "ref.null eq",
+    set (wDispHeadL root),
+    "ref.null eq",
+    set (wDispDestL root),
+  ]
+  let forward =
+    flatMap (p => ["local.get $" ++ wParamId p]) params
+      ++ [
+        callFnW prog CallValueW loopName arity,
+        "local.set \{syntheticLocalName WN.WDispResult 0}",
+      ]
+  let restore = [
+    "local.get \{syntheticLocalName WN.WDispSavedHead 0}",
+    set (wDispHeadL root),
+    "local.get \{syntheticLocalName WN.WDispSavedDest 0}",
+    set (wDispDestL root),
+    "local.get \{syntheticLocalName WN.WDispSavedFirst 0}",
+    set (wDispFirstL root),
+    "local.get \{syntheticLocalName WN.WDispResult 0}",
+  ]
+  [sig] ++ indent (locals ++ save ++ reset ++ forward ++ restore) ++ ["  )"]

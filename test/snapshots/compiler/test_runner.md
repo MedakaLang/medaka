@@ -1,5 +1,5 @@
 # META
-source_lines=204
+source_lines=196
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -71,30 +71,22 @@ runOneTestEnv evalEnv body =
       Errored
         ("test body did not evaluate to an Expectation: " ++ ppValue other)
 
--- ── the eval arm's capability pre-check (#2588) ──────────────────────────────
--- `medaka test` runs `test "…"` bodies under a capability policy
--- (eval.testCapableExterns): the clock, the GC counter and stderr, and nothing
--- that touches the filesystem, the environment, stdin, the network, or another
--- process.  An extern outside that policy is simply ABSENT from the evaluation
--- environment, so reaching one would otherwise surface as `unbound identifier
--- runCommand` from inside eval — a message about the interpreter's internals,
--- attributed to no test, raised after some tests had already run.
+-- ── the externs a test may reach under the interpreter ──────────────────────
+-- The interpreter runs `test "…"` bodies with the externs of
+-- `eval.testCapableExterns`: the clock, the GC counter, the random generator and
+-- stderr.  Any other that touches the host is unbound there, and reaching one
+-- would panic in the middle of the run with a message about the interpreter.
 --
--- This answers the same question BEFORE anything runs, and answers it by name:
--- which externs can the file's `test "…"` bodies reach that the environment
--- does not bind?  The reachable set is computed over the SAME elaborated decls
--- the interpreter will evaluate, transitively, so a body calling a safe-looking
--- stdlib wrapper (`runCommandOk`) is caught by the extern underneath it.
+-- This names them before anything runs: the externs outside that set which the
+-- file's test bodies reach, through any call, in the elaborated declarations the
+-- interpreter will evaluate.
 --
--- ⚠️ It is an OVER-approximation of what the run would EXECUTE (a branch never
--- taken still counts) and an UNDER-approximation of the call graph (a reference
--- reached only through a dictionary-passed method is not walked, and a decl
--- that binds a name locally is treated as not referencing the global of that
--- name anywhere in it).  Missing a reference is safe — eval's own panic still
--- catches it.  INVENTING one is not, which is why the local binders are
--- subtracted: `runCommandOk cmd args` has a PARAMETER named `args`, and without
--- the subtraction every file reaching it was refused for the `args` extern it
--- does not touch.
+-- A branch never taken counts as reached.  A reference through a
+-- dictionary-passed method is not followed, and a declaration that binds a name
+-- locally anywhere is taken not to refer to the global of that name; what that
+-- misses the interpreter's own panic still reports.  Naming an extern the tests do
+-- not reach would refuse a file that runs, which is why local names are taken
+-- away: `runCommandOk cmd args` has a parameter `args`, which is also an extern.
 export
 uncapableExterns : List Decl ->
   List (String, Value e) ->

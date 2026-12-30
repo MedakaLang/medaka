@@ -1,5 +1,5 @@
 -- Unit tests for the loader of `interface_files.mdk`: the prelude texts (the
--- shipped declarations `readPreludeSourcesAs` (build_cmd.mdk) hands the desugar
+-- shipped declarations `readPreludeSourcesAs` (prelude_sources.mdk) hands the desugar
 -- memo, and the stale line the verb prints for them), a stdlib module's file
 -- (its path and id, the file keys of a closure, the verdict on a file), and
 -- `check` serving its stdlib modules from their files, through the built binary.
@@ -14,7 +14,7 @@ import string as S
 import int as Int
 import support.util.{lookupAssoc}
 import support.ordmap.{omEmpty, omLookup, omKeys}
-import driver.build_cmd.{readPreludeSourcesAs}
+import driver.prelude_sources.{readPreludeSourcesAs}
 import driver.loader.{loadProgramFilesLocatedE, loadErrorMessage}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
@@ -33,7 +33,7 @@ import types.module_interface.{
   currentModuleInterfaces
 }
 import types.module_interface_sexp.{encodeModuleFile}
-import types.module_interface_test_support.{
+import types.module_interface_test_support_test.{
   stagePrelude, twiceSrc, quadSrcOver, underCheckRoot
 }
 import frontend.ast.{Decl(..), Ty(..), bareDecl, noDeclLoc}
@@ -42,7 +42,7 @@ import frontend.desugar_cache.{desugaredPrelude}
 import frontend.parse_cache.{parsePrelude}
 import frontend.parser.{parseLocated}
 import types.interface_frame.{noGate, sha256Hex}
-import types.framed_test_support.{treeText, withDigestOf}
+import types.framed_test_support_test.{treeText, withDigestOf}
 import types.prelude_decls.{
   PreludeDecls(..), PreludeTree(..), encodeDeclsFile, readDeclsFile,
   SyntaxPart(..), moduleDeclsKey, moduleDeclsGate, readModulePart

@@ -1,0 +1,289 @@
+-- `medaka gate ci`: writes the rows of the registry into the generated regions of ci.yml.
+
+import tools.gate_answer.{registryPath, readRegistry, saidBy, emit}
+import support.path.{hostTextAt, joinPath}
+import driver.install_root.{installedRoot}
+import support.replace_file.{rewriteSource}
+import list.{dropWhile, partition}
+import tools.gate_registry.{
+  Gate,
+  Shard,
+  parseRegistry,
+  parseShards,
+  joinSpace,
+}
+import support.util.{
+  filterList,
+  joinNl,
+  anyList,
+  splitNl,
+}
+
+-- `make gen-ci` runs this over `.github/workflows/ci.yml`, whose `gates` and `gates-early` jobs
+-- each have a `matrix.include:` block between two marker lines.  A row of either is a function of
+-- the registry: its `[[shard]]` table and the gates whose `shard` names it, in the registry's
+-- order.
+--
+-- A row is in one of the two jobs.  `gates` waits for the `oracles` job and holds the rows with
+-- `oracle_job = true`; `gates-early` waits for the compiler alone and holds the rest.  A matrix key
+-- cannot vary what a job waits for, so there are two.
+--
+-- A row's `pattern:` names each of its gates.  It is one YAML scalar in double quotes, with each
+-- name in single quotes for test/run_gates.sh.
+--
+-- The steps of the other jobs that run a gate by its name are written by hand.  The registry says
+-- of such a gate that it is in `other-job`, and not in which one.  That each of those gates has a
+-- step is checked by test/diff_compiler_ci_shard_coverage.sh.
+
+-- The workflow, and the marker lines in it.  A marker is matched as a whole line, indent and
+-- all, so prose that mentions one is not taken for it.
+ciWorkflowRel : String
+ciWorkflowRel = ".github/workflows/ci.yml"
+
+ciMatrixBegin : String
+ciMatrixBegin =
+  "          # GENERATED:BEGIN gates-matrix — `make gen-ci` (medaka gate ci) from test/gates.toml. DO NOT EDIT BY HAND."
+
+ciMatrixEnd : String
+ciMatrixEnd = "          # GENERATED:END gates-matrix"
+
+-- The `gates-early` job's region.  The name does not contain `gates-matrix`
+-- after `GENERATED:BEGIN `, so a reader that looks for the first region by
+-- that substring does not count this one.
+ciEarlyBegin : String
+ciEarlyBegin =
+  "          # GENERATED:BEGIN early-gates-matrix — `make gen-ci` (medaka gate ci) from test/gates.toml. DO NOT EDIT BY HAND."
+
+ciEarlyEnd : String
+ciEarlyEnd = "          # GENERATED:END early-gates-matrix"
+
+-- One line of a row's placement prose, as a YAML comment at the field indent.
+ciProseLine : String -> String
+ciProseLine "" = "            #"
+ciProseLine l = "            # \{l}"
+
+-- Without the empty line `splitNl` leaves after a file's last newline.
+dropTrailBlank : List String -> List String
+dropTrailBlank [] = []
+dropTrailBlank [""] = []
+dropTrailBlank (x :: xs) = x :: dropTrailBlank xs
+
+-- `'a' 'b' 'c'` — the inner single-quoted token list of a row's pattern.
+ciQuotedNames : List Gate -> String
+ciQuotedNames gs = joinSpace (map (g => "'\{g.name}'") gs)
+
+-- The gates of one row, in registry order.
+ciShardGates : String -> List Gate -> List Gate
+ciShardGates nm gs = filterList (g => (g : Gate).shard == nm) gs
+
+-- A matrix key of an option that is on; ci.yml leaves the key out when it is off.
+ciOptLine : String -> Bool -> List String
+ciOptLine _ False = []
+ciOptLine key True = ["            \{key}: \"1\""]
+
+ciRowLines : List Gate -> List String -> Shard -> List String
+ciRowLines rowGates prose sh =
+  ["          - name: \{sh.name}"]
+    ++ map ciProseLine prose
+    ++ ["            pattern: \"\{ciQuotedNames rowGates}\""]
+    ++ ciOptLine "full_cores" sh.fullCores
+    ++ ciOptLine "wasm_arm" sh.wasmArm
+    ++ ciOptLine "oracle_job" sh.oracleJob
+
+-- One row.  A row with no gate is an error here, since the job of a row with an empty pattern
+-- fails.
+ciOneRow : String -> List Gate -> Shard -> <IO> Result String (List String)
+ciOneRow root gates sh = match ciShardGates sh.name gates
+  [] =>
+    Err
+      "medaka gate ci: shard '\{sh.name}' has no gates in the registry — a row with an empty pattern fails its own shard in CI"
+  rowGates => match readFile (joinPath root sh.rationale)
+    Err m =>
+      Err
+        "medaka gate ci: shard '\{sh.name}': cannot read rationale \{sh.rationale}: \{hostTextAt (joinPath root sh.rationale) m}"
+    Ok src => Ok (ciRowLines rowGates (dropTrailBlank (splitNl src)) sh)
+
+ciRows : String -> List Gate -> List Shard -> <IO> Result String (List String)
+ciRows root gates shs =
+  map (flatMap identity) (traverse (ciOneRow root gates) shs)
+
+-- Whether [nm] is a declared row or `other-job`.  A gate with any other `shard` would be in no
+-- matrix, and nothing would run it.
+ciKnownShard : List Shard -> String -> Bool
+ciKnownShard shs nm = nm == "other-job" || anyList (sh => sh.name == nm) shs
+
+ciUnknownShards : List Shard -> List Gate -> List String
+ciUnknownShards shs gs =
+  map
+    (g => "\{g.name} (shard '\{g.shard}')")
+    (filterList (g => not (ciKnownShard shs g.shard)) gs)
+
+-- ── Splicing the region ─────────────────────────────────────────────────────
+
+ciCountLine : String -> List String -> Int
+ciCountLine want ls = count (== want) ls
+
+ciIndexOf : String -> List String -> Int -> Int
+ciIndexOf _ [] _ = -1
+ciIndexOf want (l :: ls) i
+  | l == want = i
+  | otherwise = ciIndexOf want ls (i + 1)
+
+ciAfterEnd : String -> List String -> List String
+ciAfterEnd end ls = dropWhile (/= end) ls
+
+ciSpliceGo : String -> String -> List String -> List String -> List String
+ciSpliceGo begin end gen xs0 = go xs0
+  where
+    go [] = []
+    go (l :: ls)
+      | l == begin = l :: gen ++ ciAfterEnd end ls
+      | otherwise = l :: go ls
+
+-- The lines [src] with those between the markers [begin] and [end] replaced by [gen].  Each
+-- marker must be there once, in that order.
+ciSpliceRegion : String ->
+  String ->
+  List String ->
+  List String ->
+  Result String (List String)
+ciSpliceRegion begin end gen src
+  | ciCountLine begin src /= 1 =
+    Err
+      "medaka gate ci: \{ciWorkflowRel} must contain exactly one BEGIN marker line (found \{intToString (ciCountLine begin src)}):\n\{begin}"
+  | ciCountLine end src /= 1 =
+    Err
+      "medaka gate ci: \{ciWorkflowRel} must contain exactly one END marker line (found \{intToString (ciCountLine end src)}):\n\{end}"
+  | ciIndexOf end src 0 < ciIndexOf begin src 0 =
+    Err
+      "medaka gate ci: \{ciWorkflowRel}: the END marker precedes the BEGIN marker"
+  | otherwise = Ok (ciSpliceGo begin end gen src)
+
+{- | Both regions spliced: `late` is the rows of the `gates` job and `early`
+   the rows of `gates-early`.
+
+   A job whose matrix has no row is not a valid workflow, so a workflow that
+   has a job for rows the registry does not declare is refused, and so is a
+   registry with rows the workflow has no job for.  A workflow with no
+   `gates-early` region at all is accepted when no row is early. -}
+ciSplice : List String ->
+  List String ->
+  List String ->
+  Result String (List String)
+ciSplice late early src
+  | isEmpty late =
+    Err
+      "medaka gate ci: no [[shard]] row has oracle_job = true, so the `gates` job of \{ciWorkflowRel} would have an empty matrix"
+  | isEmpty early && not (ciHasEarlyRegion src) =
+    ciSpliceRegion ciMatrixBegin ciMatrixEnd late src
+  | isEmpty early =
+    Err
+      "medaka gate ci: no [[shard]] row has oracle_job = false, so the `gates-early` job of \{ciWorkflowRel} would have an empty matrix"
+  | otherwise = do
+    out <- ciSpliceRegion ciMatrixBegin ciMatrixEnd late src
+    ciSpliceRegion ciEarlyBegin ciEarlyEnd early out
+
+ciHasEarlyRegion : List String -> Bool
+ciHasEarlyRegion src =
+  ciCountLine ciEarlyBegin src > 0 || ciCountLine ciEarlyEnd src > 0
+
+-- ── The command ─────────────────────────────────────────────────────────────
+
+data CiArgs = CiArgs {
+  registry : Option String,
+  workflow : Option String,
+  check : Bool,
+}
+
+parseCiArgs : List String -> CiArgs -> Result String CiArgs
+parseCiArgs [] acc = Ok acc
+parseCiArgs ("--registry" :: p :: rest) acc =
+  parseCiArgs rest CiArgs { acc | registry = Some p }
+parseCiArgs ("--registry" :: []) _ =
+  Err "medaka gate ci: --registry needs a path"
+parseCiArgs ("--workflow" :: p :: rest) acc =
+  parseCiArgs rest CiArgs { acc | workflow = Some p }
+parseCiArgs ("--workflow" :: []) _ =
+  Err "medaka gate ci: --workflow needs a path"
+parseCiArgs ("--check" :: rest) acc =
+  parseCiArgs rest CiArgs { acc | check = True }
+parseCiArgs (a :: _) _ = Err "medaka gate ci: unexpected argument: \{a}"
+
+-- The workflow of the installed tree, unless `--workflow` names another.
+ciWorkflowPath : Option String -> String -> String
+ciWorkflowPath (Some p) _ = p
+ciWorkflowPath None root = joinPath root ciWorkflowRel
+
+-- The text of the workflow with both regions made anew.
+ciNewText : String -> String -> String -> String -> <IO> Result String String
+ciNewText root regPath regSrc wfSrc = do
+  gates <- saidBy "ci" (parseRegistry regSrc)
+  shs <- saidBy "ci" (parseShards regSrc)
+  match ciUnknownShards shs gates
+    [] => do
+      let (waiting, early) = partition (sh => sh.oracleJob) shs
+      lateRows <- ciRows root gates waiting
+      earlyRows <- ciRows root gates early
+      map joinNl (ciSplice lateRows earlyRows (splitNl wfSrc))
+    bad =>
+      Err
+        "medaka gate ci: \{regPath}: gate(s) name a shard with no [[shard]] row: \{joinSpace bad}"
+
+-- Writes [out], unless the file already holds it: a run that changes nothing leaves the file's
+-- time alone.
+ciWrite : String -> String -> String -> <IO> Result String String
+ciWrite wfPath wfSrc out
+  | out == wfSrc = Ok "medaka gate ci: \{wfPath} already up to date\n"
+  | otherwise = match rewriteSource wfPath wfSrc out
+    Err m =>
+      Err "medaka gate ci: cannot write \{wfPath}: \{hostTextAt wfPath m}"
+    Ok _ => Ok "medaka gate ci: regenerated the gates matrix in \{wfPath}\n"
+
+-- The first line at which the file and the generated text differ.
+export
+ciDiffAt : List String -> List String -> Int -> String
+ciDiffAt [] [] _ = "  (the two texts differ only in trailing newline)"
+ciDiffAt [] (g :: _) n =
+  "  line \{intToString n}:\n    on disk:   <end of file>\n    generated: \{g}"
+ciDiffAt (d :: _) [] n =
+  "  line \{intToString n}:\n    on disk:   \{d}\n    generated: <end of file>"
+ciDiffAt (d :: ds) (g :: gs) n
+  | d == g = ciDiffAt ds gs (n + 1)
+  | otherwise =
+    "  line \{intToString n}:\n    on disk:   \{d}\n    generated: \{g}"
+
+-- `--check`: whether `ciWrite` would write, without writing.  Writing and then asking `git diff`
+-- would undo an edit inside the region before it was seen, and would report one outside it.
+ciCheckResult : String -> String -> String -> Result String String
+ciCheckResult wfPath wfSrc out
+  | out == wfSrc = Ok "medaka gate ci: \{wfPath} already up to date\n"
+  | otherwise =
+    Err
+      (stringConcat [
+        "medaka gate ci: \{wfPath}: the generated gates-matrix region does not\n",
+        "match what test/gates.toml generates.  First difference:\n",
+        ciDiffAt (splitNl wfSrc) (splitNl out) 1,
+        "\nRun 'make gen-ci' and commit the result.\n",
+      ])
+
+export
+ciCmdBody : List String -> <IO> Unit
+ciCmdBody argv = match parseCiArgs argv CiArgs {
+  registry = None,
+  workflow = None,
+  check = False,
+}
+  Err m => emit (Err m)
+  Ok a => emit (ciOutput a)
+
+ciOutput : CiArgs -> <IO> Result String String
+ciOutput a = do
+  let root = installedRoot ()
+  let regPath = registryPath a.registry
+  let wfPath = ciWorkflowPath a.workflow root
+  regSrc <- readRegistry "ci" regPath
+  wfSrc <- mapErr
+    (m => "medaka gate ci: cannot read \{wfPath}: \{hostTextAt wfPath m}")
+    (readFile wfPath)
+  out <- ciNewText root regPath regSrc wfSrc
+  if a.check then ciCheckResult wfPath wfSrc out else ciWrite wfPath wfSrc out

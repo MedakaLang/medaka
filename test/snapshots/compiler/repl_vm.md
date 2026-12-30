@@ -1,5 +1,5 @@
 # META
-source_lines=602
+source_lines=604
 stages=DESUGAR,MARK
 # SOURCE
 -- `medaka repl`. Each input is resolved, checked and compiled as one module of
@@ -11,12 +11,14 @@ import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.parser.{
   ParseError, parseLocatedResult, parseErrorLine, parseErrorCol
 }
-import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
+import frontend.resolve.{ResolveWalk(..), keyedWalk}
+import frontend.resolve_error.{ResError}
+import frontend.resolve_trust.{ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{
-  hintResErrors, preludeDriveInputs, resDiagText, stdlibExportsReader,
-  tcDiagText
-}
+import driver.diagnostics.{preludeDriveInputs}
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
+import driver.diag_text.{tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}
@@ -609,9 +611,14 @@ prompt host state pending =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "ExternDecl" true) (mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "keyedWalk" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "ownClasses" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "hintResErrors" false) (mem "preludeDriveInputs" false) (mem "resDiagText" false) (mem "stdlibExportsReader" false) (mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))
@@ -747,9 +754,14 @@ prompt host state pending =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Expr" false) (mem "ExternDecl" true) (mem "Loc" false))))
 (DUse false (UseGroup ("frontend" "desugar_cache") ((mem "desugaredPrelude" false) (mem "preludeGeneration" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "ParseError" false) (mem "parseLocatedResult" false) (mem "parseErrorLine" false) (mem "parseErrorCol" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "keyedWalk" false) (mem "ownClasses" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "keyedWalk" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "ownClasses" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "PackageIdentity" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "hintResErrors" false) (mem "preludeDriveInputs" false) (mem "resDiagText" false) (mem "stdlibExportsReader" false) (mem "tcDiagText" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "preludeDriveInputs" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrors" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "resDiagText" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "tcDiagText" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true) (mem "packageSourceDigests" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "EntryTrust" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false))))

@@ -1,0 +1,33 @@
+-- Sibling test module for `compiler/backend/llvm_emit_impls.mdk` ([P-TEST-SIBLING]):
+-- the index of a method's impl entries.
+
+import test.{expectAll, expectEqual}
+import ir.core_ir.{CExpr(..), CImplEntry(..), CImplBody(..), ImplSym(..)}
+import frontend.ast.{Lit(..), Pat(..)}
+import support.ordmap.{omLookup}
+import backend.llvm_emit_impls.{methodImplsOf}
+import backend.llvm_emit_state.{MethodImpls(..)}
+
+test "a method's impl entries drop an earlier duplicate, in both readings" =
+  let entry key mark =
+    CImplEntry
+      "size"
+      mark
+      1
+      (CImplTagged
+        "Int"
+        key
+        "Sized"
+        (ImplSym "Int" "" "")
+        []
+        [PWild]
+        (CLit (LInt mark)))
+  let mark (CImplEntry _ n _ _) = n
+  let impls = methodImplsOf [entry "k1" 3, entry "k2" 2, entry "k1" 1]
+  let atKey key = map (map mark) (omLookup key impls.byKey)
+  expectAll [
+    expectEqual [2, 3] (map mark impls.inOrder),
+    expectEqual (Some [3]) (atKey "k1"),
+    expectEqual (Some [2]) (atKey "k2"),
+    expectEqual None (atKey "k3"),
+  ]

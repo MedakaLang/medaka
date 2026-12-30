@@ -1,5 +1,5 @@
 # META
-source_lines=376
+source_lines=375
 stages=DESUGAR,MARK
 # SOURCE
 -- The declaration rules for a user `extern`'s host bindings and declared row,
@@ -374,7 +374,6 @@ ffiNonCrossableMsg n t =
 
 -- `written` is the runtime.mdk spelling (`generatedExternSpelling`), never the
 -- generated name, which no program can write.
-export
 ffiGeneratedNameMsg : String -> String
 ffiGeneratedNameMsg written =
   "foreign declaration `\{written}` names a runtime-generated extern: the runtime declares it itself, and no program may declare it; rename the extern"
@@ -475,7 +474,7 @@ ffiGeneratedNameMsg written =
 (DFunDef false "ffiHeadsText" ((PTuple (PVar "args") (PVar "ret"))) (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EBinOp "++" (EVar "args") (EListLit (EVar "ret")))))
 (DTypeSig true "ffiNonCrossableMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
-(DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ffiGeneratedNameMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` names a runtime-generated extern: the runtime declares it itself, and no program may declare it; rename the extern"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
@@ -574,5 +573,5 @@ ffiGeneratedNameMsg written =
 (DFunDef false "ffiHeadsText" ((PTuple (PVar "args") (PVar "ret"))) (EApp (EApp (EVar "joinWith") (ELit (LString " -> "))) (EBinOp "++" (EVar "args") (EListLit (EVar "ret")))))
 (DTypeSig true "ffiNonCrossableMsg" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "String"))))
 (DFunDef false "ffiNonCrossableMsg" ((PVar "n") (PVar "t")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "type `")) (EApp (EVar "$core.display") (EApp (EVar "ppTy") (EVar "t")))) (ELit (LString "` cannot cross the foreign-function boundary in extern `"))) (EApp (EVar "$core.display") (EVar "n"))) (ELit (LString "`; marshal it into one of Int, Float, Bool, Char, String, Unit, U8, U16, U32, U64, I32, I64 or Array Int"))))
-(DTypeSig true "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
+(DTypeSig false "ffiGeneratedNameMsg" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "ffiGeneratedNameMsg" ((PVar "written")) (EBinOp "++" (EBinOp "++" (ELit (LString "foreign declaration `")) (EApp (EVar "$core.display") (EVar "written"))) (ELit (LString "` names a runtime-generated extern: the runtime declares it itself, and no program may declare it; rename the extern"))))

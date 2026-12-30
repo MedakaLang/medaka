@@ -12,7 +12,6 @@ methodCellLookup : GraphCtx -> EvId -> Result String EvCell
 methodCellOf : GraphCtx -> EvId -> EvCell
 pushAmbiguousMethod : ModuleCtx -> String -> List IfaceRef -> Option Loc -> Unit
 pushUnroutableAdmitted : ModuleCtx -> String -> List IfaceRef -> IfaceRef -> Option Loc -> Unit
-shadowStandaloneDictSlots : GraphCtx -> List CSlot -> List (List Mono) -> List (Int, Mono) -> ShadowDicts
 singleTyparamIfaceMethod : ModuleCtx -> String -> Bool
 standaloneValueBinding : TcEnv -> String -> Option ValueScheme
 substArgVec : GraphCtx -> List (Int, Mono) -> Mono -> List Mono -> List Mono

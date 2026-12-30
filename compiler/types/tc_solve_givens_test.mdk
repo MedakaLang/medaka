@@ -42,7 +42,7 @@ import types.tc_solve_givens.{
   stateContext,
 }
 import types.tc_state.{currentScopeStore, dictParamName, probeGraphCtx}
-import types.tc_test_support.{boolM, fresh, ifaceOf, intM, varM}
+import types.tc_test_support_test.{boolM, fresh, ifaceOf, intM, varM}
 import types.tc_types.{
   predicateSlotIndexOf, GivenEntry(..), GivenProvenance(..), GraphCtx,
   ModuleCtx(..), PredicateSlot(..), PredicateSlotArgs(..), StatedContext(..)

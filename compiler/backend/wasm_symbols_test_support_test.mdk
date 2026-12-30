@@ -1,0 +1,26 @@
+-- Shared helpers for the `wasm_*_test.mdk` siblings that read a symbol registry or a set
+-- of helper names ([P-TEST-SIBLING]); it holds no tests of its own.
+
+import backend.wasm_symbols.{
+  SymbolDefect, SymbolRegistry, emptyRegistry, unresolved
+}
+import support.ordmap.{omEmpty, omFromNames, omKeys}
+
+-- run registry steps in order, stopping at the first defect
+export
+steps : List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
+  Result SymbolDefect SymbolRegistry
+steps = fold andThen (Ok emptyRegistry)
+
+-- the first defect of [fs], or the defects left unresolved once they all ran
+export
+verdict : List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
+  List SymbolDefect
+verdict fs = match steps fs
+  Err d => [d]
+  Ok reg => unresolved reg
+
+-- [names] once each, in order
+export
+setOf : List String -> List String
+setOf names = omKeys (omFromNames names omEmpty)

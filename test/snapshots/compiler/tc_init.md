@@ -1,5 +1,5 @@
 # META
-source_lines=2310
+source_lines=2307
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_init: the initialisation graph of one module's top-level values, the two rules read off
@@ -230,7 +230,6 @@ public export data InitViolation =
 
 -- The rules over every initialised value node (not a function, an impl, `main` or a
 -- constrained nullary binding), purity before cycles for each.
-export
 checkInitRules : InitInputs -> InitGraph -> List InitViolation
 checkInitRules inputs g0 =
   let g = atNodes g0
@@ -324,8 +323,7 @@ rulesOver inputs g values reads reach =
   let evaluates = readsAtInit reads readers
   let violations =
     flatMap
-      (n =>
-        purityViolation inputs n ++ cycleViolation reach evaluates labels n)
+      (n => purityViolation inputs n ++ cycleViolation reach evaluates labels n)
       values
   match reach
     Some r => joinCycles r violations
@@ -874,7 +872,6 @@ localMethodNames (_ :: rest) acc = localMethodNames rest acc
 -- ── the graph ────────────────────────────────────────────────────────────────
 
 -- The initialisation graph of a module's declarations: every node, with its mentions.
-export
 initGraphOf : InitInputs -> InitGraph
 initGraphOf = graphBy (w defaults _ raw => walkNodes w defaults 0 raw [])
 
@@ -2345,7 +2342,7 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DData Public "InitGraph" () ((variant "InitGraph" (ConNamed (field "igraphNodes" (TyApp (TyCon "List") (TyCon "InitNode"))) (field "igraphNotInitialised" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "igraphImplWords" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalImpl")))) (field "igraphImplSets" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DData Private "LocalImpl" () ((variant "LocalImpl" (ConNamed (field "limplName" (TyCon "String")) (field "limplPlace" (TyCon "Int")) (field "limplSet" (TyCon "String"))))) ())
 (DData Public "InitViolation" () ((variant "ImpureValue" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "CyclicValue" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
-(DTypeSig true "checkInitRules" (TyFun (TyCon "InitInputs") (TyFun (TyCon "InitGraph") (TyApp (TyCon "List") (TyCon "InitViolation")))))
+(DTypeSig false "checkInitRules" (TyFun (TyCon "InitInputs") (TyFun (TyCon "InitGraph") (TyApp (TyCon "List") (TyCon "InitViolation")))))
 (DFunDef false "checkInitRules" ((PVar "inputs") (PVar "g0")) (EBlock (DoLet false false (PVar "g") (EApp (EVar "atNodes") (EVar "g0"))) (DoLet false false (PVar "values") (EApp (EVar "initialisedValues") (EVar "g"))) (DoLet false false (PVar "reads") (EApp (EVar "initReadsOf") (EVar "g"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "rulesOver") (EVar "inputs")) (EVar "g")) (EVar "values")) (EVar "reads")) (EApp (EApp (EApp (EVar "valueReach") (EVar "g")) (EVar "reads")) (EVar "values"))))))
 (DTypeSig true "localCycles" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "InitViolation"))))
 (DFunDef false "localCycles" ((PVar "binds")) (EBlock (DoLet false false (PVar "inputs") (ERecordCreate "InitInputs" ((fa "iiModule" (ELit (LString ""))) (fa "iiDecls" (EListLit (EApp (EApp (EVar "DLetGroup") (EVar "False")) (EVar "binds")))) (fa "iiSchemes" (EVar "omEmpty")) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiMethodOrigin" (EVar "identity")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiCalleeOwner" (ELam (PWild) (EVar "None"))) (fa "iiBinopMethod" (ELam (PWild) (EVar "None"))) (fa "iiUnopMethod" (ELam (PWild) (EVar "None"))) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty")) (fa "iiExempt" (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "checkInitRules") (EVar "inputs")) (EApp (EVar "initGraphOf") (EVar "inputs"))))))
@@ -2458,7 +2455,7 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DFunDef false "localMethodNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
 (DFunDef false "localMethodNames" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "a") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild PWild PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "a")))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "localMethodNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EVar "acc")))
-(DTypeSig true "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
+(DTypeSig false "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
 (DFunDef false "initGraphOf" () (EApp (EVar "graphBy") (ELam ((PVar "w") (PVar "defaults") PWild (PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit)))))
 (DTypeSig true "initValueGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
 (DFunDef false "initValueGraphOf" () (EApp (EVar "graphBy") (EVar "walkReached")))
@@ -2772,7 +2769,7 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DData Public "InitGraph" () ((variant "InitGraph" (ConNamed (field "igraphNodes" (TyApp (TyCon "List") (TyCon "InitNode"))) (field "igraphNotInitialised" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "igraphImplWords" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "LocalImpl")))) (field "igraphImplSets" (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))))))) ())
 (DData Private "LocalImpl" () ((variant "LocalImpl" (ConNamed (field "limplName" (TyCon "String")) (field "limplPlace" (TyCon "Int")) (field "limplSet" (TyCon "String"))))) ())
 (DData Public "InitViolation" () ((variant "ImpureValue" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))) (variant "CyclicValue" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
-(DTypeSig true "checkInitRules" (TyFun (TyCon "InitInputs") (TyFun (TyCon "InitGraph") (TyApp (TyCon "List") (TyCon "InitViolation")))))
+(DTypeSig false "checkInitRules" (TyFun (TyCon "InitInputs") (TyFun (TyCon "InitGraph") (TyApp (TyCon "List") (TyCon "InitViolation")))))
 (DFunDef false "checkInitRules" ((PVar "inputs") (PVar "g0")) (EBlock (DoLet false false (PVar "g") (EApp (EVar "atNodes") (EVar "g0"))) (DoLet false false (PVar "values") (EApp (EVar "initialisedValues") (EVar "g"))) (DoLet false false (PVar "reads") (EApp (EVar "initReadsOf") (EVar "g"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "rulesOver") (EVar "inputs")) (EVar "g")) (EVar "values")) (EVar "reads")) (EApp (EApp (EApp (EVar "valueReach") (EVar "g")) (EVar "reads")) (EVar "values"))))))
 (DTypeSig true "localCycles" (TyFun (TyApp (TyCon "List") (TyCon "LetBind")) (TyApp (TyCon "List") (TyCon "InitViolation"))))
 (DFunDef false "localCycles" ((PVar "binds")) (EBlock (DoLet false false (PVar "inputs") (ERecordCreate "InitInputs" ((fa "iiModule" (ELit (LString ""))) (fa "iiDecls" (EListLit (EApp (EApp (EVar "DLetGroup") (EVar "False")) (EVar "binds")))) (fa "iiSchemes" (EVar "omEmpty")) (fa "iiMethodIfaces" (EVar "omEmpty")) (fa "iiMethodOrigin" (EVar "identity")) (fa "iiDispatchClosure" (EVar "omEmpty")) (fa "iiCalleeIfaces" (EVar "omEmpty")) (fa "iiCalleeOwner" (ELam (PWild) (EVar "None"))) (fa "iiBinopMethod" (ELam (PWild) (EVar "None"))) (fa "iiUnopMethod" (ELam (PWild) (EVar "None"))) (fa "iiImportedValues" (EVar "omEmpty")) (fa "iiConstrained" (EVar "omEmpty")) (fa "iiExempt" (EVar "omEmpty"))))) (DoExpr (EApp (EApp (EVar "checkInitRules") (EVar "inputs")) (EApp (EVar "initGraphOf") (EVar "inputs"))))))
@@ -2885,7 +2882,7 @@ kahn g members dependents indegree0 ready0 out0 = go indegree0 ready0 out0
 (DFunDef false "localMethodNames" ((PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EBinOp "::" (EVar "d") (EVar "rest"))) (EVar "acc")))
 (DFunDef false "localMethodNames" ((PCons (PRec "DInterface" ((rf "methods" None) (rf "ifaceOrigin" PWild)) false) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "a") (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" (PVar "n") PWild PWild PWild) () (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "a")))))) (EVar "acc")) (EVar "methods"))))
 (DFunDef false "localMethodNames" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "localMethodNames") (EVar "rest")) (EVar "acc")))
-(DTypeSig true "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
+(DTypeSig false "initGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
 (DFunDef false "initGraphOf" () (EApp (EVar "graphBy") (ELam ((PVar "w") (PVar "defaults") PWild (PVar "raw")) (EApp (EApp (EApp (EApp (EApp (EVar "walkNodes") (EVar "w")) (EVar "defaults")) (ELit (LInt 0))) (EVar "raw")) (EListLit)))))
 (DTypeSig true "initValueGraphOf" (TyFun (TyCon "InitInputs") (TyCon "InitGraph")))
 (DFunDef false "initValueGraphOf" () (EApp (EVar "graphBy") (EVar "walkReached")))

@@ -774,7 +774,7 @@ compareValue ex actual = match exampleExpected ex
   Some exp => if actual == exp then Pass exp actual else Fail "" exp actual
 
 -- The `--json` fields for one result, keyed by outcome.  BOTH `medaka test
--- --json` (driver/medaka_cli.mdk) and `medaka mcp`'s medaka_test render an
+-- --json` (tools/test_json.mdk) and `medaka mcp`'s medaka_test render an
 -- `ExResult` through this one function, so the two envelopes cannot drift.
 -- Both outcomes carry the rendered operands, so a passing example reports the
 -- value it produced and a smoke example (no expected line) reports an empty

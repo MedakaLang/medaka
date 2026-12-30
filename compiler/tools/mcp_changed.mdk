@@ -37,9 +37,9 @@ import tools.agent_symbols.{
   openSnapshot, pathInSnapshot, projectSources, rootOf, secondPaths,
   snapshotRoot, sourceText
 }
+import driver.interface_files.{PreludeInputs(..)}
 import tools.change_check.{
-  ScopeCheck(..), Toolchain(..), checkScope, declaresMain, packageReaders,
-  reachingPackages
+  ScopeCheck(..), checkScope, declaresMain, packageReaders, reachingPackages
 }
 import tools.diagnostic_delta.{Finding(..), mistakes}
 import tools.import_hints.{withImportHints}
@@ -1158,7 +1158,7 @@ outsideLine link =
 -- the files do not need is started after that many seconds.
 export
 checkWithDependents : Session ->
-  Toolchain ->
+  PreludeInputs ->
   Int ->
   Option Int ->
   String ->
@@ -1167,7 +1167,7 @@ checkWithDependents : Session ->
 checkWithDependents session toolchain limit within dir change =
   let files = change.chFiles
   let manifests = change.chManifests
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   let started = monotonicSec ()
   let mayStart () = match within
     Some seconds => monotonicSec () - started < intToFloat seconds
@@ -1718,7 +1718,7 @@ manifestsByPlace text =
       (split " " text))
 
 partCheck : Session ->
-  Toolchain ->
+  PreludeInputs ->
   Int ->
   (Unit -> <IO> Bool) ->
   String ->
@@ -1728,7 +1728,7 @@ partCheck : Session ->
   <IO> PartCheck
 partCheck session toolchain limit mayStart root reading extent files =
   let manifestChanged = isWhole extent
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   let snap = openSnapshot session stdlibDir (optionOr root (head files))
   -- A path the walk did not meet is no file of the project's check, though
   -- it is a link to one: a program that starts there reads its imports from
@@ -1782,7 +1782,7 @@ partCheck session toolchain limit mayStart root reading extent files =
 
 -- [part] worded.  [toldElsewhere] says of a finding whether another part
 -- tells it: it is left out here, and counted there.
-projectReport : Toolchain ->
+projectReport : PreludeInputs ->
   Option Int ->
   Reading ->
   Whole ->
@@ -1794,7 +1794,7 @@ projectReport toolchain within reading extent toldElsewhere part =
   let asWhole = match extent
     TakenAsChanged _ => "taken as changed"
     _ => "whose `medaka.toml` changed"
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   let snap = part.pkSnap
   let held = part.pkHeld
   let outside = part.pkOutside

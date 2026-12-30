@@ -3,7 +3,7 @@ import tools.package_build.{
   packageEntrySource, packageStrays
 }
 import tools.stdlib_fingerprint.{packageModules, stdlibFingerprint}
-import driver.build_cmd.{cleanupTempDir, makeTempDir}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
 import backend.package_identity.{packageFileBase, packageFileMark}
 import backend.package_identity_sexp.{hash}
 import support.ordmap.{omKeys}
@@ -21,7 +21,7 @@ import types.program_facts.{ProgramFacts}
 import tools.package_fixture.{libraryModules, elaborateLibraries}
 import test_process.{underRoot}
 import string.{contains, startsWith, lines, repeat}
-import backend.llvm_emit.{cStringParts}
+import backend.llvm_emit_literals.{cStringParts}
 import bytes as B
 import list.{sort, last}
 import support.sexp_value.{SExp(..), parseSExp, renderSExp}

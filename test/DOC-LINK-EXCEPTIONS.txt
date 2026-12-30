@@ -172,9 +172,9 @@ REF	test/_prefix_mf.sh	scratch copy the reproduce-it recipe in test/diff_compile
 REF	pds/test/vectors/foo.sh	fictional example filename in pds/test/VECTOR-PROVENANCE.txt's coverage-limits section, naming a corpus file shape that gate deliberately does not enumerate
 REF	pds/test/vectors/sha256_fips180_4.txt	filename inside a WORKED EXAMPLE stanza of pds/test/VECTOR-PROVENANCE.txt, marked "EXAMPLE ONLY … not real values" in the file itself
 REF	pds/test/vectors/field_mul_corpus.txt	filename inside a WORKED EXAMPLE stanza of pds/test/VECTOR-PROVENANCE.txt, marked "EXAMPLE ONLY … not real values" in the file itself
-REF	test/llvm_fixtures/a.mdk	fictional example filename in compiler/tools/gate_cmd.mdk's `underDir` doctest, illustrating a corpus-directory match
-REF	test/llvm_fixtures_typed/a.mdk	fictional example filename in compiler/tools/gate_cmd.mdk's `underDir` doctest, illustrating a near-miss on a sibling directory name
-REF	gzip/src/x.mdk	fictional example path in compiler/tools/gate_cmd.mdk's `reachProjects` doctest, illustrating an unmapped/corpus-only project match
+REF	test/llvm_fixtures/a.mdk	fictional example filename in compiler/tools/gate_explain.mdk's `underDir` doctest, illustrating a corpus-directory match
+REF	test/llvm_fixtures_typed/a.mdk	fictional example filename in compiler/tools/gate_explain.mdk's `underDir` doctest, illustrating a near-miss on a sibling directory name
+REF	gzip/src/x.mdk	fictional example path in compiler/tools/gate_reach.mdk's `reachProjects` doctest, illustrating an unmapped/corpus-only project match
 REF	compiler/backend/private_mangle.mdk	legitimate history: closed qa-beta-2026-07-07 findings narrate the mangler at its pre-G2a location; it moved to compiler/types/private_mangle.mdk in acb6eb19d (#4201 G2a)
 
 # ── REF: TODO(docs-cleanup) — real stale paths in living docs ───────────────
@@ -369,7 +369,6 @@ REF	test/diff_compiler_perf_stage_census.sh	migrated to a `kind = "native"` gate
 REF	test/diff_compiler_build.sh	migrated to a `kind = "native"` gate module (test/diff_compiler_build_test.mdk, registry name unchanged; fan-out is runCommandBatch), epic #2600; cited by docs/ops/TESTING-INVENTORY.md (a dated survey) and compiler/PERF-RESULTS.md, archive/design/REROOT-PLAN.md, archive/design/S1-CONSTRAINED-SHADOW-DESIGN.md (history).
 REF	test/build_construct_coverage.sh	migrated to a `kind = "native"` gate module (test/build_construct_coverage_test.mdk, registry name unchanged; fan-out is runCommandBatch), epic #2600; cited by docs/ops/TESTING-INVENTORY.md (a dated survey), archive/ findings, archive/design/REROOT-PLAN.md, and test/capture_goldens.sh comments about the retired producer (history).
 REF	test/comment_register_census.sh	deleted with #4504 (comment register as lint rules): the eight classes are the `rule-comment-*` lint rules and `make comment-census` reports them; docs/ops/TESTING-INVENTORY.md's dated 2026-09-03 survey snapshot records the script as it existed — legitimate history
-REF	compiler/entries/exhaust_main.mdk	retired: the stage is called in-process by compiler/frontend/exhaust_test.mdk (epic #2600, #2594); cited by a comment in compiler/entries/lint_main.mdk.
 REF	compiler/check.mdk	TODO(docs-cleanup): stale path from the compiler subfolder restructure; now compiler/tools/check.mdk
 REF	compiler/desugar.mdk	TODO(docs-cleanup): stale path from the compiler subfolder restructure; now compiler/frontend/desugar.mdk
 REF	compiler/exhaust.mdk	TODO(docs-cleanup): stale path from the compiler subfolder restructure; now compiler/frontend/exhaust.mdk
@@ -391,3 +390,4 @@ REF	stdlib/nonempty.mdk	cited by docs/stdlib/FP-STDLIB-DESIGN.md and a perf arch
 REF	test/check_module_fixtures/attributed_record_no_field_vote/entry.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.
 REF	test/check_module_fixtures/attributed_record_no_field_vote/m.mdk	Renamed: an attributed record votes as a field owner; cited only by a 2026-11-12 perf report's raw file list.
 REF	test/installer.sh	the upstream Bluesky PDS repository's own install script, which docs/ops/PDS-ORACLE.md says the oracle does not use; it was never a file of this tree
+REF	compiler/backend/llvm_emit_test.mdk	cited by two December 2026 perf reports as the file was named then; its tests are in compiler/backend/llvm_emit_impls_test.mdk

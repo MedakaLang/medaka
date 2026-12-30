@@ -1,0 +1,547 @@
+-- tc_test_support_test: the fixtures the `tc_*_test` siblings of `compiler/types` share: a fresh
+-- module record (`fresh`, and `scoped` inside a root scope), the codes and messages it has
+-- been given, the signatures of a parsed source, the alias table and declared parameter kinds
+-- a source's declarations register, the interface reference and the monos of the probe module
+-- (`ifaceOf`, `intM`, `boolM`, `varM`), a hand-built pattern (`at`, `pvar`), the literal and
+-- type name of a generated kind (`kindLit`, `kindName`, `genKinds`, `nthInt`, `unitKind`), the
+-- triple projections (`fst3`, `snd3`), the origin of an unstamped head (`noCtorOrigin`), the
+-- mark sets that name nothing (`noPreludeFacts`,
+-- `placeholderMarkSets`), the reader of a module that declares an interface with
+-- a live impl (`readerOfLib`), and the environment over the data and
+-- record types a source declares (`scopedWith`, `envWithData`, `declareData`,
+-- `recordShapes`), a source with an interface and its impl at `Int` (`sizeable`), and
+-- declarations stamped as the module driver stamps them (`stamped`, `stampedUnder`).  Test
+-- siblings import it and no production module does.
+-- It imports no module above `tc_decls`, so a sibling of a lower module cannot reach a higher
+-- one through it; the fixtures that run a source through the mark pass and `infer`
+-- (`mainOf`, `withMain`) live in `tc_infer_test`.
+-- `aliasTableOf` and `recordKindsOf` are the fixture-side twins of `tc_decls`'
+-- `graphAliasRow` and `withDeclParamKinds`: a test of a module below `tc_decls` cannot
+-- import those, and its fixtures need the same tables.  `recordKindsOf` reads `tc_decls`'
+-- own `kindIsDeclared`, so the registration test it serves cannot disagree with it.
+
+import support.ordmap.{omEmpty}
+import support.diag_codes.{codeText}
+import list.{drop, range, reverse, zip, get}
+import test.{Expectation, expectEqual}
+import frontend.parser.{parse}
+import frontend.desugar.{desugar}
+import frontend.exhaust.{buildOracle}
+import frontend.ast.{
+  Decl(..), EvId(..), Expr(..), Loc(..), NameRef(..), Ns(..), Pat(..),
+  Route(..), TabKey, Ty(..), TyConOrigin(..), mkIdent, noBinderId,
+  IfaceMethod(..), tyConBuiltin, ImplMethod(..), Lit(..), ImplSource(..)
+}
+import frontend.resolve_stamp.{stampDeclWith, stampTopScope}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), Tyvar(..)}
+import types.tc_mono.{tconBuiltin, monoTyvarIds}
+import types.publish.{TcDiag(..), tcCode, tcMsg}
+import types.tc_decls.{kindIsDeclared, registerAllData}
+import types.tc_scope.{insertRecordPop}
+import types.tc_env.{
+  aliasTable, buildClassEnvGo, buildImplEnvGo, classEnvFinish, declEnvModule,
+  declParamKinds, emptyDeclEnvAcc, implAccFinish, methodEnvGo, tabNameIndexOnto,
+  tyTabKey, withCtors
+}
+import types.scopes.{ScopeOwner(..), freshScope, openScopeCursor}
+import types.tc_state.{
+  blankModuleCtx, currentScopeStore, emptyClassEnv, freshModuleCtx,
+  probeGraphCtx, wAll, builtinCtors
+}
+import types.evidence.{ScopeId(..)}
+import types.tc_types.{
+  AliasTable, CheckRunSeed(..), EvCell(..), Kind(..), MarkCtx(..),
+  ModuleCtx(..), AliasKeyBinding(..), ClassEnv, ImplEnv, MarkSets(..),
+  ModuleMarking(..), OblProjection(..), Predicate(..), PreludeMarkFacts(..),
+  Provenance(..), ScopeClass(..), TcEnv, UObligation(..), ValueScheme(..),
+  MethodPredicateSlot, PredicateSlotArgs(..)
+}
+
+-- The environment before any declaration, in the module [mctx]: the builtin
+-- constructors and nothing else.
+export
+envFor : ModuleCtx -> TcEnv
+envFor mctx = withCtors mctx builtinCtors
+
+export
+methodReturnProbeIface : String -> String -> Ty -> Decl
+methodReturnProbeIface moduleId ifaceName methodTy =
+  methodRowTestIface
+    moduleId
+    ifaceName
+    ["a"]
+    [IfaceMethod "make" methodTy None None]
+
+export
+methodReturnProbeImpl : String -> String -> Decl
+methodReturnProbeImpl moduleId ifaceName = DImpl {
+  pub = False,
+  iface = ifaceName,
+  tys = [tyConBuiltin "Int" None],
+  reqs = [],
+  methods = [ImplMethod "make" [] (ELit LUnit)],
+  implOrigin = OriginModule moduleId,
+  implSource = WrittenImpl None,
+}
+
+export
+methodSlotBoundIds : List MethodPredicateSlot -> List (List Int)
+methodSlotBoundIds slots = map (slot => slot.mpsPredicate.psBoundIds) slots
+
+export
+methodSlotPositions : List MethodPredicateSlot -> List (List Int)
+methodSlotPositions slots = map (slot => slot.mpsPositions) slots
+
+export
+methodSlotIdsAtPositions : List Int ->
+  List MethodPredicateSlot ->
+  List (List Int)
+methodSlotIdsAtPositions ids slots =
+  map
+    (slot => map (pos => optionOr (0 - 1) (get pos ids)) slot.mpsPositions)
+    slots
+
+export
+methodSlotArgumentIds : List MethodPredicateSlot -> List (List Int)
+methodSlotArgumentIds slots = map methodSlotArgumentIdsOne slots
+
+methodSlotArgumentIdsOne : MethodPredicateSlot -> List Int
+methodSlotArgumentIdsOne slot = match slot.mpsPredicate.psArgs
+  PSArgsUnknown => []
+  PSArgsKnown args => flatMap monoTyvarIds args
+
+-- Immutable observer for the method-row preparation contract.  It projects every live
+-- scheme/slot cell to ids or rendered text before restoring the caller's three state
+-- bundles; no row, Mono, Ref, or graph object escapes.
+export
+methodRowTestIface : String -> String -> List String -> List IfaceMethod -> Decl
+methodRowTestIface moduleId name typarams methods = DInterface {
+  pub = False,
+  def = False,
+  name = name,
+  typarams = typarams,
+  typaramKinds = map (_ => None) typarams,
+  supers = [],
+  methods = methods,
+  ifaceOrigin = OriginModule moduleId,
+  ifaceNameLoc = None,
+}
+
+-- The mark sets of a graph with no prelude facts: the driver preamble a module check reads.
+export
+noPreludeFacts : PreludeMarkFacts
+noPreludeFacts = PreludeMarkFacts {
+  pmfReturnPos = [],
+  pmfMethodConstraints = [],
+  pmfArgDispatch = [],
+  pmfArgDispatchById = [],
+  pmfConstrainedNames = [],
+}
+
+-- Mark sets that name nothing and answer no scope question: a test record-updates the
+-- fields it reads.
+export
+placeholderMarkSets : MarkSets
+placeholderMarkSets = MarkSets {
+  msReturnMarks = omEmpty,
+  msArgMarks = omEmpty,
+  msPreludeDictNames = omEmpty,
+  msScopeClass = _ _ => ScopeOther,
+  msAliasKey = _ _ => AliasKeyUnknown,
+  msReference = _ _ => None,
+  msNamespace = _ _ _ => None,
+  msSpellings = _ _ => [],
+  msDeclared = _ => True,
+}
+
+-- The tag a route carries, as text: a route has no `Show`, and the tests compare these.
+export
+routeTag : Route -> String
+routeTag (RScalar tag) = "scalar:\{tag}"
+routeTag RNone = "none"
+routeTag (RDict d) = "dict:\{d}"
+routeTag (RKey _ word _ _) = "key:\{word}"
+routeTag _ = "other"
+
+-- A source position and a variable pattern at it, for tests that build syntax by hand.
+export
+at : Loc
+at = Loc "t.mdk" 1 1 1 1
+
+export
+pvar : String -> Pat
+pvar name = PVar name at noBinderId
+
+-- A module record named "probe", minted in a fresh graph record.
+export
+fresh : Unit -> ModuleCtx
+fresh _ = blankModuleCtx (probeGraphCtx ()) "probe"
+
+-- A module record named "probe" whose inference sits in the root scope of its own module, as
+-- the checks that record where a use stands expect.
+export
+scoped : Unit -> ModuleCtx
+scoped _ = inRootScope (fresh ())
+
+-- [m], its inference placed in the root scope of its own module.
+export
+inRootScope : ModuleCtx -> ModuleCtx
+inRootScope m =
+  let root =
+    freshScope (currentScopeStore m.mcGraph ()) None 0 "probe" ModuleOwner
+  m.mcCells.currentScope := openScopeCursor root
+  m
+
+-- The codes of the diagnostics pushed to [m] so far, oldest first.
+export
+codesOf : ModuleCtx -> List String
+codesOf m = reverse (map (d => codeText (tcCode d)) (wAll m.mcCells.typeErrors))
+
+-- The messages of the diagnostics pushed to [m] so far, oldest first.
+export
+messagesOf : ModuleCtx -> List String
+messagesOf m = reverse (map tcMsg (wAll m.mcCells.typeErrors))
+
+-- The diagnostics pushed to [m] so far as a reader sees them, oldest first: the
+-- message, then its help on a line of its own.
+export
+shownOf : ModuleCtx -> List String
+shownOf m = reverse (map shownDiag (wAll m.mcCells.typeErrors))
+
+shownDiag : TcDiag -> String
+shownDiag (TcDiag _ _ _ msg (Some help) _ _) = "\{msg}\nhelp: \{help}"
+shownDiag (TcDiag _ _ _ msg None _ _) = msg
+
+-- The type of every signature among [ds], in source order.
+export
+sigsOf : List Decl -> List Ty
+sigsOf [] = []
+sigsOf ((DTypeSig _ _ t _) :: rest) = t :: sigsOf rest
+sigsOf (_ :: rest) = sigsOf rest
+
+-- The type of the first signature of [src], or `None` when it declares none.
+export
+firstSig : String -> Option Ty
+firstSig src = match sigsOf (parse src)
+  t :: _ => Some t
+  [] => None
+
+-- [k] applied to the type of the first signature of [src]; a source with no signature
+-- fails the test rather than reading as some placeholder type.
+export
+withFirstSig : String -> (Ty -> Expectation) -> Expectation
+withFirstSig src k = match firstSig src
+  Some t => k t
+  None => expectEqual "a source with a signature" src
+
+export
+intTy : Ty
+intTy =
+  TyCon { tyConName = "Int", tyConLoc = None, tyConOrigin = OriginBuiltin }
+
+-- An interface reference named [name], declared in the module "probe".
+export
+ifaceOf : String -> IfaceRef
+ifaceOf name = IfaceRef { irName = name, irOrigin = OriginModule "probe" }
+
+export
+intM : Mono
+intM = tconBuiltin "Int"
+
+export
+boolM : Mono
+boolM = tconBuiltin "Bool"
+
+-- The first and second components of a triple.
+export
+fst3 : (a, b, c) -> a
+fst3 (a, _, _) = a
+
+export
+snd3 : (a, b, c) -> b
+snd3 (_, b, _) = b
+
+-- A free type variable with id [id] at level 0.
+export
+varM : Int -> Mono
+varM id = TVar (Ref (Unbound id 0))
+
+-- The alias table of [ds]: each alias keyed by its identity, with its parameters and
+-- right-hand side.
+export
+aliasTableOf : List Decl -> AliasTable
+aliasTableOf ds = aliasTable (aliasRowsOf ds)
+
+aliasRowsOf : List Decl -> List (TabKey, (List String, Ty))
+aliasRowsOf [] = []
+aliasRowsOf ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) :: rest) =
+  (tyTabKey o n, (ps, rhs)) :: aliasRowsOf rest
+aliasRowsOf (_ :: rest) = aliasRowsOf rest
+
+-- Records in [m] the parameter kinds each data, newtype or alias head of [ds] declares.
+-- A head whose parameters are all of kind `Type` has no entry, as it has none at a real
+-- registration.
+export
+recordKindsOf : ModuleCtx -> List Decl -> Unit
+recordKindsOf _ [] = ()
+recordKindsOf m ((DData { dataName = n, dataParams = ps, dataParamKinds = anns, dataOrigin = o }) :: rest) =
+  recordKinds m o n (declParamKinds m.mcGraph ps anns)
+  recordKindsOf m rest
+recordKindsOf m ((DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = anns, newtypeOrigin = o }) :: rest) =
+  recordKinds m o n (declParamKinds m.mcGraph ps anns)
+  recordKindsOf m rest
+recordKindsOf m ((DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = anns, tyAliasOrigin = o }) :: rest) =
+  recordKinds m o n (declParamKinds m.mcGraph ps anns)
+  recordKindsOf m rest
+recordKindsOf m (_ :: rest) = recordKindsOf m rest
+
+recordKinds : ModuleCtx -> TyConOrigin -> String -> List Kind -> Unit
+recordKinds m o n kinds
+  | any kindIsDeclared kinds =
+    m.mcCells.dataParamKindsRef :=
+      (tyTabKey o n, kinds) :: m.mcCells.dataParamKindsRef.value
+    m.mcCells.dataParamNameIndexRef :=
+      tabNameIndexOnto
+        [(tyTabKey o n, kinds)]
+        m.mcCells.dataParamNameIndexRef.value
+  | otherwise = ()
+
+-- A module declaring `Sizeable` with its method `size`, and `impl Sizeable Int`.
+export
+libSource : String
+libSource =
+  """
+interface Sizeable a where
+  size : a -> Int
+impl Sizeable Int where
+  size n = n
+"""
+
+-- The declarations of [ds] stamped as declared in the module [mid]: each interface, its supers
+-- and each impl.
+export
+declaredIn : String -> List Decl -> List Decl
+declaredIn mid ds = map (declaredAs mid) ds
+
+declaredAs : String -> Decl -> Decl
+declaredAs mid (d@(DInterface { supers = ss, ... })) = DInterface { d |
+  ifaceOrigin = OriginModule mid,
+  supers = map (sup => { sup | superOrigin = OriginModule mid }) ss,
+}
+declaredAs mid (d@(DImpl { implOrigin = _ })) =
+  DImpl { d | implOrigin = OriginModule mid }
+declaredAs _ d = d
+
+-- The reader `user` (ordinal 2) of the module `lib` (ordinal 1), which declares `Sizeable`
+-- and `impl Sizeable Int`.  The graph's method environment and the reader's impl
+-- environment are built the way `checkBodyImpl` installs them, so `size` is the one
+-- visible method and a live impl answers at `Int`.
+export
+readerOfLib : Unit -> ModuleCtx
+readerOfLib _ =
+  let g = probeGraphCtx ()
+  let lib = declEnvModule g 1 "lib" (declaredIn "lib" (parse libSource))
+  let user = declEnvModule g 2 "user" []
+  let empty = g.declEnvsRef.value
+  g.declEnvsRef := { empty |
+    deMethods = methodEnvGo g [lib, user] empty.deMethods,
+  }
+  let m = blankModuleCtx g "user"
+  m.mcCells.methodScopeCtxRef := Some ([], [], 2)
+  m.mcCells.bodyImplEnvRef :=
+    implAccFinish
+      (buildImplEnvGo emptyClassEnv [lib, user] emptyDeclEnvAcc.daImpls)
+  m
+
+-- A module record named "probe" in a fresh graph, in its root scope, whose constructor oracle
+-- knows the data [src] declares; `envWithData` registers the same source's types.
+export
+scopedWith : String -> ModuleCtx
+scopedWith src =
+  let seed = CheckRunSeed {
+    crsOracle = buildOracle (map (declaredAsData "m") (parse src)),
+    crsWarnings = [],
+  }
+  inRootScope (freshModuleCtx (probeGraphCtx ()) seed "probe")
+
+-- An environment over [m] that knows the data and record types [src] declares, as the module
+-- "m" declares them.
+export
+envWithData : ModuleCtx -> String -> TcEnv
+envWithData m src = declareData "m" m (envFor m) src
+
+-- [env] extended with the data and record types [src] declares as the module [mid] declares
+-- them: the constructors and record rows, the field-owner table and the cross-module record
+-- population.  The constructor oracle a match is checked against is minted with the module
+-- record (`scopedWith`).
+export
+declareData : String -> ModuleCtx -> TcEnv -> String -> TcEnv
+declareData mid m env src =
+  let ds = map (declaredAsData mid) (parse src)
+  let registered = registerAllData env ds
+  m.mcGraph.crossRun.universeRecordPop :=
+    insertRecordPop m ds m.mcGraph.crossRun.universeRecordPop.value
+  registered
+
+declaredAsData : String -> Decl -> Decl
+declaredAsData mid (d@(DData { dataOrigin = _ })) =
+  DData { d | dataOrigin = OriginModule mid }
+declaredAsData _ d = d
+
+-- The record declarations the record tests of `tc_infer_records` and `tc_infer` name.
+export
+recordShapes : String
+recordShapes =
+  """
+data P = P { a : Int, b : Bool }
+data Box t = Box { v : t }
+data Pair x y = Pair { first : x, second : y }
+data Cfg = Cfg { name : String, count : Int }
+"""
+
+-- The name of the type of a generated value of kind [k]: a Char, a Bool, a String or a Unit.
+export
+kindName : Int -> String
+kindName 0 = "Char"
+kindName 1 = "Bool"
+kindName 2 = "String"
+kindName _ = "Unit"
+
+-- A literal of kind [k], as source.
+export
+kindLit : Int -> String
+kindLit 0 = "'c'"
+kindLit 1 = "True"
+kindLit 2 = "\"s\""
+kindLit _ = "()"
+
+-- [n] generated kinds, each of the four.
+export
+genKinds : Int -> <Rand> List Int
+genKinds n
+  | n <= 0 = []
+  | otherwise = randomInt 0 unitKind :: genKinds (n - 1)
+
+-- The origin of a hand-built constructor, record or type head no resolve stamp
+-- has written.
+export
+noCtorOrigin : TyConOrigin
+noCtorOrigin = OriginUnresolved
+
+-- The generated kind whose literal is `()` and whose type is Unit.
+export
+unitKind : Int
+unitKind = 3
+
+-- The element of [xs] at index [i]; the Unit kind beyond the end.
+export
+nthInt : Int -> List Int -> Int
+nthInt i xs = match drop i xs
+  x :: _ => x
+  [] => unitKind
+
+-- The declarations of [src] as the module "m" declares them: desugared, as the checks over a
+-- whole module read them, with each interface and impl stamped as declared in "m".
+export
+moduleDecls : String -> List Decl
+moduleDecls src = declsOf "m" src
+
+-- The declarations of [src], desugared, with each interface and impl stamped as declared in the
+-- module [origin]: an impl of another module's interface carries that module's identity.
+export
+declsOf : String -> String -> List Decl
+declsOf origin src = declaredIn origin (desugar (parse src))
+
+-- A source that declares the interface `Sz` with one method and its impl at `Int`.
+export
+sizeable : String
+sizeable =
+  """
+interface Sz a where
+  sz : a -> Int
+impl Sz Int where
+  sz x = x
+"""
+
+-- The ordinal of the first user module in the tables `envsOf` builds.  Ordinal 0 is the
+-- prelude's, which the coherence sweep never checks against itself.
+export
+moduleOrdinal : Int
+moduleOrdinal = 1
+
+-- The class table and the impl table of [ds], the declarations of the module "m" at ordinal
+-- `moduleOrdinal`, built in the graph of [m].
+export
+envsOf : ModuleCtx -> List Decl -> (ClassEnv, ImplEnv)
+envsOf m ds = envsOfModules m [("m", ds)]
+
+-- The same over several modules, the first at ordinal `moduleOrdinal` and each next one after it.
+export
+envsOfModules : ModuleCtx -> List (String, List Decl) -> (ClassEnv, ImplEnv)
+envsOfModules m modules =
+  let dms =
+    map
+      (p =>
+        declEnvModule
+          m.mcGraph
+          (moduleOrdinal + fst p)
+          (fst (snd p))
+          (snd (snd p)))
+      (zip (range 0 (length modules)) modules)
+  let ce = buildClassEnvGo m.mcGraph [] omEmpty dms emptyClassEnv
+  (
+    classEnvFinish ce,
+    implAccFinish (buildImplEnvGo ce dms emptyDeclEnvAcc.daImpls),
+  )
+
+-- An obligation of the interface [iface] over the argument monos [args], carried as the
+-- arguments it was built over.
+export
+oblOver : IfaceRef -> List Mono -> UObligation
+oblOver iface args = UObligation {
+  pred = Predicate { iface = iface, args = args },
+  originId = 0,
+  prov = PNumLit,
+  loc = None,
+  uoScope = ScopeId 0,
+  oblProj = OpProjected,
+}
+
+-- [decls] as the module driver hands them to the mark pass: a name a local binder holds is
+-- `Local`, one the declarations bind at top level is that top-level binder, and any other name
+-- is stamped as a value of module `lib`; a spelling the mark pass reads only as a stamped
+-- occurrence is marked in a fixture only when it is stamped.  A constructor or record head is
+-- stamped as a constructor of module `m`, which declares the data fixtures (`envWithData`):
+-- the typechecker reads the record a head names by that origin.
+export
+stamped : List Decl -> List Decl
+stamped = stampedBy libValue mCtor "m"
+
+-- [decls] stamped as the module driver stamps module [mid]: [reference] answers a name
+-- the declarations leave to the module's scope.
+export
+stampedUnder : (String -> Option NameRef) -> String -> List Decl -> List Decl
+stampedUnder reference = stampedBy reference reference
+
+-- [decls] stamped as module [mid]: [valueRef] answers a value name and [ctorRef] a constructor
+-- or record head that the declarations leave to the module's scope.
+export
+stampedBy : (String -> Option NameRef) ->
+  (String -> Option NameRef) ->
+  String ->
+  List Decl ->
+  List Decl
+stampedBy valueRef ctorRef mid decls =
+  let (top, _) = stampTopScope mid decls
+  map (stampDeclWith valueRef ctorRef top) decls
+
+libValue : String -> Option NameRef
+libValue n = map Global (mkIdent NsValue (OriginModule "lib") n)
+
+mCtor : String -> Option NameRef
+mCtor n = map Global (mkIdent NsCtor (OriginModule "m") n)
+
+-- An interface reference that carries a spelling and no identity.
+export
+ifaceRefBare : String -> IfaceRef
+ifaceRefBare n = IfaceRef { irName = n, irOrigin = noCtorOrigin }

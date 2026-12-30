@@ -8,7 +8,7 @@
 # compiler/driver/build_cmd.mdk): `medaka`, `medaka_emitter`, `stdlib/`,
 # `runtime/medaka_rt.c`, as siblings in one directory. `compiler/` is
 # deliberately NOT shipped — `buildSources`
-# (compiler/driver/medaka_cli.mdk) answers UnknownSources when <root>/compiler doesn't
+# (compiler/driver/staleness_guard.mdk) answers UnknownSources when <root>/compiler doesn't
 # exist, so a shipped install emits no staleness warning without it.
 #
 # Beside them, `agent-service/` holds the MCP supervisor, compiled here, with the
@@ -19,7 +19,7 @@
 # script does not build them itself.
 #
 # Version: scraped from `medaka --version`'s second word (the bare
-# medakaVersion literal, compiler/driver/medaka_cli.mdk), the same single
+# medakaVersion literal, compiler/driver/version.mdk), the same single
 # definition `--version`/MCP consume — so the archive name can never drift
 # from the version the shipped binary reports. $MEDAKA_DIST_VERSION overrides
 # it (used for a dev/CI build whose checked-out `medaka` predates this run).

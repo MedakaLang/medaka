@@ -1,64 +1,38 @@
--- compiler/tools/native_doctest.mdk — the NATIVE doctest execution engine
--- (Stage 2 of "make `medaka test` run natively", issue #81).
+-- compiler/tools/native_doctest.mdk — runs a module's doctests in a compiled
+-- probe, on either backend (`tools/probe_backend.mdk`).
 --
--- This native engine compiles the module under test — with its doctest bindings
--- appended — to a real native binary, runs it, and reports one rendered actual
--- per example. `test_doctests.mdk` selects it when native doctest execution is
--- requested.  It builds the probe for either backend (`tools/probe_backend.mdk`).
+-- An engine behind `doctest.mdk`'s `buildDetailsFrom`, as the interpreter is
+-- (`test_doctests.mdk` chooses): it answers one rendered actual per example, or
+-- one error for the file.  The probe only prints values and the driver compares
+-- them, so that a miscompiled `String ==` cannot pass its own examples.
 --
--- ── the contract ────────────────────────────────────────────────────────────
--- This is an ENGINE behind `doctest.mdk`'s `buildDetailsFrom` seam (Stage 1),
--- exactly like the interpreter arm in `test_doctests.mdk`.  Its whole obligation is
--- "one rendered actual per example, or one whole-file error".  It does NOT
--- decide pass/fail: `buildDetailsFrom` compares actual against expected.
---
--- ⚠️ THAT SPLIT IS LOAD-BEARING.  A compiled program that printed its own
--- `ok`/`FAIL` lines would let a miscompiled `String ==` mark its own homework
--- green — the precise class of bug this engine exists to catch.  The compiled
--- probe therefore only ever PRINTS VALUES; the driver judges them.
---
--- ── one build per FILE, not per example ─────────────────────────────────────
--- `medaka build` is clang-bound (seconds), and `stdlib/string.mdk` alone has 64
--- examples.  So the whole file becomes ONE program: the target's verbatim source
--- ++ every example's binding (`probeBindingName`) ++ a synthesized `main` that prints each
--- one, separated by sentinel lines the driver splits on.
---
--- VERBATIM source, not a printer round-trip: a round-trip would test the
--- printer as much as the backend, and any formatting divergence would land as a
--- doctest failure in a module that is fine.
---
--- APPENDED INTO THE TARGET'S OWN MODULE, not an importing entry module: doctests
--- routinely exercise module-PRIVATE names (`stdlib/string.mdk`'s do), which an
--- importer cannot see.  This mirrors what the interpreter arm already does with
--- `injectIntoLast` / the `__user__` decl list.
+-- ── one probe per file ──────────────────────────────────────────────────────
+-- A build costs seconds, so one program holds the target's source, a binding for
+-- every example (`probeBindingName`) and a `main` that prints each between
+-- sentinel lines.  The source is the target's own text, not a printing of its
+-- tree, so the printer is not under test.  The examples are appended to the
+-- target's module because they use its private names, which an importer cannot
+-- see.
 --
 -- `tools/doctest.mdk` makes both forms of an example's binding, the source a
 -- probe holds (`synthSrcNamed`) and the declarations the interpreter evaluates
 -- (`buildSynthResults`), so that the two engines run one program.
 --
--- ── the abort rule ──────────────────────────────────────────────────────────
--- If the probe binary dies partway (a panic in example 9 of 64), every example
--- after the last COMPLETE sentinel is reported `Errored` naming the abort — never
--- dropped, never counted as passing.  "This didn't run" must never look like
--- "this passed"; that is the failure mode the whole suite exists to prevent.
---
--- The probe's `main` enters a chain of per-example runners at the example its
--- program arguments name (`runnerLines`), so a run that ended inside an example
--- is resumed at the next one (`resumeAfter`, `tools/probe_transcript.mdk`).
---
+-- ── a probe that dies ───────────────────────────────────────────────────────
+-- Every example whose chunk is not complete is `Errored` with the way the probe
+-- ended, never dropped and never passed.  `main` enters a chain of per-example
+-- runners at the example its arguments name (`runnerLines`), so a run that ended
+-- inside one example is resumed at the next (`resumeAfter`,
+-- `tools/probe_transcript.mdk`).
 import support.path.{canonicalOrSelf, hostText, joinPath, baseOf}
 import frontend.ast.{Decl(..)}
-import driver.build_cmd.{
-  makeTempDir,
-  ScratchManifestError(..),
-  ScratchProbe(..),
-  scratchProbeManifest,
-  cleanupTempDir,
-  probeBuildPaths,
-  BuildOptions(..),
-  BuildReport,
-  ppBuildReport,
-  probeBuildOptions,
+import driver.build_report.{BuildReport, ppBuildReport}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.loader.{isPreludeFile, targetEntryRoots}
 import support.util.{joinNl, splitNl}
@@ -555,16 +529,10 @@ endedIn chunks i =
       None => True)
 
 -- ── the probe program ───────────────────────────────────────────────────────
--- target source (verbatim, its own `main` renamed by `renameUserMain`) ++ the
--- examples' bindings and runners ++ a synthesized `main`.
---
--- ⚠️ `main` MUST be a zero-arg VALUE.  `medaka run`/the runtime evaluate
--- top-level bindings and never APPLY `main`, so `main () = …` is a silent no-op
--- (exit 0, no output) — which here would present as every example aborting.
---
--- Reaching every binding from `main` is also what keeps `dceFilter` from
--- dropping them: an unreferenced top-level binding is dead code, and a dropped
--- binding is an example that never ran.
+-- The target's source with its own `main` renamed (`renameUserMain`), the
+-- examples' bindings and runners, and a `main`.  That `main` is a value, since a
+-- `main` that takes an argument is never applied, and reaches every binding, since
+-- `dceFilter` drops the others.
 probeSource : String -> Section -> String
 probeSource tsrc section =
   joinNl
@@ -700,12 +668,8 @@ valueLines nonce i ex = match exampleExpected ex
 
 -- ── reading the probe's stdout back ─────────────────────────────────────────
 
--- ⚠️ THE ABORT RULE.  An example whose chunk is missing, or present but not
--- closed by a following sentinel, is `Errored` NAMING the abort.  It is never
--- dropped and never treated as a pass: a mid-run panic leaving later examples
--- unjudged is exactly the "didn't run looks like passed" failure this engine
--- exists to prevent.  A value that WAS fully printed before the abort is still
--- judged normally — the run is truncated, not invalidated.
+-- The error of an example whose chunk is missing or not closed by the next
+-- sentinel.  A value printed in full before the probe died is still judged.
 abortNote : ProbeBackend -> Int -> String -> String
 abortNote backend code errOut =
   "\{probeLabel backend} doctest run ended (probe exit \{intToString code}) before this example was reported\{abortDetail errOut}"

@@ -12,7 +12,7 @@ ambiguousFieldDeclsMsg : String -> String -> List String -> List (String, Record
 ambiguousFieldExampleMsg : String -> List String -> String -> String
 ambiguousGoalMsg : String -> List String -> String -> String
 ambiguousImplMsg : String -> String
-ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
+ambiguousOverlapMsg : String -> List Mono -> List (List Ty) -> String
 ambiguousShadowHelp : String
 annotTooGeneralMsg : Ty -> String
 annotationRowMsg : Ty -> String
@@ -121,7 +121,6 @@ fieldNotInAllCtorsMsg : String -> String -> String -> String
 fieldOfFunctionMsg : String -> String -> String
 fieldPositionDiffersMsg : String -> String -> (String, Int) -> (String, Int) -> String
 fieldTypeDiffersMsg : String -> String -> String -> Mono -> String -> Mono -> String
-findSigTvMap : String -> List (String, Ty, List (String, Mono)) -> Option (List (String, Mono))
 findTupleCand : String -> List (Mono, String, Option (Loc, String)) -> Option (String, Option (Loc, String))
 firstMid : List String -> String
 functionValueHint : Mono -> Mono -> Option String
@@ -140,7 +139,6 @@ ifaceSlotDeclaredTypeMsg : String -> String -> KindAnn -> String
 implGoalFixesHeadMsg : String -> String -> List String -> String
 implHeadIndexMsg : String -> String -> String
 implHeadKindClause : String -> Int -> List Kind -> String
-implHeadLabel : String -> KeyEntry -> String
 implHeadQualifierMsg : String -> String
 implHeadText : String -> Int -> String
 implKindMismatchFix : String -> String -> Int -> List Kind -> String
@@ -315,7 +313,6 @@ unqualified : Mono -> Mono
 unreachableAltWarning : DeadAlt -> String
 unreachableArmWarning : String
 updateMultiCtorMsg : String -> String -> String -> List String -> List String -> String
-varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
 variantUpdateBaseHelp : Option String -> String -> Option String -> String
 variantUpdateBaseMsg : Option String -> String -> String -> List String -> String
 variantUpdateOtherCtorMsg : String -> String -> String -> String -> String

@@ -8,9 +8,9 @@ stages=DESUGAR,MARK
 -- at the others.
 
 import frontend.ast.{Loc(..)}
-import frontend.resolve.{
-  ResError(..), ppResError, resErrorHelp, resErrorLoc, resErrorName, startsUpper
-}
+import frontend.resolve_error.{ResError(..), resErrorLoc, resErrorName}
+import frontend.resolve_error_text.{ppResError, resErrorHelp}
+import frontend.resolve_suggest.{startsUpper}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omInsert, omLookup}
 import support.util.{allList, contains, joinWith, listLen, reverseL}
 import list.{sortOn, uniqueOn}
@@ -176,7 +176,9 @@ start e = match resErrorLoc e
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ppResError" false) (mem "resErrorHelp" false) (mem "resErrorLoc" false) (mem "resErrorName" false) (mem "startsUpper" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "resErrorLoc" false) (mem "resErrorName" false))))
+(DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "ppResError" false) (mem "resErrorHelp" false))))
+(DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "startsUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "uniqueOn" false))))
@@ -251,7 +253,9 @@ start e = match resErrorLoc e
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResError" true) (mem "ppResError" false) (mem "resErrorHelp" false) (mem "resErrorLoc" false) (mem "resErrorName" false) (mem "startsUpper" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "resErrorLoc" false) (mem "resErrorName" false))))
+(DUse false (UseGroup ("frontend" "resolve_error_text") ((mem "ppResError" false) (mem "resErrorHelp" false))))
+(DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "startsUpper" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "joinWith" false) (mem "listLen" false) (mem "reverseL" false))))
 (DUse false (UseGroup ("list") ((mem "sortOn" false) (mem "uniqueOn" false))))

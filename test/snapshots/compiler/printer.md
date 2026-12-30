@@ -1,5 +1,5 @@
 # META
-source_lines=3373
+source_lines=3371
 stages=DESUGAR,MARK
 # SOURCE
 -- Pretty printer for Medaka, producing parseable source from the AST
@@ -1506,8 +1506,8 @@ doKeyword False = "do"
 
 printExprRaw : Option Loc -> Expr -> Doc
 printExprRaw _ (ELit l) = printLit l
--- ENumLit renders the ORIGINAL SOURCE LEXEME so the author's radix and
--- separators survive (`0xD800`, `1_000`); a synthesized literal carries "".
+-- A number is printed as it was written, so its radix and separators survive
+-- (`0xD800`, `1_000`); a synthesized one has no lexeme.
 printExprRaw _ (ENumLit n _ lx) = text (if lx == "" then intToString n else lx)
 printExprRaw _ (EWideLit hi lo _ lx) =
   text (if lx == "" then "0x" ++ u64HalvesHex hi lo else lx)
@@ -2773,17 +2773,15 @@ recordVariantDoc name binders fields nameOmitted derives =
 fieldTyDoc : Field -> Doc
 fieldTyDoc (Field fn ft) = Cat (text fn) (Cat (text " : ") (printType ft))
 
--- A single-variant record-style data decl rendered ONE FIELD PER LINE:
+-- A record type with one constructor, one field to a line:
 --   data X = X {
 --     f0 : T0,
 --     f1 : T1,
 --   }
--- Header on line 0, field i on line i+1, `}` last — output lines align 1:1
--- with the source field lines, so `medaka fmt` can re-attach each field's
--- trailing comment by line index.  The deriving clause sits on the `}` line,
--- or, when `derivesOwnLine` (a comment comes between the brace and `deriving`),
--- on its own line below it so the comment keeps its place.  Falls back to
--- `printDecl` for any other shape.
+-- Field i is on line i + 1, as in a source written so, by which `medaka fmt` puts
+-- each field's trailing comment back.  The deriving clause is on the `}` line, or
+-- with `derivesOwnLine` (a comment stands between the brace and `deriving`) on a
+-- line of its own.  Any other declaration is printed by `printDecl`.
 export
 printNamedFieldData : DataVis ->
   String ->

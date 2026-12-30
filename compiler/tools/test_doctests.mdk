@@ -87,7 +87,7 @@ public export data ExampleEnv = ExampleEnv {
 -- (`medaka test stdlib/core.mdk`) it already declares everything the prelude provides, so
 -- prepending it would duplicate every top-level decl (two `Bounded Char` impls, etc.) and
 -- corrupt return-position dispatch — hence `isCore`.  That case alone is flattened to
--- the shape `evalOneRootEnvFacts` consumes (`elaborateOne`'s), keeping the module's
+-- the shape `evalOneRootEnvFacts` consumes (`elaborateOneFacts`'s), keeping the module's
 -- diagnostics for the examples, and its root frame carries the examples' synth
 -- bindings the same way the pair arm's does.
 export

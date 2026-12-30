@@ -1,0 +1,83 @@
+import test.{expectAll, expectEqual, fail}
+import driver.clang_flags.{
+  profileClang, lldBeside, plainLinkFlags, BuildProfile(..), ltoCacheFlags
+}
+import driver.scratch_dir.{cleanupTempDir, makeTempDir}
+import driver.cc_version.{installedDir}
+
+test "a normal build keeps the opt level it was given and runs LTO detection" = expectAll
+  [
+    expectEqual ("-O2", True) (profileClang BuildNormal "-O2" ""),
+    expectEqual ("-O1", True) (profileClang BuildNormal "-O1" ""),
+  ]
+
+test "a normal build ignores the probe override" =
+  expectEqual ("-O2", True) (profileClang BuildNormal "-O2" "-O0")
+
+test "a probe defaults to -O0 with no LTO" =
+  expectEqual ("-O0", False) (profileClang BuildProbe "-O2" "")
+
+test "a probe ignores the normal-build opt level when its override is unset" =
+  expectEqual ("-O0", False) (profileClang BuildProbe "-O3" "")
+
+test "an explicit -O0 probe override is the default profile, with no LTO" =
+  expectEqual ("-O0", False) (profileClang BuildProbe "-O2" "-O0")
+
+test "a probe override takes that level with LTO detection on" = expectAll [
+  expectEqual ("-O2", True) (profileClang BuildProbe "-O2" "-O2"),
+  expectEqual ("-O1", True) (profileClang BuildProbe "-O3" "-O1"),
+]
+
+clangText : String -> String
+clangText dir =
+  "Debian clang version 21.1.8\nTarget: x86_64-pc-linux-gnu\nThread model: posix\nInstalledDir: \{dir}\n"
+
+test "the installed directory of a clang is read off its version text, and a gcc names none" = expectAll
+  [
+    expectEqual
+      (Some "/usr/lib/llvm-21/bin")
+      (installedDir (clangText "/usr/lib/llvm-21/bin")),
+    expectEqual None (installedDir "gcc (Debian 14.2.0-19) 14.2.0\n"),
+  ]
+
+test "lld is taken unasked only when a program of that name stands beside clang" =
+  match makeTempDir ()
+    Err e => fail e
+    Ok dir =>
+      let absent = lldBeside (clangText dir)
+      let staged = writeFile "\{dir}/ld.lld" "#!/bin/sh\n"
+      let unrunnable = lldBeside (clangText dir)
+      let mode = runCommand "chmod" ["755", "\{dir}/ld.lld"]
+      let present = lldBeside (clangText dir)
+      let unnamed = lldBeside "gcc (Debian 14.2.0-19) 14.2.0\n"
+      cleanupTempDir dir
+      match (staged, mode)
+        (Ok _, Ok (0, _, _)) =>
+          expectEqual
+            [False, False, True, False]
+            [absent, unrunnable, present, unnamed]
+        _ => fail "could not stage the linker"
+
+test "an lld ThinLTO link keeps what it compiled under the object cache" =
+  expectEqual
+    [
+      "-Wl,--thinlto-cache-dir=/home/u/.cache/medaka/thinlto",
+      "-Wl,--thinlto-cache-policy=prune_after=48h:cache_size_bytes=1g",
+    ]
+    (ltoCacheFlags (Some ["-fuse-ld=lld"]) "/home/u/.cache/medaka")
+
+test "a link with no lld, no LTO, no object cache or a comma in the cache path keeps nothing" = expectAll
+  [
+    expectEqual [] (ltoCacheFlags (Some []) "/home/u/.cache/medaka"),
+    expectEqual [] (ltoCacheFlags None "/home/u/.cache/medaka"),
+    expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) ""),
+    expectEqual [] (ltoCacheFlags (Some ["-fuse-ld=lld"]) "/home/a,b/medaka"),
+  ]
+
+test "a link that is not ThinLTO's takes lld when one stands beside clang, off Darwin, unless the system's is asked for" = expectAll
+  [
+    expectEqual ["-fuse-ld=lld"] (plainLinkFlags False True (_ => False)),
+    expectEqual [] (plainLinkFlags True True (_ => False)),
+    expectEqual [] (plainLinkFlags False False (_ => False)),
+    expectEqual [] (plainLinkFlags False True (_ => True)),
+  ]

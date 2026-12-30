@@ -70,14 +70,6 @@ malformedLine (a, Malformed message) =
   ["   policy entry for \{a.label}: \{message}\n"]
 malformedLine _ = []
 
-export
-permitFrozen : List (String, Param) ->
-  FrozenAtom ->
-  List (String, EffParamTy) ->
-  Permit
-permitFrozen domains atom policy =
-  permitAmong domains atom (entriesFor atom policy)
-
 -- Whether [entries], every entry a policy has for [atom], admits it.
 export
 permitAmong : List (String, Param) -> FrozenAtom -> List EffParamTy -> Permit

@@ -26,15 +26,11 @@
 --     panics can end another section's run at startup.
 
 import frontend.ast.{Expr}
-import driver.build_cmd.{
-  makeTempDir,
-  ScratchProbe(..),
-  scratchProbeManifest,
-  cleanupTempDir,
-  probeBuildPaths,
-  BuildOptions(..),
-  probeBuildOptions,
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
 }
+import driver.scratch_project.{ScratchProbe(..), scratchProbeManifest}
 import driver.loader.{targetEntryRoots}
 import support.path.{dirOf, joinPath, baseOf}
 import support.util.{anyList, joinNl, splitNl, startsWith, listLen}

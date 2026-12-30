@@ -28,7 +28,7 @@
    `rule-stdlib-reimpl` finding. `inline_suppression` answers differently
    without it and its golden is the with-index answer, so an unset
    `MEDAKA_ROOT` reds it rather than passing on an empty index.
-   `medaka gate run` sets it for every gate (`gate_cmd.gateArgs`); a bare
+   `medaka gate run` sets it for every gate (`gate_run.gateArgs`); a bare
    `medaka test --native` on this file inherits whatever the shell had.
 
    Eight more retired scripts do NOT fit `Row` — each spawns its probe more
@@ -132,8 +132,8 @@ import string.{
 }
 import int
 import test.{
-  Expectation, expectAll, expectEach, expectEqual, expectOkThen,
-  expectTextContainsAll, fail
+  Expectation, expectEach, expectEqual, expectOkThen, expectTextContainsAll,
+  fail
 }
 import test_process.{
   boundedVerb, boundedVerbSeconds, medakaBin, medakaRoot, spawnTimeoutSeconds,

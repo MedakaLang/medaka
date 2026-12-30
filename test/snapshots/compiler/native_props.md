@@ -1,5 +1,5 @@
 # META
-source_lines=2528
+source_lines=2531
 stages=DESUGAR,MARK
 # SOURCE
 -- Native property runner.  It deliberately compiles one probe per target, then
@@ -16,10 +16,13 @@ import frontend.ast.{
 import frontend.desugar.{mapExpr}
 import tools.target_parse.{targetDesugared, targetPropLines}
 import driver.package_graph.{entryDirOf}
-import driver.build_cmd.{
-  makeTempDir, ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest,
-  cleanupTempDir, probeBuildPaths, BuildOptions(..), probeBuildOptions,
-  defaultMedakaRoot
+import driver.install_root.{installedRoot}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.build_request.{
+  probeBuildPaths, BuildOptions(..), probeBuildOptions
+}
+import driver.scratch_project.{
+  ScratchManifestError(..), ScratchProbe(..), scratchProbeManifest
 }
 import driver.loader.{
   findProjectRootOrSelf, importSpellingOf, readDeps, targetEntryRoots,
@@ -27,8 +30,8 @@ import driver.loader.{
 }
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys, omLookup}
 import support.util.{
-  envOr, initList, joinNl, joinWith, setRefName, splitNl, listLen,
-  preludeModuleId, reverseL, startsWith
+  initList, joinNl, joinWith, setRefName, splitNl, listLen, preludeModuleId,
+  reverseL, startsWith
 }
 import tools.doctest.{printedUnder}
 import string.{stripPrefix}
@@ -348,7 +351,7 @@ type ImportSpellings = OrdMap (Result String String)
 -- added roots and dependency names only add reasons to.
 probeImportSpellings : String -> List PlanModule -> <IO> ImportSpellings
 probeImportSpellings target modules =
-  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let stdlibDir = joinPath (installedRoot ()) "stdlib"
   let roots = targetSearchRoots stdlibDir target
   let home = entryDirOf stdlibDir target
   let deps = readDeps (canonicalOrSelf (findProjectRootOrSelf home))
@@ -2537,10 +2540,13 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetPropLines" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -2604,7 +2610,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PVar "xs0") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EVar "go") (EVar "rest")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EVar "go") (EVar "rest")))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeAlias false "ImportSpellings" () (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DTypeSig false "probeImportSpellings" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyCon "ImportSpellings")))))
-(DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
+(DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EVar "installedRoot") (ELit LUnit))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
 (DTypeSig false "isPathKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPathKey" ((PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (ELit (LString "/"))) (EVar "key"))))
 (DTypeSig false "ownerSpelling" (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
@@ -3116,10 +3122,13 @@ paramName (PropParam n _ _ _) = n
 (DUse false (UseGroup ("frontend" "desugar") ((mem "mapExpr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "targetDesugared" false) (mem "targetPropLines" false))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "entryDirOf" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "makeTempDir" false) (mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false) (mem "cleanupTempDir" false) (mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "scratch_dir") ((mem "makeTempDir" false) (mem "cleanupTempDir" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "probeBuildPaths" false) (mem "BuildOptions" true) (mem "probeBuildOptions" false))))
+(DUse false (UseGroup ("driver" "scratch_project") ((mem "ScratchManifestError" true) (mem "ScratchProbe" true) (mem "scratchProbeManifest" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "findProjectRootOrSelf" false) (mem "importSpellingOf" false) (mem "readDeps" false) (mem "targetEntryRoots" false) (mem "targetSearchRoots" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
+(DUse false (UseGroup ("support" "util") ((mem "initList" false) (mem "joinNl" false) (mem "joinWith" false) (mem "setRefName" false) (mem "splitNl" false) (mem "listLen" false) (mem "preludeModuleId" false) (mem "reverseL" false) (mem "startsWith" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "printedUnder" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -3183,7 +3192,7 @@ paramName (PropParam n _ _ _) = n
 (DFunDef false "plannedOutcomes" ((PVar "env") (PVar "spellings") (PVar "modules") (PVar "xs0") (PVar "requests")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "d" (PCon "DProp" PWild PWild PWild PWild PWild)) (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "propName") (EVar "d"))) (EVar "requests")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "r")) () (EMatch (EApp (EApp (EVar "runtimePropParams") (EVar "modules")) (EApp (EVar "propName") (EVar "d"))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (ELit (LString "property declaration was absent from the elaborated module"))) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PVar "ps")) () (EMatch (EApp (EApp (EApp (EApp (EVar "planParameters") (EVar "env")) (EApp (EVar "propName") (EVar "d"))) (EVar "ps")) (EListLit)) (arm (PCon "Ok" (PVar "plans")) () (EMatch (EApp (EApp (EApp (EVar "unimportableOwner") (EVar "spellings")) (EVar "modules")) (EApp (EApp (EVar "sharedGraph") (EVar "env")) (EListLit (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans"))))) (arm (PCon "None") () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeRunnable") (EVar "d")) (EVar "r")) (EVar "plans")) (EApp (EVar "go") (EVar "rest")))) (arm (PCon "Some" (PTuple (PVar "owner") (PVar "why"))) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EApp (EVar "unimportableOwnerMessage") (EVar "owner")) (EVar "why"))) (EApp (EVar "go") (EVar "rest")))))) (arm (PCon "Err" (PVar "e")) () (EBinOp "::" (EApp (EApp (EApp (EVar "NativeCapability") (EVar "d")) (EVar "r")) (EApp (EVar "planErrorText") (EVar "e"))) (EApp (EVar "go") (EVar "rest")))))))))) (clause ((PCons PWild (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeAlias false "ImportSpellings" () (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String"))))
 (DTypeSig false "probeImportSpellings" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "PlanModule")) (TyEffect ("IO") None (TyCon "ImportSpellings")))))
-(DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
+(DFunDef false "probeImportSpellings" ((PVar "target") (PVar "modules")) (EBlock (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EApp (EVar "installedRoot") (ELit LUnit))) (ELit (LString "stdlib")))) (DoLet false false (PVar "roots") (EApp (EApp (EVar "targetSearchRoots") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "home") (EApp (EApp (EVar "entryDirOf") (EVar "stdlibDir")) (EVar "target"))) (DoLet false false (PVar "deps") (EApp (EVar "readDeps") (EApp (EVar "canonicalOrSelf") (EApp (EVar "findProjectRootOrSelf") (EVar "home"))))) (DoExpr (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "spellings") (PCon "PlanModule" (PVar "name") PWild PWild)) (EIf (EApp (EVar "isPathKey") (EVar "name")) (EApp (EApp (EApp (EVar "omInsert") (EVar "name")) (EApp (EApp (EApp (EVar "importSpellingOf") (EVar "deps")) (EVar "roots")) (EVar "name"))) (EVar "spellings")) (EVar "spellings")))) (EVar "omEmpty")) (EVar "modules")))))
 (DTypeSig false "isPathKey" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isPathKey" ((PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EVar "stripPrefix") (ELit (LString "/"))) (EVar "key"))))
 (DTypeSig false "ownerSpelling" (TyFun (TyCon "ImportSpellings") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))

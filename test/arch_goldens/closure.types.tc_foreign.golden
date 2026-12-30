@@ -24,7 +24,6 @@ types.effect_invocation
 types.effect_param_decode
 types.effect_rows
 types.effect_solver
-types.effect_values
 types.evidence
 types.evidence_complete
 types.evidence_coverage
@@ -42,14 +41,11 @@ types.runtime_types
 types.scopes
 types.solver_contract
 types.stored_reads
-types.target_profile
-types.tc_decls_types
-types.tc_decls_variance
+types.tc_decls_alias
 types.tc_diag
 types.tc_diag_text
 types.tc_env
 types.tc_mono
 types.tc_state
 types.tc_types
-types.tc_unify
 types.type_spelling

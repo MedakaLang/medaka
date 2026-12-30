@@ -87,7 +87,7 @@ class SchemaTests(unittest.TestCase):
         self.assertIn('impl Describe String where', tasks['dispatch']['files']['main.mdk'])
         repo = HERE.parents[1]
         self.assertIn('export import core.{Filterable, filter, filterMap}', (repo / 'stdlib/list.mdk').read_text())
-        self.assertIn('MEDAKA_STRICT', (repo / 'compiler/driver/medaka_cli.mdk').read_text())
+        self.assertIn('MEDAKA_STRICT', (repo / 'compiler/driver/staleness_guard.mdk').read_text())
 
     def test_materialization_only_exposes_inputs(self):
         for task in self.tasks:

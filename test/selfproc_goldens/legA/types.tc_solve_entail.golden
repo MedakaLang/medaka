@@ -10,7 +10,7 @@ binopBuiltinHead : String -> String -> Bool
 binopPrimitiveHead : String -> Bool
 bucketArgsMatch : List ImplRow -> List Mono -> Bool
 builtinOperandHead : Bool -> SiteKind -> String -> Mono -> Option String
-candsOneIface : List KeyEntry -> Option String
+candsOneIface : List ImplRow -> Option String
 committedSuperRoute : SiteCtx -> String -> ScopeId -> IfaceRef -> ReqWalk -> List Mono -> Route
 concreteReqMatchByIface : HeadUse -> SiteCtx -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
 determinedEntryAnswers : IfaceRef -> List Mono -> (ImplRow, List Mono) -> Bool
@@ -24,10 +24,10 @@ entailFallback : SiteCtx -> String -> ScopeId -> Mono -> EntailKind -> Route
 entailInst : SiteCtx -> String -> Mono -> String -> ScopeId -> String -> EntailKind -> (Route, List Route)
 entailOpenHead : SiteCtx -> String -> Option ClassPredicate -> String -> ScopeId -> EntailKind -> Option (Route, List Route)
 enteredGoalKey : ReqWalk -> String
-entryCovers : KeyEntry -> KeyEntry -> Bool
-entryCoversAllOthers : KeyEntry -> List KeyEntry -> Bool
+entryCovers : ImplRow -> ImplRow -> Bool
+entryCoversAllOthers : ImplRow -> List ImplRow -> Bool
 findMatchingImplReqsU : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> Option (List (String, Mono), List Require)
-findMostSpecificEntry : List KeyEntry -> List KeyEntry -> Option KeyEntry
+findMostSpecificEntry : List ImplRow -> List ImplRow -> Option ImplRow
 firstMeeting : GoalsMet -> Int -> IfaceRef -> List Mono -> Bool
 firstReqMatch : HeadUse -> SiteCtx -> IfaceRef -> List ImplRow -> List Mono -> Option (List (String, Mono), List Require)
 freshRowHeads : ModuleCtx -> ImplRow -> List Mono
@@ -67,22 +67,22 @@ noteInner : SiteCtx -> Inner -> Unit
 noteInnerRoute : SiteCtx -> Route -> Route
 noteNumericEntailment : SiteCtx -> EntailKind -> ScopeId -> Option IfaceRef -> Route -> List Route -> Unit
 noteNumericPredicateTrace : GraphCtx -> NumericPredicateTraceStage -> ClassPredicate -> ScopeId -> Option Loc -> Option IfaceRef -> Option Route -> List Route -> Unit
-noteSelection : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEntry -> Option KeyEntry -> Unit
+noteSelection : SiteCtx -> Option IfaceRef -> List Mono -> List ImplRow -> Option ImplRow -> Unit
 occurrenceGoalOf : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option ClassPredicate
 occurrenceParamMonos : ModuleCtx -> String -> Mono -> List (String, Mono) -> Option (List Mono)
 occurrenceVector : ModuleCtx -> String -> Mono -> Mono -> List (String, Mono) -> List Mono
 openIndexIds : List Mono -> List Int
 openRowReqMatch : ModuleCtx -> List Mono -> ImplRow -> Option (List (String, Mono), List Require)
 paramMonoOf : List (String, Mono) -> String -> Mono
-pickMostSpecificEntry : SiteCtx -> ImplEnv -> Option IfaceRef -> List Mono -> List KeyEntry -> Option KeyEntry
+pickMostSpecificEntry : SiteCtx -> Option IfaceRef -> List Mono -> List ImplRow -> Option ImplRow
 positionBindings : List Ty -> List Mono -> List (String, Mono) -> Option (List (String, Mono))
 predicateScalarRoute : String -> Mono -> Option Route
 repeatedBindings : List (String, Mono) -> List (String, Mono) -> List (Mono, Mono)
-reportAmbiguousOverlap : SiteCtx -> List Mono -> List KeyEntry -> Unit
+reportAmbiguousOverlap : SiteCtx -> List Mono -> List ImplRow -> Unit
 reportHeadDiffers : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
 reportHeadQualifiers : SiteCtx -> IfaceRef -> List Ty -> List (String, Mono) -> List Mono -> Unit
 reportHeadRowsDiffer : SiteCtx -> IfaceRef -> List Ty -> List Mono -> Unit
-reportOverlapForIface : SiteCtx -> String -> List Mono -> List KeyEntry -> Unit
+reportOverlapForIface : SiteCtx -> String -> List Mono -> List ImplRow -> Unit
 reqWalkEnter : ReqWalk -> IfaceRef -> List Mono -> ReqStep
 reqWalkGoals : ReqWalk -> List (IfaceRef, List Mono)
 reqWalkMemo : ReqWalk -> WalkMemo

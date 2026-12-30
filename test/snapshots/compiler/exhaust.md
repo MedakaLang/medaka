@@ -1,5 +1,5 @@
 # META
-source_lines=1845
+source_lines=1841
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted exhaust stage — standalone
@@ -18,6 +18,7 @@ stages=DESUGAR,MARK
 import support.diag_codes.{DiagCode(..)}
 import frontend.exhaust_search.{Search, newSearch, searchSpent, searchUseful}
 import support.stage_count.{stageBump}
+import char.{isDigit}
 import map as Map
 import frontend.ast.{
   patHasOr,
@@ -129,12 +130,9 @@ parseDigitsGo cs i0 end acc0 seen0 = go i0 acc0 seen0
   where
     go i acc seen
       | i >= end = if seen then Some acc else None
-      | isDigitC (arrayGetUnsafe i cs) =
+      | isDigit (arrayGetUnsafe i cs) =
         go (i + 1) (acc * 10 + digitVal (arrayGetUnsafe i cs)) True
       | otherwise = None
-
-isDigitC : Char -> Bool
-isDigitC c = c >= '0' && c <= '9'
 
 digitVal : Char -> Int
 digitVal c = charCode c - charCode '0'
@@ -372,11 +370,9 @@ oracleForPats oracle pats =
 oracleMap : List (String, a) -> OrdMap a
 oracleMap pairs = omFromPairs (reverseL pairs) omEmpty
 
--- ⚠️ `OriginBuiltin`, not `OriginUnresolved`, and it is REQUIRED rather than
--- cosmetic: `headTyconMono` already mints `TkIdent (Ident NsType IdentBuiltin
--- …)` for `Bool`/`List`/`Unit`, and `tabKeyEq` never equates a `TkBare` row
--- with a `TkIdent` lookup — so a bare builtin row would MISS on every
--- builtin-typed match and silently suppress its warning.
+-- `OriginBuiltin` because the head of a scrutinee of one of these types carries that
+-- identity (`headTyconMono`), and `tabKeyEq` never matches an identity with a bare
+-- name: a row without it would be missed and its warning lost.
 builtinTypeCtors : List (TabKey, List String)
 builtinTypeCtors = [
   (tabKeyOf NsType OriginBuiltin "Bool", ["True", "False"]),
@@ -1852,6 +1848,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "exhaust_search") ((mem "Search" false) (mem "newSearch" false) (mem "searchSpent" false) (mem "searchUseful" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patLoc" false) (mem "orElseLoc" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false) (mem "updateAt" false) (mem "zipWith" false))))
@@ -1870,9 +1867,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "parseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "parseDigits" ((PVar "cs") (PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "parseDigitsGo") (EVar "cs")) (EVar "start")) (EVar "end")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "parseDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
-(DTypeSig false "isDigitC" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isDigitC" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
+(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
 (DTypeSig false "digitVal" (TyFun (TyCon "Char") (TyCon "Int")))
 (DFunDef false "digitVal" ((PVar "c")) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))))
 (DTypeSig true "ctorKey" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))
@@ -2432,6 +2427,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("frontend" "exhaust_search") ((mem "Search" false) (mem "newSearch" false) (mem "searchSpent" false) (mem "searchUseful" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageBump" false))))
+(DUse false (UseGroup ("char") ((mem "isDigit" false))))
 (DUse false (UseAlias ("map") "Map"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "patHasOr" false) (mem "patLoc" false) (mem "orElseLoc" false) (mem "variantName" false) (mem "variantArity" false) (mem "fieldName" false) (mem "Lit" true) (mem "Loc" false) (mem "Ty" true) (mem "Constraint" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "InterpPart" true) (mem "GuardArm" true) (mem "FieldAssign" true) (mem "Section" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "UseMember" true) (mem "UsePath" true) (mem "PropParam" true) (mem "MethodDefault" true) (mem "IfaceMethod" true) (mem "Super" true) (mem "Require" true) (mem "ImplMethod" true) (mem "DataVis" true) (mem "Field" true) (mem "ConPayload" true) (mem "Variant" true) (mem "Decl" true) (mem "bareDecl" false) (mem "Ns" true) (mem "TyConOrigin" true) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "identityName" false) (mem "ifaceIdentity" false) (mem "guardMissName" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "indexed" false) (mem "last" false) (mem "replicate" false) (mem "reverse" false) (mem "take" false) (mem "updateAt" false) (mem "zipWith" false))))
@@ -2450,9 +2446,7 @@ exhaustToLines prog = exhaustToLinesWith otherwiseUnbound prog prog
 (DTypeSig false "parseDigits" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "Int"))))))
 (DFunDef false "parseDigits" ((PVar "cs") (PVar "start") (PVar "end")) (EApp (EApp (EApp (EApp (EApp (EVar "parseDigitsGo") (EVar "cs")) (EVar "start")) (EVar "end")) (ELit (LInt 0))) (EVar "False")))
 (DTypeSig false "parseDigitsGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Bool") (TyApp (TyCon "Option") (TyCon "Int"))))))))
-(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigitC") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
-(DTypeSig false "isDigitC" (TyFun (TyCon "Char") (TyCon "Bool")))
-(DFunDef false "isDigitC" ((PVar "c")) (EBinOp "&&" (EBinOp ">=" (EVar "c") (ELit (LChar "0"))) (EBinOp "<=" (EVar "c") (ELit (LChar "9")))))
+(DFunDef false "parseDigitsGo" ((PVar "cs") (PVar "i0") (PVar "end") (PVar "acc0") (PVar "seen0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc") (PVar "seen")) (EIf (EBinOp ">=" (EVar "i") (EVar "end")) (EIf (EVar "seen") (EApp (EVar "Some") (EVar "acc")) (EVar "None")) (EIf (EApp (EVar "isDigit") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))) (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EBinOp "+" (EBinOp "*" (EVar "acc") (ELit (LInt 10))) (EApp (EVar "digitVal") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "cs"))))) (EVar "True")) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0")) (EVar "seen0"))))
 (DTypeSig false "digitVal" (TyFun (TyCon "Char") (TyCon "Int")))
 (DFunDef false "digitVal" ((PVar "c")) (EBinOp "-" (EApp (EVar "charCode") (EVar "c")) (EApp (EVar "charCode") (ELit (LChar "0")))))
 (DTypeSig true "ctorKey" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "String"))))

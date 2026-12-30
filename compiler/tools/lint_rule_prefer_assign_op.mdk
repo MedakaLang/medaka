@@ -65,37 +65,17 @@ rule =
     ruleForPreferAssign
     None
 
--- Two spellings of one smell, both left over from before the `:=` operator landed
--- (P0-5, `31f4ea80` — the sugar arrived but its ~740 existing call sites were
--- never migrated):
+-- Two spellings of one write:
 --
 --   setRef r v        →  r := v
---   let _ = r := v    →  r := v      (a write IS a statement; it needs no binding)
+--   let _ = r := v    →  r := v      (a write is a statement; it needs no binding)
 --
--- The two halves have DIFFERENT equivalence arguments — do not collapse them into
--- one claim:
---
---   * `setRef r v` → `r := v` is IR-identical up to the callee's spelling.  `:=`
---     is pure surface sugar that `rewriteSugar` (`frontend/desugar.mdk`) lowers
---     to the same extern under its generated name (`setRefName`) before
---     typecheck runs, so the Core IR differs only in that name.
---
---   * `let _ = w` → `w` genuinely CHANGES the Core IR: `CSLet false PWild w`
---     becomes `CSExpr w`.  It is still semantics-preserving, but by argument
---     rather than by identity:
---       - NON-TAIL, the two `emitBlock` arms in `backend/llvm_emit.mdk` are
---         literally the same two lines (`let _ = emitExpr …` then recurse), so
---         emission is unchanged.
---       - TAIL, a block yields its last statement's value, and a trailing `CSLet`
---         yields Unit.  This is why the collapse is guarded to a `:=` RHS
---         SPECIFICALLY: `setRef : Ref a -> a -> Unit`, so the write yields Unit
---         either way.  The guard is load-bearing for tail position, NOT defensive
---         narrowing — widening this rule to `let _ = <any expr>` would change a
---         block's result type wherever that expr is not Unit.
---
--- (Tail position additionally sidesteps #1741 — a trailing `let` currently cannot
--- be BUILT at all, `E-PANIC: empty block`. That is a bug this rule happens to route
--- around, not a reason this rule is correct.)
+-- The two are equivalent for different reasons.  `:=` is lowered to `setRef` by
+-- `rewriteSugar` (`frontend/desugar.mdk`), so the first pair is one program.  The
+-- second drops a binding: inside a block both forms run the write and go on, and at
+-- its end the block yields Unit either way, since a write does.  That holds for a
+-- `:=` on the right side alone: `let _ = e` for another `e` may change the type of
+-- the block.
 --
 -- Fires ONLY on a SATURATED two-argument `setRef`.  A bare `setRef` passed as a
 -- value, or a partially-applied `setRef r`, has NO `:=` spelling — the operator is

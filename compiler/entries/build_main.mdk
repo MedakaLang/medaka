@@ -13,13 +13,12 @@
 -- from the environment (the gate script sets them).  Output defaults to the
 -- input's basename sans .mdk.
 
-import driver.build_cmd.{
-  BuildTarget(..),
-  BuildPaths(..),
-  defaultBuildOptions,
-  runBuild,
-  ppBuildReport,
+import driver.build_cmd.{runBuild}
+import driver.build_report.{ppBuildReport}
+import driver.build_request.{
+  BuildTarget(..), BuildPaths(..), defaultBuildOptions
 }
+import driver.clang_flags.{buildCc}
 import support.util.{envOr, reverseL}
 import support.path.{baseOf, chopExt}
 
@@ -35,7 +34,7 @@ main = match parseArgs (args ())
     else
       let root = envOr "MEDAKA_ROOT" "."
       let medaka = envOr "MEDAKA" "medaka"
-      let cc = envOr "CC" "clang"
+      let cc = buildCc ()
       let inputAbs = absPath root input
       let outPath = match outOpt
         Some o => o

@@ -18,11 +18,11 @@ import types.effect_domain.{Param}
 import types.capability_manifest.{EntryKey}
 import types.program_facts.{factsOfChecked, withSibling}
 import types.publish.{TcReport(..)}
-import driver.diagnostics.{
-  FrontOutput(..), Diag, Severity(..), readFileSafe, mainEntryError,
-  ppMainEntryError, renderTripleWarnings, flushRunEnvelope,
-  peekRunEnvelopeFields, mkDiag
-}
+import driver.diagnostics.{FrontOutput(..), Diag, Severity(..), mkDiag}
+import driver.diag_text.{readFileSafe}
+import driver.run_envelope.{flushRunEnvelope, peekRunEnvelopeFields}
+import driver.diag_report.{renderTripleWarnings}
+import driver.main_shape.{mainEntryError, ppMainEntryError}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{stageReport}
 import frontend.ast.{Decl, SiblingPair}
@@ -213,7 +213,11 @@ finishRun options program entry warnings abort abortJson postPerf =
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfChecked" false) (mem "withSibling" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "renderTripleWarnings" false))))
+(DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageReport" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))
@@ -242,7 +246,11 @@ finishRun options program entry warnings abort abortJson postPerf =
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "EntryKey" false))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "factsOfChecked" false) (mem "withSibling" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcReport" true))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "readFileSafe" false) (mem "mainEntryError" false) (mem "ppMainEntryError" false) (mem "renderTripleWarnings" false) (mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "FrontOutput" true) (mem "Diag" false) (mem "Severity" true) (mem "mkDiag" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "flushRunEnvelope" false) (mem "peekRunEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "renderTripleWarnings" false))))
+(DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageReport" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "SiblingPair" false))))

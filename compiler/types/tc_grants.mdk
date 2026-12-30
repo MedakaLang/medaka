@@ -170,7 +170,6 @@ grantNameIn env n
 -- A scheme's quantified authorities in grant order: first occurrence in the
 -- type read left to right (an arrow's domain, its row, its result), so a
 -- scheme and every copy of it list them alike whatever ids they carry.
-export
 authGrantOrder : Scheme -> List Int
 authGrantOrder (Forall _ _ [] _ _ _) = []
 authGrantOrder (Forall _ _ avars _ force body) =
@@ -193,7 +192,6 @@ grantOrder scheme =
 -- order the type is read.  A body holds a bound of the label beside the variable
 -- only inside a row that covers both, so these are all a binding of the scheme can
 -- need (EFFECTS-SEMANTICS §2.3).
-export
 tailGrantPairs : Scheme -> List (Ref Effvar, String)
 tailGrantPairs (Forall _ [] _ _ _ _) = []
 tailGrantPairs (Forall _ evars _ _ _ body) =
@@ -575,7 +573,6 @@ firstSpanBelow e =
       e
   found.value
 
-export
 fileBoundSite : String -> Loc -> String
 -- Parsed locations may have an empty file field; the module keeps equal
 -- source spans in different modules from sharing a bound.
@@ -1037,7 +1034,6 @@ recordCallBoundAt mctx scope callee row =
 -- its shape from the value met at it, as `push`'s `a` does in
 -- `push (f x) rest`, so it is an arrow only when that value's type is one or
 -- is itself still a variable.
-export
 mayBeFunction : Mono -> Bool
 mayBeFunction t = match normalize t
   TFun _ _ _ => True

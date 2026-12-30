@@ -19,7 +19,6 @@ dotContinuesAccess : Array Char -> Int -> Int -> Bool
 emit : ScanCursor -> Int -> Int -> LexFrame -> Token -> Int -> Int -> RawTok
 emitOne : ScanCursor -> RawTok -> Int -> Int -> LexFrame -> RawTok
 expEnd : Array Char -> Int -> Int -> Int
-floatIsFinite : Float -> Bool
 floatTok : ScanCursor -> Array Char -> Int -> Int -> Int -> Int -> LexFrame -> RawTok
 floatTokEnd : ScanCursor -> Array Char -> Int -> Int -> Int -> LexFrame -> RawTok
 gluedNumberTok : ScanCursor -> Array Char -> Int -> Int -> Int -> RawTok

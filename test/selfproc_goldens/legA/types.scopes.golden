@@ -2,17 +2,12 @@ binderAt : ScopeId -> Int -> EvidenceBinderId
 binderScope : EvidenceBinderId -> ScopeId
 captureScopeCursor : ScopeCursor -> ScopeId
 closeScopeCursor : ScopeStore -> ScopeCursor -> ScopeCursor
-declarationScope : ScopeStore -> ScopeId -> ScopeId
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity
 freshScope : ScopeStore -> Option ScopeId -> Int -> String -> ScopeOwner -> ScopeId
 freshScopeStore : Unit -> ScopeStore
-givenVisibleFrom : ScopeStore -> ScopeId -> ScopeId -> Bool
 openScopeCursor : ScopeId -> ScopeCursor
 ordinalOnChain : Int -> List Int -> Bool
 scopeFrame : ScopeStore -> ScopeId -> ScopeFrame
-scopeFrameStats : ScopeStore -> (Int, Int)
 scopeOrdinal : ScopeId -> Int
-scopeOwnerLabel : ScopeOwner -> String
-scopeTraceContext : ScopeStore -> ScopeId -> (String, String)
 visibleChain : ScopeStore -> ScopeId -> List Int
 visibleOnChain : List Int -> ScopeId -> Bool

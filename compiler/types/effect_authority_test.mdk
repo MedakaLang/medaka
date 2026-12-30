@@ -27,14 +27,17 @@ import types.repr.{Scheme(..), ppScheme}
 import frontend.ast.{Loc(..)}
 import types.effect_authority.{
   Authority(..), Authvar(..), plainBinder, boundAuthvar, authBeyond, authSub,
-  authJoin, renderAuthority, authSplit, authExtend, authAppend, authIsTop,
-  authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar,
+  authJoin, renderAuthorityWith, authvarDefaultName, authSplit, authExtend,
+  authIsTop, authPatternClose, authIsPattern, authNorm, authOrder, linkAuthvar,
   authDomainTop
 }
 import types.effect_domain.{Param(..), domainKey}
 import support.util.{contains, lookupAssoc, anyList, listLen}
 import tools.fmt.{formatSource}
 import string as S
+
+renderAuthority : Authority -> String
+renderAuthority a = renderAuthorityWith authvarDefaultName a
 
 -- A prefix-domain label with a named-authority extern and a set-domain
 -- label beside it, so the two domains can be crossed.
@@ -430,7 +433,6 @@ test "a pattern-ranging variable is a fixed point of extension" =
   let exact = AConst (PPrefix (Some "data/app.db"))
   expectAll [
     expectEqual " k" (renderAuthority (authExtend k)),
-    expectEqual " k" (renderAuthority (authAppend "/x" k)),
     expectTrue (authIsTop (authExtend j)),
     expectEqual " \"data/app.db*\"" (renderAuthority (authPatternClose exact)),
     expectEqual
@@ -488,7 +490,6 @@ test "the Product tuple algebra" =
       expectEqual 1 (listLen (authSplit u (tuple h m))),
       -- a variable may stand for an exact element: any suffix leaves it
       expectTrue (authIsTop (authExtend h)),
-      expectTrue (authIsTop (authAppend "/x" h)),
       expectTrue (authIsTop (authExtend m)),
     ]
 

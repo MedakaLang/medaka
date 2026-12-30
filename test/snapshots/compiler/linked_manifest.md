@@ -9,7 +9,7 @@ stages=DESUGAR,MARK
 -- the one `--target` names.  Under a profile of another backend the program
 -- is linked with nothing, so the manifest names none, and a note says what a
 -- native build of the same file would link.
-import driver.build_cmd.{linkedLibraries}
+import driver.link_inputs.{linkedLibraries}
 import driver.link_libraries.{ForeignLib(..)}
 import tools.check_policy.{EntryAnalysis(..), LinkedLibrary(..), linkedRemarks}
 import types.target_profile.{
@@ -67,7 +67,7 @@ nativeOnly : LinkedLibrary -> String
 nativeOnly lib = "`\{lib.llName}` (\{lib.llManifest}:\{intToString lib.llLine})"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "linkedLibraries" false))))
+(DUse false (UseGroup ("driver" "link_inputs") ((mem "linkedLibraries" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" true) (mem "LinkedLibrary" true) (mem "linkedRemarks" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))
@@ -85,7 +85,7 @@ nativeOnly lib = "`\{lib.llName}` (\{lib.llManifest}:\{intToString lib.llLine})"
 (DFunDef false "nativeOnly" ((PVar "lib")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "`")) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llName"))) (ELit (LString "` ("))) (EApp (EVar "$core.display") (EFieldAccess (EVar "lib") "llManifest"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EFieldAccess (EVar "lib") "llLine")))) (ELit (LString ")"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "linkedLibraries" false))))
+(DUse false (UseGroup ("driver" "link_inputs") ((mem "linkedLibraries" false))))
 (DUse false (UseGroup ("driver" "link_libraries") ((mem "ForeignLib" true))))
 (DUse false (UseGroup ("tools" "check_policy") ((mem "EntryAnalysis" true) (mem "LinkedLibrary" true) (mem "linkedRemarks" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "Backend" true) (mem "profileBackend" false) (mem "profileName" false) (mem "selectedProfile" false))))

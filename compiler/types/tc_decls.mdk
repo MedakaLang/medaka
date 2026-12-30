@@ -21,40 +21,20 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_kinds.{
+  kindScopeOf, reportWrittenKinds, recoveredVariants, recoveredScope
+}
+import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  ClassEnv(..),
-  AliasTable,
-  methodPredicateSlotsFor,
-  OverlayHit(..),
-  PredicateSlotArgs(..),
-  AliasDecl(..),
-  BuiltinClass(..),
-  BuiltinClasses(..),
-  DataEnv(..),
-  DataTypeDecl(..),
-  DeclEnvAcc(..),
-  DeclEnvs(..),
-  DeclEnvSeedAcc(..),
-  Kind(..),
-  Polarity(..),
-  PolarityTable,
-  MethodPredicateSlot(..),
-  MethodPredicateTemplate(..),
-  MethodSchemeRow(..),
-  NumAnchorTestObservation(..),
-  PredicateSlot(..),
-  SigVars(..),
-  DeclEnvModule,
-  DriveInputs(..),
-  ExportBinding(..),
-  GraphCtx,
-  ModuleBindings(..),
-  ModuleCtx,
-  RecordInfo(..),
-  ScopeAnswers(..),
-  TcEnv,
-  driveScopeAnswers,
+  ClassEnv(..), AliasTable, methodPredicateSlotsFor, OverlayHit(..),
+  PredicateSlotArgs(..), AliasDecl(..), BuiltinClass(..), BuiltinClasses(..),
+  DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..), DeclEnvs(..),
+  DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
+  MethodPredicateSlot(..), MethodPredicateTemplate(..), MethodSchemeRow(..),
+  PredicateSlot(..), SigVars(..), DeclEnvModule, DriveInputs(..),
+  ExportBinding(..), GraphCtx, ModuleBindings(..), ModuleCtx, RecordInfo(..),
+  ScopeAnswers(..), TcEnv, driveScopeAnswers
 }
 import types.tc_mono.{
   applyParams,
@@ -66,7 +46,6 @@ import types.tc_mono.{
   foldrFun,
   isUnboundTvar,
   monoTyvarId,
-  schemeBodyOf,
   schemeIds,
   sourcesBeside,
   boundsOf,
@@ -74,14 +53,7 @@ import types.tc_mono.{
   tyAppSpine,
   tyVarNames,
 }
-import types.tc_state.{
-  carryModuleCtx,
-  emptyBuiltinClasses,
-  envAt,
-  envAtIfSome,
-  freshSubRecordsOf,
-  mctxAtIfSome,
-}
+import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
 import types.tc_env.{
   ifaceTabKey,
   aliasRow,
@@ -160,38 +132,13 @@ import types.tc_decls_variance.{
   variantPayload,
 }
 import types.tc_decls_types.{
-  atomsOfWritten,
-  authArgBindersIn,
-  authorityBinderBound,
-  authorityNamesWritten,
-  binderDomainsIn,
-  writtenBinderBounds,
-  bindingForceFromAst,
-  fromAstTypeE,
-  namedArgTypes,
-  namedAtomBinders,
-  patternSlotNamesIn,
-  payloadTypesE,
-  qualifiedKindScope,
-  recFieldMono,
-  checkBinderDomains,
-  reportBinderDomains,
-  reportUnboundAuthorityNames,
-  reportUnboundAuthorityNamesIn,
-  rowArgNames,
-  sigConstraintsOf,
-  signatureSpine,
-  rowArgNamesIn,
-  sigVarsWithAuths,
-  typeHeadsOf,
-  aliasExpansion,
-  atomUnplaced,
-  writtenBindingForce,
-  kindScopeOf,
-  recoveredScope,
-  recoveredVariants,
-  reportMixedVariables,
-  reportWrittenKinds,
+  atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
+  binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
+  namedArgTypes, namedAtomBinders, patternSlotNamesIn, payloadTypesE,
+  qualifiedKindScope, recFieldMono, checkBinderDomains, reportBinderDomains,
+  reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
+  sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
+  writtenBindingForce, reportMixedVariables
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
@@ -238,7 +185,7 @@ import frontend.ast.{
   tabKeyName,
 }
 import types.publish.{methodContextKey}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), ppMono, ppTy}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -275,7 +222,7 @@ import frontend.visibility.{
   ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
   directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
 }
-import frontend.resolve.{stampGraphTyOrigins}
+import frontend.resolve_origins.{stampGraphTyOrigins}
 import map.{Map}
 import map as IdMap
 
@@ -440,9 +387,7 @@ decideIfaceCycles env =
 
 -- The kind entries of row [m] that a reader at ordinal [cur] may see — the exact
 -- peer of `declEnvRowVisible` one projection over, and composed from the same two
--- predicates rather than from an open-coded `<=` (see `declEnvVisibleTo`'s
--- note: an open-coded comparison here would be invisible to any future re-scoping
--- of the name axis, exactly as it would have been to A-3.6's had it landed here).
+-- predicates.
 -- The own-row arm is unfiltered because a module's own kinds are: `registerData`'s
 -- `DData` arm calls `recordParamKinds` regardless of `dataVis`.
 -- [known] is every earlier row's visible entries, which an own head can pass a
@@ -668,9 +613,7 @@ declEnvVariantOwnerModules mid ((Variant cn (ConNamed _ _)) :: rest) acc =
 declEnvVariantOwnerModules mid (_ :: rest) acc =
   declEnvVariantOwnerModules mid rest acc
 
--- The ONE call site of the two seeds, so a future third table cannot be added on
--- one side only — the same "one body per direction" property `loadDataUniverse`
--- was factored for, which is what these two lines LEFT.
+-- The one call site of the two seeds, so that a third table goes on both sides.
 --
 -- Keyed by the loader MODULE ID, the same string `buildDeclEnvs` stamped the chain
 -- under, so no ordinal arithmetic happens at the read.  The prelude is a row like
@@ -678,27 +621,16 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- agree.
 --
 -- A miss yields the empty seed, and the two halves then fail in opposite
--- DIRECTIONS.  Do not read this as one fail-CLOSED story — an earlier version of
--- this comment did, and it contradicted this same PR's own analysis two functions
--- up:
+-- directions:
 --   * OWNERS — fail-CLOSED, loud.  Zero owners makes `resolveFieldByOwners` take its
 --     `[]` arm, `undeclaredFieldMsg`, exit 1.  A reader with an unknown id LOSES
 --     cross-module owners and REJECTS; it cannot silently accept.
 --   * KINDS — fail-SILENT.  A missing param-kind entry makes `fromAstTypeApp` fall
 --     to `appFallback` instead of `foldAppKinds`, so a written row in a `KRow` slot
---     elaborates as an ordinary TYPE and the effect is erased at exit 0.  That is
---     #1069, the silent face of #804/#1028, and the opaque-export row-kind import fixture's
---     own header calls it out.
+--     elaborates as an ordinary type and the effect is erased at exit 0.
 --
--- The silent direction is new here, and saying so is the point of this note.
--- Before A-3.2b, `loadDataUniverse` copied the kind universe with no key at all, so
--- an unknown `mid` could not lose kinds — there was nothing to miss.  This unit
--- converted a key-free copy into a keyed lookup whose miss is `[]`.  The
--- REACHABILITY of an unknown `mid` is SUSPECTED-UNPROVEN in both directions
--- (nobody has constructed one, and the identical `declEnvsOrdOf` → `-1` dependency
--- already gates #1553's shipped ctor overlay, so the exposure is shared rather than
--- created here) — but the exposure's SEVERITY on the kind half is not the same as
--- the owner half's, and a future reader must not infer "loud" from this site.
+-- No program is known to give an unknown [mid].  If one did, the owner half would report
+-- it and the kind half would not.
 --
 -- The last two lines are #1597's half and they are not A THIRD SEED.  They do not
 -- change WHAT is in `fieldOwnersRef`; they hand `fieldOwnerNames` the two facts it
@@ -915,7 +847,6 @@ constraintVarNamesTy (TyConstrained cs t) =
 constraintVarNamesTy (TyEffect _ _ t) = constraintVarNamesTy t
 constraintVarNamesTy _ = []
 
-export
 constraintArgVarNames : Constraint -> List String
 constraintArgVarNames (Constraint { constraintArgs = tys }) =
   flatMap tyVarNames tys
@@ -1354,7 +1285,6 @@ binderIsPattern gctx domains pats n = match lookupAssoc n domains
   Some None => False
   None => contains n pats
 
-export
 dedupBinders : List (String, Param) ->
   List (String, Param) ->
   List (String, Param)
@@ -1717,11 +1647,8 @@ registerVariants o env name params anns written binders =
     variants
     (padCtorBinders variants binders)
 
--- The sole place that adds an entry to `dataParamKindsRef`.  (It is not the ref's only
--- writer: `declEnvSeedDataUniverse` replaces the whole list with stage K's projection at
--- the reading module's ordinal — it was `loadDataUniverse` copying a `GraphCtx.crossRun`
--- accumulator until A-3.2b — and `freshModuleCtx` re-inits it to `[]`.  Those set
--- the TABLE; this is the only thing that registers a TYPE.)  Prepends, so a later
+-- The sole place that registers a type in `dataParamKindsRef`; `declEnvSeedDataUniverse`
+-- and `freshModuleCtx` replace the whole table.  Prepends, so a later
 -- registration shadows an earlier one
 -- under `lookupAssoc`'s first-match — the module's own decls are registered as a FRONT
 -- overlay over the data universe and therefore win, which is the ordering every reader
@@ -2036,7 +1963,6 @@ export
 constraintIface : Constraint -> String
 constraintIface (Constraint { constraintHead = n }) = n
 
-export
 constraintVarNames : Constraint -> List String
 constraintVarNames (Constraint { constraintArgs = args }) =
   flatMap tyVarNames args
@@ -2227,19 +2153,11 @@ methodInterfacePredicateTemplate (param :: rest) tvs =
 
 -- ── #259 / DICT §8 I7 (literals): the numeric literal's anchor ──────────────────
 --
--- I7 fixes the class a numeric LITERAL demands to the PRELUDE's `Num`, and therefore
--- fixes the method it is modelled through to that interface's own `fromInt`.  Before
--- this, `inferNumLit` asked `lookupVar env "fromInt"` — a bare-name lookup in the USER's
--- TERM scope — so ANY binding spelled `fromInt` (top level, `let`, or a parameter), never
--- called, re-anchored every literal in its lexical scope to that binding's type.  #259:
--- `fromInt : Int -> Float` + `println (7 / 2)` printed `3.5` under `run` and `3` from the
--- built binary, exit 0, empty stderr, on a program `check` accepts.
---
--- The successor asks the interface question and takes the interface answer: pick the
--- scheme whose key is (an interface DECL-identical to `builtinIfaceRef BNum`, `fromInt`)
--- out of the very rows env setup already built.  A user term binding contributes no row
--- to that list at all, so no spelling can reach it — this removes the read, it does not
--- special-case the name.
+-- I7 fixes the class a numeric literal demands to the prelude's `Num`, and therefore
+-- fixes the method it is modelled through to that interface's own `fromInt`: the row
+-- whose key is (an interface decl-identical to `builtinIfaceRef BNum`, `fromInt`), out
+-- of the rows env setup built.  A user's term binding contributes no row to that list,
+-- so a binding spelled `fromInt` cannot re-anchor the literals in its scope.
 --
 -- Selected from the already-minted rows, never re-elaborated.  A second
 -- `sigToSchemeTvsIn` here would hand `recordMethodDicts` a scheme whose ids no constraint
@@ -2261,10 +2179,6 @@ methodInterfacePredicateTemplate (param :: rest) tvs =
 -- only source for the occurrence's scheme, declared type, interface identity and
 -- method-level slots: a second declaration walk could pair those fields from
 -- different duplicate declarations.
-seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
-seedNumLitFromIntAnchor mctx rows =
-  mctx.mcCells.numLitFromIntAnchorRef := numLitRowIn mctx rows
-
 export
 numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
 numLitRowIn mctx rows =
@@ -2597,7 +2511,6 @@ loadDataUniverse mctx mid =
       (_ => aliasTable [])
       (omLookup mid mctx.mcGraph.declEnvsRef.value.deAliasesBefore)
 
-export
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 graphAliasRow (DAttrib _ d) = graphAliasRow d
 graphAliasRow (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasRhs = rhs, tyAliasOrigin = o }) =
@@ -2816,17 +2729,9 @@ declEnvReachGo edges (m :: rest) acc =
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --
--- no reset point is needed, and that is deliberate (RUN-XMOD-066 (iii)).  The obvious
--- shape for a memo here is a `GraphCtx` ref filled lazily — and `GraphCtx` has no
--- reset point at all, which is precisely what makes a graph-lived memo of this kind an anti-pattern
--- (RUN-XMOD-040): it is written once, on the emit path, and nothing invalidates it when
--- the thing it was derived FROM is replaced, so a second graph in one process reads the
--- first graph's answers.  This table is instead a FIELD of the value it is a function of.
--- `deDefiners` is derived from `mods` and from nothing else, in the same constructor, so
--- it cannot outlive its input: every write of `declEnvsRef` (the one Module-mode driver
--- entry, `graphPreamble`, writes it unconditionally, on both output selections)
--- replaces the whole envelope, table included, and a driver that never calls
--- `buildDeclEnvs` reads `emptyDeclEnvs`' empty one.  There is no state to forget to clear.
+-- This is a field of the value it is a function of, and not a memo cell of `GraphCtx`,
+-- which has no reset point: a cell filled for one graph would answer for the next one in
+-- the same process.
 --
 -- one forward fold, dependency-first.  [acc] holds the finished rows of every module of a
 -- LOWER ordinal, and a re-export target is a DEPENDENCY, so it is always already in [acc]
@@ -2902,7 +2807,7 @@ settledPairs mid pairs = match filterList (p => fst p == mid) pairs
 --
 -- Grouped through an `OrdMap` rather than a per-name rescan: the grouped rows are the
 -- UNCOLLAPSED list, which for a wildcard re-export is the whole of its dependency's
--- export table, and RUN-XMOD-066 records what a quadratic over that costs on
+-- export table, and a rescan is quadratic in it, which shows on
 -- `diff_compiler_perf_scaling.sh`'s 400-module `modules` chain.
 ambiguousExportRows : String ->
   OrdMap (List (String, String)) ->
@@ -3150,37 +3055,3 @@ moduleBindingsUnder dictionaries view fns prog bindings =
       (restrictedPairs
         (valueNamesUnder view prog)
         (omFromPairs (reverseL bindings.mbSchemes) omEmpty)))
-
--- test-only observation: declarations whose only callers are tests and probes.
-
--- [saved] is the caller's current record: the observation runs in a carry of it, in
--- its graph record with fresh sub-records, and its graph record is current again on
--- return.
-export
-methodRowNumObservation : ModuleCtx ->
-  String ->
-  List Decl ->
-  List Decl ->
-  NumAnchorTestObservation
-methodRowNumObservation saved caseName builtinDecls decls =
-  let gctx = freshSubRecordsOf saved.mcGraph
-  let mctx = carryModuleCtx gctx saved
-  gctx.crossRun.builtinClassesRef := builtinClassesOf builtinDecls
-  let rows = ifaceMethodSchemeRows mctx decls
-  seedNumLitFromIntAnchor mctx rows
-  let observation = match mctx.mcCells.numLitFromIntAnchorRef.value
-    None => NumAnchorTestObservation {
-      natoCase = caseName,
-      natoHasRow = False,
-      natoIface = "",
-      natoSchemeBody = "",
-      natoDeclaredType = "",
-    }
-    Some anchor => NumAnchorTestObservation {
-      natoCase = caseName,
-      natoHasRow = True,
-      natoIface = anchor.msrIface.irName,
-      natoSchemeBody = ppMono (schemeBodyOf anchor.msrScheme),
-      natoDeclaredType = ppTy anchor.msrType,
-    }
-  observation

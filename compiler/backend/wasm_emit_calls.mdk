@@ -1,0 +1,135 @@
+-- Call instructions: direct calls, the application of a closure, tail calls, and the
+-- self calls that are jumps.
+
+import backend.wasm_symbol_names as WN
+import backend.wasm_demand.{Env, JsImport(..)}
+import backend.wasm_demand as WD
+import backend.wasm_closures as WC
+import support.util.{reverseL}
+import support.symbol_origin.{SymbolOrigin(..)}
+import backend.wasm_text_coverage.{checkedCall}
+import backend.wasm_emit_lines.{indent, labelName}
+import backend.wasm_emit_params.{codeOperandsW}
+import backend.wasm_emit_state.{WasmEmit(..)}
+import backend.wasm_emit_prog.{
+  FnCtx(..), Prog(..), SelfLoopW(..), progEmit, progFnCtx
+}
+
+-- the body [lines] of the function [prog] emits, in the loop its self calls jump to
+export
+selfLoopBodyW : Prog -> List String -> List String
+selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
+  Some loop if !loop.jumped =>
+    ["loop " ++ labelName WN.WTmcLoop 0]
+      ++ indent lines
+      ++ ["end", "unreachable"]
+  _ => lines
+
+-- Applies the closure [x] names, under [n] operands on the stack, to them: a local
+-- function given all its parameters is called itself.
+export
+applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
+applyLocalW prog env x end n = match WD.envLookup x env
+  WD.LocalFunction _ symbol arity if arity == n =>
+    let packed =
+      if WC.isDirectArity n then
+        []
+      else
+        ["array.new_fixed $argarr " ++ intToString n]
+    optionOr
+      (packed ++ [callFnW prog end symbol (codeOperandsW n)])
+      (selfJumpW prog end symbol)
+  _ => applyW prog end n
+
+-- Applies the closure under [n] operands on the stack to them, whatever its arity.
+export
+applyW : Prog -> CallEndW -> Int -> List String
+applyW prog end n =
+  if WC.isDirectArity n then
+    let emit = progEmit prog
+    let use = !emit.closureUse
+    if not (elem n use.applied) then
+      emit.closureUse := { use | applied = n :: use.applied }
+    [callFnW prog end "mdk_ap\{n}" (n + 1)]
+  else
+    ["array.new_fixed $argarr " ++ intToString n, applyPackedW prog end n]
+
+-- the call that applies a closure to the array of [n] operands on top of it
+export
+applyPackedW : Prog -> CallEndW -> Int -> String
+applyPackedW prog end n =
+  let emit = progEmit prog
+  let use = !emit.closureUse
+  if not (elem n use.packed) then
+    emit.closureUse := { use | packed = n :: use.packed }
+  callFnW prog end "__mdk_apply" 2
+
+-- the instruction that calls `$<target>` with [operands] operands
+export
+callFnW : Prog -> CallEndW -> String -> Int -> String
+callFnW prog end target operands =
+  callFnAtW (progEmit prog) (progFnCtx prog).origin end target operands
+
+-- `callFnW` of a function that may be the one [prog] emits
+export
+callOrJumpW : Prog -> CallEndW -> String -> Int -> List String
+callOrJumpW prog end target operands =
+  optionOr [callFnW prog end target operands] (selfJumpW prog end target)
+
+-- The jump a tail call of [target] is when [target] is the function being emitted: its
+-- operands, all evaluated and on the stack, become the parameters.
+selfJumpW : Prog -> CallEndW -> String -> Option (List String)
+selfJumpW _ CallValueW _ = None
+selfJumpW prog CallTailW target = match (progFnCtx prog).selfLoop
+  Some loop if loop.symbol == target =>
+    loop.jumped := True
+    Some
+      (map ("local.set $" ++ _) (reverseL loop.params)
+        ++ (if loop.takesClosure then ["drop"] else [])
+        ++ ["br " ++ labelName WN.WTmcLoop 0])
+  _ => None
+
+-- `callFnW` for code no binding's body owns, its uses attributed to [origin]
+export
+callFnAtW : WasmEmit -> SymbolOrigin -> CallEndW -> String -> Int -> String
+callFnAtW emit origin end target operands =
+  match (checkedCall
+    !emit.symbols
+    (end == CallTailW)
+    target
+    operands
+    origin
+    !emit.callCoverage)
+    Ok (reg, coverage, text) =>
+      emit.symbols := reg
+      emit.callCoverage := coverage
+      text
+    Err d =>
+      emit.symbolDefects := d :: !emit.symbolDefects
+      ""
+
+-- `call $<name>` of a runtime helper or host import, with [operands] operands
+export
+rtCallW : Prog -> String -> Int -> String
+rtCallW prog name operands = callFnW prog CallValueW name operands
+
+-- the Int box seam's two calls
+export
+unboxIntW : Prog -> String
+unboxIntW prog = rtCallW prog "mdk_unbox_int" 1
+
+-- A box is given an i64 that is an `Int` already, bit 62 its sign: a reader of the raw
+-- value leaves the box out (`emitIntRawW`), and what the box would drop with it.
+export
+boxIntW : Prog -> String
+boxIntW prog = rtCallW prog "mdk_box_int" 1
+
+-- How an application's final call is made: for its value, which the code after it
+-- consumes, or as the tail call that replaces the enclosing function's frame.
+public export data CallEndW = CallValueW | CallTailW deriving (Eq)
+
+-- what follows a value an application computes without a call to end on
+export
+endValueW : CallEndW -> List String
+endValueW CallValueW = []
+endValueW CallTailW = ["return"]

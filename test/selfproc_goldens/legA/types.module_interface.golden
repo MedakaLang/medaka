@@ -9,7 +9,6 @@ declMethodGrantKeys : Decl -> List String
 emptyModuleCache : ModuleCache
 fileKeyText : FileKey -> String
 fileKeysFromDigests : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
-fileKeysOf : (String -> String) -> Int -> List String -> String -> List (String, String, List String) -> List FileKey
 forgetLocalRows : LocalAbsState -> GrantState -> String -> Unit
 forgetModuleInterfaces : List String -> Unit
 freezeExport : ExportBinding -> FrozenExport

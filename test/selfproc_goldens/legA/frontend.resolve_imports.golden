@@ -1,0 +1,48 @@
+abstractlyExportedTypes : ModuleExports -> List String
+addCtorDeclarers : String -> List String -> Map String (Map String Unit) -> Map String (Map String Unit)
+aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
+aliasAbstractCtorsFrom : Map String ModuleExports -> UsePath -> List (String, String)
+aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
+bareCtorImport : (String -> Option ModuleExports) -> ModuleExports -> String -> Option Loc -> ResError
+collectImports : Map String ModuleExports -> List Decl -> ImportAdds
+ctorDeclsBoundBy : Map String (List Decl) -> Map String ModuleExports -> UsePath -> List Decl
+ctorNamesByDeclarer : List (String, String, List String) -> Map String (Map String Unit) -> Map String (Map String Unit)
+declDeclaresCtorIn : Map String Unit -> Decl -> Bool
+declaredIn : String -> Decl -> Decl
+declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
+emptyAdds : ImportAdds
+expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMember -> List ResError
+filterIfaceMethods : Map String Unit -> List (String, List String) -> List (String, List String)
+foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
+hintPastSubject : Map String ModuleExports -> Option (String, List Decl) -> ResError -> ResError
+importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
+importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
+importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
+importedCtorDecls : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> List Decl -> List Decl
+importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
+importedCtorDeclsStep : Option ModuleExports -> ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
+importedCtorExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
+importedEffects : Map String ModuleExports -> List Decl -> List String
+importedIfaceMethods : Map String ModuleExports -> List Decl -> List (String, List String)
+importedModuleValueSets : Map String ModuleExports -> List Decl -> List (String, List String)
+importedNamesMM : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> (List Spelling, List ResError)
+importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
+lastOf : List String -> String
+mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
+modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
+notExported : ModuleExports -> String -> Option Loc -> ResError
+oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
+oneImportEffects : Map String ModuleExports -> UsePath -> List String
+oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
+oneImportedModuleValues : Map String ModuleExports -> UsePath -> List (String, List String)
+ownValueNames : List Decl -> List String
+ownedFieldOwners : ModuleExports -> List (String, (String, String))
+pubErr : ModuleExports -> String -> List ResError
+pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
+realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
+respelledCtors : (String -> String) -> Decl -> Decl
+stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
+useLocalName : UsePath -> String -> String
+usePathLocsOf : List Decl -> List (UsePath, Loc)
+usePathsOf : List Decl -> List UsePath
+useStubNames : UsePath -> List String

@@ -55,7 +55,6 @@ givesTypesOf : ModuleCtx -> List Mono -> List Mono -> List (Int, Mono) -> Bool
 goalAnsweredBy : GraphCtx -> List (IfaceRef, List Mono) -> IfaceRef -> List Mono -> Bool
 goalDefersOpenWorld : ModuleCtx -> ScopeId -> IfaceRef -> List Mono -> Bool
 goalIdsClaimed : ModuleCtx -> List Int -> Bool
-goalKindName : GoalKind -> String
 goalKindTag : GoalKind -> Int
 goalMonos : Obligation -> List Mono
 goalSelectionStable : ModuleCtx -> List Int -> IfaceRef -> List Mono -> Bool
@@ -69,7 +68,6 @@ goalsOfKindIn : GoalKind -> List Obligation -> List Obligation
 goalsOnVar : GoalWindow -> Int -> List Int
 goalsSince : GraphCtx -> Int -> List Obligation
 goalsUnanswered : ModuleCtx -> IfaceRef -> List Mono -> List String
-ifaceRefBare : String -> IfaceRef
 ifaceRefNone : IfaceRef
 improveAnnotatedGoals : DynCtx -> Map String Unit -> List UObligation -> Unit
 improveByUniqueImpl : DynCtx -> Map String Unit -> List UObligation -> Unit
@@ -103,30 +101,13 @@ methodReturnPredicate : GraphCtx -> MethodReturnRequest -> Option ClassPredicate
 methodReturnPredicateFromTemplate : GraphCtx -> MethodPredicateTemplate -> List String -> List (String, Mono) -> ScopeId -> Option ClassPredicate
 methodReturnPrerequisites : ModuleCtx -> List Mono -> ImplRow -> List PrerequisiteEvidence
 methodReturnPrerequisitesMatch : List PrerequisiteEvidence -> List PrerequisiteEvidence -> Bool
-methodReturnProbeGoalIfaces : List Obligation -> List String
-methodReturnProbeIface : String -> String -> Ty -> Decl
-methodReturnProbeImpl : String -> String -> Decl
-methodReturnProbeOblIfaces : List UObligation -> List String
-methodReturnProbeOccurrence : ModuleCtx -> MethodSchemeRow -> MethodTrackedInstantiation
-methodReturnProbeRouteKey : Route -> String
-methodReturnProbeScope : ModuleCtx -> String -> ScopeId
-methodReturnProbeSlotIfaces : List PredicateSlot -> List String
-methodReturnProbeSpelling : ModuleCtx -> MethodSchemeRow -> Unit
 methodReturnResolutionValid : ModuleCtx -> MethodReturnRequest -> MethodReturnResolution -> Bool
-methodReturnSelectedIdentity : MethodReturnResolution -> Int
 methodReturnWanted : ModuleCtx -> MethodReturnRequest -> Option Wanted
 methodReturnWantedMatches : ModuleCtx -> MethodReturnRequest -> Wanted -> Bool
-methodRowRegistrySlotIds : ModuleCtx -> String -> List (List Int)
-methodSlotArgumentIds : List MethodPredicateSlot -> List (List Int)
-methodSlotArgumentIdsOne : MethodPredicateSlot -> List Int
-methodSlotBoundIds : List MethodPredicateSlot -> List (List Int)
-methodSlotIdsAtPositions : List Int -> List MethodPredicateSlot -> List (List Int)
-methodSlotPositions : List MethodPredicateSlot -> List (List Int)
 methodTemplateGivenScan : MethodPredicateTemplate -> List GivenEntry -> MethodTemplateGivenResult -> MethodTemplateGivenResult
 noteMethodReturnTrace : ModuleCtx -> MethodReturnTraceStage -> MethodReturnRequest -> Option Route -> List Route -> Unit
 noteWalkGoalFollowed : ReqWalk -> IfaceRef -> List Mono -> Unit
 noteWalkGoalJudged : ReqWalk -> IfaceRef -> List Mono -> Unit
-numAnchorObservationView : NumAnchorTestObservation -> (String, Bool, Bool, String, String)
 numericReturnRoute : Route -> List Route -> Route
 occurrenceDispatchMonos : List String -> Ty -> Mono -> List (String, Mono) -> List Mono
 openIndexIds : List Mono -> (List Int, List Int)

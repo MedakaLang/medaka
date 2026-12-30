@@ -1,0 +1,116 @@
+afterDefault : Bool -> ParserE <> Decl
+afterDefaultFor : Bool -> Token -> ParserE <> Decl
+afterExport : ParserE <> Decl
+afterPublic : ParserE <> Decl
+afterPublicFor : Int -> Token -> ParserE <> Decl
+attrArg : Int -> String -> Token -> ParserE <> Attr
+attribNamed : Int -> Token -> ParserE <> Decl
+bareAttr : String -> Option Attr
+benchRemovedMsg : String
+bindClauseEndP : Token -> ParserE <> Unit
+bindClauseLineMsg : String
+bindHostFor : Token -> ParserE <> String
+codeBefore : Array Token -> Int -> Int
+combineDerives : List DeriveRef -> List DeriveRef -> List DeriveRef
+ctorBinderColon : Token -> ParserE <> (String, KindAnn)
+ctorBinderFor : Token -> Token -> ParserE <> (String, KindAnn)
+ctorBinderKind : String -> KindAnn -> ParserE <> (String, KindAnn)
+ctorBinderP : ParserE <> (String, KindAnn)
+ctorBindersP : ParserE <> (List (String, KindAnn))
+dataAfterEq : String -> Token -> ParserE <> (List ParsedCtor, List DeriveRef)
+dataBody : String -> ParserE <> (List ParsedCtor, List DeriveRef)
+dataBodyFor : String -> Token -> ParserE <> (List ParsedCtor, List DeriveRef)
+dataVariants : ParserE <> (List ParsedCtor)
+dataVariantsN : String -> ParserE <> (List ParsedCtor)
+dataVariantsNFor : String -> Token -> ParserE <> (List ParsedCtor)
+defaultImplRemovedMsg : String
+derivedNameP : ParserE <> DeriveRef
+derivingClause : ParserE <> (List DeriveRef)
+derivingFor : Token -> ParserE <> (List DeriveRef)
+effAxesFor : Token -> ParserE <> (List (String, String))
+effAxesP : ParserE <> (List (String, String))
+effAxisP : ParserE <> (String, String)
+effDomainFor : Token -> ParserE <> (Option String)
+effDomainP : ParserE <> (Option String)
+endsDecl : Token -> Bool
+endsInBindClause : Ty -> Bool
+externBindLines : ParserE <> (List ExternBind)
+externBindP : ParserE <> ExternBind
+externBindsFor : Token -> Token -> ParserE <> (List ExternBind)
+externDataEnd : Bool -> String -> List (String, Option KindAnn) -> Token -> ParserE <> Decl
+externName : ParserE <> String
+externNameFor : Token -> ParserE <> String
+ifaceBody : Int -> ParserE <> (List IfaceMethod)
+ifaceBodyFor : Int -> Token -> ParserE <> (List IfaceMethod)
+ifaceConstraintsFirstMsg : ParseDiagnosticKind
+ifaceMember : ParserE <> IfaceMethod
+ifaceMemberRest : String -> Option Loc -> List Pat -> Token -> ParserE <> IfaceMethod
+ifaceMembers : ParserE <> (List IfaceMethod)
+ifaceMembersCons : ParserE <> (List IfaceMethod)
+ifaceMembersLoop : ParserE <> (List IfaceMethod)
+ifaceNameP : ParserE <> (String, Loc)
+ifaceSuper : ParserE <> (List Super)
+ifaceSuperEntry : ParserE <> Super
+ifaceSuperFor : Token -> ParserE <> (List Super)
+ifaceWhereBody : Token -> ParserE <> (List IfaceMethod)
+implBody : Int -> ParserE <> (List ImplMethod)
+implBodyFor : Int -> Token -> ParserE <> (List ImplMethod)
+implConstraintsFirstMsg : ParseDiagnosticKind
+implForMsg : ParseDiagnosticKind
+implHead : Bool -> Int -> Token -> ParserE <> Decl
+implMethod : ParserE <> ImplMethod
+implMethodRest : String -> List Pat -> Token -> ParserE <> ImplMethod
+implMethods : ParserE <> (List ImplMethod)
+implMethodsCons : ParserE <> (List ImplMethod)
+implMethodsLoop : ParserE <> (List ImplMethod)
+implRequireEntry : ParserE <> Require
+implRequires : ParserE <> (List Require)
+implRequiresFor : Token -> ParserE <> (List Require)
+implRest : Bool -> Int -> String -> ParserE <> Decl
+implRestFrom : Bool -> Int -> String -> Token -> ParserE <> Decl
+implWhereBody : Token -> ParserE <> (List ImplMethod)
+inlineTrailingDerives : Token -> ParserE <> (List DeriveRef)
+isFfiAtom : EffAtomTy -> Bool
+lastCodePos : ParserE <> Int
+letRecDeclClause : ParserE <> (String, List Pat, Expr, Loc)
+missingWhereIfaceMsg : ParseDiagnosticKind
+missingWhereImplMsg : ParseDiagnosticKind
+mkAttr : Int -> String -> Option String -> ParserE <> Attr
+namedImplRemovedMsg : String
+newtypeDerives : Token -> ParserE <> (List DeriveRef)
+noBodyMsg : String
+optPipe : ParserE <> Unit
+optPipeFor : Token -> ParserE <> Unit
+parseAttrib : ParserE <> Decl
+parseBench : Bool -> ParserE <> Decl
+parseData : DataVis -> ParserE <> Decl
+parseDecl : ParserE <> Decl
+parseEffect : Bool -> ParserE <> Decl
+parseExtern : Bool -> ParserE <> Decl
+parseExternFor : Bool -> Token -> ParserE <> Decl
+parseField : ParserE <> Field
+parseFunOrSig : Bool -> ParserE <> Decl
+parseImpl : Bool -> ParserE <> Decl
+parseInterface : Bool -> Bool -> ParserE <> Decl
+parseLetGroupDecl : Bool -> ParserE <> Decl
+parseNamedFields : ParserE <> (List Field)
+parseNamedPayload : ParserE <> ConPayload
+parseNewtype : Bool -> ParserE <> Decl
+parsePayload : ParserE <> ConPayload
+parseProp : Bool -> ParserE <> Decl
+parseTest : Bool -> ParserE <> Decl
+parseTestRest : Bool -> Int -> Token -> ParserE <> Decl
+parseTypeAlias : Bool -> ParserE <> Decl
+parseVariant : ParserE <> ParsedCtor
+payloadFor : Token -> ParserE <> ConPayload
+propNameFor : Int -> Token -> ParserE <> String
+propParam : ParserE <> PropParam
+sameLineWhereIfaceMsg : ParseDiagnosticKind
+sameLineWhereImplMsg : ParseDiagnosticKind
+spineBinds : Ty -> Bool
+startsClauseBody : Token -> Bool
+startsSuperArg : Token -> Bool
+strayBindClauseP : ParserE <> Unit
+superArgNotVariableMsg : String -> ParseDiagnosticKind
+variantsRest : ParserE <> (List ParsedCtor)
+variantsRestFor : Token -> ParserE <> (List ParsedCtor)

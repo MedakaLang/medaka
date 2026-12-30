@@ -1,5 +1,5 @@
 # META
-source_lines=107
+source_lines=103
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-missing-signature: a top-level value or function binding with no sibling type signature. Add one.
@@ -65,11 +65,7 @@ missingSigVisitors : StdlibIndex ->
   List Decl ->
   List Visitor
 missingSigVisitors _ _ _ _ prog =
-  -- HashMap-as-set: `contains n sigNames` over the signed-name LIST is O(signs)
-  -- per def, i.e. O(defs x signs) across the file — and in the common case
-  -- where most defs ARE signed, signs grows with defs, so a list scan is quadratic. It
-  -- is a PURE SCAN (no extra allocation), so the alloc signal is blind to it and
-  -- only lint-stage TIME on a file with many defs catches it (the issue-#110 class).
+  -- A set, since a file may sign as many names as it defines.
   let signed = nameSetOf (flatMap topSigNameL prog)
   let seen = new ()
   [OnDecl (missingSigAt signed seen)]

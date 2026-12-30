@@ -1,5 +1,5 @@
 # META
-source_lines=650
+source_lines=592
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_registry.mdk — the gate registry that `medaka gate` (`gate_cmd.mdk`)
@@ -28,116 +28,64 @@ import support.util.{splitOnChar}
 import regex.{compileOrPanic, isFullMatch, escape}
 
 -- ── The entry schema ────────────────────────────────────────────────────────
--- One `[[gate]]` table in `test/gates.toml` per gate.  Every field below is
--- REQUIRED to be present in the file, list fields included: an absent list is
--- an error, not an empty list — a present-and-empty `sources` is a different
--- fact from "this gate has no sources", and the reader must not blur the two
--- by defaulting.
+-- One `[[gate]]` table in `test/gates.toml` per gate.  Every field is required,
+-- an empty list included: a field that is missing is an error, so that nobody has
+-- to tell "none" from "forgotten".  `gate verify` checks the values
+-- (`compiler/tools/gate_verify.mdk`).
 --
--- `shard` (S-1, #2177) is the ci.yml `gates` matrix ROW this gate runs in, or
--- the sentinel `other-job` for a gate some other workflow job schedules.  The
--- row's own options and placement prose live in the sibling `[[shard]]` table
--- (`Shard`, below), not on the entry — they are per-ROW facts, and putting
--- them on 227 entries would be 227 chances for a row to disagree with itself.
+-- `shard` is the row of ci.yml's `gates` matrix the gate runs in, or `other-job`
+-- for a gate another job runs.  What is true of a whole row is in its `[[shard]]`
+-- table (`Shard`).
 --
--- ── `migration` (#2591) ─────────────────────────────────────────────────────
+-- ── `migration` ─────────────────────────────────────────────────────────────
+-- Where a gate's check is to end up, or what has to come first
+-- (`gate_verify.migrationClasses`):
 --
--- `migration` is this gate's DESTINATION under the testing-architecture epic
--- (#2600): where the check ends up, or the named prerequisite that has to be
--- discharged before a destination can be picked.  It is a required string on
--- every entry, one of the values below (checked by `migrationClassOk` in
--- `compiler/tools/gate_cmd.mdk`):
---
---   native-wrap            a native gate module invokes the existing script and
---                          asserts on it; the script's LOGIC survives verbatim.
---                          The release valve — it needs nothing built first.
---   native-rewrite         the check becomes Medaka code; the script's probes
---                          and static text become library calls, so its logic
---                          does NOT survive as an invocation.
---   shell:trust-anchor     stays shell forever.  It checks the machinery a
---                          native gate would run INSIDE, so a native rewrite
---                          would assert on itself.
---   shell:instrumentation  stays shell.  It drives valgrind/cachegrind/wall
---                          clock and does statistics over the result; a wrapper
---                          adds a layer and proves nothing new.
---   shell:external-harness stays shell.  Its SUBJECT is a shell/python/browser
---                          harness or live `gh` state, not Medaka code.
+--   native-wrap            a native module runs the script and asserts on it.
+--   native-rewrite         the check becomes Medaka code.
+--   shell:trust-anchor     stays a script: it checks what a native gate would run
+--                          inside.
+--   shell:instrumentation  stays a script: it drives valgrind, cachegrind or a wall
+--                          clock and does statistics on the result.
+--   shell:external-harness stays a script: its subject is a shell, Python or
+--                          browser harness, or live `gh` state.
 --   blocked:interactive-handle
---                          a runner capability the native vehicle does not have
---                          yet is what holds this row in shell — here, driving
---                          one process through several request/response turns.
---                          `runCommand` runs a command to completion with no
---                          stdin handle.
+--                          needs one process driven through several turns;
+--                          `runCommand` runs a command to its end with no stdin.
 --   blocked:concurrent-spawn
---                          same claim, different capability: several processes
---                          in flight at once, so the check can observe what they
---                          do to each other.
+--                          needs several processes in flight at once.
 --   blocked:detached-process
---                          same claim again: a spawn that returns a handle to a
---                          process the check then talks to and later kills — a
---                          server, not a command that ends.
---   split-first            one script holding two things — a check and a shared
---                          helper, or several unrelated sections.  The
---                          editorial split is the prerequisite, not the port.
---   inverted-polarity      a pinning gate whose RED is the healthy state
---                          (`test/diff_compiler_must_fail.sh` and kin).  Needs a
---                          per-pin drain field before any destination is safe.
---   done                   already migrated.
+--                          needs a process it can talk to and later kill.
+--   split-first            the script holds two things, which come apart first.
+--   inverted-polarity      a pinning gate, whose red is the healthy state.
+--   done                   migrated.
 --
--- The `shell:*` and `blocked:*` values are claims about a SCRIPT, so they are
--- checked against that script rather than taken on the registry's word: the
--- `run` target must carry a `shell-because: <class> …` (verify check 11) or
--- `blocked-because: <capability> …` (check 12) header line naming the same
--- class.  Without that pairing, the label is a value one side asserts and
--- nothing reads — and a script that later stops being a trust anchor, or that
--- gains the capability it was waiting for, would keep its old label silently.
+-- A `shell:*` or `blocked:*` value is a claim about the script, so the script must
+-- make it too, in a header line `shell-because: <class> …` or
+-- `blocked-because: <capability> …` (checks 11 and 12 of `gate verify`).  Without
+-- the pair a script could stop being what its row says and nothing would notice.
 --
--- `blocked:*` and `native-wrap` are not the same claim and must not be blurred:
--- `native-wrap` is the release valve — the port needs nothing built first — so a
--- `blocked:*` row is NOT in the pool a migration wave can draw from.
+-- ── `kind` ──────────────────────────────────────────────────────────────────
+-- How `run` is executed:
 --
--- ── `kind` (#2591, epic #2600) ──────────────────────────────────────────────
+--   exec    a script, by its path; its shebang names the interpreter.
+--   native  a `*_test.mdk` module, by `medaka test --native --json`.
 --
--- HOW the `run` target is executed, and therefore what shape `run` has:
+-- `test/diff_compiler_ci_shard_coverage.sh` reds an entry whose `kind` and `run`
+-- suffix disagree.  A pattern finds a native entry by its registry name.
 --
---   exec    a script.  `run` is its repo-relative path; the interpreter comes
---           from its shebang, not from this field.
---   native  a Medaka test module.  `run` is a repo-relative `*_test.mdk` path,
---           executed by `medaka test --native --json`.
+-- ── `tiers` ─────────────────────────────────────────────────────────────────
+-- The runs a gate has, each a token `<tier>` or `<tier>/<mode>`:
 --
--- The suffix is the pairing that keeps the two halves from disagreeing —
--- `test/diff_compiler_ci_shard_coverage.sh` reds an entry whose `kind` and
--- `run` suffix do not match, the same way check 11 pairs `shell:*` with a
--- `shell-because:` header.  Every pattern-to-gate resolver in the tree
--- (`test/run_gates.sh`, `test/preflight.sh`, `test/build_oracles.sh --for`,
--- `.github/workflows/ci.yml`'s plan step) resolves a "native" entry by
--- registry NAME, since there is no `.sh` for its glob to find.
+--   <tier>  "merge" (pull requests and the merge queue), "nightly" (the scheduled
+--           workflow), or "ondemand" (nothing runs it).
+--   <mode>  the environment that run sets and that changes what the gate does, as
+--           sorted `KEY=VALUE` pairs joined by commas, so
+--           `test/diff_compiler_tier_drift.sh` can compare it with the workflow.
 --
--- ── `tiers` (S-tier-is-data, #2181) ─────────────────────────────────────────
---
--- `tiers` is the SET OF RUNS this gate has: not one string, because "when does
--- this gate run" has no single answer: `diff_compiler_eval_scaling` runs on the
--- merge path and in the nightly eval-scaling job, and diff_interface_onoff runs a
--- sample on the merge path and everything in the nightly compiler-breadth job.
---
--- Each element is a RUN TOKEN, `<tier>` or `<tier>/<mode>`:
---
---   <tier>  "merge" (the PR/merge-queue path), "nightly" (the scheduled
---           workflow), or "ondemand" (nothing invokes it automatically).
---   <mode>  the INVOCATION DELTA: the comma-joined, sorted `KEY=VALUE`
---           environment assignments the invoking step sets that change what the
---           gate does.  It is DATA, not a label — `nightly/PERF_DEEP=1` says
---           exactly what makes that run different, which is what lets
---           `test/diff_compiler_tier_drift.sh` CHECK it against the workflow
---           instead of taking a prose word for it.  A bare "nightly" next to a
---           bare "merge" is therefore a positive claim of DUPLICATION: the two
---           runs are the identical invocation.
---
--- INVARIANTS (checked by `gate verify`, check 9): non-empty; every token's tier
--- part is one of the three; no duplicate tokens; "ondemand" appears only alone
--- and never carries a mode (a gate nothing invokes has no invocation to differ
--- from).  The list is kept in sorted order so a diff of the registry reads as a
--- change of fact, not a reordering.
+-- Two tokens without a mode say that two runs do the same thing.  Check 9 of
+-- `gate verify` holds the list to be non-empty, sorted and free of duplicates, with
+-- "ondemand" only alone and without a mode.
 
 public export data Gate = Gate {
   name : String,
@@ -504,15 +452,9 @@ matchesSelector (SelArea p) g = globMatch p g.area
 matchesSelector (SelProject p) g = globMatch p g.project
 matchesSelector (SelTier p) g = anyTierMatch p g.tiers
 
-{- | `tier:` is the one selector over a LIST, so it needs a rule the other three
-   do not: which of a gate's run tokens does the glob have to match?
-
-   BOTH the whole token and its tier part, either one.  `tier:nightly` therefore
-   selects every gate that runs nightly IN ANY MODE — including one declared
-   `nightly/PERF_DEEP=1` — and `tier:nightly/PERF_DEEP=1` selects only that mode.
-   Matching the whole token alone would have made `tier:nightly` silently NARROW
-   the day a mode was declared, and a narrowing selector still matches gates, so
-   the "a selector matching zero gates is an error" rule could never catch it. -}
+{- | Whether the glob of a `tier:` selector matches one of a gate's run tokens, or
+   the tier part of one.  So `tier:nightly` selects every gate that runs nightly in
+   any mode, and `tier:nightly/PERF_DEEP=1` that mode alone. -}
 export
 anyTierMatch : String -> List String -> Bool
 anyTierMatch _ [] = False

@@ -1,5 +1,5 @@
 # META
-source_lines=151
+source_lines=150
 stages=DESUGAR,MARK
 # SOURCE
 import types.invocation_basis.{frozenInvocationView, invocationViewOf}
@@ -38,7 +38,6 @@ mainIsAsyncNow gctx _ = match gctx.mainSchemeRef.value
 
 -- The entry driver takes `Async e Unit`; other payloads are diagnosed before its
 -- rewrite rather than by driver unification.
-export
 mainAsyncPayloadIsUnitNow : GraphCtx -> Unit -> Bool
 mainAsyncPayloadIsUnitNow gctx _ = match gctx.mainSchemeRef.value
   Some (Forall _ _ _ _ _ t) => match normalize t
@@ -168,7 +167,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainIsAsyncNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "mainHead") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Async")) (PCon "OriginModule" (PLit (LString "async")))) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig true "mainAsyncPayloadIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
+(DTypeSig false "mainAsyncPayloadIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainAsyncPayloadIsUnitNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" PWild (PVar "payload")) () (EMatch (EApp (EVar "normalize") (EVar "payload")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "asyncPayloadMsg" (TyCon "String"))
 (DFunDef false "asyncPayloadMsg" () (ELit (LString "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead")))
@@ -209,7 +208,7 @@ mainBodySpan (_ :: rest) = mainBodySpan rest
 (DFunDef false "mainHead" ((PVar "t")) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PCon "TQual" (PVar "a") PWild) () (EApp (EVar "mainHead") (EVar "a"))) (arm (PVar "other") () (EVar "other"))))
 (DTypeSig true "mainIsAsyncNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainIsAsyncNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "mainHead") (EVar "t")) (arm (PCon "TCon" (PLit (LString "Async")) (PCon "OriginModule" (PLit (LString "async")))) () (EVar "True")) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig true "mainAsyncPayloadIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
+(DTypeSig false "mainAsyncPayloadIsUnitNow" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Unit") (TyCon "Bool"))))
 (DFunDef false "mainAsyncPayloadIsUnitNow" ((PVar "gctx") PWild) (EMatch (EFieldAccess (EFieldAccess (EVar "gctx") "mainSchemeRef") "value") (arm (PCon "Some" (PCon "Forall" PWild PWild PWild PWild PWild (PVar "t"))) () (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TApp" PWild (PVar "payload")) () (EMatch (EApp (EVar "normalize") (EVar "payload")) (arm (PCon "TCon" (PLit (LString "Unit")) PWild) () (EVar "True")) (arm PWild () (EVar "False")))) (arm PWild () (EVar "False")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "asyncPayloadMsg" (TyCon "String"))
 (DFunDef false "asyncPayloadMsg" () (ELit (LString "main : Async e a must have a Unit payload (`main : Async e Unit`) — the driver runs the program for its effects and has nowhere to put a value; print it inside the program instead")))

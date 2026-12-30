@@ -1,5 +1,5 @@
 # META
-source_lines=892
+source_lines=894
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{
@@ -10,9 +10,11 @@ import frontend.ast.{
 import frontend.desugar.{desugarIn}
 import frontend.import_qualifier.{importedModule, qualifierImport}
 import frontend.resolve.{
-  ResolveWalk(..), ResError, ResolvedModule, ResolvedProgram, assembleResolved,
-  resolveModuleIn, resolvedModuleErrors, resolvedExports, stampDeclOrigins
+  ResolveWalk(..), ResolvedModule, ResolvedProgram, assembleResolved,
+  resolveModuleIn, resolvedModuleErrors, resolvedExports
 }
+import frontend.resolve_error.{ResError}
+import frontend.resolve_origins.{stampDeclOrigins}
 import frontend.visibility.{ModuleExports, singleImportName}
 import types.module_interface.{freshModuleSerial, moduleSourceKey}
 import string.{startsWith}
@@ -899,7 +901,9 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false) (mem "qualifierImport" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false) (mem "stampDeclOrigins" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false))))
+(DUse false (UseGroup ("frontend" "resolve_origins") ((mem "stampDeclOrigins" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "singleImportName" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "freshModuleSerial" false) (mem "moduleSourceKey" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))
@@ -1069,7 +1073,9 @@ exportValue (d@(DExtern _ | DUse _ _ _ | DProp _ _ _ _ _ | DTest _ _ _ _)) = d
 (DUse false (UseGroup ("frontend" "ast") ((mem "EvEntry" true) (mem "EvId" true) (mem "EvTable" false) (mem "Decl" true) (mem "Expr" true) (mem "Lit" true) (mem "Pat" true) (mem "Loc" false) (mem "UsePath" true) (mem "UseMember" true) (mem "DataVis" true) (mem "Variant" true) (mem "ConPayload" true) (mem "IfaceMethod" true) (mem "noDeclLoc" false) (mem "noBinderId" false) (mem "variantName" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
 (DUse false (UseGroup ("frontend" "import_qualifier") ((mem "importedModule" false) (mem "qualifierImport" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResError" false) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false) (mem "stampDeclOrigins" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolveWalk" true) (mem "ResolvedModule" false) (mem "ResolvedProgram" false) (mem "assembleResolved" false) (mem "resolveModuleIn" false) (mem "resolvedModuleErrors" false) (mem "resolvedExports" false))))
+(DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" false))))
+(DUse false (UseGroup ("frontend" "resolve_origins") ((mem "stampDeclOrigins" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ModuleExports" false) (mem "singleImportName" false))))
 (DUse false (UseGroup ("types" "module_interface") ((mem "freshModuleSerial" false) (mem "moduleSourceKey" false))))
 (DUse false (UseGroup ("string") ((mem "startsWith" false))))

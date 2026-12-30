@@ -1,0 +1,237 @@
+-- `medaka test`: its flags read into `TestOptions`, and the forms of its target: one
+-- file, one file with `--json`, a directory or several targets, the project around the
+-- working directory.  One file's run is `tools/test_cmd.mdk`.
+
+import driver.cli_args.{requireArgs}
+import driver.cli_diagnostics.{
+  flushStaleNoticeProse, dieMsg, seedCheckPrelude, reportChildTrees, testDie,
+  testExit
+}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
+import driver.interface_files.{PreludeInputs(..), shippedInputs}
+import support.stage_count.{stageExit}
+import support.path.{canonicalOrSelf}
+import args.{Args(..), flag, flagValue}
+import tools.target_parse.{parsedTarget, parseTargetResult}
+import driver.loader.{
+  readKeptTarget, typedFile, targetSearchRoots, findProjectRoot
+}
+import driver.front_gate.{entryParseErrorText}
+import driver.run_envelope.{pendingEnvelopeExtras}
+import json.{Json(..), render}
+import eval.eval.{runJsonMode}
+import tools.test_cmd.{runTestGradedReport, runTestOne}
+import tools.test_json.{
+  cliGradedTestReportOk, cliGradedTestReportJson, cliSeedOnFailure
+}
+import tools.test_options.{
+  testArgSpec, parseTestEngines, parseTestCasesFlag, parseTestIntFlag,
+  parseTestQuiet, adoptTestPolicy, PhaseScope(..), TestOptions(..),
+  TestRequest(..)
+}
+import tools.test_gate.{TestReportError(..)}
+import tools.test_report.{GradedReport}
+import tools.test_seed.{initTestSeed, printTestSeedLine}
+import tools.test_selection.{
+  filterMatchedNothing, filterMatchedNothingText, selectedCounts
+}
+import tools.test_walk.{checkTestMdkRoster, testFilesGo, unenteredNote}
+import tools.test_worker.{runEvalWorkerCmd}
+import driver.staleness_guard.{buildSources}
+import tools.probe_transcript.{PolicySource(..), testSeedRef}
+import tools.prop_runner.{seedPropRng}
+import tools.test_record.{
+  TestRecord, closeTestRecord, openTestRecord, recordSelected
+}
+import support.cli_targets.{expandTestTarget}
+
+-- [held] is the policy a parent run was given (`testChildWords`).
+export
+runTestCmd : Option PolicySource -> List String -> <IO> Unit
+runTestCmd held argv0 =
+  let a = requireArgs testArgSpec argv0
+  if flag "--eval-worker" a then
+    flushStaleNoticeProse ()
+    runEvalWorkerCmd a
+  else match requestOf held a
+    Err msg => testDie "medaka test: \{msg}"
+    Ok request => runTestTargets request (flag "--json" a) a.positionals
+
+-- What the flags ask for, with the run's seeds and policy set from them.
+requestOf : Option PolicySource -> Args -> <IO> Result String TestRequest
+requestOf held a = do
+  engines <- parseTestEngines a
+  cases <- parseTestCasesFlag a
+  seed <- parseTestIntFlag "--seed" a
+  report <- parseTestQuiet a
+  let _ = match seed
+    Some s => seedPropRng s
+    None => ()
+  () <- initTestSeed ()
+  () <- adoptTestPolicy held a engines
+  Ok TestRequest {
+    rqOptions = TestOptions {
+      engines = engines,
+      cases = optionOr 100 cases,
+      filter = flagValue "--filter" a,
+      phases = PropsAndTests,
+    },
+    rqReport = report,
+    rqSeed = seed,
+  }
+
+runTestTargets : TestRequest -> Bool -> List String -> <IO> Unit
+runTestTargets request jsonMode [] =
+  if jsonMode then
+    testDie
+      "medaka test --json: needs a single file.mdk target; with no target, medaka test runs the whole enclosing project"
+  else
+    runTestProjectCmd request
+runTestTargets request jsonMode [target] = match listDir target
+  Err _ =>
+    if jsonMode then
+      runTestJsonCmd request.rqOptions (typedFile target)
+    else
+      runTestOne request.rqOptions request.rqReport (typedFile target)
+  Ok _ =>
+    if jsonMode then
+      testDie
+        "medaka test --json: directory targets are not supported; pass a single file.mdk target"
+    else
+      runTestManyTargets request [target]
+runTestTargets request jsonMode targets =
+  if jsonMode then
+    testDie "medaka test --json: exactly one file.mdk target is supported"
+  else
+    runTestManyTargets request targets
+
+-- `medaka test` with no target: tests the project the working directory is in, by
+-- the nearest `medaka.toml` at or above it, and names its root on stderr, since a
+-- run started in a subdirectory tests more than that.
+runTestProjectCmd : TestRequest -> <IO> Unit
+runTestProjectCmd request =
+  let cwd = canonicalOrSelf "."
+  match findProjectRoot cwd
+    None =>
+      dieMsg
+        "medaka test: no target given and no medaka.toml in \{cwd} or any directory above it; pass a file.mdk or directory target, or run inside a project"
+    Some root =>
+      ePutStrLn "medaka test: no target given; testing the project at \{root}"
+      runTestManyTargets request [root]
+
+-- `medaka test --json <file.mdk>`: one JSON object on stdout, and exit 1 when the
+-- run failed.  An aborted run writes its envelope to stderr and leaves stdout
+-- empty.
+runTestJsonCmd : TestOptions -> String -> <IO> Unit
+runTestJsonCmd options path =
+  -- An eval-engine panic aborts this process before the report prints; the
+  -- panic chokepoint then emits the `run --json` envelope on stderr, so the
+  -- seed rides in it.
+  runJsonMode := True
+  pendingEnvelopeExtras := match !testSeedRef
+    Some n => [("seed", JInt n)]
+    None => []
+  let root = installedRoot ()
+  let stdlibDir = root ++ "/stdlib"
+  let record = openTestRecord stdlibDir path buildSources
+  let outcome = do
+    inputs <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude inputs
+    match testSourceOrRefusal stdlibDir path
+      Err refusal => Ok (Err refusal)
+      Ok source => testJsonOutcome options record inputs path source
+  let r = map (printTestJson options path) outcome
+  closeTestRecord record
+  match r
+    Err e => testDie e
+    Ok ok => if ok then flushStaleNoticeProse () else testExit 1
+
+-- Prints the report of [path] and answers whether it passed.
+printTestJson : TestOptions ->
+  String ->
+  Result TestReportError GradedReport ->
+  <IO> Bool
+printTestJson options path outcome =
+  let report = cliGradedTestReportJson path options.engines outcome
+  putStrLn (render (cliSeedOnFailure outcome report))
+  cliGradedTestReportOk outcome
+
+-- The report of the target [path] whose text [source] parses, or why no part of it
+-- was selected.
+testJsonOutcome : TestOptions ->
+  Option TestRecord ->
+  PreludeInputs ->
+  String ->
+  String ->
+  <IO> Result String (Result TestReportError GradedReport)
+testJsonOutcome options record inputs path source =
+  let stdlibDir = inputs.pnStdlibDir
+  let target = parsedTarget stdlibDir path source
+  recordSelected
+    record
+    [
+      ("\{stdlibDir}/runtime.mdk", inputs.pnRuntimeSrc),
+      ("\{stdlibDir}/core.mdk", inputs.pnCoreSrc),
+    ]
+    source
+    (_ => selectedCounts options.filter target)
+  if filterMatchedNothing options.filter target then
+    Err (filterMatchedNothingText path)
+  else
+    Ok (runTestGradedReport options inputs target)
+
+-- The text of the test target [path], or the refusal of one that cannot be read or
+-- does not parse, in the words the human arm prints (`runTestUnderProfile`).  The
+-- report carries it as it carries a failed typecheck.
+testSourceOrRefusal : String -> String -> <IO> Result TestReportError String
+testSourceOrRefusal stdlibDir path = do
+  source <- mapErr TestSetupError (readKeptTarget "test" path)
+  match parseTargetResult source
+    Err e =>
+      Err
+        (TestSetupError
+          (entryParseErrorText
+            stdlibDir
+            source
+            path
+            (targetSearchRoots stdlibDir path)
+            e))
+    Ok _ => Ok source
+
+-- Directories, projects or several targets: every file they hold is tested.  Targets
+-- that hold none are an error (docs/ops/CLI-CONFORMANCE.md §3), since a run that
+-- tested nothing must not pass.
+runTestManyTargets : TestRequest -> List String -> <IO> Unit
+runTestManyTargets request targets =
+  let expanded =
+    map
+      (target => expandTestTarget (isSome (findProjectRoot target)) target)
+      targets
+  let files = flatMap fst expanded
+  let unentered = flatMap snd expanded
+  each ePutStrLn (toList (unenteredNote files unentered))
+  match files
+    [] => dieMsg "medaka test: no .mdk files found"
+    _ =>
+      let root = installedRoot ()
+      let rtPath = root ++ "/stdlib/runtime.mdk"
+      let corePath = root ++ "/stdlib/core.mdk"
+      let stdlibDir = root ++ "/stdlib"
+      let rosterOk = checkTestMdkRoster targets unentered files
+      reportSupervisedTrees stdlibDir rtPath corePath
+      let walk = testFilesGo request stdlibDir files
+      if walk.walkFailed || not rosterOk then
+        if walk.walkSeed then printTestSeedLine ()
+        stageExit 1
+
+-- The trees' verdict for a `test` run that hands every file to a child process:
+-- the children hold the trees and a passing child's stderr is not shown, so this
+-- process reports it, from the files' header and digest alone.
+reportSupervisedTrees : String -> String -> String -> <IO> Unit
+reportSupervisedTrees stdlibDir rtPath corePath = match (
+  readFile rtPath,
+  readFile corePath,
+)
+  (Ok rsrc, Ok csrc) => reportChildTrees (shippedInputs stdlibDir rsrc csrc)
+  _ => ()

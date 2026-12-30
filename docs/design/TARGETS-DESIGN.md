@@ -24,7 +24,7 @@ targets differ — what may differ, where, and how the difference is checked.
 That ruling stands. None of it is implemented. Measured on 2026-10-01:
 
 - **No target reaches the typechecker.** `--target native|wasm` is a `medaka
-  build` switch (`compiler/driver/build_cmd.mdk`, `BuildTarget`); below it, each
+  build` switch (`compiler/driver/build_request.mdk`, `BuildTarget`); below it, each
   emitter passes its own `Backend` to one check, the dict-tag width of
   `core_validate.validateDictTags`, and lowering takes none. `check`, `run` and
   `test` have no target.

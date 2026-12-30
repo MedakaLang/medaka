@@ -1,5 +1,5 @@
 # META
-source_lines=214
+source_lines=226
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-bind-then-destructure: a do-bind immediately destructured by an irrefutable single-arm `match`. Inline the pattern into the bind.
@@ -102,12 +102,18 @@ refutableField : Oracle -> RecPatField -> Bool
 refutableField _ (RecPatField _ _ _ None) = False
 refutableField orc (RecPatField _ _ _ (Some p)) = refutablePat orc p
 
--- the bound-var/pattern/expr/body of a collapsible bind-then-match tail, plus the
--- statements preceding it.  Returns None when the last two statements don't form
--- the irrefutable single-arm shape.
-bindMatchTail : Oracle ->
-  List DoStmt ->
-  Option (List DoStmt, String, Pat, Expr, Expr)
+-- A block that ends in `bound <- source` and a `match bound` with the one arm
+-- `pat => body`, after the statements `before`.
+data BindMatch = BindMatch {
+  before : List DoStmt,
+  bound : String,
+  source : Expr,
+  pat : Pat,
+  body : Expr,
+}
+
+-- `None` when the last two statements do not form the irrefutable single-arm shape.
+bindMatchTail : Oracle -> List DoStmt -> Option BindMatch
 bindMatchTail orc stmts = match splitTail2 stmts
   Some (prefix, DoBind (PVar v _ _) boundE, DoExpr matchE) =>
     bindMatchArm orc prefix v boundE (unwrapLoc matchE)
@@ -118,12 +124,17 @@ bindMatchArm : Oracle ->
   String ->
   Expr ->
   Expr ->
-  Option (List DoStmt, String, Pat, Expr, Expr)
+  Option BindMatch
 bindMatchArm orc prefix v boundE (EMatch scrut [Arm pat [] body])
   | scrutIsVar v (unwrapLoc scrut)
     && irrefutablePat orc pat
-    && not (wholeWordIn v (exprToString body)) =
-    Some (prefix, v, pat, boundE, body)
+    && not (wholeWordIn v (exprToString body)) = Some BindMatch {
+    before = prefix,
+    bound = v,
+    source = boundE,
+    pat = pat,
+    body = body,
+  }
   | otherwise = None
 bindMatchArm _ _ _ _ _ = None
 
@@ -151,7 +162,7 @@ ruleBindThenDestructure _ _ facts _ _ =
 bindThenDestructureAt : Oracle -> Ctx -> Expr -> List Finding
 bindThenDestructureAt orc ctx e = match blockStmts e
   Some stmts => match bindMatchTail orc stmts
-    Some (_, v, _, _, _) => [bindDestructureFinding (exprLoc ctx) v]
+    Some tail => [bindDestructureFinding (exprLoc ctx) tail.bound]
     None => []
   None => []
 
@@ -197,15 +208,16 @@ heraldOf False = HeraldDo
 collapseTail : Oracle -> Herald -> List DoStmt -> Option (List DoStmt)
 collapseTail orc host stmts =
   map
-    ((prefix, _, pat, boundE, body) =>
-      prefix ++ (DoBind pat boundE :: bodyToStmts host body))
+    (tail =>
+      tail.before
+        ++ (DoBind tail.pat tail.source :: bodyToStmts host tail.body))
     (bindMatchTail orc stmts)
 
 -- the arm body as statements: a bare block, or a monadic block heralded the SAME
 -- way as the host (`host`: the enclosing block's herald), contributes its
 -- own statements flattened into the outer block; anything else — including a
 -- `defer` block inside a `do` block or vice versa, whose statements bind through
--- a different interface family (#824) — becomes a final expr-statement.
+-- a different interface family — becomes a final expr-statement.
 bodyToStmts : Herald -> Expr -> List DoStmt
 bodyToStmts host e = match unwrapLoc e
   EDo d stmts => whenSameHerald host (heraldOf d) stmts e
@@ -240,10 +252,11 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "refutableField" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
 (DFunDef false "refutableField" (PWild (PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "False"))
 (DFunDef false "refutableField" ((PVar "orc") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "refutablePat") (EVar "orc")) (EVar "p")))
-(DTypeSig false "bindMatchTail" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "String") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))))))
+(DData Private "BindMatch" () ((variant "BindMatch" (ConNamed (field "before" (TyApp (TyCon "List") (TyCon "DoStmt"))) (field "bound" (TyCon "String")) (field "source" (TyCon "Expr")) (field "pat" (TyCon "Pat")) (field "body" (TyCon "Expr"))))) ())
+(DTypeSig false "bindMatchTail" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "BindMatch")))))
 (DFunDef false "bindMatchTail" ((PVar "orc") (PVar "stmts")) (EMatch (EApp (EVar "splitTail2") (EVar "stmts")) (arm (PCon "Some" (PTuple (PVar "prefix") (PCon "DoBind" (PCon "PVar" (PVar "v") PWild PWild) (PVar "boundE")) (PCon "DoExpr" (PVar "matchE")))) () (EApp (EApp (EApp (EApp (EApp (EVar "bindMatchArm") (EVar "orc")) (EVar "prefix")) (EVar "v")) (EVar "boundE")) (EApp (EVar "unwrapLoc") (EVar "matchE")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "bindMatchArm" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "String") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr")))))))))
-(DFunDef false "bindMatchArm" ((PVar "orc") (PVar "prefix") (PVar "v") (PVar "boundE") (PCon "EMatch" (PVar "scrut") (PList (PCon "Arm" (PVar "pat") (PList) (PVar "body"))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "scrutIsVar") (EVar "v")) (EApp (EVar "unwrapLoc") (EVar "scrut"))) (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "pat"))) (EApp (EVar "not") (EApp (EApp (EVar "wholeWordIn") (EVar "v")) (EApp (EVar "exprToString") (EVar "body"))))) (EApp (EVar "Some") (ETuple (EVar "prefix") (EVar "v") (EVar "pat") (EVar "boundE") (EVar "body"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "bindMatchArm" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "BindMatch"))))))))
+(DFunDef false "bindMatchArm" ((PVar "orc") (PVar "prefix") (PVar "v") (PVar "boundE") (PCon "EMatch" (PVar "scrut") (PList (PCon "Arm" (PVar "pat") (PList) (PVar "body"))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "scrutIsVar") (EVar "v")) (EApp (EVar "unwrapLoc") (EVar "scrut"))) (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "pat"))) (EApp (EVar "not") (EApp (EApp (EVar "wholeWordIn") (EVar "v")) (EApp (EVar "exprToString") (EVar "body"))))) (EApp (EVar "Some") (ERecordCreate "BindMatch" ((fa "before" (EVar "prefix")) (fa "bound" (EVar "v")) (fa "source" (EVar "boundE")) (fa "pat" (EVar "pat")) (fa "body" (EVar "body"))))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "bindMatchArm" (PWild PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "scrutIsVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "scrutIsVar" ((PVar "v") (PCon "EVar" (PVar "w"))) (EBinOp "==" (EVar "v") (EVar "w")))
@@ -253,7 +266,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "ruleBindThenDestructure" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleBindThenDestructure" (PWild PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KDo") (EVar "KBlock"))) (EApp (EVar "bindThenDestructureAt") (EApp (EVar "factOracle") (EVar "facts"))))))
 (DTypeSig false "bindThenDestructureAt" (TyFun (TyCon "Oracle") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PVar "tail")) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EFieldAccess (EVar "tail") "bound")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "blockStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "blockStmts" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
 (DFunDef false "blockStmts" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
@@ -271,7 +284,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DFunDef false "heraldOf" ((PCon "True")) (EVar "HeraldDefer"))
 (DFunDef false "heraldOf" ((PCon "False")) (EVar "HeraldDo"))
 (DTypeSig false "collapseTail" (TyFun (TyCon "Oracle") (TyFun (TyCon "Herald") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "collapseTail" ((PVar "orc") (PVar "host") (PVar "stmts")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "prefix") PWild (PVar "pat") (PVar "boundE") (PVar "body"))) (EBinOp "++" (EVar "prefix") (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "pat")) (EVar "boundE")) (EApp (EApp (EVar "bodyToStmts") (EVar "host")) (EVar "body")))))) (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts"))))
+(DFunDef false "collapseTail" ((PVar "orc") (PVar "host") (PVar "stmts")) (EApp (EApp (EVar "map") (ELam ((PVar "tail")) (EBinOp "++" (EFieldAccess (EVar "tail") "before") (EBinOp "::" (EApp (EApp (EVar "DoBind") (EFieldAccess (EVar "tail") "pat")) (EFieldAccess (EVar "tail") "source")) (EApp (EApp (EVar "bodyToStmts") (EVar "host")) (EFieldAccess (EVar "tail") "body")))))) (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts"))))
 (DTypeSig false "bodyToStmts" (TyFun (TyCon "Herald") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "bodyToStmts" ((PVar "host") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EDo" (PVar "d") (PVar "stmts")) () (EApp (EApp (EApp (EApp (EVar "whenSameHerald") (EVar "host")) (EApp (EVar "heraldOf") (EVar "d"))) (EVar "stmts")) (EVar "e"))) (arm (PCon "EBlock" (PVar "stmts")) () (EVar "stmts")) (arm PWild () (EListLit (EApp (EVar "DoExpr") (EVar "e"))))))
 (DTypeSig false "whenSameHerald" (TyFun (TyCon "Herald") (TyFun (TyCon "Herald") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
@@ -302,10 +315,11 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "refutableField" (TyFun (TyCon "Oracle") (TyFun (TyCon "RecPatField") (TyCon "Bool"))))
 (DFunDef false "refutableField" (PWild (PCon "RecPatField" PWild PWild PWild (PCon "None"))) (EVar "False"))
 (DFunDef false "refutableField" ((PVar "orc") (PCon "RecPatField" PWild PWild PWild (PCon "Some" (PVar "p")))) (EApp (EApp (EVar "refutablePat") (EVar "orc")) (EVar "p")))
-(DTypeSig false "bindMatchTail" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "String") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr"))))))
+(DData Private "BindMatch" () ((variant "BindMatch" (ConNamed (field "before" (TyApp (TyCon "List") (TyCon "DoStmt"))) (field "bound" (TyCon "String")) (field "source" (TyCon "Expr")) (field "pat" (TyCon "Pat")) (field "body" (TyCon "Expr"))))) ())
+(DTypeSig false "bindMatchTail" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "BindMatch")))))
 (DFunDef false "bindMatchTail" ((PVar "orc") (PVar "stmts")) (EMatch (EApp (EVar "splitTail2") (EVar "stmts")) (arm (PCon "Some" (PTuple (PVar "prefix") (PCon "DoBind" (PCon "PVar" (PVar "v") PWild PWild) (PVar "boundE")) (PCon "DoExpr" (PVar "matchE")))) () (EApp (EApp (EApp (EApp (EApp (EVar "bindMatchArm") (EVar "orc")) (EVar "prefix")) (EVar "v")) (EVar "boundE")) (EApp (EVar "unwrapLoc") (EVar "matchE")))) (arm PWild () (EVar "None"))))
-(DTypeSig false "bindMatchArm" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "DoStmt")) (TyCon "String") (TyCon "Pat") (TyCon "Expr") (TyCon "Expr")))))))))
-(DFunDef false "bindMatchArm" ((PVar "orc") (PVar "prefix") (PVar "v") (PVar "boundE") (PCon "EMatch" (PVar "scrut") (PList (PCon "Arm" (PVar "pat") (PList) (PVar "body"))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "scrutIsVar") (EVar "v")) (EApp (EVar "unwrapLoc") (EVar "scrut"))) (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "pat"))) (EApp (EVar "not") (EApp (EApp (EVar "wholeWordIn") (EVar "v")) (EApp (EVar "exprToString") (EVar "body"))))) (EApp (EVar "Some") (ETuple (EVar "prefix") (EVar "v") (EVar "pat") (EVar "boundE") (EVar "body"))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "bindMatchArm" (TyFun (TyCon "Oracle") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "BindMatch"))))))))
+(DFunDef false "bindMatchArm" ((PVar "orc") (PVar "prefix") (PVar "v") (PVar "boundE") (PCon "EMatch" (PVar "scrut") (PList (PCon "Arm" (PVar "pat") (PList) (PVar "body"))))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "scrutIsVar") (EVar "v")) (EApp (EVar "unwrapLoc") (EVar "scrut"))) (EApp (EApp (EVar "irrefutablePat") (EVar "orc")) (EVar "pat"))) (EApp (EVar "not") (EApp (EApp (EVar "wholeWordIn") (EVar "v")) (EApp (EVar "exprToString") (EVar "body"))))) (EApp (EVar "Some") (ERecordCreate "BindMatch" ((fa "before" (EVar "prefix")) (fa "bound" (EVar "v")) (fa "source" (EVar "boundE")) (fa "pat" (EVar "pat")) (fa "body" (EVar "body"))))) (EIf (EVar "otherwise") (EVar "None") (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "bindMatchArm" (PWild PWild PWild PWild PWild) (EVar "None"))
 (DTypeSig false "scrutIsVar" (TyFun (TyCon "String") (TyFun (TyCon "Expr") (TyCon "Bool"))))
 (DFunDef false "scrutIsVar" ((PVar "v") (PCon "EVar" (PVar "w"))) (EBinOp "==" (EVar "v") (EVar "w")))
@@ -315,7 +329,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DTypeSig false "ruleBindThenDestructure" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Visitor"))))))))
 (DFunDef false "ruleBindThenDestructure" (PWild PWild (PVar "facts") PWild PWild) (EListLit (EApp (EApp (EVar "OnExpr") (EListLit (EVar "KDo") (EVar "KBlock"))) (EApp (EVar "bindThenDestructureAt") (EApp (EVar "factOracle") (EVar "facts"))))))
 (DTypeSig false "bindThenDestructureAt" (TyFun (TyCon "Oracle") (TyFun (TyCon "Ctx") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "Finding"))))))
-(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PTuple PWild (PVar "v") PWild PWild PWild)) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EVar "v")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "bindThenDestructureAt" ((PVar "orc") (PVar "ctx") (PVar "e")) (EMatch (EApp (EVar "blockStmts") (EVar "e")) (arm (PCon "Some" (PVar "stmts")) () (EMatch (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts")) (arm (PCon "Some" (PVar "tail")) () (EListLit (EApp (EApp (EVar "bindDestructureFinding") (EApp (EVar "exprLoc") (EVar "ctx"))) (EFieldAccess (EVar "tail") "bound")))) (arm (PCon "None") () (EListLit)))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "blockStmts" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "blockStmts" ((PCon "EDo" PWild (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
 (DFunDef false "blockStmts" ((PCon "EBlock" (PVar "stmts"))) (EApp (EVar "Some") (EVar "stmts")))
@@ -333,7 +347,7 @@ whenSameHerald _ _ _ e = [DoExpr e]
 (DFunDef false "heraldOf" ((PCon "True")) (EVar "HeraldDefer"))
 (DFunDef false "heraldOf" ((PCon "False")) (EVar "HeraldDo"))
 (DTypeSig false "collapseTail" (TyFun (TyCon "Oracle") (TyFun (TyCon "Herald") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "DoStmt")))))))
-(DFunDef false "collapseTail" ((PVar "orc") (PVar "host") (PVar "stmts")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "prefix") PWild (PVar "pat") (PVar "boundE") (PVar "body"))) (EBinOp "++" (EVar "prefix") (EBinOp "::" (EApp (EApp (EVar "DoBind") (EVar "pat")) (EVar "boundE")) (EApp (EApp (EVar "bodyToStmts") (EVar "host")) (EVar "body")))))) (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts"))))
+(DFunDef false "collapseTail" ((PVar "orc") (PVar "host") (PVar "stmts")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "tail")) (EBinOp "++" (EFieldAccess (EVar "tail") "before") (EBinOp "::" (EApp (EApp (EVar "DoBind") (EFieldAccess (EVar "tail") "pat")) (EFieldAccess (EVar "tail") "source")) (EApp (EApp (EVar "bodyToStmts") (EVar "host")) (EFieldAccess (EVar "tail") "body")))))) (EApp (EApp (EVar "bindMatchTail") (EVar "orc")) (EVar "stmts"))))
 (DTypeSig false "bodyToStmts" (TyFun (TyCon "Herald") (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))
 (DFunDef false "bodyToStmts" ((PVar "host") (PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EDo" (PVar "d") (PVar "stmts")) () (EApp (EApp (EApp (EApp (EVar "whenSameHerald") (EVar "host")) (EApp (EVar "heraldOf") (EVar "d"))) (EVar "stmts")) (EVar "e"))) (arm (PCon "EBlock" (PVar "stmts")) () (EVar "stmts")) (arm PWild () (EListLit (EApp (EVar "DoExpr") (EVar "e"))))))
 (DTypeSig false "whenSameHerald" (TyFun (TyCon "Herald") (TyFun (TyCon "Herald") (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyFun (TyCon "Expr") (TyApp (TyCon "List") (TyCon "DoStmt")))))))

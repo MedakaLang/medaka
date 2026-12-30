@@ -1,5 +1,5 @@
 # META
-source_lines=551
+source_lines=537
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostTextAt, dirOf}
@@ -22,38 +22,24 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
-  ResolvedProgram,
-  TrustClasses(..),
-  resolveFile,
-  resolveGraph,
-  resolvedErrorsByFile,
-  resolvedErrors,
+  ResolvedProgram, resolveFile, resolveGraph, resolvedErrorsByFile,
+  resolvedErrors
 }
+import frontend.resolve_trust.{TrustClasses(..)}
 import driver.diagnostics.{
-  CheckJson(..),
-  Diag,
-  TextJudge,
-  cjDiagnostic,
-  cjGraphParts,
-  cjLoadFailure,
-  cjSingleParts,
-  cjWithOverrideNotes,
-  emitOverrideNotes,
-  guardedFrontWalk,
-  ppCheckJson,
-  readFileSafe,
-  siblingPairsOf,
-  relDiagPath,
-  hintResErrorPairs,
-  mainEntryError,
-  ppDiagsOrBare,
-  ppDiagCliLines,
-  loadErrorDiags,
-  ppMainEntryError,
-  ppResolveErrorsByFile,
-  srcLinesArr,
-  stdlibExportsReader,
-  surfaceErrors,
+  Diag, TextJudge, emitOverrideNotes, guardedFrontWalk, siblingPairsOf,
+  loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
+}
+import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
+import driver.diag_text.{
+  readFileSafe, ppDiagsOrBare, ppDiagCliLines, srcLinesArr
+}
+import driver.diag_json.{cjDiagnostic}
+import driver.diag_report.{relDiagPath}
+import driver.main_shape.{mainEntryError, ppMainEntryError}
+import driver.check_json.{
+  CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
+  cjWithOverrideNotes, ppCheckJson
 }
 import driver.loader.{
   LoadError(..),
@@ -563,8 +549,15 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "parse" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" true) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" false) (mem "TextJudge" false) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagsOrBare" false) (mem "ppDiagCliLines" false) (mem "loadErrorDiags" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" true))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "TextJudge" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "siblingPairsOf" false) (mem "loadErrorDiags" false) (mem "ppResolveErrorsByFile" false) (mem "surfaceErrors" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false) (mem "ppDiagsOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjDiagnostic" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
+(DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
+(DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))
@@ -656,8 +649,15 @@ fileWithNotes _ _ _ = None
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "parse" false) (mem "render" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parseResult" false) (mem "parseLocatedResult" false) (mem "ParseError" false))))
 (DUse false (UseGroup ("frontend" "desugar") ((mem "desugarIn" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" true) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckJson" true) (mem "Diag" false) (mem "TextJudge" false) (mem "cjDiagnostic" false) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "ppCheckJson" false) (mem "readFileSafe" false) (mem "siblingPairsOf" false) (mem "relDiagPath" false) (mem "hintResErrorPairs" false) (mem "mainEntryError" false) (mem "ppDiagsOrBare" false) (mem "ppDiagCliLines" false) (mem "loadErrorDiags" false) (mem "ppMainEntryError" false) (mem "ppResolveErrorsByFile" false) (mem "srcLinesArr" false) (mem "stdlibExportsReader" false) (mem "surfaceErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolveFile" false) (mem "resolveGraph" false) (mem "resolvedErrorsByFile" false) (mem "resolvedErrors" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" true))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" false) (mem "TextJudge" false) (mem "emitOverrideNotes" false) (mem "guardedFrontWalk" false) (mem "siblingPairsOf" false) (mem "loadErrorDiags" false) (mem "ppResolveErrorsByFile" false) (mem "surfaceErrors" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "readFileSafe" false) (mem "ppDiagsOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjDiagnostic" false))))
+(DUse false (UseGroup ("driver" "diag_report") ((mem "relDiagPath" false))))
+(DUse false (UseGroup ("driver" "main_shape") ((mem "mainEntryError" false) (mem "ppMainEntryError" false))))
+(DUse false (UseGroup ("driver" "check_json") ((mem "CheckJson" true) (mem "cjGraphParts" false) (mem "cjLoadFailure" false) (mem "cjSingleParts" false) (mem "cjWithOverrideNotes" false) (mem "ppCheckJson" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "LoadError" true) (mem "ModuleParser" false) (mem "loadProgramFilesUsing" false) (mem "OverrideNote" false) (mem "dropPathTriple" false) (mem "targetSearchRoots" false) (mem "loadProgramFilesLocatedE" false) (mem "loadProgramFilesLocatedNotesE" false) (mem "modIdToPath" false) (mem "projectTrust" false) (mem "readSource" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "splitLast" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "stageExit" false))))

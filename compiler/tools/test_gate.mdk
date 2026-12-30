@@ -7,18 +7,18 @@
 
 import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import frontend.resolve.{ResolvedProgram, TrustClasses, resolvedErrorsByFile}
+import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
+import frontend.resolve_trust.{TrustClasses}
 import driver.loader.{
   modIdToPath, LoadError, readSource, projectTrust, heldTrust, EntryTrust,
   entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
-import driver.diagnostics.{
-  loadErrorDiags, ppDiagOrBare, ppDiagCliLines, srcLinesArr, Diag(..),
-  diagIsError, diagIdKind, diagOfResError, hintResErrorPairs,
-  stdlibExportsReader
-}
+import driver.diagnostics.{loadErrorDiags, Diag(..), diagIsError, diagIdKind}
+import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
+import driver.stage_diags.{diagOfResError}
+import driver.diag_text.{ppDiagOrBare, ppDiagCliLines, srcLinesArr}
 import driver.judge_text.{judgeText}
 import support.util.{joinNl, isNonEmptyL}
 

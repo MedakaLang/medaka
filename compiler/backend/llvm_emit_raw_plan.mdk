@@ -1,0 +1,512 @@
+-- Which functions get a raw worker, a define that takes and returns unboxed numbers:
+-- the fixpoint over the program's bodies that settles each parameter and result.
+
+import backend.emit_support.{appParts, isTailCall}
+import backend.float_reads.{FloatReads, floatReads}
+import backend.llvm_emit_ctors.{isCtor}
+import backend.llvm_emit_externs.{isAnyExtern, isFfiExtern}
+import backend.llvm_emit_raw_exprs.{
+  isTruncate32, u64Escapes, isW64RawKernel, floatComputes, argDoubles,
+  scalarTagIsFloat, wordLocal, patsLocals, letLocals, stmtsLocals
+}
+import backend.llvm_emit_shapes.{letBinds, clauseArity, clausePairs, allPVar}
+import backend.llvm_emit_sigs.{
+  isKnownFn, canonFnName, sigLookup, rawWorkerReturning
+}
+import backend.llvm_emit_state.{Emit, withForeignRaw}
+import backend.llvm_emit_static_types.{
+  stampRow, patStamp, nthPat, bindPatsStamps, typeOf
+}
+import backend.llvm_emit_text.{runtimeName}
+import backend.llvm_emit_types.{
+  LTy(..), FnSig(..), isLocal, RawKind(..), RawWorker(..), rawKindOfStamp,
+  isRawWord, isRawF64, sameRawKind, rawWorkerKey
+}
+import backend.trmc_analysis.{isTrmcFn}
+import backend.trmc_analysis.{lengthS, bindName, dispGroupOf, lastStmtExpr}
+import frontend.ast.{Lit(..), Pat(..)}
+import ir.core_ir.{
+  CExpr(..), isRuntimeBoundHead, CBind(..), CClause(..), CArm(..),
+  leadingDictParams
+}
+import ir.core_walk.{foldExpr, foldExprScoped, guardBinders, patBinders}
+import list.{drop, mapWithIndex, zip}
+import support.ordmap.{
+  OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omEmpty
+}
+import support.util.{reverseL, filterList, allList}
+import types.runtime_types.{RuntimeType(..)}
+
+-- The functions that return a closure whose result is a Float (`mkAdd base = (x => x
+-- + base)`): one clause whose body is a lambda with a Float body.  A saturated call
+-- of one yields a closure `recordFloatClosureResult` notes, so a call of that closure
+-- is typed a Float.
+
+export
+collectFloatClosureFns : Emit -> List CBind -> List String
+collectFloatClosureFns _ [] = []
+collectFloatClosureFns e ((CBind name ((CClause pats body) :: []) _ _) :: rest) =
+  if isFloatClosureBody e pats body then
+    name :: collectFloatClosureFns e rest
+  else
+    collectFloatClosureFns e rest
+collectFloatClosureFns e (_ :: rest) = collectFloatClosureFns e rest
+
+-- a function body that is a lambda whose own body is a Float, read under the
+-- function's and the lambda's parameter stamps
+isFloatClosureBody : Emit -> List Pat -> CExpr -> Bool
+isFloatClosureBody e pats (CLam lpats lamBody) =
+  match typeOf e (bindPatsStamps e omEmpty (pats ++ lpats)) lamBody
+    LTFloat => True
+    _ => False
+isFloatClosureBody _ _ _ = False
+
+-- Which functions get one: a single clause of plain-variable parameters, no
+-- dictionary parameters, a declared signature (`brSigned`: an inferred type never
+-- changes a function's calling convention) whose stamps give a parameter or the
+-- result a `U64`, `U32` or `I32` and nothing a `Float` (whose own worker is
+-- `collectFloatWorkers`'s), and none of the shapes emitFn routes elsewhere (a dispatch-group
+-- member, a TRMC loop, an eta-saturated method body).
+rawWorkerOf : Emit -> Bool -> CBind -> Option RawWorker
+rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
+  let row = stampRow e bid
+  if row.brSigned then
+    let arity = lengthS pats
+    let ret = optionOr RTValue row.brReturns
+    let rk = rawKindOfStamp ret
+    let paramStamps = map (patStamp e) pats
+    let declared = map rawKindOfStamp paramStamps
+    let ks =
+      if refine then
+        refineU64Params e (sameRawKind rk RawU64) body pats declared
+      else
+        declared
+    if arity > 0
+      && (any (k => not (isRawWord k)) ks || not (isRawWord rk))
+      && allPVar pats
+      && leadingDictParams pats == 0
+      && not (any (== RTFloat) paramStamps)
+      && ret /= RTFloat
+      && isNone (dispGroupOf !e.gDispGroups name)
+      && not (isTrmcFn e.trmc name)
+      && (not refine || isRawWord rk || rawRetOk e name pats rk body) then
+      Some (RawWorker arity ks rk)
+    else
+      None
+  else
+    None
+rawWorkerOf _ _ _ = None
+
+-- A U64 parameter stays raw only if no occurrence would box it, and a raw
+-- result only if its tail calls stay tail calls (`rawRetOk`); both depend on
+-- which positions of the functions called are raw.  The first pass takes every
+-- declared position as raw; later passes re-derive each worker against the
+-- previous pass's map until it stops changing (a pass only ever turns a raw
+-- position into a word, so this ends).  The map is sound at every pass, since
+-- every call site reads the final one; the passes decide how many boxes and
+-- which tail calls are left.
+export
+collectRawWorkers : Emit -> List CBind -> OrdMap RawWorker
+collectRawWorkers e binds =
+  let first = collectRawWorkersPass e False binds
+  e.rawWorkers := withForeignRaw e first
+  -- a later pass only takes raw positions away, so it finds no function the first
+  -- did not
+  let candidates = filterList (b => omHasKey (bindName b) first) binds
+  refineRawWorkers e candidates (rawWorkerKey first) 20
+
+refineRawWorkers : Emit -> List CBind -> String -> Int -> OrdMap RawWorker
+refineRawWorkers e binds prevKey0 fuel0 = go prevKey0 fuel0
+  where
+    go prevKey fuel =
+      let next = collectRawWorkersPass e True binds
+      let key = rawWorkerKey next
+      if key == prevKey || fuel <= 0 then
+        next
+      else
+        e.rawWorkers := withForeignRaw e next
+        go key (fuel - 1)
+
+-- A raw result is kept only when every call in tail position returns without
+-- a box or a retag between it and the `ret`: a call of a worker whose result is
+-- raw of the same kind, the function's own included, which `emitTailLeaf` makes a
+-- `musttail`.  Any other tail call would box its result before returning, which
+-- is no longer a tail call, so a deep recursion through it (a mutual recursion
+-- through an ordinary function) would grow the stack where the uniform define
+-- loops.  Such a function keeps its boxed entry.
+rawRetOk : Emit -> String -> List Pat -> RawKind -> CExpr -> Bool
+rawRetOk e self pats k body = allTailLeaves e ok (patsLocals pats omEmpty) body
+  where
+    arity = lengthS pats
+    ok env (CApp (CVar f _) args _) =
+      let name = canonFnName e f
+      let n = lengthS args
+      if isLocal env f then
+        False
+      else if name == self then
+        n == arity
+      else if isKnownFn e name then
+        isSome (rawWorkerReturning e f n k)
+      else
+        let key = runtimeName e f
+        isW64RawKernel key n || n == 1 && isTruncate32 key
+    ok _ (CApp _ _ _) = False
+    ok _ _ = True
+
+-- Whether [ok] holds of every leaf `emitFnBody`'s descent reaches in tail position
+-- in [ex], each given the locals in force there with their types; [env] holds
+-- those in force at [ex].
+allTailLeaves : Emit ->
+  (OrdMap (String, LTy) -> CExpr -> Bool) ->
+  OrdMap (String, LTy) ->
+  CExpr ->
+  Bool
+allTailLeaves e ok env0 ex0 = go env0 ex0
+  where
+    go env (CIf _ t f) = go env t && go env f
+    go env (CDecision _ arms _) = allList (goArm env) arms
+    go env (CLet recF pat e1 e2) =
+      if letBinds recF pat e1 then
+        go (letLocals e pat e1 env) e2
+      else
+        ok env (CLet recF pat e1 e2)
+    go env (CLetGroup binds body) =
+      go (fold (acc b => wordLocal (bindName b) acc) env binds) body
+    go env (CBlock stmts) = match lastStmtExpr stmts
+      Some last => go (stmtsLocals e stmts env) last
+      None => ok env (CBlock stmts)
+    go env ex = ok env ex
+    goArm env (CArm pat guards body) =
+      go
+        (fold
+          (acc x => wordLocal x acc)
+          (patsLocals [pat] env)
+          (flatMap guardBinders guards))
+        body
+    goArm _ (CArmAlt _ _ _) = True
+
+collectRawWorkersPass : Emit -> Bool -> List CBind -> OrdMap RawWorker
+collectRawWorkersPass e refine xs0 = go xs0
+  where
+    go [] = omEmpty
+    go (b :: rest) = match rawWorkerOf e refine b
+      Some w => omInsert (bindName b) w (go rest)
+      None => go rest
+
+-- each declared `U64` parameter that some occurrence would box becomes a word.
+refineU64Params : Emit ->
+  Bool ->
+  CExpr ->
+  List Pat ->
+  List RawKind ->
+  List RawKind
+refineU64Params e retRaw body pats0 kinds0 = go pats0 kinds0
+  where
+    go ((PVar x _ _) :: ps) (RawU64 :: ks) =
+      let k = if u64Escapes e x retRaw body == 0 then RawU64 else RawWord
+      k :: go ps ks
+    go (_ :: ps) (k :: ks) = k :: go ps ks
+    go _ ks = ks
+
+-- A Float parameter is taken as a double when the body reads it as one: in
+-- arithmetic, in a comparison, or by passing it on to such a position; or when a
+-- self-call passes one the call has just computed.  Every clause must bind the
+-- position to a variable or ignore it.  If the body also reads the parameter as
+-- a word (stores, returns or captures it), its box travels beside the double
+-- (RawF64B), so a Float that came with a box is never boxed again and one that
+-- did not is boxed at the first such read.  A parameter the body only stores
+-- stays a word.
+--
+-- A Float result is returned as a double, beside its box when it has one, when
+-- the body computes it at some leaf and every call in tail position can stay a
+-- tail call (`floatRetOk`).
+--
+-- A stamp says what is a Float.  A specialised copy of a polymorphic function has
+-- stamps that say nothing (`Unstamped`); there an operation stamped Float, a
+-- parameter already known to be one, or a leaf that computes one says it, and
+-- holds for every call, as a parameter has one type.
+--
+-- No annotation is needed: whatever a worker takes, a caller that does not know
+-- it calls the word entry.
+data FloatFn = FloatFn {
+  ffnName : String,
+  ffnArity : Int,
+  ffnClauses : List (List Pat, CExpr),
+  ffnParams : List FloatStamp,
+  ffnResult : FloatStamp,
+}
+
+data FloatStamp = StampedFloat | Unstamped | NotFloat
+
+-- [b] as a candidate for a float worker: not a function another worker or
+-- another lowering takes, nor one with dictionary parameters.
+floatFnOf : Emit -> CBind -> Option FloatFn
+floatFnOf e (CBind name clauses _ _) =
+  let pairs = clausePairs clauses
+  let (ptys, rty) = match sigLookup e name
+    Some (FnSig ts r) => (ts, r)
+    None => ([], LTInt)
+  let stamp i ty = if rawAt pairs i then floatStamp ty else NotFloat
+  let params = mapWithIndex stamp ptys
+  let stamps = floatStamp rty :: params
+  if (any isStampedFloat stamps
+      || any isUnstamped stamps && any ((_, body) => usesFloat body) pairs)
+    && isNone (omLookup name !e.rawWorkers)
+    && all ((pats, _) => leadingDictParams pats == 0) pairs
+    && isNone (dispGroupOf !e.gDispGroups name)
+    && not (isTrmcFn e.trmc name) then
+    Some FloatFn {
+      ffnName = name,
+      ffnArity = clauseArity pairs,
+      ffnClauses = pairs,
+      ffnParams = params,
+      ffnResult = floatStamp rty,
+    }
+  else
+    None
+
+floatStamp : LTy -> FloatStamp
+floatStamp LTFloat = StampedFloat
+floatStamp LTNum = Unstamped
+floatStamp _ = NotFloat
+
+isStampedFloat : FloatStamp -> Bool
+isStampedFloat StampedFloat = True
+isStampedFloat _ = False
+
+isUnstamped : FloatStamp -> Bool
+isUnstamped Unstamped = True
+isUnstamped _ = False
+
+-- whether [body] holds an operation stamped Float.
+usesFloat : CExpr -> Bool
+usesFloat body =
+  foldExpr
+    (found node =>
+      found
+        || (match node
+          CBinPrim _ _ _ tag _ => scalarTagIsFloat tag
+          CUnOp _ _ tag _ => scalarTagIsFloat tag
+          _ => False))
+    False
+    body
+
+-- whether every clause binds position [i] to a variable or ignores it.
+rawAt : List (List Pat, CExpr) -> Int -> Bool
+rawAt clauses i =
+  all
+    ((pats, _) => match nthPat pats i
+      Some (PVar _ _ _) => True
+      Some PWild => True
+      _ => False)
+    clauses
+
+-- Add the float workers of [binds] to `e.rawWorkers`.  Each step reads the
+-- workers the last one left there, so a loop runs until a pass changes nothing.
+-- The first finds the Floats: a position turns raw there and never back, so that
+-- what it reads of another function is a fact about its type.  Then a result only
+-- turns from raw to word and a parameter only from double to double with box,
+-- so each loop ends.  Every loop is capped.  Any choice of the parameters is sound;
+-- the results must reach their fixed point, since a tail call relies on its
+-- callee's, so past the cap all of them are words.
+export
+collectFloatWorkers : Emit -> List CBind -> Unit
+collectFloatWorkers e binds =
+  let fns = filterMap (floatFnOf e) binds
+  each (startFloatWorker e) fns
+  settle (_ => anyChange (findFloats e) fns) (_ => ())
+  settle (_ => settleReturns e fns) (_ => each (returnWord e) fns)
+  settle (_ => anyChange (boxParams e) fns) (_ => ())
+  each (dropWordWorker e) fns
+
+-- the worker a candidate starts from: its result raw when stamped Float.
+startFloatWorker : Emit -> FloatFn -> Unit
+startFloatWorker e fn =
+  let ret = if isStampedFloat fn.ffnResult then RawF64B else RawWord
+  setFloatWorker e fn (map (_ => RawWord) fn.ffnParams) ret
+
+setFloatWorker : Emit -> FloatFn -> List RawKind -> RawKind -> Unit
+setFloatWorker e fn kinds ret =
+  e.rawWorkers :=
+    omInsert fn.ffnName (RawWorker fn.ffnArity kinds ret) !e.rawWorkers
+
+-- Turn raw each position of [fn] seen to be a Float the body computes with, and
+-- its result when a leaf computes one: whether there was one.
+findFloats : Emit -> FloatFn -> Bool
+findFloats e fn =
+  let params = settleParams e readsAsDouble RawWord RawF64 fn
+  match (floatWorkerNow e fn, fn.ffnResult)
+    ((kinds, RawWord), Unstamped) if computesResult e fn =>
+      setFloatWorker e fn kinds RawF64B
+      True
+    _ => params
+
+floatWorkerNow : Emit -> FloatFn -> (List RawKind, RawKind)
+floatWorkerNow e fn = match omLookup fn.ffnName !e.rawWorkers
+  Some (RawWorker _ kinds ret) => (kinds, ret)
+  None => ([], RawWord)
+
+-- Run [pass] until it reports no change; [giveUp] when twenty runs each did.
+settle : (Unit -> Bool) -> (Unit -> Unit) -> Unit
+settle pass giveUp = go 20
+  where
+    go 0 = giveUp ()
+    go fuel = if pass () then go (fuel - 1)
+
+returnWord : Emit -> FloatFn -> Unit
+returnWord e fn =
+  let (kinds, _) = floatWorkerNow e fn
+  setFloatWorker e fn kinds RawWord
+
+-- give each double parameter that the body reads as a word its box beside it.
+boxParams : Emit -> FloatFn -> Bool
+boxParams e fn = settleParams e readsAsWord RawF64 RawF64B fn
+
+-- [f] on every element, whatever the others answer: whether it changed any.
+anyChange : (a -> Bool) -> List a -> Bool
+anyChange f xs = fold (changed x => f x || changed) False xs
+
+-- Take the raw result from each function that cannot keep it, last function
+-- first and then first function first, so a chain of calls settles in one pass
+-- whichever way it runs.
+settleReturns : Emit -> List FloatFn -> Bool
+settleReturns e fns =
+  let demote fn = match floatWorkerNow e fn
+    (_, RawF64B) if not (floatRetOk e fn && computesResult e fn) =>
+      returnWord e fn
+      True
+    _ => False
+  let backward = anyChange demote (reverseL fns)
+  let forward = anyChange demote fns
+  backward || forward
+
+-- Whether each call in tail position in [fn] stays a tail call when the result is
+-- a double and its box: a call of a function whose worker returns the same, or
+-- one that is no transfer of control anyway (an extern).
+floatRetOk : Emit -> FloatFn -> Bool
+floatRetOk e fn =
+  allFloatLeaves
+    e
+    (env leaf => not (isTailCall leaf) || not (transfers e env leaf))
+    fn
+
+transfers : Emit -> OrdMap (String, LTy) -> CExpr -> Bool
+transfers e env leaf = match appParts leaf
+  (CVar f _, args, _) =>
+    if isLocal env f || isRuntimeBoundHead f then
+      True
+    else if isAnyExtern e f || isFfiExtern e f || isCtor e f then
+      False
+    else
+      isNone (rawWorkerReturning e f (lengthS args) RawF64B)
+  _ => True
+
+-- Whether some leaf of [fn] that is not its own call computes a double.
+computesResult : Emit -> FloatFn -> Bool
+computesResult e fn = not (allFloatLeaves e (env leaf => isSelfCall env leaf || not (floatComputes e env leaf)) fn)
+  where
+    isSelfCall env leaf = match appParts leaf
+      (CVar f _, _, _) => not (isLocal env f) && canonFnName e f == fn.ffnName
+      _ => False
+
+allFloatLeaves : Emit ->
+  (OrdMap (String, LTy) -> CExpr -> Bool) ->
+  FloatFn ->
+  Bool
+allFloatLeaves e ok fn =
+  let (kinds, _) = floatWorkerNow e fn
+  all
+    ((pats, body) => allTailLeaves e ok (paramLocals pats kinds) body)
+    fn.ffnClauses
+
+-- the parameters of one clause, those taken as a double typed so.
+paramLocals : List Pat -> List RawKind -> OrdMap (String, LTy)
+paramLocals (p :: ps) (k :: ks) = match (p, isRawF64 k)
+  (PVar x _ _, True) => omInsert x ("", LTFloatU) (paramLocals ps ks)
+  _ => patsLocals [p] (paramLocals ps ks)
+paramLocals pats [] = patsLocals pats omEmpty
+paramLocals [] _ = omEmpty
+
+-- Turn each position of [fn] that is of kind [from] and that [wants] picks into
+-- kind [to]: whether there was one.
+settleParams : Emit ->
+  (Emit -> FloatFn -> FloatStamp -> Int -> Bool) ->
+  RawKind ->
+  RawKind ->
+  FloatFn ->
+  Bool
+settleParams e wants from to fn =
+  let (kinds, ret) = floatWorkerNow e fn
+  let turned =
+    mapWithIndex
+      (i (stamp, k) => sameRawKind k from && wants e fn stamp i)
+      (zip fn.ffnParams kinds)
+  if any identity turned then
+    setFloatWorker
+      e
+      fn
+      (map ((turn, k) => if turn then to else k) (zip turned kinds))
+      ret
+    True
+  else
+    False
+
+-- An unstamped position is a Float when the body reads it as one.  That a
+-- self-call computes one there does not say so: polymorphic recursion may pass
+-- another type.
+readsAsDouble : Emit -> FloatFn -> FloatStamp -> Int -> Bool
+readsAsDouble _ _ NotFloat _ = False
+readsAsDouble e fn stamp i =
+  any
+      ((pats, body) => match nthPat pats i
+        Some (PVar x _ _) => (paramReads e pats body x).asDouble
+        _ => False)
+      fn.ffnClauses
+    || isStampedFloat stamp
+      && any ((pats, body) => recomputes e fn i pats body) fn.ffnClauses
+
+-- whether a self-call in the clause of [pats] and [body] passes a Float it
+-- computes at position [i].
+recomputes : Emit -> FloatFn -> Int -> List Pat -> CExpr -> Bool
+recomputes e fn i pats body =
+  foldExprScoped
+    (locals found node =>
+      found
+        || (match appParts node
+          (CVar f _, args, _) =>
+            not (omHasKey f locals)
+              && canonFnName e f == fn.ffnName
+              && lengthS args == fn.ffnArity
+              && floatComputes e omEmpty (nthArg args i)
+          _ => False))
+    (omFromNames (flatMap patBinders pats) omEmpty)
+    False
+    body
+
+nthArg : List CExpr -> Int -> CExpr
+nthArg args i = match drop i args
+  a :: _ => a
+  [] => CLit LUnit
+
+readsAsWord : Emit -> FloatFn -> FloatStamp -> Int -> Bool
+readsAsWord e fn _ i =
+  any
+    ((pats, body) => match nthPat pats i
+      Some (PVar x _ _) => (paramReads e pats body x).asWord > 0
+      _ => False)
+    fn.ffnClauses
+
+-- the reads of the parameter [x] in the clause of [pats] and [body].
+paramReads : Emit -> List Pat -> CExpr -> String -> FloatReads
+paramReads e pats body x =
+  floatReads (argDoubles e (patsLocals pats omEmpty)) wholeBody x body
+
+wholeBody : Int
+wholeBody = intMaxBound
+
+-- A function with neither a double parameter nor a raw result needs no worker.
+dropWordWorker : Emit -> FloatFn -> Unit
+dropWordWorker e fn =
+  let (kinds, ret) = floatWorkerNow e fn
+  if all isRawWord (ret :: kinds) then
+    e.rawWorkers := omDelete fn.ffnName !e.rawWorkers

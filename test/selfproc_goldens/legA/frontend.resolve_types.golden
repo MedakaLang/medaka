@@ -1,0 +1,16 @@
+authorityParams : List String -> List (Option KindAnn) -> List String
+checkAuthorityName : List String -> Option Loc -> String -> List ResError
+checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
+checkConstraint : Option Loc -> Env -> Constraint -> List ResError
+checkEffAtoms : List String -> Option Loc -> Env -> List EffAtomTy -> List ResError
+checkKindLabel : Env -> Option KindAnn -> List ResError
+checkKindLabels : Env -> List (Option KindAnn) -> List ResError
+checkType : Option Loc -> Env -> Ty -> List ResError
+checkTypeGo : Option ContextPlace -> List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
+checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
+checkTypeLost : ContextPlace -> List String -> Option Loc -> Env -> Ty -> List ResError
+checkTypesGo : List String -> Option Loc -> Env -> List Ty -> (List ResError, List String)
+firstConstraintLoc : List Constraint -> Option Loc
+interfaceMeant : Env -> String -> Option String
+modulesExportingType : Env -> String -> List String
+unknownTypeErrors : Env -> String -> Option Loc -> List ResError

@@ -1,0 +1,643 @@
+-- `medaka check`: its flags, the load and front-end run of its target, the text and
+-- JSON reports, and their exit codes.  The front end is `driver/diagnostics.mdk`, what
+-- a check serves or stores `driver/check_plan.mdk`, many targets `driver/check_many.mdk`.
+
+import driver.cli_args.{requireArgs}
+import driver.judge_text.{judgeText}
+import driver.check_plan.{
+  CheckPlan(..), PlannedCheck(..), StoreAsk(..), librariesPlan, planFront,
+  storePlan
+}
+import driver.edited_first.{checkEditedFirst, editedFirstEntry, endEditedFirst}
+import driver.check_many.{
+  CheckFlags(..), runCheckManyTargets, runCheckProjectCmd
+}
+import driver.cli_diagnostics.{
+  dieMsg, emitWarningLines, locatedProjectDiags, loadCheckPrelude,
+  cjSourceReadJson
+}
+import tools.check.{checkModulesReport}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
+import driver.interface_files.{
+  reportStaleLine, seedCheckedNotice, seedNamedLibraries, stdlibModuleParser,
+  stdlibPartParser, readAsLoaded, noticeOnce, newPartLoad, loadAfter,
+  PartLoad(..), servedHeadsUnlessProfile, noStoredHeads
+}
+import types.prelude_decls.{SyntaxPart(..)}
+import driver.module_store.{checkStoreOfEnv, storedHeads}
+import support.util.{initList, joinNl, splitNl, startsWith, schemeLineName}
+import support.stage_count.{stageExit}
+import support.ordmap.{OrdMap, omEmpty, omHasKey, omFromNames}
+import support.path.{joinPath}
+import support.display_text.{displayText}
+import support.timer.{
+  perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
+}
+import list.{last}
+import driver.profile_select.{carryVerbProfile}
+import types.target_profile.{selectedProfile}
+import tools.target_check.{ppTargetDiag}
+import tools.target_gate.{checkTargetJson, checkTargetRefusal}
+import args.{
+  ArgSpec, Args(..), spec, switch, value, flag, lastValue, withStrictDash
+}
+import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
+import frontend.resolve_trust.{moduleTrusted}
+import driver.loader.{
+  loadProgramFilesUsing, heldSourceOverride, readTargetE, readKeptTarget,
+  typedFile, targetSearchRoots, dropPathTriple, foreignFiles, projectTrust,
+  stdlibOwnership
+}
+import driver.front_gate.{loadFailureText, loadFailureTextBy}
+import driver.diagnostics.{
+  CheckDrive(..), CheckDump(..), FrontProgram(..), FrontOutput(..), Diag(..),
+  emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn
+}
+import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
+import driver.diag_report.{renderTripleWarnings}
+import driver.main_shape.{mainShapeWarnings}
+import driver.interface_files.{PreludeInputs(..)}
+import driver.check_json.{
+  CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
+  ppCheckJson
+}
+import types.typecheck.{driveInputsFor}
+import types.tc_types.{DriveInputs(..)}
+import tools.test_options.{Report(..)}
+import tools.mcp.{checkChangedText}
+
+-- ── check ─────────────────────────────────────────────────────────────────
+
+-- Reads <MEDAKA_ROOT>/stdlib/{runtime,core}.mdk + the target, runs
+-- check.runCheck, prints schemes/diagnostics.  Mirrors check_main.mdk; exit 0
+-- (runCheck reports diagnostics in-band, like the interpreted driver).
+--
+-- `check` loads the entry and its transitive imports by the same roots and
+-- priority as run/build and routes by module count: a one-module load (no
+-- non-core imports) goes through the single-file runCheck (full prelude and user
+-- scheme dump); a multi-module load goes through the multi-module report (resolve
+-- and per-module-frame typecheck).
+export
+checkHelpText : String
+checkHelpText = stringConcat [
+  "medaka check — Type-check a file without running it\n", "\n", "Usage:\n",
+  "  medaka check [--json] [--types] [--allow-internal] <file.mdk>\n",
+  "  medaka check --changed [--since <rev>]\n", "\n",
+  "  --json            emit the {\"files\":[...]} structured-diagnostics\n",
+  "                    envelope instead of human text\n",
+  "  --types           show the full inferred-scheme dump, prelude included\n",
+  "                    (default: only your own top-level bindings; no effect\n",
+  "                    under --json — the envelope carries diagnostics, not\n",
+  "                    scheme dumps)\n",
+  "  --allow-internal  permit internal-only externs outside stdlib/\n",
+  "  --target <name>   refuse a program whose `main` performs a label this\n",
+  "                    target profile does not grant (default: [target] in\n",
+  "                    medaka.toml, else no target check)\n",
+  "  --changed         check the .mdk files under this directory that differ\n",
+  "                    from the last commit or are untracked, each with the\n",
+  "                    files of its project that depend on it, every file\n",
+  "                    of a project whose medaka.toml changed, and the\n",
+  "                    files that import one that is gone; takes no file\n",
+  "                    and no other flag than --since\n",
+  "  --since <rev>     with --changed: the commit to compare with (default:\n",
+  "                    HEAD)\n", "\n",
+  "A check of one file keeps what it found of each module that checked clean,\n",
+  "and the next check does not check that module again while its text and what\n",
+  "it reads of its imports are unchanged. The store is check/ under\n",
+  "$MEDAKA_CACHE_DIR, else $XDG_CACHE_HOME/medaka, else $HOME/.cache/medaka;\n",
+  "MEDAKA_CHECK_STORE=<dir> names another, MEDAKA_NO_CHECK_STORE=1 turns it off.\n"
+]
+
+-- C2: `check`'s whole flag vocabulary, as `checkHelpText` documents it.
+-- `--release` is deliberately NOT here: nothing documents it for `check` and
+-- `runCheckCmd` never reads it, so it is REJECTED rather than stripped.  A
+-- shared flag strip that dropped it for every consumer would accept it by
+-- accident instead.  (The flag check runs before any strip, so the
+-- rejection wins.)
+-- `withStrictDash`: `check`'s file positional is what an undeclared `-foo`
+-- would otherwise fall into, so an undeclared single-dash token is rejected as
+-- an unknown flag, like `--foo`.
+checkArgSpec : ArgSpec
+checkArgSpec =
+  withStrictDash
+    (spec "check" [
+      switch ["--json"] "emit the structured-diagnostics envelope",
+      switch ["--types"] "show the full inferred-scheme dump",
+      switch
+        ["--allow-internal"]
+        "permit internal-only externs outside stdlib/",
+      value ["--target"] "NAME" "target profile `main` must fit",
+      switch
+        ["--changed"]
+        "check the files that differ from the last commit, with the files that depend on them",
+      value ["--since"] "REV" "with --changed: the commit to compare with",
+    ])
+
+-- `medaka check --changed`: the answer the MCP server's check tool gives with no file.
+runCheckChangedCmd : String -> <IO> Unit
+runCheckChangedCmd since =
+  let stdlibDir = joinPath (installedRoot ()) "stdlib"
+  let answer = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = loadCheckPrelude prelude
+    checkChangedText prelude since
+  match answer
+    Err why => dieMsg "medaka check --changed: \{why}"
+    Ok (text, hasError) =>
+      putStrLn text
+      if hasError then stageExit 1
+
+export
+runCheckCmd : List String -> <IO> Unit
+runCheckCmd argv =
+  -- C2: the parse is the floor.  An unrecognized `--`-shaped token never
+  -- reaches the positional list, which is how `medaka check --zzz` became an
+  -- attempt to open a FILE named `--zzz` (AS-FILENAME, docs/ops/
+  -- CLI-CONFORMANCE.md §5a, exemplar X3).
+  let a = requireArgs checkArgSpec argv
+  let perfOn = perfEnabled ()
+  let perfT0 = now ()
+  let jsonMode = flag "--json" a
+  let allowInternal = flag "--allow-internal" a
+  let typesMode = flag "--types" a
+  let manyFlags = CheckFlags {
+    cfTypes = typesMode,
+    cfArgs =
+      (if typesMode then ["--types"] else [])
+        ++ (if allowInternal then ["--allow-internal"] else [])
+        ++ (match lastValue "--target" a
+          Some t => ["--target", t]
+          None => []),
+  }
+  let since = lastValue "--since" a
+  let changedMode = flag "--changed" a
+  let hasOther =
+    jsonMode
+      || typesMode
+      || allowInternal
+      || isSome (lastValue "--target" a)
+      || not (isEmpty a.positionals)
+  match a.positionals
+    _ if isSome since && not changedMode =>
+      ePutStrLn "medaka check: --since goes with --changed"
+      stageExit 1
+    _ if changedMode && hasOther =>
+      ePutStrLn
+        "medaka check: --changed takes no file and no other flag than --since"
+      stageExit 1
+    _ if changedMode => runCheckChangedCmd (optionOr "HEAD" since)
+    [] if not jsonMode => runCheckProjectCmd manyFlags
+    [target] if not jsonMode
+      && isOk (listDir target) => runCheckManyTargets manyFlags [target]
+    _ :: _ :: _ if not jsonMode => runCheckManyTargets manyFlags a.positionals
+    [typed] =>
+      let target = typedFile typed
+      perfArm perfT0
+      let root = installedRoot ()
+      let stdlibDir = root ++ "/stdlib"
+      carryVerbProfile dieMsg (lastValue "--target" a) stdlibDir target
+      let roots = targetSearchRoots stdlibDir target
+      match readPreludeSources stdlibDir
+        Err msg => dieMsg msg
+        Ok prelude =>
+          loadCheckPrelude prelude
+          let notice =
+            noticeOnce (msg => reportStaleLine dieMsg None (Some msg))
+          let parseModule = stdlibModuleParser True notice prelude
+          -- A file that does not parse is checked again for its other errors, and
+          -- a stale line is said once.
+          let seedLibraries owned loaded =
+            let (served, stale) = seedCheckedNotice prelude owned loaded
+            each notice (toList stale)
+            served
+          if jsonMode then
+            -- The envelope has no field for the schemes `--types` asks for, so
+            -- stderr says that the flag does nothing and stdout stays the
+            -- envelope.
+            let _ =
+              if typesMode then
+                ePutStrLn
+                  "medaka check: --types has no effect under --json; the envelope carries no scheme dump"
+            runCheckJsonCmd
+              CheckFiles {
+                cfParse = parseModule,
+                cfRead = _ => None,
+                cfSeed = seedLibraries,
+                cfHeads = servedHeadsUnlessProfile,
+                cfTrace = None,
+              }
+              perfOn
+              perfT0
+              allowInternal
+              prelude
+              target
+          else match readKeptTarget "check" target
+            Err msg => dieMsg msg
+            -- Load with parseLocated (real ELoc spans), mirroring `run`
+            -- (line ~678): plain loadProgram uses placeholder-loc `parse`,
+            -- which collapses every span to 1:0, so an import-bearing
+            -- file's Unbound-variable diagnostic pointed at the import
+            -- line instead of the actual use site.
+            Ok read =>
+              let (second, tsrc) = editedFirstEntry target read
+              -- The load and plan of a check of [text] as the target: the file as it
+              -- is, or when [judging] a text in its place (`TextJudge`).
+              let planOf judging text =
+                let held = heldSourceOverride target text
+                -- A check reads no body of a stdlib module it serves, so the load
+                -- takes each one's heads and is taken again, whole, only when a
+                -- module read so turns out to be checked (`servedFromHeads`).  A
+                -- profile's target gate walks every body.
+                let parts = newPartLoad ()
+                let kept = match checkStoreOfEnv ()
+                  Ok found => if isNone !selectedProfile then found else None
+                  Err msg =>
+                    dieMsg msg
+                    None
+                let missed = Ref omEmpty
+                let headsParser = match !selectedProfile
+                  None =>
+                    stdlibPartParser
+                      HeadsPart
+                      (option
+                        noStoredHeads
+                        (store => storedHeads store missed)
+                        kept)
+                      target
+                      parts
+                      notice
+                      prelude
+                  Some _ => parseModule
+                let planned (first, notes) =
+                  if not judging then emitOverrideNotes notes
+                  let mods = map dropPathTriple first
+                  let (trusted, classes) =
+                    projectTrust target roots stdlibDir mods
+                  -- Who may stamp an FFI declaration: by the stdlib's root alone,
+                  -- where `trusted` also follows `--allow-internal`.
+                  let (flatStdlib, ownedStdlib) =
+                    stdlibOwnership target roots stdlibDir mods
+                  let inputs = { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+                    diSibling = siblingPairsOf roots first,
+                  }
+                  -- The program loaded again from the sources [from] was read
+                  -- from, a module read in part kept so when [keep] holds of
+                  -- its path.
+                  let again keep from =
+                    match (loadProgramFilesUsing
+                      (loadAfter parts keep parseModule)
+                      (readAsLoaded from held)
+                      target
+                      roots)
+                      Err lerr =>
+                        dieMsg (loadFailureText stdlibDir tsrc target lerr)
+                        from
+                      Ok (whole, _) => whole
+                  -- A profile's target gate reads what a module's file does not
+                  -- hold, and a program whose modules before its entry are all
+                  -- served from the files beside the stdlib has nothing to
+                  -- store.
+                  let plan = match kept
+                    Some store =>
+                      let (libraries, named) =
+                        seedNamedLibraries
+                          notice
+                          store.stCompiler
+                          prelude
+                          ownedStdlib
+                          first
+                      if all
+                        ((mid, _, _) => omHasKey mid named)
+                        (initList first) then
+                        librariesPlan inputs libraries parts again first
+                      else
+                        if not second && not judging then
+                          checkEditedFirst
+                            allowInternal
+                            target
+                            named
+                            inputs
+                            parts
+                            !missed
+                            first
+                        storePlan
+                          StoreAsk {
+                            saStore = store,
+                            saPrelude = prelude,
+                            saInputs = inputs,
+                            saLibraries = libraries,
+                            saNamed = named,
+                            saTrusted = moduleTrusted allowInternal trusted,
+                            saParts = parts,
+                            saMissed = missed,
+                          }
+                          again
+                          first
+                    None =>
+                      librariesPlan
+                        inputs
+                        (seedLibraries ownedStdlib first)
+                        parts
+                        again
+                        first
+                  PlannedCheck {
+                    pcPlan = plan,
+                    pcInputs = inputs,
+                    pcTrusted = trusted,
+                    pcClasses = classes,
+                  }
+                map
+                  planned
+                  (loadProgramFilesUsing headsParser held target roots)
+              let frontOf checked =
+                planFront checked allowInternal roots prelude target
+              -- Another file is judged as a verb without this one's store judges it.
+              let judge path text =
+                if path /= target then
+                  judgeText stdlibDir path text
+                else match planOf True text
+                  Err lerr => loadJudgement stdlibDir text target lerr
+                  Ok checked =>
+                    option
+                      []
+                      (entry => entryBucket entry (frontOf checked).foDiags)
+                      (last checked.pcPlan.ckLoaded)
+              match planOf False tsrc
+                Err lerr =>
+                  dieMsg (loadFailureTextBy judge stdlibDir tsrc target lerr)
+                Ok checked =>
+                  let plan = checked.pcPlan
+                  let perfTLoad = now ()
+                  emitPhase perfOn "load" (perfTLoad - perfT0) target
+                  checkRoute
+                    second
+                    (_ => foreignFiles target roots stdlibDir plan.ckLoaded)
+                    plan
+                    (frontOf checked)
+                    typesMode
+                    CheckEntry {
+                      typed = target,
+                      text = tsrc,
+                      prelude = prelude,
+                    }
+                  let perfTCheck = now ()
+                  emitPhase perfOn "check" (perfTCheck - perfTLoad) target
+                  emitTotal perfOn (perfTCheck - perfT0)
+    _ =>
+      ePutStrLn
+        "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
+      stageExit 1
+
+-- One run of the front end (`checkFrontDrive`), then the report by module count.
+-- `mods` is in dependency order, the entry last; [target] is the path the errors
+-- name.
+--
+-- A clean program's schemes are printed for the user's own bindings alone
+-- (`userSchemeLines`), and with `--types` for the prelude's too.  The filter is here
+-- and not in `runCheck` or `checkModulesEntryLines`, whose whole dump the probe
+-- entries print.
+--
+-- `trusted` (`projectTrust`) holds for every module count, so a stdlib file checked
+-- on its own may call its internal externs.
+checkRoute : Bool ->
+  (Unit -> <IO> OrdMap Unit) ->
+  CheckPlan ->
+  FrontOutput CheckDump ->
+  Bool ->
+  CheckEntry ->
+  <IO> Unit
+checkRoute second foreignOf plan front typesMode entry =
+  endEditedFirst second
+  match plan.ckProgram
+    FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
+      checkFileReport typesMode entry file decls front
+    FrontGraph mods _ => checkProjectReport foreignOf entry mods front
+
+-- The file one check is of: as it was typed, its text, and the prelude it is
+-- checked against.
+data CheckEntry = CheckEntry {
+  typed : String,
+  text : String,
+  prelude : PreludeInputs,
+}
+
+-- `check`'s single-file report over its front-end run.  `file` is the
+-- entry as the loader spells it, which a diagnostic names.
+checkFileReport : Bool ->
+  CheckEntry ->
+  String ->
+  List Decl ->
+  FrontOutput CheckDump ->
+  <IO> Unit
+checkFileReport typesMode entry file decls front =
+  let diags = flatMap snd front.foDiags
+  let errs = filter diagIsError diags
+  match errs
+    [] =>
+      -- Clean (no errors): the scheme dump goes to STDOUT loc-free, but any
+      -- non-exhaustive-match WARNING is re-rendered LOCATED (file:L:C: + caret)
+      -- to STDERR, byte-consistent with how errors render (line ~277).  The dump
+      -- bundles the warning loc-free into stdout, so we strip its "Warning: …"
+      -- lines and re-emit them from `diags` (which carries the real Loc the
+      -- --json path already reports).  See ERROR-QUALITY.md (Located dimension).
+      let warns = filter diagIsWarn diags
+      -- The dump comes from the typecheck drive the front end already ran, so
+      -- no second front end or elaboration is needed to print it.
+      let dumpLines = match front.foDriven
+        Some d => d.cdLines
+        None => []
+      let dump = stripWarningLines (joinNl dumpLines)
+      let filtered = userSchemeLines decls dump
+      let report = if typesMode then dump else filtered
+      -- The target check reads the drive that produced the report, so there
+      -- is no later elaboration to order the report ahead of.
+      let _ = match front.foDriven
+        Some d => checkTargetGate entry d.cdDrive
+        None => ()
+      putStrLn (displayText report)
+      -- A last line that says the check passed, since a file whose bindings the
+      -- dump does not name prints nothing else.  `--types` prints the dump alone.
+      let _ =
+        if typesMode then () else putStrLn (checkOkLine entry.typed filtered)
+      -- The main-shape warning reads the raw entry decls alone, so its first
+      -- three (ignored) parameters are passed empty.
+      let mainWarns = mainShapeWarnings [] [] [] decls
+      emitLocatedWarnings entry.text file (warns ++ mainWarns)
+      ()
+    _ =>
+      emitAbortTotal ()
+      ePutStrLn
+        (joinNl (map (ppDiagCliLines (srcLinesArr entry.text) file) errs))
+      stageExit 1
+
+-- `check`'s multi-module report over its front-end run.  RESOLVE-phase errors
+-- (e.g. importing a name a module does not export — PrivateNameAccess) go to
+-- STDERR + exit 1, mirroring the single-file arm's channel discipline
+-- (errors→stderr).  #41: each module's resolve errors are attributed to its OWN
+-- file, not a single `target` fallback that mislabels every imported-module
+-- error as the entry file.
+checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
+  CheckEntry ->
+  List (String, String, List Decl) ->
+  FrontOutput CheckDump ->
+  <IO> Unit
+checkProjectReport foreignOf entry mods front = match front.foDriven
+  None => dieMsg (ppDiagBuckets front.foDiags)
+  Some dump => match locatedProjectDiags foreignOf front.foDiags
+    -- The errors of every module, located as `--json` locates them, on stderr
+    -- (docs/ops/CLI-CONFORMANCE.md C4).
+    (Some errText, _, _) =>
+      emitAbortTotal ()
+      ePutStrLn errText
+      stageExit 1
+    (None, projWarns, hiddenCount) =>
+      -- The schemes go to stdout and every warning to stderr, located in its
+      -- own module's file, as the single-file arm does.
+      let report = stripWarningLines (checkModulesReport front.foReport)
+      checkTargetGate entry dump.cdDrive
+      putStrLn (displayText report)
+      putStrLn (checkOkLine entry.typed report)
+      emitWarningLines (flatMap renderTripleWarnings projWarns)
+      -- A clean-looking report must not stand for warnings it left out.
+      emitHiddenDiagNote hiddenCount
+      -- The main-shape warning reads the entry module's raw decls alone, so its
+      -- first three (ignored) parameters are passed empty.
+      let mainWarns = match last (map dropPathTriple mods)
+        Some (_, edecls) => mainShapeWarnings [] [] [] edecls
+        None => []
+      emitLocatedWarnings entry.text entry.typed mainWarns
+
+-- ── main shape ──────────────────────────────────────────────────────────────
+-- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
+-- (`mainEntryError`) live in `compiler/driver/main_shape.mdk`, beside the
+-- section comment that states which verb reports which shape.
+
+-- ── the target check ────────────────────────────────────────────────────────
+-- `check`'s refusal of a program its typecheck accepted, when a profile is
+-- selected: the refusal is the verdict, so it replaces the clean report.
+checkTargetGate : CheckEntry -> CheckDrive -> <IO> Unit
+checkTargetGate entry drive =
+  match checkTargetRefusal entry.prelude entry.typed drive.cdPaths drive
+    [] => ()
+    ds =>
+      emitAbortTotal ()
+      ePutStrLn (joinNl (map (ppTargetDiag entry.typed entry.text) ds))
+      stageExit 1
+
+-- ── check --json ───────────────────────────────────────────────────────────
+-- Keys are in alphabetical order:
+--   file entry:   file, diagnostics
+--   diagnostic:   message, range, severity, source
+--   range:        end, start
+--   position:     character, line
+
+-- `medaka check --json`: prints {"files":[{"file":<path>,"diagnostics":[...]}]} and
+-- exits 1 when a diagnostic is an error.  The check is `checkJsonFileParts`
+-- (driver/check_json.mdk), which the medaka_check tool of `medaka mcp` runs too;
+-- on a clean program the target profile's refusal joins it (`checkTargetJson`).
+--
+-- The target is read first, so that a path that cannot be read is reported as that
+-- and not as an unknown module.  The load and the rendering take the text read here
+-- (`cfRead`), so it is read once.
+runCheckJsonCmd : CheckFiles ->
+  Bool ->
+  Float ->
+  Bool ->
+  PreludeInputs ->
+  String ->
+  <IO> Unit
+runCheckJsonCmd files perfOn perfT0 allowInternal prelude target =
+  match readTargetE target
+    Err e =>
+      emitAbortTotal ()
+      println (cjSourceReadJson target e)
+      stageExit 1
+    Ok tsrc =>
+      let held = { files | cfRead = heldSourceOverride target tsrc }
+      let (cj, hasErr, drive) =
+        checkJsonFileParts held allowInternal prelude target
+      let refused =
+        if hasErr then
+          None
+        else
+          checkTargetJson checkTargetRefusal prelude target cj drive
+      -- `checkJsonFileParts` loads and checks in one call, so this arm has no
+      -- load row to time: its one `check` row covers the whole JSON check, and
+      -- stdout keeps the envelope alone.
+      let perfTCheck = now ()
+      emitPhase perfOn "check" (perfTCheck - perfT0) target
+      emitTotal perfOn (perfTCheck - perfT0)
+      match refused
+        Some refusedCj =>
+          println (ppCheckJson refusedCj)
+          stageExit 1
+        None =>
+          println (ppCheckJson cj)
+          if hasErr then stageExit 1
+
+-- Drop the loc-free "Warning: …" lines the scheme dump carries, so
+-- the located re-render (emitLocatedWarnings) is the single warning surface —
+-- otherwise the CLI would print each warning twice (loc-free + located).  Scheme
+-- lines are "name : type", never "Warning: …", so this only removes warnings.
+stripWarningLines : String -> String
+stripWarningLines s =
+  joinNl (filter (l => not (startsWith "Warning: " l)) (splitNl s))
+
+-- 0.1.0 preview UX (audit #6): filter the "name : scheme" dump down to
+-- just the lines naming one of THIS file's own top-level bindings, dropping the
+-- prelude's ~120 always-present schemes (eq/append/map/println/…). Each kept
+-- line's name is matched by exact "\{name} : " prefix (scheme lines are never
+-- "Warning: …" — those are already stripped by `stripWarningLines` upstream).
+--
+-- O(lines × log names): a line's candidate name is uniquely determined
+-- (`schemeLineName`: the text before its first " : ", since identifiers hold no
+-- space), so one set lookup decides the line.  A scan of every top-level name per
+-- line is quadratic in the file and dominates `medaka check` on a large one.
+userSchemeLines : List Decl -> String -> String
+userSchemeLines decls report =
+  let names = omFromNames (topLevelNames decls) omEmpty
+  joinNl (filter (namesUserBinding names) (splitNl report))
+
+-- The line a clean check ends with.  `filtered` is the dump printed above it, whose
+-- lines are counted, so the number is of what the reader sees.
+checkOkLine : String -> String -> String
+checkOkLine target filtered =
+  let n = count (/= "") (splitNl filtered)
+  "-- \{target}: ok (\{intToString n} declaration(s) checked, 0 errors)"
+
+namesUserBinding : OrdMap Unit -> String -> Bool
+namesUserBinding names l = match schemeLineName l
+  Some n => omHasKey n names
+  None => False
+
+-- Every name a top-level Decl of this file introduces into value scope,
+-- regardless of `pub` (single-file `check` has no module boundary to gate on).
+topLevelNames : List Decl -> List String
+topLevelNames [] = []
+topLevelNames ((DAttrib _ d) :: rest) = topLevelNames [d] ++ topLevelNames rest
+topLevelNames ((DFunDef _ n _ _ _ _) :: rest) = n :: topLevelNames rest
+topLevelNames ((DTypeSig _ n _ _) :: rest) = n :: topLevelNames rest
+topLevelNames ((DExtern (ExternDecl { edName = n, ... })) :: rest) =
+  n :: topLevelNames rest
+topLevelNames ((DLetGroup _ binds) :: rest) =
+  map letBindName binds ++ topLevelNames rest
+topLevelNames (_ :: rest) = topLevelNames rest
+
+-- Re-render warning Diags LOCATED (file:L:C: + caret) to STDERR, exactly like
+-- errors (ppDiagCliSrc).  Warnings do not change the exit code (stays 0).
+emitLocatedWarnings : String -> String -> List Diag -> <IO> Unit
+emitLocatedWarnings _ _ [] = ()
+emitLocatedWarnings src file ws =
+  ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr src) file) ws))
+
+-- The warnings of a library's modules `check` leaves out are counted, so its report
+-- does not read as a clean bill of health; `--json` reports them per file.
+emitHiddenDiagNote : Int -> <IO> Unit
+emitHiddenDiagNote 0 = ()
+emitHiddenDiagNote 1 =
+  ePutStrLn
+    "1 further diagnostic in imported modules; rerun with --json to see it"
+emitHiddenDiagNote n =
+  ePutStrLn
+    "\{intToString n} further diagnostics in imported modules; rerun with --json to see them"

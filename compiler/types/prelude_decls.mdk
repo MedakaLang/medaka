@@ -111,7 +111,6 @@ renderDeclsFault fault =
 
 -- The key a file's header claims and the bytes its digest covers, after its
 -- version, header and digest are checked, without decoding them.
-export
 readDeclsFramed : String -> Result InterfaceFault (InterfaceKey, String)
 readDeclsFramed = readDeclsFramedGated noGate
 
@@ -141,7 +140,6 @@ readDeclsFile text = do
 
 -- The value of the bytes a file's digest covers (`readDeclsFramed`): the
 -- counters line, then the two trees.
-export
 decodeDeclsBody : String -> Result InterfaceFault PreludeDecls
 decodeDeclsBody covered = do
   (node, rest) <- firstLine "counters" "no counters line" covered

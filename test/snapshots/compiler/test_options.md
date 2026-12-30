@@ -1,14 +1,12 @@
 # META
-source_lines=301
+source_lines=307
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_options.mdk — what a caller asks one `medaka test` run to
 -- do: the verb's flags and help text, the engine names, and the values they
 -- parse into (`TestOptions`, `Report`).
 --
--- The verb's entry point stays in `driver/medaka_cli.mdk`: it calls the
--- argument helpers every verb shares, which live there, and a `tools` module
--- cannot import the driver that imports it.
+-- The verb itself, which reads argv into these, is `tools/test_verb.mdk`.
 
 import tools.doctest.{Engine(..), engineName}
 import tools.probe_backend.{ProbeBackend(..), probeBackendOf, probeBackendReady}
@@ -250,6 +248,14 @@ onlyVm _ = False
 
 -- `--quiet` shortens the human report; `--json` has no human report to
 -- shorten, so asking for both is refused rather than one flag winning.
+-- What a run asks of each file it tests: a walk hands it to the child process that
+-- tests one file as that child's own arguments.
+public export data TestRequest = TestRequest {
+  rqOptions : TestOptions,
+  rqReport : Report,
+  rqSeed : Option Int,
+}
+
 export
 parseTestQuiet : Args -> Result String Report
 parseTestQuiet a = match (flag "--quiet" a, flag "--json" a)
@@ -340,6 +346,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig false "onlyVm" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
 (DFunDef false "onlyVm" ((PList (PCon "EngVm"))) (EVar "True"))
 (DFunDef false "onlyVm" (PWild) (EVar "False"))
+(DData Public "TestRequest" () ((variant "TestRequest" (ConNamed (field "rqOptions" (TyCon "TestOptions")) (field "rqReport" (TyCon "Report")) (field "rqSeed" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
 (DTypeSig true "parseTestQuiet" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Report"))))
 (DFunDef false "parseTestQuiet" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--quiet"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--quiet and --json do not combine; --json already prints no per-test lines")))) (arm (PTuple (PCon "True") (PCon "False")) () (EApp (EVar "Ok") (EVar "OmitPlainPasses"))) (arm (PTuple (PCon "False") PWild) () (EApp (EVar "Ok") (EVar "EveryRow")))))
 (DTypeSig false "parseEngineList" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))
@@ -399,6 +406,7 @@ engineNotReady target reason = "error: medaka test \{target}: \{reason}"
 (DTypeSig false "onlyVm" (TyFun (TyApp (TyCon "List") (TyCon "Engine")) (TyCon "Bool")))
 (DFunDef false "onlyVm" ((PList (PCon "EngVm"))) (EVar "True"))
 (DFunDef false "onlyVm" (PWild) (EVar "False"))
+(DData Public "TestRequest" () ((variant "TestRequest" (ConNamed (field "rqOptions" (TyCon "TestOptions")) (field "rqReport" (TyCon "Report")) (field "rqSeed" (TyApp (TyCon "Option") (TyCon "Int")))))) ())
 (DTypeSig true "parseTestQuiet" (TyFun (TyCon "Args") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Report"))))
 (DFunDef false "parseTestQuiet" ((PVar "a")) (EMatch (ETuple (EApp (EApp (EVar "flag") (ELit (LString "--quiet"))) (EVar "a")) (EApp (EApp (EVar "flag") (ELit (LString "--json"))) (EVar "a"))) (arm (PTuple (PCon "True") (PCon "True")) () (EApp (EVar "Err") (ELit (LString "--quiet and --json do not combine; --json already prints no per-test lines")))) (arm (PTuple (PCon "True") (PCon "False")) () (EApp (EVar "Ok") (EVar "OmitPlainPasses"))) (arm (PTuple (PCon "False") PWild) () (EApp (EVar "Ok") (EVar "EveryRow")))))
 (DTypeSig false "parseEngineList" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Engine")))))

@@ -238,12 +238,6 @@ newSummary solver id =
       scope.essNodes.value
   EffRow [] (Some cell)
 
-export
-isOwnedSummary : SummarySolver c -> EffRow -> Bool
-isOwnedSummary solver (EffRow [] (Some cell)) =
-  M.has (effvarId cell) (currentScope solver).essNodes.value
-isOwnedSummary _ _ = False
-
 -- Instantiating a quantified scheme or inferring an unknown callable introduces
 -- existential choices owned by this scope. This differs from observing a row
 -- while capturing effects: an environment/callback tail is not ours to close.
@@ -291,24 +285,6 @@ recordRelation solver exact context lower upper =
         esrProtected = M.empty,
       }
       :: scope.essRelations.value
-
-export
-recordAuthority : SummarySolver c -> Bool -> c -> Authority -> Authority -> Unit
-recordAuthority solver exact context lower upper =
-  recordAuthorityFrom solver None exact context lower upper
-
--- [origin] names the binding whose scheme carried the obligation as a
--- residual, when it is one re-emitted at a use.
-export
-recordAuthorityFrom : SummarySolver c ->
-  Option String ->
-  Bool ->
-  c ->
-  Authority ->
-  Authority ->
-  Unit
-recordAuthorityFrom solver origin exact context lower upper =
-  recordAuthorityAt solver None origin exact context lower upper
 
 -- [label]: the row label the two authorities are atoms of, when the
 -- obligation is between two index rows' atoms and so compares as a row does.

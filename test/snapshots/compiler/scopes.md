@@ -1,5 +1,5 @@
 # META
-source_lines=195
+source_lines=148
 stages=DESUGAR,MARK
 # SOURCE
 -- Nominal lexical scope storage for one typechecking graph.  Raw ScopeIds are
@@ -8,7 +8,6 @@ stages=DESUGAR,MARK
 
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.repr.{IfaceRef}
-import support.util.{splitOnChar}
 
 public export data DefaultBodyIdentity = DefaultBodyIdentity {
   dbiIface : IfaceRef,
@@ -99,16 +98,6 @@ freshScope store parent level moduleId owner =
   store.ssNext := i + 1
   sid
 
-export
-givenVisibleFrom : ScopeStore -> ScopeId -> ScopeId -> Bool
-givenVisibleFrom store useScope0 binderScope = go useScope0
-  where
-    go useScope
-      | useScope == binderScope = True
-      | otherwise = match (scopeFrame store useScope).sfParent
-        Some parent => go parent
-        None => False
-
 -- `givenVisibleFrom` with the use site's side read once: the ordinals of the use
 -- scope and each of its ancestors, innermost first.  A scan testing many givens
 -- against one use site walks the parent chain once instead of once per given.
@@ -138,18 +127,6 @@ enclosingDefaultBody store sid =
       Some parent => enclosingDefaultBody store parent
       None => None
 
--- The nearest enclosing scope that is not a local binding's or an annotation's own: the
--- scope whose binder owns the enclosing declaration's dictionary parameters.
-export
-declarationScope : ScopeStore -> ScopeId -> ScopeId
-declarationScope store sid =
-  let frame = scopeFrame store sid
-  match frame.sfOwner
-    LocalBindingOwner _ | AnnotationOwner => match frame.sfParent
-      Some parent => declarationScope store parent
-      None => sid
-    _ => sid
-
 export
 binderAt : ScopeId -> Int -> EvidenceBinderId
 binderAt sid ordinal = EvidenceBinderId sid ordinal
@@ -173,34 +150,9 @@ closeScopeCursor _ ScopeClosed = panic "scope close outside inference"
 closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
   Some parent => ScopeOpen parent
   None => ScopeClosed
-
-scopeOwnerLabel : ScopeOwner -> String
-scopeOwnerLabel ModuleOwner = "module"
-scopeOwnerLabel (BindingOwner name | ImplMethodOwner _ name) =
-  "binding:" ++ name
--- A local binder's owner name is its renamed binder (`f$m$d$3$lb`); the label shows the
--- name it was written with.
-scopeOwnerLabel (LocalBindingOwner name) = match splitOnChar '$' name
-  written :: _ => "local:" ++ written
-  [] => "local:" ++ name
-scopeOwnerLabel AnnotationOwner = "annotation"
-scopeOwnerLabel (DefaultBodyOwner owner) = "default:" ++ owner.dbiMethod
-scopeOwnerLabel (PropOwner name) = "prop:" ++ name
-scopeOwnerLabel (TestOwner name) = "test:" ++ name
-
-export
-scopeTraceContext : ScopeStore -> ScopeId -> (String, String)
-scopeTraceContext store sid =
-  let frame = scopeFrame store sid
-  (frame.sfModuleId, scopeOwnerLabel frame.sfOwner)
-
-export
-scopeFrameStats : ScopeStore -> (Int, Int)
-scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 # DESUGAR
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
-(DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
 (DData Public "DefaultBodyIdentity" () ((variant "DefaultBodyIdentity" (ConNamed (field "dbiIface" (TyCon "IfaceRef")) (field "dbiMethod" (TyCon "String"))))) ())
 (DData Public "ScopeOwner" () ((variant "ModuleOwner" (ConPos)) (variant "BindingOwner" (ConPos (TyCon "String"))) (variant "ImplMethodOwner" (ConPos (TyCon "IfaceRef") (TyCon "String"))) (variant "LocalBindingOwner" (ConPos (TyCon "String"))) (variant "AnnotationOwner" (ConPos)) (variant "DefaultBodyOwner" (ConPos (TyCon "DefaultBodyIdentity"))) (variant "PropOwner" (ConPos (TyCon "String"))) (variant "TestOwner" (ConPos (TyCon "String")))) ())
 (DData Public "ScopeCursor" () ((variant "ScopeClosed" (ConPos)) (variant "ScopeOpen" (ConPos (TyCon "ScopeId")))) ())
@@ -214,8 +166,6 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DFunDef false "scopeFrame" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "scopeOrdinal") (EVar "sid"))) (DoLet false false (PVar "frames") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "frames")))) (EApp (EVar "panic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "frames")))))))
 (DTypeSig true "freshScope" (TyFun (TyCon "ScopeStore") (TyFun (TyApp (TyCon "Option") (TyCon "ScopeId")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "ScopeOwner") (TyCon "ScopeId")))))))
 (DFunDef false "freshScope" ((PVar "store") (PVar "parent") (PVar "level") (PVar "moduleId") (PVar "owner")) (EBlock (DoLet false false (PVar "i") (EFieldAccess (EFieldAccess (EVar "store") "ssNext") "value")) (DoLet false false (PVar "sid") (EApp (EVar "ScopeId") (EVar "i"))) (DoLet false false (PVar "arr0") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoLet false false (PVar "arr") (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr0"))) (EVar "arr0") (EBlock (DoLet false false (PVar "grown") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EVar "max") (ELit (LInt 16))) (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EVar "None"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr0")) (ELit (LInt 0))) (EVar "grown")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr0")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "store") "ssFrames")) (EVar "grown"))) (DoExpr (EVar "grown"))))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "Some") (ERecordCreate "ScopeFrame" ((fa "sfId" (EVar "sid")) (fa "sfParent" (EVar "parent")) (fa "sfLevel" (EVar "level")) (fa "sfModuleId" (EVar "moduleId")) (fa "sfOwner" (EVar "owner")))))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "store") "ssNext")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "sid"))))
-(DTypeSig true "givenVisibleFrom" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyFun (TyCon "ScopeId") (TyCon "Bool")))))
-(DFunDef false "givenVisibleFrom" ((PVar "store") (PVar "useScope0") (PVar "binderScope")) (ELetGroup ((lgb "go" (clause ((PVar "useScope")) (EIf (EBinOp "==" (EVar "useScope") (EVar "binderScope")) (EVar "True") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "useScope")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EVar "go") (EVar "parent"))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "useScope0"))))
 (DTypeSig true "visibleChain" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "visibleChain" ((PVar "store") (PVar "useScope")) (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "useScope")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EBinOp "::" (EApp (EVar "scopeOrdinal") (EVar "useScope")) (EApp (EApp (EVar "visibleChain") (EVar "store")) (EVar "parent")))) (arm (PCon "None") () (EListLit (EApp (EVar "scopeOrdinal") (EVar "useScope"))))))
 (DTypeSig true "visibleOnChain" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))
@@ -225,8 +175,6 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DFunDef false "ordinalOnChain" ((PVar "i") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "i") (EVar "s")) (EApp (EApp (EVar "ordinalOnChain") (EVar "i")) (EVar "rest"))))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
-(DTypeSig true "declarationScope" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyCon "ScopeId"))))
-(DFunDef false "declarationScope" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (POr (PCon "LocalBindingOwner" PWild) (PCon "AnnotationOwner")) () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "declarationScope") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "sid")))) (arm PWild () (EVar "sid"))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))
 (DFunDef false "binderAt" ((PVar "sid") (PVar "ordinal")) (EApp (EApp (EVar "EvidenceBinderId") (EVar "sid")) (EVar "ordinal")))
 (DTypeSig true "binderScope" (TyFun (TyCon "EvidenceBinderId") (TyCon "ScopeId")))
@@ -239,22 +187,9 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DTypeSig true "closeScopeCursor" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeCursor") (TyCon "ScopeCursor"))))
 (DFunDef false "closeScopeCursor" (PWild (PCon "ScopeClosed")) (EApp (EVar "panic") (ELit (LString "scope close outside inference"))))
 (DFunDef false "closeScopeCursor" ((PVar "store") (PCon "ScopeOpen" (PVar "sid"))) (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EVar "ScopeOpen") (EVar "parent"))) (arm (PCon "None") () (EVar "ScopeClosed"))))
-(DTypeSig false "scopeOwnerLabel" (TyFun (TyCon "ScopeOwner") (TyCon "String")))
-(DFunDef false "scopeOwnerLabel" ((PCon "ModuleOwner")) (ELit (LString "module")))
-(DFunDef false "scopeOwnerLabel" ((POr (PCon "BindingOwner" (PVar "name")) (PCon "ImplMethodOwner" PWild (PVar "name")))) (EBinOp "++" (ELit (LString "binding:")) (EVar "name")))
-(DFunDef false "scopeOwnerLabel" ((PCon "LocalBindingOwner" (PVar "name"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PVar "written") PWild) () (EBinOp "++" (ELit (LString "local:")) (EVar "written"))) (arm (PList) () (EBinOp "++" (ELit (LString "local:")) (EVar "name")))))
-(DFunDef false "scopeOwnerLabel" ((PCon "AnnotationOwner")) (ELit (LString "annotation")))
-(DFunDef false "scopeOwnerLabel" ((PCon "DefaultBodyOwner" (PVar "owner"))) (EBinOp "++" (ELit (LString "default:")) (EFieldAccess (EVar "owner") "dbiMethod")))
-(DFunDef false "scopeOwnerLabel" ((PCon "PropOwner" (PVar "name"))) (EBinOp "++" (ELit (LString "prop:")) (EVar "name")))
-(DFunDef false "scopeOwnerLabel" ((PCon "TestOwner" (PVar "name"))) (EBinOp "++" (ELit (LString "test:")) (EVar "name")))
-(DTypeSig true "scopeTraceContext" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "scopeTraceContext" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (ETuple (EFieldAccess (EVar "frame") "sfModuleId") (EApp (EVar "scopeOwnerLabel") (EFieldAccess (EVar "frame") "sfOwner"))))))
-(DTypeSig true "scopeFrameStats" (TyFun (TyCon "ScopeStore") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "scopeFrameStats" ((PVar "store")) (ETuple (EFieldAccess (EFieldAccess (EVar "store") "ssNext") "value") (EApp (EVar "arrayLength") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value"))))
 # MARK
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" false))))
-(DUse false (UseGroup ("support" "util") ((mem "splitOnChar" false))))
 (DData Public "DefaultBodyIdentity" () ((variant "DefaultBodyIdentity" (ConNamed (field "dbiIface" (TyCon "IfaceRef")) (field "dbiMethod" (TyCon "String"))))) ())
 (DData Public "ScopeOwner" () ((variant "ModuleOwner" (ConPos)) (variant "BindingOwner" (ConPos (TyCon "String"))) (variant "ImplMethodOwner" (ConPos (TyCon "IfaceRef") (TyCon "String"))) (variant "LocalBindingOwner" (ConPos (TyCon "String"))) (variant "AnnotationOwner" (ConPos)) (variant "DefaultBodyOwner" (ConPos (TyCon "DefaultBodyIdentity"))) (variant "PropOwner" (ConPos (TyCon "String"))) (variant "TestOwner" (ConPos (TyCon "String")))) ())
 (DData Public "ScopeCursor" () ((variant "ScopeClosed" (ConPos)) (variant "ScopeOpen" (ConPos (TyCon "ScopeId")))) ())
@@ -268,8 +203,6 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DFunDef false "scopeFrame" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "i") (EApp (EVar "scopeOrdinal") (EVar "sid"))) (DoLet false false (PVar "frames") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoExpr (EIf (EBinOp "||" (EBinOp "<" (EVar "i") (ELit (LInt 0))) (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "frames")))) (EApp (EVar "panic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "scope frame missing"))) (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "frames")))))))
 (DTypeSig true "freshScope" (TyFun (TyCon "ScopeStore") (TyFun (TyApp (TyCon "Option") (TyCon "ScopeId")) (TyFun (TyCon "Int") (TyFun (TyCon "String") (TyFun (TyCon "ScopeOwner") (TyCon "ScopeId")))))))
 (DFunDef false "freshScope" ((PVar "store") (PVar "parent") (PVar "level") (PVar "moduleId") (PVar "owner")) (EBlock (DoLet false false (PVar "i") (EFieldAccess (EFieldAccess (EVar "store") "ssNext") "value")) (DoLet false false (PVar "sid") (EApp (EVar "ScopeId") (EVar "i"))) (DoLet false false (PVar "arr0") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value")) (DoLet false false (PVar "arr") (EIf (EBinOp "<" (EVar "i") (EApp (EVar "arrayLength") (EVar "arr0"))) (EVar "arr0") (EBlock (DoLet false false (PVar "grown") (EApp (EApp (EVar "arrayMake") (EApp (EApp (EMethodRef "max") (ELit (LInt 16))) (EBinOp "*" (ELit (LInt 2)) (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EVar "None"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "arrayBlit") (EVar "arr0")) (ELit (LInt 0))) (EVar "grown")) (ELit (LInt 0))) (EApp (EVar "arrayLength") (EVar "arr0")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "store") "ssFrames")) (EVar "grown"))) (DoExpr (EVar "grown"))))) (DoExpr (EApp (EApp (EApp (EVar "arraySetUnsafe") (EVar "i")) (EApp (EVar "Some") (ERecordCreate "ScopeFrame" ((fa "sfId" (EVar "sid")) (fa "sfParent" (EVar "parent")) (fa "sfLevel" (EVar "level")) (fa "sfModuleId" (EVar "moduleId")) (fa "sfOwner" (EVar "owner")))))) (EVar "arr"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "store") "ssNext")) (EBinOp "+" (EVar "i") (ELit (LInt 1))))) (DoExpr (EVar "sid"))))
-(DTypeSig true "givenVisibleFrom" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyFun (TyCon "ScopeId") (TyCon "Bool")))))
-(DFunDef false "givenVisibleFrom" ((PVar "store") (PVar "useScope0") (PVar "binderScope")) (ELetGroup ((lgb "go" (clause ((PVar "useScope")) (EIf (EBinOp "==" (EVar "useScope") (EVar "binderScope")) (EVar "True") (EIf (EVar "otherwise") (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "useScope")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EVar "go") (EVar "parent"))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "useScope0"))))
 (DTypeSig true "visibleChain" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "visibleChain" ((PVar "store") (PVar "useScope")) (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "useScope")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EBinOp "::" (EApp (EVar "scopeOrdinal") (EVar "useScope")) (EApp (EApp (EVar "visibleChain") (EVar "store")) (EVar "parent")))) (arm (PCon "None") () (EListLit (EApp (EVar "scopeOrdinal") (EVar "useScope"))))))
 (DTypeSig true "visibleOnChain" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "ScopeId") (TyCon "Bool"))))
@@ -279,8 +212,6 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DFunDef false "ordinalOnChain" ((PVar "i") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "i") (EVar "s")) (EApp (EApp (EVar "ordinalOnChain") (EVar "i")) (EVar "rest"))))
 (DTypeSig true "enclosingDefaultBody" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyApp (TyCon "Option") (TyCon "DefaultBodyIdentity")))))
 (DFunDef false "enclosingDefaultBody" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (PCon "DefaultBodyOwner" (PVar "owner")) () (EApp (EVar "Some") (EVar "owner"))) (arm PWild () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "enclosingDefaultBody") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "None"))))))))
-(DTypeSig true "declarationScope" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyCon "ScopeId"))))
-(DFunDef false "declarationScope" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (EMatch (EFieldAccess (EVar "frame") "sfOwner") (arm (POr (PCon "LocalBindingOwner" PWild) (PCon "AnnotationOwner")) () (EMatch (EFieldAccess (EVar "frame") "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EApp (EVar "declarationScope") (EVar "store")) (EVar "parent"))) (arm (PCon "None") () (EVar "sid")))) (arm PWild () (EVar "sid"))))))
 (DTypeSig true "binderAt" (TyFun (TyCon "ScopeId") (TyFun (TyCon "Int") (TyCon "EvidenceBinderId"))))
 (DFunDef false "binderAt" ((PVar "sid") (PVar "ordinal")) (EApp (EApp (EVar "EvidenceBinderId") (EVar "sid")) (EVar "ordinal")))
 (DTypeSig true "binderScope" (TyFun (TyCon "EvidenceBinderId") (TyCon "ScopeId")))
@@ -293,15 +224,3 @@ scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
 (DTypeSig true "closeScopeCursor" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeCursor") (TyCon "ScopeCursor"))))
 (DFunDef false "closeScopeCursor" (PWild (PCon "ScopeClosed")) (EApp (EVar "panic") (ELit (LString "scope close outside inference"))))
 (DFunDef false "closeScopeCursor" ((PVar "store") (PCon "ScopeOpen" (PVar "sid"))) (EMatch (EFieldAccess (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid")) "sfParent") (arm (PCon "Some" (PVar "parent")) () (EApp (EVar "ScopeOpen") (EVar "parent"))) (arm (PCon "None") () (EVar "ScopeClosed"))))
-(DTypeSig false "scopeOwnerLabel" (TyFun (TyCon "ScopeOwner") (TyCon "String")))
-(DFunDef false "scopeOwnerLabel" ((PCon "ModuleOwner")) (ELit (LString "module")))
-(DFunDef false "scopeOwnerLabel" ((POr (PCon "BindingOwner" (PVar "name")) (PCon "ImplMethodOwner" PWild (PVar "name")))) (EBinOp "++" (ELit (LString "binding:")) (EVar "name")))
-(DFunDef false "scopeOwnerLabel" ((PCon "LocalBindingOwner" (PVar "name"))) (EMatch (EApp (EApp (EVar "splitOnChar") (ELit (LChar "$"))) (EVar "name")) (arm (PCons (PVar "written") PWild) () (EBinOp "++" (ELit (LString "local:")) (EVar "written"))) (arm (PList) () (EBinOp "++" (ELit (LString "local:")) (EVar "name")))))
-(DFunDef false "scopeOwnerLabel" ((PCon "AnnotationOwner")) (ELit (LString "annotation")))
-(DFunDef false "scopeOwnerLabel" ((PCon "DefaultBodyOwner" (PVar "owner"))) (EBinOp "++" (ELit (LString "default:")) (EFieldAccess (EVar "owner") "dbiMethod")))
-(DFunDef false "scopeOwnerLabel" ((PCon "PropOwner" (PVar "name"))) (EBinOp "++" (ELit (LString "prop:")) (EVar "name")))
-(DFunDef false "scopeOwnerLabel" ((PCon "TestOwner" (PVar "name"))) (EBinOp "++" (ELit (LString "test:")) (EVar "name")))
-(DTypeSig true "scopeTraceContext" (TyFun (TyCon "ScopeStore") (TyFun (TyCon "ScopeId") (TyTuple (TyCon "String") (TyCon "String")))))
-(DFunDef false "scopeTraceContext" ((PVar "store") (PVar "sid")) (EBlock (DoLet false false (PVar "frame") (EApp (EApp (EVar "scopeFrame") (EVar "store")) (EVar "sid"))) (DoExpr (ETuple (EFieldAccess (EVar "frame") "sfModuleId") (EApp (EVar "scopeOwnerLabel") (EFieldAccess (EVar "frame") "sfOwner"))))))
-(DTypeSig true "scopeFrameStats" (TyFun (TyCon "ScopeStore") (TyTuple (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "scopeFrameStats" ((PVar "store")) (ETuple (EFieldAccess (EFieldAccess (EVar "store") "ssNext") "value") (EApp (EVar "arrayLength") (EFieldAccess (EFieldAccess (EVar "store") "ssFrames") "value"))))

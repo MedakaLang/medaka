@@ -34,21 +34,21 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugar}
 import frontend.resolve.{
-  ResolveWalk(..), TrustClass(..), TrustClasses, ownClasses, openWalk,
-  resolveGraph, resolvedErrors
+  ResolveWalk(..), openWalk, resolveGraph, resolvedErrors
 }
+import frontend.resolve_trust.{TrustClass(..), TrustClasses, ownClasses}
 import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{
-  desugaredModPairs, hintResErrors, loadErrorText, resDiagText,
-  stdlibExportsReader, tcDiagText
-}
+import driver.diagnostics.{desugaredModPairs, loadErrorText}
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
+import driver.diag_text.{tcDiagText}
 import driver.loader.{
   EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
-  loadProgramFilesLocatedCachedSourcesNotesE, packageFaultsOf, projectTrust,
-  stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
+  projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -67,8 +67,12 @@ import support.ordmap.{OrdMap, omEmpty}
 import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
+import array.{last}
+import char.{isAlphaNumAscii}
 import string.{
   split as splitString,
+  stripSuffix,
+  toChars,
   trimAscii,
   replaceAll,
   contains as hasSubstring,
@@ -125,30 +129,14 @@ initSession stdlibDir runtimeDecls preludeDecls trust =
   userBindingsRef := []
 
 -- ── Multi-line continuation heuristic ────────────────────────────────────
-isIdentChar : String -> Bool
-isIdentChar s =
-  let c = if stringLength s > 0 then stringSlice 0 1 s else ""
-  c >= "a" && c <= "z"
-    || c >= "A" && c <= "Z"
-    || c >= "0" && c <= "9"
-    || c == "_"
-
 endsWithKeyword : String -> String -> Bool
 endsWithKeyword line kw =
-  let s = trimAscii line
-  let ls = stringLength s
-  let lk = stringLength kw
-  if ls < lk then
-    False
-  else
-    let suffix = stringSlice (ls - lk) ls s
-    if suffix == kw then
-      if ls == lk then
-        True
-      else
-        not (isIdentChar (stringSlice (ls - lk - 1) (ls - lk) s))
-    else
-      False
+  let before = map toChars (stripSuffix kw (trimAscii line))
+  match before
+    None => False
+    Some cs => match last cs
+      None => True
+      Some c => not (isAlphaNumAscii c || c == '_')
 
 filterEmpty : List String -> List String
 filterEmpty [] = []
@@ -256,18 +244,18 @@ importedModules : List String ->
   String ->
   <IO> Result String (List LoadedDecls, OrdMap String, List Decl)
 importedModules roots parsed source =
-  let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
       (_ text => parseLocatedResult text)
       parsed
       (path => if path == stdinEntry then Some source else None)
       stdinEntry
       roots
-  match loaded
+  match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
       filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
-      sources,
+      load.jlSources,
       flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
     )
 

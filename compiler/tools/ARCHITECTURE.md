@@ -11,6 +11,15 @@ set of entries (#4141).
 ## Parts
 | Module | Owns | Entry points |
 |---|---|---|
+| `check_verb.mdk` | `medaka check`: its flags, the load and front-end run of its target, the text and JSON reports, and their exit codes | `runCheckCmd` |
+| `fmt_verb.mdk` | `medaka fmt`: its three modes over files and directories, and what each reports | `runFmtCmd` |
+| `codemod_verb.mdk` | `medaka codemod`: a named transform run over files, as a dry run, a rewrite or to stdout | `runCodemodCmd` |
+| `build_verb.mdk` | `medaka build`: its flags, the target profile it builds for, and its report as text or as the diagnostics envelope; the build is `driver/build_cmd.mdk` | `runBuildCmd` |
+| `test_verb.mdk` | `medaka test`: its flags read into `TestOptions`, and the forms of its target | `runTestCmd` |
+| `doc_verb.mdk` | `medaka doc`: one file to stdout, or a library written as pages, an index and an inventory | `runDocCmd` |
+| `policy_verb.mdk` | `medaka check-policy` and `medaka manifest`, over the one load and analysis both answer from | `runCheckPolicyCmd`, `runManifestCmd` |
+| `lint_verb.mdk` | `medaka lint`: its flags, the pairings it refuses, the registry views, the baseline and exemption files | `runLintCmd` |
+| `snapshot_verb.mdk` | `medaka snapshot`: its flags, the one mode a run needs, and the scope `--bless` must name | `runSnapshotCmd` |
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
@@ -23,7 +32,10 @@ set of entries (#4141).
 | `lint_index.mdk` | The declaration index: one row per declared name (stdlib and project scopes), per-file row shards, and the abstract `ProjectIndex` whose every accessor asks a `Query` through one function, so a recording index logs each question with a digest of its answer; imports nothing from `types/` | `ProjectIndex`, `rowsNamed`, `recording`, `answersHold` |
 | `lint_shared.mdk` | Helpers used by more than one lint module: rule-name constants, location helpers, the directive parser, stdlib path predicates | shared helpers |
 | `lint_scope.mdk` | The per-file scope model: every binder with its kind and span, every identifier use resolved to its binder, unused local binders and import-member use counts; built on `frontend.ast_walk`, forbidden to import `types.*` or `tools.refindex`; built as a `FileFacts` memo only for a rule whose `needs` lists `NeedsScopes` | `FileScopes`, `binderOf`, `unusedBinders`, `importUses` |
-| `lint_dup.mdk` | The duplicate-body occurrence engine: per-clause facts, grouping and the cross-file join | `dupOccsOfClauses`, `dupJoin` |
+| `lint_dup.mdk` | The duplicate-body occurrence engine: per-clause facts, the buckets of equal keys and the cross-file join | `dupOccsOfClauses`, `dupJoin`, `bucketsWhere` |
+| `lint_twin.mdk` | Functions that are the same up to renaming: one file's functions with their local names numbered, and the classes of twins over every file's | `twinFunsOf`, `twinClasses` |
+| `lint_list_shape.mdk` | Which library function a hand-written recursion over a list is | `clauseMapFnOf`, `libraryLoopOf` |
+| `lint_signature.mdk` | The declared signatures of a file and the form in which two of them compare equal | `sigTyMapOf`, `tyCanon` |
 | `lint_walk.mdk` | The lint runner: the one visitor walk per file, per-file facts, the autofix driver, filters, inline suppressions, the project-rule runner, index builders and the index cache key; imports `lint_registry`, since running a rule means reading the registry's lists | `lintProgram*`, `runVisitors` |
 | `lint_fix.mdk` | The `--fix` edit pipeline: resolves each fix's span edits against the source snapshot, applies the non-overlapping subset the applicability limit allows, re-parses; imports no rule, registry or runner (the caller passes the linter in) | `applyFixes`, `parenIfNeeded` |
 | `lint_hints.mdk` | The rewrite-hint engine: compiles a row `lhs ==> rhs` once per process and on first use, matches it against expressions with metavariables, and builds the finding and its span fix; imports no rule, registry or runner | `HintRow`, `compileHints`, `hintVisitors` |
@@ -106,7 +118,17 @@ set of entries (#4141).
 | `test_pins.mdk` | The typed known-red ledger schema and parser | `medaka-test-pins.toml` |
 | `test_pins_io.mdk` | The filesystem context for that ledger | project pin lookup |
 | `test_pins_report.mdk` | Verdict grading of raw runner outcomes against the ledger | pin verdicts |
-| `gate_cmd.mdk` | `medaka gate`: list, run, verify and the other registry commands | gate verbs |
+| `gate_cmd.mdk` | `medaka gate`: its help text, `list`, and the choice of the subcommand | `runGateCmd` |
+| `gate_answer.mdk` | What every `medaka gate` subcommand shares: the registry's path, the wording of a bad argument, the one exit | `emit` |
+| `gate_run.mdk` | `gate run`: each gate in a scratch directory under a timeout, and the report | run loop |
+| `gate_oracles.mdk` | The oracle binaries gates read, and the refusal of a stale one | `staleRefusal` |
+| `gate_verify.mdk` | `gate verify`: the registry against the tree, class by class | violation classes |
+| `gate_grading.mdk` | Whether a native gate reads the exit code of every process it starts, judged from its text | `gradeViolations` |
+| `gate_inputs.mdk` | What a gate can be seen to read, compared with its row's `sources` and `corpus` | input clause |
+| `gate_explain.mdk` | `gate explain`: the rows a changed path selects | path matching |
+| `gate_reach.mdk` | `gate reach`: the projects whose gates a set of changed paths calls for | project closure |
+| `gate_ci.mdk` | `gate ci`: ci.yml's generated regions | matrix splice |
+| `gate_balance.mdk` | `gate balance` and `gate budget`: argv and files around `gate_pack` | shard placement |
 | `gate_registry.mdk` | The `test/gates.toml` schema, reader, selector language and renderers | registry reader |
 | `gate_cost.mdk` | The reader for `test/gate_cost_baseline.json` | cost baseline |
 | `gate_pack.mdk` | The gate scheduler: bin packing and the budget governor | `balance`, `budget` |
@@ -116,6 +138,9 @@ set of entries (#4141).
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output
 does not parse. `fixSource` in `tools/lint.mdk` runs that loop over the rules that emit edits, then
 the decl-rewrite adapter for the rest.
+
+A `<name>_verb.mdk` module reads one verb's argv, calls the tool and prints the answer with its exit code;
+the tool itself holds no argv and no exit.
 
 ## Writing a walking rule
 A rule built with `mkVisitorRule` returns its visitors once per file from the same inputs a `WholeFile` check gets, and computes any per-file state there. `OnAnyExpr f` is called on every expression node whatever its kind; the detector-based rules (`exprRuleVisitors` in `lint_shared.mdk`) use it. `OnExpr kinds f` is called on every expression node whose `frontend.ast_walk.ExprKind` is listed, in every body `declBodies` names: function clauses, `impl` methods, interface defaults, tests, props and top-level let-group clauses. `OnDecl f` is called on every top-level declaration. Each call gets a `Ctx`: the body owner's name and parameter patterns, whether the body is a test or prop, the parent node's kind, and the nearest enclosing `ELoc` span. `lintProgramFacts` runs one walk for every visitor rule of the file and emits findings rule by rule in registry order. A rule that reads no expressions, such as dead-code or the comment rules, stays a `WholeFile` check built with `mkRule`. `Ctx` and `Visitor` live in `lint_core.mdk` because rule modules may not import `lint_walk.mdk`.

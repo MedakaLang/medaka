@@ -1,0 +1,129 @@
+-- The externs a module asks its host for (files, the environment, the standard
+-- streams, the clock, the exit) and those that stop it with a coded error.
+--
+-- An extern whose path is an authority takes its grant last (EFFECTS-SEMANTICS.md §8),
+-- and hands both to the host, which confines the path.
+
+import backend.wasm_emit_calls.{rtCallW}
+import backend.wasm_emit_extern_call.{
+  ExternCallW(..), OperandW(..), asArray, asRef, asStoredFloat, asStr, inlineW,
+  runtimeW, unitW
+}
+import backend.wasm_emit_literals.{emitLitRef}
+import backend.wasm_emit_prog.{Prog(..), progEmit}
+import backend.wasm_emit_traps.{
+  siteLocInstrs, sitePackedW, trapWordInstr, wasmTrap, wasmTrapBytes,
+  wasmTrapNum
+}
+import list.{replicate}
+import frontend.ast.{Lit(..), Loc(..)}
+import support.diag_codes.{DiagCode(..)}
+
+export
+hostExternW : Prog -> Loc -> String -> Option ExternCallW
+hostExternW prog loc = row
+  where
+    -- ── files ──
+    row "readFile" = pathW prog "mdk_read_file_io"
+    row "readFileBytes" = pathW prog "mdk_read_file_bytes_io"
+    row "canonicalizePath" = pathW prog "mdk_canonicalize_path_io"
+    row "fileExists" = pathW prog "mdk_file_exists_io"
+    row "pathEntryExists" = pathW prog "mdk_path_entry_exists_io"
+    row "listDir" = pathW prog "mdk_list_dir_io"
+    row "statFile" = pathW prog "mdk_stat_file_io"
+    row "makeDir" = pathW prog "mdk_make_dir_io"
+    row "removeFile" = pathW prog "mdk_remove_file_io"
+    row "removeDir" = pathW prog "mdk_remove_dir_io"
+    row "fsync" = pathW prog "mdk_fsync_io"
+    row "fileMode" = pathW prog "mdk_file_mode_io"
+    row "isSymlink" = pathW prog "mdk_is_symlink_io"
+    row "readLink" = pathW prog "mdk_read_link_io"
+    row "writeFile" = runtimeW prog [asStr, asStr, asRef] "mdk_write_file_io" []
+    row "writeFileBytes" =
+      runtimeW prog [asStr, asArray, asRef] "mdk_write_file_bytes_io" []
+    row "writeFileMode" =
+      runtimeW prog [asStr, asRef, asStr, asRef] "mdk_write_file_mode_io" []
+    row "appendFile" =
+      runtimeW prog [asStr, asStr, asRef] "mdk_append_file_io" []
+    row "createSymlink" =
+      runtimeW prog [asStr, asStr, asRef] "mdk_create_symlink_io" []
+    row "createPrivateEntryRaw" =
+      runtimeW prog [asStr, asRef, asRef] "mdk_create_private_entry_io" []
+    row "setFileMode" =
+      runtimeW prog [asStr, asRef, asRef] "mdk_set_file_mode_io" []
+    row "setModifiedTime" =
+      runtimeW prog [asStr, asStoredFloat, asRef] "mdk_set_modified_time_io" []
+    row "copyFileRaw" =
+      runtimeW prog [asStr, asStr, asRef, asRef] "mdk_copy_file_io" []
+    row "rename" = runtimeW prog [asStr, asStr, asRef, asRef] "mdk_rename_io" []
+    row "makeTempDir" = runtimeW prog [asStr] "mdk_make_temp_dir_io" []
+    -- ── the process and its streams ──
+    row "args" = runtimeW prog [Discarded] "mdk_args_io" []
+    row "getEnv" = runtimeW prog [asStr] "mdk_get_env_io" []
+    row "executablePath" = runtimeW prog [Discarded] "mdk_executable_path_io" []
+    row "readLine" = runtimeW prog [Discarded] "mdk_read_line_io" []
+    row "readLineOpt" = runtimeW prog [Discarded] "mdk_read_line_opt_io" []
+    row "readAll" = runtimeW prog [Discarded] "mdk_read_all_io" []
+    row "readAllBytes" = runtimeW prog [Discarded] "mdk_read_all_bytes_io" []
+    row "readExactly" = runtimeW prog [AsInt] "mdk_read_exactly_io" []
+    row "osEntropyBytes" = runtimeW prog [AsInt] "mdk_os_entropy_io" []
+    row "fetchText" = pathW prog "mdk_fetch_text_io"
+    -- the host takes the code's low 32 bits, as C's `exit(int)` does
+    row "exit" =
+      inlineW
+        [AsInt]
+        (_ => ["i32.wrap_i64", rtCallW prog "mdk_exit" 1, "unreachable"])
+    -- ── the clock ──
+    row "wallTimeSec" =
+      runtimeW prog [Discarded] "mdk_wall_time_sec" ["struct.new $float"]
+    row "monotonicSec" =
+      runtimeW prog [Discarded] "mdk_monotonic_sec" ["struct.new $float"]
+    row "sleepMs" = runtimeW prog [AsInt] "mdk_sleep_ms" unitW
+    -- ── answered by the module itself ──
+    row "buildTarget" =
+      inlineW [Discarded] (_ => emitLitRef prog (LString "wasm32-wasm"))
+    -- a module's streams are no terminal, of no size
+    row "isTerminalFd" = inlineW [Discarded] (_ => unitW)
+    row ("terminalWidthFd" | "terminalHeightFd") =
+      inlineW [Discarded] (_ => emitLitRef prog (LInt 0))
+    -- The host collects, so a region is only its value: `regionEnter` answers a token
+    -- that `regionLeave` does not read, and `regionLeave` its second argument.
+    row "regionEnter" = inlineW [Discarded] (_ => emitLitRef prog (LInt (-1)))
+    row "regionLeave" = inlineW [Discarded, asRef] (_ => [])
+    -- No host binds descriptor readiness.  The call traps when it runs and not when it
+    -- is built, since the scheduler of a program that only waits on the clock names it.
+    row ("ioPoll" | "ioWatch") = noReadinessW prog 3
+    row "ioWatchEnd" = noReadinessW prog 1
+    -- ── coded errors ──
+    row "panic" = inlineW [asRef] (_ => located () ++ messageTrapW prog EPanic)
+    row "indexError" =
+      inlineW [asRef] (_ => located () ++ messageTrapW prog EIndexOob)
+    row "indexErrorAt" = inlineW [asRef] (_ => indexTrapW prog (located ()))
+    row _ = None
+    located () = siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
+
+pathW : Prog -> String -> Option ExternCallW
+pathW prog fn = runtimeW prog [asStr, asRef] fn []
+
+noReadinessW : Prog -> Int -> Option ExternCallW
+noReadinessW prog n = inlineW (replicate n Discarded) (_ =>
+  wasmTrap
+    (progEmit prog)
+    EWasmNoBinding
+    "ioPoll: descriptor readiness has no wasm binding (Net and Stdin bindings: #3666); build for a native target")
+
+-- the coded error [code] whose message is the String on the stack
+export
+messageTrapW : Prog -> DiagCode -> List String
+messageTrapW prog code =
+  let emit = progEmit prog
+  wasmTrapBytes emit "runtime error [\{code}]: "
+    ++ ["ref.cast (ref $str)", rtCallW prog "mdk_eprint_str" 1]
+    ++ trapWordInstr emit 10
+    ++ ["unreachable"]
+
+-- the out-of-bounds error of the index that [index] leaves on the stack
+export
+indexTrapW : Prog -> List String -> List String
+indexTrapW prog index =
+  wasmTrapNum (progEmit prog) EIndexOob "index " index " out of bounds"

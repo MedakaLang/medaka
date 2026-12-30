@@ -1,5 +1,5 @@
 # META
-source_lines=1083
+source_lines=1091
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/module_store.mdk: the per-module store of an emitter drive.
@@ -662,11 +662,11 @@ checkStoreOfEnv () =
       (checkMaker (buildFingerprint ()))
 
 -- What a checked module's file is made by: the check route and all it imports,
--- the text of the two modules that hand that route its arguments, the entry
--- for a check and the writer of the stdlib's files, which a stored module was
--- checked against, and the code generator, whose output the checker of a
--- compiler that compiles itself is.  A compiler built again from sources that
--- agree on these reads the files the one before it wrote.
+-- the text of the modules that hand that route its arguments and report what it
+-- found, the entry for a check and the writer of the stdlib's files, which a stored
+-- module was checked against, and the code generator, whose output the checker of a
+-- compiler that compiles itself is.  A compiler built again from sources that agree
+-- on these reads the files the one before it wrote.
 export
 checkMadeBy : MadeBy
 checkMadeBy = MadeBy {
@@ -677,6 +677,14 @@ checkMadeBy = MadeBy {
   ],
   mbLeaves = [
     "compiler/driver/medaka_cli.mdk",
+    "compiler/driver/cli_args.mdk",
+    "compiler/driver/install_root.mdk",
+    "compiler/driver/prelude_sources.mdk",
+    "compiler/driver/check_json.mdk",
+    "compiler/driver/diag_json.mdk",
+    "compiler/driver/diag_report.mdk",
+    "compiler/driver/main_shape.mdk",
+    "compiler/tools/check_verb.mdk",
     "compiler/tools/interface_cmd.mdk",
   ],
   mbTrees = ["compiler/ir/", "compiler/backend/"],
@@ -1199,7 +1207,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig true "checkStoreOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
 (DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "checkMaker") (EApp (EVar "buildFingerprint") (ELit LUnit))))))))
 (DTypeSig true "checkMadeBy" (TyCon "MadeBy"))
-(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
+(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/driver/cli_args.mdk")) (ELit (LString "compiler/driver/install_root.mdk")) (ELit (LString "compiler/driver/prelude_sources.mdk")) (ELit (LString "compiler/driver/check_json.mdk")) (ELit (LString "compiler/driver/diag_json.mdk")) (ELit (LString "compiler/driver/diag_report.mdk")) (ELit (LString "compiler/driver/main_shape.mdk")) (ELit (LString "compiler/tools/check_verb.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
 (DTypeSig false "checkMaker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "checkMaker" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "checkMaker" ((PVar "baked")) (EApp (EApp (EVar "makerOf") (EVar "checkMadeBy")) (EVar "baked")))
@@ -1358,7 +1366,7 @@ persistParse store writable (ParsedMiss file digest decls) = storeWrite
 (DTypeSig true "checkStoreOfEnv" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "ModuleStore"))))))
 (DFunDef false "checkStoreOfEnv" ((PLit LUnit)) (EIf (EBinOp "||" (EApp (EVar "interfacesDisabled") (ELit LUnit)) (EBinOp "/=" (EApp (EApp (EVar "envOr") (EVar "checkStoreOffEnv")) (ELit (LString ""))) (ELit (LString "")))) (EApp (EVar "Ok") (EVar "None")) (EBlock (DoLet false false (PVar "measured") (EBinOp "||" (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))) (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_STAGE_COUNTS"))) (ELit (LString ""))) (ELit (LString ""))))) (DoLet false false (PVar "root") (EIf (EVar "measured") (EVar "None") (EApp (EApp (EApp (EVar "cacheRootOf") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_CACHE_DIR")))) (EApp (EVar "getEnv") (ELit (LString "XDG_CACHE_HOME")))) (EApp (EVar "getEnv") (ELit (LString "HOME")))))) (DoExpr (EApp (EApp (EApp (EVar "checkStoreAsked") (EApp (EVar "getEnv") (EVar "checkStoreEnv"))) (EVar "root")) (EApp (EVar "checkMaker") (EApp (EVar "buildFingerprint") (ELit LUnit))))))))
 (DTypeSig true "checkMadeBy" (TyCon "MadeBy"))
-(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
+(DFunDef false "checkMadeBy" () (ERecordCreate "MadeBy" ((fa "mbRoots" (EListLit (ELit (LString "compiler/driver/module_store.mdk")) (ELit (LString "compiler/driver/diagnostics.mdk")) (ELit (LString "compiler/driver/interface_files.mdk")))) (fa "mbLeaves" (EListLit (ELit (LString "compiler/driver/medaka_cli.mdk")) (ELit (LString "compiler/driver/cli_args.mdk")) (ELit (LString "compiler/driver/install_root.mdk")) (ELit (LString "compiler/driver/prelude_sources.mdk")) (ELit (LString "compiler/driver/check_json.mdk")) (ELit (LString "compiler/driver/diag_json.mdk")) (ELit (LString "compiler/driver/diag_report.mdk")) (ELit (LString "compiler/driver/main_shape.mdk")) (ELit (LString "compiler/tools/check_verb.mdk")) (ELit (LString "compiler/tools/interface_cmd.mdk")))) (fa "mbTrees" (EListLit (ELit (LString "compiler/ir/")) (ELit (LString "compiler/backend/")))) (fa "mbRecord" (ELit (LString "check-maker"))) (fa "mbLabel" (ELit (LString "check"))))))
 (DTypeSig false "checkMaker" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "checkMaker" ((PLit (LString ""))) (ELit (LString "")))
 (DFunDef false "checkMaker" ((PVar "baked")) (EApp (EApp (EVar "makerOf") (EVar "checkMadeBy")) (EVar "baked")))

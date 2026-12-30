@@ -1,354 +1,39 @@
-abstractlyExportedTypes : ModuleExports -> List String
-addCtorDeclarers : String -> List String -> Map String (Map String Unit) -> Map String (Map String Unit)
-addIfaceMethods : String -> List String -> Map String String -> Map String String
-againOnLines : List Int -> String
-aliasAbstractCtorErrs : Env -> String -> Option Loc -> List ResError
-aliasAbstractCtorMod : Env -> String -> Option String
-aliasAbstractCtors : Map String ModuleExports -> List Decl -> List (String, String)
-aliasAbstractCtorsFrom : Map String ModuleExports -> UsePath -> List (String, String)
-aliasAmong : String -> List String -> String -> Option String
-aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
-aliasIfaceMethods : UsePath -> List (String, List String) -> List (String, List String)
-aliasModuleOf : UsePath -> List (String, String)
-aliasOfUsePath : UsePath -> List String
 aliasRecordCtors : Map String ModuleExports -> UsePath -> List String
-aliasStampHead : List String -> String -> TyConOrigin -> Option (String, TyConOrigin)
-ambigDecl : Env -> Ident -> AmbigDecl
-ambigModPhrase : List String -> String
-ambigMods : Env -> String -> List String
-ambiguityErrors : Option Loc -> Env -> String -> (NameRung, List Ident) -> List ResError
-ambiguousBinding : Env -> String -> Option (NameRung, List Ident)
-ambiguousCtorErrors : Env -> String -> Option Loc -> List ResError
-ambiguousIfaceErrors : Env -> String -> Option Loc -> List ResError
-ambiguousTypeErrors : Env -> String -> Option Loc -> List ResError
-asValueDuplicate : List String -> ResError -> ResError
 assembleResolved : ResolveWalk -> List ResolvedModule -> ResolvedProgram
-assignedField : FieldAssign -> String
-authorityParams : List String -> List (Option KindAnn) -> List String
-backticked : String -> String
-bareCtorImport : (String -> Option ModuleExports) -> ModuleExports -> String -> Option Loc -> ResError
-bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
-bestOfNames : SugQuery -> List String -> Option String
-bestOfPool : String -> SugPool -> Option String
-binderPlaces : Pat -> List (String, Option Loc)
-bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
 buildEnv : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> InternalGuard -> Env
 buildEnvMM : String -> NameScope -> PreludeScope -> Map String ModuleExports -> List Decl -> ImportAdds -> InternalGuard -> Env
 buildErrors : String -> NameScope -> List Decl -> ModuleExports -> List Decl -> List ResError
-buildFieldOwnerIndex : List (String, (String, String)) -> HashMap String (List (String, String))
-builtInEffects : List String
-builtinNames : BuiltinNames
-builtinTypeNames : List String
-chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
-checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
-checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
-checkAuthorityName : List String -> Option Loc -> String -> List ResError
-checkBinderLabels : Env -> List (String, KindAnn) -> List ResError
-checkClauseBody : Env -> List Pat -> Expr -> List ResError
-checkConstraint : Option Loc -> Env -> Constraint -> List ResError
-checkDecl : Env -> Decl -> List ResError
-checkDefaultClause : Env -> FunClause -> List ResError
-checkEffAtoms : List String -> Option Loc -> Env -> List EffAtomTy -> List ResError
-checkEffect : Option Loc -> Env -> String -> List ResError
-checkExpr : Option Loc -> Env -> Scope -> Expr -> List ResError
-checkFieldAssign : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
-checkFieldType : Env -> List String -> Field -> List ResError
-checkFunClause : Option Loc -> Env -> Scope -> FunClause -> List ResError
-checkGuard : Option Loc -> Env -> Scope -> Guard -> List ResError
-checkGuardArm : Option Loc -> Env -> Scope -> GuardArm -> List ResError
-checkIfaceMethod : Env -> IfaceMethod -> List ResError
-checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
-checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
-checkImplMethod : Env -> ImplMethod -> List ResError
-checkInterfaceDecl : Env -> String -> List String -> List Super -> List IfaceMethod -> List ResError
-checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
-checkKindLabel : Env -> Option KindAnn -> List ResError
-checkKindLabels : Env -> List (Option KindAnn) -> List ResError
-checkLet : Loc -> Option Loc -> Env -> Scope -> Bool -> Pat -> Expr -> Expr -> List ResError
-checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
-checkLetGroup : Option Loc -> Env -> Scope -> List LetBind -> Expr -> List ResError
-checkMethodMember : String -> (String -> Bool) -> ImplMethod -> List ResError
-checkPat : Option Loc -> Env -> Pat -> List ResError
-checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
-checkProp : Env -> List PropParam -> Expr -> List ResError
-checkPropParamTy : Env -> PropParam -> List ResError
-checkRecField : Option Loc -> Env -> String -> (String, String) -> RecPatField -> List ResError
-checkRecPat : CtorPlace -> Option Loc -> Env -> String -> List RecPatField -> List ResError
-checkRecordCreate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
-checkRecordUpdate : Option Loc -> Env -> Scope -> Expr -> List FieldAssign -> List ResError
-checkRequire : Env -> String -> List String -> Require -> List ResError
-checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
-checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
-checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
-checkSuper : Env -> String -> List String -> Super -> List ResError
-checkType : Option Loc -> Env -> Ty -> List ResError
-checkTypeGo : Option ContextPlace -> List String -> Option Loc -> Env -> Ty -> (List ResError, List String)
-checkTypeIn : List String -> Option Loc -> Env -> Ty -> List ResError
-checkTypeLost : ContextPlace -> List String -> Option Loc -> Env -> Ty -> List ResError
-checkTypesGo : List String -> Option Loc -> Env -> List Ty -> (List ResError, List String)
-checkVar : Option Loc -> Env -> Scope -> String -> List ResError
-checkVariant : Env -> List String -> Variant -> List ResError
-checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
-checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
-clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
-collectImports : Map String ModuleExports -> List Decl -> ImportAdds
-contextPhrase : List String -> String
-contextPlaceWord : ContextPlace -> String
-contigGo : Int -> Map String Int -> List Decl -> List ResError
-contiguityErrors : List Decl -> List ResError
-conversionNotes : List (String, String)
 coreAliasImports : ModuleExports -> List Decl -> List String
 coreAliasNames : ModuleExports -> UsePath -> List String
 coreMemberName : ModuleExports -> UseMember -> List String
 coreUseErrors : ModuleExports -> List Decl -> List ResError
 coreUseErrorsOf : ModuleExports -> Decl -> List ResError
 coreUsePaths : List Decl -> List UsePath
-ctorDeclsBoundBy : Map String (List Decl) -> Map String ModuleExports -> UsePath -> List Decl
-ctorHomeIn : Env -> String -> String -> List (String, String)
-ctorHomes : Env -> String -> List (String, String)
-ctorImport : (String, String) -> String
-ctorNamesByDeclarer : List (String, String, List String) -> Map String (Map String Unit) -> Map String (Map String Unit)
-ctorOccurrenceErrs : Env -> String -> Option Loc -> List ResError
-dbName : ResError -> String
-declClauseArityErrors : Decl -> List ResError
-declDeclaresCtorIn : Map String Unit -> Decl -> Bool
-declLoc : Decl -> Option Loc
-declRemedy : String -> (String -> String) -> List AmbigDecl -> String
-declaredIn : String -> Decl -> Decl
-declaresCtor : Env -> String -> (String, TypeDeclKind) -> Bool
-declsDeclaringCtorIn : Map String (Map String Unit) -> Map String (List Decl) -> String -> List Decl
-dedupResErrors : List ResError -> List ResError
-dottedBare : String -> String
-dupClauseTail : Option Loc -> String -> Bool -> List FunClause -> List ResError
-dupSigGo : List Decl -> Map String (Option Loc) -> List ResError
-dupSigName : ResError -> String
-dupSigOf : Decl -> Option (String, Option Loc)
-dupSignatureErrors : List Decl -> List ResError
-dupValClause : Decl -> Option (String, Bool, Expr)
-dupValGo : Option String -> Bool -> List Decl -> List ResError
-dupValueBindingErrors : List Decl -> List ResError
-duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
-duplicateErrors : String -> List Decl -> List Decl -> List ResError
-duplicateFields : Option Loc -> Variant -> List ResError
 duplicateReexport : ReexportClash -> ResError
-duplicateTypeParams : Option Loc -> List String -> List ResError
-dvbName : ResError -> String
-emptyAdds : ImportAdds
-emptyScope : Scope
-errorsBefore : List ResError -> List ResError -> List ResError
-expandMemberErrs : (String -> Option ModuleExports) -> ModuleExports -> UseMember -> List ResError
-exportedTypeNames : List Decl -> List String
-exportedValueNames : List Decl -> List String
 externNames : List Decl -> List String
-externSites : List Decl -> List (String, Option Loc)
-externWithBodyErrors : List String -> List Decl -> List ResError
-fieldBinderPlaces : RecPatField -> List (String, Option Loc)
-fieldKnownErr : Option Loc -> Env -> String -> List ResError
-fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
-fieldsOwnedBy : (String, String) -> HashMap String (List (String, String)) -> List String
 fileDriveName : String -> String
 fileModule : InternalGuard -> List Decl -> List Decl -> String -> List Decl -> ResolvedModule
 fileOfModuleErrors : List (String, String) -> (String, List ResError) -> (String, List ResError)
-fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
-fillIfaceOccOrigin : (Ns -> String -> Option NameRef) -> String -> String -> TyConOrigin -> TyConOrigin
-filterIfaceMethods : Map String Unit -> List (String, List String) -> List (String, List String)
-filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
-findDups : List String -> List String -> List String
-findDupsGo : Map String Unit -> List String -> List String
-firstClauseLoc : List FunClause -> Option Loc
-firstConstraintLoc : List Constraint -> Option Loc
-firstDeclaringIface : String -> List (String, List String) -> Option String
 firstOwnDecl : String -> List Decl -> Option OwnDecl
-foldImports : Map String ModuleExports -> List (UsePath, Loc) -> ImportAdds
-foreignCallOf : Expr -> Expr -> ResError -> ResError
-foreignKeywordNotes : List (String, String)
-freeNamesAt : (List String -> Ty -> List String) -> Option Loc -> List String -> List Ty -> List (String, Option Loc)
-freeRowTails : List String -> Ty -> List String
-freeTyVars : List String -> Ty -> List String
-funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
-guardedPrimitive : Env -> String -> Option String
-hasCtor : Env -> String -> Bool
-hasNullaryClause : List FunClause -> Bool
-hasType : Env -> String -> Bool
-hasValue : Env -> String -> Bool
-haskellNote : String -> String -> String
-headOrigin : (String -> Option NameRef) -> String -> TyConOrigin -> TyConOrigin
-headOwner : Env -> String -> (String, String)
-hintFromExports : List (String, List String) -> ResError -> ResError
-hintPastSubject : Map String ModuleExports -> Option (String, List Decl) -> ResError -> ResError
-hintableName : ResError -> List String
-hintableUnboundNames : List ResError -> List String
-homeKey : (String, String) -> String
-ifaceDefaultArityErrors : IfaceMethod -> List ResError
-ifaceMethodCollisions : List Decl -> List ResError
-ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
-ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
-implArityErrors : List ImplMethod -> List ResError
-implClauseArities : List ImplMethod -> Map String (List (Int, Option Loc))
-importChoices : String -> List String -> Option String
-importHelp : List String -> List String -> Option String
-importNameErrors : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> List ResError
-importNameOrigins : Map String ModuleExports -> UsePath -> List (String, String, List String)
-importNamesIn : Ns -> Map String ModuleExports -> UsePath -> List String
 importOwnNameErrors : List Decl -> NameScope -> List ResError
-importedCtorDecls : ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> List Decl -> List Decl
-importedCtorDeclsLast : List Decl -> List SiblingPair -> List (String, List Decl) -> List (String, List Decl) -> List Decl
-importedCtorDeclsStep : Option ModuleExports -> ModuleExports -> Map String (List Decl) -> Option (String, List Decl) -> Map String ModuleExports -> (String, List Decl) -> (List Decl, ModuleExports)
-importedCtorExports : ModuleExports -> Map String ModuleExports -> String -> List Decl -> ModuleExports
-importedEffects : Map String ModuleExports -> List Decl -> List String
-importedIfaceMethods : Map String ModuleExports -> List Decl -> List (String, List String)
-importedModuleValueSets : Map String ModuleExports -> List Decl -> List (String, List String)
 importedNames : List Decl -> List String
-importedNamesMM : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> (List Spelling, List ResError)
 importedRecordCtors : Map String ModuleExports -> Option (String, List Decl) -> List Decl -> List String
-importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
-importsNewtypeCtor : Env -> String -> Bool
-indexOwners : List (String, (String, String)) -> HashMap String (List (String, String)) -> Unit
-insertBinders : List (String, BinderId) -> StampEnv -> StampEnv
-insertPat : Pat -> StampEnv -> StampEnv
-interfaceMeant : Env -> String -> Option String
-internalAccessError : Env -> String -> Option Loc -> ResError
-internalExterns : List String
-internalGuardFor : Bool -> TrustClass -> InternalGuard
-internalRemedy : TrustClass -> String
-interpolationNote : String
-isBareVarPat : Pat -> Bool
-isHaskellAliasPair : String -> String -> Bool
-isImportSpelling : String -> Bool
-isImportedModuleName : Env -> String -> Bool
-isLabelledTerm : EffParamTy -> Bool
-isModId : String -> (String, List String) -> Bool
-isNumber : Expr -> Bool
-isString : Expr -> Bool
-isTransparentDecl : Decl -> Bool
-isTupleCtorTyName : String -> Bool
-keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
 keyedWalk : List Decl -> List Decl -> (Int, Int) -> ResolveWalk
 knownAfter : ResolvedModule -> Map String ModuleExports -> Map String ModuleExports
-lastInCall : Expr -> Expr
-lastOf : List String -> String
-layerKeys : NameSet -> NameSet -> List String
-letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
-letBindBinderId : LetBind -> BinderId
-letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
-letBinders : List LetBind -> List (String, BinderId)
-letSiteLoc : Loc -> Option Loc -> Option Loc
-locKey : Option Loc -> String
-localBinding : Env -> Scope -> String -> Bool
-localMember : String -> String -> String
-lookupValue : Env -> Scope -> String -> Bool
-lowerFirst : String -> String
-mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint
-mapIfaceOccDeclLocal : (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
-mapOriginsInDecl : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
-mapOriginsInTy : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyConOrigin) -> Ty -> (Ty, Bool)
-mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> Require
-mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
-matchesExport : String -> (String, List String) -> List String
-memberAfter : String -> String -> Option String
-memberClauseErrors : String -> List (Int, Option Loc) -> List ResError
-memberGuesses : String -> List String
-memberSuggestion : Env -> Scope -> ModuleExports -> String -> String -> Option String
-mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
-methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
-methodValueCollisions : NameScope -> List Decl -> List ResError
-mintTop : TyConOrigin -> Int -> List String -> List (String, Int) -> Map String NameRef -> (List (String, Int), Map String NameRef)
-missingMember : Env -> Scope -> ModuleExports -> String -> String -> String -> Option Loc -> ResError
-mistakeOf : ResError -> ResError
-mkScope : List String -> Scope
-moduleAliasNames : List Decl -> List String
-moduleBindsValue : Env -> String -> Bool
-moduleClass : TrustClasses -> String -> TrustClass
 moduleErrorPair : ResolvedModule -> (String, List ResError)
-moduleTrusted : Bool -> List String -> String -> Bool
-modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
-modulesExportingName : Env -> String -> List String
-modulesExportingType : Env -> String -> List String
-namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
-nearestAmong : List String -> String -> Option String
-newtypeCtorRemedy : String
-noClasses : TrustClasses
-noExceptionsNote : String
-noNullNote : String
-notExported : ModuleExports -> String -> Option Loc -> ResError
-oneImport : Map String ModuleExports -> UsePath -> Loc -> ImportAdds
-oneImportEffects : Map String ModuleExports -> UsePath -> List String
-oneImportIfaceMethods : Map String ModuleExports -> UsePath -> List (String, List String)
-oneImportedModuleValues : Map String ModuleExports -> UsePath -> List (String, List String)
-openGuard : InternalGuard
 openWalk : List Decl -> List Decl -> ResolveWalk
-optStrEq : Option String -> String -> Bool
-orBinderErrors : Option Loc -> List Pat -> List ResError
-orChoices : List String -> String
-orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
-orphanSignatureErrors : List Decl -> List ResError
-otherNames : ResError -> List ResError -> List String
-otherPlaces : ResError -> String
-otherPlacesOf : ResError -> List ResError -> String
-ownClasses : TrustClass -> TrustClasses
 ownDeclOf : String -> Decl -> Option OwnDecl
-ownDeclText : Option OwnDecl -> String
-ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
-ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
-ownInterfaceMethods : List Decl -> List (String, List String)
-ownValueNames : List Decl -> List String
 ownedBy : String -> List (String, String) -> List (String, (String, String))
-ownedFieldOwners : ModuleExports -> List (String, (String, String))
-ownersOf : String -> HashMap String (List (String, String)) -> List (String, String)
-ownsAField : (String, String) -> HashMap String (List (String, String)) -> Bool
-padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
-patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
-patsBindings : List Pat -> List String
-placeholderNote : String
-ppResError : ResError -> String
-preludeAlias : Env -> Scope -> String -> Option String
 preludeNameImport : PreludeNames -> ResError -> ResError
-preludeNameNote : String -> String
 preludeScopeFor : Option (Int, Int) -> List Decl -> List Decl -> PreludeScope
 preludeScopeMemoRef : Ref (Option ((Int, Int), PreludeScope))
 preludeScopeOf : List Decl -> List Decl -> PreludeScope
 preludeScopeStore : (Int, Int) -> List Decl -> List Decl -> PreludeScope
-primitiveConstructors : List String
-primitiveTypes : List String
 privateAmbiguity : Map String ModuleExports -> Option (String, List Decl) -> ResError -> ResError
 privilegedReexportErrors : Map String ModuleExports -> Map String ModuleExports -> Option (String, List Decl) -> List Decl -> List ResError
 programPreludeNames : ResolvedProgram -> PreludeNames
-propParamBinder : PropParam -> (String, BinderId)
-pubErr : ModuleExports -> String -> List ResError
-pubErrLoc : ModuleExports -> (String, Loc) -> List ResError
-publicTwin : List (String, List String) -> String -> Option (String, String)
-qualifiedParts : String -> Option (String, String)
-raiseNote : String
-readsTypeAsModule : Env -> Scope -> String -> String -> Bool
-realImport : Map String ModuleExports -> ModuleExports -> UsePath -> Loc -> ImportAdds
-recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
-recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
-recPatFieldName : RecPatField -> String
-recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
 recordCtorsOf : Map String ModuleExports -> String -> List String
 reexportLeaks : ModuleExports -> ModuleExports -> (UsePath, Loc) -> List ResError
-refusedCtorOccurrence : Env -> String -> Bool
-renamedHint : List (String, List String) -> String -> Option Loc -> Option String -> ResError
-renamedIn : Env -> String -> Option (String, List String)
-renderBinderSet : List String -> String
-reopenedGroupErrors : List (String, Option Loc) -> List ResError
-repeatShared : Env -> String -> List String -> List String
-repeatedBinders : Map String Unit -> List (String, Option Loc) -> List (String, Option Loc)
-repeatedSignatureErrors : List IfaceMethod -> List ResError
-repeatsOf : ResError -> List (ResError, Option String)
-resErrorAroundName : ResError -> Bool
-resErrorCode : ResError -> DiagCode
-resErrorDedupKey : ResError -> String
-resErrorDidYouMean : ResError -> Option (String, String)
-resErrorHelp : ResError -> Option String
-resErrorIsPrivateName : ResError -> Bool
-resErrorLoc : ResError -> Option Loc
-resErrorName : ResError -> Option String
-resErrorSexp : ResError -> String
-resErrorText : ResError -> String
-resImportHelp : ResError -> Option String
-resSuggestionAdvice : ResError -> String -> String -> String
-reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
 resolveErrorsReport : List ResError -> (Unit -> String) -> String
 resolveFile : ResolveWalk -> String -> List Decl -> ResolvedProgram
 resolveGraph : ResolveWalk -> List (String, List Decl) -> ResolvedProgram
@@ -385,152 +70,11 @@ resolvedRejectedModules : ResolvedProgram -> List String
 resolvedRuntime : ResolvedProgram -> List Decl
 resolvedScope : ResolvedModule -> NameScope
 resolvedScopes : ResolvedProgram -> Map String NameScope
-respelledCtors : (String -> String) -> Decl -> Decl
 restrictResolved : List String -> ResolvedProgram -> ResolvedProgram
-rewriteNonRec : List String -> ResError -> ResError
-rowNames : Ty -> List String
-rowTails : Ty -> List String
-sameBinders : List String -> List String -> Bool
-sameMember : ImplMethod -> ImplMethod -> Bool
-scopeAdd : String -> Scope -> Scope
-scopeExtend : List String -> Scope -> Scope
-scopeMem : String -> Scope -> Bool
-scopeNames : Scope -> List String
-scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
-sigEntryOf : Decl -> List (String, Option Loc)
-signedMember : IfaceMethod -> Option String
 singleFileImportErrors : List Decl -> List ResError
-siteOrBody : Loc -> Expr -> Option Loc
-someOf : Int -> (a -> String) -> List a -> String
 spannedLine : Loc -> Option Int
-spellImports : (String -> String) -> ResError -> ResError
-splitDotted : String -> (String, String)
-splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
-splitMemberErrors : Decl -> List ResError
-stampArm : StampEnv -> Arm -> Arm
-stampBinders : (Ns -> String -> Option NameRef) -> List (String, KindAnn) -> List (String, KindAnn)
-stampBody : StampEnv -> List Pat -> Expr -> Expr
-stampClause : StampEnv -> FunClause -> FunClause
-stampDecl : StampEnv -> Decl -> Decl
-stampDeclKinds : (Ns -> String -> Option NameRef) -> Decl -> Decl
-stampDeclOrigin : String -> Decl -> Decl
-stampDeclOrigins : String -> List Decl -> List Decl
-stampDeclTyOrigins : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
-stampDeclWith : (String -> Option NameRef) -> (String -> Option NameRef) -> Map String NameRef -> Decl -> Decl
-stampEffAtoms : (Ns -> String -> Option NameRef) -> List EffAtomTy -> (List EffAtomTy, Bool)
-stampExpr : StampEnv -> Expr -> Expr
-stampGraphTyOrigins : (String -> Ns -> String -> Option NameRef) -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
-stampGuardArm : StampEnv -> GuardArm -> GuardArm
-stampGuards : StampEnv -> List Guard -> (List Guard, StampEnv)
-stampIfaceMethod : StampEnv -> IfaceMethod -> IfaceMethod
-stampImplMethod : StampEnv -> ImplMethod -> ImplMethod
-stampInterp : StampEnv -> InterpPart -> InterpPart
-stampKind : (Ns -> String -> Option NameRef) -> KindAnn -> KindAnn
-stampKindOpt : (Ns -> String -> Option NameRef) -> Option KindAnn -> Option KindAnn
-stampKv : StampEnv -> (Expr, Expr) -> (Expr, Expr)
-stampLet : StampEnv -> Loc -> Bool -> Pat -> Expr -> Expr -> Expr
-stampLetBind : StampEnv -> LetBind -> LetBind
-stampLetGroup : StampEnv -> List LetBind -> Expr -> Expr
-stampLookup : String -> StampEnv -> Option NameRef
-stampOneModule : String -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
-stampPat : StampEnv -> Pat -> Pat
-stampQualTerm : (Ns -> String -> Option NameRef) -> EffParamTy -> EffParamTy
-stampSection : StampEnv -> Section -> Section
-stampStmts : StampEnv -> List DoStmt -> List DoStmt
-stampTopScope : String -> List Decl -> (Map String NameRef, List (String, Int))
-stampTyHead : List String -> (Ns -> String -> Option NameRef) -> Ty -> (Ty, Bool)
-stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
-stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
-startsUpper : String -> Bool
-storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
-stringPrefixNote : String -> String
-stringPrefixes : List String
-stubOrUnknown : Map String ModuleExports -> UsePath -> String -> Loc -> ImportAdds
-sugCtorPool : Env -> SugPool
-sugPoolOf : List String -> SugPool
-sugQueryOf : String -> SugQuery
-sugRejectsName : SugQuery -> String -> Bool
-sugTypePool : Env -> SugPool
-sugValuePool : Env -> SugPool
-suggestCtor : Env -> String -> Option String
-suggestCtorFuzzy : Env -> String -> Option String
-suggestExportName : ModuleExports -> String -> Option String
-suggestName : Env -> Scope -> String -> Option String
-suggestNameFuzzy : Env -> Scope -> String -> Option String
-suggestType : Env -> String -> Option String
-suggestTypeFuzzy : Env -> String -> Option String
-surfaceBindsAlone : Env -> String -> String -> Bool
 surfaceOfModule : PreludeScope -> Map String ModuleExports -> String -> Option ModuleExports
-tailGuesses : List Char -> List String
-topArityClauses : Decl -> List (String, (Int, Option Loc))
-topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option Loc)) -> List Decl -> List ResError
-topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
-topBinderNames : List Decl -> List String
-topClauseArityErrors : List Decl -> List ResError
-touching : Option Loc -> Option Loc -> Bool
-tupleCtorTyNames : List String
-twinIn : String -> (String, List String) -> Option (String, String)
-tyNames : Ty -> List String
-typeDeclarer : Env -> String -> String -> String
-typeOnlyCtorErrs : Env -> String -> Option Loc -> List ResError
-typeSpelledCtorErrs : Env -> String -> Option Loc -> List ResError
-typoLimitOf : String -> Int
-unboundBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
-unboundCtorErrs : Env -> String -> Option Loc -> List ResError
-unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError
-unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
-unboundVarErrors : Option Loc -> Env -> Scope -> String -> List ResError
-underItsAlias : Env -> String -> ResError -> ResError
-unexportedBareErrors : Option Loc -> Env -> Scope -> String -> List ResError
 unionSameName : List (String, List String) -> List (String, List String)
-unknownCtorErrors : Env -> String -> Option Loc -> List ResError
-unknownTypeErrors : Env -> String -> Option Loc -> List ResError
-unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
-unqualAliasTyName : List String -> String -> String
-unqualArm : AliasCtx -> Arm -> Arm
-unqualClause : AliasCtx -> FunClause -> FunClause
-unqualConstraint : AliasCtx -> Constraint -> Constraint
-unqualCtor : AliasCtx -> String -> String
-unqualCtorOcc : AliasCtx -> String -> Expr
-unqualDecl : AliasCtx -> Decl -> Decl
-unqualExpr : AliasCtx -> Expr -> Expr
-unqualGuard : AliasCtx -> Guard -> Guard
-unqualGuardArm : AliasCtx -> GuardArm -> GuardArm
-unqualHead : AliasCtx -> String -> String
-unqualIfExported : (String -> (Ns -> String -> Option NameRef) -> Bool) -> AliasCtx -> String -> String
-unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
-unqualIfaceName : AliasCtx -> String -> String
-unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
-unqualInterp : AliasCtx -> InterpPart -> InterpPart
-unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
-unqualLetBind : AliasCtx -> LetBind -> LetBind
-unqualPat : AliasCtx -> Pat -> Pat
-unqualPatHead : AliasCtx -> Pat -> Pat
-unqualRecordHead : AliasCtx -> Expr -> Expr
-unqualRequire : AliasCtx -> Require -> Require
-unqualSection : AliasCtx -> Section -> Section
-unqualStmt : AliasCtx -> DoStmt -> DoStmt
-unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
-unqualSuper : AliasCtx -> Super -> Super
-unreserved : List String -> List (String, Option Loc) -> List (String, Option Loc)
-unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
 useImportNames : UsePath -> List String
-useLocalName : UsePath -> String -> String
-usePathLocsOf : List Decl -> List (UsePath, Loc)
-usePathsOf : List Decl -> List UsePath
-useStubNames : UsePath -> List String
 userModuleId : String
 userValueNames : List Decl -> List String
-valueBindNames : List LetBind -> List String
-valueBinderNames : Decl -> List String
-valueDeclName : Decl -> List String
-variantFreeVars : (List String -> Ty -> List String) -> Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)
-variantName : Variant -> String
-whenL : Bool -> List a -> List a
-withCtorPlace : CtorPlace -> ResError -> ResError
-withResErrorLoc : Loc -> ResError -> ResError
-withStdlibExports : List (String, List String) -> List ResError -> List ResError
-withheldCtorOf : Env -> String -> Option (String, String)
-withheldCtorRemedy : TypeDeclKind -> String -> String -> String
-withheldFieldOf : Env -> String -> Option (String, String)
-wordOperator : Expr -> Expr -> Option ResError

@@ -2,7 +2,7 @@
 # shell-because: trust-anchor — circular: checks the machinery a native gate would run inside
 # diff_compiler_gate_registry.sh — the gate registry's own drift gate (#2176, S-4).
 #
-# Wraps `medaka gate verify` (compiler/tools/gate_cmd.mdk), which checks:
+# Wraps `medaka gate verify` (compiler/tools/gate_verify.mdk), which checks:
 #
 #   1. every gate CANDIDATE (test/preflight.sh's own `_gate_candidates` —
 #      tracked-or-untracked `*.sh`, minus every name in
@@ -11,7 +11,7 @@
 #   2. every entry's `run` target exists on disk.
 #   3. every entry's non-empty `oracles` names a real `test/build_oracles.sh
 #      --list` entry (or the small named wasm-foreign exception — see
-#      `gate_cmd.mdk`'s `foreignOracles`).
+#      `gate_verify.mdk`'s `foreignOracles`).
 #   4. every entry is reachable by at least one selector.
 #   5. every entry's `corpus` value is a real DIRECTORY (S-5).
 #   6. every entry `name` is UNIQUE (#2199) — with `shard` on the entry, two
@@ -49,7 +49,7 @@
 # confirmed to red with the right violation named, then the tree was
 # restored. Baking that into the gate would mean shipping a SECOND copy of
 # "how to construct a violating registry" that has to stay in sync with the
-# schema `gate_cmd.mdk` reads — the shipped gate instead simply runs `verify`
+# schema `gate_registry.mdk` reads — the shipped gate instead simply runs `verify`
 # on the real tree, which is what CI actually needs protected.
 #
 # Check 8 is the one exception, deliberately: unlike 1-7 (which only re-check

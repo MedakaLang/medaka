@@ -1,5 +1,6 @@
 import types.symbol_origins.{SymbolOrigin(..)}
-import ir.core_ir_lower.{OriginClause(..), groupOriginClauses, patCanMiss}
+import ir.core_ir_lower.{OriginClause(..), groupOriginClauses}
+import ir.let_checks.{patCanMiss}
 import ir.constructor_facts.{planConstructors, withConstructorPlan}
 import frontend.ast.{BinderId(..)}
 -- `noInlineFnNames` is the whole route from a `@noinline` attribute to the LLVM
@@ -13,10 +14,10 @@ import test.{
 }
 import frontend.desugar.{desugar}
 import frontend.parser.{parse, parseLocated}
-import ir.core_ir_lower.{
-  noInlineFnNames, methodResultFacts, lower, lowerProgramEmitWith,
-  programArities, ArityEnv(..)
-}
+import ir.lower_passes.{noInlineFnNames}
+import ir.method_facts.{methodResultFacts}
+import ir.core_ir_lower.{lower, lowerProgramEmitWith}
+import ir.call_modes.{programArities, ArityEnv(..)}
 import ir.match_decision.{treeFailSite}
 import ir.core_ir.{
   ifaceMethodArityKey,

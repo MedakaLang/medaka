@@ -1,0 +1,97 @@
+-- compiler/frontend/resolve_trust.mdk - which modules may reference the
+-- internal-only externs of `stdlib/runtime.mdk`, and the class of a module that
+-- may not, which picks the remedy of its error.
+
+import support.ordmap.{OrdMap, omEmpty, omHasKey}
+import support.util.{contains}
+
+-- ── internal-only externs ──────────────────────────────────────────────────
+-- Array-kernel and byte-block-kernel primitives declared in stdlib/runtime.mdk
+-- that bypass bounds checks / mutate in place.
+-- They are globally in scope (runtime.mdk is the
+-- implicit prelude), so a module that is neither part of the standard library
+-- nor compiled with `--allow-internal` must not reference them.  Mirrors the
+-- hardcoded-set pattern of builtInEffects.  The guard-fallthrough sentinel is
+-- deliberately EXCLUDED: desugar generates it into every user program, under the
+-- unspellable `fallthroughName`, so no user spelling can reach it.
+export
+internalExterns : List String
+internalExterns = [
+  "arrayGetUnsafe", "arraySetUnsafe", "arrayBlit", "arrayFill",
+  "bytesToFloat64", "byteBlockGetUnsafe", "byteBlockSetUnsafe",
+  "byteBlockCopyUnsafe", "byteBlockMake", "byteBlockFromIntArray",
+  "byteBlockBlit", "byteBlockToString", "byteBlockWriteStdout",
+  "byteBlockWriteStderr", "sha256Native", "u8Truncate", "u8ToInt",
+  "u16Truncate", "u16ToInt", "u32Truncate", "u32ToInt", "intBitAnd", "intBitOr",
+  "intBitXor", "intBitNot", "intShiftLeft", "intShiftRight", "u64Truncate",
+  "u64TruncateToInt", "u64BitAnd", "u64BitOr", "u64BitXor", "u64ShiftLeft",
+  "u64ShiftRight", "u64MulHigh", "i32Truncate", "i32ToInt", "i64FromBits",
+  "i64ToBits", "indexErrorAtSite", "panicAt", "setAbortReport",
+  "stashRunStdout", "enableRunStdoutFlush", "stringCodepointAtByte",
+  "stringFindBytesFrom", "stringSliceBytes", "vmLoadObject", "vmRunInt",
+  "vmPackageInterface", "vmRunScalar", "vmExecuteReported", "vmOpenSession",
+  "vmLoadInput", "vmRunValue", "vmReadBinding", "vmValueScalar",
+  "fileOpenReadRaw", "fileOpenWriteRaw", "fileOpenAppendRaw",
+  "createPrivateEntryRaw", "fileReadRaw", "fileWriteRaw", "fileWriteBlockRaw",
+  "fileSeekReadRaw", "fileSeekWriteRaw", "fileCloseReadRaw",
+  "fileCloseWriteRaw", "signalWatchRaw", "signalPendingRaw", "signalUnwatchRaw",
+  "isTerminalFd", "terminalWidthFd", "terminalHeightFd", "processSubmitRaw",
+  "processStartRaw", "ioWatch", "ioWatchEnd", "regionEnter", "regionLeave"
+]
+
+-- Whether a module is exempt from the internal-extern guard: internal access is
+-- allowed outright, or the module is among the stdlib-owned `trusted` ones.
+export
+moduleTrusted : Bool -> List String -> String -> Bool
+moduleTrusted allowInternal trusted mid = allowInternal || contains mid trusted
+
+-- Where a module stands when it may not reference an internal-only extern:
+-- a module of the entry's own project, a dependency's module, or a module of
+-- no project: a file, a program read with the working directory as its home
+-- (standard input, the repl), or a text with no file and no home.  The class
+-- picks the remedy `ppResError` prints.  `TrustHeld`
+-- is a module of a program read for the claim its rows make (a run held to a
+-- policy, `manifest`, `check-policy`), whose own manifest is not asked.
+public export data TrustClass =
+  | TrustOwnProject
+  | TrustDependency
+  | TrustNoProject
+  | TrustWorkingDirectory
+  | TrustNoFile
+  | TrustHeld
+
+-- The class of every module of a graph: the entry's [TrustClass] for a module
+-- of its own roots, and `TrustDependency` for each of the module ids keyed.
+public export data TrustClasses = TrustClasses TrustClass (OrdMap Unit)
+
+-- Every module of class [cls].
+export
+ownClasses : TrustClass -> TrustClasses
+ownClasses cls = TrustClasses cls omEmpty
+
+-- Every module of no project.
+export
+noClasses : TrustClasses
+noClasses = ownClasses TrustNoProject
+
+-- The class of [mid] under [classes].
+export
+moduleClass : TrustClasses -> String -> TrustClass
+moduleClass (TrustClasses own deps) mid =
+  if omHasKey mid deps then TrustDependency else own
+
+-- The internal-extern guard of a module: its class and the externs it may not
+-- reference.
+public export data InternalGuard = InternalGuard TrustClass (List String)
+
+-- The guard of a module of class [cls], given whether internal access is
+-- permitted (a trusted module / `--allow-internal`): no externs ⇒ no restriction.
+export
+internalGuardFor : Bool -> TrustClass -> InternalGuard
+internalGuardFor True cls = InternalGuard cls []
+internalGuardFor False cls = InternalGuard cls internalExterns
+
+-- No restriction on any module, whose class is never read.
+export
+openGuard : InternalGuard
+openGuard = InternalGuard TrustNoProject []

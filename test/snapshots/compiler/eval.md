@@ -1,5 +1,5 @@
 # META
-source_lines=6428
+source_lines=6239
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted eval stage — Stage-1 capstone, the tree-walking
@@ -18,6 +18,7 @@ stages=DESUGAR,MARK
 import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{
+  unplaced,
   declaredRecordFieldOrders,
   variantName,
   ifaceMethodName,
@@ -126,7 +127,7 @@ import frontend.visibility.{
   isSubjectIn,
   explicitOverWild,
 }
-import list.{drop, findMap, last}
+import list.{drop, findMap, last, take}
 import eval.u64_halves as H
 import eval.file_place.{
   Held,
@@ -153,15 +154,9 @@ import types.private_mangle.{mangleCtorCollisions, displayCtorName}
 -- Reused JSON diagnostic shaping for `medaka run --json`. diagnostics.mdk sits
 -- above frontend/types in the pipeline and does not import eval.mdk (no
 -- cycle) — verified by grep before adding this import.
-import driver.diagnostics.{
-  Diag(..),
-  Places(..),
-  DiagId(..),
-  Severity(..),
-  cjAllToJsonWith,
-  flushRunEnvelope,
-  runEnvelopeFields,
-}
+import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diag_json.{cjAllToJsonWith}
+import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
 
 -- ── values & environment (mutually recursive) ─────────────────────────────
 -- B2 (RUN-EFFECTS): `Value` is EFFECT-POLYMORPHIC — `e` is the row its stored
@@ -538,12 +533,6 @@ methodReqCountIndexGo (((mname, route), count) :: rest) index =
 
 subClampZero : Int -> Int -> Int
 subClampZero a b = if a - b < 0 then 0 else a - b
-
-takeN : Int -> List a -> List a
-takeN n _
-  | n <= 0 = []
-takeN _ [] = []
-takeN n (x :: rest) = x :: takeN (n - 1) rest
 
 -- #413: Option-returning.  A MISSING entry (a route word no impl of this method is
 -- filed under — a tag the route never narrowed) must stay distinguishable from a
@@ -1184,38 +1173,17 @@ isDispatching : Value e -> Bool
 isDispatching (VTypedImpl _ _ pos seen _) = containsInt seen pos
 isDispatching _ = False
 
--- #2445: THE EVAL MIRROR OF THE ARG-TAG UNDECIDABILITY REFUSAL.  `filterByTag` above
--- narrows the candidate set by the receiver's runtime TAG, and `collectPartials` then
--- takes the FIRST candidate that applies.  When two candidates survive that filter
--- because they share a head tycon and differ only in their type ARGUMENTS
--- (`impl Wrap (Pair Int)` / `impl Wrap (Pair String)` -- one runtime tag, two impls),
--- the tag has not decided anything and "first wins" is a coin flip reported as an
--- answer: measured `1|1` where the semantics say `1|2`, exit 0, on `medaka run`, the
--- exact silent fold the emitter's arg-tag guard refuses on the native side.
+-- Panics when the receiver's run-time tag cannot choose between the candidates left.
+-- `collectPartials` takes the first that applies, which is an answer only when one is
+-- left: `impl Wrap (Pair Int)` and `impl Wrap (Pair String)` share the tag of `Pair`.
+-- The native backend refuses the same call.
 --
--- ⚠️ THE MULTI-SLOT CARVE-OUT IS LOAD-BEARING, NOT A SOFTENING.  A candidate carries a
--- LIST of dispatching positions, and a multi-parameter interface may legitimately have
--- two impls agreeing at slot 0 and separated at a LATER slot -- exactly what the
--- `s-multiparam-*` / `s-nary-*` dict fixtures exercise.  Those candidates are still
--- decidable, just not YET, so the check fires ONLY for colliding candidates with no
--- dispatching slot after the one being applied (`hasLaterSlot`).  Without it this would
--- panic on correct programs.
+-- A candidate with a later dispatching slot (`hasLaterSlot`) is left out: two impls of
+-- a multi-parameter interface may agree here and differ there.  Two candidates collide
+-- by key, not by tag, because an impl imported twice appears twice under one key.
 --
--- Distinct CANONICAL KEYS, not distinct tags, is the collision test: a re-imported
--- prelude impl appears twice under one key and is one impl, while `Wrap|(Pair Int)|`
--- and `Wrap|(Pair String)|` are two.
---
--- ⚠️ COST: UNMEASURED, AND SAID SO ON PURPOSE.  This runs on EVERY `applyOpt (VMulti vs)`
--- -- the hot dispatch path -- and its `twoDistinctKeys` scan is O(n^2) in the candidate
--- list.  Nobody has measured what that costs; #2445's review round raised it and the fix
--- packet (F-4) deliberately scoped measurement OUT rather than guess.  `n` is the number
--- of candidates at one method, which is small in every program anyone has run, so the
--- expectation is that this is noise -- but an expectation is not a measurement, and
--- `check` is GC-bound ([T-PERF-HUNT]: profile ALLOCATION, not wall clock), so a cheap-
--- looking scan that allocates per candidate is exactly the shape that has surprised this
--- compiler before.  If a `check`-path regression is ever reported, start here:
--- `archive/design/PERF-SCOPE.md` ranks the hot paths and `test/bench.sh` is the per-stage
--- harness; a memoised or key-sorted collision test is the obvious first move if it bites.
+-- This runs on every application of a `VMulti`, and `twoDistinctKeys` is quadratic in
+-- the candidates of one method.
 checkArgTagDecidable : List (Value e) -> Value e -> Unit
 checkArgTagDecidable vs arg
   | not (anyList isDispatching vs) = ()
@@ -1242,23 +1210,9 @@ reportIfUndecidable tag cands
       "dispatch on a receiver of type `\{typeTagName tag}` is undecidable: more than one impl is declared at that type head"
   | otherwise = ()
 
--- ⚠️ TWO IMPLS COLLIDE ONLY WITHIN ONE INTERFACE (#2445 fix round, F-2).  The
--- predicate must not ask "are there two distinct canonical keys?" and
--- nothing else, which is not the undecidability question: a canonical key is
--- `<iface word>|<type args>|<method>` (`types/route_key.implRouteKeyWord`), and
--- `coalesceImpls` merges every impl of every interface that happens to SPELL a
--- method the same way into ONE `VMulti`.  Two modules each declaring their OWN
--- interface (`Fa`/`Fb`, distinct `ifaceIdentity`) with ONE impl each at a head
--- both spell `H` therefore produce two distinct keys — and a hard panic on a
--- program with no collision at all, where the answer `(1, 2)` is already
--- correct.  Measured: keys `x1277_a::Fa|H|` and `x1277_b::Fb|H|`, graded by
--- `test/diff_compiler_check_cli_modules.sh` case `A-2.10/1277-xmod-head-spelling-run`
--- (stage A-3's E1 tripwire for #1112 — nothing else in the tree names that role).
--- Which INTERFACE a call site meant is decided by the typechecker, not by the
--- runtime tag, so cross-interface candidates are never the tag's question: a
--- method occurrence narrows to its own interface's candidates (`narrowToIface`)
--- before any tag is read, which is what keeps two interfaces sharing a method
--- spelling at one type apart (#1265).
+-- Whether two candidates of one interface have different keys.  Impls of two
+-- interfaces that spell a method alike may stand in one `VMulti`; which interface a
+-- call means is the typechecker's answer (`narrowToIface`), so those do not collide.
 twoDistinctKeys : List (Value e) -> List (String, String) -> Bool
 twoDistinctKeys [] _ = False
 twoDistinctKeys (v :: rest) seen
@@ -1883,7 +1837,7 @@ applyMethodDicts env name route narrowed fwdReqs0 implRoutes methodRoutes =
     map
       (n => subClampZero n (listLen methodRoutes))
       (lookupMethodReqCountOpt name word)
-  let fwdReqs = takeN (optionOr 0 reqCount) fwdReqs0
+  let fwdReqs = take (optionOr 0 reqCount) fwdReqs0
   if awaitsArgs narrowed then
     let v1 = applyDicts env narrowed methodRoutes
     if isInheritedEntry name word then
@@ -1921,7 +1875,7 @@ narrowedWord env route _ = routeTag env route
 -- (unknown callee — a default method has no ImplMethod entry) ⇒ unchanged.  Takes the already-looked-up count so the hot path scans the table
 -- once, not once per consumer.
 implDictRoutes : Option Int -> List Route -> List Route
-implDictRoutes (Some reqCount) implRoutes = takeN reqCount implRoutes
+implDictRoutes (Some reqCount) implRoutes = take reqCount implRoutes
 implDictRoutes None implRoutes = implRoutes
 
 export
@@ -2302,10 +2256,8 @@ evalIf env (VBool False) _ e = eval env e
 evalIf env (VCon "False" []) _ e = eval env e
 evalIf _ _ _ _ = panic "if condition is not a Bool"
 
--- IEEE unary negation that FLIPS THE SIGN BIT — exactly what the native (`fneg`)
--- and wasm (`f64.neg`) backends emit, so `run == build` on every input.  `0.0 - f`
--- was WRONG at zero: `0.0 - 0.0 = +0.0`, dropping the sign of a `-0.0` literal
--- (issue #761).  Flip byte 0's high bit (the sign, big-endian) and re-decode.
+-- Negation flips the sign bit, as the native `fneg` and Wasm `f64.neg` do.
+-- `0.0 - f` gives `+0.0` for a zero.
 negFloatIEEE : Float -> Float
 negFloatIEEE f =
   let bs = floatToBytes64 f
@@ -2598,83 +2550,18 @@ clausesForName name ((n, c) :: rest)
   | n == name = c :: clausesForName name rest
   | otherwise = clausesForName name rest
 
--- ── #1113 Phase 4: the ADMISSIBILITY lookup, keyed by interface IDENTITY ─────
--- DICT-SEMANTICS §5 makes arg-tag dispatch a refinement of `(method)` that is
--- admissible only at an argument position where the class parameter occurs.  That
--- set is a property of ONE class — `a::Speak`'s `speak : String -> x -> String`
--- admits position 1, `b::Speak`'s `speak : x -> String -> String` admits position
--- 0 — and §8 I4 says the class is `(originModule, name)`, not `name`.
+-- ── the positions a method may dispatch at ────────────────────────────────
+-- Dispatch on an argument's tag is admissible only where the interface's parameter
+-- occurs in the method's type (docs/spec/DICT-SEMANTICS.md §5), so the answer belongs
+-- to one interface, and two interfaces of one spelling may differ in it.
 --
--- Keyed by the bare `(iface, method)` pair this table answered BOTH of those
--- lookups with whichever `interface Speak` appeared FIRST in the joint decl list,
--- so both impls were frozen into `CImplTagged` under the same positions and the
--- answer flipped with import order (measured: `(1) (1)` vs `(0) (0)` for the same
--- two impls, on `core_ir_typed_modules_dump_main`).  Freezing THAT into the
--- elaboration output would have frozen the order-dependence, which is the one
--- outcome this unit exists to avoid.
+-- The row is found by the interface's identity.  A row or a query without an identity
+-- is matched by spelling, which is what a driver that stamps no origins relies on.  The
+-- spelling search also runs when a query has an identity that no row matches, and would
+-- then answer for another interface of that name.  So every row of an interface that
+-- has an identity must carry it.
 --
--- TWO TIERS, and the fallback is written rather than emergent:
---
---  1. IDENTITY, compared with `ifaceIdMatches` (`frontend/ast.mdk`) — the LOOKUP
---     rule, where absence never matches, not even itself.  This site is a lookup:
---     a false hit silently mis-keys admissibility (the defect above), a miss is
---     recoverable by tier 2.  `sameTyConHead`'s absence-is-a-wildcard shape is the
---     ACCEPTANCE rule and must NOT be copied here — under it an UNSTAMPED row
---     would hijack a stamped query, which is the same first-match-wins failure in
---     a new spelling.
---
---  2. SPELLING, plain `==` on the bare names.  Identity SUPPLY is partial: the
---     flat/loader-less drivers (`medaka check` on a no-import file, `lsp`, `repl`,
---     `doc`, the playground) stamp nothing (only `stampGraphTyOrigins` stamps
---     user declarations), so on those paths every row and every query carries
---     `""` and tier 1 answers None for ALL of them.  Without this tier they would fall through to the miss default
---     and dispatch would change on the single-file path — the failure mode is
---     "quietly plausible", not a crash.  Tier 2 reproduces today's answer exactly,
---     so a program whose interfaces do not collide by spelling is byte-identical.
---
--- 🚨 TIER 2 RESTS ON AN UNSTATED INVARIANT, AND THIS PARAGRAPH IS IT.  Read the
--- fallback structurally: `lookupPositions` matches `positionsById` against
--- `Some`/`None` and CANNOT DISTINGUISH "the query carried no identity" from "the
--- query carried one and no row matched it".  Both reach tier 2 identically.  So
--- the dangerous case — BOTH sides stamped, identities genuinely DIFFERENT, and
--- the spelling tier re-collides exactly the two rows tier 1 just separated — is
--- NOT excluded by construction.  It is excluded only by:
---
---     INVARIANT: tier 1 never misses when the query carries an identity.
---
--- Which holds today, and was measured rather than argued: two instrumented builds
--- (one panicking if a stamped query reached tier 2, one panicking if tier 2 had to
--- choose among two-or-more same-spelled rows) saw ZERO hits across a full compiler
--- self-compile and the whole module fixture corpus under both `run` and `build` —
--- with a positive control proving the probe fires (forcing a tier-1 miss produces
--- `REVIEW-TIER2-COLLISION`, exit 1), so the zeros mean something.
---
--- ⚠️ UNREACHABLE IS AN ARGUMENT, NOT A REMOVAL — the same standard this comment
--- applies to `[0]` below, and it applies here too.  WHAT WOULD FALSIFY IT: any
--- change to identity SUPPLY.  The flat path module ids are one such supply; any future
--- driver with PARTIAL supply does the same locally.  The moment a stamped query can
--- meet a same-spelled row it does not own, this case goes from unreachable to live
--- and dispatch changes — AND NO GATE COULD SEE IT, because the wrong row is a
--- plausible answer, not a crash.  Whoever changes identity supply owns re-running
--- the probe above, not inheriting this paragraph's verdict.
---
--- ⚠️ AND DO NOT "FIX" THIS WITH `ifaceId == ""`.  Guarding tier 2 on the QUERY's
--- stamp is NOT equivalent: it sends the mixed case — row unstamped, query stamped
--- — to the fail-open `[0]` instead of to the correct row, which is strictly worse
--- and cannot be proven unreachable either.  If a guard is ever wanted the safe
--- shape is on >1 CANDIDATE at tier 2, never on the query's stamp.
---
--- ⚠️ NOT CLOSED BY THIS UNIT: `[0]` on a total miss is still fail-OPEN, and so is
--- `keepOrAll original [] = original` further downstream.
---
--- ⚠️ AND THE RE-KEYING DID NOT SHRINK THE MISS SET — do not credit it with that.
--- Tier 2 IS the old lookup, `[0]` default included, so a TOTAL miss still means
--- "no row matched by SPELLING either", which is exactly the condition that had to
--- hold on the old key.  The argument that such a miss cannot arise in a
--- well-formed program (an impl whose interface is declared nowhere in the joint
--- decl list is a resolve error) was equally available before this unit and is an
--- argument, not a removal.  Retiring either default moves behaviour and is its
--- own unit.
+-- With no row of either kind the answer is `[0]`.
 export
 lookupPositions : String ->
   String ->
@@ -2824,10 +2711,10 @@ inheritedDefaultEntries _ _ _ _ _ _ = []
 sharedDefaultValue : EvalEnv (Value e) -> List Pat -> Expr -> String -> Value e
 sharedDefaultValue env pats body mname =
   let nMethod = leadingImplDictPats pats
-  let receiver = PVar (defaultReceiverDict mname) (Loc "" 0 0 0 0) noBinderId
+  let receiver = PVar (defaultReceiverDict mname) unplaced noBinderId
   implMethodValue
     env
-    (takeN nMethod pats ++ [receiver] ++ drop nMethod pats)
+    (take nMethod pats ++ [receiver] ++ drop nMethod pats)
     body
 
 -- coalesce all candidates for each method name into one VMulti, most-specific
@@ -3447,10 +3334,10 @@ canonFrom absolute cs k0 = go k0
     go k =
       if k < 0 then
         None
-      else match resolvePath (joinComponents absolute (takeN k cs))
+      else match resolvePath (joinComponents absolute (take k cs))
         Some r => extendAbsent r (drop k cs)
         -- a file is there and no name of ours reaches it
-        None if fileExists (joinComponents absolute (takeN k cs)) => None
+        None if fileExists (joinComponents absolute (take k cs)) => None
         None => go (k - 1)
 
 -- The unresolved rest may not climb, and its first component must be absent
@@ -3559,22 +3446,10 @@ export
 runJsonMode : Ref Bool
 runJsonMode = Ref False
 
--- Diagnostics the DRIVER produced BEFORE eval started (typecheck-stage warnings,
--- the main-shape warning), staged here so that `run --json` emits **exactly one**
--- JSON envelope on stderr.
---
--- 🚨 WHY A REF AND NOT JUST "print them first".  Printing them first is what the
--- non-JSON path does and it is right there — but on `--json` it produces TWO
--- top-level documents on one stream (the warning envelope, then `runtimePanic`'s),
--- and `{…}\n{…}` is not JSON.  The gate that grades this channel
--- (`test/diff_compiler_eval_json_test.mdk`) captures stderr ALONE and AGENTS.md states the
--- contract as *"`medaka run --json` … emit[s] the SAME `Diag` JSON envelope"* —
--- singular.  So the driver stages them here instead: if the program panics,
--- `runtimePanic` merges them into its own envelope; if it does not, the driver
--- flushes them after `evalModulesOutputRunFacts` returns.  Either way stderr holds one
--- document.  Triples, not a flat `List Diag`, because `cjAllToJson`'s unit is
--- (path, src, diags) and a multi-module run's warnings belong to different files.
--- Inert (default []) on every non-`--json` path.
+-- The diagnostics the driver found before evaluation, as (path, source, diagnostics).
+-- `run --json` writes one JSON document to standard error, so `runtimePanic` puts these
+-- in its own envelope, and the driver writes them itself when the program ends without
+-- a panic.  Empty without `--json`.
 export
 pendingRunDiags : Ref (List (String, String, List Diag))
 pendingRunDiags = Ref []
@@ -3786,7 +3661,7 @@ rngDraw : Unit -> U64
 rngDraw _ = rngStep rngU64Ref
 
 -- randomInt lo hi (INCLUSIVE). Mirrors mdk_random_int (runtime/medaka_rt.c) and
--- $mdk_random_int (compiler/backend/wasm_preamble.mdk) EXACTLY:
+-- $mdk_random_int (compiler/backend/wasm_preamble_random.mdk) EXACTLY:
 -- `lo > hi` answers `lo` without drawing, and every other span, up to the full
 -- range's 2^63, draws `lo + below span`.  `below span` is mdk_bounded_draw:
 -- mask each draw to the smallest `2^k - 1` covering `span - 1` (the top set bit
@@ -3827,7 +3702,7 @@ pRandomFloat draw _ =
 
 -- randomChar is the bounded draw of `randomInt 0 94`, shifted to start at 32;
 -- it mirrors mdk_random_char (runtime/medaka_rt.c) and $mdk_random_char
--- (compiler/backend/wasm_preamble.mdk).
+-- (compiler/backend/wasm_preamble_random.mdk).
 pRandomChar : (Unit -> <e> U64) -> Value e -> <e> Value e
 pRandomChar draw _ = match pRandomInt draw (VInt 0) (VInt 94)
   VInt n => VChar (charToStr (charFromCodeUnsafe (32 + n)))
@@ -4883,57 +4758,18 @@ runMainForEffect binds = match lookupBinding "main" binds
 data ModInfo v =
   ModInfo String (List Decl) (List (String, List (List Pat, Expr, Loc))) (List (String, Ref v)) (EvalEnv v)
 
--- ── S1-PRELUDE (a): a prelude standalone never shadows a user interface method ──
--- docs/spec/SHADOW-SEMANTICS.md rows 46-49.  A bare occurrence whose name equals a
--- PRELUDE STANDALONE, in a module that also declares a same-named INTERFACE METHOD,
--- denotes the interface METHOD — the implicit prelude is in neither half of S1's
--- left-operand kind partition, so it creates no shadow.
+-- ── prelude functions named as a user's interface method ──────────────────
+-- The names the program's interfaces and impls give methods.  A prelude function of one
+-- of these names does not shadow the method (docs/spec/SHADOW-SEMANTICS.md), but the
+-- shared global frame has one cell for a name.  The method's dispatcher takes that
+-- cell, and the prelude's function a private frame ahead of it, which the prelude's own
+-- bodies read (`moduleGlobalFrames` says when a user module does).
 --
--- 🚨 THE DEFECT THIS REPAIRS WAS A CELL COLLISION, NOT A LOOKUP ORDER (#1497 / #1492).
--- `globalNames` allocates a cell per name in list order, so a colliding name gets TWO
--- cells: an earlier one from `implMethodNames allDecls` (the coalesced impl
--- dispatcher) and a later one from the prelude's own groups.  But BOTH
--- constant installation and `installGroups` both select the first cell of that name,
--- so `installGroups … preludeGroups` — which runs LAST — OVERWROTE the method
--- dispatcher with the prelude standalone's closure and left the second cell VUnit.
--- `lookupMethod`'s walk-past-a-shadow logic could not help: it walks FRAMES, and there
--- was only ever one surviving binding to find.  Consequences, both measured on the
--- pre-fix binary and both invisible to `check` and to the compiled binary (which
--- mangles the prelude to `core__<name>` before elaboration, so it never collides):
---   * UNCONSTRAINED standalone (`isEven : Int -> Bool`) — the call is saturated, so
---     `run` silently printed the PRELUDE's answer (`False`) where the binary printed
---     the method's (`True`), both exit 0, no diagnostic.  #1497, S0.
---   * CONSTRAINED standalone (`count : Foldable t => …`) — elaboration prepends a
---     `$dict` param, so the same routed call is UNDER-APPLIED BY EXACTLY ONE and `run`
---     died `E-PANIC intToString: not an Int`.  #1492, S1.  This is why the symptom is
---     arity-insensitive: the shift comes from the dict param, not from the arity.
+-- `lookupMethod` passes over a binding that is no dispatcher, so an occurrence in a
+-- prelude body that elaboration made a method site reaches the user's dispatcher.
 --
--- The repair keeps ONE denotation per name per scope, the way the emit path's
--- `mangleUnits` does: a prelude group whose name a USER module declares as an
--- interface/impl method is installed into a PRIVATE prelude frame instead of the
--- shared global cell, and is dropped from `globalNames` so the method dispatcher owns
--- the global cell outright.  The prelude's own bodies close over `globalEnv`, which
--- carries that private frame FIRST, so an ordinary `lookupEnv` from a prelude body
--- calling its own standalone still reaches the standalone (dropping the group outright
--- would have re-pointed every prelude-internal call at the user's method — trading one
--- wrong answer for another).
---
--- ⚠️ MEASURED LIMIT, not a claim of completeness: the private frame does NOT cover a
--- prelude-internal occurrence that elaboration turned into a METHOD site, because
--- `lookupMethod` deliberately walks PAST any frame whose binding is not a dispatcher
--- (`isMethodBinding`) — so it steps over the private prelude closure and lands on the
--- user's dispatcher in `globalCells`.  The reachable instance is a CONSTRAINED prelude
--- standalone that another prelude body calls (`elem`, called by `notElem`): a user
--- interface method of that name is a build-arm gap out of this slice's scope —
--- reported, not patched around.  `S-mangle-unclaim-residual` (@fc301229) closed the
--- build-arm gap for this case: `medaka build` now succeeds and the binary prints `6`.
--- This change strictly moves `run` forward, from panicking on the user's own
--- occurrence to answering it correctly, matching the build arm.
---
--- ⚠️ The private frame is added ONLY when the collision set is non-empty.  An
--- unconditional extra frame would shift every `ALocal depth` lexical address
--- (`lookupAtAddr`/`frameAtDepth`) by one, so a collision-free program must see the
--- byte-identical frame stack it saw before.
+-- The private frame exists only when some name needs it, because one more frame would
+-- shift every `ALocal` address.
 export
 preludeShadowNames : List Decl -> List String
 preludeShadowNames moduleDecls = implMethodNames moduleDecls
@@ -5679,35 +5515,10 @@ pSleepMsIO (VInt n) =
   VUnit
 pSleepMsIO _ = panic "sleepMs: expected Int"
 
--- The `exit` extern (stdlib/runtime.mdk: `exit : Int -> a`) is
--- declared in the catalog but had NO binding anywhere in eval.mdk, so a user
--- program's `exit 0`/`exit 1` hit "unbound identifier: exit" under `medaka
--- run` while the native `medaka build` binary already handled it correctly
--- (llvm_emit.mdk's isAbortExtern groups "exit" with "panic"/"indexError" and
--- lowers it straight to @mdk_exit).
---
--- Deliberately bound HERE (ioExternBindings, `medaka run`-only), NOT in the
--- shared `externBindings` table pPanic/indexError live in: `externBindings` is
--- also installed by `medaka test`/`medaka repl`/`medaka check-policy`'s
--- evalModulesWith, which batches MANY programs (doctests) through one long-lived
--- process. A real process-terminating `exit` bound there would let a single
--- `exit 0` inside one doctest silently kill the entire `medaka test` run with
--- a SUCCESS status, abandoning every doctest after it — exactly the
--- per-driver hazard test/CAPABILITY-EXCEPTIONS.txt flagged this extern as
--- "DEFERRED ON PURPOSE" for. Scoping it to ioExternBindings (installed only by
--- evalModulesOutputRunFacts, `medaka run`'s own driver) avoids that: the pure
--- oracle and the batch test/repl drivers still see "unbound identifier: exit"
--- (unchanged, pre-existing behavior), while `medaka run` — the one driver that
--- ever runs exactly ONE program per process — gets the real thing.
---
--- Unlike `pPanic`, this must NOT route through `runtimePanic` — exit is a
--- silent, coded-free process termination (matching native `mdk_exit`'s bare
--- `exit((int)(tagged >> 1))`), not a diagnostic. So it calls the real `exit`
--- extern directly, same shape as `pSleepMsIO` calling the real `sleepMs`:
--- eval.mdk is itself compiled natively, so this call lowers to a genuine
--- @mdk_exit — a real process exit with the given code. (mdk_exit itself now
--- also flushes the run-stdout stash first — see its comment in
--- runtime/medaka_rt.c — so output printed before the exit call is not lost.)
+-- `exit` ends the process at once with the code given, and is no diagnostic, so it does
+-- not go through `runtimePanic`.  It is bound here and not in `externBindings`, which
+-- `medaka test` and `medaka repl` install to run many programs in one process: there an
+-- `exit 0` in one doctest would end the run as a success.
 pExit : Value e -> <Stderr | e> Value e
 pExit (VInt n) =
   -- An explicit exit bypasses the return and panic paths. Flush any
@@ -6434,7 +6245,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "typeTagName" false))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "tupleHeadTag" false) (mem "headTyconHead" false) (mem "tyvarsInArgs" false) (mem "buildIfaceDispatch" false) (mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
@@ -6446,13 +6257,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "nsValues" false) (mem "nsIfaceMethods" false) (mem "nsTypeCtors" false) (mem "declExportsCtors" false) (mem "subjectOf" false) (mem "isSubjectIn" false) (mem "explicitOverWild" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseAlias ("eval" "u64_halves") "H"))
 (DUse false (UseGroup ("eval" "file_place") ((mem "Held" false) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false) (mem "pathComponents" false) (mem "appendComponent" false) (mem "pathMax" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false) (mem "displayCtorName" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true) (mem "cjAllToJsonWith" false) (mem "flushRunEnvelope" false) (mem "runEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "flushRunEnvelope" false) (mem "runEnvelopeFields" false))))
 (DData Public "Value" ("e") ((variant "VInt" (ConPos (TyCon "Int"))) (variant "VFloat" (ConPos (TyCon "Float"))) (variant "VString" (ConPos (TyCon "String"))) (variant "VChar" (ConPos (TyCon "String"))) (variant "VBool" (ConPos (TyCon "Bool"))) (variant "VUnit" (ConPos)) (variant "VTuple" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VList" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VArray" (ConPos (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VByteBlock" (ConPos (TyApp (TyCon "Array") (TyCon "Int")))) (variant "VU64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "VI64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "VCon" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VRef" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VClosure" (ConPos (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))) (variant "VClosureF" (ConPos (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VPrim" (ConPos (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VMulti" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VThunk" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VUninit" (ConPos)) (variant "VFallthrough" (ConPos)) (variant "VTypedImpl" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e")))) (variant "VDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))) ())
 (DData Public "EvalEnv" ("v") ((variant "EvalEnv" (ConPos (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyApp (TyCon "EnvFrame") (TyVar "v")))))) ())
 (DData Public "EnvFrame" ("v") ((variant "ScanFrame" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyVar "v")))))) (variant "IndexedFrame" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyVar "v")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyVar "v")))))) ())
@@ -6561,10 +6374,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "methodReqCountIndexGo" ((PCons (PTuple (PTuple (PVar "mname") (PVar "route")) (PVar "count")) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mname")) (EVar "index")))) (DoExpr (EApp (EApp (EVar "methodReqCountIndexGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mname")) (EApp (EApp (EApp (EVar "omInsert") (EVar "route")) (EVar "count")) (EVar "routes"))) (EVar "index"))))))
 (DTypeSig false "subClampZero" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "subClampZero" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EBinOp "-" (EVar "a") (EVar "b")) (ELit (LInt 0))) (ELit (LInt 0)) (EBinOp "-" (EVar "a") (EVar "b"))))
-(DTypeSig false "takeN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "takeN" ((PVar "n") PWild) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "takeN" (PWild (PList)) (EListLit))
-(DFunDef false "takeN" ((PVar "n") (PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "takeN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "lookupMethodReqCountOpt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "lookupMethodReqCountOpt" ((PVar "mname") (PVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mname")) (EUnOp "!" (EVar "methodReqCountRef")))) (ELam ((PVar "routes")) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EVar "routes")))))
 (DTypeSig false "runtimeTypeTag" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -7077,7 +6886,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "candOfIface" ((PVar "barFree") (PVar "iface") (PVar "prefix") (PCon "VTypedImpl" PWild (PVar "key") PWild PWild PWild)) (EBinOp "&&" (EVar "barFree") (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "iface")) (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key")))))
 (DFunDef false "candOfIface" (PWild PWild PWild PWild) (EVar "True"))
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
+(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EVar "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "take") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EVar "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
@@ -7085,7 +6894,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))
 (DFunDef false "narrowedWord" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "routeTag") (EVar "env")) (EVar "route")))
 (DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
-(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EVar "reqCount")) (EVar "implRoutes")))
+(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "take") (EVar "reqCount")) (EVar "implRoutes")))
 (DFunDef false "implDictRoutes" ((PCon "None") (PVar "implRoutes")) (EVar "implRoutes"))
 (DTypeSig true "evalRange" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "True") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeqIncl") (EVar "lo")) (EVar "hi"))))
@@ -7385,7 +7194,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "inheritedDefaultEntries" ((PVar "env") (PVar "disp") (PVar "dt") (PVar "o") (PVar "ifaceName") (PCon "IfaceMethod" (PVar "mname") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EBlock (DoLet false false (PVar "positions") (EApp (EApp (EApp (EApp (EVar "lookupPositions") (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (EVar "ifaceName")) (EVar "mname")) (EVar "disp"))) (DoExpr (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EApp (EApp (EVar "sharedDefaultValue") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "mname"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "shape")) (ETuple (EVar "mname") (ETuple (EApp (EVar "tyvarsInArgs") (EFieldAccess (EVar "shape") "isTys")) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EApp (EApp (EVar "optionOr") (EVar "noneHeadTag")) (EApp (EVar "headTyconHead") (EFieldAccess (EVar "shape") "isTys")))) (EFieldAccess (EVar "shape") "isWord")) (EVar "positions")) (ELit (LInt 0))) (EVar "shared")))))) (EApp (EApp (EApp (EVar "inheritorsOf") (EApp (EApp (EVar "ifaceWordOf") (EVar "o")) (EVar "ifaceName"))) (EVar "mname")) (EVar "dt"))))))))) (EVar "clauses")))))
 (DFunDef false "inheritedDefaultEntries" (PWild PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "sharedDefaultValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "sharedDefaultValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "mname")) (EBlock (DoLet false false (PVar "nMethod") (EApp (EVar "leadingImplDictPats") (EVar "pats"))) (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "defaultReceiverDict") (EVar "mname"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EVar "implMethodValue") (EVar "env")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "takeN") (EVar "nMethod")) (EVar "pats")) (EListLit (EVar "receiver"))) (EApp (EApp (EVar "drop") (EVar "nMethod")) (EVar "pats")))) (EVar "body")))))
+(DFunDef false "sharedDefaultValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "mname")) (EBlock (DoLet false false (PVar "nMethod") (EApp (EVar "leadingImplDictPats") (EVar "pats"))) (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "defaultReceiverDict") (EVar "mname"))) (EVar "unplaced")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EVar "implMethodValue") (EVar "env")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "nMethod")) (EVar "pats")) (EListLit (EVar "receiver"))) (EApp (EApp (EVar "drop") (EVar "nMethod")) (EVar "pats")))) (EVar "body")))))
 (DTypeSig true "coalesceImpls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "coalesceImpls" ((PVar "scored")) (EApp (EApp (EVar "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EApp (EVar "coalesceOne") (EVar "n")) (EVar "scored"))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "scored")))))
 (DTypeSig false "coalesceOne" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "Value") (TyVar "e")))))
@@ -7533,7 +7342,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
 (DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "removed") (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "endsWith") (ELit (LString " (deleted)"))) (EVar "target"))) (EBinOp "==" (EApp (EVar "resolvePath") (ELit (LString "/proc/self/fd"))) (EApp (EVar "Some") (EVar "d"))))) (DoLet false false (PVar "written") (EBinOp "||" (EBinOp "||" (EVar "removed") (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target")))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
+(DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "take") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "take") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "extendAbsent" ((PVar "r") (PList)) (EApp (EVar "Some") (EVar "r")))
 (DFunDef false "extendAbsent" ((PVar "r") (PCons (PVar "first") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "entryPresent") (EVar "r")) (EVar "first"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "fold") (EVar "appendComponent")) (EVar "r")) (EBinOp "::" (EVar "first") (EVar "rest"))))))
@@ -8482,7 +8291,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "route") ((mem "routeMemo" false) (mem "RouteMemo" false) (mem "routeOnce" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "unplaced" false) (mem "declaredRecordFieldOrders" false) (mem "variantName" false) (mem "ifaceMethodName" false) (mem "implMethodName" false) (mem "noBinderId" false) (mem "Loc" true) (mem "Lit" true) (mem "Ty" true) (mem "Addr" true) (mem "Pat" true) (mem "RecPatField" true) (mem "Guard" true) (mem "Arm" true) (mem "DoStmt" true) (mem "FieldAssign" true) (mem "FunClause" true) (mem "LetBind" true) (mem "Expr" true) (mem "NameRef" true) (mem "Ident" true) (mem "Ns" true) (mem "identModule" false) (mem "Route" true) (mem "ConPayload" true) (mem "Field" true) (mem "Variant" true) (mem "IfaceMethod" true) (mem "MethodDefault" true) (mem "ImplMethod" true) (mem "UsePath" true) (mem "UseMember" true) (mem "useMemberOrigin" false) (mem "useMemberLocal" false) (mem "qualifiedLocal" false) (mem "Decl" true) (mem "ExternDecl" true) (mem "DataVis" true) (mem "TyConOrigin" false) (mem "ifaceIdentity" false) (mem "isTaggedFixedHead" false) (mem "fixedWidthMask" false) (mem "ifaceIdMatches" false) (mem "defaultReceiverDict" false) (mem "patBindings" false) (mem "paramCandidates" false) (mem "orCandidates" false) (mem "armHasOr" false))))
 (DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false) (mem "ifaceWordOf" false) (mem "evDictRoutesIn" false) (mem "evMethodRoutesIn" false) (mem "typeTagName" false))))
 (DUse false (UseGroup ("types" "dispatch_keys") ((mem "tupleHeadTag" false) (mem "headTyconHead" false) (mem "tyvarsInArgs" false) (mem "buildIfaceDispatch" false) (mem "buildCtorToType" false))))
 (DUse false (UseGroup ("types" "expr_loc") ((mem "noTrapLoc" false) (mem "isNoLoc" false) (mem "exprStartLoc" false))))
@@ -8494,13 +8303,15 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "SiblingPair" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "directUnder" false) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "nsValues" false) (mem "nsIfaceMethods" false) (mem "nsTypeCtors" false) (mem "declExportsCtors" false) (mem "subjectOf" false) (mem "isSubjectIn" false) (mem "explicitOverWild" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "findMap" false) (mem "last" false) (mem "take" false))))
 (DUse false (UseAlias ("eval" "u64_halves") "H"))
 (DUse false (UseGroup ("eval" "file_place") ((mem "Held" false) (mem "Said" true) (mem "Authority" true) (mem "Judged" true) (mem "Spelt" true) (mem "endsInName" false) (mem "heldElement" false) (mem "pointedOf" false) (mem "judge" false) (mem "spelt" false) (mem "pathComponents" false) (mem "appendComponent" false) (mem "pathMax" false))))
 (DUse false (UseAlias ("u64") "U64"))
 (DUse false (UseGroup ("support" "opcount") ((mem "opBump" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleCtorCollisions" false) (mem "displayCtorName" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true) (mem "cjAllToJsonWith" false) (mem "flushRunEnvelope" false) (mem "runEnvelopeFields" false))))
+(DUse false (UseGroup ("driver" "diagnostic_value") ((mem "Diag" true) (mem "Places" true) (mem "DiagId" true) (mem "Severity" true))))
+(DUse false (UseGroup ("driver" "diag_json") ((mem "cjAllToJsonWith" false))))
+(DUse false (UseGroup ("driver" "run_envelope") ((mem "flushRunEnvelope" false) (mem "runEnvelopeFields" false))))
 (DData Public "Value" ("e") ((variant "VInt" (ConPos (TyCon "Int"))) (variant "VFloat" (ConPos (TyCon "Float"))) (variant "VString" (ConPos (TyCon "String"))) (variant "VChar" (ConPos (TyCon "String"))) (variant "VBool" (ConPos (TyCon "Bool"))) (variant "VUnit" (ConPos)) (variant "VTuple" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VList" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VArray" (ConPos (TyApp (TyCon "Array") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VByteBlock" (ConPos (TyApp (TyCon "Array") (TyCon "Int")))) (variant "VU64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "VI64" (ConPos (TyCon "Int") (TyCon "Int"))) (variant "VCon" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VRecord" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VRef" (ConPos (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VClosure" (ConPos (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyCon "Pat")) (TyCon "Expr") (TyCon "Loc"))) (variant "VClosureF" (ConPos (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VPrim" (ConPos (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VMulti" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))))) (variant "VThunk" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))) (variant "VUninit" (ConPos)) (variant "VFallthrough" (ConPos)) (variant "VTypedImpl" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e")))) (variant "VDict" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e")))))) ())
 (DData Public "EvalEnv" ("v") ((variant "EvalEnv" (ConPos (TyCon "ProgramFacts") (TyApp (TyCon "List") (TyApp (TyCon "EnvFrame") (TyVar "v")))))) ())
 (DData Public "EnvFrame" ("v") ((variant "ScanFrame" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyVar "v")))))) (variant "IndexedFrame" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyVar "v")))) (TyApp (TyApp (TyCon "HM.HashMap") (TyCon "String")) (TyApp (TyCon "Ref") (TyVar "v")))))) ())
@@ -8609,10 +8420,6 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "methodReqCountIndexGo" ((PCons (PTuple (PTuple (PVar "mname") (PVar "route")) (PVar "count")) (PVar "rest")) (PVar "index")) (EBlock (DoLet false false (PVar "routes") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "mname")) (EMethodRef "index")))) (DoExpr (EApp (EApp (EVar "methodReqCountIndexGo") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "mname")) (EApp (EApp (EApp (EVar "omInsert") (EVar "route")) (EDictApp "count")) (EVar "routes"))) (EMethodRef "index"))))))
 (DTypeSig false "subClampZero" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "subClampZero" ((PVar "a") (PVar "b")) (EIf (EBinOp "<" (EBinOp "-" (EVar "a") (EVar "b")) (ELit (LInt 0))) (ELit (LInt 0)) (EBinOp "-" (EVar "a") (EVar "b"))))
-(DTypeSig false "takeN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "takeN" ((PVar "n") PWild) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "takeN" (PWild (PList)) (EListLit))
-(DFunDef false "takeN" ((PVar "n") (PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "takeN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "lookupMethodReqCountOpt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "lookupMethodReqCountOpt" ((PVar "mname") (PVar "tag")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "omLookup") (EVar "mname")) (EUnOp "!" (EVar "methodReqCountRef")))) (ELam ((PVar "routes")) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EVar "routes")))))
 (DTypeSig false "runtimeTypeTag" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "String"))))
@@ -9125,7 +8932,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "candOfIface" ((PVar "barFree") (PVar "iface") (PVar "prefix") (PCon "VTypedImpl" PWild (PVar "key") PWild PWild PWild)) (EBinOp "&&" (EVar "barFree") (EBinOp "||" (EBinOp "==" (EVar "key") (EVar "iface")) (EApp (EApp (EVar "startsWith") (EVar "prefix")) (EVar "key")))))
 (DFunDef false "candOfIface" (PWild PWild PWild PWild) (EVar "True"))
 (DTypeSig true "applyMethodDicts" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "String") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))))))
-(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "takeN") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
+(DFunDef false "applyMethodDicts" ((PVar "env") (PVar "name") (PVar "route") (PVar "narrowed") (PVar "fwdReqs0") (PVar "implRoutes") (PVar "methodRoutes")) (EBlock (DoLet false false (PVar "word") (EApp (EApp (EApp (EVar "narrowedWord") (EVar "env")) (EVar "route")) (EVar "narrowed"))) (DoLet false false (PVar "reqCount") (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (EApp (EApp (EVar "subClampZero") (EVar "n")) (EApp (EVar "listLen") (EVar "methodRoutes"))))) (EApp (EApp (EVar "lookupMethodReqCountOpt") (EVar "name")) (EVar "word")))) (DoLet false false (PVar "fwdReqs") (EApp (EApp (EVar "take") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EVar "reqCount"))) (EVar "fwdReqs0"))) (DoExpr (EIf (EApp (EVar "awaitsArgs") (EVar "narrowed")) (EBlock (DoLet false false (PVar "v1") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "narrowed")) (EVar "methodRoutes"))) (DoExpr (EIf (EApp (EApp (EVar "isInheritedEntry") (EVar "name")) (EVar "word")) (EApp (EApp (EVar "applyValues") (EVar "v1")) (EListLit (EApp (EApp (EApp (EVar "receiverOf") (EVar "env")) (EVar "route")) (EVar "implRoutes")))) (EBlock (DoLet false false (PVar "v2") (EApp (EApp (EApp (EVar "applyDicts") (EVar "env")) (EVar "v1")) (EApp (EApp (EVar "implDictRoutes") (EVar "reqCount")) (EVar "implRoutes")))) (DoExpr (EApp (EApp (EVar "applyValues") (EVar "v2")) (EVar "fwdReqs"))))))) (EVar "narrowed")))))
 (DTypeSig false "receiverOf" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "receiverOf" ((PVar "env") (PCon "RKey" PWild (PVar "key") PWild (PVar "sups")) (PVar "implRoutes")) (EApp (EApp (EApp (EVar "VDict") (EVar "key")) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "implRoutes"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "dictOfRoute") (EVar "env"))) (EVar "sups"))))
 (DFunDef false "receiverOf" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "dictOfRoute") (EVar "env")) (EVar "route")))
@@ -9133,7 +8940,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "narrowedWord" (PWild PWild (PCon "VTypedImpl" PWild (PVar "k") PWild PWild PWild)) (EVar "k"))
 (DFunDef false "narrowedWord" ((PVar "env") (PVar "route") PWild) (EApp (EApp (EVar "routeTag") (EVar "env")) (EVar "route")))
 (DTypeSig false "implDictRoutes" (TyFun (TyApp (TyCon "Option") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Route")) (TyApp (TyCon "List") (TyCon "Route")))))
-(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "takeN") (EVar "reqCount")) (EVar "implRoutes")))
+(DFunDef false "implDictRoutes" ((PCon "Some" (PVar "reqCount")) (PVar "implRoutes")) (EApp (EApp (EVar "take") (EVar "reqCount")) (EVar "implRoutes")))
 (DFunDef false "implDictRoutes" ((PCon "None") (PVar "implRoutes")) (EVar "implRoutes"))
 (DTypeSig true "evalRange" (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Bool") (TyFun (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "Value") (TyVar "e"))) (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "evalRange" ((PCon "VInt" (PVar "lo")) (PCon "VInt" (PVar "hi")) (PCon "True") (PVar "mk")) (EApp (EVar "mk") (EApp (EApp (EVar "intSeqIncl") (EVar "lo")) (EVar "hi"))))
@@ -9433,7 +9240,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "inheritedDefaultEntries" ((PVar "env") (PVar "disp") (PVar "dt") (PVar "o") (PVar "ifaceName") (PCon "IfaceMethod" (PVar "mname") PWild (PCon "Some" (PCon "MethodDefault" (PVar "clauses"))) PWild)) (EBlock (DoLet false false (PVar "positions") (EApp (EApp (EApp (EApp (EVar "lookupPositions") (EApp (EApp (EVar "ifaceIdentity") (EVar "o")) (EVar "ifaceName"))) (EVar "ifaceName")) (EVar "mname")) (EVar "disp"))) (DoExpr (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PCon "FunClause" (PVar "pats") (PVar "body")) () (EBlock (DoLet false false (PVar "shared") (EApp (EApp (EApp (EApp (EVar "sharedDefaultValue") (EVar "env")) (EVar "pats")) (EVar "body")) (EVar "mname"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "shape")) (ETuple (EVar "mname") (ETuple (EApp (EVar "tyvarsInArgs") (EFieldAccess (EVar "shape") "isTys")) (EApp (EApp (EApp (EApp (EApp (EVar "VTypedImpl") (EApp (EApp (EVar "optionOr") (EVar "noneHeadTag")) (EApp (EVar "headTyconHead") (EFieldAccess (EVar "shape") "isTys")))) (EFieldAccess (EVar "shape") "isWord")) (EVar "positions")) (ELit (LInt 0))) (EVar "shared")))))) (EApp (EApp (EApp (EVar "inheritorsOf") (EApp (EApp (EVar "ifaceWordOf") (EVar "o")) (EVar "ifaceName"))) (EVar "mname")) (EVar "dt"))))))))) (EVar "clauses")))))
 (DFunDef false "inheritedDefaultEntries" (PWild PWild PWild PWild PWild PWild) (EListLit))
 (DTypeSig false "sharedDefaultValue" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "Expr") (TyFun (TyCon "String") (TyApp (TyCon "Value") (TyVar "e")))))))
-(DFunDef false "sharedDefaultValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "mname")) (EBlock (DoLet false false (PVar "nMethod") (EApp (EVar "leadingImplDictPats") (EVar "pats"))) (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "defaultReceiverDict") (EVar "mname"))) (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0))) (ELit (LInt 0)))) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EVar "implMethodValue") (EVar "env")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "takeN") (EVar "nMethod")) (EVar "pats")) (EListLit (EVar "receiver"))) (EApp (EApp (EVar "drop") (EVar "nMethod")) (EVar "pats")))) (EVar "body")))))
+(DFunDef false "sharedDefaultValue" ((PVar "env") (PVar "pats") (PVar "body") (PVar "mname")) (EBlock (DoLet false false (PVar "nMethod") (EApp (EVar "leadingImplDictPats") (EVar "pats"))) (DoLet false false (PVar "receiver") (EApp (EApp (EApp (EVar "PVar") (EApp (EVar "defaultReceiverDict") (EVar "mname"))) (EVar "unplaced")) (EVar "noBinderId"))) (DoExpr (EApp (EApp (EApp (EVar "implMethodValue") (EVar "env")) (EBinOp "++" (EBinOp "++" (EApp (EApp (EVar "take") (EVar "nMethod")) (EVar "pats")) (EListLit (EVar "receiver"))) (EApp (EApp (EVar "drop") (EVar "nMethod")) (EVar "pats")))) (EVar "body")))))
 (DTypeSig true "coalesceImpls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Value") (TyVar "e"))))))
 (DFunDef false "coalesceImpls" ((PVar "scored")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "n")) (ETuple (EVar "n") (EApp (EApp (EVar "coalesceOne") (EVar "n")) (EVar "scored"))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "scored")))))
 (DTypeSig false "coalesceOne" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "Int") (TyApp (TyCon "Value") (TyVar "e"))))) (TyApp (TyCon "Value") (TyVar "e")))))
@@ -9581,7 +9388,7 @@ oneModuleFacts facts preludeDecls rootId = match facts.pfInitOrders
 (DFunDef false "descriptorLink" (PWild (PLit (LInt 0))) (EVar "None"))
 (DFunDef false "descriptorLink" ((PVar "p") (PVar "hops")) (EBlock (DoLet false false (PVar "parts") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "p"))) (DoLet false false (PVar "name") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "parts")))) (DoLet false false (PVar "dir") (EMatch (EApp (EApp (EVar "joinWith") (ELit (LString "/"))) (EApp (EVar "initList") (EVar "parts"))) (arm (PLit (LString "")) () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "p")) (ELit (LString "/")) (ELit (LString ".")))) (arm (PVar "d") () (EVar "d")))) (DoLet false false (PVar "inDir") (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "name") (ELit (LString ""))) (EBinOp "==" (EVar "name") (ELit (LString ".")))) (EBinOp "==" (EVar "name") (ELit (LString "..")))) (EVar "None") (EApp (EVar "resolvePath") (EVar "dir")))) (DoExpr (EMatch (EVar "inDir") (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "d")) () (EBlock (DoLet false false (PVar "link") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "name"))) (DoExpr (EMatch (EApp (EVar "readLink") (EVar "link")) (arm (PCon "Err" PWild) () (EVar "None")) (arm (PCon "Ok" (PVar "target")) () (EBlock (DoLet false false (PVar "next") (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EVar "target") (EApp (EApp (EVar "appendComponent") (EVar "d")) (EVar "target")))) (DoLet false false (PVar "removed") (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "target")) (EApp (EApp (EVar "endsWith") (ELit (LString " (deleted)"))) (EVar "target"))) (EBinOp "==" (EApp (EVar "resolvePath") (ELit (LString "/proc/self/fd"))) (EApp (EVar "Some") (EVar "d"))))) (DoLet false false (PVar "written") (EBinOp "||" (EBinOp "||" (EVar "removed") (EApp (EVar "isSome") (EApp (EApp (EVar "stringIndexOf") (ELit (LString ":["))) (EVar "target")))) (EApp (EApp (EVar "startsWith") (ELit (LString "anon_inode:"))) (EVar "target")))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EVar "written") (EApp (EVar "fileExists") (EVar "link"))) (EApp (EVar "not") (EApp (EVar "fileExists") (EVar "next")))) (EApp (EVar "Some") (EVar "link")) (EApp (EApp (EVar "descriptorLink") (EVar "next")) (EBinOp "-" (EVar "hops") (ELit (LInt 1))))))))))))))))
 (DTypeSig false "canonFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String")))))))
-(DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "takeN") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
+(DFunDef false "canonFrom" ((PVar "absolute") (PVar "cs") (PVar "k0")) (ELetGroup ((lgb "go" (clause ((PVar "k")) (EIf (EBinOp "<" (EVar "k") (ELit (LInt 0))) (EVar "None") (EMatch (EApp (EVar "resolvePath") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "take") (EVar "k")) (EVar "cs")))) (arm (PCon "Some" (PVar "r")) () (EApp (EApp (EVar "extendAbsent") (EVar "r")) (EApp (EApp (EVar "drop") (EVar "k")) (EVar "cs")))) (arm (PCon "None") ((GBool (EApp (EVar "fileExists") (EApp (EApp (EVar "joinComponents") (EVar "absolute")) (EApp (EApp (EVar "take") (EVar "k")) (EVar "cs")))))) (EVar "None")) (arm (PCon "None") () (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))))))))) (EApp (EVar "go") (EVar "k0"))))
 (DTypeSig false "extendAbsent" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("FileRead") (Some "e") (TyApp (TyCon "Option") (TyCon "String"))))))
 (DFunDef false "extendAbsent" ((PVar "r") (PList)) (EApp (EVar "Some") (EVar "r")))
 (DFunDef false "extendAbsent" ((PVar "r") (PCons (PVar "first") (PVar "rest"))) (EIf (EBinOp "||" (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EBinOp "::" (EVar "first") (EVar "rest"))) (EApp (EApp (EVar "entryPresent") (EVar "r")) (EVar "first"))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EApp (EMethodRef "fold") (EVar "appendComponent")) (EVar "r")) (EBinOp "::" (EVar "first") (EVar "rest"))))))

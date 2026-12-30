@@ -1,0 +1,7 @@
+internalExterns : List String
+internalGuardFor : Bool -> TrustClass -> InternalGuard
+moduleClass : TrustClasses -> String -> TrustClass
+moduleTrusted : Bool -> List String -> String -> Bool
+noClasses : TrustClasses
+openGuard : InternalGuard
+ownClasses : TrustClass -> TrustClasses

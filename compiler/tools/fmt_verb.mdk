@@ -1,0 +1,242 @@
+-- `medaka fmt`: its three modes over files and directories, and what each reports.  The
+-- formatter is `tools/fmt.mdk`.
+
+import driver.cli_args.{requireArgs}
+import driver.cli_diagnostics.{dieMsg, sourceReadLine}
+import tools.fmt.{formatSourceChecked, formattedParseFault, FmtMode(..)}
+import support.util.{joinWith, filterList, contains}
+import support.stage_count.{stageExit}
+import support.path.{hostTextAt}
+import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
+import string.{lines}
+import args.{ArgSpec, Args(..), spec, switch, unknownFlagMessage}
+import frontend.lexer.{tokenizeWithOffsetPairs}
+import driver.loader.{readSourceE, readTargetE}
+import driver.front_gate.{ppParseError}
+import support.cli_targets.{expandLintTarget}
+
+-- Only `--write` changes a file.  A bare `medaka fmt` is `--check`: it names the files
+-- that are not formatted and exits 1 if there are any, like `gofmt -l`.  That default
+-- holds for one file, several and a directory, where `--stdout` takes exactly one file.
+-- `--write` always says what it did (`fmtWriteSummaryLine`), so a write is never
+-- silent.
+export
+fmtHelpText : String
+fmtHelpText = stringConcat [
+  "medaka fmt — Format .mdk file(s)\n", "\n", "Usage:\n",
+  "  medaka fmt [--check | --stdout | --write] <path>...\n", "\n",
+  "Read-only unless --write is given.\n", "\n",
+  "  (default)    same as --check: reports files that are not formatted\n",
+  "               (exit 1 if any); prints nothing when already formatted.\n",
+  "               Never writes.\n",
+  "  --check      explicit form of the default\n",
+  "  --stdout     print the formatted result to stdout (single file only);\n",
+  "               never writes\n",
+  "  --write, -w  rewrite the file(s) in place and print a one-line summary\n",
+  "               (\"formatted N file(s)\" / \"already formatted\")\n", "\n",
+  "A path may be a file or a directory (recursively expanded; dotfiles and\n",
+  "dot-dirs are skipped).\n"
+]
+
+export
+runFmtCmd : List String -> <IO> Unit
+runFmtCmd argv =
+  -- The conflict is read off raw argv, before the parse, so that
+  -- `medaka fmt --write --stdout --zzz` reports it and not the unknown flag.
+  assertFmtOneMode argv
+  runFmtArgs (requireArgs fmtArgSpec argv)
+
+-- Two modes at once are refused, as `medaka snapshot` refuses them: a precedence rule
+-- would turn an intended `--write` into a run that writes nothing and exits 0.
+assertFmtOneMode : List String -> <IO> Unit
+assertFmtOneMode argv = match fmtModeConflict argv
+  [] => ()
+  [_] => ()
+  many =>
+    ePutStrLn
+      "medaka fmt: \{joinWith " " many} are mutually exclusive; pass one"
+    stageExit 1
+
+runFmtArgs : Args -> <IO> Unit
+runFmtArgs a =
+  -- `-w` is a flag here, so a bare `-x` is a mistyped flag and not a path, where
+  -- `args.mdk` leaves an undeclared single-dash token as a positional.
+  assertFmtNoDashTargets a.positionals
+  match (fmtModeOf a, a.positionals)
+    (_, []) =>
+      ePutStrLn "Usage: medaka fmt [--check | --stdout | --write] <path>..."
+      stageExit 1
+    (mode, [target]) => match listDir target
+      Err _ => fmtOne mode target
+      Ok _ => fmtManyTargets mode [target]
+    (mode, targets) => fmtManyTargets mode targets
+
+assertFmtNoDashTargets : List String -> <IO> Unit
+assertFmtNoDashTargets [] = ()
+assertFmtNoDashTargets (x :: rest) =
+  if stringLength x > 0 && stringSlice 0 1 x == "-" then
+    dieMsg (unknownFlagMessage fmtArgSpec x)
+  else
+    assertFmtNoDashTargets rest
+
+-- The three modes are LAST-WINS (each arm overwrites `mode`).  `Args.given` keeps argv order and records the
+-- CANONICAL name whichever spelling was typed, so `-w` lands here as
+-- `--write`.  Default is `FmtCheck`.
+fmtModeOf : Args -> FmtMode
+fmtModeOf a = fmtModeGo a.given FmtCheck
+
+fmtModeGo : List (String, Option String) -> FmtMode -> FmtMode
+fmtModeGo [] m = m
+fmtModeGo ((k, _) :: rest) m
+  | k == "--check" = fmtModeGo rest FmtCheck
+  | k == "--stdout" = fmtModeGo rest FmtStdout
+  | k == "--write" = fmtModeGo rest FmtWrite
+  | otherwise = fmtModeGo rest m
+
+-- Multiple targets and/or a directory target: expand to concrete .mdk files
+-- and format each, aggregating. `--stdout` only makes sense for one file.
+fmtManyTargets : FmtMode -> List String -> <IO> Unit
+fmtManyTargets FmtStdout _ =
+  dieMsg "medaka fmt: --stdout requires exactly one file"
+fmtManyTargets mode targets =
+  let files = flatMap expandLintTarget targets
+  match files
+    [] => dieMsg "medaka fmt: no .mdk files found"
+    _ =>
+      let (failed, changed) = fmtFilesGo mode files (0, 0)
+      let _ = match mode
+        FmtWrite => putStrLn (fmtWriteSummaryLine changed failed)
+        _ => ()
+      if failed > 0 then stageExit 1
+
+-- Fold over an expanded file list, formatting each and aggregating whether
+-- how many files had an error (read failure, parse error, a byte-pinned
+-- refusal, or a --check finding unformatted output — mirrors
+-- `lintFilesGo`'s aggregation) and, for `--write`, how many files were rewritten,
+-- so that the caller prints one summary line for the batch.
+fmtFilesGo : FmtMode -> List String -> (Int, Int) -> <IO> (Int, Int)
+fmtFilesGo _ [] acc = acc
+fmtFilesGo mode (f :: rest) (failedAcc, changedAcc) =
+  let (hadErr, changed) = fmtOneReport mode f
+  fmtFilesGo mode rest (
+    failedAcc + (if hadErr then 1 else 0),
+    changedAcc + (if changed then 1 else 0),
+  )
+
+-- One line summarizing a `--write` run over N files: 0 changed reads as
+-- "already formatted" (mirrors `fmtOne`'s single-file wording), one file
+-- changed keeps the singular, more than one pluralizes.  A file that failed
+-- (refused as byte-pinned, unparseable, unwritable) is counted after the
+-- semicolon, so the line never claims a tree is formatted when it is not.
+fmtWriteSummaryLine : Int -> Int -> String
+fmtWriteSummaryLine 0 0 = "already formatted"
+fmtWriteSummaryLine 1 0 = "formatted 1 file"
+fmtWriteSummaryLine n 0 = "formatted \{intToString n} files"
+fmtWriteSummaryLine n failed =
+  "formatted \{intToString n} \{if n == 1 then "file" else "files"}; \{intToString failed} not rewritten (see above)"
+
+-- Like `fmtOne` but reports to stdout/stderr and RETURNS (hadErr, changed)
+-- instead of exiting immediately, so `fmtFilesGo` can aggregate across many
+-- files (the single-file path still calls `fmtOne` directly and exits per
+-- its own original codes, unchanged). `changed` is only meaningful for
+-- `FmtWrite` — every other mode returns `False` for it.
+fmtOneReport : FmtMode -> String -> <IO> (Bool, Bool)
+fmtOneReport mode file = match readForFmt mode file
+  Err e =>
+    ePutStrLn (sourceReadLine file e)
+    (True, False)
+  -- One lexing pass shared by the parse check and the formatter.
+  Ok src => match tokenizeWithOffsetPairs src
+    (toks, pairs) => match formatSourceChecked src toks pairs
+      Err e =>
+        ePutStrLn (ppParseError src file e)
+        (True, False)
+      Ok formatted => match mode
+        FmtStdout =>
+          putStr formatted
+          (False, False)
+        FmtCheck =>
+          if formatted == src then
+            (False, False)
+          else
+            ePutStrLn (notFormattedMsg file src formatted)
+            (True, False)
+        FmtWrite =>
+          if formatted == src then
+            (False, False)
+          else match pinnedRefusal file
+            Some refusal =>
+              ePutStrLn refusal
+              (True, False)
+            None => match formattedParseFault formatted
+              Some fault =>
+                ePutStrLn (fmtFaultLine file fault)
+                (True, False)
+              None => match rewriteSource file src formatted
+                Err msg =>
+                  ePutStrLn "\{file}: \{hostTextAt file msg}"
+                  (True, False)
+                Ok _ => (False, True)
+
+-- What `fmt --write` says in place of rewriting [file] with text that does
+-- not parse.
+fmtFaultLine : String -> String -> String
+fmtFaultLine file fault =
+  "\{file}: not rewritten: the formatted text does not parse (\{fault}). This is a fault in `medaka fmt`, and the file is unchanged; `medaka fmt --stdout \{file}` prints the text"
+
+fmtArgSpec : ArgSpec
+fmtArgSpec = spec "fmt" [
+  switch ["--check"] "report unformatted files; write nothing",
+  switch ["--stdout"] "print the formatted source of one file",
+  switch ["--write", "-w"] "rewrite the file in place",
+]
+
+-- The modes [argv] names, when more than one is a conflict.
+fmtModeConflict : List String -> List String
+fmtModeConflict argv =
+  let writeOn = contains "--write" argv || contains "-w" argv
+  let named = filterList (f => contains f argv) ["--check", "--stdout"]
+  if writeOn then named ++ ["--write"] else named
+
+-- What `fmt --check` says about a file that is not formatted: the first line
+-- at which it differs from its formatted text, in the `file:line:` form an
+-- editor jumps to.
+notFormattedMsg : String -> String -> String -> String
+notFormattedMsg file src formatted =
+  "\{file}:\{firstChangedLine 1 (lines src) (lines formatted)}: not formatted"
+
+firstChangedLine : Int -> List String -> List String -> Int
+firstChangedLine n (x :: xs) (y :: ys) =
+  if x == y then firstChangedLine (n + 1) xs ys else n
+firstChangedLine n _ _ = n
+
+-- `fmt --write` writes the file back; the other modes read it once.
+readForFmt : FmtMode -> String -> <FileRead> Result (Option String) String
+readForFmt FmtWrite file = readTargetE file
+readForFmt _ file = readSourceE file
+
+fmtOne : FmtMode -> String -> <IO> Unit
+fmtOne mode file = match readForFmt mode file
+  Err e => dieMsg (sourceReadLine file e)
+  -- One lexing pass shared by the parse check and the formatter.
+  Ok src => match tokenizeWithOffsetPairs src
+    (toks, pairs) => match formatSourceChecked src toks pairs
+      Err e => dieMsg (ppParseError src file e)
+      Ok formatted => match mode
+        FmtStdout => putStr formatted
+        FmtCheck =>
+          if formatted == src then
+            ()
+          else
+            dieMsg (notFormattedMsg file src formatted)
+        FmtWrite =>
+          if formatted == src then
+            putStrLn "already formatted"
+          else match pinnedRefusal file
+            Some refusal => dieMsg refusal
+            None => match formattedParseFault formatted
+              Some fault => dieMsg (fmtFaultLine file fault)
+              None => match rewriteSource file src formatted
+                Err msg => dieMsg "\{file}: \{hostTextAt file msg}"
+                Ok _ => putStrLn "formatted 1 file"

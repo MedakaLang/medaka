@@ -1,5 +1,5 @@
 # META
-source_lines=351
+source_lines=349
 stages=DESUGAR,MARK
 # SOURCE
 -- The prelude's desugared declarations as a file.
@@ -115,7 +115,6 @@ renderDeclsFault fault =
 
 -- The key a file's header claims and the bytes its digest covers, after its
 -- version, header and digest are checked, without decoding them.
-export
 readDeclsFramed : String -> Result InterfaceFault (InterfaceKey, String)
 readDeclsFramed = readDeclsFramedGated noGate
 
@@ -145,7 +144,6 @@ readDeclsFile text = do
 
 -- The value of the bytes a file's digest covers (`readDeclsFramed`): the
 -- counters line, then the two trees.
-export
 decodeDeclsBody : String -> Result InterfaceFault PreludeDecls
 decodeDeclsBody covered = do
   (node, rest) <- firstLine "counters" "no counters line" covered
@@ -380,7 +378,7 @@ renderModuleDeclsFault =
 (DFunDef false "encodeDeclsFile" ((PVar "key") (PVar "pd")) (EBlock (DoLet false false (PVar "covered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "countersNode") (EVar "pd"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EFieldAccess (EFieldAccess (EVar "pd") "pdRuntime") "ptDecls"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EFieldAccess (EFieldAccess (EVar "pd") "pdCore") "ptDecls"))))) (ELit (LString "\n")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "framedFile") (ELit (LString "medaka-decls"))) (EVar "declsFormatVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EVar "covered")))))
 (DTypeSig true "renderDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))
 (DFunDef false "renderDeclsFault" ((PVar "fault")) (EApp (EApp (EApp (EVar "renderFramedFault") (ELit (LString "prelude declarations"))) (EVar "declsFormatVersion")) (EVar "fault")))
-(DTypeSig true "readDeclsFramed" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String")))))
+(DTypeSig false "readDeclsFramed" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String")))))
 (DFunDef false "readDeclsFramed" () (EApp (EVar "readDeclsFramedGated") (EVar "noGate")))
 (DTypeSig true "readDeclsFramedGated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String"))))))
 (DFunDef false "readDeclsFramedGated" () (EApp (EApp (EVar "checkedFramed") (ELit (LString "medaka-decls"))) (EVar "declsFormatVersion")))
@@ -388,7 +386,7 @@ renderModuleDeclsFault =
 (DFunDef false "readDeclsKey" ((PVar "text")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "readDeclsFramed") (EVar "text"))))
 (DTypeSig true "readDeclsFile" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "PreludeDecls")))))
 (DFunDef false "readDeclsFile" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readDeclsFramed") (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeDeclsBody") (EVar "covered"))) (ELam ((PVar "pd")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "pd"))))))))))
-(DTypeSig true "decodeDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
+(DTypeSig false "decodeDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
 (DFunDef false "decodeDeclsBody" ((PVar "covered")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "counters"))) (ELit (LString "no counters line"))) (EVar "covered"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "countersOf") (EVar "node")))) (ELam ((PVar "counters")) (EApp (EApp (EVar "decodeBody") (EVar "counters")) (EVar "rest")))))))))
 (DTypeSig true "acceptedDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
 (DFunDef false "acceptedDeclsBody" ((PVar "covered")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeDeclsBody") (EVar "covered"))) (ELam ((PVar "pd")) (EIf (EApp (EVar "describes") (EVar "pd")) (EApp (EVar "Ok") (EVar "pd")) (EApp (EApp (EVar "refuse") (ELit (LString "counters"))) (ELit (LString "the binder counters disagree with the trees")))))))
@@ -454,7 +452,7 @@ renderModuleDeclsFault =
 (DFunDef false "encodeDeclsFile" ((PVar "key") (PVar "pd")) (EBlock (DoLet false false (PVar "covered") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "countersNode") (EVar "pd"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EFieldAccess (EFieldAccess (EVar "pd") "pdRuntime") "ptDecls"))))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EApp (EVar "renderSExp") (EApp (EVar "declsSExp") (EFieldAccess (EFieldAccess (EVar "pd") "pdCore") "ptDecls"))))) (ELit (LString "\n")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "framedFile") (ELit (LString "medaka-decls"))) (EVar "declsFormatVersion")) (EApp (EVar "keyFields") (EVar "key"))) (EVar "covered")))))
 (DTypeSig true "renderDeclsFault" (TyFun (TyCon "InterfaceFault") (TyCon "String")))
 (DFunDef false "renderDeclsFault" ((PVar "fault")) (EApp (EApp (EApp (EVar "renderFramedFault") (ELit (LString "prelude declarations"))) (EVar "declsFormatVersion")) (EVar "fault")))
-(DTypeSig true "readDeclsFramed" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String")))))
+(DTypeSig false "readDeclsFramed" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String")))))
 (DFunDef false "readDeclsFramed" () (EApp (EVar "readDeclsFramedGated") (EVar "noGate")))
 (DTypeSig true "readDeclsFramedGated" (TyFun (TyCon "KeyGate") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "String"))))))
 (DFunDef false "readDeclsFramedGated" () (EApp (EApp (EVar "checkedFramed") (ELit (LString "medaka-decls"))) (EVar "declsFormatVersion")))
@@ -462,7 +460,7 @@ renderModuleDeclsFault =
 (DFunDef false "readDeclsKey" ((PVar "text")) (EApp (EApp (EMethodRef "map") (EVar "fst")) (EApp (EVar "readDeclsFramed") (EVar "text"))))
 (DTypeSig true "readDeclsFile" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyTuple (TyCon "InterfaceKey") (TyCon "PreludeDecls")))))
 (DFunDef false "readDeclsFile" ((PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "readDeclsFramed") (EVar "text"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "key") (PVar "covered")) () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeDeclsBody") (EVar "covered"))) (ELam ((PVar "pd")) (EApp (EVar "Ok") (ETuple (EVar "key") (EVar "pd"))))))))))
-(DTypeSig true "decodeDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
+(DTypeSig false "decodeDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
 (DFunDef false "decodeDeclsBody" ((PVar "covered")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "firstLine") (ELit (LString "counters"))) (ELit (LString "no counters line"))) (EVar "covered"))) (ELam ((PVar "$do$x")) (EMatch (EVar "$do$x") (arm (PTuple (PVar "node") (PVar "rest")) () (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "mapErr") (EVar "Malformed")) (EApp (EVar "countersOf") (EVar "node")))) (ELam ((PVar "counters")) (EApp (EApp (EVar "decodeBody") (EVar "counters")) (EVar "rest")))))))))
 (DTypeSig true "acceptedDeclsBody" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "InterfaceFault")) (TyCon "PreludeDecls"))))
 (DFunDef false "acceptedDeclsBody" ((PVar "covered")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "decodeDeclsBody") (EVar "covered"))) (ELam ((PVar "pd")) (EIf (EApp (EVar "describes") (EVar "pd")) (EApp (EVar "Ok") (EVar "pd")) (EApp (EApp (EVar "refuse") (ELit (LString "counters"))) (ELit (LString "the binder counters disagree with the trees")))))))

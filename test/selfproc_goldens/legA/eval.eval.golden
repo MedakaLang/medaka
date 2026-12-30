@@ -620,7 +620,6 @@ stringHashWords : Array Int -> Int -> U64 -> U64
 stripBody : Value e -> Value e -> <e> Value e
 stripResolved : Value e -> <e> Value e
 subClampZero : Int -> Int -> Int
-takeN : Int -> List a -> List a
 testCapableExterns : Unit -> List (String, Value <IO>)
 tokenErr : String -> String -> Value e
 topClausesValue : EvalEnv (Value e) -> String -> List (List Pat, Expr, Loc) -> Value e

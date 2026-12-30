@@ -1,0 +1,11 @@
+contextPlaceWord : ContextPlace -> String
+homeKey : (String, String) -> String
+locKey : Option Loc -> String
+mistakeOf : ResError -> ResError
+resErrorAroundName : ResError -> Bool
+resErrorDidYouMean : ResError -> Option (String, String)
+resErrorIsPrivateName : ResError -> Bool
+resErrorLoc : ResError -> Option Loc
+resErrorName : ResError -> Option String
+resErrorSexp : ResError -> String
+withResErrorLoc : Loc -> ResError -> ResError

@@ -1,5 +1,5 @@
 # META
-source_lines=1850
+source_lines=1852
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/driver/interface_files.mdk: which interface files a process reads for
@@ -16,8 +16,9 @@ import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
 }
 import driver.loader.{
-  LoadedDecls, ModuleParser, loadProgramFilesLocatedCachedSourcesE,
-  loadErrorMessage, loadedSourceOf, loadedSourceDigest, availableModuleIds
+  LoadedDecls, ModuleParser, JudgedLoad(..),
+  loadProgramFilesLocatedCachedSourcesJudgedE, loadErrorMessage, loadedSourceOf,
+  loadedSourceDigest, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{declUseIds, exportedValueNames, useModuleIds}
@@ -786,17 +787,18 @@ loadModuleClosure root ids = do
 
 loadProbe : Probe -> <IO> Result String (List LoadedModule)
 loadProbe probe =
-  let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesE
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      (_ src => parseLocatedResult src)
       (Ref omEmpty)
       (_ => None)
       probe.pbEntry
       probe.pbRoots
-  match result
+  match load.jlResult
     Err e => Err (loadErrorMessage e)
-    Ok mods =>
+    Ok (mods, _) =>
       traverse
-        (loadedFrom sources)
+        (loadedFrom load.jlSources)
         (filter ((_, path, _) => path /= probe.pbEntry) mods)
 
 loadedFrom : OrdMap String -> LoadedDecls -> Result String LoadedModule
@@ -1859,7 +1861,7 @@ staleModule _ = None
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omDelete" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false) (mem "anyList" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declUseIds" false) (mem "exportedValueNames" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
@@ -2021,7 +2023,7 @@ staleModule _ = None
 (DTypeSig true "loadModuleClosure" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule")))))))
 (DFunDef false "loadModuleClosure" ((PVar "root") (PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EVar "loadProbe") (EVar "probe"))))) (ELam ((PVar "loaded")) (EVar "loaded"))))
 (DTypeSig false "loadProbe" (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule"))))))
-(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesE") (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EVar "result") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PVar "mods")) () (EApp (EApp (EVar "traverse") (EApp (EVar "loadedFrom") (EVar "sources"))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "probe") "pbEntry")))) (EVar "mods"))))))))
+(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PTuple (PVar "mods") PWild)) () (EApp (EApp (EVar "traverse") (EApp (EVar "loadedFrom") (EFieldAccess (EVar "load") "jlSources"))) (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "probe") "pbEntry")))) (EVar "mods"))))))))
 (DTypeSig false "loadedFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "LoadedDecls") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LoadedModule")))))
 (DFunDef false "loadedFrom" ((PVar "sources") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the load returned no source for `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (arm (PCon "Some" (PVar "src")) () (EApp (EVar "Ok") (ERecordCreate "LoadedModule" ((fa "lmId" (EVar "mid")) (fa "lmPath" (EVar "path")) (fa "lmSource" (EVar "src")) (fa "lmImports" (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))))
 (DTypeSig true "moduleFileKeys" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "FileKey")))))
@@ -2163,7 +2165,7 @@ staleModule _ = None
 (DUse false (UseGroup ("support" "path") ((mem "joinPath" false) (mem "dirOf" false) (mem "stripMdk" false) (mem "hostTextAt" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omLookup" false) (mem "omInsert" false) (mem "omHasKey" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false) (mem "omDelete" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false) (mem "envOr" false) (mem "dedup" false) (mem "joinNl" false) (mem "joinWith" false) (mem "initList" false) (mem "anyList" false))))
-(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "loadProgramFilesLocatedCachedSourcesE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
+(DUse false (UseGroup ("driver" "loader") ((mem "LoadedDecls" false) (mem "ModuleParser" false) (mem "JudgedLoad" true) (mem "loadProgramFilesLocatedCachedSourcesJudgedE" false) (mem "loadErrorMessage" false) (mem "loadedSourceOf" false) (mem "loadedSourceDigest" false) (mem "availableModuleIds" false))))
 (DUse false (UseGroup ("io") ((mem "runCommandOk" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "declUseIds" false) (mem "exportedValueNames" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" false))))
@@ -2325,7 +2327,7 @@ staleModule _ = None
 (DTypeSig true "loadModuleClosure" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule")))))))
 (DFunDef false "loadModuleClosure" ((PVar "root") (PVar "ids")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "withProbe") (EVar "root")) (EVar "ids")) (ELam ((PVar "probe")) (EApp (EVar "loadProbe") (EVar "probe"))))) (ELam ((PVar "loaded")) (EVar "loaded"))))
 (DTypeSig false "loadProbe" (TyFun (TyCon "Probe") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "LoadedModule"))))))
-(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PTuple (PVar "result") (PVar "sources")) (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesE") (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EVar "result") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PVar "mods")) () (EApp (EApp (EMethodRef "traverse") (EApp (EVar "loadedFrom") (EVar "sources"))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "probe") "pbEntry")))) (EVar "mods"))))))))
+(DFunDef false "loadProbe" ((PVar "probe")) (EBlock (DoLet false false (PVar "load") (EApp (EApp (EApp (EApp (EApp (EVar "loadProgramFilesLocatedCachedSourcesJudgedE") (ELam (PWild (PVar "src")) (EApp (EVar "parseLocatedResult") (EVar "src")))) (EApp (EVar "Ref") (EVar "omEmpty"))) (ELam (PWild) (EVar "None"))) (EFieldAccess (EVar "probe") "pbEntry")) (EFieldAccess (EVar "probe") "pbRoots"))) (DoExpr (EMatch (EFieldAccess (EVar "load") "jlResult") (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Err") (EApp (EVar "loadErrorMessage") (EVar "e")))) (arm (PCon "Ok" (PTuple (PVar "mods") PWild)) () (EApp (EApp (EMethodRef "traverse") (EApp (EVar "loadedFrom") (EFieldAccess (EVar "load") "jlSources"))) (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "path") PWild)) (EBinOp "/=" (EVar "path") (EFieldAccess (EVar "probe") "pbEntry")))) (EVar "mods"))))))))
 (DTypeSig false "loadedFrom" (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyCon "LoadedDecls") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "LoadedModule")))))
 (DFunDef false "loadedFrom" ((PVar "sources") (PTuple (PVar "mid") (PVar "path") (PVar "decls"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "path")) (EVar "sources")) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "the load returned no source for `")) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString "`"))))) (arm (PCon "Some" (PVar "src")) () (EApp (EVar "Ok") (ERecordCreate "LoadedModule" ((fa "lmId" (EVar "mid")) (fa "lmPath" (EVar "path")) (fa "lmSource" (EVar "src")) (fa "lmImports" (EApp (EVar "dedup") (EApp (EVar "useModuleIds") (EVar "decls"))))))))))
 (DTypeSig true "moduleFileKeys" (TyFun (TyCon "PreludeInputs") (TyFun (TyApp (TyCon "List") (TyCon "LoadedModule")) (TyApp (TyCon "List") (TyCon "FileKey")))))

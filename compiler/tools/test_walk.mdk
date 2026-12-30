@@ -19,7 +19,7 @@ import support.timer.{perfEnabled}
 import tools.test_gate.{
   loadFailure, nameGateHead, renderTestReportError, typecheckGateHead
 }
-import tools.test_options.{Report(..), TestOptions}
+import tools.test_options.{Report(..), TestRequest(..)}
 import tools.test_report.{
   countsSep, plainKind, propRowArrow, propRowLead, propertyKind, summaryCounts,
   notRunWords, summaryLead, totalKind
@@ -101,12 +101,10 @@ ancestors path = match lastIndexOf "/" path
     dir :: ancestors dir
   _ => []
 
--- Reconstructs the argv for a per-file CHILD `medaka test` invocation
--- (containment, below) from the already-resolved engine list/case
--- count/filter/seed/report — the knobs `runTestCmd` read from its OWN argv,
--- round-tripped rather than re-parsed by the child.
-testChildArgs : TestOptions -> Report -> Option Int -> String -> List String
-testChildArgs options report seedOpt f =
+-- The arguments of the `medaka test` that tests the one file [f] of a walk.
+testChildArgs : TestRequest -> String -> List String
+testChildArgs request f =
+  let options = request.rqOptions
   testChildWords ()
     ++ [
       f,
@@ -115,37 +113,29 @@ testChildArgs options report seedOpt f =
       "--cases",
       intToString options.cases,
     ]
-    ++ (match report
+    ++ (match request.rqReport
       EveryRow => []
       OmitPlainPasses => ["--quiet"])
     ++ (match options.filter
       Some s => ["--filter", s]
       None => [])
-    ++ (match seedOpt
+    ++ (match request.rqSeed
       Some s => ["--seed", intToString s]
       None => [])
 
--- Fold over an expanded file list, aggregating whether ANY file failed
--- (tests failed, the file itself couldn't be read/parsed, or the child
--- process died). Each file runs `runTest` in its OWN child process — a
--- panic in file 3 of 20 would abort the whole in-process loop, so files
--- 4-20 print nothing (#2589 item 1). Spawning per file means a
--- dead file is contained to its own child result: its stdout up to
--- the crash still prints, it is named as died in the aggregate, and the walk
--- continues. The child is the RUNNING binary (`executablePath ()`), never
--- what `MEDAKA` names: the gate runner exports it for other purposes, and a
--- foreign value would decide every file's verdict.
+-- Tests each of [found], and says whether any failed: a test of it did, it
+-- could not be read or parsed, or its process died.  Each file has a child
+-- process of its own, so a panic in one ends that child alone: what it printed
+-- is shown, it is named as died, and the walk goes on.  The child is this same
+-- binary (`executablePath ()`) and not what `MEDAKA` names, which the gate
+-- runner sets for other purposes.
 export
-testFilesGo : TestOptions ->
-  Report ->
-  String ->
-  Option Int ->
-  List String ->
-  <IO> WalkOutcome
-testFilesGo options report stdlibDir seedOpt found =
+testFilesGo : TestRequest -> String -> List String -> <IO> WalkOutcome
+testFilesGo request stdlibDir found =
+  let options = request.rqOptions
   let (files, faulted) = sayPackageFaults stdlibDir found
   let medaka = executablePath ()
-  let childArgvs = map (testChildArgs options report seedOpt) files
+  let childArgvs = map (testChildArgs request) files
   let jobs = testJobs ()
   let groups = perfRow "test-group" "build" (_ =>
     openGroupWalk medaka options.engines options.filter stdlibDir jobs files)

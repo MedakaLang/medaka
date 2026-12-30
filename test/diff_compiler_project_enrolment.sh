@@ -393,7 +393,7 @@ done
 # test/preflight.sh and run on three throwaway projects: `top` declares `mid`,
 # `mid` declares `base`. A change to `base` must reach all three, and a change
 # to `top` only itself. `medaka gate reach`'s side of the rule is covered by
-# `reachProjects`'s doctests in compiler/tools/gate_cmd.mdk.
+# `reachProjects`'s doctests in compiler/tools/gate_reach.mdk.
 echo
 awk '/^_dep_edges=/ {p=1} /^_corpus_edges=/ {p=0} /^_affected_projects\(\)/ {p=1}
      p {print} p && /^}/ {p=0}' "$ROOT/test/preflight.sh" > "$WORK/depwalk.sh"

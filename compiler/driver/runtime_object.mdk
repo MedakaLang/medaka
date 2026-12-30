@@ -1,0 +1,236 @@
+-- The C runtime as an object: the cache every native link reads, and `--emit-rt-obj`.
+
+import driver.build_report.{BuildReport(..), buildErr}
+import driver.scratch_dir.{makeTempDir, cleanupTempDir}
+import driver.clang_flags.{
+  gcSectionsCflags, detectLto, ltoCflags, probeClang, clangMissingError,
+  clangOptFlag
+}
+import driver.find_libgc.{detectGC, libgcMissingError}
+import driver.build_output.{outputFault, finishedAt}
+import driver.native_abi.{nativeHeaderMatchesAbi, nativeAbiError}
+import support.util.{envOr}
+import string.{trimAscii}
+import io.{runCommandOk}
+import driver.build_vm_runtime.{
+  cachedDigestPath, cachedWhole, recordCached, runtimeDigest, touchEach
+}
+import driver.cc_version.{ccVersionText}
+import support.path.{dirOf, baseOf, cacheRootOf, joinPath}
+
+-- The runtime's object cache.  runtime/medaka_rt.c compiles to the same object for every
+-- program on a machine, and that compile is about half the time of a small build, so the
+-- object is kept.  It is compiled with the flags an inline compile takes (`runtimeFlags`),
+-- and a binary linked from it is the same bytes (test/diff_compiler_rt_obj.sh).  Under
+-- ThinLTO the runtime's code is generated at link time, for what the program reaches, so the
+-- object then saves the front end and the optimizer alone.
+--
+-- The prelude has no such cache.  An object of its own loses the inlining of prelude code
+-- into the program, which makes a binary larger and a small loop several times slower;
+-- MEDAKA_PRELUDE_OBJ (driver/prelude_object.mdk) is for builds whose binaries nobody times.
+--
+-- The key is the compiler's name and version, the whole flag list, and the contents of
+-- medaka_rt.c and of the headers beside it.  The compiler's own source fingerprint is not in
+-- it: the object depends on no `.mdk` file.  What the key does not see: the include search
+-- path of the environment (CPATH, C_INCLUDE_PATH); a system header or libgc upgraded in place
+-- under the same compiler version; and on macOS SDKROOT and MACOSX_DEPLOYMENT_TARGET.
+-- MEDAKA_NO_OBJ_CACHE=1, or removing the directory, is the way out of an object made stale by
+-- one of those.
+--
+-- An entry is compiled into a `mktemp` file inside the cache directory and renamed, so a
+-- racing build sees no entry or a whole one.
+--
+-- No fault of the cache fails a build: each path here ends in "", for which the caller
+-- compiles medaka_rt.c inline, or in a fresh compile over a damaged entry (`cachedWhole`).
+--
+-- MEDAKA_NO_OBJ_CACHE (any non-empty value) turns the cache off, MEDAKA_CACHE_DIR moves it,
+-- and an explicit MEDAKA_RT_OBJ is linked instead of an entry.
+
+-- Where the object cache lives.  "" = no cache (disabled, or no home to put it
+-- in).  Per-USER and shared across projects on purpose: the object is a pure
+-- function of medaka_rt.c, its headers and the clang flags, identical for every
+-- project on the machine, so a per-project `.medaka/` would store N identical copies and
+-- litter user repositories with build droppings for no benefit.
+export
+objCacheDir : Unit -> <IO> String
+objCacheDir _ =
+  if envOr "MEDAKA_NO_OBJ_CACHE" "" /= "" then
+    ""
+  else
+    optionOr
+      ""
+      (cacheRootOf
+        (getEnv "MEDAKA_CACHE_DIR")
+        (getEnv "XDG_CACHE_HOME")
+        (getEnv "HOME"))
+
+-- One compile of the runtime: the C compiler, runtime/medaka_rt.c, and its flags
+-- (`runtimeFlags`).
+public export data RuntimeCompile = RuntimeCompile {
+  rcCc : String,
+  rcSource : String,
+  rcFlags : List String,
+}
+
+-- The flags the runtime is compiled under, wherever it is compiled: at the
+-- optimization level [opt], with libgc's [gcCflags], and as ThinLTO bitcode when the link
+-- takes it.
+export
+runtimeFlags : String -> List String -> Option (List String) -> List String
+runtimeFlags opt gcCflags lto =
+  [opt, "-pthread"] ++ gcSectionsCflags ++ gcCflags ++ ltoCflags lto
+
+-- An unreadable input disables object-cache reuse.  A compiler that cannot
+-- report its version is keyed by its name alone.
+rtObjCacheKey : RuntimeCompile -> <IO> String
+rtObjCacheKey rc =
+  let version = resultOr "" (ccVersionText rc.rcCc)
+  resultOr
+    ""
+    (runtimeDigest (debug (rc.rcCc, version, rc.rcFlags)) (dirOf rc.rcSource) [
+      baseOf rc.rcSource,
+    ])
+
+-- Resolve the cached runtime object, populating the cache on a miss.  Returns
+-- the object path, or "" meaning "no cached object — compile the .c inline".
+export
+cachedRtObj : RuntimeCompile -> <IO> String
+cachedRtObj rc =
+  let dir = objCacheDir ()
+  if dir == "" then
+    ""
+  else
+    let key = rtObjCacheKey rc
+    if key == "" then
+      ""
+    else
+      let objPath = joinPath dir "rt-\{key}.o"
+      let hit = cachedWhole objPath
+      if hit then
+        -- Refresh the entry's mtime on every hit (best-effort; a failed touch
+        -- costs nothing) so `sweepStaleObjCacheEntries` below ages out only
+        -- entries that are genuinely unused, never one this box still hits on
+        -- every build.
+        bestEffort
+          "refreshing the cache entry's mtime; a stale mtime only lets the entry age out early and the next build repopulates it"
+          (touchEach [objPath, cachedDigestPath objPath])
+        objPath
+      else
+        populateRtObj rc dir objPath
+
+-- A miss: compiles the runtime into a `mktemp` file inside the cache directory and renames it
+-- into place.
+populateRtObj : RuntimeCompile -> String -> String -> <IO> String
+populateRtObj rc dir objPath = match runCommand "mkdir" ["-p", dir]
+  -- fail-open-by-design (all 4 arms below): "" on any failure, per
+  -- cachedRtObj's contract above (caller skips the cache entirely and
+  -- compiles medaka_rt.c inline instead).
+
+  -- fail-open-by-design: mkdir failure -> "".
+  Ok (0, _, _) => match runCommand "mktemp" [joinPath dir "rtobj_XXXXXX"]
+    -- fail-open-by-design: mktemp failure -> "".
+    Ok (0, tOut, _) =>
+      let tmpObj = trimAscii tOut
+      if tmpObj == "" then
+        ""
+      else match (runCommand
+        rc.rcCc
+        (rc.rcFlags ++ ["-c", rc.rcSource, "-o", tmpObj]))
+        -- fail-open-by-design: compile failure -> "".
+        Ok (0, _, _) => match runCommand "mv" ["-f", tmpObj, objPath]
+          -- fail-open-by-design: mv failure -> "".
+          Ok (0, _, _) =>
+            -- A population that succeeded is not failed by a sweep of other entries.
+            recordCached objPath
+            sweepStaleObjCacheEntries dir
+            objPath
+          _ =>
+            bestEffort
+              "removing the half-built temp object after a failed mv; a leftover tmp file is harmless"
+              (removeFile tmpObj)
+            ""
+        _ =>
+          bestEffort
+            "removing the half-built temp object after a failed compile; a leftover tmp file is harmless"
+            (removeFile tmpObj)
+          ""
+    _ => ""
+  _ => ""
+
+-- Removes entries no build has read for 30 days: each revision of medaka_rt.c, each compiler
+-- and each flag list leaves an entry behind.
+--
+-- Age is the test, and not a count, because the directory holds entries of several kinds and
+-- sizes.  Every reader refreshes an entry's modification time, so an entry in use is never
+-- removed, and neither is one being written.
+--
+-- Only this cache's own names are removed (`rt-*.o`, the `vm-*.a`, `process-*.a` and
+-- `stdio-*.a` archives of driver/build_vm_runtime.mdk, and the `.sha256` of each), because
+-- MEDAKA_CACHE_DIR may name a directory that holds files medaka did not make.  A new kind of
+-- entry adds its pattern here.
+--
+-- A sweep that fails is ignored: it must not fail a build.
+sweepStaleObjCacheEntries : String -> <IO> Unit
+sweepStaleObjCacheEntries dir =
+  let findArgs = [
+    dir, "-maxdepth", "1", "-type", "f", "(", "-name", "rt-*.o", "-o", "-name",
+    "rt-*.o.sha256", "-o", "-name", "vm-*.a", "-o", "-name", "vm-*.a.sha256",
+    "-o", "-name", "process-*.a", "-o", "-name", "process-*.a.sha256", "-o",
+    "-name", "stdio-*.a", "-o", "-name", "stdio-*.a.sha256", ")", "-mtime",
+    "+30", "-delete"
+  ]
+  match runCommand "find" findArgs
+    Ok _ => ()
+    Err _ => ()
+
+-- The `[perf] rt-obj` row's ops field: which of the three runtime-object paths
+-- this build actually took, so the row is self-explaining in a log.
+export
+rtObjNote : String -> String -> String
+rtObjNote rtObjEnv rtCached =
+  if rtObjEnv /= "" && rtCached == rtObjEnv then
+    "MEDAKA_RT_OBJ (explicit)"
+  else if rtCached == "" then
+    "inline (no cache)"
+  else
+    "cache \{rtCached}"
+
+-- `medaka build --emit-rt-obj <path>`: compiles runtime/medaka_rt.c to an object that a link
+-- may take in place of the source (MEDAKA_RT_OBJ), under the flags the link itself would have
+-- used.  Under `detectLto` the object is ThinLTO bitcode, which `ld -r` cannot merge; a caller
+-- that needs a native object sets MEDAKA_NO_LTO for this command and for the builds that link
+-- it.
+export
+emitRtObj : String -> String -> String -> <IO> Result BuildReport BuildReport
+emitRtObj cc root outObjPath = match outputFault "--emit-rt-obj" outObjPath
+  Some why => buildErr why
+  None =>
+    if not (nativeHeaderMatchesAbi root) then
+      buildErr nativeAbiError
+    else match probeClang cc
+      None => buildErr (clangMissingError cc)
+      Some _ => emitRtObjGo cc root outObjPath
+
+emitRtObjGo : String -> String -> String -> <IO> Result BuildReport BuildReport
+emitRtObjGo cc root outObjPath = match makeTempDir ()
+  Err e =>
+    buildErr
+      "error: could not create a scratch directory for the runtime compile: \{e}"
+  Ok tmpDir =>
+    let res = match detectGC cc (joinPath root "runtime") tmpDir
+      None => buildErr (libgcMissingError ())
+      Some (gcCflags, _gcLibs) =>
+        let optFlag = clangOptFlag ()
+        let rtC = joinPath root "runtime/medaka_rt.c"
+        let ccArgs =
+          made =>
+            runtimeFlags optFlag gcCflags (detectLto cc)
+              ++ ["-c", rtC, "-o", made]
+        finishedAt
+          tmpDir
+          outObjPath
+          (made => match runCommandOk cc (ccArgs made)
+            Err e => Err "error: compiling runtime object failed\n\{e}"
+            Ok _ => Ok "compiled runtime object -> \{outObjPath}")
+    cleanupTempDir tmpDir
+    res

@@ -1,0 +1,113 @@
+-- compiler/ir/trap_sites.mdk - the source site of a `panic` and of an index out of
+-- bounds, passed to the callee as an argument.
+
+import support.symbol_encoding.{encodePair}
+import frontend.ast.{Lit(..), Loc(..), Expr(..), Addr(..), Decl(..), Route(..)}
+import types.route_key.{evMethodRoutesIn}
+import ir.core_ir.{siteSentinelName, LinkedRows(..)}
+import frontend.desugar.{mapProg}
+import types.program_facts.{ProgramFacts(..)}
+import types.expr_loc.{exprStartLoc}
+import types.extern_source.{runtimeExternSymbol}
+import support.ordmap.{
+  OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromPairs, omFromNames
+}
+
+-- ── located `panic` and `xs[i]` (native and wasm backends) ─────────────────────────────
+-- A saturated `panic m` and an `xs[i]` that reads one of the prelude's own
+-- `Index` impls trap inside a body that knows nothing of the caller, so the
+-- caller's site travels in as an argument: `panic m` becomes `panicAt <site> m`
+-- and `xs[i]` the impl's site-carrying twin, `arrayIndexAt <site> xs i`.  The
+-- site is the start of the application, where `medaka run` reports it, as a
+-- `siteSentinelName` literal the emitter packs.  Only a site with a file is
+-- rewritten, so a build whose driver stamps no files lowers as before.  A twin
+-- a linked library defines (a row of [linked]) counts as defined.
+export
+siteTrapCalls : ProgramFacts -> LinkedRows -> List Decl -> List Decl
+siteTrapCalls facts linked prog =
+  let linkedNames = linked.linkedTables.ltArities
+  let twins =
+    indexTwins
+      (omFromNames
+        (filter (n => omHasKey n linkedNames) indexTwinNames)
+        (topFunNames prog omEmpty))
+  mapProg (siteTrapExpr facts twins) prog
+
+siteTrapExpr : ProgramFacts -> OrdMap String -> Expr -> Expr
+siteTrapExpr _ _twins (e@(EApp h m))
+  | isPanicHead h =
+    sitedCall (exprStartLoc e) (EVar (runtimeExternSymbol "panicAt")) [m] e
+siteTrapExpr facts twins (e@(EApp (EApp h a) i)) =
+  match indexTwinOf facts twins h
+    Some twin => sitedCall (exprStartLoc e) (EVar twin) [a, i] e
+    None => e
+siteTrapExpr _ _ e = e
+
+-- `f <site> args…`, or [orig] when [site] names no file. The second clause is
+-- `noDeclLoc`'s span after the driver stamped a file onto it: still no site.
+sitedCall : Loc -> Expr -> List Expr -> Expr -> Expr
+sitedCall (Loc "" _ _ _ _) _ _ orig = orig
+sitedCall (Loc _ 1 0 1 0) _ _ orig = orig
+sitedCall loc fn args _ = applyAll (EApp fn (siteLiteral loc)) args
+
+applyAll : Expr -> List Expr -> Expr
+applyAll f args = fold EApp f args
+
+siteLiteral : Loc -> Expr
+siteLiteral (Loc f line col endLine endCol) = applyAll (EVar siteSentinelName) [
+  ELit (LString f),
+  ELit (LInt line),
+  ELit (LInt col),
+  ELit (LInt endLine),
+  ELit (LInt endCol),
+]
+
+-- The extern, never a local of the name: the mangle spells such a local apart
+-- (`private_mangle.renameLocalName`), and an annotated tree carries its address.
+isPanicHead : Expr -> Bool
+isPanicHead (ELoc _ e) = isPanicHead e
+isPanicHead (EVar "panic") = True
+isPanicHead (ERef "panic" _) = True
+isPanicHead (EVarAt "panic" AGlobal) = True
+isPanicHead _ = False
+
+-- The prelude's `Index` impls, by route key, and the symbol of the twin each
+-- one's body is.  A twin the program does not define (a driver that lowers no
+-- prelude) is left out, so its `xs[i]` keeps the plain method call.
+indexTwins : OrdMap Unit -> OrdMap String
+indexTwins names =
+  omFromPairs
+    (filter ((_, symbol) => omHasKey symbol names) indexTwinTable)
+    omEmpty
+
+indexTwinTable : List (String, String)
+indexTwinTable = [
+  ("core::Index|(Array a) Int a|", encodePair "core" "arrayIndexAt"),
+  ("core::Index|(List a) Int a|", encodePair "core" "listIndexAt"),
+  ("core::Index|String Int Char|", encodePair "core" "stringIndexAt"),
+]
+
+-- The twins' symbols.  A lowering that hands the twin's `$site` argument to a
+-- native callee keeps them out of the inliner, so the sentinel stays a direct
+-- argument of the twin.
+export
+indexTwinNames : List String
+indexTwinNames = map snd indexTwinTable
+
+topFunNames : List Decl -> OrdMap Unit -> OrdMap Unit
+topFunNames [] acc = acc
+topFunNames ((DFunDef _ n _ _ _ _) :: rest) acc =
+  topFunNames rest (omInsert n () acc)
+topFunNames ((DAttrib _ d) :: rest) acc = topFunNames (d :: rest) acc
+topFunNames (_ :: rest) acc = topFunNames rest acc
+
+indexTwinOf : ProgramFacts -> OrdMap String -> Expr -> Option String
+indexTwinOf facts twins x0 = go x0
+  where
+    go (ELoc _ h) = go h
+    go (EMethodAt "index" _ ev) =
+      let evidence = facts.pfEvidence
+      match evMethodRoutesIn evidence ev
+        (_, _, RKey _ key _ _, _, _) => omLookup key twins
+        _ => None
+    go _ = None

@@ -98,7 +98,7 @@ import support.util.{
 -- Rewrite the file, print the formatted text, or only report that it differs.
 -- Only `FmtWrite` mutates; the other two are read-only, which is why the
 -- default is `FmtCheck`.  The flags that select one are parsed by the verb in
--- `compiler/driver/medaka_cli.mdk`.
+-- `compiler/tools/fmt_verb.mdk`.
 public export data FmtMode = FmtWrite | FmtStdout | FmtCheck
 
 -- ── State ─────────────────────────────────────────

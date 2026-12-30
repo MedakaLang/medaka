@@ -8,7 +8,7 @@
 # (names AND contents, via a `while read f; do printf ...; cat "$f"; done` shell
 # loop) and stamps the
 # result into ./medaka through its generated provenance object.
-# compiler/driver/medaka_cli.mdk's
+# compiler/driver/staleness_guard.mdk's
 # `liveSourceFingerprint` REIMPLEMENTS that exact same algorithm (same find/sort,
 # same hash_stream chain) in a one-shot perl one-liner for speed, and compares its
 # live result against the baked value on every `./medaka` invocation
@@ -21,13 +21,13 @@
 # have warned stale / hard-failed under MEDAKA_STRICT — and it was caught only by
 # human review during PR #263, not by any gate. A future edit to either side
 # (the shell loop in build_native_medaka.sh, or the perl one-liner in
-# medaka_cli.mdk) can silently re-break the mirror the same way.
+# staleness_guard.mdk) can silently re-break the mirror the same way.
 #
 # THE INVARIANT THIS GATE ASSERTS (see the STOP-guardrail note below for why it
 # is not a bare "the two hashes are always equal"): on the tree `./medaka` was
 # JUST BUILT FROM, the compiler-only fingerprint baked into that binary
 # (build_native_medaka.sh's src_fingerprint_compiler(), shell/cat-based) MUST
-# equal the live compiler-only fingerprint medaka_cli.mdk's liveSourceFingerprint
+# equal the live compiler-only fingerprint staleness_guard.mdk's liveSourceFingerprint
 # recomputes at runtime (perl-based) over that SAME tree. If the two
 # implementations have drifted apart — different hashing, different file set,
 # different newline handling, whatever — this is the one place that shows up:
@@ -92,7 +92,7 @@ command -v perl >/dev/null 2>&1 || {
 # Exercise the binary's OWN staleness check (checkSourceStaleness / MEDAKA_STRICT=1),
 # on the exact tree it was just built from. This is the parity assertion: the baked
 # value came from build_native_medaka.sh's shell/cat-based src_fingerprint_compiler();
-# the live value is recomputed right now by medaka_cli.mdk's perl-based
+# the live value is recomputed right now by staleness_guard.mdk's perl-based
 # liveSourceFingerprint. If the two implementations disagree, checkSourceStaleness
 # prints the "may be stale" warning and MEDAKA_STRICT=1 turns that into exit 1.
 OUT="$(cd "$ROOT" && MEDAKA_ROOT="$ROOT" MEDAKA_STRICT=1 "$BIN" --version 2>&1)"
@@ -100,14 +100,14 @@ STATUS=$?
 
 if [ "$STATUS" -ne 0 ] || printf '%s\n' "$OUT" | grep -q 'may be stale'; then
   echo "FAIL: fingerprint mirror MISMATCH — build_native_medaka.sh's baked"
-  echo "      src_fingerprint_compiler() and medaka_cli.mdk's liveSourceFingerprint no"
+  echo "      src_fingerprint_compiler() and staleness_guard.mdk's liveSourceFingerprint no"
   echo "      longer agree on the SAME tree. One of the two hand-synced implementations"
   echo "      drifted from the other (issue #267). ./medaka output was:"
   printf '%s\n' "$OUT" | sed 's/^/      | /'
   exit 1
 fi
 
-echo "checked: build_native_medaka.sh's baked compiler-fingerprint == medaka_cli.mdk's"
+echo "checked: build_native_medaka.sh's baked compiler-fingerprint == staleness_guard.mdk's"
 echo "liveSourceFingerprint on $ROOT/compiler — PASS (mirror agrees)."
 
 # ── ARM 2: the FP_FULL import-closure walker vs. the loader's real module graph ──

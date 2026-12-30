@@ -250,28 +250,10 @@ annotateDecl (DProp p n params loc body) =
 annotateDecl (DTest p n loc body) = DTest p n loc (annotateExpr [] body)
 annotateDecl (DLetGroup p binds) =
   DLetGroup p (map (annotateLetBind (map letBindName binds :: [])) binds)
--- #1110: record UPDATE, not re-construction.  A total literal here would have
--- to respell `ifaceOrigin`, and respelling it is how an acquired identity gets
--- silently reset (the `substTyVars` shape #1219 found).
---
--- ⚠️ `ifaceOrigin = _` is DEFENSIVE STYLE, not a correctness requirement, and it
--- is not about identity.  It would be load-bearing if the interpreter's record
--- match discarded the constructor: naming only `methods` — a label `DImpl` ALSO
--- has, with its arm BELOW this one — would send a `DImpl` to this arm under `medaka run`
--- and to the right arm under a built binary, at exit 0 both ways.  That is fixed
--- (#1217/#1462): `matchPat`'s `VRecord` arm in `eval/eval.mdk` now binds and
--- compares the constructor first —
---
---     matchPat (PRec ctor fields _) (VRecord ctor2 recFields)
---       | ctor == ctor2 = matchRecFields fields recFields
---       | otherwise = None
---
--- so a `DImpl` cannot reach this arm regardless of which labels it names.  Naming
--- `ifaceOrigin` still keeps the pattern legible; keep it for that reason.  See
--- `frontend/ast.mdk`'s `Decl` comment for the full statement.
+-- A record update and not a new record, so the interface keeps its origin.
 annotateDecl (d@(DInterface { ifaceOrigin = _, methods })) =
   DInterface { d | methods = map annotateIfaceMethod methods }
--- #1110: record UPDATE, so an acquired interface-occurrence identity survives.
+-- An update again, so the interface occurrence keeps its origin.
 annotateDecl (d@(DImpl { implOrigin = _, methods })) =
   DImpl { d | methods = map annotateImplMethod methods }
 annotateDecl (DAttrib attrs inner) = DAttrib attrs (annotateDecl inner)

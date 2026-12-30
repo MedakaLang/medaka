@@ -9,6 +9,7 @@
 -- loading convention.
 
 import path.{dirname}
+import driver.interface_files.{shippedInputs}
 import tools.lsp.{runServer}
 import driver.version.{medakaVersion}
 
@@ -26,5 +27,5 @@ withFiles runtimePath corePath = match readFile runtimePath
 
 withCore : String -> String -> String -> <IO> Unit
 withCore rsrc stdlibDir corePath = match readFile corePath
-  Ok csrc => runServer rsrc csrc stdlibDir medakaVersion
+  Ok csrc => runServer (shippedInputs stdlibDir rsrc csrc) medakaVersion
   Err msg => ePutStrLn msg

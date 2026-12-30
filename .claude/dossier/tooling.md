@@ -248,7 +248,7 @@ bites hardest on `build` because its interesting output is on stderr, which invi
 ## [D-TWO-ARM] the exeDir mechanism and why it makes a two-worktree comparison sound
 
 `exeDir = dirOf (executablePath ())`, `defaultMedakaRoot = exeDir`, `defaultMedakaEmitter =
-joinPath exeDir "medaka_emitter"` (`compiler/driver/build_cmd.mdk`, the "exe-relative
+joinPath exeDir "medaka_emitter"` (`compiler/driver/install_root.mdk`, the "exe-relative
 install-layout defaults" block); every `<root>/stdlib/...` read goes through `envOr
 "MEDAKA_ROOT" defaultMedakaRoot`. This is what makes a two-worktree comparison sound: a
 base-arm binary invoked on files in a branch worktree still uses base's stdlib and base's

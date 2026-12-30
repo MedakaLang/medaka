@@ -1,0 +1,454 @@
+-- compiler/tools/lint_list_shape.mdk — recursions over a list that are a list
+-- function of the library written by hand, read off a function's clauses.
+
+import frontend.ast.{
+  Arm(..),
+  Decl(..),
+  DoStmt(..),
+  Expr(..),
+  Guard(..),
+  GuardArm(..),
+  Lit(..),
+  Loc,
+  Pat(..),
+}
+import list.{findIndex, indexed, partition, zip}
+import support.util.{listLen}
+import tools.lint_shared.{
+  isFalseLit,
+  isTrueLit,
+  andThenEtaFn,
+  appSpineOf,
+  isEVarNamed,
+  mentionsVar,
+  paramNameOf,
+  unwrapLoc,
+}
+
+-- A top-level function: its clauses in source order, and where the first one is.
+public export data Function = Function {
+  name : String,
+  loc : Option Loc,
+  clauses : List (List Pat, Expr),
+}
+
+-- The functions a file defines. The clauses of one function stand side by side.
+export
+functionsOf : List (Decl, Option Loc) -> List Function
+functionsOf decls = foldRight addClause [] decls
+
+addClause : (Decl, Option Loc) -> List Function -> List Function
+addClause (DAttrib _ d, loc) later = addClause (d, loc) later
+addClause (DFunDef _ name ps body _ _, loc) (f :: rest)
+  | f.name == name =
+    { f | loc = loc, clauses = (ps, body) :: f.clauses } :: rest
+addClause (DFunDef _ name ps body _ _, loc) later =
+  Function { name = name, loc = loc, clauses = [(ps, body)] } :: later
+addClause _ later = later
+
+-- A function written as TWO list clauses whose cons clause is exactly a
+-- per-element transform consed onto the recursive call — a hand-written `map`:
+--   f []        = []
+--   f (x :: xs) = g x :: f xs        →  map g
+-- `rule-match-to-map` cannot see this shape: it recognizes a single-expression
+-- `match` body, never clause-form recursion, so the two rules are disjoint.
+--
+-- The whole rule is its precision.  A lint has no types (raw pre-desugar AST),
+-- so every condition below is a LITERAL identity check on the clause's own
+-- bound variables; anything that merely looks similar is rejected rather than
+-- coerced into a match:
+--   (1) EXACTLY two clauses of equal arity, and EXACTLY one parameter position
+--       where one clause has the literal `[]` pattern and the other has
+--       `(x :: xs)` with BOTH sides plain variables.  A nested cons
+--       (`(a :: b :: rest)`), an as-pattern, or a wildcard nil (`f _ = []`)
+--       fails here — the last would also change which inputs the clause covers.
+--   (2) every OTHER parameter of the cons clause is a plain variable, and the
+--       recursive call passes those variables back VERBATIM, in order, with the
+--       tail variable in the list position.  This is what excludes an
+--       accumulator fold: an accumulator changes per clause, so its argument is
+--       not the bare parameter variable.
+--   (3) the nil clause's body is literally `[]` (`EListLit []`), so the base
+--       case contributes nothing.
+--   (4) the cons body is a top-level `::` whose tail is the recursive call and
+--       whose head is `g x` — `x` as the SOLE FINAL argument of an application
+--       spine, with `x` mentioned nowhere else in it (`andThenEtaFn`, shared
+--       with the andthen-pure-map rewrite).  A field read (`x.name :: f xs`), a
+--       recomputation (`g x x :: f xs`) and a bare passthrough (`x :: f xs`,
+--       which is a copy, not a map) all fail this.  So does a combinator over
+--       adjacent elements (`a < b && strictlyAscending (b :: rest)`) — it has no
+--       cons in the result at all, and fails (1) besides.
+--   (5) neither the function's own name nor the tail variable may appear in the
+--       transform: a second recursive use is a tree/zip recursion, not a map.
+-- A body carrying guards, a `where`, or a `let` is not an `EBinOp "::"` node at
+-- all, so it never reaches (4).
+--
+-- A definition literally named `map` is skipped: "rewrite as `map g`" is not
+-- advice one can act on inside `map`'s own definition.
+
+-- `(x :: xs)` with both sides plain binders.  Anything deeper is rejected.
+consPatVars : Pat -> Option (String, String)
+consPatVars (PCons (PVar h _ _) (PVar t _ _)) = Some (h, t)
+consPatVars _ = None
+
+-- the literal `[]` pattern (NOT a wildcard, NOT a bare variable)
+isNilPat : Pat -> Bool
+isNilPat (PList []) = True
+isNilPat _ = False
+
+-- the literal `[]` expression
+isNilBody : Expr -> Bool
+isNilBody e = match unwrapLoc e
+  EListLit [] => True
+  _ => False
+
+-- every pattern is a plain binder; the names, in order
+plainVarNames : List Pat -> Option (List String)
+plainVarNames [] = Some []
+plainVarNames (p :: ps) = do
+  n <- paramNameOf p
+  map (n :: _) (plainVarNames ps)
+
+-- Line the nil clause's parameters up against the cons clause's and find the ONE
+-- list position: nil side literally `[]`, cons side `(x :: xs)`.  Returns the
+-- head binder, the tail binder, and the argument names the recursive call must
+-- carry (each non-list parameter verbatim, the tail binder in the list slot).
+-- Every parameter before the split must already be a plain binder, and
+-- `plainVarNames` rejects a SECOND cons position after it, so "exactly one" is
+-- enforced without a separate scan.
+consSplit : List Pat -> List Pat -> Option (String, String, List String)
+consSplit [] [] = None
+consSplit (np :: nps) (cp :: cps) = match consPatVars cp
+  Some (h, t) =>
+    if isNilPat np then
+      map (rest => (h, t, t :: rest)) (plainVarNames cps)
+    else
+      None
+  None => do
+    v <- paramNameOf cp
+    map ((h, t, rest) => (h, t, v :: rest)) (consSplit nps cps)
+consSplit _ _ = None
+
+-- the recursive call's arguments are exactly these variable references, in order
+argsAreVars : List String -> List Expr -> Bool
+argsAreVars [] [] = True
+argsAreVars (n :: ns) (a :: rest) = isEVarNamed n a && argsAreVars ns rest
+argsAreVars _ _ = False
+
+recursiveCallOn : String -> List String -> Expr -> Bool
+recursiveCallOn name expected e =
+  let (hd, args) = appSpineOf e
+  isEVarNamed name hd && argsAreVars expected args
+
+-- cons clause body `g x :: f xs …` → `Some g` (conditions 4 and 5).
+clauseMapTransform : String ->
+  String ->
+  String ->
+  List String ->
+  Expr ->
+  Option Expr
+clauseMapTransform name headV tailV expected body = match unwrapLoc body
+  EBinOp op lhs rhs _ if op == "::" && recursiveCallOn name expected rhs => do
+    g <- andThenEtaFn headV lhs
+    if mentionsVar name g || mentionsVar tailV g then None else Some g
+  _ => None
+
+-- one ORDERED attempt: `nil` is the candidate base clause, the cons clause the step.
+clauseMapPair : String -> (List Pat, Expr) -> (List Pat, Expr) -> Option Expr
+clauseMapPair name (nilPs, nilBody) (consPs, consBody) =
+  if not (isNilBody nilBody) || listLen nilPs /= listLen consPs then
+    None
+  else do
+    (headV, tailV, expected) <- consSplit nilPs consPs
+    clauseMapTransform name headV tailV expected consBody
+
+-- the transform this definition maps with, if it is a clause-form map.
+-- Clause order is either way round.
+export
+clauseMapFnOf : Function -> Option Expr
+clauseMapFnOf (Function { name = "map", ... }) = None
+clauseMapFnOf (Function { name, clauses, ... }) = match clauses
+  [a, b] => match clauseMapPair name a b
+    Some g => Some g
+    None => clauseMapPair name b a
+  _ => None
+
+-- ── the other library functions ─────────────────────────────────────────────
+
+-- A step clause of a loop over one list: the element, the tail, and the arguments
+-- the self-call hands on when nothing but the list changes.
+data Loop = Loop {
+  self : String,
+  element : Pat,
+  tail : String,
+  handedOn : List String,
+}
+
+-- What one step returns, once the branches it takes are told apart.
+data Outcome =
+  -- the self-call with the arguments handed on
+  | PassOn
+  -- any other expression, which mentions neither the function nor the tail
+  | Give Expr
+  -- `e :: self-call`, `e ++ self-call`, …: an operator over both
+  | Combine String Expr
+
+-- The library function a recursion over a list is, by the name a caller writes;
+-- `None` for any other function and for the ones `clauseMapFnOf` finds.  The function
+-- has two clauses: one for the empty list, which is `[]` or a wildcard after the step,
+-- and one for `x :: xs`.
+export
+libraryLoopOf : Function -> Option String
+libraryLoopOf f = match f.clauses
+  [a, b] => match loopName f.name True a b
+    None => match loopName f.name False b a
+      None => None
+      found => unlessClauseMap found
+    found => unlessClauseMap found
+  [_, _, _] => zipName f.name f.clauses
+  _ => None
+  where
+    unlessClauseMap found = if isSome (clauseMapFnOf f) then None else found
+
+-- `baseFirst` says that `base` is the first clause, where a wildcard in the list's
+-- place would take every list.
+loopName : String ->
+  Bool ->
+  (List Pat, Expr) ->
+  (List Pat, Expr) ->
+  Option String
+loopName name baseFirst (basePs, base) (stepPs, step) =
+  if length basePs /= length stepPs then
+    None
+  else match loopOf name baseFirst basePs stepPs
+    None =>
+      if baseFirst then None else zipName name [(stepPs, step), (basePs, base)]
+    Some loop => match foldName loop basePs base step
+      Some found => Some found
+      None => shapeName loop base step
+
+loopOf : String -> Bool -> List Pat -> List Pat -> Option Loop
+loopOf name baseFirst basePs stepPs =
+  match filter isConsPair (zip basePs stepPs)
+    [(basePat, PCons x (PVar xs _ _))] if takesEveryElement x
+      && endsLoop baseFirst basePat => do
+      handedOn <- traverse argumentName stepPs
+      Some Loop { self = name, element = x, tail = xs, handedOn = handedOn }
+    _ => None
+
+isConsPair : (Pat, Pat) -> Bool
+isConsPair (_, PCons _ _) = True
+isConsPair _ = False
+
+argumentName : Pat -> Option String
+argumentName (PCons _ (PVar xs _ _)) = Some xs
+argumentName p = paramNameOf p
+
+endsLoop : Bool -> Pat -> Bool
+endsLoop baseFirst p = isNilPat p || not baseFirst && isAnyPat p
+
+isAnyPat : Pat -> Bool
+isAnyPat (PWild | PVar _ _ _) = True
+isAnyPat _ = False
+
+-- A pattern no element fails to match, as far as the text says.
+takesEveryElement : Pat -> Bool
+takesEveryElement (PWild | PVar _ _ _) = True
+takesEveryElement (PTuple ps) = all takesEveryElement ps
+takesEveryElement (PLoc _ p | PAnn p _ | PAs _ _ _ p) = takesEveryElement p
+takesEveryElement (PLit _ | PCon _ _ _ | PCons _ _ | PList _ | POr _ | PRng _ _ _ | PRec _ _ _ _) =
+  False
+
+-- ── folds ───────────────────────────────────────────────────────────────────
+
+-- `f acc [] = acc` with a step that is one self-call, whose accumulator is new and
+-- whose other arguments are handed on.
+foldName : Loop -> List Pat -> Expr -> Expr -> Option String
+foldName loop basePs base step = do
+  acc <- accumulatorAt base basePs
+  args <- selfArgs loop step
+  let changed =
+    filter
+      ((_, (name, arg)) => not (isEVarNamed name arg))
+      (indexed (zip loop.handedOn args))
+  match changed
+    [(i, (name, arg))] if i == acc
+      && not (mentionsLoop loop arg) =>
+      Some (if isConsOnto loop.element name arg then "reverse" else "fold")
+    _ => None
+
+-- The place of the parameter the base clause returns.
+accumulatorAt : Expr -> List Pat -> Option Int
+accumulatorAt base ps = match unwrapLoc base
+  EVar v => findIndex (p => paramNameOf p == Some v) ps
+  _ => None
+
+selfArgs : Loop -> Expr -> Option (List Expr)
+selfArgs loop e =
+  let (hd, args) = appSpineOf e
+  if isEVarNamed loop.self hd && length args == length loop.handedOn then
+    Some args
+  else
+    None
+
+-- `x :: acc` for the element itself.
+isConsOnto : Pat -> String -> Expr -> Bool
+isConsOnto element acc e = match unwrapLoc e
+  EBinOp "::" x rest _ => isElement element x && isEVarNamed acc rest
+  _ => False
+
+-- ── recursions that build their result on the way back ───────────────────────
+
+shapeName : Loop -> Expr -> Expr -> Option String
+shapeName loop base step = do
+  outcomes <- outcomesOf loop step
+  let isFalse = isFalseLit base
+  let isTrue = isTrueLit base
+  match (unwrapLoc base, outcomes)
+    (EListLit [], [Combine "::" _]) => Some "map"
+    (EListLit [], [Combine "++" _]) => Some "flatMap"
+    (EListLit [], [Combine "::" e, PassOn] | [PassOn, Combine "::" e]) =>
+      Some (if isElement loop.element e then "filter" else "filterMap")
+    (EVar "None", [Give e, PassOn] | [PassOn, Give e]) => foundName loop step e
+    (_, [Combine "||" e]) if isFalse =>
+      Some (if comparesWith loop.element e then "elem" else "any")
+    (_, [Give t, PassOn] | [PassOn, Give t]) if isFalse
+      && isTrueLit t => Some (if testsWith loop step then "elem" else "any")
+    (_, [Combine "&&" _]) if isTrue => Some "all"
+    (_, [Give f, PassOn] | [PassOn, Give f]) if isTrue && isFalseLit f =>
+      Some "all"
+    (ELit LUnit, [Combine ";" _]) => Some "each"
+    (ELit (LString ""), [Combine "++" _]) => Some "foldMap"
+    (ENumLit 0 _ _, [Combine "+" e]) => Some (if isOne e then
+      "length"
+    else if isOneOrZero e then
+      "count"
+    else
+      "sum")
+    (ENumLit 0 _ _, [Combine "+" e, PassOn] | [PassOn, Combine "+" e]) if isOne
+      e => Some "count"
+    _ => None
+
+-- What a search that returns `e` for its first hit is.
+foundName : Loop -> Expr -> Expr -> Option String
+foundName loop step e = match (loop.element, unwrapLoc e)
+  (element, EApp some found) if isEVarNamed "Some" some =>
+    if isElement element found then
+      Some "find"
+    else match element
+      PTuple [key, value] if testsWith Loop { loop | element = key } step
+        && isElement value found => Some "lookup"
+      _ => Some "findMap"
+  _ => None
+
+-- Whether the step branches on the element being equal to some value.
+testsWith : Loop -> Expr -> Bool
+testsWith loop step = match unwrapLoc step
+  EIf c _ _ => comparesWith loop.element c
+  EGuards ((GuardArm [GBool c] _) :: _) => comparesWith loop.element c
+  _ => False
+
+-- `x == v`, or `v == x`, for the element itself.
+comparesWith : Pat -> Expr -> Bool
+comparesWith element e = match unwrapLoc e
+  EBinOp "==" l r _ => isElement element l || isElement element r
+  _ => False
+
+-- The element as its pattern names it, a tuple put together again included.
+isElement : Pat -> Expr -> Bool
+isElement p e = match (p, unwrapLoc e)
+  (PVar x _ _, EVar v) => x == v
+  (PTuple ps, ETuple es) =>
+    length ps == length es && all (uncurry isElement) (zip ps es)
+  _ => False
+
+isOneOrZero : Expr -> Bool
+isOneOrZero e = match unwrapLoc e
+  EIf _ a b => isOne a && isZero b || isZero a && isOne b
+  _ => False
+
+isZero : Expr -> Bool
+isZero e = match unwrapLoc e
+  ENumLit 0 _ _ => True
+  _ => False
+
+isOne : Expr -> Bool
+isOne e = match unwrapLoc e
+  ENumLit 1 _ _ => True
+  _ => False
+
+-- What the step returns in each of its branches, at most two; `None` when some
+-- branch is of another form.
+outcomesOf : Loop -> Expr -> Option (List Outcome)
+outcomesOf loop step = match branchesOf loop step
+  Some [a, b] => traverse (outcomeOf loop) [a, b]
+  _ => map (o => [o]) (outcomeOf loop step)
+
+branchesOf : Loop -> Expr -> Option (List Expr)
+branchesOf loop e = match unwrapLoc e
+  EIf c a b if not (mentionsLoop loop c) => Some [a, b]
+  EGuards [GuardArm [GBool c] a, GuardArm [GBool other] b] if not
+      (mentionsLoop loop c)
+    && isOtherwise other => Some [a, b]
+  EMatch scrut [Arm _ [] a, Arm _ [] b] if not
+    (mentionsLoop loop scrut) => Some [a, b]
+  _ => None
+
+isOtherwise : Expr -> Bool
+isOtherwise e = isEVarNamed "otherwise" e || isTrueLit e
+
+outcomeOf : Loop -> Expr -> Option Outcome
+outcomeOf loop e = match unwrapLoc e
+  EBinOp op l r _ if elem op ["::", "++", "||", "&&", "+"] => combined op l r
+  EBlock [DoExpr first, DoExpr rest] => combined ";" first rest
+  EBlock [DoLet _ _ PWild first _, DoExpr rest] => combined ";" first rest
+  ELet _ _ PWild first rest => combined ";" first rest
+  _ => match (continues loop e, mentionsLoop loop e)
+    (True, _) => Some PassOn
+    (_, False) => Some (Give e)
+    _ => None
+  where
+    combined op l r
+      | continues loop r && not (mentionsLoop loop l) = Some (Combine op l)
+      | op == "+" && continues loop l && not (mentionsLoop loop r) =
+        Some (Combine op r)
+      | not (mentionsLoop loop l || mentionsLoop loop r) = Some (Give e)
+      | otherwise = None
+
+continues : Loop -> Expr -> Bool
+continues loop e = recursiveCallOn loop.self loop.handedOn e
+
+mentionsLoop : Loop -> Expr -> Bool
+mentionsLoop loop e = mentionsVar loop.self e || mentionsVar loop.tail e
+
+-- ── two lists in step ────────────────────────────────────────────────────────
+
+-- `f (x :: xs) (y :: ys) = e :: f xs ys`, and `[]` in every other clause.
+zipName : String -> List (List Pat, Expr) -> Option String
+zipName name clauses = match partition (isZipStep << fst) clauses
+  ([(ps, step)], bases) if all (isNilBody << snd) bases => do
+    handedOn <- traverse argumentName ps
+    let tails = filterMap consTailName ps
+    match unwrapLoc step
+      EBinOp "::" e rest _ if recursiveCallOn name handedOn rest
+        && not (any (v => mentionsVar v e) (name :: tails)) =>
+        Some (if isPairOf ps e then "zip" else "zipWith")
+      _ => None
+  _ => None
+
+isZipStep : List Pat -> Bool
+isZipStep ps = match filterMap consHead ps
+  [x, y] => takesEveryElement x && takesEveryElement y
+  _ => False
+
+consHead : Pat -> Option Pat
+consHead (PCons x _) = Some x
+consHead _ = None
+
+consTailName : Pat -> Option String
+consTailName (PCons _ (PVar xs _ _)) = Some xs
+consTailName _ = None
+
+isPairOf : List Pat -> Expr -> Bool
+isPairOf ps e = match (filterMap consHead ps, unwrapLoc e)
+  ([x, y], ETuple [a, b]) => isElement x a && isElement y b
+  _ => False

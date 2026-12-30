@@ -1,6 +1,6 @@
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
 -- graph-run counter: head inspection, variable ids (including the live tail ids of effect variables), substitution, one-way matching and overlap, the
--- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`, `schemeBodyOf`,
+-- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`,
 -- `schemeAuthIds`), and the signature-slot and obligation-argument readings of a `Mono`
 -- (`unrigidSig`, `abstractSlotIds`, `declaredOblArgOk`, `oblArgKey`).
 --
@@ -693,41 +693,20 @@ boundTyvarIds boundIds (d :: rest) = match normalize d
 -- passed here must be in `frontend/resolve.mdk`'s `primitiveTypes`; the gate
 -- pins that.
 --
--- why that membership is enough — and it is NOT "the `Ty` layer answers from the same
--- list", which is what this comment said first and is false.  The `Ty` layer answers
--- from the module scope (`frontend/name_scope.mdk`), whose ladder puts the builtin
--- names (`builtinNames`' `bnTypes`) on the LOWEST rung — so membership alone would not
--- stop an own/prelude/import rung from overriding a name this mint still calls builtin.
--- What actually closes it is that `primitiveTypes` is ALSO refused as a type name:
--- `duplicateErrors`' `reservedClashes "built-in type" primitiveTypes` (in every
--- module, `stdlib/core.mdk` included), so none can
--- declare a TYPE of that name.  `data List a = …`, `data Int = Foo`, `data Ref a = …`
--- each give "'<N>' is a built-in type".  The higher rungs are therefore empty at these
--- names: the prelude rung answers core's declarations ahead of the builtin names, and
--- the two are disjoint today.
---
--- "A TYPE of that name" is the load-bearing narrowing, and it needs a SECOND
--- leg.  `primitiveTypes` is refused only as a TYPE name, not as an interface's — so an
--- `interface Int a where …` is ACCEPTED (measured: exit 0, no diagnostic).  It
--- cannot reach this key anyway, because an interface occurrence asks the scope in
--- the interface namespace (`NsIface`) while the builtin names are type names, and
--- the two namespaces are disjoint by construction.  In-tree witness:
--- `test/references_fixtures/iface_ty_collide/`.
---
--- so the property is conditional on that rejection.  Relax duplicate-type rejection —
--- say, a future prelude `data List` — and an occurrence of `List` carries
--- `OriginModule "core"` while this mint still hands out `OriginBuiltin`.  The gate
--- stays GREEN, because it checks MEMBERSHIP, not AGREEMENT.  Whoever relaxes it owes
--- this site.
+-- That is enough because resolve also refuses each of those names as a declared type
+-- (`reservedClashes`), in every module and in `stdlib/core.mdk`.  An occurrence therefore
+-- finds none of them on a rung of the module scope above the builtin names, and carries
+-- `OriginBuiltin` as this does.  An interface may take one of the names, but it lives in
+-- another namespace (`NsIface`).  The gate checks membership and not agreement: to let
+-- the prelude declare one of these types is to change this mint too.
 export
 tconBuiltin : String -> Mono
 tconBuiltin n = TCon n OriginBuiltin
 
 -- The builtin unsaturated tuple head (`__tupleN__`).  `OriginBuiltin` for the
 -- same reason and by the same authority as the parser's own
--- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parser.mdk:2132`) — the tuple
+-- `tyConBuiltin (tupleCtorTyName n)` (`frontend/parse_types.mdk`) — the tuple
 -- heads sit beside `primitiveTypes` in resolve's `builtinNames`.
-export
 tconTupleHead : Int -> Mono
 tconTupleHead n = TCon (tupleHeadTagTc n) OriginBuiltin
 
@@ -1104,7 +1083,6 @@ substMono gctx subst esub asub t0 = go t0
       TQual inner q => TQual (go inner) (substAuth asub q)
       TAuth q => TAuth (substAuth asub q)
 
-export
 stripEff : Ty -> Ty
 stripEff (TyEffect _ _ t) = t
 stripEff t = t
@@ -1335,12 +1313,6 @@ monoHasArrow t = match normalize t
   TApp a b => monoHasArrow a || monoHasArrow b
   TVar _ | TCon _ _ | TRigid _ | TEff _ | TQual _ _ | TAuth _ => False
 
-export
-monoIsTyvarId : Mono -> Int -> Bool
-monoIsTyvarId m id = match normalize m
-  TVar cell => tyvarId cell == id
-  _ => False
-
 -- the head type name of the scrutinee, for the matrix's column-0 oracle: a
 -- TCon/TApp head gives the type name; a tuple has no TCon head, so it maps to a
 -- synthetic per-arity tuple type (mirrors the reference's col0_type).
@@ -1470,7 +1442,6 @@ groupArgUnboundIds members =
 -- Those of [ids], each the variable of some member's type, that every member's type
 -- mentions.  A group's members take one dictionary prefix, so a member whose own type
 -- lacks a variable has no caller that could supply a dictionary at it.
-export
 idsInEveryMember : List Mono -> List Int -> List Int
 idsInEveryMember ([] | [_]) ids = ids
 idsInEveryMember members ids = fold keepIdsIn (dedupI ids) members
@@ -1514,11 +1485,6 @@ patVarsTc = patBoundNames
 export
 patVarsListTc : List Pat -> List String
 patVarsListTc ps = flatMap patVarsTc ps
-
-export
-nthMono : Int -> List Mono -> Option Mono
-nthMono _ [] = None
-nthMono k (x :: rest) = if k <= 0 then Some x else nthMono (k - 1) rest
 
 -- impls_overlap: do two impl head-arg lists share a common instance?  Every
 -- TVar (fresh per impl, so distinct ids) is a unification wildcard with a shared
@@ -1569,16 +1535,8 @@ cohGoR subst t (TVar c2) = cohBind subst (tyvarId c2) t
 -- conflict is no longer reported between `impl C a.T` and `impl C b.T` — which
 -- is the correct answer: they are different types.
 cohGoR _ (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
--- #1110: name equality, exactly as the shared `TCon` arm gave, for the
--- cross-population pairs ONLY — A-2.10 deliberately left these two alone.  A
--- `TRigid` carries no origin at all, so routing them through `sameTyConHead`
--- would compute "no conflict" and answer the same thing; that preserved forgery
--- is §8 I6.2(b), a different clause.  not separately probed — armed
--- because the pre-split `TCon` arm answered these pairings with the same
--- `a == b`, and a rigid and a real head CAN share the name `__tupleN__` (see
--- `Mono.TRigid`).  Whether a coherence sweep can actually be reached with such a
--- pair is unmeasured; the arm is answer-preserving either way.  Measured
--- instances of the same forgery are `unifyN` and `matchStep`.
+-- A rigid carries no origin, so these compare names.  A rigid and a constructor share a
+-- name only for `__tupleN__` (`Mono.TRigid`).
 cohGoR _ (TRigid a) (TRigid b) = a == b
 cohGoR _ (TCon a _) (TRigid b) = a == b
 cohGoR _ (TRigid a) (TCon b _) = a == b
@@ -1650,11 +1608,7 @@ cohEqMono a b = cohEqR (normalize a) (normalize b)
 cohEqR : Mono -> Mono -> Bool
 cohEqR (TVar c1) (TVar c2) = tyvarId c1 == tyvarId c2
 cohEqR (TCon a oa) (TCon b ob) = sameTyConHead a oa b ob
--- #1110: same shape as the `cohGoR` arms — name equality on the cross-population
--- pairings, which A-2.10 left alone for the reason given there.
--- Cross-population pairs not separately probed; armed because the pre-split `TCon`
--- arm answered them.  Reached from `matchStep`'s consistency check, so it is not
--- independent of the measured `matchStep` case.  See `Mono.TRigid`.
+-- As the same arms of `cohGoR`.
 cohEqR (TRigid a) (TRigid b) = a == b
 cohEqR (TCon a _) (TRigid b) = a == b
 cohEqR (TRigid a) (TCon b _) = a == b
@@ -1824,10 +1778,8 @@ cohPpEach ctx cnt ms = map (ppGo ctx cnt 0) ms
 -- [generals]?  Only the GENERAL side's TyVars act as wildcards; the SPECIFIC side's
 -- are rigid and match only the same name.
 --
--- n=1 reduction is ALGEBRAIC, not a fixture claim: a KeyEntry's `itys` for a
--- single-param impl is exactly `[hty]` (keyEntryOfRow destructures `tys` as `headTy::_`
--- and stores the SAME `tys` as itys),
--- and `zipL [g] [s] == [(g, s)]`, so
+-- n=1 reduction is ALGEBRAIC, not a fixture claim: a single-param impl's head vector
+-- has one type, and `zipL [g] [s] == [(g, s)]`, so
 --     tySubsumesV [g] [s] == matchOneSided tyStep eqStr tyStructEq [(g, s)] []
 -- which is the REMOVED `tySubsumes g s` body term for term.  Every single-param
 -- decision is therefore unchanged by construction, not by fixture census.  A length
@@ -1864,7 +1816,6 @@ tyStrictlyMoreSpecificV a b = tySubsumesV b a && not (tySubsumesV a b)
 -- identity (`sameTyConHead`), the rule the use site's `matchStep` and coherence's
 -- `cohStep` apply, so a module-local type never matches an imported type it shares a
 -- spelling with.
-export
 tyStep : Ty -> Ty -> MStep String Ty Ty
 tyStep (TyVar gn) _ = MVar gn
 tyStep (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
@@ -1888,7 +1839,6 @@ tyStep (TyAuth _ _) _ = MOk
 tyStep (TyNamed _ t1 _) s = MKids [(t1, stripTyWrap s)]
 tyStep (TyQual t1 _ _) s = MKids [(t1, stripTyWrap s)]
 
-export
 stripTyWrap : Ty -> Ty
 stripTyWrap (TyEffect _ _ t) = stripTyWrap t
 stripTyWrap (TyConstrained _ t) = stripTyWrap t
@@ -1899,7 +1849,6 @@ stripTyWrap t = t
 -- structural equality of two AST type patterns (rigid; TyVar names must match, type
 -- constructors compare by identity as in `tyStep`).  Rows and authority
 -- terms are transparent here as in `tyStep`, so two bare rows are equal.
-export
 tyStructEq : Ty -> Ty -> Bool
 tyStructEq (TyCon { tyConName = a, tyConOrigin = oa }) (TyCon { tyConName = b, tyConOrigin = ob }) =
   sameTyConHead a oa b ob
@@ -1971,13 +1920,9 @@ headTySpineNode : Ty -> Ty
 headTySpineNode (TyApp a _) = headTySpineNode a
 headTySpineNode t = t
 
--- the head type constructor of an (unelaborated) AST type, as the IMPL-SIDE
--- dispatch key — Stage A-2 unit A-2.2 (#1111).  The result was `Option String`
--- until this unit, which threw away the `tyConOrigin` Stage A-1 put on the very
--- node this matches; `HeadKey` (`types/registry.mdk`) carries it, and its
--- doc-comment derives why `None` had to keep meaning exactly what it meant
--- before ("no head type constructor at all") rather than absorbing "a head with
--- no identity yet".
+-- The head type constructor of a written type, as the key of the impl side of dispatch.
+-- `None` means that the type has no head constructor, never that a head has no identity
+-- yet (`HeadKey`, `types/registry.mdk`).
 --
 -- `TyTuple` is the one arm with no node to read an origin off: the head it
 -- names is the synthetic `__tupleN__` tag, which the LANGUAGE provides.
@@ -1987,22 +1932,12 @@ headTySpineNode t = t
 -- keeps the impl side and the goal side agreeing on tuple heads, the invariant
 -- the `ImplUniverse` comment above already relies on.
 --
--- THE `TyFun` ARM IS #1617's FIX, and `OriginBuiltin` is the same answer by
--- the same authority as `TyTuple`'s: the arrow constructor is provided by the
--- LANGUAGE, not by a declaration.  Before it, two arrow-headed impls of one
--- interface both fell through to `None`, landed in the headless bucket, and —
--- because `goalHeadCon` answered `None` too — `ieSelectRowByMethod` selected
--- NOTHING, so the site was stamped `RNone` and the emitter fell back to arg-tag
--- dispatch over a receiver (a closure) that carries no cell tag.  See
--- `route_key.funHeadTag` for why ONE tag is enough here where tuples needed one
--- per arity.
+-- `TyFun` gets `OriginBuiltin` for the same reason.  Without a key for it, a goal at an
+-- arrow type would select no impl, and the emitter would dispatch on the tag of a closure,
+-- which has none.  `route_key.funHeadTag` says why one tag is enough.
 --
--- #1630 added no arm here, and that is the point.  A constrained head is not
--- a new KIND of head — `Eq a => Int` is an `Int` head behind a wrapper — so the
--- fix is a peel on `headTyNode`, and every arm below classifies the peeled node
--- unchanged.  If you are tempted to add a `TyConstrained` arm here, the shape
--- you want is already handled; adding one would only let this projection and
--- its name-only sibling disagree about which node they classify.
+-- A constrained head is no kind of its own (`Eq a => Int` is an `Int` head behind a
+-- wrapper): `headTyNode` peels it, for this and for its name-only sibling.
 export
 headTyconTy : Ty -> Option HeadKey
 headTyconTy t = match headTyNode t
@@ -2021,7 +1956,6 @@ mergeSubstPreferConcrete acc [] = acc
 mergeSubstPreferConcrete acc ((k, v) :: rest) =
   mergeSubstPreferConcrete (mergeOne acc k v) rest
 
-export
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeOne xs0 k v = go xs0
   where
@@ -2046,7 +1980,7 @@ preferConcrete a b = match headTyconMono a
 -- a↦Int, a↦Bool fails matchEqMono ⇒ None (no false match); a CONSISTENT non-linear
 -- head (`Get (Box Int) Int`, a↦Int twice) still matches (the live canary in
 -- test/eval_typed_fixtures/return_only_param_dispatch.mdk).  The recovered subst
--- is consumed only by key-lookup (fromAstType / paramMonoOf), so dropping the
+-- is consumed only by key-lookup (fromAstTypeE / paramMonoOf), so dropping the
 -- redundant duplicate binding is byte-identical for every previously-accepted
 -- match.
 export
@@ -2098,15 +2032,14 @@ matchStep (TyVar n) _ = MVar n
 matchStep (TyCon { tyConName = n, tyConOrigin = o }) m = match peelQual m
   -- The IMPL-HEAD-vs-GOAL match reads identity too, by the same
   -- `sameTyConHead` rule `unifyN` uses.  This is the dispatch half: `impl C a.T`
-  -- no longer matches a goal whose head is `b.T`.  It does NOT make dispatch
-  -- identity-KEYED — `ImplBuckets`/`obUniv*` are still spelling-keyed (#1274,
-  -- `dispHeadTab`); this narrows the candidates a bucket's scan accepts, which
-  -- is why the two can be landed in either order.
+  -- no longer matches a goal whose head is `b.T`.  The head
+  -- buckets stay keyed by spelling (#1274, `dispHeadTab`); this narrows the rows a
+  -- bucket's scan accepts.
   TCon n2 o2 => if sameTyConHead n o n2 o2 then MOk else MFail
   -- #1110 ANSWER-PRESERVING, and it really does fire — the twin of `tupleSpine`'s
   -- rigid arm.  A real head is uppercase-initial OR one of the four reserved
-  -- `__tupleN__` tags (`tupleCtorTyName`, `compiler/frontend/parser.mdk:2137-2141`,
-  -- minted via `tyConBuiltin` at `:2131`), and `__tupleN__` is ALSO a legal rigid
+  -- `__tupleN__` tags (`tupleCtorTyName`, `compiler/frontend/parse_types.mdk`,
+  -- minted via `tyConBuiltin`), and `__tupleN__` is ALSO a legal rigid
   -- spelling: `scanAt` (`compiler/frontend/lex_scan.mdk`) admits a
   -- leading `_`, so `data Bad = Bad __tuple2__` binds a type PARAMETER and both
   -- rigid producers can mint `TRigid "__tuple2__"`.  Measured: without this arm
@@ -2144,33 +2077,6 @@ matchStep (TyRow _ _ _) m = match peelQual m
   TEff _ => MOk
   _ => MFail
 
--- the tyvar in [t] whose id is [id], if any (mirrors the reference's
--- find_tvar_in_mono): recovers the enclosing constraint var the body unified into
--- the recursive call's type
-export
-findTvarInMono : Mono -> Int -> Option Mono
-findTvarInMono t id = findTvarN (normalize t) id
-
-findTvarN : Mono -> Int -> Option Mono
-findTvarN (TVar cell) id = if tyvarId cell == id then Some (TVar cell) else None
-findTvarN (TCon _ _) _ = None
--- #1110: a rigid is not a unification variable, so it holds no tyvar id —
--- same `None` the shared `TCon` arm gave.
-findTvarN (TRigid _) _ = None
-findTvarN (TApp a b) id = firstTvar a b id
-findTvarN (TFun a _ b) id = firstTvar a b id
--- An effect row is reachable here as a KRow type-application argument
--- (`TApp con (TEff row)`); a value-level tyvar id is never inside an effect row
--- (its tail is an effvar, a separate namespace), so the answer is None.
-findTvarN (TEff _) _ = None
-findTvarN (TAuth _) _ = None
-findTvarN (TQual a _) id = findTvarInMono a id
-
-firstTvar : Mono -> Mono -> Int -> Option Mono
-firstTvar a b id = match findTvarInMono a id
-  Some m => Some m
-  None => findTvarInMono b id
-
 -- the head node of a left-spine `TApp`, normalizing at each level (the head may
 -- be a TVar linked to a concrete type after unification — normalize follows only
 -- the top link, so recurse through normalize).  Total (every `Mono` has a head)
@@ -2189,44 +2095,16 @@ peelQual t = match normalize t
   TQual a _ => peelQual a
   other => other
 
--- the head type constructor as the GOAL-SIDE dispatch key — Stage A-2 unit
--- A-2.2 (#1111).  The result was `Option String` until this unit, which threw
--- away the `TyConOrigin` Stage A-1 put on the `TCon` this matches; `HeadKey`
--- (`types/registry.mdk`) carries it, and its doc-comment derives why `None` had
--- to keep meaning exactly what it meant before ("no head type constructor at
--- all") rather than absorbing "a head with no identity yet".
---
--- it is not the only `Mono` HEAD PROJECTION, but it is the only `Mono` one on a dispatch
--- path: `goalHeadCon` and the three impl-existence receiver sites use it, and the
--- name-only consumers use `headTyconNameMono` below.
---
--- The pair meant HERE is the SOURCE-TYPE pair — this and `headTyconNameMono`, the
--- two `Mono` projections, which owe each other the invariant that they classify
--- the same head nodes.  It is distinct from the SIDE pair (`headTyconTy` impl /
--- `headTyconMono` goal).  Neither is a count of the projections in this file: that
--- is four, and the derivation that can actually discover a fifth is in the obituary.
---
--- this is the first site in this file that reads A `Mono.TCon` ORIGIN, which
--- is why `test/typecheck_compiler_source.sh`'s `Mono.TCon` mint ratchet carries
--- this line: its discriminator is a `_` in the origin slot, so a pattern that
--- BINDS the origin is the false positive its own remedy predicts ("a pattern
--- that legitimately BINDS the origin is the expected first false positive; list
--- it, and the list stays the audit").  Nothing is CONSTRUCTED here.
+-- The head type constructor of a type, as the key of the goal side of dispatch.  `None`
+-- means what it does for `headTyconTy`.  It classifies the same head nodes as
+-- `headTyconNameMono`, whose readers want only the name.
 export
 headTyconMono : Mono -> Option HeadKey
 headTyconMono t = match headMonoNode t
   TCon n o => Some (headKeyOfCon o n)
-  -- ANSWER-preserving, not correct — the twin of `headTyconNameMono`'s arm,
-  -- and the load-bearing one: this is the GOAL-side dispatch key (#1110,
-  -- DICT-SEMANTICS §8 I6.1).  A rigid variable has no head type constructor, so
-  -- handing its parameter name out as a bucket key is the residual violation the
-  -- split makes visible.  It reproduced today's answer byte-for-byte and is left
-  -- alone deliberately; changing it is the follow-on semantics PR.
-  --
-  -- A-2.2 does NOT give it one: `HkRigid` is the inhabitant that says "this is
-  -- not a declaration", so the widening carries the violation forward VISIBLY
-  -- instead of minting the identity §8 I6.1 forbids.  The answer is unchanged —
-  -- `headKeyName (HkRigid n) == n`, exactly the `Some n` this arm gave before.
+  -- A rigid variable has no head type constructor, and DICT-SEMANTICS §8 I6.1 forbids
+  -- keying dispatch on its name.  This arm still answers with the name, as
+  -- `headTyconNameMono`'s does, and `HkRigid` marks the answer as no declaration.
   TRigid n => Some (HkRigid n)
   -- #1617, the GOAL half of the same bite — and it MUST land with
   -- `headTyconTy`'s `TyFun` arm, never alone.  This is the projection
@@ -2253,19 +2131,10 @@ hasHeadTycon t = match headMonoNode t
 -- is `None` here by definition.  `inferApp` depends on that `None` (an arrow callee is
 -- applied, not reported as a non-function); a reader asking whether a goal is decidable
 -- or reducible asks CONSTRUCTED and calls `headTyconMono` (`allConcreteHeads`,
--- `anyConcreteHead`).  Allocates one `Some`.  The GOAL-side half of the Stage A-2 ledger
--- is what this prints, a command, never a number copied down here:
+-- `anyConcreteHead`).
 --
---   grep -nw headTyconNameMono compiler/types/typecheck.mdk \
---     | grep -vE '^[0-9]+:[[:space:]]*--' \
---     | grep -vE '^[0-9]+:headTyconNameMono'
---
--- Both filters are load-bearing, for the reason the name-only sibling above
--- gives: the unfiltered command also prints the comments and the definition.
---
--- Deliberately NOT `map headKeyName (headTyconMono t)` — see the same note on
--- the name-only sibling above for why the three duplicated arms are the cheaper of
--- the two prices.  The invariant they owe: these arms and `headTyconMono`'s must
+-- It is written out and not a projection of `headTyconMono t`, which would build a key
+-- to throw it away.  These arms and `headTyconMono`'s must
 -- classify the same NOMINAL head nodes (`TCon`, `TRigid`), so a new nominal `Mono`
 -- head constructor is owed an arm in both (both fall through `_ => None`, the wildcard
 -- hazard `AGENTS.md` names; audit them as a set).  `headTyconMono`'s `TFun` arm has no
@@ -2285,7 +2154,6 @@ export
 tupleMono : List Mono -> Mono
 tupleMono ts = tupleSpineOf (tconTupleHead (listLen ts)) ts
 
-export
 tupleSpineOf : Mono -> List Mono -> Mono
 tupleSpineOf acc [] = acc
 tupleSpineOf acc (t :: rest) = tupleSpineOf (TApp acc t) rest
@@ -2520,10 +2388,6 @@ monoClosed t = match normalize t
   TAuth _ => True
   TQual a _ => monoClosed a
 
-export
-schemeBodyOf : Scheme -> Mono
-schemeBodyOf (Forall _ _ _ _ _ body) = body
-
 -- is this argument's dispatch head a real type CONSTRUCTOR?  `headTyconMono`'s
 -- `TRigid n => Some (HkRigid n)` arm is DICT-SEMANTICS §8 I6.1's known forgery — a type
 -- PARAMETER name handed out as a dispatch key, preserved deliberately for answer
@@ -2597,8 +2461,8 @@ declaredOblArgOk isBound m = match normalize m
   TVar cell => isBound (tyvarId cell)
   _ => allList isBound (monoTyvarIds m)
 
--- S-nonlead-arg-identity (#1904): ONE predicate-argument position, rendered as a
--- PREFIX-FREE PREORDER of the normalized mono, so the key REALISES the sprint's settled
+-- ONE predicate-argument position, rendered as a
+-- PREFIX-FREE PREORDER of the normalized mono, so the key realises the
 -- notion of "same predicate" — pointwise `monoSameGiven` over the vector — rather than a
 -- weaker local one.  Every arm but the authorities' mirrors an arm of `monoSameGiven`:
 --   * `TVar` keys on the tyvar's IDENTITY, not on its mere presence.  This is the whole
@@ -2696,21 +2560,6 @@ rowKeyNaming nameOf row =
   let written = map atomText (atomsNorm atoms)
   let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
--- test-only observation: declarations whose only callers are tests and probes.
-
-export
-exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
-exactReturnRequestOfGoal goal = match goal.oPayload
-  GPSite _ _ (SKExactReturn _ request) => Some request
-  _ => None
-
-export
-allMethodParamsMentioned : List String -> Ty -> Bool
-allMethodParamsMentioned [] _ = True
-allMethodParamsMentioned (param :: rest) ty =
-  argMentions [param] (stripTyConstraints ty)
-    && allMethodParamsMentioned rest ty
 
 -- Impl decls paired with their `requires` (implHeadsOf drops reqs; this keeps them).
 export

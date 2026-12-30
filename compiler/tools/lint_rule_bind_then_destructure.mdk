@@ -98,12 +98,18 @@ refutableField : Oracle -> RecPatField -> Bool
 refutableField _ (RecPatField _ _ _ None) = False
 refutableField orc (RecPatField _ _ _ (Some p)) = refutablePat orc p
 
--- the bound-var/pattern/expr/body of a collapsible bind-then-match tail, plus the
--- statements preceding it.  Returns None when the last two statements don't form
--- the irrefutable single-arm shape.
-bindMatchTail : Oracle ->
-  List DoStmt ->
-  Option (List DoStmt, String, Pat, Expr, Expr)
+-- A block that ends in `bound <- source` and a `match bound` with the one arm
+-- `pat => body`, after the statements `before`.
+data BindMatch = BindMatch {
+  before : List DoStmt,
+  bound : String,
+  source : Expr,
+  pat : Pat,
+  body : Expr,
+}
+
+-- `None` when the last two statements do not form the irrefutable single-arm shape.
+bindMatchTail : Oracle -> List DoStmt -> Option BindMatch
 bindMatchTail orc stmts = match splitTail2 stmts
   Some (prefix, DoBind (PVar v _ _) boundE, DoExpr matchE) =>
     bindMatchArm orc prefix v boundE (unwrapLoc matchE)
@@ -114,12 +120,17 @@ bindMatchArm : Oracle ->
   String ->
   Expr ->
   Expr ->
-  Option (List DoStmt, String, Pat, Expr, Expr)
+  Option BindMatch
 bindMatchArm orc prefix v boundE (EMatch scrut [Arm pat [] body])
   | scrutIsVar v (unwrapLoc scrut)
     && irrefutablePat orc pat
-    && not (wholeWordIn v (exprToString body)) =
-    Some (prefix, v, pat, boundE, body)
+    && not (wholeWordIn v (exprToString body)) = Some BindMatch {
+    before = prefix,
+    bound = v,
+    source = boundE,
+    pat = pat,
+    body = body,
+  }
   | otherwise = None
 bindMatchArm _ _ _ _ _ = None
 
@@ -147,7 +158,7 @@ ruleBindThenDestructure _ _ facts _ _ =
 bindThenDestructureAt : Oracle -> Ctx -> Expr -> List Finding
 bindThenDestructureAt orc ctx e = match blockStmts e
   Some stmts => match bindMatchTail orc stmts
-    Some (_, v, _, _, _) => [bindDestructureFinding (exprLoc ctx) v]
+    Some tail => [bindDestructureFinding (exprLoc ctx) tail.bound]
     None => []
   None => []
 
@@ -193,15 +204,16 @@ heraldOf False = HeraldDo
 collapseTail : Oracle -> Herald -> List DoStmt -> Option (List DoStmt)
 collapseTail orc host stmts =
   map
-    ((prefix, _, pat, boundE, body) =>
-      prefix ++ (DoBind pat boundE :: bodyToStmts host body))
+    (tail =>
+      tail.before
+        ++ (DoBind tail.pat tail.source :: bodyToStmts host tail.body))
     (bindMatchTail orc stmts)
 
 -- the arm body as statements: a bare block, or a monadic block heralded the SAME
 -- way as the host (`host`: the enclosing block's herald), contributes its
 -- own statements flattened into the outer block; anything else — including a
 -- `defer` block inside a `do` block or vice versa, whose statements bind through
--- a different interface family (#824) — becomes a final expr-statement.
+-- a different interface family — becomes a final expr-statement.
 bodyToStmts : Herald -> Expr -> List DoStmt
 bodyToStmts host e = match unwrapLoc e
   EDo d stmts => whenSameHerald host (heraldOf d) stmts e

@@ -1,5 +1,5 @@
 # META
-source_lines=285
+source_lines=279
 stages=DESUGAR,MARK
 # SOURCE
 -- lint rule rule-comment-stale-backtick: a backticked identifier in a comment names nothing the project or the stdlib declares (#4319).
@@ -92,18 +92,12 @@ codeWords lines prose = go 0
     words = new ()
     go i
       | i >= arrayLength lines =
-        wordsOfLines (doctestInputs prose) words
+        each (l => lineWordsInto l words) (doctestInputs prose)
         words
       | has i inBlock = go (i + 1)
       | otherwise =
         lineWordsInto (arrayGetUnsafe i lines) words
         go (i + 1)
-
-wordsOfLines : List String -> HashSet String -> Unit
-wordsOfLines [] _ = ()
-wordsOfLines (l :: rest) words =
-  lineWordsInto l words
-  wordsOfLines rest words
 
 -- The inputs of the file's doctests, `-- > e` or `> e` inside a block comment.
 -- `medaka test` runs them, so a name one binds or uses is as live as code.
@@ -306,10 +300,7 @@ isIdentToken _ = False
 (DTypeSig false "ruleStaleBacktick" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleStaleBacktick" ((PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "file") (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath"))) (DoLet false false (PVar "root") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "fileRootOf") (EVar "ix")) (EVar "file"))))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EVar "prose"))))) (DoExpr (EApp (EApp (EVar "flatMap") (EApp (EVar "commentFindings") (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "root")) (EVar "code")))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
 (DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "ProseComments") (TyApp (TyCon "HashSet") (TyCon "String")))))
-(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EVar "wordsOfLines") (EApp (EVar "doctestInputs") (EVar "prose"))) (EVar "words"))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "wordsOfLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "wordsOfLines" ((PList) PWild) (ELit LUnit))
-(DFunDef false "wordsOfLines" ((PCons (PVar "l") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordsOfLines") (EVar "rest")) (EVar "words")))))
+(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EVar "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "l")) (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words")))) (EApp (EVar "doctestInputs") (EVar "prose")))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "doctestInputs" (TyFun (TyCon "ProseComments") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "doctestInputs" ((PVar "prose")) (EBinOp "++" (EApp (EApp (EVar "filterMap") (ELam ((PVar "c")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "-- > "))) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines")) (EApp (EApp (EVar "flatMap") (EVar "blockInputs")) (EFieldAccess (EVar "prose") "proseBlocks"))))
 (DTypeSig false "blockInputs" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "String"))))
@@ -370,10 +361,7 @@ isIdentToken _ = False
 (DTypeSig false "ruleStaleBacktick" (TyFun (TyCon "StdlibIndex") (TyFun (TyCon "String") (TyFun (TyCon "FileFacts") (TyFun (TyCon "Positions") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "Finding"))))))))
 (DFunDef false "ruleStaleBacktick" ((PVar "idx") (PVar "path") (PVar "facts") PWild PWild) (EBlock (DoLet false false (PVar "prose") (EApp (EVar "factProseComments") (EVar "facts"))) (DoLet false false (PVar "ix") (EApp (EVar "projectIndexOf") (EVar "idx"))) (DoLet false false (PVar "file") (EIf (EBinOp "==" (EFieldAccess (EVar "facts") "ffCanonPath") (ELit (LString ""))) (EVar "path") (EFieldAccess (EVar "facts") "ffCanonPath"))) (DoLet false false (PVar "root") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "fileRootOf") (EVar "ix")) (EVar "file"))))) (DoLet false false (PVar "code") (EApp (EVar "memoNew") (ELam (PWild) (EApp (EApp (EVar "codeWords") (EApp (EVar "factCodeLines") (EVar "facts"))) (EVar "prose"))))) (DoExpr (EApp (EApp (EDictApp "flatMap") (EApp (EVar "commentFindings") (EApp (EApp (EApp (EVar "isStale") (EVar "ix")) (EVar "root")) (EVar "code")))) (EBinOp "++" (EFieldAccess (EVar "prose") "proseBlocks") (EFieldAccess (EVar "prose") "proseLines"))))))
 (DTypeSig false "codeWords" (TyFun (TyApp (TyCon "Array") (TyCon "String")) (TyFun (TyCon "ProseComments") (TyApp (TyCon "HashSet") (TyCon "String")))))
-(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EVar "wordsOfLines") (EApp (EVar "doctestInputs") (EVar "prose"))) (EVar "words"))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
-(DTypeSig false "wordsOfLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "HashSet") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "wordsOfLines" ((PList) PWild) (ELit LUnit))
-(DFunDef false "wordsOfLines" ((PCons (PVar "l") (PVar "rest")) (PVar "words")) (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words"))) (DoExpr (EApp (EApp (EVar "wordsOfLines") (EVar "rest")) (EVar "words")))))
+(DFunDef false "codeWords" ((PVar "lines") (PVar "prose")) (ELetGroup ((lgb "inBlock" (clause () (EApp (EVar "fromList") (EApp (EApp (EDictApp "flatMap") (EVar "continuationLines")) (EFieldAccess (EVar "prose") "proseBlocks"))))) (lgb "words" (clause () (EApp (EVar "new") (ELit LUnit)))) (lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EApp (EVar "arrayLength") (EVar "lines"))) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "l")) (EApp (EApp (EVar "lineWordsInto") (EVar "l")) (EVar "words")))) (EApp (EVar "doctestInputs") (EVar "prose")))) (DoExpr (EVar "words"))) (EIf (EApp (EApp (EVar "has") (EVar "i")) (EVar "inBlock")) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EBlock (DoExpr (EApp (EApp (EVar "lineWordsInto") (EApp (EApp (EVar "arrayGetUnsafe") (EVar "i")) (EVar "lines"))) (EVar "words"))) (DoExpr (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (ELit (LInt 0)))))
 (DTypeSig false "doctestInputs" (TyFun (TyCon "ProseComments") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "doctestInputs" ((PVar "prose")) (EBinOp "++" (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "c")) (EApp (EApp (EVar "stripPrefix") (ELit (LString "-- > "))) (EApp (EVar "commentText") (EVar "c"))))) (EFieldAccess (EVar "prose") "proseLines")) (EApp (EApp (EDictApp "flatMap") (EVar "blockInputs")) (EFieldAccess (EVar "prose") "proseBlocks"))))
 (DTypeSig false "blockInputs" (TyFun (TyCon "Comment") (TyApp (TyCon "List") (TyCon "String"))))

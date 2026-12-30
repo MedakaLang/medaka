@@ -19,13 +19,13 @@ backend.extern_catalog gapKindName "DEAD" unspellable	1
 backend.extern_catalog gapKindName "PERMANENT" unspellable	1
 backend.extern_catalog gapKindName "TODO" unspellable	1
 backend.extern_catalog gapKindName "WASM-GAP" unspellable	1
-backend.llvm_emit clauseParamPrefix "$a" unspellable	1
-backend.llvm_emit defaultFnPrefix "mdk.default." unspellable	1
-backend.llvm_emit etaArgName "$eta_arg" unspellable	1
-backend.llvm_emit valueRelName "ge" spellable	1
-backend.llvm_emit valueRelName "gt" spellable	1
-backend.llvm_emit valueRelName "le" spellable	1
-backend.llvm_emit valueRelName "lt" spellable	1
+backend.llvm_emit_arith valueRelName "ge" spellable	1
+backend.llvm_emit_arith valueRelName "gt" spellable	1
+backend.llvm_emit_arith valueRelName "le" spellable	1
+backend.llvm_emit_arith valueRelName "lt" spellable	1
+backend.llvm_emit_closures etaArgName "$eta_arg" unspellable	1
+backend.llvm_emit_impls defaultFnPrefix "mdk.default." unspellable	1
+backend.llvm_emit_params clauseParamPrefix "$a" unspellable	1
 backend.llvm_symbol_names llvmName "mdk.ctor." unspellable	1
 backend.llvm_symbol_names llvmName "mdk.floatbox" unspellable	1
 backend.llvm_symbol_names llvmName "mdk.global." unspellable	1
@@ -54,28 +54,27 @@ backend.wasm_demand intOpName "div" spellable	1
 backend.wasm_demand intOpName "mul" spellable	1
 backend.wasm_demand intOpName "sub" spellable	1
 backend.wasm_demand reservedTypeRootName "T_" unspellable	1
-backend.wasm_emit dictLocalName "$ev$\{intToString i}" unspellable	1
-backend.wasm_emit headCtorStructName "C_Cons" unspellable	1
-backend.wasm_emit headCtorStructName "C_Nil" unspellable	1
-backend.wasm_emit intChkName "add" spellable	1
-backend.wasm_emit intChkName "div" spellable	1
-backend.wasm_emit intChkName "mul" spellable	1
-backend.wasm_emit intChkName "sub" spellable	1
-backend.wasm_emit labelName "$" unspellable	1
-backend.wasm_emit patName "_" spellable	1
-backend.wasm_emit projLocalName "$proj$p\{projPathWord path}" unspellable	1
-backend.wasm_emit projLocalName "\{d}$p\{projPathWord path}" unspellable	2
-backend.wasm_emit switchTypeName "List" unspellable	2
-backend.wasm_emit tupleCtorName "Tup" unspellable	1
-backend.wasm_emit valueArithName "add" spellable	1
-backend.wasm_emit valueArithName "div" spellable	1
-backend.wasm_emit valueArithName "mod" spellable	1
-backend.wasm_emit valueArithName "mul" spellable	1
-backend.wasm_emit valueArithName "sub" spellable	1
-backend.wasm_emit valueRelName "ge" spellable	1
-backend.wasm_emit valueRelName "gt" spellable	1
-backend.wasm_emit valueRelName "le" spellable	1
-backend.wasm_emit valueRelName "lt" spellable	1
+backend.wasm_emit_ctors headCtorStructName "C_Cons" unspellable	1
+backend.wasm_emit_ctors headCtorStructName "C_Nil" unspellable	1
+backend.wasm_emit_ctors switchTypeName "List" unspellable	2
+backend.wasm_emit_ctors tupleCtorName "Tup" unspellable	1
+backend.wasm_emit_lines labelName "$" unspellable	1
+backend.wasm_emit_locals dictLocalName "$ev$\{intToString i}" unspellable	1
+backend.wasm_emit_locals projLocalName "$proj$p\{projPathWord path}" unspellable	1
+backend.wasm_emit_locals projLocalName "\{d}$p\{projPathWord path}" unspellable	2
+backend.wasm_emit_prim intChkName "add" spellable	1
+backend.wasm_emit_prim intChkName "div" spellable	1
+backend.wasm_emit_prim intChkName "mul" spellable	1
+backend.wasm_emit_prim intChkName "sub" spellable	1
+backend.wasm_emit_prim valueArithName "add" spellable	1
+backend.wasm_emit_prim valueArithName "div" spellable	1
+backend.wasm_emit_prim valueArithName "mod" spellable	1
+backend.wasm_emit_prim valueArithName "mul" spellable	1
+backend.wasm_emit_prim valueArithName "sub" spellable	1
+backend.wasm_emit_prim valueRelName "ge" spellable	1
+backend.wasm_emit_prim valueRelName "gt" spellable	1
+backend.wasm_emit_prim valueRelName "le" spellable	1
+backend.wasm_emit_prim valueRelName "lt" spellable	1
 backend.wasm_loader edgeProfileName "wasmgc/edge" unspellable	1
 backend.wasm_symbol_names constGlobalPrefix "g.const." unspellable	1
 backend.wasm_symbol_names wasmName "f.init." unspellable	1
@@ -115,6 +114,25 @@ frontend.desugar genName "$\{family}$\{stem}" unspellable	1
 frontend.desugar pureMethodName "deferPure" spellable	1
 frontend.desugar pureMethodName "pure" spellable	1
 frontend.exhaust tupleCtorName "__tuple\{n}__" unspellable	1
+frontend.parse_exprs EVar "_" spellable	1
+frontend.parse_exprs binOpName "%" unspellable	1
+frontend.parse_exprs binOpName "&&" unspellable	1
+frontend.parse_exprs binOpName "*" unspellable	1
+frontend.parse_exprs binOpName "+" unspellable	1
+frontend.parse_exprs binOpName "++" unspellable	1
+frontend.parse_exprs binOpName "-" unspellable	2
+frontend.parse_exprs binOpName "/" unspellable	1
+frontend.parse_exprs binOpName "/=" unspellable	1
+frontend.parse_exprs binOpName "::" unspellable	1
+frontend.parse_exprs binOpName "<" unspellable	1
+frontend.parse_exprs binOpName "<<" unspellable	1
+frontend.parse_exprs binOpName "<=" unspellable	1
+frontend.parse_exprs binOpName "==" unspellable	1
+frontend.parse_exprs binOpName ">" unspellable	1
+frontend.parse_exprs binOpName ">=" unspellable	1
+frontend.parse_exprs binOpName ">>" unspellable	1
+frontend.parse_exprs binOpName "|>" unspellable	1
+frontend.parse_exprs binOpName "||" unspellable	1
 frontend.parse_hints contextualKwName "" unspellable	1
 frontend.parse_hints contextualKwName "else" spellable	1
 frontend.parse_hints contextualKwName "if" spellable	1
@@ -122,44 +140,19 @@ frontend.parse_hints contextualKwName "let" spellable	1
 frontend.parse_hints contextualKwName "rec" spellable	1
 frontend.parse_hints contextualKwName "then" spellable	1
 frontend.parse_hints foreignKwName "for" spellable	1
-frontend.parser EVar "_" spellable	1
-frontend.parser binOpName "%" unspellable	1
-frontend.parser binOpName "&&" unspellable	1
-frontend.parser binOpName "*" unspellable	1
-frontend.parser binOpName "+" unspellable	1
-frontend.parser binOpName "++" unspellable	1
-frontend.parser binOpName "-" unspellable	2
-frontend.parser binOpName "/" unspellable	1
-frontend.parser binOpName "/=" unspellable	1
-frontend.parser binOpName "::" unspellable	1
-frontend.parser binOpName "<" unspellable	1
-frontend.parser binOpName "<<" unspellable	1
-frontend.parser binOpName "<=" unspellable	1
-frontend.parser binOpName "==" unspellable	1
-frontend.parser binOpName ">" unspellable	1
-frontend.parser binOpName ">=" unspellable	1
-frontend.parser binOpName ">>" unspellable	1
-frontend.parser binOpName "|>" unspellable	1
-frontend.parser binOpName "||" unspellable	1
-frontend.parser tupleCtorTyName "__tuple0__" spellable	1
-frontend.parser tupleCtorTyName "__tuple2__" spellable	1
-frontend.parser tupleCtorTyName "__tuple3__" spellable	1
-frontend.parser tupleCtorTyName "__tuple4__" spellable	1
-frontend.parser tupleCtorTyName "__tuple5__" spellable	1
-frontend.resolve dbName "" unspellable	1
-frontend.resolve dupSigName "" unspellable	1
-frontend.resolve dvbName "" unspellable	1
+frontend.parse_types tupleCtorTyName "__tuple0__" spellable	1
+frontend.parse_types tupleCtorTyName "__tuple2__" spellable	1
+frontend.parse_types tupleCtorTyName "__tuple3__" spellable	1
+frontend.parse_types tupleCtorTyName "__tuple4__" spellable	1
+frontend.parse_types tupleCtorTyName "__tuple5__" spellable	1
+frontend.resolve_definitions dbName "" unspellable	1
+frontend.resolve_definitions dupSigName "" unspellable	1
+frontend.resolve_definitions dvbName "" unspellable	1
+ir.call_modes etaParamName "$eta_" unspellable	1
 ir.core_ir intNumTestName "$isIntNum" unspellable	1
 ir.core_ir siteSentinelName "$site" unspellable	1
 ir.core_ir_eval PVar "$d0" unspellable	1
 ir.core_ir_eval PVar "$d1" unspellable	1
-ir.core_ir_lower consName "__cons__" spellable	1
-ir.core_ir_lower etaParamName "$eta_" unspellable	1
-ir.core_ir_lower nilName "__nil__" spellable	1
-ir.core_ir_lower recTempName "$rf$" unspellable	1
-ir.core_ir_lower tupleName "__tuple__" spellable	1
-ir.core_ir_lower tyHeadName "" unspellable	1
-ir.core_ir_lower unitName "__unit__" spellable	1
 ir.core_opt_held CVar "$held" unspellable	1
 ir.core_opt_inline clauseParamName "$clause\{intToString i}" unspellable	1
 ir.core_opt_lift PVar "$unread$\{x}" unspellable	1
@@ -176,6 +169,12 @@ ir.core_region_sites regionBodyPrefix "$region$" unspellable	1
 ir.extern_lower CVar "$sat_f" unspellable	1
 ir.extern_lower PVar "$sat_f" unspellable	1
 ir.let_group cellName "\{x}$cell" unspellable	1
+ir.match_tree consName "__cons__" spellable	1
+ir.match_tree nilName "__nil__" spellable	1
+ir.match_tree tupleName "__tuple__" spellable	1
+ir.match_tree unitName "__unit__" spellable	1
+ir.method_facts tyHeadName "" unspellable	1
+ir.record_fields recTempName "$rf$" unspellable	1
 ir.sexp deferNodeName "EDefer" unspellable	1
 ir.sexp deferNodeName "EDo" unspellable	1
 support.stage_count stagePrefix "[stage]\t" unspellable	1
@@ -201,7 +200,6 @@ tools.doctest engineName "native" spellable	1
 tools.doctest engineName "vm" spellable	1
 tools.doctest engineName "wasm" spellable	1
 tools.doctest synthBinderName "$dt$" unspellable	1
-tools.gate_cmd binTokenPrefix "test/bin/" unspellable	1
 tools.gate_pack budgetOverridePrefix "Gate-Budget-Override: " unspellable	1
 tools.lint_calls headName "" unspellable	1
 tools.lint_calls headName "Unit" unspellable	1
@@ -299,7 +297,7 @@ types.symbol_origins modulePrefix "@" unspellable	1
 types.target_profile backendName "eval" spellable	1
 types.target_profile backendName "llvm" spellable	1
 types.target_profile backendName "wasmgc" spellable	1
-types.tc_decls_types recoveredName "$kind$\{intToString i}$" unspellable	1
+types.tc_decls_kinds recoveredName "$kind$\{intToString i}$" unspellable	1
 types.tc_diag_text kindDomainName "(\{kindName (KArrow d r)})" unspellable	1
 types.tc_diag_text kindName "Authority \{effLabelName l}\{patternMark pat}" unspellable	1
 types.tc_diag_text kindName "Effect" unspellable	1
@@ -310,16 +308,4 @@ types.tc_env builtinClassName "Eq" unspellable	1
 types.tc_env builtinClassName "Num" unspellable	1
 types.tc_env builtinClassName "Ord" unspellable	1
 types.tc_env builtinClassName "Semigroup" unspellable	1
-types.tc_solve goalKindName "GKArgStamp" unspellable	1
-types.tc_solve goalKindName "GKArithSite" unspellable	1
-types.tc_solve goalKindName "GKBinopSite" unspellable	1
-types.tc_solve goalKindName "GKDictApp" unspellable	1
-types.tc_solve goalKindName "GKMethodDict" unspellable	1
-types.tc_solve goalKindName "GKRecDictApp" unspellable	1
-types.tc_solve goalKindName "GKReturnSite" unspellable	1
-types.tc_solve goalKindName "GKUnopSite" unspellable	1
 types.tc_state dictParamName "$dict_\{fn}_\{intToString slot}" unspellable	1
-types.tc_test_support kindName "Bool" unspellable	1
-types.tc_test_support kindName "Char" unspellable	1
-types.tc_test_support kindName "String" unspellable	1
-types.tc_test_support kindName "Unit" unspellable	1

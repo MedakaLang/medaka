@@ -35,41 +35,13 @@ import types.capability_manifest.{
   CapabilityManifest(..), FrozenAtom(..)
 }
 import types.manifest_publish.{freezeAtoms}
-import types.capability_policy.{
-  manifestAllowed, permitAmong, permitFrozen, qualifiedLabel
-}
+import types.capability_policy.{permitAmong, qualifiedLabel}
 export import types.capability_policy.{PolicyVerdict(..), Permit(..), allOk}
 import list.{partition, sortBy}
 import support.util.{sortUniqS, joinWith, reverseL, filterList, listLen}
 import support.ordmap.{
   OrdMap, omEmpty, omFromPairs, omHasKey, omInsert, omLookup
 }
-
--- The legacy atom API enters the same cell-free policy judgment.
-export
-policyRefusals : List (String, Param) ->
-  List Atom ->
-  List (String, EffParamTy) ->
-  PolicyVerdict
-policyRefusals domains atoms policy =
-  manifestAllowed
-    domains
-    CapabilityManifest {
-      request = ManifestRequest {
-        entry = EntryKey { moduleId = "", binding = "legacy" },
-        protocol = HostInvocation,
-      },
-      atoms = freezeAtoms domains atoms,
-      unanswered = [],
-      answered = [],
-    }
-    policy
-
-export
-permitOf : List (String, Param) -> Atom -> List (String, EffParamTy) -> Permit
-permitOf domains atom policy = match freezeAtoms domains [atom]
-  [frozen] => permitFrozen domains frozen policy
-  _ => Forbidden
 
 -- Why an atom's authority is unresolved: the variables it still names.
 export

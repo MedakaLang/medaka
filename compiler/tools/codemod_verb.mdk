@@ -1,0 +1,171 @@
+-- `medaka codemod`: a named transform run over files, as a dry run, a rewrite or to
+-- stdout.  The transforms and their registry are `tools/codemod.mdk`.
+
+import driver.cli_diagnostics.{dieMsg, sourceReadLine}
+import support.stage_count.{stageExit}
+import support.path.{canonicalOrSelf, hostTextAt}
+import support.pinned_paths.{pinnedRefusal}
+import support.replace_file.{rewriteSource}
+import list.{uniqueOn}
+import frontend.ast.{Decl(..)}
+import frontend.parser.{parseWithPositions}
+import driver.loader.{readSourceE}
+import driver.front_gate.{ppParseError}
+import tools.codemod.{
+  findCodemod, codemodMk, codemodWarnDecls, codemodListing, codemodSource,
+  CodeMode(..), splitCodemodArgv, CodemodFault(..)
+}
+import support.cli_targets.{lintTargetExists, expandLintTarget}
+
+-- ── codemod ────────────────────────────────────────────────────────────────
+-- `medaka codemod <name> [codemod-flags] [--write|--stdout] <paths...>`.
+--
+-- Registry-driven (tools/codemod.mdk): the first arg names a codemod; the rest
+-- splits into mode flags (--write/--stdout), the codemod's OWN value-taking flags
+-- (any other `--flag value`, handed to the codemod's `mk`), and file/dir targets
+-- (expanded by the SAME `expandLintTarget`/`collectMdkFiles` walk fmt/lint use).
+--
+-- Modes mirror `fmt`: default is a DRY-RUN that prints `would rewrite: <file>`
+-- per changed file and exits 1 if any would change (0 otherwise), so idempotence
+-- is a plain exit-code check; `--write` rewrites only files that actually change;
+-- `--stdout` prints one file's result (original text if unchanged).  A bare
+-- `medaka codemod` lists the registry and exits 2.
+export
+runCodemodCmd : List String -> <IO> Unit
+runCodemodCmd [] = listCodemodsAndExit ()
+runCodemodCmd (name :: rest) = match findCodemod name
+  -- C3/C4: an unrecognized first token would otherwise produce ONE message — "unknown
+  -- codemod '<tok>'" — for two different mistakes, and `medaka codemod <dir>`
+  -- got the wrong one: a path was read as a codemod NAME, so a directory (empty
+  -- or not) was reported as a typo'd codemod rather than as the missing name it
+  -- is.  Discriminate on whether the token names something on disk.  Note this
+  -- is deliberately NOT an emptiness check: `medaka codemod src/` is the SAME
+  -- mistake whether or not `src/` holds `.mdk` files, and reporting "no .mdk
+  -- files found" for a full directory would be a lie.  Both arms land on
+  -- (stderr, 1) with the usage listing.
+  None =>
+    let _ =
+      if lintTargetExists name then
+        ePutStrLn
+          "medaka codemod: missing codemod name; `\{name}` is a path, and the codemod name comes first"
+      else
+        ePutStrLn "medaka codemod: unknown codemod `\{name}`"
+    listCodemodsAndExit ()
+  Some cm => match splitCodemodArgv rest CmDry [] []
+    Err msg => dieMsg msg
+    Ok (mode, cargs, targets) => match codemodMk cm cargs
+      Err msg => dieMsg "medaka codemod \{name}: \{msg}"
+      Ok xf =>
+        -- A codemod is not idempotent (`--rename A=B --rename B=A`), so a file
+        -- two targets name is rewritten once.
+        let files = uniqueOn canonicalOrSelf (flatMap expandLintTarget targets)
+        match files
+          [] => dieMsg "medaka codemod: no .mdk files found"
+          _ => match mode
+            CmStdout => match files
+              [one] => codemodStdout xf (codemodWarnDecls cm cargs) one
+              _ =>
+                ePutStrLn "medaka codemod: --stdout requires exactly one file"
+                stageExit 1
+            _ =>
+              if codemodFilesGo
+                mode
+                xf
+                (codemodWarnDecls cm cargs)
+                files
+                False then
+                stageExit 1
+
+-- C4: every caller of this is an ERROR path (bare `medaka codemod`, or a first
+-- token that is neither a known codemod nor usable as one), so the usage block
+-- is a diagnostic, not an answer — stderr, not stdout.  `medaka codemod --help`
+-- is handled upstream by `dispatchSub` and still prints help to stdout at exit
+-- 0, which is where the "listing as an answer" case lives.
+listCodemodsAndExit : Unit -> <IO> Unit
+listCodemodsAndExit _ =
+  ePutStrLn "Usage: medaka codemod <name> [flags] [--write|--stdout] <paths...>"
+  ePutStrLn ""
+  ePutStrLn "Available codemods:"
+  dieMsg codemodListing
+
+-- --stdout for a single file: parse errors exit 1, otherwise print the rewritten
+-- (or, if unchanged, the original) source.  Advisory warnings go to stderr.
+codemodStdout : (Decl -> (Decl, Bool)) ->
+  (List Decl -> List String) ->
+  String ->
+  <IO> Unit
+codemodStdout xf warnFn file = match readSourceE file
+  Err e => dieMsg (sourceReadLine file e)
+  Ok src => match codemodSource xf src
+    Err e => dieMsg (codemodFaultLine src file e)
+    Ok result =>
+      emitCodemodWarns warnFn file src
+      match result
+        None => putStr src
+        Some out => putStr out
+
+-- Dry-run / --write fold over an expanded file list.  Returns whether the
+-- process should exit 1: for dry-run that is "any file would change"; for
+-- --write it is "any read/parse/write error" (a successful rewrite is exit 0).
+codemodFilesGo : CodeMode ->
+  (Decl -> (Decl, Bool)) ->
+  (List Decl -> List String) ->
+  List String ->
+  Bool ->
+  <IO> Bool
+codemodFilesGo mode xf warnFn xs0 acc0 = go xs0 acc0
+  where
+    go [] acc = acc
+    go (f :: rest) acc =
+      let signal = codemodOneReport mode xf warnFn f
+      go rest (acc || signal)
+
+codemodOneReport : CodeMode ->
+  (Decl -> (Decl, Bool)) ->
+  (List Decl -> List String) ->
+  String ->
+  <IO> Bool
+codemodOneReport mode xf warnFn file = match readSourceE file
+  Err e =>
+    ePutStrLn (sourceReadLine file e)
+    True
+  Ok src => match codemodSource xf src
+    Err e =>
+      ePutStrLn (codemodFaultLine src file e)
+      True
+    Ok result =>
+      emitCodemodWarns warnFn file src
+      match result
+        None => False
+        Some out if out == src => False
+        Some out => match mode
+          CmWrite => match pinnedRefusal file
+            Some refusal =>
+              ePutStrLn refusal
+              True
+            None => match rewriteSource file src out
+              Err msg =>
+                ePutStrLn "\{file}: \{hostTextAt file msg}"
+                True
+              Ok _ => False
+          _ =>
+            putStrLn "would rewrite: \{file}"
+            True
+
+codemodFaultLine : String -> String -> CodemodFault -> String
+codemodFaultLine src file (Unparsed e) = ppParseError src file e
+codemodFaultLine _ file (KeptAsWritten line) =
+  "\{file}:\{line}: not rewritten: a comment inside this declaration has no place in its rewritten text. Move the comment out of the declaration, or make this change by hand; the file is unchanged"
+
+-- Emit a codemod's advisory warnings for one file to stderr.  Safe to reparse:
+-- the caller only reaches here after `codemodSource` proved the source parses.
+emitCodemodWarns : (List Decl -> List String) -> String -> String -> <IO> Unit
+emitCodemodWarns warnFn file src =
+  let (decls, _) = parseWithPositions src
+  emitWarnLines file (warnFn decls)
+
+emitWarnLines : String -> List String -> <IO> Unit
+emitWarnLines _ [] = ()
+emitWarnLines file (w :: ws) =
+  ePutStrLn "\{file}: warning: \{w}"
+  emitWarnLines file ws

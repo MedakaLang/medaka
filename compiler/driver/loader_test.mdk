@@ -45,6 +45,7 @@ import driver.loader.{
   keyHolder,
   lineNotesIn,
   noImportNotes,
+  ForeignReach(..),
   otherRemedy,
   mintScopeOf,
   mintImported,
@@ -65,7 +66,7 @@ import driver.loader.{
   targetSearchRootsOf,
   textEntry,
 }
-import frontend.resolve.{TrustClass(..), moduleClass}
+import frontend.resolve_trust.{TrustClass(..), moduleClass}
 import driver.loader.{
   KeyHolder(..),
   LineNote(..),
@@ -1071,13 +1072,14 @@ remedyFor base root dir boundary =
     Err _ => "a rejected tree"
     Ok g =>
       remedyKind
-        (otherRemedy
-          (Some "stdlib")
-          g
-          root
-          dir
-          boundary
-          (optionOr "" (last (split "/" boundary))))
+        (otherRemedy ForeignReach {
+          stdlib = Some "stdlib",
+          graph = g,
+          root = root,
+          dir = dir,
+          boundary = boundary,
+          name = optionOr "" (last (split "/" boundary)),
+        })
 
 needs : Result String a -> (a -> <IO> Expectation) -> <IO> Expectation
 needs (Err e) _ = Fail e "a written tree" "none"

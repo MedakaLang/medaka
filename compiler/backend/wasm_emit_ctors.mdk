@@ -1,0 +1,292 @@
+-- Constructors and their types on Wasm: arity, ordinal, owner and struct name, for
+-- user types, the runtime's own and tuples.
+
+import ir.constructor_facts.{
+  declaredCtorArity, declaredCtorOrdinal, declaredCtorOwner, declaredRuntimeType
+}
+import frontend.runtime_constructors.{
+  RuntimeCtorId(..), RuntimeOwner(..), namedRuntimeCtor, runtimeCtorFact,
+  runtimeCtorName, runtimeOwnerWord, runtimeRoster
+}
+import backend.wasm_symbol_names as WN
+import backend.wasm_demand as WD
+import ir.core_ir.{CHead(..), CTBranch(..)}
+import support.ordmap.{omLookup}
+import support.util.{listLen, minI, startsWith}
+import backend.wasm_emit_prog.{Prog(..), WasmProgramIndex(..), progIndex}
+import backend.wasm_emit_gaps.{gapOr, missOr}
+
+-- The payload fields the root struct of a type with constructors `ctors` holds: the
+-- positions every constructor fills, so a field all of them declare at one position is
+-- read without knowing which one built the value.  A type with one constructor needs
+-- none, since its reads name that constructor.
+export
+rootFieldCount : Prog -> List String -> Int
+rootFieldCount _ ([] | [_]) = 0
+rootFieldCount prog (c :: rest) =
+  fold (n ctor => minI n (ctorArity prog ctor)) (ctorArity prog c) rest
+
+-- The struct a read of field `ord` casts to: the root of the constructor's type when
+-- the root holds that field, else the constructor's own struct.
+export
+fieldReadStruct : Prog -> String -> Int -> String
+fieldReadStruct prog ctor ord =
+  let ty = ctorTypeName prog ctor
+  if ord < rootFieldCount prog (ctorsOfType prog ty) then
+    typeRootName ty
+  else
+    ctorStructName ctor
+
+export
+isCtor : Prog -> String -> Bool
+isCtor prog name =
+  isSome (omLookup name (progIndex prog).ctor.arities)
+    || isReservedCtor name
+    || isSyntheticCtor name
+
+isReservedCtor : String -> Bool
+isReservedCtor name = match namedRuntimeCtor name
+  Some id => match (runtimeCtorFact id).owner
+    RuntimeOption => True
+    RuntimeResult => True
+    RuntimeOrdering => True
+    _ => False
+  None => False
+
+-- The list's and Bool's constructors and the tuples, which no user table declares.  A
+-- tuple of n is the one constructor `Tup<n>` of a type `$Tuple<n>`.
+isSyntheticCtor : String -> Bool
+isSyntheticCtor name = match namedRuntimeCtor name
+  Some id => match (runtimeCtorFact id).owner
+    RuntimeList => True
+    RuntimeBool => True
+    _ => False
+  None => isTupleCtorName name
+
+export
+tupleCtorName : Int -> String
+tupleCtorName n = "Tup" ++ intToString n
+
+isTupleCtorName : String -> Bool
+isTupleCtorName name =
+  startsWith "Tup" name && allDigitsFrom (stringToChars name) 3
+
+-- Tuple words below are physical Wasm names; tuple semantics use arity identity.
+export
+syntheticCtorType : String -> String
+syntheticCtorType name = match namedRuntimeCtor name
+  Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
+  None => "$Tuple" ++ intToString (trailingIntOf name)
+
+export
+syntheticCtorOrdinal : String -> Int
+syntheticCtorOrdinal name =
+  optionOr 0 (map (id => (runtimeCtorFact id).ordinal) (namedRuntimeCtor name))
+
+syntheticCtorArity : String -> Int
+syntheticCtorArity name = match namedRuntimeCtor name
+  Some id => (runtimeCtorFact id).arity
+  None => (runtimeCtorFact (RuntimeTupleCtor (trailingIntOf name))).arity
+
+runtimeCtorsOfTypeW : String -> List String
+runtimeCtorsOfTypeW ty =
+  flatMap
+    (owner =>
+      if runtimeOwnerWord owner == Some ty then
+        filterMap runtimeCtorName (runtimeRoster owner)
+      else
+        [])
+    [RuntimeList, RuntimeOption, RuntimeResult, RuntimeOrdering, RuntimeBool]
+
+export
+ctorArity : Prog -> String -> Int
+ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
+  Some arity => arity
+  None =>
+    if isSyntheticCtor name then
+      syntheticCtorArity name
+    else
+      reservedCtorArity name
+
+-- the physical type a constructor's values have: for a runtime constructor of the
+-- program's own `Option`, `Result` or `Ordering`, the reserved type
+ctorTypeName : Prog -> String -> String
+ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
+  Some ty =>
+    if isReservedCtor name then
+      optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
+    else
+      ty
+  None => match namedRuntimeCtor name
+    Some id => optionOr "" (runtimeOwnerWord (runtimeCtorFact id).owner)
+    None =>
+      if isTupleCtorName name then
+        syntheticCtorType name
+      else
+        missOr prog ("ref-mode: unknown constructor '" ++ name ++ "'") "0"
+
+export
+ctorOrdinal : Prog -> String -> Int
+ctorOrdinal prog name =
+  if isReservedCtor name then
+    syntheticCtorOrdinal name
+  else match declaredCtorOrdinal (progIndex prog).ctor name
+    Some ordinal => ordinal
+    None => syntheticCtorOrdinal name
+
+-- the ordinal to discriminate a decision-tree switch HEAD against.  Built-in list
+-- heads keep their reserved ordinal (Cons=0/Nil=1) regardless of a poisoning user
+-- ctor of the same name; every other head keys off `ctorOrdinal` (a user `HCon
+-- "Cons"` thus gets its declaration-order ordinal).  Distinguished by the CHead
+-- (`HCons`/`HNil` vs `HCon`), the only signal that survives the bare-name ctor table.
+export
+ordinalOfHead : Prog -> CHead -> Int
+ordinalOfHead _ HCons = syntheticCtorOrdinal "Cons"
+ordinalOfHead _ HNil = syntheticCtorOrdinal "Nil"
+ordinalOfHead prog h = ctorOrdinal prog (fstConHead prog h)
+
+export
+ctorsOfType : Prog -> String -> List String
+ctorsOfType prog ty = match omLookup ty (progIndex prog).ctor.rosters
+  Some roster => roster
+  None =>
+    if isTupleType ty then
+      [tupleCtorName (tupleTypeArity ty)]
+    else
+      runtimeCtorsOfTypeW ty
+
+-- a synthetic tuple type name "$Tuple<n>" and its arity.
+isTupleType : String -> Bool
+isTupleType ty = startsWith "$Tuple" ty
+
+tupleTypeArity : String -> Int
+tupleTypeArity ty = trailingIntOf ty
+
+-- the number of ctors a type has (the br_table's slot count).
+export
+typeCtorCount : Prog -> String -> Int
+typeCtorCount prog ty = listLen (ctorsOfType prog ty)
+
+-- the type a switch's branches discriminate (all branches share one type — take the
+-- first ADT head's ctor's owning type).
+export
+switchTypeName : Prog -> List CTBranch -> String
+switchTypeName prog [] = missOr prog "ref-mode: empty constructor switch" "0"
+-- A list head is of the built-in `List` even where the program declares a `Cons` of its
+-- own, whose type is what `ctorTypeName "Cons"` answers.
+switchTypeName _ ((CTBranch HCons _) :: _) = "List"
+switchTypeName _ ((CTBranch HNil _) :: _) = "List"
+switchTypeName prog ((CTBranch h _) :: rest) = match conHeadInfo h
+  Some (c, _) => ctorTypeName prog c
+  None => switchTypeName prog rest
+
+-- The constructor a head tests for, and its arity.  Lists and tuples have the names
+-- `isSyntheticCtor` knows.
+export
+conHeadInfo : CHead -> Option (String, Int)
+conHeadInfo (HCon c a) = Some (c, a)
+conHeadInfo HCons = Some ("Cons", 2)
+conHeadInfo HNil = Some ("Nil", 0)
+conHeadInfo (HTuple n) = Some (tupleCtorName n, n)
+conHeadInfo _ = None
+
+export
+conHeadInfoUnsafe : Prog -> CHead -> (String, Int)
+conHeadInfoUnsafe prog h = match conHeadInfo h
+  Some p => p
+  None => gapOr
+    prog
+    "ref-mode: non-constructor head in a constructor switch (HCons/HNil/HTuple are W7)"
+    ("0", 0)
+
+-- The lowering names Ordering's ctors `Lt`/`Eq`/`Gt` (capitalized — see
+-- llvm_emit.reservedTag).
+export
+isReservedType : String -> Bool
+isReservedType ty =
+  any
+    (owner => runtimeOwnerWord owner == Some ty)
+    [RuntimeOption, RuntimeResult, RuntimeOrdering]
+
+export
+reservedCtorArity : String -> Int
+reservedCtorArity name =
+  optionOr 0 (map (id => (runtimeCtorFact id).arity) (namedRuntimeCtor name))
+
+-- a per-type root struct type name and a per-ctor struct type name.  Prefixed to
+-- avoid colliding with the fixed $float / $boxint scaffolding.  The type word
+-- carries its module id (`my prog.T`, `café.T`), which need not be a WAT
+-- identifier, so it is spelled through `injectiveIdent`.
+export
+typeRootName : String -> String
+typeRootName ty =
+  if ty == "List" || isReservedType ty || startsWith "$Tuple" ty then
+    WD.reservedTypeRootName ty
+  else
+    WN.wasmName (WN.WUserType ty)
+
+-- The struct type of a constructor's cell.  A program may declare a `Cons` of its own,
+-- since the list's is syntax and not a prelude declaration: a user's constructor is
+-- named through `WConstructorType`, which keeps it apart from the list's `$C_Cons`.
+-- Code that means the list's cell names it by the head (`headCtorStructName`) or by its
+-- own flag, never by the bare name `Cons`.
+export
+ctorStructName : String -> String
+ctorStructName ctor
+  | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
+  | otherwise = WN.wasmName (WN.WConstructorType ctor)
+
+-- the struct type a switch on this head casts to: `HCons` is the list's own cell,
+-- `HCon "Cons"` a user's
+export
+headCtorStructName : Prog -> CHead -> String
+headCtorStructName _ HCons = "C_Cons"
+headCtorStructName _ HNil = "C_Nil"
+headCtorStructName prog h = ctorStructName (fstConHead prog h)
+
+fstConHead : Prog -> CHead -> String
+fstConHead prog h = match conHeadInfo h
+  Some (c, _) => c
+  None =>
+    missOr
+      prog
+      "ref-mode: non-constructor head where a ctor struct id was needed"
+      "0"
+
+-- the number a tuple's name ends in: 3 for `Tup3`, 12 for `$Tuple12`
+trailingIntOf : String -> Int
+trailingIntOf s =
+  let cs = stringToChars s
+  trailingIntGo cs (firstDigitIdx cs 0) 0
+
+firstDigitIdx : Array Char -> Int -> Int
+firstDigitIdx cs i =
+  if i >= arrayLength cs then
+    i
+  else if isDigitCh (charCode (arrayGetUnsafe i cs)) then
+    i
+  else
+    firstDigitIdx cs (i + 1)
+
+trailingIntGo : Array Char -> Int -> Int -> Int
+trailingIntGo cs i acc =
+  if i >= arrayLength cs then
+    acc
+  else
+    trailingIntGo cs (i + 1) (acc * 10 + (charCode (arrayGetUnsafe i cs) - 48))
+
+isDigitCh : Int -> Bool
+isDigitCh c = c >= 48 && c <= 57
+
+-- whether [cs] has digits from [i] on, and nothing else
+allDigitsFrom : Array Char -> Int -> Bool
+allDigitsFrom cs i = if i >= arrayLength cs then False else allDigitsGo cs i
+
+allDigitsGo : Array Char -> Int -> Bool
+allDigitsGo cs i =
+  if i >= arrayLength cs then
+    True
+  else if isDigitCh (charCode (arrayGetUnsafe i cs)) then
+    allDigitsGo cs (i + 1)
+  else
+    False

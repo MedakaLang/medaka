@@ -1,0 +1,15 @@
+-- The command line the two lint probes share: `[--only=<rules>] <file.mdk>`.
+
+import string.{stripPrefix}
+import tools.lint.{splitLintNames}
+
+-- Runs `lintTarget` on the rules named by `--only`, none for all of them, and the
+-- file, or prints `usage`.
+export
+lintProbeMain : String -> (List String -> String -> <IO> Unit) -> <IO> Unit
+lintProbeMain usage lintTarget = match args ()
+  [target] => lintTarget [] target
+  [flag, target] => match stripPrefix "--only=" flag
+    Some names => lintTarget (splitLintNames names) target
+    None => ePutStrLn "unknown flag \{flag}"
+  _ => ePutStrLn "usage: \{usage} [--only=<rules>] <file.mdk>"

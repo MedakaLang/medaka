@@ -1,4 +1,4 @@
-import driver.diagnostics.{CheckJson(..)}
+import driver.check_json.{CheckJson(..)}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects, refuseSymbolDefects}
 import driver.front_gate.{diagJsonPathOfEnv, writeDiagJson, writeGateAck}
 import backend.wasm_symbols as Wasm

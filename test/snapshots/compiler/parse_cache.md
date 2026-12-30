@@ -1,11 +1,11 @@
 # META
-source_lines=73
+source_lines=65
 stages=DESUGAR,MARK
 # SOURCE
 -- Source-keyed memoization of the implicit prelude parse (#2234).
 --
 -- `stdlib/runtime.mdk` + `stdlib/core.mdk` are read once per invocation
--- (`readPreludeSources`, driver/build_cmd.mdk), and two stages need their
+-- (`readPreludeSources`, driver/prelude_sources.mdk), and two stages need their
 -- parse: the desugar cache (frontend/desugar_cache.mdk) and `runCheck`
 -- (tools/check.mdk).  This memo makes them share one parse per source.
 --
@@ -27,6 +27,7 @@ stages=DESUGAR,MARK
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import support.util.{lookupAssoc}
+import list.{take}
 
 preludeCacheLimit : Int
 preludeCacheLimit = 4
@@ -48,7 +49,7 @@ export
 notePreludeParse : String -> List Decl -> Unit
 notePreludeParse src decls =
   preludeCacheRef :=
-    takeFirstN preludeCacheLimit ((src, decls) :: dropKeyP src !preludeCacheRef)
+    take preludeCacheLimit ((src, decls) :: dropKeyP src !preludeCacheRef)
 
 -- `parse`, memoized by source string.  Most-recently-used moves to the front.
 export
@@ -66,48 +67,35 @@ dropKeyP _ [] = []
 dropKeyP k ((k2, v) :: rest)
   | k == k2 = dropKeyP k rest
   | otherwise = (k2, v) :: dropKeyP k rest
-
--- Exported so sibling per-tier caches (e.g. desugar_cache.mdk) can reuse the
--- same MRU-truncation helper rather than duplicating it (rule-duplicate-body).
-export
-takeFirstN : Int -> List a -> List a
-takeFirstN _ [] = []
-takeFirstN n (x :: xs)
-  | n <= 0 = []
-  | otherwise = x :: takeFirstN (n - 1) xs
 # DESUGAR
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
 (DTypeSig false "preludeCacheLimit" (TyCon "Int"))
 (DFunDef false "preludeCacheLimit" () (ELit (LInt 4)))
 (DTypeSig false "preludeCacheRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "preludeCacheRef" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "notePreludeParse" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "notePreludeParse" ((PVar "src") (PVar "decls")) (EApp (EApp (EVar "$setRef") (EVar "preludeCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "preludeCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "dropKeyP") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef")))))))
+(DFunDef false "notePreludeParse" ((PVar "src") (PVar "decls")) (EApp (EApp (EVar "$setRef") (EVar "preludeCacheRef")) (EApp (EApp (EVar "take") (EVar "preludeCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "dropKeyP") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef")))))))
 (DTypeSig true "parsePrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "parsePrelude" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "parse") (EVar "src"))) (DoExpr (EApp (EApp (EVar "notePreludeParse") (EVar "src")) (EVar "decls"))) (DoExpr (EVar "decls"))))))
 (DTypeSig false "dropKeyP" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "dropKeyP" (PWild (PList)) (EListLit))
 (DFunDef false "dropKeyP" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EApp (EVar "dropKeyP") (EVar "k")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EApp (EVar "dropKeyP") (EVar "k")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "takeFirstN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "takeFirstN" (PWild (PList)) (EListLit))
-(DFunDef false "takeFirstN" ((PVar "n") (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EApp (EVar "takeFirstN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "xs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 # MARK
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("frontend" "parser") ((mem "parse" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lookupAssoc" false))))
+(DUse false (UseGroup ("list") ((mem "take" false))))
 (DTypeSig false "preludeCacheLimit" (TyCon "Int"))
 (DFunDef false "preludeCacheLimit" () (ELit (LInt 4)))
 (DTypeSig false "preludeCacheRef" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))))
 (DFunDef false "preludeCacheRef" () (EApp (EVar "Ref") (EListLit)))
 (DTypeSig true "notePreludeParse" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
-(DFunDef false "notePreludeParse" ((PVar "src") (PVar "decls")) (EApp (EApp (EVar "$setRef") (EVar "preludeCacheRef")) (EApp (EApp (EVar "takeFirstN") (EVar "preludeCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "dropKeyP") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef")))))))
+(DFunDef false "notePreludeParse" ((PVar "src") (PVar "decls")) (EApp (EApp (EVar "$setRef") (EVar "preludeCacheRef")) (EApp (EApp (EVar "take") (EVar "preludeCacheLimit")) (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "dropKeyP") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef")))))))
 (DTypeSig true "parsePrelude" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl"))))
 (DFunDef false "parsePrelude" ((PVar "src")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "src")) (EUnOp "!" (EVar "preludeCacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EVar "decls")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "decls") (EApp (EVar "parse") (EVar "src"))) (DoExpr (EApp (EApp (EVar "notePreludeParse") (EVar "src")) (EVar "decls"))) (DoExpr (EVar "decls"))))))
 (DTypeSig false "dropKeyP" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "dropKeyP" (PWild (PList)) (EListLit))
 (DFunDef false "dropKeyP" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "k") (EVar "k2")) (EApp (EApp (EVar "dropKeyP") (EVar "k")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EApp (EVar "dropKeyP") (EVar "k")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig true "takeFirstN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "takeFirstN" (PWild (PList)) (EListLit))
-(DFunDef false "takeFirstN" ((PVar "n") (PCons (PVar "x") (PVar "xs"))) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EIf (EVar "otherwise") (EBinOp "::" (EVar "x") (EApp (EApp (EVar "takeFirstN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "xs"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))

@@ -1,0 +1,50 @@
+-- compiler/frontend/resolve_builtins.mdk - the types, constructors and effect
+-- labels every module has without a declaration of them in source.
+
+import support.util.{contains}
+import frontend.name_scope.{BuiltinNames(..)}
+
+export
+builtInEffects : List String
+builtInEffects = [
+  "IO", "Rand", "Stdout", "Stderr", "Stdin", "Clock", "Env", "Exec", "Net",
+  "FileRead", "FileWrite", "FileLink", "Signal", "FFI"
+]
+
+-- The names an angle bracket is most often written around by a reader of
+-- `List<Int>`.
+export
+builtinTypeNames : List String
+builtinTypeNames =
+  ["Int", "Float", "String", "Bool", "Char", "Unit", "List", "Array", "Option"]
+
+-- ── Primitives (hardcoded) ───────────────────────────────────────────────
+export
+isTupleCtorTyName : String -> Bool
+isTupleCtorTyName n = contains n tupleCtorTyNames
+
+-- Kept in sync with the parser's `tupleCtorTyName` and typecheck's
+-- `tupleHeadTagTc`.  `bnTypes` lists the same set, so every tuple head takes the
+-- reserved BUILTIN origin.
+tupleCtorTyNames : List String
+tupleCtorTyNames = ["__tuple2__", "__tuple3__", "__tuple4__", "__tuple5__"]
+
+-- The constructors, type heads and effect labels the language provides.
+export
+builtinNames : BuiltinNames
+builtinNames = BuiltinNames {
+  bnCtors = primitiveConstructors,
+  bnTypes = primitiveTypes ++ tupleCtorTyNames,
+  bnLabels = builtInEffects,
+}
+
+export
+primitiveTypes : List String
+primitiveTypes = [
+  "Int", "Float", "String", "Char", "Bool", "Unit", "List", "Ref", "Array",
+  "ByteBlock", "U8", "U16", "U32", "U64", "I32", "I64"
+]
+
+export
+primitiveConstructors : List String
+primitiveConstructors = ["True", "False"]

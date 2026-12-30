@@ -1191,7 +1191,7 @@ both landed — see item 9. #2549 is landed for its first half only — see item
    **62.164B (-0.74%)**. `check stdlib/json.mdk`, the two fixture verbs and the four
    warm-LSP proxies are all NEGATIVE against main on the repaired arm (-0.006% to
    -0.098%) where the branch base was slightly positive. The stdlib cell must be run from
-   each arm's OWN tree: a binary whose `defaultMedakaRoot` is elsewhere fails every
+   each arm's OWN tree: a binary whose `installedRoot` is elsewhere fails every
    `stdlib/*` file on the internal-primitive policy and exits early, which reads as a 2.4x
    speedup rather than as an error.
    **What the check-path delta actually is.** Per-function attribution (`cg_annotate`

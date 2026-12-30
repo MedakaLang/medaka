@@ -1,0 +1,55 @@
+aliasCtx : List String -> (Ns -> String -> Option NameRef) -> AliasCtx
+aliasModuleOf : UsePath -> List (String, String)
+aliasOfUsePath : UsePath -> List String
+aliasStampHead : List String -> String -> TyConOrigin -> Option (String, TyConOrigin)
+bindsIn : Ns -> (Ns -> String -> Option NameRef) -> String -> Bool
+fillDeclOrigin : String -> TyConOrigin -> TyConOrigin
+fillIfaceOccOrigin : (Ns -> String -> Option NameRef) -> String -> String -> TyConOrigin -> TyConOrigin
+isLabelledTerm : EffParamTy -> Bool
+mapConstraintOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Constraint -> Constraint
+mapIfaceOccDeclLocal : (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
+mapOriginsInDecl : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyConOrigin) -> Decl -> Decl
+mapOriginsInTy : (Ty -> (Ty, Bool)) -> (String -> String -> TyConOrigin -> TyConOrigin) -> Ty -> (Ty, Bool)
+mapRequireOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Require -> Require
+mapSuperOcc : (String -> String -> TyConOrigin -> TyConOrigin) -> Super -> Super
+moduleAliasNames : List Decl -> List String
+stampBinders : (Ns -> String -> Option NameRef) -> List (String, KindAnn) -> List (String, KindAnn)
+stampDeclKinds : (Ns -> String -> Option NameRef) -> Decl -> Decl
+stampDeclOrigin : String -> Decl -> Decl
+stampDeclOrigins : String -> List Decl -> List Decl
+stampDeclTyOrigins : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
+stampEffAtoms : (Ns -> String -> Option NameRef) -> List EffAtomTy -> (List EffAtomTy, Bool)
+stampGraphTyOrigins : (String -> Ns -> String -> Option NameRef) -> List Decl -> List (String, List Decl) -> (List Decl, List (String, List Decl))
+stampKind : (Ns -> String -> Option NameRef) -> KindAnn -> KindAnn
+stampOneModule : String -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
+stampQualTerm : (Ns -> String -> Option NameRef) -> EffParamTy -> EffParamTy
+stampTyHead : List String -> (Ns -> String -> Option NameRef) -> Ty -> (Ty, Bool)
+stampTyOrigins : (Ns -> String -> Option NameRef) -> List Decl -> List Decl
+stampTyOriginsWith : (String -> Option NameRef) -> (Ns -> String -> Option NameRef) -> List Decl -> List Decl
+unqualAliasDecl : List String -> (Ns -> String -> Option NameRef) -> (String -> Option NameRef) -> Decl -> Decl
+unqualAliasTyName : List String -> String -> String
+unqualArm : AliasCtx -> Arm -> Arm
+unqualClause : AliasCtx -> FunClause -> FunClause
+unqualConstraint : AliasCtx -> Constraint -> Constraint
+unqualCtor : AliasCtx -> String -> String
+unqualCtorOcc : AliasCtx -> String -> Expr
+unqualDecl : AliasCtx -> Decl -> Decl
+unqualExpr : AliasCtx -> Expr -> Expr
+unqualGuard : AliasCtx -> Guard -> Guard
+unqualGuardArm : AliasCtx -> GuardArm -> GuardArm
+unqualHead : AliasCtx -> String -> String
+unqualIfExported : (String -> (Ns -> String -> Option NameRef) -> Bool) -> AliasCtx -> String -> String
+unqualIfaceMethod : AliasCtx -> IfaceMethod -> IfaceMethod
+unqualIfaceName : AliasCtx -> String -> String
+unqualImplMethod : AliasCtx -> ImplMethod -> ImplMethod
+unqualInterp : AliasCtx -> InterpPart -> InterpPart
+unqualKv : AliasCtx -> (Expr, Expr) -> (Expr, Expr)
+unqualLetBind : AliasCtx -> LetBind -> LetBind
+unqualPat : AliasCtx -> Pat -> Pat
+unqualPatHead : AliasCtx -> Pat -> Pat
+unqualRecordHead : AliasCtx -> Expr -> Expr
+unqualRequire : AliasCtx -> Require -> Require
+unqualSection : AliasCtx -> Section -> Section
+unqualStmt : AliasCtx -> DoStmt -> DoStmt
+unqualStmts : AliasCtx -> List DoStmt -> List DoStmt
+unqualSuper : AliasCtx -> Super -> Super

@@ -30,11 +30,11 @@ import driver.diagnostics.{Severity(..)}
 import support.util.{joinWith, listLen}
 import tools.printer.{ppTy}
 import tools.lint_index.{
-  IndexRow(..), fileRows, makeStagingDir, stageAndRename, stdlibShardDirOf,
-  projectShardDirOf, RowKind(..), Ns(..), SigSlot(..), rowSig, rowsOfDecls,
-  rowsDigest, encodeRowShard, decodeRowShard, rowContentHash, rowShardPath,
-  rowsNamed, rowsIn, stdlibRowsNamed, stdlibRows, projectRows, ProjectIndex,
-  Query(..), Scope(..), mkProjectIndexWith, mkProjectIndexRoots,
+  IndexRow(..), fileRows, makeStagingDir, stageAndRename, stdlibShardDir,
+  stdlibShardDirOf, projectShardDirOf, RowKind(..), Ns(..), SigSlot(..), rowSig,
+  rowsOfDecls, rowsDigest, encodeRowShard, decodeRowShard, rowContentHash,
+  rowShardPath, rowsNamed, rowsIn, stdlibRowsNamed, stdlibRows, projectRows,
+  ProjectIndex, Query(..), Scope(..), mkProjectIndexWith, mkProjectIndexRoots,
   mkProjectIndexDeps, projectRowsNamed, indexFingerprint, fileRootOf,
   rootRowsNamed, rootKnowsWord, FileRoot(..), recording, recordedAnswers,
   answersHold, Answer(..)
@@ -53,7 +53,8 @@ import tools.lint.{
   lintProgram,
   buildProjectIndexResult,
   buildStdlibIndexResult,
-  indexForRoster,
+  indexForRosterIn,
+  lintStdlibDir,
   projectIndexOf,
 }
 import tools.lint_core.{
@@ -884,7 +885,15 @@ indexRows : List Rule ->
   List String ->
   <IO> (Int, Int)
 indexRows roster dir keepAll only disable =
-  match indexForRoster roster dir keepAll only disable []
+  match (indexForRosterIn
+    (lintStdlibDir ())
+    (stdlibShardDir ())
+    roster
+    dir
+    keepAll
+    only
+    disable
+    [])
     Err _ => (-1, -1)
     Ok idx =>
       let ix = projectIndexOf idx

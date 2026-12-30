@@ -17,7 +17,8 @@ import tools.run_drive.{
 }
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
-import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import types.prelude_decls.{SyntaxPart(..)}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
@@ -28,7 +29,7 @@ import driver.interface_files.{
 }
 import support.util.{envOr, joinNl, endsWith, lookupAssoc, preludeModuleId}
 import support.ordmap.{omKeys}
-import frontend.resolve.{TrustClasses(..), TrustClass(..)}
+import frontend.resolve_trust.{TrustClasses(..), TrustClass(..)}
 import support.opcount.{setOpCounting, opSnap}
 import support.stage_count.{stageExit}
 import support.timer.{
@@ -61,14 +62,21 @@ import driver.loader.{
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{
-  stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules,
-  ppDiagCliLines, ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..),
-  Severity(..), flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes,
-  siblingPairsOf, siblingPairsAt, readFileSafe, diagIsError, diagIsWarn,
-  residualOrGeneric, mainEntryError, relDiagTriple, sourceReadDiag,
-  withModulesHelp
+  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), noStoredModules, Diag(..), Severity(..),
+  mkDiag, emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn,
+  sourceReadDiag
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.stage_diags.{diagOfTypeError}
+import driver.diag_text.{
+  ppDiagCliLines, ppDiagBuckets, srcLinesArr, readFileSafe
+}
+import driver.run_envelope.{flushRunEnvelope}
+import driver.diag_report.{readDiagSrc, residualOrGeneric, relDiagTriple}
+import driver.main_shape.{mainEntryError}
+import driver.emit_child.{siblingPairsAt}
+import driver.check_json.{withModulesHelp}
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
 import types.tc_types.{DriveInputs(..)}
@@ -268,7 +276,7 @@ runVmProbeCmd _ ("run" :: path :: token :: arguments) =
     Ok () => ()
     Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: file :: text :: entry :: output :: target :: roots) =
-  let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
+  let stdlibDir = installedRoot () ++ "/stdlib"
   let trust = heldEntryTrust target stdlibDir
   let allowed = if trust.etTrusted then ["--allow-internal"] else []
   runInvocation
@@ -571,7 +579,7 @@ prepareInvocation invocation sourcesMatch argv =
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+      let root = installedRoot ()
       let stdlibDir = root ++ "/stdlib"
       carryVerbProfile dieMsg (runTargetFlag argv) stdlibDir target
       let extra = match invocation

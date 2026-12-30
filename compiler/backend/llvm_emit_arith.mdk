@@ -1,0 +1,371 @@
+-- Arithmetic and comparison on operands already computed: overflow and zero checks,
+-- fixed-width wrapping, value comparison, and folding of double constants.
+
+import backend.llvm_emit_boxes.{untagInt, tagInt, boxW64, w64LTy, unboxU64}
+import backend.llvm_emit_calls.{rtLine, i64Ops}
+import backend.llvm_emit_literals.{floatBitsHex}
+import backend.llvm_emit_ops.{isArithOp, intOp, intPred}
+import backend.llvm_emit_sites.{siteImm, emitTrapCall}
+import backend.llvm_emit_state.{Emit}
+import backend.llvm_emit_text.{freshLocal, freshReg, emit}
+import backend.llvm_emit_types.{LTy(..)}
+import frontend.ast.{Lit(..), Loc}
+import ir.core_ir.{CExpr(..)}
+
+-- `/` or `%` on two raw values of LLVM type `ty` whose divisor is known nonzero.
+-- Signed, a divisor of -1 is taken aside: `sdiv`/`srem` of the minimum by -1 is
+-- undefined (and traps on x86), and the wrapped answers are `0 - a` and 0, so
+-- the instruction divides by 1 there and a `select` gives the answer.
+export
+emitDivRem : Emit -> Bool -> String -> String -> String -> String -> String
+emitDivRem e signed ty op a b =
+  if signed then
+    let m1 = freshReg e
+    emit e "  \{m1} = icmp eq \{ty} \{b}, -1"
+    let safe = freshReg e
+    emit e "  \{safe} = select i1 \{m1}, \{ty} 1, \{ty} \{b}"
+    let q = freshReg e
+    let instr = if op == "%" then "srem" else "sdiv"
+    emit e "  \{q} = \{instr} \{ty} \{a}, \{safe}"
+    let alt =
+      if op == "%" then
+        "0"
+      else
+        let n = freshReg e
+        emit e "  \{n} = sub \{ty} 0, \{a}"
+        n
+    let res = freshReg e
+    emit e "  \{res} = select i1 \{m1}, \{ty} \{alt}, \{ty} \{q}"
+    res
+  else
+    let res = freshReg e
+    emit e "  \{res} = \{u64Op op} \{ty} \{a}, \{b}"
+    res
+
+export
+intRawBitOp : String -> Option String
+intRawBitOp "intBitAnd" = Some "and"
+intRawBitOp "intBitOr" = Some "or"
+intRawBitOp "intBitXor" = Some "xor"
+intRawBitOp _ = None
+
+-- the U64 or I64 operator on two payloads; [site] is a zero divisor's trap site.
+export
+emitW64Op : Emit -> Bool -> String -> String -> String -> Loc -> String
+emitW64Op e signed op a b site =
+  if op == "/" || op == "%" then
+    emitDivZeroGuard e op b site
+    emitDivRem e signed "i64" op a b
+  else
+    let res = freshReg e
+    emit e "  \{res} = \{u64Op op} i64 \{a}, \{b}"
+    res
+
+-- A float operation that yields a NaN must yield the NaN the machine's own
+-- instruction does, sign included, because `compare` orders NaNs by sign (#672,
+-- #762).  clang folds an operation on constants to +NaN, while x86's `divsd` and the
+-- evaluator give -NaN, so a fold it makes can change what a program prints.  Two
+-- rules prevent it:
+--   * both operands constant in the source: the emitter computes the result on its
+--     own host and, for a NaN, writes its exact bits (`constNanFold`).  Another
+--     result is left to clang, whose fold is bit-identical.
+--   * otherwise one operand passes through `llvm.arithmetic.fence.f64`
+--     (`fenceFloatOperand`), so an operand that inlining makes constant is not
+--     folded.  It lowers to no instruction.
+-- The bits are the emitting host's, so a cross-built program carries that host's
+-- NaN sign (#509).
+
+-- Host value of a fully-constant float-arith subtree, or None if any leaf is
+-- non-constant.  Uses the host's own hardware float ops (bit-identical to runtime).
+constFoldFloat : CExpr -> Option Float
+constFoldFloat (CLit (LFloat f)) = Some f
+constFoldFloat (CBinPrim op l r _ _) = match (
+  constFoldFloat l,
+  constFoldFloat r,
+)
+  (Some a, Some b) => hostFloatOp op a b
+  _ => None
+constFoldFloat (CLit _ | CVar _ _ | CApp _ _ _ | CLam _ _ | CLet _ _ _ _ | CLetGroup _ _ | CMatch _ _ | CDecision _ _ _ | CIf _ _ _ | CUnOp _ _ _ _ | CTuple _ | CList _ | CRecord _ _ | CFieldAccess _ _ _ _ | CRecordUpdate _ _ _ | CVariantUpdate _ _ _ | CArray _ | CRangeList _ _ _ | CRangeArray _ _ _ | CBlock _ | CMethod _ _ | CDict _ _ | CStatic _) =
+  None
+
+-- The host's own operation for each float operator, which is what the built program
+-- runs: `%` is libm's `fmod` on both sides.  None for any other operator.
+hostFloatOp : String -> Float -> Float -> Option Float
+hostFloatOp "+" a b = Some (a + b)
+hostFloatOp "-" a b = Some (a - b)
+hostFloatOp "*" a b = Some (a * b)
+hostFloatOp "/" a b = Some (a / b)
+hostFloatOp "%" a b = Some (floatRem a b)
+hostFloatOp _ _ _ = None
+
+-- If `op l r` is a constant float-arith subtree evaluating to a NaN, that host NaN's
+-- exact bits as an LLVM `double` hex constant (`0x…`); else None.  `v /= v` is IEEE
+-- NaN-ness (true only for a NaN) and runs on the emitter host, so it observes the
+-- host's real NaN, sign included.
+export
+constNanFold : String -> CExpr -> CExpr -> Option String
+constNanFold op l r =
+  if isArithOp op then match (constFoldFloat l, constFoldFloat r)
+    (Some a, Some b) => do
+      v <- hostFloatOp op a b
+      if v /= v then Some (floatBitsHex v) else None
+    _ => None
+  else
+    None
+
+-- [ld], the left operand of a float operation, behind a fence unless both operands
+-- are constants of the source (`constNanFold` has handled those).
+export
+fenceFloatOperand : Emit -> CExpr -> CExpr -> String -> String
+fenceFloatOperand e l r ld = match (constFoldFloat l, constFoldFloat r)
+  (Some _, Some _) => ld
+  _ =>
+    let fr = freshReg e
+    emit e (rtLine e fr "double" "llvm.arithmetic.fence.f64" [("double", ld)])
+    fr
+
+-- the U64 or I64 operator on two already-emitted cell words.
+export
+emitU64ArithW : Emit ->
+  Bool ->
+  String ->
+  String ->
+  String ->
+  Loc ->
+  (String, LTy)
+emitU64ArithW e signed op lv rv site =
+  let a = unboxU64 e lv
+  let b = unboxU64 e rv
+  (boxW64 e signed (emitW64Op e signed op a b site), w64LTy signed)
+
+-- the LLVM instruction for a U64 arithmetic operator: Int's for the ring
+-- operations, the unsigned forms for division and remainder.
+export
+u64Op : String -> String
+u64Op "/" = "udiv"
+u64Op "%" = "urem"
+u64Op op = intOp op
+
+-- `Int` arithmetic traps: a result outside -2^62 .. 2^62 - 1 calls
+-- @mdk_int_overflow (E-INT-OVERFLOW) instead of wrapping.  `+` and `-` work on
+-- the tagged words: (2a+1) + 2b = 2(a+b)+1, so the 64-bit add overflows exactly
+-- when the 63-bit sum does and its result is already tagged; `*` multiplies the
+-- untagged a by 2b and sets the tag bit.  `/` overflows only at intMinBound / -1,
+-- caught by retagging the quotient with an overflow-checked add; `%` never does.
+export
+emitIntArithChecked : Emit -> String -> String -> String -> Loc -> (String, LTy)
+emitIntArithChecked e op lv rv site =
+  if op == "/" || op == "%" then
+    let li = untagInt e lv
+    let ri = untagInt e rv
+    emitDivZeroGuard e op ri site
+    let q = freshReg e
+    emit e "  \{q} = \{intOp op} i64 \{li}, \{ri}"
+    if op == "%" then
+      (tagInt e q, LTInt)
+    else
+      (setTagBit e (emitOverflowChecked e "sadd" q q "3" lv rv site), LTInt)
+  else
+    let r2 = freshReg e
+    emit e "  \{r2} = sub i64 \{rv}, 1"
+    match op
+      "*" =>
+        let li = untagInt e lv
+        (setTagBit e (emitOverflowChecked e "smul" li r2 "2" lv rv site), LTInt)
+      "+" => (emitOverflowChecked e "sadd" lv r2 "0" lv rv site, LTInt)
+      _ => (emitOverflowChecked e "ssub" lv r2 "1" lv rv site, LTInt)
+
+-- an even word with the Int tag bit set: the product 2ab, or the doubled
+-- quotient, becomes the tagged 2ab+1.
+setTagBit : Emit -> String -> String
+setTagBit e w =
+  let res = freshReg e
+  emit e "  \{res} = or i64 \{w}, 1"
+  res
+
+-- `a <op> b` through llvm.<intrinsic>.with.overflow.i64, yielding the result on
+-- the ok label.  On overflow the cold block calls @mdk_int_overflow with the
+-- operator code (0 `+`, 1 `-`, 2 `*`, 3 `/`, 4 negation) and the operands,
+-- untagged there from the TAGGED words `ta`/`tb` so the hot path pays nothing.
+-- [site] reaches only the cold block, as an immediate argument.
+export
+emitOverflowChecked : Emit ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Loc ->
+  String
+emitOverflowChecked e intrinsic a b code ta tb site =
+  let pair = freshReg e
+  emit
+    e
+    (rtLine
+      e
+      pair
+      "{ i64, i1 }"
+      "llvm.\{intrinsic}.with.overflow.i64"
+      (i64Ops [a, b]))
+  let v = freshReg e
+  emit e "  \{v} = extractvalue { i64, i1 } \{pair}, 0"
+  let o = freshReg e
+  emit e "  \{o} = extractvalue { i64, i1 } \{pair}, 1"
+  let n = intToString (freshLocal e)
+  let ovfL = "intovf" ++ n
+  let okL = "intok" ++ n
+  emit e "  br i1 \{o}, label %\{ovfL}, label %\{okL}"
+  emit e (ovfL ++ ":")
+  let ua = untagInt e ta
+  let ub = untagInt e tb
+  emitTrapCall e "mdk_int_overflow" [code, ua, ub] (siteImm e site)
+  emit e "  unreachable"
+  emit e (okL ++ ":")
+  v
+
+-- Integer `/` or `%`: guard the divisor against zero before the hardware
+-- sdiv/srem.  A zero divisor is UB in LLVM (the div is elided / yields garbage
+-- and the program silently exits 0), so branch to a runtime abort
+-- (@mdk_div_zero / @mdk_mod_zero: prints `runtime error [E-DIV-ZERO]` /
+-- `[E-MOD-ZERO]` to stderr, exits nonzero), matching the interpreter's evalArith
+-- guard, located at the node's trap site (`emitTrapCall`).  On a nonzero divisor the ok-branch runs the original sdiv/srem
+-- unchanged, so valid-division output is byte-identical.  The fixed-width types'
+-- `/` and `%` use it as is: two non-negative in-range operands never overflow.
+export
+emitIntDivZeroChecked : Emit ->
+  String ->
+  String ->
+  String ->
+  Loc ->
+  (String, LTy)
+emitIntDivZeroChecked e op li ri site =
+  emitDivZeroGuard e op ri site
+  let res = freshReg e
+  emit e "  \{res} = \{intOp op} i64 \{li}, \{ri}"
+  (tagInt e res, LTInt)
+
+-- The zero-divisor branch of `/` or `%` on the raw divisor `ri`: the abort block,
+-- then the ok label the caller's instruction is emitted under.  Shared by Int's
+-- `sdiv`/`srem` and U64's `udiv`/`urem`, so both abort with the same message.
+export
+emitDivZeroGuard : Emit -> String -> String -> Loc -> Unit
+emitDivZeroGuard e op ri site =
+  let z = freshReg e
+  emit e "  \{z} = icmp eq i64 \{ri}, 0"
+  let n = intToString (freshLocal e)
+  let zeroL = "divzero" ++ n
+  let okL = "divok" ++ n
+  emit e "  br i1 \{z}, label %\{zeroL}, label %\{okL}"
+  emit e (zeroL ++ ":")
+  let abortFn = if op == "%" then "mdk_mod_zero" else "mdk_div_zero"
+  emitTrapCall e abortFn [] (siteImm e site)
+  emit e "  unreachable"
+  emit e (okL ++ ":")
+
+-- the U64 or I64 comparison on two already-emitted cell words.
+export
+emitU64CmpW : Emit -> Bool -> String -> String -> String -> (String, LTy)
+emitU64CmpW e signed op lv rv =
+  let a = unboxU64 e lv
+  let b = unboxU64 e rv
+  let c = freshReg e
+  emit e "  \{c} = icmp \{w64Pred signed op} i64 \{a}, \{b}"
+  boolFromI1 e c
+
+-- the `icmp` predicate of a comparison operator, signed or unsigned.
+export
+w64Pred : Bool -> String -> String
+w64Pred signed op = if signed then intPred op else u64Pred op
+
+-- the unsigned `icmp` predicate for a comparison operator.
+export
+u64Pred : String -> String
+u64Pred "==" = "eq"
+u64Pred "/=" = "ne"
+u64Pred "<" = "ult"
+u64Pred "<=" = "ule"
+u64Pred ">" = "ugt"
+u64Pred ">=" = "uge"
+u64Pred op = panic ("llvm: unsupported U64 comparison " ++ op)
+
+-- An ordering of two operands of unknown static type: the runtime predicate for the
+-- operator, which returns a tagged Bool.  It is not derived from the three-way
+-- compare, which cannot express that a NaN is unordered (#305).
+export
+emitValueCmp : Emit -> String -> String -> String -> (String, LTy)
+emitValueCmp e op lv rv =
+  let r = freshReg e
+  emit e (rtLine e r "i64" ("mdk_value_" ++ valueRelName op) (i64Ops [lv, rv]))
+  (r, LTBool)
+
+-- The @mdk_value_* suffix for an ordering op.  Only `<`/`>`/`<=`/`>=` reach
+-- emitValueCmp — emitCmpW routes `==`/`/=` to emitValueEq before it.
+valueRelName : String -> String
+valueRelName "<" = "lt"
+valueRelName ">" = "gt"
+valueRelName "<=" = "le"
+valueRelName ">=" = "ge"
+valueRelName op = panic ("llvm: unsupported value ordering op " ++ op)
+
+-- equality of two operands of statically-unknown kind via the runtime
+-- discriminator (note at `emitCmpW`).  `==` returns @mdk_value_eq's tagged Bool
+-- directly; `/=` flips 3<->1 with `xor … 2` (same shape as emitStrCmp).
+export
+emitValueEq : Emit -> String -> String -> String -> (String, LTy)
+emitValueEq e op lv rv
+  | op == "==" =
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_value_eq" (i64Ops [lv, rv]))
+    (r, LTBool)
+  | otherwise =
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_value_eq" (i64Ops [lv, rv]))
+    let n = freshReg e
+    emit e "  \{n} = xor i64 \{r}, 2"
+    (n, LTBool)
+
+-- String `==`/`/=`: pointer identity is WRONG for boxed string cells, so route
+-- content equality through @mdk_string_eq (the same helper the pattern-match
+-- literal path uses, returning a TAGGED Bool word 3/1).  `==` returns it directly;
+-- `/=` flips 3<->1 via `xor … 2`.  Ordering ops (`<`/`>`/`<=`/`>=`) on strings
+-- route through @mdk_string_compare_raw, which returns a PLAIN -1/0/1 i64; the
+-- operator then becomes `icmp <intPred op> raw, 0` (e.g. `a < b` ⟺ `cmp < 0`),
+-- reusing intPred's slt/sgt/sle/sge and boolFromI1.  (Self-compile C2 exercises
+-- this: the native emitter's own sanitizeId/safeChar do String `<`/`<=` at emit
+-- time; a pointer `icmp` there mis-mangled module names.)
+export
+emitStrCmp : Emit -> String -> String -> String -> (String, LTy)
+emitStrCmp e op lv rv
+  | op == "==" =
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_string_eq" (i64Ops [lv, rv]))
+    (r, LTBool)
+  | op == "/=" =
+    let r = freshReg e
+    emit e (rtLine e r "i64" "mdk_string_eq" (i64Ops [lv, rv]))
+    let n = freshReg e
+    emit e "  \{n} = xor i64 \{r}, 2"
+    (n, LTBool)
+  | otherwise =
+    let cmp = freshReg e
+    emit e (rtLine e cmp "i64" "mdk_string_compare_raw" (i64Ops [lv, rv]))
+    let c = freshReg e
+    emit e "  \{c} = icmp \{intPred op} i64 \{cmp}, 0"
+    boolFromI1 e c
+
+-- an i1 (from icmp/fcmp) -> a Bool word (zext to i64, then tag as immediate int).
+export
+boolFromI1 : Emit -> String -> (String, LTy)
+boolFromI1 e c =
+  let z = freshReg e
+  emit e "  \{z} = zext i1 \{c} to i64"
+  (tagInt e z, LTBool)
+
+export
+emitW64Neg : Emit -> Bool -> String -> (String, LTy)
+emitW64Neg e signed v =
+  let x = unboxU64 e v
+  let r = freshReg e
+  emit e "  \{r} = sub i64 0, \{x}"
+  (boxW64 e signed r, w64LTy signed)

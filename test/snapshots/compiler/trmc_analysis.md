@@ -1,18 +1,15 @@
 # META
-source_lines=1773
+source_lines=1552
 stages=DESUGAR,MARK
 # SOURCE
--- TRMC eligibility analysis (TRMC-DESIGN.md §"Phase 1 scope" + §"Backend portability").
--- The BACKEND-AGNOSTIC structural analysis that decides whether a function is
--- tail-recursion-modulo-cons eligible.  Lifted out of `llvm_emit.mdk` (WASMGC-TRMC-DESIGN.md
--- §5/§7-Stage-0) so BOTH the LLVM backend (`llvm_emit.mdk`) and the WasmGC backend
--- (`wasm_emit.mdk`, Stage 1+) share one analysis.  The ctor lookups (`isCtor`/`ctorArity`)
--- are PARAMETERIZED as `(ic : String -> Bool)` / `(ar : String -> Int)` so this
--- module carries no backend-specific emit state.  The EMIT (destination-passing loop) stays
--- backend-specific and lives in each emitter.
+-- Which functions are tail-recursive modulo a constructor, so that both emitters
+-- write them as loops (archive/design/TRMC-DESIGN.md): the self-recursive ones, and
+-- the dispatch groups that tail-call each other.  The analysis reads Core alone; it
+-- takes the emitter's constructor lookups (`isCtor`, `ctorArity`) as arguments, and
+-- each emitter writes the loop itself.
 
 import frontend.ast.{Pat(..), Route(..), Addr(..), Lit(..)}
-import ir.core_walk.{foldExpr, patBinders, stmtExpr}
+import ir.core_walk.{foldExpr, foldKids, patBinders, stmtExpr}
 import ir.core_ir.{
   CExpr(..),
   MethodEvidence(..),
@@ -39,10 +36,6 @@ import support.util.{
   isNonEmptyL,
   dedup,
 }
--- #1029: the (b′) dispatch-group detection below indexes its per-member and
--- per-leaf lookups through `OrdMap` (a `List` is not a set and not a map — see
--- compiler/AGENTS.md).  The keys are the fn NAMES already in hand, so no key
--- projection allocates.
 import support.ordmap.{
   OrdMap,
   omEmpty,
@@ -276,7 +269,7 @@ trmcAnyCons ic ar self arity xs0 = go xs0
 -- leaf, either it is an eligible ctor-tail (`Ctor f… (self-call)`, the LAST field
 -- is the self-call and every other field self-free) or it contains no self-call
 -- at all.  A self-call anywhere else fails.  "Self-free" is SelfRef-directed:
--- `selfFree` (freeVars for SelfByVar; the CMethod-aware `mentionsSelfMethod` walk
+-- `selfFree` (freeVars for SelfByVar; the walk that sees a `CMethod`
 -- for SelfByMethod — `freeVars` is BLIND to the method name, so a dispatched self
 -- recursion outside an eligible tail leaf MUST be caught here, TRMC-DESIGN
 -- §"SAFETY-CRITICAL", or it is silently accepted and MISCOMPILED).
@@ -505,217 +498,23 @@ dictRoutesForwarded ((RDict _) :: rest) = dictRoutesForwarded rest
 dictRoutesForwarded ((RDictFwd _) :: rest) = dictRoutesForwarded rest
 dictRoutesForwarded _ = False
 
--- `ex` contains NO free reference to `self`.  SelfByVar: freeVars (a CVar name)
--- PLUS the CDict-aware walk — `freeVars (CDict f routes)` returns only the route
--- dict names, so a CONSTRAINED define's self-occurrence (`CDict self …`) is as
--- invisible to freeVars as a method name is, and must be caught structurally or
--- a dict-carrying self-recursion outside an eligible tail leaf is silently
--- accepted (the same hazard TRMC-DESIGN §"SAFETY-CRITICAL" records for CMethod).
--- SelfByMethod: the CMethod-aware walk.
+-- Does [ex] make no call of the function itself?  A wrong yes loses a call: the loop
+-- would replace a body that still recurses somewhere other than its tail.  `freeVars`
+-- alone misses two of the ways a function occurs, since it reports the dictionaries
+-- of a `CDict` or `CMethod` and not the name, so those are looked for as nodes.
 export
 selfFree : SelfRef -> CExpr -> Bool
 selfFree (SelfByVar self) ex =
-  not (contains self (freeVars [] ex)) && not (mentionsSelfDict self ex)
-selfFree (SelfByMethod method tag _) ex = not (mentionsSelfMethod method tag ex)
+  not (contains self (freeVars [] ex)) && not (exprHas (isDictOf self) ex)
+selfFree (self@(SelfByMethod _ _ _)) ex = not (exprHas (isSelfHead self) ex)
 
--- does `ex` mention the self-method `method`@`tag` (a `CMethod method (RKey tag)`
--- occurrence) ANYWHERE in its tree?  This is the safety-critical disqualification:
--- `freeVars (CMethod …)` returns only the dict NAMES, so a dispatched self-call in
--- a NON-tail position is invisible to the freeVars-based `selfFree` and would be
--- wrongly accepted as "self-free" → the body TRMC-transformed → the non-tail self
--- recursion DROPPED → silent miscompile.  This full structural walk closes that.
-export
-mentionsSelfMethod : String -> String -> CExpr -> Bool
-mentionsSelfMethod method tag x0 = go x0
-  where
-    go (CMethod m (MethodEvidence _ _ route _ _)) =
-      m == method && instanceWord route == Some tag
-    go (CApp f args _) = go f || anyList (mentionsSelfMethod method tag) args
-    go (CLam _ b) = go b
-    go (CLet _ _ rhs b) = go rhs || go b
-    go (CLetGroup binds b) = mentionsSelfMethodBinds method tag binds || go b
-    go (CBlock stmts) = mentionsSelfMethodStmts method tag stmts
-    go (CIf c t f) = go c || go t || go f
-    go (CBinPrim _ l r _ _) = go l || go r
-    go (CUnOp _ x _ _) = go x
-    go (CMatch s arms) = go s || mentionsSelfMethodArms method tag arms
-    go (CDecision s arms _) = go s || mentionsSelfMethodArms method tag arms
-    go (CTuple xs) = mentionsSelfMethodList method tag xs
-    go (CList xs) = mentionsSelfMethodList method tag xs
-    go (CArray xs) = mentionsSelfMethodList method tag xs
-    go (CRangeList lo hi _) = go lo || go hi
-    go (CRangeArray lo hi _) = go lo || go hi
-    go (CRecord _ fields) = mentionsSelfMethodFields method tag fields
-    go (CFieldAccess ex _ _ _) = go ex
-    go (CRecordUpdate _ base ups) =
-      go base || mentionsSelfMethodFields method tag ups
-    go (CVariantUpdate _ base ups) =
-      go base || mentionsSelfMethodFields method tag ups
-    go (CStatic e) = go e
-    go (CLit _ | CVar _ _ | CDict _ _) = False
+-- Does [ex] or an expression inside it satisfy [p]?
+exprHas : (CExpr -> Bool) -> CExpr -> Bool
+exprHas p ex = p ex || foldKids (found kid => found || exprHas p kid) False ex
 
-export
-mentionsSelfMethodList : String -> String -> List CExpr -> Bool
-mentionsSelfMethodList method tag xs0 = go xs0
-  where
-    go [] = False
-    go (x :: rest) = mentionsSelfMethod method tag x || go rest
-
-export
-mentionsSelfMethodArms : String -> String -> List CArm -> Bool
-mentionsSelfMethodArms method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CArm _ guards body) :: rest) =
-      mentionsSelfMethodGuards method tag guards
-        || mentionsSelfMethod method tag body
-        || go rest
-    go ((CArmAlt _ guards _) :: rest) =
-      mentionsSelfMethodGuards method tag guards || go rest
-
-export
-mentionsSelfMethodGuards : String -> String -> List CGuard -> Bool
-mentionsSelfMethodGuards method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CGBool c) :: rest) = mentionsSelfMethod method tag c || go rest
-    go ((CGBind _ c) :: rest) = mentionsSelfMethod method tag c || go rest
-
-export
-mentionsSelfMethodFields : String -> String -> List CField -> Bool
-mentionsSelfMethodFields method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CField _ _ v) :: rest) = mentionsSelfMethod method tag v || go rest
-
-export
-mentionsSelfMethodStmts : String -> String -> List CStmt -> Bool
-mentionsSelfMethodStmts method tag xs0 = go xs0
-  where
-    go [] = False
-    go (s :: rest) = mentionsSelfMethodStmt method tag s || go rest
-
-export
-mentionsSelfMethodStmt : String -> String -> CStmt -> Bool
-mentionsSelfMethodStmt method tag (CSExpr ex) = mentionsSelfMethod method tag ex
-mentionsSelfMethodStmt method tag (CSLet _ _ ex) =
-  mentionsSelfMethod method tag ex
-mentionsSelfMethodStmt method tag (CSAssign _ ex) =
-  mentionsSelfMethod method tag ex
-
-export
-mentionsSelfMethodBinds : String -> String -> List CBind -> Bool
-mentionsSelfMethodBinds method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CBind _ clauses _ _) :: rest) =
-      mentionsSelfMethodClauses method tag clauses || go rest
-
-export
-mentionsSelfMethodClauses : String -> String -> List CClause -> Bool
-mentionsSelfMethodClauses method tag xs0 = go xs0
-  where
-    go [] = False
-    go ((CClause _ body) :: rest) =
-      mentionsSelfMethod method tag body || go rest
-
--- does `ex` mention `self` as a `CDict self …` head ANYWHERE in its tree?  The
--- CDict analog of `mentionsSelfMethod` (same safety-critical role): `freeVars
--- (CDict f routes)` returns only the route dict names, never `f`, so a
--- constrained define's self-occurrence outside an eligible tail leaf is
--- invisible to the freeVars-based walk — this full structural walk closes that.
-export
-mentionsSelfDict : String -> CExpr -> Bool
-mentionsSelfDict self (CDict f _) = f == self
-mentionsSelfDict self (CApp f args _) =
-  mentionsSelfDict self f || anyList (mentionsSelfDict self) args
-mentionsSelfDict self (CLam _ b) = mentionsSelfDict self b
-mentionsSelfDict self (CLet _ _ rhs b) =
-  mentionsSelfDict self rhs || mentionsSelfDict self b
-mentionsSelfDict self (CLetGroup binds b) =
-  mentionsSelfDictBinds self binds || mentionsSelfDict self b
-mentionsSelfDict self (CBlock stmts) = mentionsSelfDictStmts self stmts
-mentionsSelfDict self (CIf c t f) =
-  mentionsSelfDict self c || mentionsSelfDict self t || mentionsSelfDict self f
-mentionsSelfDict self (CBinPrim _ l r _ _) =
-  mentionsSelfDict self l || mentionsSelfDict self r
-mentionsSelfDict self (CUnOp _ x _ _) = mentionsSelfDict self x
-mentionsSelfDict self (CMatch s arms) =
-  mentionsSelfDict self s || mentionsSelfDictArms self arms
-mentionsSelfDict self (CDecision s arms _) =
-  mentionsSelfDict self s || mentionsSelfDictArms self arms
-mentionsSelfDict self (CTuple xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CList xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CArray xs) = mentionsSelfDictList self xs
-mentionsSelfDict self (CRangeList lo hi _) =
-  mentionsSelfDict self lo || mentionsSelfDict self hi
-mentionsSelfDict self (CRangeArray lo hi _) =
-  mentionsSelfDict self lo || mentionsSelfDict self hi
-mentionsSelfDict self (CRecord _ fields) = mentionsSelfDictFields self fields
-mentionsSelfDict self (CFieldAccess ex _ _ _) = mentionsSelfDict self ex
-mentionsSelfDict self (CRecordUpdate _ base ups) =
-  mentionsSelfDict self base || mentionsSelfDictFields self ups
-mentionsSelfDict self (CVariantUpdate _ base ups) =
-  mentionsSelfDict self base || mentionsSelfDictFields self ups
-mentionsSelfDict self (CStatic e) = mentionsSelfDict self e
-mentionsSelfDict _ (CLit _ | CVar _ _ | CMethod _ _) = False
-
-mentionsSelfDictList : String -> List CExpr -> Bool
-mentionsSelfDictList _ [] = False
-mentionsSelfDictList self (x :: rest) =
-  mentionsSelfDict self x || mentionsSelfDictList self rest
-
-mentionsSelfDictArms : String -> List CArm -> Bool
-mentionsSelfDictArms _ [] = False
-mentionsSelfDictArms self ((CArm _ guards body) :: rest) =
-  mentionsSelfDictGuards self guards
-    || mentionsSelfDict self body
-    || mentionsSelfDictArms self rest
-mentionsSelfDictArms self ((CArmAlt _ guards _) :: rest) =
-  mentionsSelfDictGuards self guards || mentionsSelfDictArms self rest
-
-mentionsSelfDictGuards : String -> List CGuard -> Bool
-mentionsSelfDictGuards _ [] = False
-mentionsSelfDictGuards self ((CGBool c) :: rest) =
-  mentionsSelfDict self c || mentionsSelfDictGuards self rest
-mentionsSelfDictGuards self ((CGBind _ c) :: rest) =
-  mentionsSelfDict self c || mentionsSelfDictGuards self rest
-
-mentionsSelfDictFields : String -> List CField -> Bool
-mentionsSelfDictFields _ [] = False
-mentionsSelfDictFields self ((CField _ _ v) :: rest) =
-  mentionsSelfDict self v || mentionsSelfDictFields self rest
-
-mentionsSelfDictStmts : String -> List CStmt -> Bool
-mentionsSelfDictStmts _ [] = False
-mentionsSelfDictStmts self (s :: rest) =
-  mentionsSelfDictStmt self s || mentionsSelfDictStmts self rest
-
-mentionsSelfDictStmt : String -> CStmt -> Bool
-mentionsSelfDictStmt self (CSExpr ex) = mentionsSelfDict self ex
-mentionsSelfDictStmt self (CSLet _ _ ex) = mentionsSelfDict self ex
-mentionsSelfDictStmt self (CSAssign _ ex) = mentionsSelfDict self ex
-
-mentionsSelfDictBinds : String -> List CBind -> Bool
-mentionsSelfDictBinds _ [] = False
-mentionsSelfDictBinds self ((CBind _ clauses _ _) :: rest) =
-  mentionsSelfDictClauses self clauses || mentionsSelfDictBinds self rest
-
-mentionsSelfDictClauses : String -> List CClause -> Bool
-mentionsSelfDictClauses _ [] = False
-mentionsSelfDictClauses self ((CClause _ body) :: rest) =
-  mentionsSelfDict self body || mentionsSelfDictClauses self rest
-
--- drop the first `n` elements — the emitters use this to skip a dict-carrying
--- self-call's LOOP-INVARIANT leading dict slots when storing recomputed args
--- (a CDict self-call's arg list covers only the VALUE params; the routes forward
--- the define's own dict params by identity, so those slots are never rewritten).
-export
-dropFirstN : Int -> List a -> List a
-dropFirstN n xs
-  | n <= 0 = xs
-dropFirstN _ [] = []
-dropFirstN n (_ :: rest) = dropFirstN (n - 1) rest
+isDictOf : String -> CExpr -> Bool
+isDictOf self (CDict f _) = f == self
+isDictOf _ _ = False
 
 -- does any nullary let-group binding's RHS reference `self`?  (Only the nullary
 -- shape is descendable here; a parametric where-helper that called `self` would
@@ -1447,12 +1246,9 @@ dispGrow cf isFn fa bindIx fnSet claimed root (m :: rest) back accRev accSet par
 -- Drops names already accepted — first-occurrence-wins, matching the `dedup
 -- (filterList …)` it replaces.
 --
--- ⚠️ The `claimed`/`doomed` bail is NOT an extra rejection rule: `dispValidate`'s FIRST
--- check is `anyList (m => omHasKey m claimed) members ⇒ None`, so a group that reaches a
--- claimed fn was ALREADY rejected.  Deciding it here instead of after growing the whole
--- family is what removes the outer factor of the near-cubic (#1029): a long chain of
--- candidate roots would otherwise re-grow the entire remaining family once per root only to
--- have `dispValidate` throw it away on v7.
+-- A claimed or doomed name ends the search: `dispValidate` rejects a group that
+-- holds a claimed function, and stopping here saves growing the family once for each
+-- candidate root of a chain (#1029).
 dispAddNew : List String ->
   OrdMap Unit ->
   OrdMap Unit ->
@@ -1482,25 +1278,13 @@ dispAddNew (n :: rest) claimed doomed m accRev accSet parents addedRev =
       (omInsert n m parents)
       (n :: addedRev)
 
--- WHY THIS IS SOUND, and it is the one inference in this file worth re-deriving before
--- you touch it.  `m` was being scanned when a tail-referenced name turned out to be
--- claimed-or-doomed.  Two facts make the conclusion "no group containing `m` can ever
--- validate" exact rather than a heuristic:
---   (1) `dispMemberTailsOk`'s RETURNED member list is root-independent — the root only
---       ever decides Some-vs-None (dispLeafOk consults it solely through dispCallsRoot /
---       dispLeafIsBase).  So for ANY group G with m ∈ G, growing G either fails outright
---       or must pull in exactly the same names, and therefore reaches the same
---       claimed-or-doomed fn — where v7 rejects it.  Either way: None.
---   (2) `claimed` only ever GROWS, so a verdict recorded here can never be invalidated
---       by a group accepted later.
--- The same argument lifts to every ANCESTOR on the discovery path (each pulled the next
--- one in), which is why `parents` is walked.  It does NOT lift to siblings — a member on
--- a different branch need not reach the claimed fn — so ONLY the path is marked.
--- Under-marking is free (it costs a re-walk, never a wrong answer); over-marking would
--- silently drop a real group, so keep this exact.
---
--- The `already doomed` short-circuit is deliberate: it bounds the walk, and stopping
--- early can only under-mark.
+-- Mark [m] and the members that led to it as doomed: no group that holds one of them
+-- can be accepted.  That is exact.  The members `dispMemberTailsOk` returns do not
+-- depend on the root, so any group holding [m] either fails to grow or reaches the
+-- same claimed function, which `dispValidate` rejects; and `claimed` only grows.  The
+-- same holds of each ancestor on the path of discovery (`parents`), and not of a
+-- sibling, which need not reach that function.  A name left unmarked costs a second
+-- walk; one marked wrongly loses a group.
 dispMarkDoomed : OrdMap String -> String -> OrdMap Unit -> OrdMap Unit
 dispMarkDoomed parents m doomed =
   if omHasKey m doomed then
@@ -1602,7 +1386,7 @@ dispLeafOk cf isFn fa fnSet root e found =
       -- the heads become the cells' lead fields; one that re-enters the root would
       -- run a nested spine build mid-leaf — poison the group.  (Non-root member
       -- references in heads are caught by dispValidate v3.)
-      if anyListM (h => dispCallsRoot cf root h) heads then
+      if anyList (h => dispCallsRoot cf root h) heads then
         None
       else
         Some (f :: found)
@@ -1647,7 +1431,7 @@ dispGroupHasSpineCons : (String -> String) ->
   List String ->
   Bool
 dispGroupHasSpineCons cf isFn fa bindIx memberSet members =
-  anyListM (m => dispMemberHasSpineCons cf isFn fa bindIx memberSet m) members
+  anyList (m => dispMemberHasSpineCons cf isFn fa bindIx memberSet m) members
 
 dispMemberHasSpineCons : (String -> String) ->
   (String -> Bool) ->
@@ -1658,7 +1442,7 @@ dispMemberHasSpineCons : (String -> String) ->
   Bool
 dispMemberHasSpineCons cf isFn fa bindIx memberSet m = match omLookup m bindIx
   Some (CBind _ cs _ _) =>
-    anyListM
+    anyList
       (c =>
         isNonEmptyL (dispExprConsTargets cf isFn fa memberSet (clauseBodyOf c)))
       cs
@@ -1735,11 +1519,6 @@ dispStmtNonTailExprs cf isFn fa memberSet xs0 = go xs0
 
 -- effectful anyList: the spine-cons / call-head walks thread effectful
 -- hooks, so a short-circuiting any over an effectful predicate is needed.
-anyListM : (a -> Bool) -> List a -> Bool
-anyListM _ [] = False
-anyListM p (x :: rest) =
-  let h = p x
-  if h then True else anyListM p rest
 
 -- The self-recursive TRMC verdict.  `eligibleFns` holds every top-level function, and
 -- `eligibleImpls` every impl group (one `(method, key)` pair, its clauses in program
@@ -1778,7 +1557,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true) (mem "Addr" true) (mem "Lit" true))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "stmtExpr" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "foldKids" false) (mem "patBinders" false) (mem "stmtExpr" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "instanceWord" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryBody" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omSize" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false))))
@@ -1898,82 +1677,13 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dictRoutesForwarded" ((PCons (PCon "RDictFwd" PWild) (PVar "rest"))) (EApp (EVar "dictRoutesForwarded") (EVar "rest")))
 (DFunDef false "dictRoutesForwarded" (PWild) (EVar "False"))
 (DTypeSig true "selfFree" (TyFun (TyCon "SelfRef") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "selfFree" ((PCon "SelfByVar" (PVar "self")) (PVar "ex")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "self")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "ex")))) (EApp (EVar "not") (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))))
-(DFunDef false "selfFree" ((PCon "SelfByMethod" (PVar "method") (PVar "tag") PWild) (PVar "ex")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex"))))
-(DTypeSig true "mentionsSelfMethod" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethod" ((PVar "method") (PVar "tag") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "CMethod" (PVar "m") (PCon "MethodEvidence" PWild PWild (PVar "route") PWild PWild))) (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "method")) (EBinOp "==" (EApp (EVar "instanceWord") (EVar "route")) (EApp (EVar "Some") (EVar "tag"))))) (clause ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "f")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag"))) (EVar "args")))) (clause ((PCon "CLam" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "||" (EApp (EVar "go") (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodBinds") (EVar "method")) (EVar "tag")) (EVar "binds")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodStmts") (EVar "method")) (EVar "tag")) (EVar "stmts"))) (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "go") (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "l")) (EApp (EVar "go") (EVar "r")))) (clause ((PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EVar "go") (EVar "x"))) (clause ((PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "||" (EApp (EVar "go") (EVar "s")) (EApp (EApp (EApp (EVar "mentionsSelfMethodArms") (EVar "method")) (EVar "tag")) (EVar "arms")))) (clause ((PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "s")) (EApp (EApp (EApp (EVar "mentionsSelfMethodArms") (EVar "method")) (EVar "tag")) (EVar "arms")))) (clause ((PCon "CTuple" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CList" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CArray" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "lo")) (EApp (EVar "go") (EVar "hi")))) (clause ((PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "lo")) (EApp (EVar "go") (EVar "hi")))) (clause ((PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "fields"))) (clause ((PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EVar "go") (EVar "ex"))) (clause ((PCon "CRecordUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EVar "go") (EVar "base")) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "ups")))) (clause ((PCon "CVariantUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EVar "go") (EVar "base")) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "ups")))) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "x0"))))
-(DTypeSig true "mentionsSelfMethodList" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodList" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "x") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "x")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodArms" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodArms" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodGuards") (EVar "method")) (EVar "tag")) (EVar "guards")) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodGuards") (EVar "method")) (EVar "tag")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodGuards" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodGuards" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodFields" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodFields" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CField" PWild PWild (PVar "v")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "v")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodStmts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodStmts" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodStmt") (EVar "method")) (EVar "tag")) (EVar "s")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodStmt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CStmt") (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSExpr" (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSLet" PWild PWild (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSAssign" PWild (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DTypeSig true "mentionsSelfMethodBinds" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodBinds" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodClauses") (EVar "method")) (EVar "tag")) (EVar "clauses")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodClauses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodClauses" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfDict" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CDict" (PVar "f") PWild)) (EBinOp "==" (EVar "f") (EVar "self")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "f")) (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsSelfDict") (EVar "self"))) (EVar "args"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLam" PWild (PVar "b"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "rhs")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictBinds") (EVar "self")) (EVar "binds")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "mentionsSelfDictStmts") (EVar "self")) (EVar "stmts")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "t"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "f"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "l")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "r"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "x")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "arms"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "arms"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CTuple" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CList" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CArray" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "lo")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "hi"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "lo")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "hi"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "fields")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "base")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "ups"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "base")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "ups"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "e")))
-(DFunDef false "mentionsSelfDict" (PWild (POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CMethod" PWild PWild))) (EVar "False"))
-(DTypeSig false "mentionsSelfDictList" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictList" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictList" ((PVar "self") (PCons (PVar "x") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "x")) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictArms" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictArms" ((PVar "self") (PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "body"))) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "rest"))))
-(DFunDef false "mentionsSelfDictArms" ((PVar "self") (PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictGuards" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictGuards" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictGuards" ((PVar "self") (PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "rest"))))
-(DFunDef false "mentionsSelfDictGuards" ((PVar "self") (PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictFields" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictFields" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictFields" ((PVar "self") (PCons (PCon "CField" PWild PWild (PVar "v")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "v")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictStmts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictStmts" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictStmts" ((PVar "self") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictStmt") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictStmts") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictStmt" (TyFun (TyCon "String") (TyFun (TyCon "CStmt") (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSExpr" (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSLet" PWild PWild (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSAssign" PWild (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DTypeSig false "mentionsSelfDictBinds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictBinds" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictBinds" ((PVar "self") (PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictClauses") (EVar "self")) (EVar "clauses")) (EApp (EApp (EVar "mentionsSelfDictBinds") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictClauses" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictClauses" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictClauses" ((PVar "self") (PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "body")) (EApp (EApp (EVar "mentionsSelfDictClauses") (EVar "self")) (EVar "rest"))))
-(DTypeSig true "dropFirstN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "dropFirstN" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "xs") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "dropFirstN" (PWild (PList)) (EListLit))
-(DFunDef false "dropFirstN" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dropFirstN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))
+(DFunDef false "selfFree" ((PCon "SelfByVar" (PVar "self")) (PVar "ex")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "self")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "ex")))) (EApp (EVar "not") (EApp (EApp (EVar "exprHas") (EApp (EVar "isDictOf") (EVar "self"))) (EVar "ex")))))
+(DFunDef false "selfFree" ((PAs "self" (PCon "SelfByMethod" PWild PWild PWild)) (PVar "ex")) (EApp (EVar "not") (EApp (EApp (EVar "exprHas") (EApp (EVar "isSelfHead") (EVar "self"))) (EVar "ex"))))
+(DTypeSig false "exprHas" (TyFun (TyFun (TyCon "CExpr") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "exprHas" ((PVar "p") (PVar "ex")) (EBinOp "||" (EApp (EVar "p") (EVar "ex")) (EApp (EApp (EApp (EVar "foldKids") (ELam ((PVar "found") (PVar "kid")) (EBinOp "||" (EVar "found") (EApp (EApp (EVar "exprHas") (EVar "p")) (EVar "kid"))))) (EVar "False")) (EVar "ex"))))
+(DTypeSig false "isDictOf" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isDictOf" ((PVar "self") (PCon "CDict" (PVar "f") PWild)) (EBinOp "==" (EVar "f") (EVar "self")))
+(DFunDef false "isDictOf" (PWild PWild) (EVar "False"))
 (DTypeSig true "selfRefersToBinds" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool"))))
 (DFunDef false "selfRefersToBinds" (PWild (PList)) (EVar "False"))
 (DFunDef false "selfRefersToBinds" ((PVar "self") (PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs"))) (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "rest"))))
@@ -2105,15 +1815,15 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "dispArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
 (DFunDef false "dispArmsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
 (DTypeSig false "dispLeafOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyListM") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
+(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
 (DTypeSig false "dispLeafIsBase" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispLeafIsBase" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "e"))))
 (DTypeSig true "dispIsBaseLeaf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
 (DFunDef false "dispIsBaseLeaf" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "dispGroupHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))))
-(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyListM") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
+(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
 (DTypeSig false "dispMemberHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))))
-(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyListM") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "dispMemberNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
 (DFunDef false "dispMemberNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "dispNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
@@ -2126,9 +1836,6 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispGuardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
 (DTypeSig false "dispStmtNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
 (DFunDef false "dispStmtNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "anyListM" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "anyListM" (PWild (PList)) (EVar "False"))
-(DFunDef false "anyListM" ((PVar "p") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "p") (EVar "x"))) (DoExpr (EIf (EVar "h") (EVar "True") (EApp (EApp (EVar "anyListM") (EVar "p")) (EVar "rest"))))))
 (DData Public "TrmcVerdicts" () ((variant "TrmcVerdicts" (ConNamed (field "eligibleFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "eligibleImpls" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "isTrmcFn" (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isTrmcFn" ((PVar "v") (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "v") "eligibleFns")))
@@ -2137,7 +1844,7 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Pat" true) (mem "Route" true) (mem "Addr" true) (mem "Lit" true))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "patBinders" false) (mem "stmtExpr" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "foldExpr" false) (mem "foldKids" false) (mem "patBinders" false) (mem "stmtExpr" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "MethodEvidence" true) (mem "givenNames" false) (mem "instanceWord" false) (mem "CField" true) (mem "CBind" true) (mem "CClause" true) (mem "CStmt" true) (mem "CArm" true) (mem "CGuard" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryBody" false) (mem "leadingDictParams" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "contains" false) (mem "listLen" false) (mem "filterList" false) (mem "reverseL" false) (mem "anyList" false) (mem "isNonEmptyL" false) (mem "dedup" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omDelete" false) (mem "omSize" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omKeys" false))))
@@ -2257,82 +1964,13 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dictRoutesForwarded" ((PCons (PCon "RDictFwd" PWild) (PVar "rest"))) (EApp (EVar "dictRoutesForwarded") (EVar "rest")))
 (DFunDef false "dictRoutesForwarded" (PWild) (EVar "False"))
 (DTypeSig true "selfFree" (TyFun (TyCon "SelfRef") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "selfFree" ((PCon "SelfByVar" (PVar "self")) (PVar "ex")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "self")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "ex")))) (EApp (EVar "not") (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))))
-(DFunDef false "selfFree" ((PCon "SelfByMethod" (PVar "method") (PVar "tag") PWild) (PVar "ex")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex"))))
-(DTypeSig true "mentionsSelfMethod" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethod" ((PVar "method") (PVar "tag") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "CMethod" (PVar "m") (PCon "MethodEvidence" PWild PWild (PVar "route") PWild PWild))) (EBinOp "&&" (EBinOp "==" (EVar "m") (EVar "method")) (EBinOp "==" (EApp (EVar "instanceWord") (EVar "route")) (EApp (EVar "Some") (EVar "tag"))))) (clause ((PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "f")) (EApp (EApp (EVar "anyList") (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag"))) (EVar "args")))) (clause ((PCon "CLam" PWild (PVar "b"))) (EApp (EVar "go") (EVar "b"))) (clause ((PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "||" (EApp (EVar "go") (EVar "rhs")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodBinds") (EVar "method")) (EVar "tag")) (EVar "binds")) (EApp (EVar "go") (EVar "b")))) (clause ((PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodStmts") (EVar "method")) (EVar "tag")) (EVar "stmts"))) (clause ((PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EVar "go") (EVar "c")) (EApp (EVar "go") (EVar "t"))) (EApp (EVar "go") (EVar "f")))) (clause ((PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "l")) (EApp (EVar "go") (EVar "r")))) (clause ((PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EVar "go") (EVar "x"))) (clause ((PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "||" (EApp (EVar "go") (EVar "s")) (EApp (EApp (EApp (EVar "mentionsSelfMethodArms") (EVar "method")) (EVar "tag")) (EVar "arms")))) (clause ((PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "s")) (EApp (EApp (EApp (EVar "mentionsSelfMethodArms") (EVar "method")) (EVar "tag")) (EVar "arms")))) (clause ((PCon "CTuple" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CList" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CArray" (PVar "xs"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodList") (EVar "method")) (EVar "tag")) (EVar "xs"))) (clause ((PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "lo")) (EApp (EVar "go") (EVar "hi")))) (clause ((PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EVar "go") (EVar "lo")) (EApp (EVar "go") (EVar "hi")))) (clause ((PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "fields"))) (clause ((PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EVar "go") (EVar "ex"))) (clause ((PCon "CRecordUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EVar "go") (EVar "base")) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "ups")))) (clause ((PCon "CVariantUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EVar "go") (EVar "base")) (EApp (EApp (EApp (EVar "mentionsSelfMethodFields") (EVar "method")) (EVar "tag")) (EVar "ups")))) (clause ((PCon "CStatic" (PVar "e"))) (EApp (EVar "go") (EVar "e"))) (clause ((POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CDict" PWild PWild))) (EVar "False")))) (EApp (EVar "go") (EVar "x0"))))
-(DTypeSig true "mentionsSelfMethodList" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodList" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "x") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "x")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodArms" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodArms" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodGuards") (EVar "method")) (EVar "tag")) (EVar "guards")) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "body"))) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodGuards") (EVar "method")) (EVar "tag")) (EVar "guards")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodGuards" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodGuards" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))) (clause ((PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "c")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodFields" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodFields" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CField" PWild PWild (PVar "v")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "v")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodStmts" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodStmts" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodStmt") (EVar "method")) (EVar "tag")) (EVar "s")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodStmt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "CStmt") (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSExpr" (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSLet" PWild PWild (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DFunDef false "mentionsSelfMethodStmt" ((PVar "method") (PVar "tag") (PCon "CSAssign" PWild (PVar "ex"))) (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "ex")))
-(DTypeSig true "mentionsSelfMethodBinds" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodBinds" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethodClauses") (EVar "method")) (EVar "tag")) (EVar "clauses")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfMethodClauses" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool")))))
-(DFunDef false "mentionsSelfMethodClauses" ((PVar "method") (PVar "tag") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EApp (EVar "mentionsSelfMethod") (EVar "method")) (EVar "tag")) (EVar "body")) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig true "mentionsSelfDict" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CDict" (PVar "f") PWild)) (EBinOp "==" (EVar "f") (EVar "self")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CApp" (PVar "f") (PVar "args") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "f")) (EApp (EApp (EVar "anyList") (EApp (EVar "mentionsSelfDict") (EVar "self"))) (EVar "args"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLam" PWild (PVar "b"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLet" PWild PWild (PVar "rhs") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "rhs")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CLetGroup" (PVar "binds") (PVar "b"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictBinds") (EVar "self")) (EVar "binds")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "b"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EVar "mentionsSelfDictStmts") (EVar "self")) (EVar "stmts")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "t"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "f"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CBinPrim" PWild (PVar "l") (PVar "r") PWild PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "l")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "r"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CUnOp" PWild (PVar "x") PWild PWild)) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "x")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CMatch" (PVar "s") (PVar "arms"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "arms"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CDecision" (PVar "s") (PVar "arms") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "arms"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CTuple" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CList" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CArray" (PVar "xs"))) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "xs")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRangeList" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "lo")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "hi"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRangeArray" (PVar "lo") (PVar "hi") PWild)) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "lo")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "hi"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRecord" PWild (PVar "fields"))) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "fields")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CFieldAccess" (PVar "ex") PWild PWild PWild)) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CRecordUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "base")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "ups"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CVariantUpdate" PWild (PVar "base") (PVar "ups"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "base")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "ups"))))
-(DFunDef false "mentionsSelfDict" ((PVar "self") (PCon "CStatic" (PVar "e"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "e")))
-(DFunDef false "mentionsSelfDict" (PWild (POr (PCon "CLit" PWild) (PCon "CVar" PWild PWild) (PCon "CMethod" PWild PWild))) (EVar "False"))
-(DTypeSig false "mentionsSelfDictList" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictList" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictList" ((PVar "self") (PCons (PVar "x") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "x")) (EApp (EApp (EVar "mentionsSelfDictList") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictArms" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictArms" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictArms" ((PVar "self") (PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest"))) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "body"))) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "rest"))))
-(DFunDef false "mentionsSelfDictArms" ((PVar "self") (PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "guards")) (EApp (EApp (EVar "mentionsSelfDictArms") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictGuards" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictGuards" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictGuards" ((PVar "self") (PCons (PCon "CGBool" (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "rest"))))
-(DFunDef false "mentionsSelfDictGuards" ((PVar "self") (PCons (PCon "CGBind" PWild (PVar "c")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "c")) (EApp (EApp (EVar "mentionsSelfDictGuards") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictFields" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictFields" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictFields" ((PVar "self") (PCons (PCon "CField" PWild PWild (PVar "v")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "v")) (EApp (EApp (EVar "mentionsSelfDictFields") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictStmts" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictStmts" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictStmts" ((PVar "self") (PCons (PVar "s") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictStmt") (EVar "self")) (EVar "s")) (EApp (EApp (EVar "mentionsSelfDictStmts") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictStmt" (TyFun (TyCon "String") (TyFun (TyCon "CStmt") (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSExpr" (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSLet" PWild PWild (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DFunDef false "mentionsSelfDictStmt" ((PVar "self") (PCon "CSAssign" PWild (PVar "ex"))) (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "ex")))
-(DTypeSig false "mentionsSelfDictBinds" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictBinds" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictBinds" ((PVar "self") (PCons (PCon "CBind" PWild (PVar "clauses") PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDictClauses") (EVar "self")) (EVar "clauses")) (EApp (EApp (EVar "mentionsSelfDictBinds") (EVar "self")) (EVar "rest"))))
-(DTypeSig false "mentionsSelfDictClauses" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CClause")) (TyCon "Bool"))))
-(DFunDef false "mentionsSelfDictClauses" (PWild (PList)) (EVar "False"))
-(DFunDef false "mentionsSelfDictClauses" ((PVar "self") (PCons (PCon "CClause" PWild (PVar "body")) (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "mentionsSelfDict") (EVar "self")) (EVar "body")) (EApp (EApp (EVar "mentionsSelfDictClauses") (EVar "self")) (EVar "rest"))))
-(DTypeSig true "dropFirstN" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "dropFirstN" ((PVar "n") (PVar "xs")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EVar "xs") (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "dropFirstN" (PWild (PList)) (EListLit))
-(DFunDef false "dropFirstN" ((PVar "n") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dropFirstN") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest")))
+(DFunDef false "selfFree" ((PCon "SelfByVar" (PVar "self")) (PVar "ex")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "self")) (EApp (EApp (EVar "freeVars") (EListLit)) (EVar "ex")))) (EApp (EVar "not") (EApp (EApp (EVar "exprHas") (EApp (EVar "isDictOf") (EVar "self"))) (EVar "ex")))))
+(DFunDef false "selfFree" ((PAs "self" (PCon "SelfByMethod" PWild PWild PWild)) (PVar "ex")) (EApp (EVar "not") (EApp (EApp (EVar "exprHas") (EApp (EVar "isSelfHead") (EVar "self"))) (EVar "ex"))))
+(DTypeSig false "exprHas" (TyFun (TyFun (TyCon "CExpr") (TyCon "Bool")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "exprHas" ((PVar "p") (PVar "ex")) (EBinOp "||" (EApp (EVar "p") (EVar "ex")) (EApp (EApp (EApp (EVar "foldKids") (ELam ((PVar "found") (PVar "kid")) (EBinOp "||" (EVar "found") (EApp (EApp (EVar "exprHas") (EVar "p")) (EVar "kid"))))) (EVar "False")) (EVar "ex"))))
+(DTypeSig false "isDictOf" (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool"))))
+(DFunDef false "isDictOf" ((PVar "self") (PCon "CDict" (PVar "f") PWild)) (EBinOp "==" (EVar "f") (EVar "self")))
+(DFunDef false "isDictOf" (PWild PWild) (EVar "False"))
 (DTypeSig true "selfRefersToBinds" (TyFun (TyCon "SelfRef") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyCon "Bool"))))
 (DFunDef false "selfRefersToBinds" (PWild (PList)) (EVar "False"))
 (DFunDef false "selfRefersToBinds" ((PVar "self") (PCons (PCon "CBind" PWild (PList (PCon "CClause" (PList) (PVar "rhs"))) PWild PWild) (PVar "rest"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "selfFree") (EVar "self")) (EVar "rhs"))) (EApp (EApp (EVar "selfRefersToBinds") (EVar "self")) (EVar "rest"))))
@@ -2464,15 +2102,15 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DTypeSig false "dispArmsOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
 (DFunDef false "dispArmsOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "xs0") (PVar "found0")) (ELetGroup ((lgb "go" (clause ((PList) (PVar "found")) (EApp (EVar "Some") (EVar "found"))) (clause ((PCons (PCon "CArm" PWild (PVar "guards") (PVar "body")) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "not") (EApp (EVar "allBoolGuards") (EVar "guards"))) (EVar "None") (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "fnSet")) (EVar "root")) (EVar "body")) (EVar "found")) (arm (PCon "None") () (EVar "None")) (arm (PCon "Some" (PVar "f2")) () (EApp (EApp (EVar "go") (EVar "rest")) (EVar "f2")))))) (clause ((PCons (PCon "CArmAlt" PWild (PVar "guards") PWild) (PVar "rest")) (PVar "found")) (EIf (EApp (EVar "allBoolGuards") (EVar "guards")) (EApp (EApp (EVar "go") (EVar "rest")) (EVar "found")) (EVar "None"))))) (EApp (EApp (EVar "go") (EVar "xs0")) (EVar "found0"))))
 (DTypeSig false "dispLeafOk" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String")))))))))))
-(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyListM") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
+(DFunDef false "dispLeafOk" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "fnSet") (PVar "root") (PVar "e") (PVar "found")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "dispSpineParts") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (ELam ((PVar "f")) (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")))) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "heads") (PVar "f") PWild PWild)) () (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "h")))) (EVar "heads")) (EVar "None") (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))))) (arm (PCon "None") () (EMatch (EApp (EApp (EVar "dispCallee") (EVar "cf")) (EVar "e")) (arm (PCon "Some" (PTuple (PVar "f") (PVar "routes") (PVar "args"))) () (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "f")) (EVar "fnSet")) (EApp (EVar "isFn") (EVar "f"))) (EApp (EApp (EApp (EVar "dispSaturates") (EApp (EVar "fa") (EVar "f"))) (EVar "routes")) (EVar "args"))) (EApp (EVar "Some") (EBinOp "::" (EVar "f") (EVar "found"))) (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))) (arm (PCon "None") () (EIf (EApp (EApp (EApp (EVar "dispLeafIsBase") (EVar "cf")) (EVar "root")) (EVar "e")) (EApp (EVar "Some") (EVar "found")) (EVar "None")))))))
 (DTypeSig false "dispLeafIsBase" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "CExpr") (TyCon "Bool")))))
 (DFunDef false "dispLeafIsBase" ((PVar "cf") (PVar "root") (PVar "e")) (EApp (EVar "not") (EApp (EApp (EApp (EVar "dispCallsRoot") (EVar "cf")) (EVar "root")) (EVar "e"))))
 (DTypeSig true "dispIsBaseLeaf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool")))))))
 (DFunDef false "dispIsBaseLeaf" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "members") (PVar "e")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispLeavesOk") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EApp (EApp (EVar "omFromNames") (EVar "members")) (EVar "omEmpty"))) (ELit (LString ""))) (EVar "e")) (EListLit)) (arm (PCon "Some" (PList)) () (EVar "True")) (arm PWild () (EVar "False"))))
 (DTypeSig false "dispGroupHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))))))
-(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyListM") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
+(DFunDef false "dispGroupHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "members")) (EApp (EApp (EVar "anyList") (ELam ((PVar "m")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "dispMemberHasSpineCons") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "bindIx")) (EVar "memberSet")) (EVar "m")))) (EVar "members")))
 (DTypeSig false "dispMemberHasSpineCons" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyCon "Bool"))))))))
-(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyListM") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
+(DFunDef false "dispMemberHasSpineCons" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "cs") PWild PWild)) () (EApp (EApp (EVar "anyList") (ELam ((PVar "c")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EApp (EApp (EApp (EVar "dispExprConsTargets") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c")))))) (EVar "cs"))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig false "dispMemberNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CBind")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "CExpr")))))))))
 (DFunDef false "dispMemberNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "bindIx") (PVar "memberSet") (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "bindIx")) (arm (PCon "Some" (PCon "CBind" PWild (PVar "clauses") PWild PWild)) () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EApp (EVar "clauseBodyOf") (EVar "c"))))) (EVar "clauses"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "dispNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyApp (TyCon "List") (TyCon "CExpr"))))))))
@@ -2485,9 +2123,6 @@ isTrmcImpl v method key = omHasKey (lenKey method ++ key) v.eligibleImpls
 (DFunDef false "dispGuardExpr" ((PCon "CGBind" PWild (PVar "e"))) (EVar "e"))
 (DTypeSig false "dispStmtNonTailExprs" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyFun (TyCon "String") (TyCon "Int")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyApp (TyCon "List") (TyCon "CExpr"))))))))
 (DFunDef false "dispStmtNonTailExprs" ((PVar "cf") (PVar "isFn") (PVar "fa") (PVar "memberSet") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList (PCon "CSExpr" (PVar "ex")))) (EApp (EApp (EApp (EApp (EApp (EVar "dispNonTailExprs") (EVar "cf")) (EVar "isFn")) (EVar "fa")) (EVar "memberSet")) (EVar "ex"))) (clause ((PCons (PVar "s") (PVar "rest"))) (EBinOp "::" (EApp (EVar "stmtExpr") (EVar "s")) (EApp (EVar "go") (EVar "rest")))) (clause ((PList)) (EListLit)))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "anyListM" (TyFun (TyFun (TyVar "a") (TyCon "Bool")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool"))))
-(DFunDef false "anyListM" (PWild (PList)) (EVar "False"))
-(DFunDef false "anyListM" ((PVar "p") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "p") (EVar "x"))) (DoExpr (EIf (EVar "h") (EVar "True") (EApp (EApp (EVar "anyListM") (EVar "p")) (EVar "rest"))))))
 (DData Public "TrmcVerdicts" () ((variant "TrmcVerdicts" (ConNamed (field "eligibleFns" (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (field "eligibleImpls" (TyApp (TyCon "OrdMap") (TyCon "Unit")))))) ())
 (DTypeSig true "isTrmcFn" (TyFun (TyCon "TrmcVerdicts") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isTrmcFn" ((PVar "v") (PVar "name")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "v") "eligibleFns")))

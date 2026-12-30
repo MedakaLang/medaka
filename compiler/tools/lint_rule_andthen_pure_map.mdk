@@ -27,7 +27,7 @@ import tools.lint_core.{
 import tools.lint_shared.{
   etaNameFn,
   rebinds,
-  childExprs,
+  countVar,
   exprLoc,
   isEVarNamed,
   replaceNodeFix,
@@ -80,18 +80,6 @@ rule =
 -- The check walks the WHOLE decl expression tree (the bind can nest anywhere) —
 -- including impl-method bodies; the fix rebuilds the tree converting every
 -- eligible bind to a `map` application, bottom-up.
-
--- occurrences of the variable name `x` in `e` (conservative: counts every EVar
--- leaf; a nested binder RE-BINDING x only OVER-counts → since we only rewrite
--- when the count is ≤ 1, over-counting is always SAFE — it can only suppress).
-countVar : String -> Expr -> Int
-countVar x e = match unwrapLoc e
-  EVar w => if w == x then 1 else 0
-  e2 => countVarList x (childExprs e2)
-
-countVarList : String -> List Expr -> Int
-countVarList _ [] = 0
-countVarList x (e :: es) = countVar x e + countVarList x es
 
 -- build the `map …` replacement for `andThen m (x => pure arg)`: eta-reduce to
 -- `map f m` when `arg` is `f x`, else `map (x => arg) m`.

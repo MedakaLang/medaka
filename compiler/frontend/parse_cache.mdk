@@ -1,7 +1,7 @@
 -- Source-keyed memoization of the implicit prelude parse (#2234).
 --
 -- `stdlib/runtime.mdk` + `stdlib/core.mdk` are read once per invocation
--- (`readPreludeSources`, driver/build_cmd.mdk), and two stages need their
+-- (`readPreludeSources`, driver/prelude_sources.mdk), and two stages need their
 -- parse: the desugar cache (frontend/desugar_cache.mdk) and `runCheck`
 -- (tools/check.mdk).  This memo makes them share one parse per source.
 --
@@ -23,6 +23,7 @@
 import frontend.ast.{Decl}
 import frontend.parser.{parse}
 import support.util.{lookupAssoc}
+import list.{take}
 
 preludeCacheLimit : Int
 preludeCacheLimit = 4
@@ -44,7 +45,7 @@ export
 notePreludeParse : String -> List Decl -> Unit
 notePreludeParse src decls =
   preludeCacheRef :=
-    takeFirstN preludeCacheLimit ((src, decls) :: dropKeyP src !preludeCacheRef)
+    take preludeCacheLimit ((src, decls) :: dropKeyP src !preludeCacheRef)
 
 -- `parse`, memoized by source string.  Most-recently-used moves to the front.
 export
@@ -62,12 +63,3 @@ dropKeyP _ [] = []
 dropKeyP k ((k2, v) :: rest)
   | k == k2 = dropKeyP k rest
   | otherwise = (k2, v) :: dropKeyP k rest
-
--- Exported so sibling per-tier caches (e.g. desugar_cache.mdk) can reuse the
--- same MRU-truncation helper rather than duplicating it (rule-duplicate-body).
-export
-takeFirstN : Int -> List a -> List a
-takeFirstN _ [] = []
-takeFirstN n (x :: xs)
-  | n <= 0 = []
-  | otherwise = x :: takeFirstN (n - 1) xs

@@ -1,5 +1,5 @@
 # META
-source_lines=399
+source_lines=382
 stages=DESUGAR,MARK
 # SOURCE
 -- Written effect parameters decoded against declared domains, without inference state.
@@ -68,23 +68,6 @@ writtenAxis : (String, EffParamTy) -> (String, Param)
 writtenAxis (name, EPLit s) = (name, PPrefix (Some s))
 writtenAxis (name, EPSet xs) = (name, PSet (Some (sortUniqS xs)))
 writtenAxis (name, _) = (name, PUnit)
-
--- A Set-domain written param is carried in the `Option String` carrier as a
--- brace-delimited, comma-separated literal `{a,b,c}` (the parser's `effParamFor`
--- TLBrace clause builds exactly this).  Decode it back to the element list.
--- (Keeps the carrier type `Option String`, so no AST `TyEffect` ripple.)
-export
-decodeSetParam : String -> List String
-decodeSetParam s =
-  let n = stringLength s
-  if n >= 2 && stringSlice 0 1 s == "{" && stringSlice (n - 1) n s == "}" then
-    sortUniqS (filterList (/= "") (splitOnComma (stringSlice 1 (n - 1) s)))
-  else
-    sortUniqS (filterList (/= "") (splitOnComma s))
-
--- split a string on ',' (Set-element separator; authority tokens contain none)
-splitOnComma : String -> List String
-splitOnComma s = split "," s
 
 -- A written Prefix element is any non-empty string.  A trailing `*` makes it a
 -- pattern; without one it is an exact element and admits only itself, so no
@@ -437,10 +420,6 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPSet" (PVar "xs")))) (ETuple (EVar "name") (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs"))))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") PWild)) (ETuple (EVar "name") (EVar "PUnit")))
-(DTypeSig true "decodeSetParam" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "decodeSetParam" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "{")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "}")))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitOnComma") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitOnComma") (EVar "s"))))))))
-(DTypeSig false "splitOnComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitOnComma" ((PVar "s")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "s")))
 (DTypeSig false "prefixPatternOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "prefixPatternOk" ((PVar "s")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))))
 (DTypeSig true "wildcardProblems" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String")))))
@@ -578,10 +557,6 @@ axisNamesArgument axes = anyList (a => isEPName (snd a)) axes
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPLit" (PVar "s")))) (ETuple (EVar "name") (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s")))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") (PCon "EPSet" (PVar "xs")))) (ETuple (EVar "name") (EApp (EVar "PSet") (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EVar "xs"))))))
 (DFunDef false "writtenAxis" ((PTuple (PVar "name") PWild)) (ETuple (EVar "name") (EVar "PUnit")))
-(DTypeSig true "decodeSetParam" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "decodeSetParam" ((PVar "s")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EVar "s"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "n") (ELit (LInt 2))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (ELit (LInt 1))) (EVar "s")) (ELit (LString "{")))) (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "n")) (EVar "s")) (ELit (LString "}")))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitOnComma") (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 1))) (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "s"))))) (EApp (EVar "sortUniqS") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EVar "splitOnComma") (EVar "s"))))))))
-(DTypeSig false "splitOnComma" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "splitOnComma" ((PVar "s")) (EApp (EApp (EVar "split") (ELit (LString ","))) (EVar "s")))
 (DTypeSig false "prefixPatternOk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "prefixPatternOk" ((PVar "s")) (EBinOp ">" (EApp (EVar "stringLength") (EVar "s")) (ELit (LInt 0))))
 (DTypeSig true "wildcardProblems" (TyFun (TyCon "Param") (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "String")))))

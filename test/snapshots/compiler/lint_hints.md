@@ -1,5 +1,5 @@
 # META
-source_lines=452
+source_lines=446
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_hints.mdk — the rewrite-hint engine: a rule that rewrites
@@ -170,14 +170,8 @@ templateKey e =
 -- The same name read off a subject node, without allocating.
 nodeKey : Expr -> String
 nodeKey e = match unwrapLoc e
-  EApp f _ => spineHead f
+  EApp f _ => calledName f
   EBinOp op _ _ _ => op
-  _ => ""
-
-spineHead : Expr -> String
-spineHead f = match unwrapLoc f
-  EApp g _ => spineHead g
-  EVar n => n
   _ => ""
 
 rootKind : Expr -> Option ExprKind
@@ -506,9 +500,7 @@ ownsName _ _ = False
 (DTypeSig false "templateKey" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "templateKey" ((PVar "e")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "nodeKey") (EVar "e"))) (DoExpr (EIf (EApp (EVar "isMeta") (EVar "k")) (ELit (LString "")) (EVar "k")))))
 (DTypeSig false "nodeKey" (TyFun (TyCon "Expr") (TyCon "String")))
-(DFunDef false "nodeKey" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EVar "spineHead") (EVar "f"))) (arm (PCon "EBinOp" (PVar "op") PWild PWild PWild) () (EVar "op")) (arm PWild () (ELit (LString "")))))
-(DTypeSig false "spineHead" (TyFun (TyCon "Expr") (TyCon "String")))
-(DFunDef false "spineHead" ((PVar "f")) (EMatch (EApp (EVar "unwrapLoc") (EVar "f")) (arm (PCon "EApp" (PVar "g") PWild) () (EApp (EVar "spineHead") (EVar "g"))) (arm (PCon "EVar" (PVar "n")) () (EVar "n")) (arm PWild () (ELit (LString "")))))
+(DFunDef false "nodeKey" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EVar "calledName") (EVar "f"))) (arm (PCon "EBinOp" (PVar "op") PWild PWild PWild) () (EVar "op")) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "rootKind" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "ExprKind"))))
 (DFunDef false "rootKind" ((PCon "EApp" PWild PWild)) (EApp (EVar "Some") (EVar "KApp")))
 (DFunDef false "rootKind" ((PCon "EBinOp" PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "KBinOp")))
@@ -645,9 +637,7 @@ ownsName _ _ = False
 (DTypeSig false "templateKey" (TyFun (TyCon "Expr") (TyCon "String")))
 (DFunDef false "templateKey" ((PVar "e")) (EBlock (DoLet false false (PVar "k") (EApp (EVar "nodeKey") (EVar "e"))) (DoExpr (EIf (EApp (EVar "isMeta") (EVar "k")) (ELit (LString "")) (EVar "k")))))
 (DTypeSig false "nodeKey" (TyFun (TyCon "Expr") (TyCon "String")))
-(DFunDef false "nodeKey" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EVar "spineHead") (EVar "f"))) (arm (PCon "EBinOp" (PVar "op") PWild PWild PWild) () (EVar "op")) (arm PWild () (ELit (LString "")))))
-(DTypeSig false "spineHead" (TyFun (TyCon "Expr") (TyCon "String")))
-(DFunDef false "spineHead" ((PVar "f")) (EMatch (EApp (EVar "unwrapLoc") (EVar "f")) (arm (PCon "EApp" (PVar "g") PWild) () (EApp (EVar "spineHead") (EVar "g"))) (arm (PCon "EVar" (PVar "n")) () (EVar "n")) (arm PWild () (ELit (LString "")))))
+(DFunDef false "nodeKey" ((PVar "e")) (EMatch (EApp (EVar "unwrapLoc") (EVar "e")) (arm (PCon "EApp" (PVar "f") PWild) () (EApp (EVar "calledName") (EVar "f"))) (arm (PCon "EBinOp" (PVar "op") PWild PWild PWild) () (EVar "op")) (arm PWild () (ELit (LString "")))))
 (DTypeSig false "rootKind" (TyFun (TyCon "Expr") (TyApp (TyCon "Option") (TyCon "ExprKind"))))
 (DFunDef false "rootKind" ((PCon "EApp" PWild PWild)) (EApp (EVar "Some") (EVar "KApp")))
 (DFunDef false "rootKind" ((PCon "EBinOp" PWild PWild PWild PWild)) (EApp (EVar "Some") (EVar "KBinOp")))

@@ -24,12 +24,31 @@ desugared and resolved AST that `types/` infers over. Syntactic only: no type in
 | `parse_positions.mdk` | Derives immutable declaration positions from tokens and spans | `Positions`, `DeclPos`, `positionsFromSpans` |
 | `parse_engine.mdk` | Parse contexts, combinators, rollback and cue recording | `Parser`, `ParseContext`, `runPWith`, `mark`, `rewind` |
 | `parse_result.mdk` | Immutable parsed declarations, positions, metadata and parse errors | `ParsedSource`, `ParseMetadata`, `ParseError`, `parsedDecls` |
-| `parser.mdk` | Grammar over parse-engine contexts and tokens; stratified operator ladder | `parse`, `parseLocated`, `parseResult`, `parseSource` |
+| `parse_names.mdk` | Productions of one token, separators and the nesting limit, read by every grammar module | `identNameP`, `optTrailingComma` |
+| `parse_types.mdk` | The grammar of types, effect rows, type parameters and kinds | `parseTy`, `sigTy`, `kindP` |
+| `parse_patterns.mdk` | The grammar of patterns, and the reading of a parsed expression as a pattern | `parsePat` |
+| `parse_exprs.mdk` | The grammar of expressions, statements, guards and `where`: one recursive family, with the stratified operator ladder | `parseBody`, `located` |
+| `parse_imports.mdk` | The grammar of `import` and `export import` | `parseImport` |
+| `parse_decls.mdk` | The grammar of top-level declarations | `parseDecl` |
+| `parser.mdk` | From source text to declarations: entry points, positions, and the diagnostic of the token a parse stopped at | `parse`, `parseLocated`, `parseResult`, `parseSource` |
 | `parse_recovery.mdk` | Bounded recovery over prepared tokens and strict parse results | `RecoveryLimits`, `defaultRecoveryAdmission`, `recoverSourcePairsWithIndex` |
 | `recovery_result.mdk` | Immutable partial results, diagnostics and recovery budgets | `RecoveredSource`, `RecoveryStats` |
 | `syntax_source.mdk` | Immutable original text, scanner comments, token coverage, strict parse and bounded recovery | `SyntaxSource`, `publishSyntax`, `renderOriginal` |
 | `desugar.mdk` | Lowers sugar (guards, sections, interpolation, comprehensions, do, `?`, deriving) to the core AST; runs after parse, before resolve; owns the shared `mapExpr`/`mapDecl` traversal | `desugar` |
-| `resolve.mdk` | Name environment and scope checks: unbound names, duplicates, privacy; single-file and multi-module paths | `resolveProgram`, `resolveModulesToLines` |
+| `resolve.mdk` | The resolve stage: builds each module's `Env`, runs the checks, answers a `ResolvedProgram`; single-file and multi-module paths | `resolveProgram`, `resolveModulesToLines` |
+| `resolve_error.mdk`, `resolve_error_text.mdk` | The errors the stage reports, and their wording | `ResError`, `ppResError`, `resErrorCode` |
+| `resolve_env.mdk` | The names a module's checks look up | `Env` |
+| `resolve_builtins.mdk` | The types, constructors and effects no module declares | `primitiveTypes` |
+| `resolve_trust.mdk` | Which modules may name an internal extern | `TrustClass`, `moduleTrusted` |
+| `resolve_suggest.mdk` | The did-you-mean of an unknown name | `suggestName`, `nearestAmong` |
+| `resolve_refs.mdk` | The errors of one occurrence of a name | `checkVar` |
+| `resolve_types.mdk` | The names in a written type | `checkType` |
+| `resolve_exprs.mdk` | The scope walk over patterns, expressions and statements | `checkExpr` |
+| `resolve_decls.mdk` | The names one top-level declaration refers to | `checkDecl` |
+| `resolve_definitions.mdk` | Names defined twice, or in part | `duplicateErrors` |
+| `resolve_imports.mdk` | What a module's import lines bring in, and their errors | `collectImports` |
+| `resolve_origins.mdk` | The origin stamp: each type, constructor and interface occurrence names its declaring module | `stampTyOrigins` |
+| `resolve_stamp.mdk` | The binding-reference stamp | `stampDeclWith` |
 | `let_order.mdk` | The order a local binding group (`where`) runs in: a stamped group's members, a value after every value it reaches, ties by source position; called by the binding-reference stamp | `orderLetGroup` |
 | `visibility.mdk` | A module's export surface, built from its declarations and the surfaces of the modules it re-exports; imports no resolver state | `ModuleExports`, `buildExportsWith`, `coreExports` |
 | `marker.mdk` | Rewrites interface-method and constrained-function occurrences to marked nodes; not on `check`/`run`/`build` (typecheck marks per binding group) | `markWithPrelude` |

@@ -1,5 +1,5 @@
 # META
-source_lines=3931
+source_lines=3909
 stages=DESUGAR,MARK
 # SOURCE
 -- Unit emission: each module of a program lowered on its own, against what the
@@ -38,7 +38,7 @@ import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackagePlan, planPackage
 }
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
-import driver.diagnostics.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
+import driver.emit_child.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
 import path.{dirname}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import support.replace_file.{writeAllAtomically}
@@ -54,35 +54,15 @@ import frontend.observed_decls.{
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{directIn, nsValues, useModuleIds}
 import ir.core_ir.{
-  CArm(..),
-  CBind(..),
-  CClause(..),
-  CExpr(..),
-  CField(..),
-  CGuard(..),
-  CStmt(..),
-  CImplBody(..),
-  CImplEntry(..),
-  CProgram(..),
-  bindersAsked,
-  bodiesRead,
-  bodyReads,
-  entryArityKey,
-  entryKey,
-  entryMethod,
-  entryParts,
-  exposeBodies,
-  LinkedBinding(..),
-  LinkedRows(..),
-  LinkedUnfolding(..),
-  linkedRowsOf,
-  notingReads,
-  siteRef,
-  siteRefOf,
-  UnfoldTarget(..),
-  unitRows,
+  CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
+  CStmt(..), CImplBody(..), CImplEntry(..), CProgram(..), bindersAsked,
+  bodiesRead, bodyReads, entryArityKey, entryKey, entryMethod, entryParts,
+  exposeBodies, LinkedBinding(..), LinkedRows(..), LinkedUnfolding(..),
+  linkedRowsOf, notingReads, siteRef, siteRefOf, UnfoldTarget(..), unitRows
 }
-import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerUnit}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}
@@ -97,21 +77,19 @@ import ir.unit_rows.{
   encodeUnitRows,
   renumberUnitRows,
 }
-import backend.llvm_emit.{
+import backend.llvm_emit_unit_facts.{
   UnitFacts,
   mergedUnitFacts,
   decodeUnitFacts,
-  emitUnit,
   encodeUnitFacts,
-  makeEmitInput,
   namedUnitFacts,
   restOfUnitFacts,
   unitFactsAmong,
   unitImplHeads,
-  withNoInlineFns,
-  withProgramProfile,
-  withSelfChecks,
-  withUnit,
+}
+import backend.llvm_emit_units.{emitUnit}
+import backend.llvm_emit_input.{
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
 }
 import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
 import list.{findMap, range, reverse, sort, sortOn, take, zip}
@@ -3944,7 +3922,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("backend" "package_interface") ((mem "linkedInstancesOf" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackagePlan" false) (mem "planPackage" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "emitWarnedEnv" false) (mem "siblingStandInsEnv" false) (mem "siblingTargetEnv" false))))
+(DUse false (UseGroup ("driver" "emit_child") ((mem "emitWarnedEnv" false) (mem "siblingStandInsEnv" false) (mem "siblingTargetEnv" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
@@ -3954,7 +3932,9 @@ finishPart run plan state =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "bindersAsked" false) (mem "bodiesRead" false) (mem "bodyReads" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "exposeBodies" false) (mem "LinkedBinding" true) (mem "LinkedRows" true) (mem "LinkedUnfolding" true) (mem "linkedRowsOf" false) (mem "notingReads" false) (mem "siteRef" false) (mem "siteRefOf" false) (mem "UnfoldTarget" true) (mem "unitRows" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "lowerUnit" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerUnit" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_opt_num_sites") ((mem "numTestClash" false))))
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapBindLocs" false) (mem "mapEntryLocs" false) (mem "mapUnfoldingLocs" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "inlineBudget" false))))
@@ -3963,7 +3943,9 @@ finishPart run plan state =
 (DUse false (UseGroup ("ir" "core_codec") ((mem "Reader" false) (mem "Writer" false) (mem "decodeStream" false) (mem "encodeStream" false) (mem "rStr" false) (mem "wStr" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "foldExpr" false) (mem "nodeCount" false))))
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "UnitRows" true) (mem "bodyBinderIds" false) (mem "decodeUnitRows" false) (mem "encodeUnitRows" false) (mem "renumberUnitRows" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "UnitFacts" false) (mem "mergedUnitFacts" false) (mem "decodeUnitFacts" false) (mem "emitUnit" false) (mem "encodeUnitFacts" false) (mem "makeEmitInput" false) (mem "namedUnitFacts" false) (mem "restOfUnitFacts" false) (mem "unitFactsAmong" false) (mem "unitImplHeads" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "UnitFacts" false) (mem "mergedUnitFacts" false) (mem "decodeUnitFacts" false) (mem "encodeUnitFacts" false) (mem "namedUnitFacts" false) (mem "restOfUnitFacts" false) (mem "unitFactsAmong" false) (mem "unitImplHeads" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_units") ((mem "emitUnit" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_input") ((mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "keys" false "hashKeys"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "startsWith" false))))
@@ -4395,7 +4377,7 @@ finishPart run plan state =
 (DUse false (UseGroup ("backend" "package_interface") ((mem "linkedInstancesOf" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackageBinding" false) (mem "PackageBindingKind" true) (mem "PackagePlan" false) (mem "planPackage" false))))
 (DUse false (UseGroup ("driver" "emit_diagnostics") ((mem "refuseLlvmSymbolDefects" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "emitWarnedEnv" false) (mem "siblingStandInsEnv" false) (mem "siblingTargetEnv" false))))
+(DUse false (UseGroup ("driver" "emit_child") ((mem "emitWarnedEnv" false) (mem "siblingStandInsEnv" false) (mem "siblingTargetEnv" false))))
 (DUse false (UseGroup ("path") ((mem "dirname" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadedSourceDigest" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("support" "replace_file") ((mem "writeAllAtomically" false))))
@@ -4405,7 +4387,9 @@ finishPart run plan state =
 (DUse false (UseGroup ("frontend" "desugar") ((mem "freshBinderId" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "directIn" false) (mem "nsValues" false) (mem "useModuleIds" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CField" true) (mem "CGuard" true) (mem "CStmt" true) (mem "CImplBody" true) (mem "CImplEntry" true) (mem "CProgram" true) (mem "bindersAsked" false) (mem "bodiesRead" false) (mem "bodyReads" false) (mem "entryArityKey" false) (mem "entryKey" false) (mem "entryMethod" false) (mem "entryParts" false) (mem "exposeBodies" false) (mem "LinkedBinding" true) (mem "LinkedRows" true) (mem "LinkedUnfolding" true) (mem "linkedRowsOf" false) (mem "notingReads" false) (mem "siteRef" false) (mem "siteRefOf" false) (mem "UnfoldTarget" true) (mem "unitRows" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "ctorFieldTypeNames" false) (mem "lowerUnit" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerUnit" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_opt_num_sites") ((mem "numTestClash" false))))
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapBindLocs" false) (mem "mapEntryLocs" false) (mem "mapUnfoldingLocs" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "inlineBudget" false))))
@@ -4414,7 +4398,9 @@ finishPart run plan state =
 (DUse false (UseGroup ("ir" "core_codec") ((mem "Reader" false) (mem "Writer" false) (mem "decodeStream" false) (mem "encodeStream" false) (mem "rStr" false) (mem "wStr" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "foldExpr" false) (mem "nodeCount" false))))
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "UnitRows" true) (mem "bodyBinderIds" false) (mem "decodeUnitRows" false) (mem "encodeUnitRows" false) (mem "renumberUnitRows" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "UnitFacts" false) (mem "mergedUnitFacts" false) (mem "decodeUnitFacts" false) (mem "emitUnit" false) (mem "encodeUnitFacts" false) (mem "makeEmitInput" false) (mem "namedUnitFacts" false) (mem "restOfUnitFacts" false) (mem "unitFactsAmong" false) (mem "unitImplHeads" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "UnitFacts" false) (mem "mergedUnitFacts" false) (mem "decodeUnitFacts" false) (mem "encodeUnitFacts" false) (mem "namedUnitFacts" false) (mem "restOfUnitFacts" false) (mem "unitFactsAmong" false) (mem "unitImplHeads" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_units") ((mem "emitUnit" false))))
+(DUse false (UseGroup ("backend" "llvm_emit_input") ((mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "withProgramProfile" false) (mem "withSelfChecks" false) (mem "withUnit" false))))
 (DUse false (UseGroup ("hash_map") ((mem "HashMap" false) (mem "new" false) (mem "get" false) (mem "insertInPlace" false) (mem "keys" false "hashKeys"))))
 (DUse false (UseGroup ("list") ((mem "findMap" false) (mem "range" false) (mem "reverse" false) (mem "sort" false) (mem "sortOn" false) (mem "take" false) (mem "zip" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "endsWith" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "splitOnce" false) (mem "startsWith" false))))

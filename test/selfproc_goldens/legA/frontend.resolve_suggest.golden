@@ -1,0 +1,23 @@
+aliasAmong : String -> List String -> String -> Option String
+bestInNames : SugQuery -> List String -> Option (String, Int) -> Option (String, Int)
+bestOfNames : SugQuery -> List String -> Option String
+bestOfPool : String -> SugPool -> Option String
+keepBetter : String -> Int -> Option (String, Int) -> Option (String, Int)
+nearestAmong : List String -> String -> Option String
+scoreCand : SugQuery -> String -> Option (String, Int) -> Option (String, Int)
+startsUpper : String -> Bool
+storeSugPool : Ref (Option SugPool) -> SugPool -> SugPool
+sugCtorPool : Env -> SugPool
+sugPoolOf : List String -> SugPool
+sugQueryOf : String -> SugQuery
+sugRejectsName : SugQuery -> String -> Bool
+sugTypePool : Env -> SugPool
+sugValuePool : Env -> SugPool
+suggestCtor : Env -> String -> Option String
+suggestCtorFuzzy : Env -> String -> Option String
+suggestExportName : ModuleExports -> String -> Option String
+suggestName : Env -> Scope -> String -> Option String
+suggestNameFuzzy : Env -> Scope -> String -> Option String
+suggestType : Env -> String -> Option String
+suggestTypeFuzzy : Env -> String -> Option String
+typoLimitOf : String -> Int

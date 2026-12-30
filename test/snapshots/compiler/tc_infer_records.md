@@ -1,5 +1,5 @@
 # META
-source_lines=1481
+source_lines=1451
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_infer_records: the helpers the record arms call: field-owner resolution, field-shape
@@ -16,6 +16,7 @@ stages=DESUGAR,MARK
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{freshSubst, freshRecordRows, freshInferenceAuthvar}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   CtorFieldConflict(..),
@@ -66,8 +67,7 @@ import types.tc_diag.{
   pushTypeErrorHelpFixAt
 }
 import types.tc_unify.{
-  freshInferenceAuthvar, freshRecordRows, freshSubst, freshVar,
-  poisonMismatchVars, producedSlotCovariants, unifyIn
+  freshVar, poisonMismatchVars, producedSlotCovariants, unifyIn
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authIsTop, authTop, authvarDomain, authvarId
@@ -80,14 +80,8 @@ import frontend.ast.{
 import types.registry.{
   HeadKey(..),
   headKeyTag,
-  -- A-2.13 (#1319 unit 3): the IDENTITY inside a projected head, for the one
-  -- record lookup that selects a row by the receiver rather than by a spelling.
   headKeyIdent,
-  -- The DECLARATION half of a projected head, keeping `TkIdent` and `TkBare`
-  -- apart — the mint an IDENTITY-keyed table's reader owes its writer.  Used by
-  -- `ctorOracleKeyOf` below, which keys `matchOracle.typeCtors`; NOT
-  -- `headTabOf`, whose `dispHeadTab` deliberately flattens every head to
-  -- `TkBare` for the SPELLING-keyed dispatch buckets.
+  headKeyDecl,
   headKeyDecl,
   spCandsOf,
   spRows,
@@ -1086,39 +1080,16 @@ ownerDeclMatches mctx ident owners = go owners
 -- through `headTyconMono` and the comparison is on `HeadKey`, not on the string
 -- every candidate here spells identically by construction.
 --
--- What this has, and what it measurably does not — the second and third bullets
--- below replace three claims that shipped with the original narrowing and were
--- **measured false** by the adversarial review of `S-record-pairing-identity`.
--- Keep them stated as measurements; the false versions cost a reviewer a round and
--- were the stated reason the flat path carried no test cell.
---   * Absence decides nothing.  `HeadKey` embeds `TabKey`, whose `TkIdent`/`TkBare`
---     split means a key carrying identity can never equal one that does not.  A
---     receiver whose head was never stamped at all matches ZERO candidates and
---     falls through to exactly today's answer — never "the first one".
---   * It is live on the flat/single-file driver.  The retracted claim was that
---     the retired unstamped driver, where every decl was `TkBare`, matched zero candidates.
---     FALSE: `TkBare Ns String` CARRIES the type name, so two bare keys naming the
---     same type ARE equal, and the narrowing selects there.  Measured: `flat/p.mdk`
---     (two single-ctor records sharing field `tag`, concrete receiver) goes from a
---     base-arm `Type mismatch: Beta vs Alpha` to the hand-derived correct `42`.
---     That direction is CORRECT and is kept; `test/llvm_fixtures_modules/
---     record_owner_ctor_ambiguity/` carries the flat cell so it stays graded.
---   * It can widen an accept, which is why the sibling guard exists.  The
---     retracted claim was that "anything other than exactly one surviving candidate
---     returns today's answer, so it can never widen an accept" — the premise is
---     true and the conclusion does not follow: a singleton survivor is itself a new
---     accept where the old ladder's `head` pick reached a unify mismatch.  For
---     SINGLE-constructor records that widening is the fix (`flat`, `#1216`).  For a
---     MULTI-`ConNamed`-variant type it was unsound, exactly as the `#1319 UNIT 2`
---     note above predicted for a type-keyed record index: `recordCandIsReceiverDecl`
---     compares RESULT-TYPE heads while `registerRecordInfoKeyed` registers one
---     `RecordInfo` per named-field CONSTRUCTOR, so for
---     `data T = Zed { x } | Oth { y }` every candidate of type `T` compares equal to
---     an `Oth` receiver and the filter lands on `Zed` with full confidence.
---     Measured on `ada2bd57`: `(Oth …).x` went from a base-arm `exit 1` on
---     check/run/build to `check` exit 0 and a BUILT BINARY printing `99` — a
---     loud→silent transition.  `fieldSelectionWellTyped` is the repair: the access selects the
---     receiver's own type and that check rejects the withheld field.
+-- What this answers, and what it does not:
+--   * A receiver whose head carries no identity equals no candidate that has one, and the
+--     access is then answered as if this had not asked.
+--   * Two bare keys that name one type are equal, so this selects also in a program
+--     checked without a loader (`test/construct_fixtures/record_owner_narrowing_flat.mdk`).
+--   * One surviving candidate is a selection, and not proof that the receiver's
+--     constructor holds the field: a type of several record constructors has one
+--     `RecordInfo` for each, and all of them compare equal to the receiver's type.  So
+--     `(Oth …).x` of `data T = Zed { x } | Oth { y }` lands on `Zed` here, and
+--     `fieldSelectionWellTyped` refuses it.
 --
 -- Only declarations of the field are candidates, and the survivors are collapsed by
 -- declaring type (`fieldDeclTypeKey`, as in the unannotated-receiver path): the
@@ -1213,9 +1184,9 @@ ctorSiblingWithholdingName mctx (Some hk) fname survivorKey = do
 -- `headTabOf`.  `typeCtors` is keyed by DECLARATION IDENTITY (`frontend/exhaust.mdk`,
 -- oracle-identity leaf L1): its rows are minted `tabKeyOf NsType <that decl's own
 -- dataOrigin> <tyname>`, so a module-stamped `data T` writes a `TkIdent` row.
--- `headTabOf` goes through `dispHeadTab hk = TkBare NsType (headKeyName hk)`, which
--- flattens EVERY head to `TkBare` because the dispatch head-buckets are SPELLING-keyed
--- (the spelling-key rule).  `tabKeyEq` never equates a `TkBare` lookup with a `TkIdent`
+-- `headTabOf` goes through `dispHeadTab hk = TkBare NsType (headKeyTag hk)`, which
+-- flattens EVERY head to `TkBare` because the dispatch head-buckets are keyed by
+-- dispatch word.  `tabKeyEq` never equates a `TkBare` lookup with a `TkIdent`
 -- row, so keying this table through `headTabOf` would miss on every module-stamped
 -- type, and both `None` arms of `ctorSiblingWithholdingName` fail OPEN (the narrowing is
 -- trusted and the singleton survivor accepted).  A single-file program hides the miss:
@@ -1368,7 +1339,6 @@ firstFieldName ((FieldAssign fn _) :: _) = Some fn
 -- fresh-var allocation is identical to `instantiateRecordOpening` (both call `freshSubst
 -- paramIds`); only the per-field `substMono` trees for UNACCESSED fields are skipped,
 -- and those allocate no fresh tyvars, so tyvar numbering is byte-identical.
-export
 instantiateRecordShared : ModuleCtx -> RecordInfo -> (RecordSubst, Mono)
 instantiateRecordShared mctx = instantiateRecordAt mctx (sharedAuthority mctx)
 
@@ -1485,17 +1455,18 @@ recordFieldNames : RecordInfo -> List String
 recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -1682,7 +1653,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "firstFieldName" (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstFieldName" ((PList)) (EVar "None"))
 (DFunDef false "firstFieldName" ((PCons (PCon "FieldAssign" (PVar "fn") PWild) PWild)) (EApp (EVar "Some") (EVar "fn")))
-(DTypeSig true "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
+(DTypeSig false "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
 (DFunDef false "instantiateRecordShared" ((PVar "mctx")) (EApp (EApp (EVar "instantiateRecordAt") (EVar "mctx")) (EApp (EVar "sharedAuthority") (EVar "mctx"))))
 (DTypeSig true "instantiateRecordPacking" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
 (DFunDef false "instantiateRecordPacking" ((PVar "mctx")) (EApp (EApp (EVar "instantiateRecordAt") (EVar "mctx")) (ELam ((PVar "id") (PVar "source")) (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))))))
@@ -1703,17 +1674,18 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DFunDef false "recordFieldNames" ((PCon "RecordInfo" PWild PWild PWild (PVar "fields") PWild)) (EApp (EApp (EVar "map") (EVar "fst")) (EVar "fields")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "freshSubst" false) (mem "freshRecordRows" false) (mem "freshInferenceAuthvar" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "CtorFieldConflict" true) (mem "DynCtx" false) (mem "GraphCtx" false) (mem "ModuleCtx" false) (mem "RecordInfo" true) (mem "RecordSubst" true) (mem "TcEnv" false))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "authCellsIn" false) (mem "authSame" false) (mem "headTyconMono" false) (mem "headTyconNameMono" false) (mem "monoSameGiven" false) (mem "recordAuthCells" false) (mem "recordOwnerModule" false) (mem "recordResultMono" false) (mem "rowSame" false) (mem "substMono" false) (mem "tyvarId" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "abstractFieldMsg" false) (mem "noMethodsHelp" false) (mem "ambiguousFieldDeclsMsg" false) (mem "existentialFieldReadMsg" false) (mem "fieldFixFrom" false) (mem "fieldNotInAllCtorsMsg" false) (mem "fieldPositionDiffersMsg" false) (mem "fieldTypeDiffersMsg" false) (mem "missingFieldMsg" false) (mem "repeatedFieldMsg" false) (mem "partialExistentialUpdateMsg" false) (mem "undeclaredFieldMsg" false) (mem "fieldOfFunctionMsg" false) (mem "unknownFieldMsg" false) (mem "unknownRecordMsg" false) (mem "updateMultiCtorMsg" false) (mem "variantUpdateBaseHelp" false) (mem "variantUpdateBaseMsg" false) (mem "variantUpdateOtherCtorMsg" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "lookupBuiltBy" false) (mem "lookupRecordByName" false) (mem "recordCandInfo" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "ppTypeHere" false) (mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorHelp" false) (mem "pushTypeErrorHelpFixAt" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "freshInferenceAuthvar" false) (mem "freshRecordRows" false) (mem "freshSubst" false) (mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "freshVar" false) (mem "poisonMismatchVars" false) (mem "producedSlotCovariants" false) (mem "unifyIn" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authIsTop" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarId" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" true) (mem "Effvar" true) (mem "effvarId" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Expr" true) (mem "FieldAssign" true) (mem "Ident" true) (mem "Loc" false) (mem "NameRef" true) (mem "Ns" true) (mem "TabKey" true) (mem "TyConOrigin" true) (mem "identModule" false) (mem "identityName" false) (mem "mkIdent" false) (mem "stripLocE" false))))
-(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
+(DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "headKeyIdent" false) (mem "headKeyDecl" false) (mem "headKeyDecl" false) (mem "spCandsOf" false) (mem "spRows" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "normalize" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
@@ -1900,7 +1872,7 @@ recordFieldNames (RecordInfo _ _ _ fields _) = map fst fields
 (DTypeSig true "firstFieldName" (TyFun (TyApp (TyCon "List") (TyCon "FieldAssign")) (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "firstFieldName" ((PList)) (EVar "None"))
 (DFunDef false "firstFieldName" ((PCons (PCon "FieldAssign" (PVar "fn") PWild) PWild)) (EApp (EVar "Some") (EVar "fn")))
-(DTypeSig true "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
+(DTypeSig false "instantiateRecordShared" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
 (DFunDef false "instantiateRecordShared" ((PVar "mctx")) (EApp (EApp (EVar "instantiateRecordAt") (EVar "mctx")) (EApp (EVar "sharedAuthority") (EVar "mctx"))))
 (DTypeSig true "instantiateRecordPacking" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "RecordInfo") (TyTuple (TyCon "RecordSubst") (TyCon "Mono")))))
 (DFunDef false "instantiateRecordPacking" ((PVar "mctx")) (EApp (EApp (EVar "instantiateRecordAt") (EVar "mctx")) (ELam ((PVar "id") (PVar "source")) (EApp (EVar "AVar") (EApp (EApp (EApp (EVar "freshInferenceAuthvar") (EVar "mctx")) (EVar "id")) (EVar "source"))))))

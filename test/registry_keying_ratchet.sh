@@ -1119,7 +1119,7 @@ echo "  ok: populateEffectDomainsGraph precedes declEnvsRef := at the driver ent
 # required on both sides.  The other candidates are DERIVED, never listed here:
 # the `set*`/`reset*` publishers defined at column 0 in types/typecheck.mdk. The
 # assertion is a SUBSET one -- the child may call more, never less.
-CLI="$ROOT/compiler/driver/medaka_cli.mdk"
+CLI="$ROOT/compiler/tools/check_verb.mdk"
 ES="$ROOT/compiler/entries/entry_support.mdk"
 pubs=$(grep -ho '^\(set\|reset\)[A-Za-z]* :' "$TC" "$ROOT"/compiler/types/tc_*.mdk | sed 's/ :$//' | sort -u)
 inputs_calls="driveInputsFor stdlibOwnership"

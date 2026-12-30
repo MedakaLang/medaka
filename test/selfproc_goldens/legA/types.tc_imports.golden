@@ -1,0 +1,26 @@
+cachedRecordRow : SpellingPop RecordInfo -> Ident -> String -> ConPayload -> Option (Option RecordInfo)
+cachedVariantRows : SpellingPop Scheme -> SpellingPop RecordInfo -> TyConOrigin -> List Variant -> Option (List CachedCtor)
+declOwnedBy : String -> String -> TyConOrigin -> Bool
+definerRowsOf : List (String, (String, String)) -> List (String, String)
+findOverlayDecl : String -> String -> Bool -> Int -> Map String (List OverlayHit) -> Option Decl
+importDefinersOf : GraphCtx -> String -> List Decl -> List (String, (String, String))
+importOverlayDecls : Int -> DeclEnvs -> Decl -> List Decl
+importedContextRows : QualTable (List VecObl) -> Decl -> List (String, Option (List VecObl))
+importedCtorTypeDecls : List Decl -> Int -> DeclEnvs -> List Decl
+importedSchemeOblEntries : List Decl -> QualTable (List VecObl) -> List (String, List VecObl)
+memberDefinerRow : String -> List (String, (String, String)) -> (String, String) -> List (String, (String, String))
+memberOverlayDecl : Int -> Map String (List OverlayHit) -> String -> UseMember -> List Decl
+originRowsOf : List (String, (String, String)) -> List (String, String)
+overlayCachedRows : SpellingPop Scheme -> SpellingPop RecordInfo -> Decl -> Option ServedData
+overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
+overlayHitVisible : Int -> OverlayHit -> Bool
+overlayHits : String -> String -> Bool -> Int -> (Option Decl, Option Decl, Option Decl) -> List OverlayHit -> (Option Decl, Option Decl, Option Decl)
+overlayNote : String -> String -> String -> TyConOrigin -> Decl -> (Option Decl, Option Decl, Option Decl) -> (Option Decl, Option Decl, Option Decl)
+overlayScanOne : String -> String -> (Option Decl, Option Decl, Option Decl) -> Decl -> (Option Decl, Option Decl, Option Decl)
+preludeDefinerRows : GraphCtx -> String -> List (String, (String, String))
+registerCachedRecord : ModuleCtx -> TyConOrigin -> String -> String -> RecordInfo -> Unit
+registerCachedRows : TcEnv -> ServedData -> TcEnv
+registerImportOverlay : TcEnv -> List Decl -> List Decl -> TcEnv
+useAdmittedRows : (String -> List (String, (String, String))) -> Bool -> List Decl -> List (String, (String, String))
+useDefinerRows : (String -> List (String, (String, String))) -> Bool -> UsePath -> List (String, (String, String))
+wildOverlayDecls : Int -> List DeclEnvModule -> String -> List Decl

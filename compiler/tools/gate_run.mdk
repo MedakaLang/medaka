@@ -1,0 +1,557 @@
+-- `medaka gate run`: runs the selected gates one after another, each with a scratch directory
+-- and a timeout, and reports what each one did.
+
+import tools.gate_answer.{
+  missingValueOverride, parseSelectors, registryPath, readRegistry, saidBy, emit
+}
+import tools.gate_oracles.{staleRefusal}
+import support.path.{hostTextAt}
+import json.{
+  Json(..),
+  jArray,
+  jObject,
+  render,
+  parse as parseJson,
+  get as jsonGet,
+  asInt as jsonAsInt,
+}
+import driver.install_root.{installedRoot}
+import support.replace_file.{writeWhole}
+import fs.{makeDirAll}
+import temp.{createDirIn}
+import args.{
+  ArgSpec,
+  Args,
+  spec,
+  switch,
+  value,
+  withStrictDash,
+  parse,
+  flag,
+  flagValue,
+}
+import tools.gate_registry.{
+  Gate,
+  Selector,
+  parseRegistry,
+  selectGates,
+  joinSpace,
+}
+import tools.gate_pack.{
+  timeoutFor,
+}
+import support.util.{
+  envOr,
+  joinWith,
+  listLen,
+  parseDecChecked,
+  filterList,
+  reverseL,
+  splitNl,
+}
+import string.{
+  contains as strContains,
+  trimAscii,
+}
+
+-- A gate runs with a scratch directory of its own as `TMPDIR`, removed when it returns, and a
+-- timeout.  Its stdout and stderr are captured apart and both shown when it fails, since the
+-- warning of a stale binary is written to stderr alone.  The exit code is reported as the gate
+-- gave it: `diff_compiler_must_fail` is red when it is healthy ([G-MUST-FAIL]), and the
+-- registry does not say which gates are such.
+
+-- One gate's outcome.  `spawnError` is "" unless the process could not be started (no script,
+-- no scratch directory, no `env`), which is another fact than a gate that ran and failed.
+-- `vacuous` is set for a native gate whose module ran no test at all: `medaka test --native`
+-- exits 0 for that as it does for a pass, so its `--json` summary tells them apart.
+data GateResult = GateResult {
+  name : String,
+  script : String,
+  shell : String,
+  exitCode : Int,
+  timedOut : Bool,
+  spawnError : String,
+  seconds : Float,
+  out : String,
+  err : String,
+  vacuous : Bool,
+}
+
+-- Everything a gate invocation needs that is the same for every gate in a run.
+data RunEnv = RunEnv {
+  root : String,
+  medaka : String,
+  emitter : String,
+  scratchRoot : String,
+  timeoutOverride : Int,
+}
+
+-- ── scratch ─────────────────────────────────────────────────────────────────
+
+-- Where the scratch directories go, by test/lib_scratch.sh's rule: `TMPDIR`, unless it is
+-- `/tmp`, which is held in memory on a development box; then `MEDAKA_SCRATCH`.
+scratchRootOf : Unit -> <IO> String
+scratchRootOf _ =
+  let t = envOr "TMPDIR" ""
+  if t /= "" && stripSlash t /= "/tmp" then
+    t
+  else
+    envOr "MEDAKA_SCRATCH" "/var/tmp/medaka-scratch"
+
+stripSlash : String -> String
+stripSlash s =
+  let n = stringLength s
+  if n > 1 && stringSlice (n - 1) n s == "/" then stringSlice 0 (n - 1) s else s
+
+makeGateScratch : String -> <IO> Result String String
+makeGateScratch root = do
+  () <- mapErr display (makeDirAll root)
+  mapErr display (createDirIn root)
+
+-- Removes a whole tree: a gate makes directories of its own under its scratch directory.
+cleanupScratch : String -> <IO> Unit
+cleanupScratch dir =
+  bestEffort
+    "removing the gate's scratch tree after the run; a leftover temp tree is harmless"
+    (runCommand "rm" ["-rf", dir])
+
+-- ── running one gate ────────────────────────────────────────────────────────
+
+-- The interpreter the script's first line names: a gate written for bash fails under dash.
+shellFor : String -> <IO> String
+shellFor script = match readFile script
+  Err _ => "sh"
+  Ok src => if strContains "bash" (firstLineOf src) then "bash" else "sh"
+
+firstLineOf : String -> String
+firstLineOf s = match splitNl s
+  [] => ""
+  l :: _ => l
+
+-- The command line of one gate.  `runCommand` takes no environment, so the variables go
+-- through `env`; [env] already holds what this process's own environment gave for them.
+--
+-- `timeout` is GNU coreutils'.  It exits 124 when the time ran out, and 137 when the gate had
+-- to be killed 5 seconds later.
+gateArgs : RunEnv -> String -> Int -> List String -> List String
+gateArgs env scratch secs cmd =
+  "MEDAKA_ROOT=\{env.root}"
+    :: "MEDAKA=\{env.medaka}"
+    :: "MEDAKA_EMITTER=\{env.emitter}"
+    :: "TMPDIR=\{scratch}"
+    :: "MEDAKA_SCRATCH=\{scratch}"
+    :: "JOBS=1"
+    :: "timeout"
+    :: "-k"
+    :: "5s"
+    :: "\{intToString secs}s"
+    :: cmd
+
+-- What runs a gate, and the label its result lines carry: a script by its own interpreter, a
+-- `*_test.mdk` module by `medaka test --native`.
+gateInvocation : RunEnv -> Gate -> String -> <IO> (String, List String)
+gateInvocation env g script =
+  if g.kind == "native" then
+    ("medaka test --native", [env.medaka, "test", "--native", "--json", script])
+  else
+    let sh = shellFor script
+    (sh, [sh, script])
+
+spawnFailure : Gate -> String -> String -> Float -> GateResult
+spawnFailure g script msg dt = GateResult {
+  name = g.name,
+  script = script,
+  shell = "sh",
+  exitCode = 127,
+  timedOut = False,
+  spawnError = msg,
+  seconds = dt,
+  out = "",
+  err = "",
+  vacuous = False,
+}
+
+-- The `passed` and `failed` counts of a `medaka test --native --json` answer, none when the
+-- output is not one, as when a gate fails before it can print it.
+nativeSummaryCounts : String -> Option (Int, Int)
+nativeSummaryCounts out = match parseJson (trimAscii out)
+  Err _ => None
+  Ok j => summaryPassFail j
+
+summaryPassFail : Json -> Option (Int, Int)
+summaryPassFail j = do
+  summary <- jsonGet "summary" j
+  pj <- jsonGet "passed" summary
+  fj <- jsonGet "failed" summary
+  p <- jsonAsInt pj
+  f <- jsonAsInt fj
+  Some (p, f)
+
+-- Whether a native gate passed without running one test.
+nativeVacuous : Gate -> Int -> String -> Bool
+nativeVacuous g code out =
+  g.kind == "native"
+    && code == 0
+    && (match nativeSummaryCounts out
+      Some (0, 0) => True
+      _ => False)
+
+-- One timed spawn of `cmd` under the gate's scratch dir and timeout.  `seconds`
+-- counts from `t0`, the row's start, so a prepare's time is part of its row's.
+-- `timeout` exits 124, or 137 when it had to kill, and so may the command
+-- itself: only a spawn that lasted its limit timed out.
+-- `named` is what a spawn failure says could not start.
+spawnTimed : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <IO> GateResult
+spawnTimed env scratch secs t0 g script sh named cmd =
+  let began = monotonicSec ()
+  let res = runCommand "env" (gateArgs env scratch secs cmd)
+  let ended = monotonicSec ()
+  let dt = ended - t0
+  match res
+    Err e => spawnFailure g script "could not spawn \{named}: \{e}" dt
+    Ok (code, out, errOut) => GateResult {
+      name = g.name,
+      script = script,
+      shell = sh,
+      exitCode = code,
+      timedOut =
+        (code == 124 || code == 137) && ended - began >= intToFloat secs,
+      spawnError = "",
+      seconds = dt,
+      out = out,
+      err = errOut,
+      vacuous = False,
+    }
+
+-- The gate's `prepare` argv, run from the repository root through `sh` so the
+-- directory change does not depend on GNU `env -C`.  `None` when there is
+-- nothing to run or it exited 0; otherwise the failing gate's result, headed by
+-- the prepare's own argv (the gate script never ran), whose `spawnError` names
+-- the command and whose output is the command's.
+runPrepare : RunEnv ->
+  String ->
+  Int ->
+  Float ->
+  Gate ->
+  String ->
+  <IO> Option GateResult
+runPrepare _ _ _ _ g _
+  | isEmpty g.prepare = None
+runPrepare env scratch secs t0 g script =
+  let argv = joinWith " " g.prepare
+  let named = "prepare `\{argv}`"
+  let cd = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", env.root]
+  let r = spawnTimed env scratch secs t0 g script "sh" named (cd ++ g.prepare)
+  let note =
+    if r.spawnError /= "" then
+      r.spawnError
+    else if r.timedOut then
+      "\{named} timed out after \{intToString secs}s"
+    else
+      "\{named} failed (exit \{intToString r.exitCode})"
+  if r.spawnError == "" && r.exitCode == 0 then
+    None
+  else
+    Some ({ r | shell = "prepare", script = argv, spawnError = note })
+
+runOneGate : RunEnv -> Gate -> <IO> GateResult
+runOneGate env g =
+  let script = "\{env.root}/\{g.run}"
+  if not (fileExists script) then
+    spawnFailure
+      g
+      script
+      "gate script not found (registry `run` field): \{g.run}"
+      0.0
+  else
+    let (sh, cmd) = gateInvocation env g script
+    let secs = timeoutFor env.timeoutOverride g.cost
+    let t0 = monotonicSec ()
+    match makeGateScratch env.scratchRoot
+      Err e => spawnFailure g script "could not create a scratch dir: \{e}" 0.0
+      Ok scratch => match runPrepare env scratch secs t0 g script
+        Some failed =>
+          cleanupScratch scratch
+          failed
+        None =>
+          let r = spawnTimed env scratch secs t0 g script sh "the gate" cmd
+          cleanupScratch scratch
+          { r | vacuous = nativeVacuous g r.exitCode r.out }
+
+gateOk : GateResult -> Bool
+gateOk r = r.spawnError == "" && r.exitCode == 0 && not r.vacuous
+
+msOf : GateResult -> Int
+msOf r = floatToInt (r.seconds * 1000.0)
+
+resultLine : GateResult -> String
+resultLine r
+  | r.spawnError /= "" = "ERROR \{r.name}  (\{r.spawnError})\n"
+  | r.timedOut =
+    "TIMEOUT \{r.name}  (exit \{intToString r.exitCode} after \{intToString (msOf r)}ms)\n"
+  | r.vacuous =
+    "FAIL  \{r.name}  (vacuous: no doctests/props/`test \"…\"` ran, \{intToString (msOf r)}ms)\n"
+  | r.exitCode == 0 = "PASS  \{r.name}  (\{intToString (msOf r)}ms)\n"
+  | otherwise =
+    "FAIL  \{r.name}  (exit \{intToString r.exitCode}, \{intToString (msOf r)}ms)\n"
+
+-- Gates run one after another.  `--jobs` is read and shown in the report and the summary, and
+-- changes nothing.
+runGatesLoop : RunEnv -> List Gate -> List GateResult -> <IO> List GateResult
+runGatesLoop _ [] acc = reverseL acc
+runGatesLoop env (g :: gs) acc =
+  let r = runOneGate env g
+  putStr (resultLine r)
+  flushStdout ()
+  runGatesLoop env gs (r :: acc)
+
+-- A failing gate's output, the last 200 lines of each stream: more than the longest list of
+-- rows one gate prints.
+
+-- The offset after the [want]-th newline of [cs].
+afterNewlines : Array Char -> Int -> Int -> Int -> Int
+afterNewlines cs i0 len want0 = go i0 want0
+  where
+    go i want
+      | i >= len = len
+      | want <= 0 = i
+      | arrayGetUnsafe i cs == '\n' = go (i + 1) (want - 1)
+      | otherwise = go (i + 1) want
+
+tailLines : Int -> String -> String
+tailLines n s =
+  let k = listLen (splitNl s)
+  if k <= n then
+    s
+  else
+    let cs = stringToChars s
+    stringSlice (afterNewlines cs 0 (arrayLength cs) (k - n)) (stringLength s) s
+
+failureDetail : GateResult -> String
+failureDetail r =
+  let hdr =
+    "\n───── \{r.name} — \{r.shell} \{r.script} (exit \{intToString r.exitCode}) ─────\n"
+  let o =
+    if trimAscii r.out == "" then
+      "  (stdout: empty)\n"
+    else
+      "  ── stdout ──\n\{tailLines 200 r.out}\n"
+  let e =
+    if trimAscii r.err == "" then
+      "  (stderr: empty)\n"
+    else
+      "  ── stderr ──\n\{tailLines 200 r.err}\n"
+  "\{hdr}\{o}\{e}"
+
+-- The results that are not passes.
+failing : List GateResult -> List GateResult
+failing rs = filterList (r => not (gateOk r)) rs
+
+-- ── summary + report ────────────────────────────────────────────────────────
+
+resultJson : GateResult -> Json
+resultJson r = jObject [
+  ("name", JString r.name),
+  ("script", JString r.script),
+  ("shell", JString r.shell),
+  ("exit", JInt r.exitCode),
+  ("timedOut", JBool r.timedOut),
+  ("ms", JInt (msOf r)),
+  ("seconds", JFloat r.seconds),
+  ("ok", JBool (gateOk r)),
+  ("vacuous", JBool r.vacuous),
+  ("spawnError", JString r.spawnError),
+  ("stdout", JString r.out),
+  ("stderr", JString r.err),
+]
+
+{- | The machine-readable run report: per-gate timings plus the ok/failing
+   tallies.  #2180 (the CI cost ratchet) is the intended consumer; NOTHING in
+   this slice enforces a budget from it. -}
+runReportJson : Int -> List GateResult -> String
+runReportJson jobs rs =
+  render
+    (jObject [
+      ("jobs", JInt jobs),
+      ("parallel", JBool False),
+      ("ok", JInt (listLen rs - listLen (failing rs))),
+      ("failing", JInt (listLen (failing rs))),
+      ("gates", jArray (map resultJson rs)),
+    ])
+
+-- `--dry-run`: one line a gate, with the interpreter, the script's absolute path, the timeout
+-- and the oracles its row names.
+dryLine : RunEnv -> Gate -> <IO> String
+dryLine env g =
+  let script = "\{env.root}/\{g.run}"
+  let (sh, _cmd) =
+    if fileExists script then gateInvocation env g script else ("sh", [])
+  let orc = if isEmpty g.oracles then "-" else joinWith "," g.oracles
+  "\{g.name}\t\{sh}\t\{script}\ttimeout=\{intToString (timeoutFor env.timeoutOverride g.cost)}s\toracles=\{orc}\n"
+
+-- ── the `run` subcommand ────────────────────────────────────────────────────
+
+data RunArgs = RunArgs {
+  registry : Option String,
+  selectors : List String,
+  dryRun : Bool,
+  json : Bool,
+  report : Option String,
+  timeoutSecs : Int,
+  jobs : Int,
+  noStaleCheck : Bool,
+}
+
+runArgSpec : ArgSpec
+runArgSpec =
+  withStrictDash
+    (spec "gate run" [
+      switch ["--dry-run"] "print what would run, without running it",
+      switch ["--json"] "emit the machine-readable timing report",
+      switch ["--no-stale-check"] "skip the stale-oracle refusal",
+      value ["--registry"] "PATH" "override the gate registry path",
+      value ["--report"] "PATH" "write the timing report here",
+      value ["--timeout"] "N" "per-gate timeout, in seconds",
+      value
+        ["--jobs"]
+        "N"
+        "worker count (reported only; gates run sequentially)",
+    ])
+
+runMissingValue : List (String, String)
+runMissingValue = [
+  ("--registry", "medaka gate run: --registry needs a path"),
+  ("--report", "medaka gate run: --report needs a path"),
+  ("--timeout", "medaka gate run: --timeout needs a number of seconds"),
+  ("--jobs", "medaka gate run: --jobs needs a number"),
+]
+
+-- `--timeout` and `--jobs` are read here and not by `args.intValue`, whose message for a value
+-- that is no number is worded otherwise.
+runTimeout : Args -> Result String Int
+runTimeout a = match flagValue "--timeout" a
+  None => Ok 0
+  Some v => match parseDecChecked v
+    None =>
+      Err
+        "medaka gate run: --timeout needs a whole number of seconds, got '\{v}'"
+    Some n => Ok n
+
+runJobs : Args -> Result String Int
+runJobs a = match flagValue "--jobs" a
+  None => Ok 1
+  Some v => match parseDecChecked v
+    None => Err "medaka gate run: --jobs needs a whole number, got '\{v}'"
+    Some n => Ok n
+
+parseRunArgs : List String -> Result String RunArgs
+parseRunArgs argv = match parse runArgSpec argv
+  Err m => Err (missingValueOverride runArgSpec runMissingValue m)
+  Ok a => do
+    timeoutSecs <- runTimeout a
+    map
+      (jobs => RunArgs {
+        registry = flagValue "--registry" a,
+        selectors = a.positionals,
+        dryRun = flag "--dry-run" a,
+        json = flag "--json" a,
+        report = flagValue "--report" a,
+        timeoutSecs = timeoutSecs,
+        jobs = jobs,
+        noStaleCheck = flag "--no-stale-check" a,
+      })
+      (runJobs a)
+
+-- The gates the selectors pick.  A selection of none is an error: a mistyped selector would
+-- otherwise pass for a gate that ran.
+selectFor : String ->
+  List String ->
+  List Selector ->
+  String ->
+  Result String (List Gate)
+selectFor path tokens sels src = match parseRegistry src
+  Err m => Err "medaka gate run: \{m}"
+  Ok gates => match selectGates sels gates
+    [] =>
+      if isEmpty tokens then
+        Err "medaka gate run: \{path} contains no gates"
+      else
+        Err "medaka gate run: no gates match: \{joinSpace tokens}"
+    sel => Ok sel
+
+runEnvFor : RunArgs -> <IO> RunEnv
+runEnvFor a =
+  let root = installedRoot ()
+  RunEnv {
+    root = root,
+    medaka = envOr "MEDAKA" "\{root}/medaka",
+    emitter = envOr "MEDAKA_EMITTER" "\{root}/medaka_emitter",
+    scratchRoot = scratchRootOf (),
+    timeoutOverride = a.timeoutSecs,
+  }
+
+-- Writes the timing report, if one was asked for, and says whether that worked.
+writeReport : Option String -> String -> <IO> Bool
+writeReport None _ = True
+writeReport (Some p) body = match writeWhole p body
+  Err m =>
+    ePutStrLn
+      "medaka gate run: could not write --report \{p}: \{hostTextAt p m}"
+    False
+  Ok _ => True
+
+summaryLine : Int -> List GateResult -> String
+summaryLine jobs rs =
+  let bad = listLen (failing rs)
+  let ok = listLen rs - bad
+  "\n=== gate run: \{intToString ok} ok, \{intToString bad} failing (\{intToString (listLen rs)} gates, --jobs \{intToString jobs} requested, run SEQUENTIALLY) ===\n"
+
+-- Everything after the gates have run: details, summary, report, exit code.
+finishRun : RunArgs -> List GateResult -> <IO> Unit
+finishRun a rs =
+  let wrote = writeReport a.report (runReportJson a.jobs rs ++ "\n")
+  let bad = failing rs
+  if a.json then
+    putStr (runReportJson a.jobs rs ++ "\n")
+  else
+    putStr (stringConcat (map failureDetail bad))
+    putStr (summaryLine a.jobs rs)
+    if not (isEmpty bad) then
+      putStr "FAILING: \{joinSpace (map (r => r.name) bad)}\n"
+  if isEmpty bad && wrote then exit 0 else exit 1
+
+runSelected : RunArgs -> List Gate -> <IO> Unit
+runSelected a gs =
+  let env = runEnvFor a
+  if a.dryRun then
+    putStr (stringConcat (map (dryLine env) gs))
+  else match staleRefusal a.noStaleCheck env.root gs
+    Some banner =>
+      ePutStr banner
+      exit 1
+    None => finishRun a (runGatesLoop env gs [])
+
+export
+runRunCmdBody : List String -> <IO> Unit
+runRunCmdBody argv = match selectionOf argv
+  Err m => emit (Err m)
+  Ok (a, gs) => runSelected a gs
+
+-- The arguments, and the gates they select.
+selectionOf : List String -> <IO> Result String (RunArgs, List Gate)
+selectionOf argv = do
+  a <- parseRunArgs argv
+  sels <- saidBy "run" (parseSelectors a.selectors)
+  let path = registryPath a.registry
+  src <- readRegistry "run" path
+  gs <- selectFor path a.selectors sels src
+  Ok (a, gs)

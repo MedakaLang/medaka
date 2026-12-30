@@ -5,21 +5,16 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{prepareWasmPlan}
 import backend.wasm_emit.{inputCtorFloatFieldsW}
 import types.typecheck.{checkedFfiExternTypeNamesModules}
--- compiler/tools/snapshot.mdk — `medaka snapshot`, the in-process snapshot runner
--- (TESTING-DESIGN.md §4.3, R0).
+-- compiler/tools/snapshot.mdk — `medaka snapshot`: renders every stage of the
+-- pipeline for a fixture in one process, and compares or writes its snapshot
+-- (docs/ops/TESTING-DESIGN.md §4.3).
 --
--- WHY THIS EXISTS.  `compiler/entries/*.mdk` (70 probe binaries), `test/bin/*` (53
--- compiled oracles) and `test/build_oracles.sh` all exist for ONE reason: bash
--- cannot call a function, only spawn a process.  Every stage terminal is already a
--- `-> String` export, so a driver written in Medaka calls them DIRECTLY, in-process,
--- and one fixture yields every stage's output from a single traversal.
---
--- THE FILE FORMAT (Roc's).  One Markdown file per fixture, one section per stage:
+-- A snapshot is one Markdown file per fixture, with a section per stage:
 --
 --     # META      key=value lines (authored: isolate=true, stages=…; maintained: source_lines)
 --     # SOURCE    the fixture, verbatim
 --     # TOKENS    lexer
---     # PARSE     parser (via parseResult — see below)
+--     # PARSE     parser
 --     # DESUGAR   desugar
 --     # MARK      method_marker, against the desugared stdlib/core.mdk prelude
 --     # TYPES     typecheck
@@ -29,121 +24,67 @@ import types.typecheck.{checkedFfiExternTypeNamesModules}
 --     # EVAL      interpreter stdout
 --     # CRASH     stderr of a fixture that killed the runner (supervisor-written)
 --
--- ── INVARIANT: a section is present only if it was MEANT to be ───────────────
--- `stages=` in `# META` (or `--stages` on the command line, which is how a corpus is
--- first created) restricts a fixture to a subset of the stages.  A restricted fixture
--- is not "partially snapshotted" — the omitted sections are ones that carry no signal
--- for it, and rendering them would be WORSE than not:
+-- ── the stages of a fixture ─────────────────────────────────────────────────
+-- `stages=` in `# META`, or `--stages` when the file is first made, limits a
+-- fixture to the stages that say something of it.  A compiler source, for one, is
+-- rendered alone, with no import resolved, so its `# TYPES` would be a long list
+-- of unbound names that nobody could read a regression out of.
 --
---   The desugar/mark corpus includes the compiler's own 50 sources and stdlib's 28.
---   Snapshotting those single-file, with no import resolution and no core prelude, makes
---   `# TYPES` a wall of bogus `Unbound variable: otherwise` errors and `# CORE_IR` a
---   180 KB single line — 725 KB and 4.5 s for `frontend/lexer.mdk` ALONE.  Blessing that
---   as an expectation is how a golden corpus rots: nobody reads it, so nothing in it can
---   ever fail meaningfully.  A stage is snapshotted where it is MEANINGFUL, and `stages=`
---   in the file records the choice where the next reader will see it.
+-- ── the grammar of a section header ─────────────────────────────────────────
+-- A header is a whole line `# <NAME>`, with <NAME> one of `snapSections`
+-- (`isHeaderLine`).
 --
--- ── INVARIANT: the section-header grammar ────────────────────────────────────
--- A section header is `^# <NAME>$` where <NAME> is one of `snapSections` — ANCHORED,
--- all-caps, nothing trailing.  `isHeaderLine` is the single enforcement point.
+-- `# SOURCE` is read back by its count of lines (`source_lines`) and not up to the
+-- next header, since a fixture may hold a line that reads `# TOKENS`, in a string
+-- of several lines.  The other sections do end at the next header, so a rendered
+-- section that holds a header-shaped line fails the fixture (`sectionCollides`)
+-- instead of being written.
 --
--- `# SOURCE` is read back by exact LINE COUNT (`source_lines` in `# META`), NEVER by
--- scanning for the next header.  Medaka is indentation-sensitive and `#` is not a
--- comment character, so a fixture may legitimately contain a line that reads exactly
--- `# TOKENS` (inside a multi-line string, say) — scanning for the next header would
--- silently truncate the source and corrupt the file.  Counting lines cannot.
+-- A fixture that does not parse is rendered too: `parseResult` gives the
+-- diagnostic its `# PARSE` section holds.
 --
--- The other sections ARE delimited by scanning, so a RENDERED section whose content
--- contains a header-shaped line would be ambiguous.  Rather than escape (which would
--- make snapshots unreadable) the runner REFUSES: `sectionCollides` fails the fixture
--- loudly instead of writing a file that will not round-trip.  In practice no stage
--- emits `# TOKENS`-shaped lines; the check is there so it can never happen silently.
+-- ── a fixture that kills the process ────────────────────────────────────────
+-- A few fixtures panic, or overflow the C stack, which no handler catches.  So a
+-- supervisor runs a worker over a chunk of fixtures.  The worker writes each
+-- section to stdout as it is rendered, which the supervisor has even when the
+-- worker dies.  The last `BEGIN` with no `END` is then the fixture that killed it;
+-- the worker's stderr is that fixture's `# CRASH` section, and a new worker takes
+-- the rest of the chunk.  A fixture with `isolate=true` has a chunk of its own.
 --
--- ── parseResult, not parse ───────────────────────────────────────────────────
--- `parse` is partial: it panics `E-PANIC: parse error`.  `parseResult` returns
--- `Result ParseError (List Decl)`.  Using it means a fixture that fails to parse
--- renders a `# PARSE` section holding the diagnostic instead of killing the process —
--- which is what makes the front-end error corpora snapshot-able at all.
+-- The worker renders, and the supervisor compares and writes, so a fixture that
+-- crashed has a snapshot of the sections rendered before.
 --
--- ── one elaboration mode ─────────────────────────────────────────────────────
--- Elaboration is single-mode (#157): TYPES / CORE_IR / EVAL / LLVM / WASM all
--- elaborate identically, so this runner can render every section of every fixture
--- in one process with no per-stage or per-fixture mode flag to save and restore.
+-- ── the three modes ─────────────────────────────────────────────────────────
 --
--- ── crash-resume ─────────────────────────────────────────────────────────────
--- ~12 of 1,461 fixtures genuinely panic (and stack_overflow_fixtures SIGSEGVs the C
--- stack — uncatchable in principle).  Forking per fixture to protect 0.8% would cost a
--- 25x slowdown against a 49ms spawn floor, so instead a SUPERVISOR spawns a WORKER over
--- a chunk of fixtures.  The worker streams each rendered section to stdout, flushing as
--- it goes; `runCommand` captures the child's stdout/stderr through temp FILES, so a
--- SIGSEGV loses nothing already flushed.  On a crash the supervisor takes the last
--- `BEGIN` with no matching `END` as the killer, records the child's stderr as that
--- fixture's `# CRASH` section, and respawns over the remainder of the chunk.  A fixture
--- carrying `isolate=true` in `# META` is given a chunk of its own up front, so a known
--- crasher costs zero respawns in steady state.
+--   --check   compare; write nothing
+--   --new     create a missing snapshot; never touch an existing one
+--   --bless   rewrite an existing snapshot; never create one
 --
--- The worker RENDERS; the supervisor COMPARES and WRITES.  Keeping all file IO in the
--- supervisor is what lets a crashed fixture still get a snapshot: the supervisor already
--- holds every section the worker streamed before it died.
+-- A bless turns a regression green as easily as an intended change, so it has
+-- three limits:
 --
--- ── the three modes, and why `--bless` has three locks on it ─────────────────
+--   1. It names its targets.  `tools/snapshot_verb.mdk` refuses a bless with none,
+--      and so does `test/snapshot_bless.sh`.
+--   2. It does not create.  A stage that begins to print nonsense could otherwise
+--      record it as the expectation of a new fixture.
+--   3. It does not accept a diagnostic.  A fixture whose differing sections hold
+--      one is refused whole, so that a message that got worse is read by somebody:
+--      the way round is to delete the file and `--new` it, which a review sees.
 --
---   --check   compare; write nothing.                             (the gate)
---   --new     create a MISSING snapshot; never touch an existing one.
---   --bless   rewrite an EXISTING snapshot from the current compiler; never create one.
+-- Whether a section is a diagnostic is a property of what was rendered and not of
+-- the section's name, since `# PARSE` holds a tree for one fixture and an error
+-- for another.  The worker says it where it renders one (`SECD` for `SEC`):
 --
--- Blessing is how a golden suite dies.  Every survey point in TESTING-DESIGN.md §3.1
--- says the same thing: a bless button with no friction turns every regression green,
--- because the author who broke it is also the one who presses it.  So `--bless` carries
--- exactly the three locks the surveyed tools converged on:
---
---   1. SCOPED (OCaml's rule).  `--bless` requires explicit targets; there is no
---      whole-suite bless and there will not be one.  OCaml has `make promote` with a
---      scope and deliberately "no analogue to `make all`" — naming what you approve is
---      the friction, and it is the only part of the design that survives without CI.
---      Enforced in `medaka_cli.mdk` (a bless with no targets EXITS) and again in
---      `test/snapshot_bless.sh` (`--bless` without paths is refused).
---
---   2. NON-CREATING (GHC's rule: accept cannot create a golden).  `--bless` on a fixture
---      with no `.md` FAILS and points at `--new`.  If a broken stage could mint its own
---      expectations, the whole corpus is worth nothing — a stage that starts emitting
---      garbage would simply write the garbage down as correct.
---
---   3. DIAGNOSTICS ARE NEVER BLESSABLE (Zig's rule: it ships NO bless for expected error
---      text, and that is *why* its errors are good).  This repo grades diagnostics in
---      `compiler/ERROR-QUALITY.md` against a scored corpus; an auto-blessable diagnostic
---      golden is actively hostile to that, because it lets a message regress and be
---      re-blessed without anyone reading it.  So a fixture whose DIFFERING sections
---      include a diagnostic-bearing one is REFUSED, whole.  Fix it, or `rm` the `.md` and
---      `--new` it — which is a deliberate, visible act that shows up in review as a
---      delete+add rather than a one-line edit.
---
--- ── mechanism for (3): the RENDERER tags, the FILE records, the BLESSER refuses ──
---
--- NOT a section allowlist, and the reason is `# PARSE`.  The same section name holds a
--- blessable s-expr dump for a fixture that parses, and a *parse error message* for one
--- that does not.  A static allowlist would have to pick one: mark PARSE unblessable and
--- the main use case dies (a `medaka fmt` reflow of a compiler source rewrites exactly
--- PARSE/DESUGAR/MARK); mark it blessable and error prose regresses in silence.
--- Diagnostic-ness is a property of the RENDER, not of the section name.
---
--- So the WORKER tags a section diagnostic at the point it renders one, where the fact is
--- structural rather than a text sniff (`SECD` on the wire instead of `SEC`):
---
---     PARSE   diagnostic iff it came from `parseResult`'s Err branch.
---     TYPES   diagnostic iff the pass accumulated a TYPE ERROR or a match warning
---             (`hadTypeErrors` / `hadMatchWarnings` — the accumulators themselves, not
---             a grep for "TYPE ERROR:" in the text the renderer just produced).
+--     PARSE   it came from `parseResult`'s Err
+--     TYPES   the pass has a type error or a match warning (`hadTypeErrors`,
+--             `hadMatchWarnings`)
 --     LLVM, WASM
---             diagnostic iff the program does not typecheck without the prelude.
---     CRASH   always — it is a stderr dump by construction.
---     (a future `# DIAGNOSTICS` section marks itself the same way, at its render site.)
+--             the program does not typecheck without the prelude
+--     CRASH   always
 --
--- The supervisor then records the set in `# META` as `diagnostics=PARSE,…`, so the fact
--- is visible to a human reading the `.md` and, critically, so the refusal ALSO fires on
--- the STORED snapshot: a section that is diagnostic in the file but clean in the fresh
--- render (a diagnostic that just *disappeared*) is equally unblessable.  That direction
--- matters — it is the one where a stage silently stops reporting an error.
+-- The supervisor records the set in `# META` as `diagnostics=PARSE,…`, and the
+-- refusal reads the stored set as well as the fresh one, so a diagnostic that
+-- disappeared cannot be blessed away either.
 
 import backend.extern_catalog.{runtimeDomain}
 import backend.emit_target.{Backend(..)}
@@ -178,12 +119,8 @@ import frontend.desugar.{desugarPrelude, desugarStamped}
 import frontend.marker.{markWithPrelude}
 import ir.sexp.{programToSexp}
 import ir.core_ir.{CProgram}
-import ir.core_ir_lower.{
-  lowerProgramEmitWith,
-  lowerProgramWithFacts,
-  ctorFieldTypeNames,
-  validateFfiExternTypeNames,
-}
+import ir.core_ir_lower.{lowerProgramEmitWith, lowerProgramWithFacts}
+import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
 import ir.core_ir_sexp.{cprogramToSexp}
 import types.annotate.{annotateProgram}
 import types.publish.{tcMsg}
@@ -357,47 +294,21 @@ blockOf : List String -> String
 blockOf [] = ""
 blockOf ls = "\{joinNl ls}\n"
 
--- ── normalization (TESTING-DESIGN.md §4.5, Law 1) ────────────────────────────
+-- ── normalization ───────────────────────────────────────────────────────────
+-- The fresh output is normalized, never the file, which is literal text compared
+-- byte for byte: a pattern in an expectation could not be regenerated.
 --
--- LAW: normalize the ACTUAL output; NEVER put a wildcard in the EXPECTED.  Both
--- ppx_expect and Dune shipped regex matchers in goldens and then REMOVED them — a
--- golden containing a wildcard cannot be regenerated, so the expectation rots into
--- something no tool can rewrite and no human can verify.  So every rule below runs
--- over freshly-rendered output only, on its way in; the .md on disk is literal text
--- compared byte-for-byte.
+--   1. the absolute repository root    -> <ROOT>
+--   2. a build's scratch directory     -> <TMP>
+--   3. a duration                      -> <T>
+--   4. trailing whitespace, and exactly one final newline (`canonText`)
 --
--- Every normalization rule is a hole in the test, so the set is deliberately minimal:
+-- Rules 1 to 3 are for the sections that ran something, `# EVAL` and `# CRASH`
+-- (`isRunSection`).  Every other section but `# SOURCE` and `# META` is a function
+-- of the source text, so a path or a duration in it is the source's own and must
+-- stay.  `# SOURCE` and `# META` are not normalized at all.
 --
---   1. the absolute repo root       -> <ROOT>
---   2. mktemp build scratch dirs    -> <TMP>   (per-invocation since cc1a5fb3)
---   3. duration literals            -> <T>
---   4. trailing whitespace + exactly one final newline   (`canonText`, ALL sections)
---
--- ⚠️ AND THE SET IS SCOPED, not just small: rules 1–3 run ONLY on the sections that RUN
--- something — `# EVAL`'s stdout and `# CRASH`'s stderr (`isRunSection`).  Every other
--- section is a pure, deterministic function of the fixture's SOURCE TEXT, so a
--- `/tmp/medaka_build_…`, a `0.5s` or an absolute path appearing in one can ONLY have
--- come from the source itself — and rewriting it does not hide noise, it DESTROYS
--- content.
---
--- This is not hypothetical; it is why the rule is here.  The migration's own
--- byte-identity check caught the blanket normalizer red-handed on TWO of the
--- compiler's own sources:
---
---   • driver/build_cmd.mdk's mktemp template is `joinPath root "medaka_build_XXXXXX"`,
---     which has no leading slash, so the needle below does not match it.
---
--- `normTmp` is unconditional: `drop 6` assumes a 6-char mktemp suffix always follows the
--- needle, which holds for the paths a run section prints.  A normalizer that can corrupt
--- the thing it normalizes must not be pointed at anything it is not needed for.
---
--- NOT included: any symbol-hash / gensym rule.  The self-compile fixpoint reproduces
--- byte-identical IR, which is direct evidence that emission is deterministic per
--- program, so such a rule would buy nothing and blind the LLVM/WASM sections to real
--- codegen churn.  It goes in only if something is PROVEN nondeterministic.
---
--- `# SOURCE` and `# META` get neither: SOURCE is the input (normalizing it would mean
--- comparing the fixture against a doctored copy of itself), and META is authored.
+-- `normTmp` drops the six characters that follow the prefix, as mktemp adds six.
 isRunSection : String -> Bool
 isRunSection n = n == "EVAL" || n == "CRASH"
 

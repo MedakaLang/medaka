@@ -1,0 +1,50 @@
+assignedField : FieldAssign -> String
+chainErrors : Option Loc -> Env -> Scope -> Expr -> List ResError -> List ResError
+checkArm : Option Loc -> Env -> Scope -> Arm -> List ResError
+checkArmGuards : Option Loc -> Env -> Scope -> List Guard -> (List ResError, Scope)
+checkExpr : Option Loc -> Env -> Scope -> Expr -> List ResError
+checkFieldAssign : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
+checkFunClause : Option Loc -> Env -> Scope -> FunClause -> List ResError
+checkGuard : Option Loc -> Env -> Scope -> Guard -> List ResError
+checkGuardArm : Option Loc -> Env -> Scope -> GuardArm -> List ResError
+checkInterp : Option Loc -> Env -> Scope -> InterpPart -> List ResError
+checkLet : Loc -> Option Loc -> Env -> Scope -> Bool -> Pat -> Expr -> Expr -> List ResError
+checkLetBind : Option Loc -> Env -> Scope -> LetBind -> List ResError
+checkLetGroup : Option Loc -> Env -> Scope -> List LetBind -> Expr -> List ResError
+checkPat : Option Loc -> Env -> Pat -> List ResError
+checkPatAt : CtorPlace -> Option Loc -> Env -> Pat -> List ResError
+checkRecField : Option Loc -> Env -> String -> (String, String) -> RecPatField -> List ResError
+checkRecPat : CtorPlace -> Option Loc -> Env -> String -> List RecPatField -> List ResError
+checkRecordCreate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
+checkRecordUpdate : Option Loc -> Env -> Scope -> Expr -> List FieldAssign -> List ResError
+checkSection : Option Loc -> Env -> Scope -> Section -> List ResError
+checkStmt : Option Loc -> Env -> Scope -> DoStmt -> (List ResError, Scope)
+checkStmts : Option Loc -> Env -> Scope -> List DoStmt -> List ResError
+checkVariantUpdate : Option Loc -> Env -> Scope -> String -> List FieldAssign -> List ResError
+conversionNotes : List (String, String)
+errorsBefore : List ResError -> List ResError -> List ResError
+fieldKnownErr : Option Loc -> Env -> String -> List ResError
+fieldVerdict : Option Loc -> Env -> String -> (String, String) -> String -> List ResError
+fieldsOwnedBy : (String, String) -> HashMap String (List (String, String)) -> List String
+foreignCallOf : Expr -> Expr -> ResError -> ResError
+headOwner : Env -> String -> (String, String)
+isBareVarPat : Pat -> Bool
+isNumber : Expr -> Bool
+isString : Expr -> Bool
+lastInCall : Expr -> Expr
+letSiteLoc : Loc -> Option Loc -> Option Loc
+orBinderErrors : Option Loc -> List Pat -> List ResError
+ownsAField : (String, String) -> HashMap String (List (String, String)) -> Bool
+recCreateHead : Option Loc -> Env -> String -> List FieldAssign -> List ResError
+recFieldSub : Option Loc -> Env -> RecPatField -> List ResError
+recPatFieldName : RecPatField -> String
+recUpdateField : Option Loc -> Env -> Scope -> FieldAssign -> List ResError
+rewriteNonRec : List String -> ResError -> ResError
+sameBinders : List String -> List String -> Bool
+stringPrefixNote : String -> String
+stringPrefixes : List String
+touching : Option Loc -> Option Loc -> Bool
+underItsAlias : Env -> String -> ResError -> ResError
+withCtorPlace : CtorPlace -> ResError -> ResError
+withheldFieldOf : Env -> String -> Option (String, String)
+wordOperator : Expr -> Expr -> Option ResError

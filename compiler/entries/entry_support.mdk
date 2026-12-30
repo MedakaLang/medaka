@@ -48,28 +48,20 @@ import ir.core_pass.{
   lintSwitch,
   regionFunctionsSwitch,
 }
+import ir.lower_passes.{emitPassNames}
 import ir.core_ir_lower.{
-  emitPassNames,
-  lowerProgramEmitConfigured,
-  lowerProgramEmitReported,
-  lowerProgramWithFactsConfigured,
+  lowerProgramEmitConfigured, lowerProgramEmitReported,
+  lowerProgramWithFactsConfigured
 }
 import frontend.desugar.{desugar, desugarIn, desugarPrelude}
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.resolve.{
-  userModuleId,
-  ResolvedProgram,
-  noClasses,
-  openWalk,
-  ppResError,
-  resolveFile,
-  resolveGraph,
-  resolvedErrors,
-  resolvedCore,
-  resolvedPreludeKey,
-  resolvedModules,
-  resolvedRuntime,
+  userModuleId, ResolvedProgram, openWalk, resolveFile, resolveGraph,
+  resolvedErrors, resolvedCore, resolvedPreludeKey, resolvedModules,
+  resolvedRuntime
 }
+import frontend.resolve_trust.{noClasses}
+import frontend.resolve_error_text.{ppResError}
 import driver.interface_files.{
   loadPreludeElab,
   loadPreludeInterface,
@@ -119,35 +111,18 @@ import support.stage_count.{stageBump, stageExit}
 export import support.stage_count.{failWith}
 import frontend.ast.{SiblingPair}
 import driver.diagnostics.{
-  rawPassRows,
-  stdlibExportsReader,
-  CheckJson,
-  Diag,
-  FrontInput(..),
-  FrontDriveIn(..),
-  servingTreeKeys,
-  FrontOutput(..),
-  FrontPolicy(..),
-  ChainSteps(..),
-  FrontProgram(..),
-  GraphId(..),
-  graphIdOf,
-  frontNamedProgram,
-  chainKeyOf,
-  emitDiagExitCode,
-  emitWarnedEnv,
-  emitGateDiags,
-  frontEnd,
-  internalFrontWalk,
-  siblingPairsOf,
-  siblingPairsAt,
-  siblingPairsStanding,
-  siblingStandInsEnv,
-  standInRows,
-  siblingTargetEnv,
-  noStdlibExports,
-  residualOrGeneric,
+  rawPassRows, Diag, FrontInput(..), FrontDriveIn(..), servingTreeKeys,
+  FrontOutput(..), FrontPolicy(..), ChainSteps(..), FrontProgram(..),
+  GraphId(..), graphIdOf, frontNamedProgram, chainKeyOf, frontEnd,
+  internalFrontWalk, siblingPairsOf
 }
+import driver.stdlib_exports.{stdlibExportsReader, noStdlibExports}
+import driver.diag_report.{emitGateDiags, residualOrGeneric}
+import driver.emit_child.{
+  emitDiagExitCode, emitWarnedEnv, siblingPairsAt, siblingPairsStanding,
+  siblingStandInsEnv, standInRows, siblingTargetEnv
+}
+import driver.check_json.{CheckJson}
 import types.target_profile.{
   TargetProfile, selectProfile, selectedProfile, targetProfileEnv
 }
@@ -956,7 +931,7 @@ standInModules standIns mods =
 -- directory (e.g. both compiler and stdlib).  Omitting them degrades to a
 -- bare loader `unknown module: X` with no hint that ROOT arguments are the
 -- fix.  Same gate + suffix convention as `loadErrorDiag`'s
--- `availableModulesHint` (compiler/driver/diagnostics.mdk); every other loader
+-- `availableModulesHint` (compiler/driver/loader.mdk); every other loader
 -- error (cycle / unreadable file) passes through unchanged.
 moduleLoadHint : LoadError -> String
 moduleLoadHint (e@(LoadUnknownModule _ _ _)) = stringConcat [

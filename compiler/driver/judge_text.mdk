@@ -1,7 +1,8 @@
 -- judge_text: what `medaka check` says of a text in the place of a file, for a verb
 -- that is refusing a file that does not parse (`driver.errors_beside`).
 
-import driver.diagnostics.{CheckFiles(..), TextJudge, judgeFile}
+import driver.diagnostics.{TextJudge}
+import driver.check_json.{CheckFiles(..), judgeFile}
 import driver.interface_files.{
   loadPreludeInterface, seedCheckedNotice, servedHeadsUnlessProfile,
   shippedInputs, stdlibModuleParser
@@ -26,5 +27,5 @@ judgeText stdlibDir path text = match (
       cfHeads = servedHeadsUnlessProfile,
       cfTrace = None,
     }
-    judgeFile files True (rsrc, csrc) stdlibDir path text
+    judgeFile files True prelude path text
   _ => []

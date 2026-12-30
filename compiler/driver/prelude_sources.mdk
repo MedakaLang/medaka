@@ -1,0 +1,75 @@
+-- The installed `runtime.mdk` and `core.mdk`, read and checked for a verb that needs them.
+
+import support.path.{hostTextAt, joinPath}
+import driver.interface_files.{
+  PreludeInputs(..), shippedInputs, takePreludeDecls
+}
+import frontend.parser.{parseResult}
+import frontend.parse_cache.{notePreludeParse}
+import driver.diagnostics.{parseErrDiag}
+import driver.diag_text.{ppDiagCliSrc}
+
+-- The text of the prelude file [path], or an error that names the file and says how to point
+-- medaka at its stdlib.
+--
+-- The text is parsed here, so that a mistake in the prelude is a located diagnostic: its
+-- readers parse it with a parser that panics.  The declarations go to the prelude parse memo
+-- (frontend/parse_cache.mdk), which serves every later parse of the text.
+export
+readPreludeFile : String -> <IO> Result String String
+readPreludeFile path = do
+  src <- readPreludeText path
+  validatedPrelude path src
+
+readPreludeText : String -> <IO> Result String String
+readPreludeText path = match readFile path
+  Err e =>
+    Err
+      "error: cannot read the stdlib prelude at `\{path}`: \{hostTextAt path e}; set MEDAKA_ROOT to your medaka checkout"
+  Ok src => Ok src
+
+validatedPrelude : String -> String -> Result String String
+validatedPrelude path src = match parseResult src
+  Err pe =>
+    Err
+      "\{ppDiagCliSrc src path (parseErrDiag path pe)}\n  (while loading the implicit prelude)"
+  Ok decls =>
+    notePreludeParse src decls
+    Ok src
+
+-- The two prelude texts in [stdlibDir], `runtime.mdk` then `core.mdk`, as the
+-- inputs the running binary reads the prelude's files for, for a verb that
+-- drives them.  When `core.mdkd` is fresh for them the desugar memo takes
+-- its trees and neither text is parsed: the file's key holds both texts' hashes,
+-- and `medaka interface write` writes no file for a text that does not parse.
+-- Otherwise each is parsed as `readPreludeFile` parses it, and a failure is
+-- reported in the same order: the runtime text's parse error before an
+-- unreadable core.
+export
+readPreludeSources : String -> <IO> Result String PreludeInputs
+readPreludeSources stdlibDir =
+  readPreludeSourcesAs (buildFingerprint ()) stdlibDir
+
+-- `readPreludeSources` for the files [compiler] wrote: a binary built without
+-- an identity of its own (a test) names the writer it trusts.
+export
+readPreludeSourcesAs : String -> String -> <IO> Result String PreludeInputs
+readPreludeSourcesAs compiler stdlibDir =
+  let rtPath = joinPath stdlibDir "runtime.mdk"
+  let corePath = joinPath stdlibDir "core.mdk"
+  do
+    rsrc <- readPreludeText rtPath
+    match readPreludeText corePath
+      Err e => do
+        _ <- validatedPrelude rtPath rsrc
+        Err e
+      Ok csrc =>
+        let inputs = { shippedInputs stdlibDir rsrc csrc |
+          pnCompiler = compiler,
+        }
+        if takePreludeDecls inputs then
+          Ok inputs
+        else do
+          _ <- validatedPrelude rtPath rsrc
+          _ <- validatedPrelude corePath csrc
+          Ok inputs

@@ -1112,7 +1112,7 @@ censusProbe src symbol = join "\n" [
   "import types.program_facts.{emptyFacts}",
   "import ir.core_ir_lower.{lowerProgramEmitWith}",
   "import support.ordmap.{omEmpty}",
-  "import driver.diagnostics.{renderSymbolDefects}",
+  "import driver.symbol_diags.{renderSymbolDefects}",
   "import string.{contains, join}",
   "main =",
   "  let cp = lowerProgramEmitWith emptyFacts (annotateProgram (desugar (parse \""

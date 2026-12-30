@@ -1,0 +1,29 @@
+checkClauseBody : Env -> List Pat -> Expr -> List ResError
+checkDecl : Env -> Decl -> List ResError
+checkDefaultClause : Env -> FunClause -> List ResError
+checkFieldType : Env -> List String -> Field -> List ResError
+checkIfaceMethod : Env -> IfaceMethod -> List ResError
+checkImplDecl : Env -> String -> Option Loc -> List Ty -> List Require -> List ImplMethod -> List ResError
+checkImplIface : Env -> String -> Option Loc -> List ImplMethod -> List ResError
+checkImplMethod : Env -> ImplMethod -> List ResError
+checkInterfaceDecl : Env -> String -> List String -> List Super -> List IfaceMethod -> List ResError
+checkMethodMember : String -> (String -> Bool) -> ImplMethod -> List ResError
+checkProp : Env -> List PropParam -> Expr -> List ResError
+checkPropParamTy : Env -> PropParam -> List ResError
+checkRequire : Env -> String -> List String -> Require -> List ResError
+checkSuper : Env -> String -> List String -> Super -> List ResError
+checkVariant : Env -> List String -> Variant -> List ResError
+checkVariants : Env -> List String -> List Variant -> List (List (String, KindAnn)) -> List ResError
+duplicateCtorBinders : List String -> List (String, KindAnn) -> Option Loc -> List ResError
+duplicateFields : Option Loc -> Variant -> List ResError
+duplicateTypeParams : Option Loc -> List String -> List ResError
+freeNamesAt : (List String -> Ty -> List String) -> Option Loc -> List String -> List Ty -> List (String, Option Loc)
+freeRowTails : List String -> Ty -> List String
+freeTyVars : List String -> Ty -> List String
+padBinders : List Variant -> List (List (String, KindAnn)) -> List (List (String, KindAnn))
+rowNames : Ty -> List String
+rowTails : Ty -> List String
+tyNames : Ty -> List String
+unboundHeadRows : String -> String -> List String -> List (String, Option Loc) -> List ResError
+unboundHeadVariables : String -> String -> List String -> List (String, Option Loc) -> List ResError
+variantFreeVars : (List String -> Ty -> List String) -> Option Loc -> List String -> List Variant -> List (List (String, KindAnn)) -> List (Option Loc) -> List (String, Option Loc)

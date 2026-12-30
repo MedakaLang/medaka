@@ -17,47 +17,52 @@ import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
-  analyzeProjectKeyedSources, analyzeProjectResolved, ProjectAnalysis(..),
-  SourcesAnalysis(..), rootsOwnership, graphIdSame, noStdlibExports,
-  graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom, frontEnd,
-  checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
-  FrontOutput(..), Diag(..), Places(..), diagIdText, passCacheRef,
-  PassCaches(..), PassEntry(..), checkJsonFileParts, sourceCheckFiles,
-  ppCheckJson, checkJsonText, stdlibExportsReader, exportsAmong,
-  desugaredModPairs, checkedGuardLines, ChainSteps(..), ppDiagCliSrc,
-  DiagId(..), Severity(..), Fix(..), cjFileEntry, cjDiagnostic,
-  internalFrontWalk, guardedFrontWalk, diagOfCarried, rawPassRows,
-  projectWarnings, deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
-  diagOfTypeError, servedResolve, LibraryTrees(..), noLibraryTrees,
-  desugarGraphSkipping, desugarGraph, moduleDesugarCacheRef, resDiagText,
-  resErrorHelpFix, diagOfResError, messageText, mainArityWarning,
-  stdlibExportsRef, moduleExports, spellsName
+  analyzeProjectKeyedSources, analyzeProjectResolved, rootsOwnership,
+  graphIdSame, graphCheckDrive, CheckDrive(..), CheckDump(..), analyzeFrom,
+  frontEnd, checkFrontDrive, FrontInput(..), FrontPolicy(..), FrontProgram(..),
+  FrontOutput(..), Diag(..), Places(..), diagIdText, desugaredModPairs,
+  checkedGuardLines, ChainSteps(..), DiagId(..), Severity(..), Fix(..),
+  internalFrontWalk, guardedFrontWalk, rawPassRows, servedResolve,
+  LibraryTrees(..), noLibraryTrees, desugarGraphSkipping, desugarGraph,
+  moduleDesugarCacheRef, messageText
+}
+import driver.stdlib_exports.{noStdlibExports, stdlibExportsReader}
+import driver.stage_diags.{
+  diagOfCarried, deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
+  diagOfTypeError, diagOfResError
+}
+import driver.diag_text.{ppDiagCliSrc}
+import driver.diag_json.{cjFileEntry, cjDiagnostic}
+import driver.diag_report.{projectWarnings}
+import driver.main_shape.{mainArityWarning}
+import driver.interface_files.{shippedInputs}
+import driver.pass_cache.{foldSlot, keptEntry, resolveSlot}
+import driver.check_json.{
+  checkJsonFileParts, sourceCheckFiles, ppCheckJson, checkJsonText
 }
 import support.diag_codes.{DiagCode(..)}
 import frontend.resolve.{
-  ResError(..), CtorPlace(..), ResolvedModule, ResolveWalk(..), noClasses,
-  assembleResolved, ppResError, resolvedModuleErrors, resolveModuleIn,
-  resolvedExports, resolvedModules, resolveGraph, resolveLastAgain,
-  resolvedErrorsByModule, ResolvedProgram
+  ResolvedModule, ResolveWalk(..), assembleResolved, resolvedModuleErrors,
+  resolveModuleIn, resolvedExports, resolvedModules, resolveGraph,
+  resolveLastAgain, resolvedErrorsByModule, ResolvedProgram
 }
+import frontend.resolve_error.{ResError(..)}
+import frontend.resolve_trust.{noClasses}
+import frontend.resolve_error_text.{ppResError}
 import frontend.desugar.{desugar}
 import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
-import frontend.ast.{Loc(..)}
+import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
 import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesE, heldSourceOverride, availableModuleIds,
-  moduleFileOf
+  JudgedLoad(..), LoadError, heldSourceOverride,
+  loadProgramFilesLocatedCachedSourcesJudgedE
 }
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
-import types.module_interface.{
-  ModuleInterface(..), ModuleKey(..), currentModuleInterfaces
-}
-import frontend.ast.{Decl, injectIntoLast}
-import frontend.ast.{SiblingPair(..)}
+import types.module_interface.{currentModuleInterfaces}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import frontend.parser.{parse, parseLocated}
+import frontend.parser.{parseLocatedResult, parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, last, sort}
 import path.{dirname, stem}
@@ -583,8 +588,7 @@ test "the pass caches serve an unchanged module and recompute it when its import
 
 -- The resolved value the resolve pass's cache holds for module [mid].
 resolveCachedValue : String -> Option ResolvedModule
-resolveCachedValue mid =
-  map (e => e.peValue) (omLookup mid passCacheRef.value.pcResolve)
+resolveCachedValue mid = map (e => e.peValue) (keptEntry resolveSlot mid)
 
 -- One module's value as the comparison reads it: its id and decls (rendered),
 -- its errors and its exports' namespaces (`ModuleExports` has no `Eq`).
@@ -642,7 +646,7 @@ servedValueCheck rsrc csrc dir = match writeFoldFixture dir
     let ids = ["fcshapes", "fcm", "fcmain"]
     let walk = internalFrontWalk [] rsrc csrc
     let loaded =
-      loadProgramFilesLocatedCachedSourcesE
+      loadWithSources
         (Ref omEmpty)
         (_ => None)
         "\{dir}/fcmain.mdk"
@@ -959,6 +963,22 @@ test "a rejected graph whose rejected module declares an impl is served what the
     (Ok rsrc, Ok csrc) => withScratchDir (servedWithinCheck rsrc csrc)
     _ => fail "could not read the prelude pair"
 
+-- The modules a cached load of [entry] returned, and the sources it read.
+loadWithSources : Ref (OrdMap (List Decl)) ->
+  (String -> <FileRead> Option String) ->
+  String ->
+  List String ->
+  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
+loadWithSources cache read entry roots =
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      (_ src => parseLocatedResult src)
+      cache
+      read
+      entry
+      roots
+  (map fst load.jlResult, load.jlSources)
+
 sourceSnapshotChecks : String -> <IO, FileWrite> Expectation
 sourceSnapshotChecks dir =
   let entry = dir ++ "/main.mdk"
@@ -970,16 +990,14 @@ main = 1
   match (writeFile entry good, writeFile dep astral)
     (Ok _, Ok _) =>
       let cache = Ref omEmpty
-      let (first, sources) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
-      let (again, same) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
+      let (first, sources) = loadWithSources cache (_ => None) entry [dir]
+      let (again, same) = loadWithSources cache (_ => None) entry [dir]
       let removed = removeFile dep
       let (missing, missingSources) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
+        loadWithSources cache (_ => None) entry [dir]
       let broken = "main = (\n"
       let (bad, badSources) =
-        loadProgramFilesLocatedCachedSourcesE
+        loadWithSources
           cache
           (p => if p == entry then Some broken else None)
           entry
@@ -1539,10 +1557,8 @@ siblingFixture file =
         checkJsonFileParts
           sourceCheckFiles
           False
-          rsrc
-          csrc
+          (shippedInputs "stdlib" rsrc csrc)
           "test/sibling_view_fixtures/\{file}"
-          "stdlib"
       FixtureVerdict {
         fvRejected = rejected,
         fvCodes = sort (jsonCodes (ppCheckJson cj)),
@@ -1763,11 +1779,7 @@ siblingFoldId : String -> String -> List SiblingPair -> <IO> Option Int
 siblingFoldId rsrc csrc pairs =
   let target = "test/sibling_view_fixtures/bit_test.mdk"
   let roots = ["test/sibling_view_fixtures", "stdlib"]
-  match (loadProgramFilesLocatedCachedSourcesE
-    (Ref omEmpty)
-    (_ => None)
-    target
-    roots)
+  match loadWithSources (Ref omEmpty) (_ => None) target roots
     (Ok mods, _) =>
       let front = frontEnd (stdlibExportsReader ["stdlib"]) (checkFrontDrive
         "k"
@@ -1802,7 +1814,11 @@ siblingMessages target = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
     let (cj, _, _) =
-      checkJsonFileParts sourceCheckFiles False rsrc csrc target "stdlib"
+      checkJsonFileParts
+        sourceCheckFiles
+        False
+        (shippedInputs "stdlib" rsrc csrc)
+        target
     ppCheckJson cj)
 
 test "a name private to the subject is not reported as a public ambiguity" =
@@ -1826,7 +1842,8 @@ heldMessages target held = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
     let files = { sourceCheckFiles | cfRead = heldSourceOverride target held }
-    let (cj, _, _) = checkJsonFileParts files False rsrc csrc target "stdlib"
+    let (cj, _, _) =
+      checkJsonFileParts files False (shippedInputs "stdlib" rsrc csrc) target
     ppCheckJson cj)
 
 test "a check whose caller read the target checks that text and does not read the file again" = withScratchDir
@@ -1880,13 +1897,11 @@ test "the import ban names the module as the importer wrote it" =
 -- The identity of the entry the bucketing fold's cache holds for module [mid]:
 -- unchanged across analyzes that serve the module, new whenever one folds it.
 foldCachedIdentity : String -> Option Int
-foldCachedIdentity mid =
-  map (e => e.peIdentity) (omLookup mid passCacheRef.value.pcFold)
+foldCachedIdentity mid = map (e => e.peIdentity) (keptEntry foldSlot mid)
 
 -- The same for the resolve pass's cache.
 resolveCachedIdentity : String -> Option Int
-resolveCachedIdentity mid =
-  map (e => e.peIdentity) (omLookup mid passCacheRef.value.pcResolve)
+resolveCachedIdentity mid = map (e => e.peIdentity) (keptEntry resolveSlot mid)
 
 test "the plain renderer prints a diagnostic's help after the caret block" =
   let loc = Some (Loc "m" 1 4 1 5)
@@ -2058,12 +2073,7 @@ bucketTexts buckets = map (b => (stem (fst b), map diagText (snd b))) buckets
 -- cache; `None` when it did not load.
 loadedGraph : String -> String -> <IO> Option (List (String, String, List Decl))
 loadedGraph dir entry =
-  let loaded =
-    loadProgramFilesLocatedCachedSourcesE
-      (Ref omEmpty)
-      (_ => None)
-      entry
-      [dir, "stdlib"]
+  let loaded = loadWithSources (Ref omEmpty) (_ => None) entry [dir, "stdlib"]
   match loaded
     (Ok mods, _) => Some mods
     _ => None
@@ -2378,7 +2388,7 @@ test "the project analysis hands back no graph a resolve rejected" =
 -- The answer `checkJsonText` gives for [src], over the stdlib at `stdlib`.
 textAnswer : String -> String -> String -> <IO> (String, Bool)
 textAnswer rsrc csrc src =
-  let (cj, hasErr) = checkJsonText "stdlib" rsrc csrc src
+  let (cj, hasErr) = checkJsonText (shippedInputs "stdlib" rsrc csrc) src
   (ppCheckJson cj, hasErr)
 
 textRows : String -> String -> <IO> Expectation
@@ -2604,166 +2614,6 @@ test "a report shows a module's own warnings in full and a library's by code" =
       ([("lib.mdk", ["W-PRELUDE-METHOD-SHADOW"]), ("main.mdk", every)], 3)
       (projectWarningCodes ["lib.mdk"]),
   ]
-
--- A stdlib of two modules in [dir]: `measure` exports `len`, and `longer` only
--- spells it inside `length`.
-writeLenStdlib : String -> String -> <FileWrite> Result String Unit
-writeLenStdlib dir note = do
-  _ <- writeFile "\{dir}/longer.mdk" "export\nlength : Int\nlength = 1\n"
-  writeFile "\{dir}/measure.mdk" "-- \{note}\nexport\nlen : Int\nlen = 1\n"
-
-test "the stdlib reader parses a module only when it spells the name as a word, and once per text" = withScratchDir
-  (dir => match writeLenStdlib dir "first"
-    Err e => fail e
-    Ok _ =>
-      let first = stdlibExportsReader [dir] ["len"]
-      let parsed = (
-        isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
-        isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
-      )
-      -- An entry that says the module exports nothing: the reader answers from
-      -- it while the file's text stands, and parses again once the text moves.
-      let text =
-        optionOr "" (map fst (omLookup "\{dir}/measure" !stdlibExportsRef))
-      stdlibExportsRef :=
-        omInsert "\{dir}/measure" (text, Some []) !stdlibExportsRef
-      let kept = stdlibExportsReader [dir] ["len"]
-      match writeLenStdlib dir "second"
-        Err e => fail e
-        Ok _ =>
-          expectEqual
-            ([("measure", ["len"])], (True, False), [], [("measure", ["len"])])
-            (first, parsed, kept, stdlibExportsReader [dir] ["len"]))
-
--- The names stdlib module [mid] exports that the reader's text test would not
--- find in its source, each as `module.name`.
-unspelledExports : String -> <IO, FileRead> List String
-unspelledExports mid = match moduleFileOf [] ["stdlib"] mid
-  None => ["\{mid}: no file"]
-  Some file => match readFile file
-    Err e => ["\{mid}: \{e}"]
-    Ok src => match moduleExports src
-      None => ["\{mid}: does not parse"]
-      Some names =>
-        map (n => "\{mid}.\{n}") (filter (n => not (spellsName n src)) names)
-
-test "the stdlib reader's text test passes every module for each name it exports" =
-  let ids = availableModuleIds "stdlib"
-  expectAll [
-    expectAtLeast 60 (length ids),
-    expectEqual [] (flatMap unspelledExports ids),
-  ]
-
-test "a module named by an unbound name is kept though it exports none of them" =
-  expectEqual
-    [("list", []), ("json_decode", ["list"])]
-    (exportsAmong
-      ["list"]
-      [
-        ("list", """
-export
-head : Int
-head = 1
-"""),
-        ("json_decode", """
-export
-list : Int
-list = 1
-"""),
-        ("other", """
-export
-far : Int
-far = 1
-"""),
-      ])
-
-test "a module is read for the values and the types it exports, not its constructors" =
-  let shapes =
-    """
-public export data Shape = Circle Int
-
-data Hidden = Hidden
-
-export
-area : Shape -> Int
-area _ = 0
-
-side : Int
-side = 1
-"""
-  expectEqual
-    [("shapes", ["area", "Shape"])]
-    (exportsAmong
-      ["Shape", "Circle", "Hidden", "area", "side"]
-      [
-        ("shapes", shapes),
-        ("broken", "export data = ="),
-        ("other", """
-export
-far : Int
-far = 1
-"""),
-      ])
-
-test "a resolve error's suggestion is its help, written once" =
-  let typo = UnboundVariable "getArgs" None (Some "args")
-  expectAll [
-    expectEqual
-      "unbound variable `getArgs`\n  help: did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)"
-      (resDiagText typo),
-    expectEqual
-      (Some "did you mean `args`? (Haskell's `getArgs` is `args` in Medaka)")
-      (fst (resErrorHelpFix typo)),
-    expectEqual "unknown module `m`" (resDiagText (UnknownModule "m" None)),
-  ]
-
--- The span and new text of a fix that replaces one span.
-fixSpan : Fix -> ((Int, Int, Int, Int), String)
-fixSpan (Fix (Loc _ sl sc el ec) new) = ((sl, sc, el, ec), new)
-fixSpan (FixEdits _ _) = ((0, 0, 0, 0), "")
-
-test "an unknown constructor in a pattern keeps its help and offers no edit; a record head's is an edit of the head" =
-  let body = Some (Loc "a.mdk" 3 2 3 12)
-  let inPattern = UnknownConstructor "Just" body (Some "Some") AroundPattern
-  let head = UnknownConstructor "Bax" body (Some "Box") AtConstructor
-  expectAll [
-    expectEqual
-      (Some "did you mean `Some`? (Haskell's `Just` is `Some` in Medaka)")
-      (fst (resErrorHelpFix inPattern)),
-    expectEqual None (map fixSpan (snd (resErrorHelpFix inPattern))),
-    expectEqual
-      (Some ((3, 2, 3, 5), "Box"))
-      (map fixSpan (snd (resErrorHelpFix head))),
-  ]
-
-test "an unknown interface's suggestion is help and an edit of the name" =
-  let unknown = UnknownInterface "Show" (Some (Loc "a.mdk" 6 19 6 23))
-  expectAll [
-    expectEqual
-      "unknown interface `Show`\n  help: did you mean `Debug`?"
-      (resDiagText unknown),
-    expectEqual (Some "did you mean `Debug`?") (fst (resErrorHelpFix unknown)),
-    expectEqual
-      (Some ((6, 19, 6, 23), "Debug"))
-      (map
-        ((Fix (Loc _ sl sc el ec) new) => ((sl, sc, el, ec), new))
-        (snd (resErrorHelpFix unknown))),
-  ]
-
--- Sixteen names or more are sought by one walk over the text's words (`spellsOneOf`).
-test "many unbound names find the modules that spell one of them as a word" = withScratchDir
-  (dir => match writeLenStdlib dir "many"
-    Err e => fail e
-    Ok _ =>
-      let absent = map (i => "gone\{intToString i}") [1..=20]
-      let found = stdlibExportsReader [dir] (absent ++ ["len", "+++"])
-      expectEqual
-        ([("measure", ["len"])], True, False)
-        (
-          found,
-          isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
-          isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
-        ))
 
 -- `shown` closes while the element types of all three cells are open, and `fill`
 -- grounds them afterwards.  `plain` is a group with no goal between the two.

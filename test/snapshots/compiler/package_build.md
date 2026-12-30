@@ -1,5 +1,5 @@
 # META
-source_lines=319
+source_lines=321
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -24,16 +24,18 @@ import driver.loader.{
   stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
 }
 import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages, internalFrontWalk
+  siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
+import driver.diag_text.{reportErrorMessages}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{runtimeDomain}
 import backend.llvm_emit.{
-  emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
+  emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
 }
+import backend.llvm_emit_literals.{cStringParts}
 import backend.package_identity.{
   planLibraryIdentity, libraryBase, renderIdentityDefect, packageFileMark
 }
@@ -41,9 +43,9 @@ import backend.package_interface.{
   PackageInterface(..), interfaceDigest, encodeInterface
 }
 import backend.package_plan.{PackagePlan(..)}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import ir.core_opt_unfold.{unfoldingRows}
 import tools.stdlib_fingerprint.{
@@ -333,17 +335,21 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false) (mem "loadedSourceOf" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false) (mem "internalFrontWalk" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "internalFrontWalk" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "cStringParts" false) (mem "PackageEmission" true))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "PackageEmission" true))))
+(DUse false (UseGroup ("backend" "llvm_emit_literals") ((mem "cStringParts" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planLibraryIdentity" false) (mem "libraryBase" false) (mem "renderIdentityDefect" false) (mem "packageFileMark" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false) (mem "encodeInterface" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "unfoldingRows" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))
@@ -391,17 +397,21 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "elaborateModulesWithReport" false) (mem "checkedFfiExternTypeNamesModules" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false) (mem "loadedSourceOf" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "reportErrorMessages" false) (mem "internalFrontWalk" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "internalFrontWalk" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
 (DUse false (UseGroup ("backend" "extern_catalog") ((mem "runtimeDomain" false))))
-(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "cStringParts" false) (mem "PackageEmission" true))))
+(DUse false (UseGroup ("backend" "llvm_emit") ((mem "emitPackage" false) (mem "makeEmitInput" false) (mem "withNoInlineFns" false) (mem "PackageEmission" true))))
+(DUse false (UseGroup ("backend" "llvm_emit_literals") ((mem "cStringParts" false))))
 (DUse false (UseGroup ("backend" "package_identity") ((mem "planLibraryIdentity" false) (mem "libraryBase" false) (mem "renderIdentityDefect" false) (mem "packageFileMark" false))))
 (DUse false (UseGroup ("backend" "package_interface") ((mem "PackageInterface" true) (mem "interfaceDigest" false) (mem "encodeInterface" false))))
 (DUse false (UseGroup ("backend" "package_plan") ((mem "PackagePlan" true))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "ctorFieldTypeNames" false) (mem "noInlineFnNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false))))
+(DUse false (UseGroup ("ir" "method_facts") ((mem "ctorFieldTypeNames" false))))
+(DUse false (UseGroup ("ir" "lower_passes") ((mem "noInlineFnNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" true) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("ir" "core_opt_unfold") ((mem "unfoldingRows" false))))
 (DUse false (UseGroup ("tools" "stdlib_fingerprint") ((mem "packageModules" false) (mem "fingerprintSources" false) (mem "digestSources" false))))

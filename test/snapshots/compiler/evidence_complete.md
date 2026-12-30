@@ -1,5 +1,5 @@
 # META
-source_lines=230
+source_lines=229
 stages=DESUGAR,MARK
 # SOURCE
 -- The completeness judgment over the solver's final evidence: does every
@@ -124,7 +124,6 @@ rowHoleWith inner row = match holeKindsWith inner row
   k :: _ => Some (k, holeMessage row k)
 
 -- The `T-UNROUTED-DISPATCH` text for [kind] at [row].
-export
 holeMessage : EvidenceRow -> HoleKind -> String
 -- A kind a row's shape never gives takes that shape's prerequisite
 -- text.
@@ -256,7 +255,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "holeKindsWith" ((PCon "Inner" (PVar "below") (PVar "belowHead")) (PCon "SiteRow" (PVar "r"))) (EApp (EVar "kindsWhere") (EListLit (ETuple (EVar "HeadTagRoute") (EBinOp "||" (EApp (EVar "shallowHead") (EVar "r")) (EVar "belowHead"))) (ETuple (EVar "UnroutedPrerequisite") (EBinOp "||" (EApp (EVar "shallowUnrouted") (EVar "r")) (EVar "below"))))))
 (DTypeSig true "rowHoleWith" (TyFun (TyCon "Inner") (TyFun (TyCon "EvidenceRow") (TyApp (TyCon "Option") (TyTuple (TyCon "HoleKind") (TyCon "String"))))))
 (DFunDef false "rowHoleWith" ((PVar "inner") (PVar "row")) (EMatch (EApp (EApp (EVar "holeKindsWith") (EVar "inner")) (EVar "row")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "k") PWild) () (EApp (EVar "Some") (ETuple (EVar "k") (EApp (EApp (EVar "holeMessage") (EVar "row")) (EVar "k")))))))
-(DTypeSig true "holeMessage" (TyFun (TyCon "EvidenceRow") (TyFun (TyCon "HoleKind") (TyCon "String"))))
+(DTypeSig false "holeMessage" (TyFun (TyCon "EvidenceRow") (TyFun (TyCon "HoleKind") (TyCon "String"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") (PVar "iface") PWild PWild PWild) (PCon "UnroutedMethod")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "bareName") (ELit (LString "::"))) (EVar "iface")))) (ELit (LString "` is selected for this use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; annotate the type it is used at"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") (PVar "iface") PWild PWild PWild) (PCon "HeadTagRoute")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "noImplFor") (EVar "iface")))) (ELit (LString " is selected for this use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: its dispatch names a type, not an impl"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") PWild PWild PWild PWild) (PCon "UnroutedPrerequisite")) (EApp (EVar "occurrencePrerequisite") (EVar "name")))
@@ -333,7 +332,7 @@ slotIface ifaces routes bad = match findIndex bad routes
 (DFunDef false "holeKindsWith" ((PCon "Inner" (PVar "below") (PVar "belowHead")) (PCon "SiteRow" (PVar "r"))) (EApp (EVar "kindsWhere") (EListLit (ETuple (EVar "HeadTagRoute") (EBinOp "||" (EApp (EVar "shallowHead") (EVar "r")) (EVar "belowHead"))) (ETuple (EVar "UnroutedPrerequisite") (EBinOp "||" (EApp (EVar "shallowUnrouted") (EVar "r")) (EVar "below"))))))
 (DTypeSig true "rowHoleWith" (TyFun (TyCon "Inner") (TyFun (TyCon "EvidenceRow") (TyApp (TyCon "Option") (TyTuple (TyCon "HoleKind") (TyCon "String"))))))
 (DFunDef false "rowHoleWith" ((PVar "inner") (PVar "row")) (EMatch (EApp (EApp (EVar "holeKindsWith") (EVar "inner")) (EVar "row")) (arm (PList) () (EVar "None")) (arm (PCons (PVar "k") PWild) () (EApp (EVar "Some") (ETuple (EVar "k") (EApp (EApp (EVar "holeMessage") (EVar "row")) (EVar "k")))))))
-(DTypeSig true "holeMessage" (TyFun (TyCon "EvidenceRow") (TyFun (TyCon "HoleKind") (TyCon "String"))))
+(DTypeSig false "holeMessage" (TyFun (TyCon "EvidenceRow") (TyFun (TyCon "HoleKind") (TyCon "String"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") (PVar "iface") PWild PWild PWild) (PCon "UnroutedMethod")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "no impl of `")) (EApp (EVar "$core.display") (EApp (EApp (EVar "bareName") (ELit (LString "::"))) (EVar "iface")))) (ELit (LString "` is selected for this use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`; annotate the type it is used at"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") (PVar "iface") PWild PWild PWild) (PCon "HeadTagRoute")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EApp (EVar "noImplFor") (EVar "iface")))) (ELit (LString " is selected for this use of `"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "`: its dispatch names a type, not an impl"))))
 (DFunDef false "holeMessage" ((PCon "OccurrenceRow" (PVar "name") PWild PWild PWild PWild) (PCon "UnroutedPrerequisite")) (EApp (EVar "occurrencePrerequisite") (EVar "name")))

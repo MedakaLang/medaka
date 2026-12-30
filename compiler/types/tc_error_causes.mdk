@@ -18,7 +18,8 @@ import frontend.ast.{
 import frontend.ast_walk.{
   BodyOwner(..), childExprs, declBodies, DeclBody(..), firstExprLoc
 }
-import frontend.resolve.{againOnLines, startsUpper}
+import frontend.resolve_error_text.{againOnLines}
+import frontend.resolve_suggest.{startsUpper}
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
 }

@@ -1,13 +1,8 @@
-import driver.diagnostics.{
-  CheckJson(..),
-  Diag,
-  emitDiagExitCode,
-  llvmSymbolDefectDiags,
-  ppDiagCliLines,
-  readFileSafe,
-  srcLinesArr,
-  symbolDefectDiags,
-}
+import driver.diagnostic_value.{Diag}
+import driver.diag_text.{ppDiagCliLines, readFileSafe, srcLinesArr}
+import driver.symbol_diags.{llvmSymbolDefectDiags, symbolDefectDiags}
+import driver.emit_child.{emitDiagExitCode}
+import driver.check_json.{CheckJson(..)}
 import driver.front_gate.{diagJsonPathOfEnv, writeDiagJson}
 import backend.wasm_symbols.{SymbolDefect}
 import backend.llvm_symbols as LlvmSymbols

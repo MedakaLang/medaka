@@ -1,0 +1,73 @@
+-- The operator tables: which operators are arithmetic, equality or comparison, and
+-- the LLVM mnemonic of each on integers and on doubles.
+
+-- The arithmetic operators with an int and a float instruction.  `::` and
+-- `++` survive lowering as CBinPrim but are NOT arithmetic — they fall to the gap.
+export
+isArithOp : String -> Bool
+isArithOp op = op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
+
+export
+isEqOp : String -> Bool
+isEqOp op = op == "==" || op == "/="
+
+export
+intOp : String -> String
+intOp "+" = "add"
+intOp "-" = "sub"
+intOp "*" = "mul"
+intOp "/" = "sdiv"  -- OCaml `/` truncates toward zero; sdiv matches
+intOp "%" = "srem"  -- OCaml `mod` sign-of-dividend; srem matches
+intOp op = panic ("llvm: unsupported int operator " ++ op)
+
+export
+floatOp : String -> String
+floatOp "+" = "fadd"
+floatOp "-" = "fsub"
+floatOp "*" = "fmul"
+floatOp "/" = "fdiv"
+floatOp "%" = "frem"  -- OCaml Float.rem == C fmod == LLVM frem
+floatOp op = panic ("llvm: unsupported float operator " ++ op)
+
+-- G3: the runtime tag-dispatched numeric helper for a POLYMORPHIC Num operand
+-- (mdk_num_* branch on the low bit: Int → int op, boxed Float → float op).
+export
+numOp : String -> String
+numOp "+" = "mdk_num_add"
+numOp "-" = "mdk_num_sub"
+numOp "*" = "mdk_num_mul"
+numOp "/" = "mdk_num_div"
+numOp "%" = "mdk_num_mod"
+numOp op = panic ("llvm: unsupported num operator " ++ op)
+
+export
+intPred : String -> String
+intPred "==" = "eq"
+intPred "/=" = "ne"
+intPred "<" = "slt"
+intPred ">" = "sgt"
+intPred "<=" = "sle"
+intPred ">=" = "sge"
+intPred op = panic ("llvm: unsupported comparison " ++ op)
+
+-- IEEE-754 comparison predicates (issue #285).  `==`/`<`/`>`/`<=`/`>=` are all
+-- ORDERED (`o*`): every relational comparison against NaN is false, which is
+-- correct IEEE semantics.  `/=` is the LONE exception — `a /= b` must be TRUE
+-- when either operand is NaN — so it needs the UNORDERED-or-not-equal predicate
+-- `une`, not the ordered `one` (which is false for NaN and would break both IEEE
+-- and the identity `(a /= b) == not (a == b)`).  Matches eval and the wasm backend's
+-- `f64.ne` (also une-equivalent).
+export
+floatPred : String -> String
+floatPred "==" = "oeq"
+floatPred "/=" = "une"
+floatPred "<" = "olt"
+floatPred ">" = "ogt"
+floatPred "<=" = "ole"
+floatPred ">=" = "oge"
+floatPred op = panic ("llvm: unsupported comparison " ++ op)
+
+export
+isCmpOp : String -> Bool
+isCmpOp op =
+  op == "==" || op == "/=" || op == "<" || op == ">" || op == "<=" || op == ">="

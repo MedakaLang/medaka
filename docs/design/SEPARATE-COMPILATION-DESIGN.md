@@ -31,7 +31,7 @@ It is lowered from its own declarations and from what the units of its import cl
 |---|---|---|
 | Rows: each binding's arity and dictionary count, each instance, each trivial unfolding | `ir.unit_rows`, `ir.core_ir.LinkedRows` | Core lowering and the optimiser, in place of the binding |
 | Exposed bodies: each function and impl entry no larger than the inliner's budget, with its binder rows | `ir.unit_rows` | The inliner, so a call across units is inlined as in a whole build |
-| Facts: each function's signature and workers, each value's type, each exported symbol, each impl head, the module's initialiser | `backend.llvm_emit` (`UnitFacts`) | The LLVM emitter, to declare what it calls |
+| Facts: each function's signature and workers, each value's type, each exported symbol, each impl head, the module's initialiser | `backend.llvm_emit_unit_facts` (`UnitFacts`) | The LLVM emitter, to declare what it calls |
 
 The entry module is the last unit. It sees every unit, holds `@mdk_program_main`, and
 is lowered on every build.
@@ -95,7 +95,7 @@ The link has the same property only while a unit's object reads no other unit's.
 keys the object it caches for a module on the whole of every module it took a definition
 from, and it takes a variable's definition whatever its limit on functions is. A unit's
 top-level cells and its site tables are therefore `weak` (`sharedLinkage` in
-`compiler/backend/llvm_emit.mdk`): a definition another may replace is read where it is
+`compiler/backend/llvm_emit_text.mdk`): a definition another may replace is read where it is
 defined. Before that 287 of the compiler's 453 units read a cell or a table of another,
 and an edit to `frontend/ast.mdk` compiled 52 units again at the link. The C runtime is
 two modules for the same reason: the functions every unit inlines, and the rest.
@@ -240,7 +240,7 @@ the ones it read:
 | Read | What the owner tells under it | When a unit reads it |
 |---|---|---|
 | `r:<Core name>` | the binding row, the unfolding and the emitter facts of one function or value (`namedItems`) | for each Core name of another module that its program held before the passes, after the optimising ones or at the end, that a body it read holds, or that an unfolding of one of those forwards to (`namesRead`) |
-| `s:<symbol>` | the prototype of one exported symbol | for each symbol its text declares (`llvm_emit.declareForeign`) |
+| `s:<symbol>` | the prototype of one exported symbol | for each symbol its text declares (`declareForeign`) |
 | `t:<name>` | one signature, by the name the module declares (`toldDecls`) | for each identifier of its source, each name in its program, and each name the bodies in its own interface digest mention (`readsOf`) |
 | `d:<name>` | the constructors of one `public export data` declaration with no parameter, by the name of each constructor and each field (`toldDecls`) | for each capitalised identifier of its source, each identifier it writes after a `.` or inside braces, and each word the bodies in its own interface digest write (`readsOf`) |
 | `k:<name>` | the constructors of one `data` or `newtype` declaration with no parameter, exported or not, by the same names | for each constructor and record its programs hold, each field of a record no node names, and each constructor the emitter read by its type (`Lowering.lwTypes`) |
@@ -329,7 +329,7 @@ What makes these reads sound, kind by kind:
    `extern data` and a type with no constructor have nothing to tell.
    The emitter reads one constructor fact by a type and not by a name the program
    holds: a chain that dispatches a method with no route on its argument's tag tests
-   the constructors of each impl's head (`llvm_emit.emitArgDispatchChain`). It
+   the constructors of each impl's head (`emitArgDispatchChain`). It
    reports those, and the unit reads them with the rest. A checked program has no
    such site (`types.evidence_complete`), so no test reaches the chain.
    `MEDAKA_UNIT_READ_CHECK=1` tests the lowering half: the second lowering of a unit
@@ -660,7 +660,7 @@ A development tree already holds those modules as units: its `medaka` is linked 
 them, its builder made them, and the store keeps them. So in such a tree the builder
 emits the probe of a test of a compiler module as well, under the environment the build
 gave it (`.medaka/builder/probe.env`, written by `probe_env_keep` in
-`test/build_native_medaka.sh`; `driver.build_cmd.builderProbe` reads it). Every unit the
+`test/build_native_medaka.sh`; `driver.builder_probe.builderProbe` reads it). Every unit the
 build made is found, with the object the last probe compiled of it, and the emission
 lowers the test's own modules alone.
 
@@ -715,7 +715,7 @@ compiler's own modules: a stage of the compiler behind a `main` that prints what
 stage made. Built whole it costs what a whole emission of the compiler costs, and a
 gate needs it built again after every edit. So in a development tree the script asks
 `medaka build` to hand the oracle to the builder (`MEDAKA_BUILD_BUILDER=1`,
-`driver.build_cmd.builderOf`), under the rules of §7.3: the same builder, the same
+`driver.builder_probe.builderOf`), under the rules of §7.3: the same builder, the same
 environment (`probe.env`), the same store, the same fallback to the tree's own emitter
 when the builder does not build the program, and no builder at all in a tree that
 edits the code generator or the runtime, or in CI.
@@ -760,7 +760,7 @@ which sees them all.
 
 | Fact of the program | What a unit does |
 |---|---|
-| Whether the program hosts the VM (`llvm_emit.buildEmitState`) | Every unit registers its static cells. The VM takes a literal only when its cell is registered, and a unit cannot tell whether another one names a `vm*` extern. A program without the VM pays for the registration: about 45,000 instructions at start and 46 KB for `println "hi"` (2026-12-23). |
+| Whether the program hosts the VM (`llvm_emit_setup.buildEmitState`) | Every unit registers its static cells. The VM takes a literal only when its cell is registered, and a unit cannot tell whether another one names a `vm*` extern. A program without the VM pays for the registration: about 45,000 instructions at start and 46 KB for `println "hi"` (2026-12-23). |
 | Whether the program loads bytecode objects (`siteFileTable`) | The entry's unit makes `mdk_binary_sites` writable. |
 | Which instances exist | An impl is named by its canonical key (`stampImplSymbolsWith`), the sole-instance passes stay off (`wholeProgram`), and arithmetic through a dictionary tests the header, whose one possible clash is refused (`numTestClash`). |
 | The calls that make a function an entry of a tail-modulo-cons group | Every member gets a define (`emitGDispFor`). |

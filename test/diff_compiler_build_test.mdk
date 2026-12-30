@@ -194,7 +194,7 @@ test "diff_compiler_build: native build of every build_diff fixture matches its 
 
 -- ---- libgc linkage -----------------------------------------------------------
 -- `medaka build` links libgc's archive when the install has one and the shared
--- library otherwise (detectGC, compiler/driver/build_cmd.mdk).  Two GC_PREFIX
+-- library otherwise (detectGC, compiler/driver/find_libgc.mdk).  Two GC_PREFIX
 -- trees made from the installed libgc, one holding libgc.a beside the shared
 -- library and one holding only the shared library, must give a binary that
 -- defines GC_malloc and one that imports it.  The first tree has both because

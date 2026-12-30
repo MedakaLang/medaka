@@ -1,5 +1,5 @@
 # META
-source_lines=2990
+source_lines=2873
 stages=DESUGAR,MARK
 # SOURCE
 -- typecheck: the entry module: the graph drive (`driveGraphK`), the chain and core memos and
@@ -43,9 +43,12 @@ stages=DESUGAR,MARK
 -- including inferred constraints and names selected through aliases.
 --
 -- Single-file consumers are one-module projections of the same graph driver. There
--- is no second stamper order; `checkOne*` and `elaborateOne`
+-- is no second stamper order; `checkOne*` and `elaborateOneFacts`
 -- supply the one-module entry surface.
 
+import types.tc_scheme.{
+  instantiateTracked, recordSchemeCallObligations, lookupSchemeObls
+}
 import types.invocation_basis.{
   invocationViewOf,
   seatInvocationView,
@@ -196,15 +199,11 @@ import frontend.visibility.{
   useModId,
 }
 import types.value_main.{inMainBinding}
+-- #1280: the extern-signature half of the identity supply — see `externSchemes`.
+import frontend.resolve_origins.{stampTyOrigins}
 import frontend.resolve.{
-  -- #1280: the extern-signature half of the identity supply — see `externSchemes`.
-  stampTyOrigins,
-  ResolvedProgram,
-  resolvedPreludeKey,
-  resolvedRuntime,
-  resolvedCore,
-  resolvedModules,
-  resolvedRejectedModules,
+  ResolvedProgram, resolvedPreludeKey, resolvedRuntime, resolvedCore,
+  resolvedModules, resolvedRejectedModules
 }
 -- The type-aware non-exhaustive-`match` check (`checkMatchExhaustive` in compiler/frontend/exhaust.mdk)
 -- reuses the Maranget matrix machinery already ported in exhaust.mdk — the only
@@ -242,10 +241,6 @@ import support.util.{
   preludeModuleId,
   sortUniqS,
 }
--- Stage A-2 unit A-2.2 (#1111): the head-tycon projections below return a key
--- that CAN carry identity.  `HeadKey`'s declaration half is A-2.3's `TabKey`
--- itself; why it has a second inhabitant anyway, and why the `Option` around
--- it stays, are derived at the type in that file.
 import types.registry.{
   HeadKey(..),
   identKey,
@@ -253,11 +248,8 @@ import types.registry.{
   -- the registry types the impl and class tables are built from.
   -- the cross-run constructor and record populations (`CrossRun`).
 }
--- B-2.2-e: THE route-word mint, shared with `eval/eval.mdk` and
--- `ir/core_ir_lower.mdk`.  Before this bite each of those spelled its own copy
--- (`implKeyTc` here, eval's copy there) over its own `Ty` printer; they are now
--- one function, so the caller side and the definition side of the dict-word seam
--- agree BY CONSTRUCTION rather than by two mirrors staying in lockstep.
+-- The route-word mint, shared with `eval/eval.mdk` and `ir/core_ir_lower.mdk`, so the
+-- caller and the definition of a dict word agree by construction.
 import types.route_key.{
   typeTagOf,
   implRouteKeyWord,
@@ -366,17 +358,8 @@ import types.tc_scope.{
   seedFromBindings,
 }
 import types.tc_unify.{
-  openScope,
-  ambiguousImportTyvarId,
-  enterLevel,
-  exitLevel,
-  freshVar,
-  instantiateTracked,
-  lookupSchemeObls,
-  recordObl,
-  recordSchemeCallObligations,
-  unify,
-  closeScope,
+  openScope, ambiguousImportTyvarId, enterLevel, exitLevel, freshVar, recordObl,
+  unify, closeScope
 }
 import types.tc_decls_types.{
   populateEffectDomainsGraph,
@@ -598,29 +581,15 @@ bindingGrantArity o _ sch =
   if o.doGrantsEnabled then listLen (grantOrder sch) else 0
 
 -- ── 1-module wrapper over the multi-module path ────────────────────────────
--- elaborateOne runs the SINGLE program [resolved] (one module: the user's decls, the live
--- prelude ALREADY shadow-dropped by the caller) through elaborateModules as the degenerate
--- 1-module list, returning the flat shape its callers consume:
--- core2 (dict-passed core) ++ the dict-passed module's decls.
+-- elaborateOneFacts runs the single program [resolved] (one module: the user's decls, the
+-- live prelude already shadow-dropped by the caller) through elaborateModules as the
+-- degenerate 1-module list.  It returns the flat shape its callers consume (the dict-passed
+-- core ++ the dict-passed module's decls) with the `ProgramFacts` value its elaboration
+-- built, for a caller that lowers the flat decls.
 --
--- The 1-module case automatically satisfies that shape's invariants — one
--- `freshModuleCtx` (one module ⇒ one checkModuleFullImpl), zero imports ⇒ the full
--- constraint set, and elaborateModules runs the eval-dict layer unconditionally
--- (ARGSTAMP-UNIFY Phase 4), so the return-position constrained-fn dict layer is
--- present here too.
---
--- The wrapper keeps the prelude separate so its implicit bindings obey the
--- same selection rules as a multi-module run. The one-module comparison
--- is test/diff_compiler_flat_vs_onemodule.sh (ARCH B-2.1-a): it now pins the
--- own acceptance and diagnostics, and grades the relation only through a clause
--- true on both sides of the #1564 fix — every arm that ACCEPTS must compute the
--- same value.  Read its header before changing either arm.
-export
-elaborateOne : DriveInputs -> ResolvedProgram -> List Decl
-elaborateOne inputs resolved = fst (elaborateOneFacts inputs resolved)
-
--- `elaborateOne` with the `ProgramFacts` value its elaboration built, for a caller that lowers
--- the flat decls.
+-- The prelude stays separate so its implicit bindings obey the same selection rules as a
+-- multi-module run.  `test/diff_compiler_flat_vs_onemodule.sh` compares the one-module path
+-- with the split-module one.
 export
 elaborateOneFacts : DriveInputs -> ResolvedProgram -> (List Decl, ProgramFacts)
 elaborateOneFacts inputs resolved =
@@ -660,19 +629,9 @@ preludeReturnPosDictNames preludeDecls allDecls =
     (n => anyMember (declBodyVars n preludeDecls) rpNames)
     (constrainedSigNames preludeDecls)
 
--- D3b-2: the PRELUDE's `=>`-constrained fns that dispatch a method in ARGUMENT
--- position (the ~23 helpers: neq/elem/any/all/find/count/sum/product/maximum/
--- minimum/clamp/flatMap/flat/debugListItems/displayListItems/hashListItems/print/
--- println).  These stay OUT of the eval/golden dict set — arg-tag resolves them in
--- ceval (tagged values) and the goldens type-check with them on RKey — but the
--- NATIVE emit path MUST dict-pass them: arg-tag cannot dispatch on a PRIMITIVE
--- element (an `Int`/`String` immediate carries no cell tag).  The arg-position
--- analogue of preludeReturnPosDictNames: every constrained prelude fn that is NOT
--- already return-position.  Wired (alongside preludeReturnPosDictNames) into the
--- emit + dict_pp-oracle drivers ONLY (llvm_emit_typed_main / core_ir_dict_pp_main),
--- which no golden driver shares — so module/`=== TYPES ===`/eval goldens stay
--- byte-identical; the body sites route RDict $dict_<method>_<slot> through the same
--- givens registerConstraintRegs already registers for return-position.
+-- The prelude's constrained functions that dispatch a method on an argument only: every
+-- constrained one that `preludeReturnPosDictNames` leaves out.  A native or Wasm driver
+-- passes these dictionaries too, because an unboxed `Int` carries no tag to dispatch on.
 export
 preludeArgPosDictNames : List Decl -> List Decl -> List String
 preludeArgPosDictNames preludeDecls allDecls =
@@ -691,15 +650,9 @@ declBodyVarsOf _ _ = []
 
 -- extern declarations become top-level schemes (like interface methods)
 --
--- 🚨 #1280: THE STAMPING WALK IS PART OF THIS FUNCTION, NOT OF ITS CALLERS, AND
--- THAT IS THE FIX.  Every other tree that reaches typecheck has already been
--- through `stampTyOrigins` at a driver (`stampGraphTyOrigins` on the module arm,
--- the retired single-program stamping path).
--- `runtimeDecls` was the one tree that reached a `Scheme` without ever entering
--- that walk on EITHER arm, so every `Mono` `fromAstTypeE` built out of an extern's
--- declared type carried `OriginUnresolved` — the SUPPLY half of the dispatch-key
--- blocker recorded at `dispHeadTab`, and the absent head #1279 bridges two
--- distinct identities through.
+-- This function stamps the origins of the types it reads, because the catalog reaches
+-- the checker without the stamping walk that a program's modules go through.  An extern
+-- with an unresolved origin in its type would give `dispHeadTab` a head with no identity.
 --
 -- The catalog is no module and has no scope of its own: its heads and labels are
 -- stamped from the prelude rung alone of the prelude the drive checks the
@@ -707,21 +660,8 @@ declBodyVarsOf _ _ = []
 -- declaring module and the language's by the builtin origin, the identity every
 -- other occurrence of those names carries.
 --
--- 🚨 FILTER BEFORE STAMPING, AND THAT ORDER IS PERFORMANCE, NOT STYLE.  The first
--- cut here was `externSchemesGo (stampTyOrigins scope decls)`, which is a no-op
--- difference for `runtimeDecls` (every element IS a `DExtern`) and wrong-shaped at
--- the `checkBodyImpl` call site, where `decls` is the WHOLE MODULE.  Read the
--- chain rather than take this on trust: `stampTyOrigins` is `map
--- (stampDeclTyOrigins scope)`, and `stampDeclTyOrigins` is `mapOriginsInDecl`,
--- i.e. a full `mapTyInDecl` REBUILD of the decl — so that shape reconstructs every
--- declaration in the program and then discards all but the externs, in a stage
--- `compiler/AGENTS.md` calls GC-bound.  Filtering first makes the walk
--- proportional to the externs, which is all this function reads.
---
--- ⚠️ THE MECHANISM ABOVE IS READ OFF THE SOURCE; THE MAGNITUDE WAS NOT MEASURED.
--- No before/after allocation number was taken, so this is a shape argument, not a
--- perf result — do not cite it as one.  It needs no number to be the right shape:
--- rebuilding what you are about to throw away is never the cheaper branch.
+-- The externs are filtered out before the stamping, because stamping rebuilds every
+-- declaration it is given.
 externSchemes : ModuleCtx -> PreludeAnswer -> List Decl -> List (String, Scheme)
 externSchemes mctx prelude decls =
   let ds = externDecls decls
@@ -1257,7 +1197,7 @@ checkCoreMemoized prev key runtimeDecls coreDecls runtimeSeed =
 -- into it.  [run] is a graph run core was not checked in; it takes the interface's
 -- id counters and existential cells and nothing else of core's.  Core's module
 -- record is not carried: the diagnostics worker seeds each module from its own
--- decls (`seedCheckRun`), and `cmCheckWorker` seeds its first module from this
+-- decls (`seedCheckRunOver`), and `cmCheckWorker` seeds its first module from this
 -- blank record, an empty oracle (the one core was checked from) and no warning.
 -- The interface's externs join the drive's catalog, whose own rows lose to them on
 -- a collision, so a hit leaves the catalog a miss would and never shrinks it.
@@ -1328,35 +1268,18 @@ graphPreamble : DriveInputs ->
   List (String, List Decl) ->
   GraphPreamble
 graphPreamble inputs sel preludeKey runtimeDecls coreDecls modules =
-  -- S-emit-interleave-leak (#2049), TREES only: THE EMIT DRIVER OWNS ITS OWN
-  -- (empty) ctor oracle.  A module checked without a `CheckRunSeed` carries the
-  -- previous module record's `matchOracle`, and the tree arm's core pass is one
-  -- (the seed is `seedCheckRun`'s, reached from `checkModuleFullDiags`
-  -- only).  So every `oGetCtors`
-  -- reader the tree arm reaches — `ctorSiblingWithholdingName`, `matchCol0Type` —
-  -- would read whatever the LAST CHECK RUN IN THIS PROCESS left behind.
-  --
-  -- Such a residue would be hidden only by a key mismatch, not removed: `typeCtors` is
-  -- keyed by DECLARATION IDENTITY (`tabKeyOf NsType <dataOrigin> <tyname>`), the flat
-  -- entries build it from UNSTAMPED decls (`TkBare` rows), and this arm's readers mint
-  -- `TkIdent` for a module-stamped head — so every lookup would MISS and every reader
-  -- fall through its fail-open `None` arm.  A `Module`-arm re-check interleaved between
-  -- two elaborations (the emit path's async-wrap re-check) writes rows under the entry
-  -- module's OWN identity, i.e. under exactly the key these readers mint — so the
-  -- lookups would start HITTING, against rows built from the UN-MANGLED tree while the
-  -- drive walks the MANGLED one.  Then `ctorSiblingWithholdingName` reads the
-  -- un-mangled ctor `A` as a sibling of the mangled survivor and false-rejects `a.k`
-  -- with `Field 'k' is not declared by every constructor of 'A'`; `Display` cannot
-  -- ground, the `println` route stays RNone, and the emitter writes a NULL dict word
-  -- (`i64 0`) — SILENTLY on `runEmitWith`'s own path
-  -- (`compiler/entries/entry_support.mdk`), which never reads `hadTypeErrors` after
-  -- the call: clean exit 0, SIGSEGV at runtime.  The empty oracle below keeps it closed.
+  -- The drive owns its constructor oracle, which starts empty.  A module checked without
+  -- a `CheckRunSeed` carries the previous record's `matchOracle`, and the core pass of
+  -- the tree arm is one, so without this each reader of `oGetCtors` there would see what
+  -- the last check run in the process left.  A re-check of the same module between two
+  -- elaborations leaves rows under the very keys these readers mint, built from a tree
+  -- that was not mangled, and they would then refuse a valid field read.
   --
   -- The module record starts from `initialModuleCtx` of the minted graph record,
   -- whose oracle is empty, so no reader can see a previous run's residue, no matter
   -- which arm (or none) ran before.  It is what the core pass below runs against; each
   -- user module then overwrites it from its own decls (`checkModuleFullDiags` →
-  -- `seedCheckRun`).
+  -- `seedCheckRunOver`).
   --
   -- A process holding the prelude's elaborated trees (`types/prelude_elab.mdk`)
   -- starts every lineage past the evidence ordinals those trees carry, so no drive
@@ -1513,33 +1436,11 @@ treeArmHit inputs coreDecls gctx = do
 -- The schemes-only worker returns each module's bindings for the dependent
 -- modules and its published schemes for the caller.
 --
--- #1508 (U2a): it calls `checkModuleFullImpl` with the module id `foldModules` hands
--- it, so every user module reaches `checkBodyImpl`'s Module arm under its own id
--- (`declEnvsOrdOf`), as `graphModuleWorker` does through `checkModuleFullDiags`; and
--- a user module keyed by any other loses the qualified cross-module tables (below).
--- The perf-gate path reads neither accumulator.
---
--- 🚨 THIS IS NOT ATTRIBUTION-ONLY, AND THE FIRST DRAFT OF THIS COMMENT SAID IT WAS.
--- Another key makes `crossModuleSchemeOblsQualRef` and its three sibling qual tables
--- unreadable on this driver — their readers derive `src` from a real import path
--- (`useModId`), so they missed universally — which means an INFERRED
--- cross-module obligation was SILENTLY DROPPED from the importer's scheme.  MEASURED,
--- two arms, same fixture and `MEDAKA_ROOT`, only the probe differing:
---
---   p.mdk      export f x = "\{x}!"        -- Display a, INFERRED (no signature)
---   entry.mdk  import p.{f} / g v = f v
---
---   before:  g : a -> String              ← the `Display a =>` context is GONE
---   after:   g : Display a => a -> String  (and `medaka check`, an untouched driver
---                                           routing through `analyzeProject`, agrees)
---
--- That reached users through `projectEntrySchemes` — LSP project hover reported the
--- unconstrained type.  Pinned at
--- `test/check_module_fixtures/inferred_cross_module_obligation/`, whose header records
--- why the other eight fixtures were blind to the shape (all signatured or
--- interface-method-typed, so their contexts are DECLARED and ride the module seed).
--- An under-claimed fix is one nobody writes a test for, which is exactly what happened
--- between this comment's first draft and adversarial review.
+-- Each module is checked under the id that `foldModules` hands over.  Under another id
+-- the readers of the qualified cross-module tables, which derive theirs from the import
+-- path (`useModId`), would all miss, and an importer's scheme would lose the obligations
+-- that were inferred and not written.
+-- `test/check_module_fixtures/inferred_cross_module_obligation/` pins that.
 cmCheckWorker : ModuleCtx ->
   String ->
   ModuleSeed ->
@@ -1723,7 +1624,7 @@ graphModuleWorker capture sel prev mid seed oracleAcc priorIfaces prog =
 -- #2246: this is the multi-module `analyzeProject` path's ONLY producer of
 -- `mainSchemeRef`.  S-3 (#2234) made `mainShapeWarnings` pure — it now READS the ref
 -- rather than re-elaborating — which was correct for every caller that had a
--- producer, but `checkJsonFile`'s multi-module arm (driver/diagnostics.mdk) had NONE:
+-- producer, but `check --json` of several modules had NONE:
 -- `analyzeProject` → `checkChainReport` → here, and nothing on that chain wrote it.
 -- Both directions of that hole are pinned:
 --   * fresh process — the ref is `None`, `mainIsUnitNow` answers False on `None`,
@@ -2190,7 +2091,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- surfaces it too.  User modules only (prelude excluded).
   -- #414: no span — see globalCoherenceConflict (the entry module it attaches to is
   -- not the module the span would name, and the renderer keys the file by group).
-  -- F-3d: the ⊑-incomparable half rides the WARNING list of the same module.
+  -- The ⊑-incomparable half rides the WARNING list of the same module.
   -- The whole-graph `IE` the preamble built above; `cohRowsOf` is
   -- what excludes the prelude, replacing "walk the user `modules` list".
   -- It reads `deImpls` only, which nothing between here and the tree arm's return
@@ -2551,24 +2452,12 @@ checkModulesEntryFullK inputs preludeKey resolved =
     checkModulesEntryFullSplitK inputs False preludeKey resolved
   (schemes, errs, warns)
 
--- S-full-env-scheme-entry (#1116): the SAME driver, but ALSO returning the
--- prelude's own schemes — the `coreSchemes` `graphPreamble` already
--- computes and this function has always had in scope but dropped on the floor.
--- Nothing else changes: `checkModulesEntryFull` above is this minus the first
--- component, so every existing caller is byte-identical.
+-- `checkModulesEntryFullK` with the prelude's own schemes in front, which the drive
+-- computes anyway.
 --
--- 🚨 The two lists are returned SEPARATE, and in this order — `(coreSchemes,
--- ownSchemes, …)` — precisely so a caller CANNOT accidentally get #2054's
--- shape.  A consumer that wants one flat env for a first-match lookup
--- (`lookupSchemeL`, `lookupAssoc`) must concat OWN FIRST: `own ++ core`.  With
--- the prelude first, a user top-level binding that shadows a prelude name
--- (`isEven x = "s"`) would lose the linear-scan race to the prelude's
--- `Int -> Bool`, which is exactly the class of defect #2054 pins on the Flat
--- arm.  The Module arm's own fold is NOT affected — `checkModulesEntryFromDiags`'
--- terminal clause still returns only the terminal module's own schemes, and no
--- re-checking or re-unification against `coreSchemes` happens here: the
--- prelude list is carried out for LOOKUP only, alongside (never merged with)
--- the module's own entry for the same bare name.
+-- The two lists are apart because a flat environment for a first-match lookup must be
+-- built as `own ++ core`: with the prelude first, a program's own `isEven` would lose to
+-- the prelude's.  The prelude's schemes are for lookup only and are not checked again.
 -- `preludeKey`: the prelude key for the prelude interface (see `checkCoreMemoized`);
 -- `None` = unkeyed, no cache.
 checkModulesEntryFullSplitK : DriveInputs ->
@@ -2656,10 +2545,10 @@ checkModulesEntryHasErrors inputs resolved =
   let (_, errs, _) = checkModulesEntryFull inputs resolved
   isNonEmptyL errs
 
--- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
--- The scheme/diagnostic-tree analogue of `elaborateOne` (above): runs a SINGLE
+-- ── ONE-MODULE Module-arm wrapper ─────────
+-- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
 -- program through the `Module` arm as a degenerate one-entry module list, the
--- same way `elaborateOne` runs it through `elaborateModules`.  `checkModulesEntryFull`
+-- same way `elaborateOneFacts` runs it through `elaborateModules`.  `checkModulesEntryFull`
 -- is the entry-report projection of the one whole-graph driver (see the file header
 -- and `driveGraphK`) — it therefore performs BOTH halves of the
 -- two-part safety property a standalone `Module`-arm caller must uphold
@@ -2682,7 +2571,7 @@ checkOneScheme inputs resolved =
   let (schemes, _, _) = checkModulesEntryFull inputs resolved
   pubSchemes schemes
 
--- FULL-ENVIRONMENT sibling of `checkOneScheme` (S-full-env-scheme-entry, #1116),
+-- FULL-ENVIRONMENT sibling of `checkOneScheme`,
 -- `checkOneSchemeFullK`:
 -- `(preludeSchemes, ownSchemes)` for a ONE-MODULE program, the Module-arm
 -- replacement for the retired single-program environment that the
@@ -2754,7 +2643,7 @@ checkOneReportKGraph args =
 -- `compiler/tools/snapshot.mdk` and `compiler/tools/check.mdk`.  They delegate to the
 -- entry-report/-hasErrors functions above rather than duplicating the rendering
 -- (`joinNl (schemeLines ++ warns)` on success, `typeErrorLines` on error).  The file
--- is named `"__user__"` by the caller, as `elaborateOne`'s own rootId convention for
+-- is named `"__user__"` by the caller, as `elaborateOneFacts`'s own rootId convention for
 -- a bare/no-import file does (`entry_support.mdk`).
 export
 checkOneToLinesWithRuntime : DriveInputs ->
@@ -2933,12 +2822,6 @@ elabDriveResult g = (
   g.gdGraph,
 )
 
--- The report of `elaborateModules`' drive, for a test that reads it.
-export
-elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
-elaborateModulesReport inputs resolved =
-  match elaborateModulesWithReport inputs False None resolved
-    (_, report, _) => report
 -- #2548 (ARCH M3/Q2, DICT §6.2 T4): ONE ordered resolve pass over the whole graph,
 -- at quiescence.  Every module's goals are stamped after every module has been
 -- inferred, so a goal in an early module is decided against the final solution
@@ -2994,6 +2877,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 }
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateTracked" false) (mem "recordSchemeCallObligations" false) (mem "lookupSchemeObls" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
@@ -3015,7 +2899,8 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "directIn" false) (mem "namesWritten" false) (mem "nsAbstractData" false) (mem "useModId" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
+(DUse false (UseGroup ("frontend" "resolve_origins") ((mem "stampTyOrigins" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "nameTest" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
@@ -3034,7 +2919,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "recordObl" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
@@ -3071,8 +2956,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "coreOwnContexts" ((PVar "mctx")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "fst") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "snd") (EVar "kv"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (EVar "omEmpty")))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
-(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "resolved"))))
 (DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))
 (DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
 (DTypeSig false "setDictEligible" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
@@ -3339,8 +3222,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabDriveResult" ((PVar "g")) (ETuple (ETuple (ERecordCreate "ElabResult" ((fa "erCore" (EFieldAccess (EVar "g") "gdCore")) (fa "erModules" (EFieldAccess (EVar "g") "gdModules")) (fa "erPerModule" (EApp (EApp (EVar "map") (EVar "dropModSchemes")) (EFieldAccess (EVar "g") "gdPerMod"))) (fa "erResidual" (EFieldAccess (EVar "g") "gdResidual")) (fa "erEvidence" (EFieldAccess (EVar "g") "gdEvTable")) (fa "erDispositions" (EFieldAccess (EVar "g") "gdDispositions")) (fa "erFacts" (EApp (EApp (EVar "elabFactsOf") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdBinders"))))) (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))
-(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))
-(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
 (DTypeSig false "attachDrainFindings" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "attachDrainFindings" ((PList) (PVar "perMod")) (EVar "perMod"))
 (DFunDef false "attachDrainFindings" ((PVar "findings") (PVar "perMod")) (EBlock (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EBinOp "==" (EApp (EVar "fst") (EVar "pm")) (EFieldAccess (EVar "f") "dfModule")))) (EVar "perMod"))))) (EVar "findings"))) (DoExpr (EMatch (EVar "orphans") (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in module `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "dfModule"))) (ELit (LString "`, which has no diagnostics list: "))) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "erred") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EApp (EVar "isNonEmptyL") (EApp (EVar "modDiagErrs") (EVar "pm"))))) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EVar "erred") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EFieldAccess (EVar "f") "dfLive")))) (EVar "findings")) (EVar "findings"))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "pm")) (EApp (EApp (EVar "findingsOnto") (EVar "kept")) (EVar "pm")))) (EVar "perMod")))))
@@ -3352,6 +3233,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "preludeMarkFactsOf" ((PVar "coreDecls")) (ERecordCreate "PreludeMarkFacts" ((fa "pmfReturnPos" (EApp (EVar "returnPosMethodNames") (EVar "coreDecls"))) (fa "pmfMethodConstraints" (EApp (EVar "methodConstraintNames") (EVar "coreDecls"))) (fa "pmfArgDispatch" (EApp (EVar "argDispatchIndices") (EVar "coreDecls"))) (fa "pmfArgDispatchById" (EApp (EVar "argDispatchIndicesById") (EVar "coreDecls"))) (fa "pmfConstrainedNames" (EApp (EVar "constrainedSigNames") (EVar "coreDecls"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_scheme") ((mem "instantiateTracked" false) (mem "recordSchemeCallObligations" false) (mem "lookupSchemeObls" false))))
 (DUse false (UseGroup ("types" "invocation_basis") ((mem "invocationViewOf" false) (mem "seatInvocationView" false) (mem "captureModulesOf" false) (mem "invocationResolver" false) (mem "slotVariances" false) (mem "ctorsByHead" false) (mem "paramPolaritiesIn" false) (mem "frozenInvocationOps" false) (mem "completionInvocationViews" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "DataVis" true) (mem "Ty" true) (mem "EffParamTy" true) (mem "TyConOrigin" true) (mem "Ident" true) (mem "EvId" true) (mem "EvVal" true) (mem "EvEntry" true) (mem "Pat" true) (mem "Expr" true) (mem "Loc" true) (mem "Decl" true) (mem "UsePath" true) (mem "UseMember" true) (mem "mkIdent" false) (mem "useMemberOrigin" false) (mem "useMemberAlias" false) (mem "qualifiedLocal" false) (mem "TabKey" true) (mem "lookupTab" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Tyvar" true) (mem "normalize" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "VecObl" true) (mem "spineParts" false))))
@@ -3373,7 +3255,8 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "oracleAccEmpty" false) (mem "oracleAccExtend" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "directIn" false) (mem "namesWritten" false) (mem "nsAbstractData" false) (mem "useModId" false))))
 (DUse false (UseGroup ("types" "value_main") ((mem "inMainBinding" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "stampTyOrigins" false) (mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
+(DUse false (UseGroup ("frontend" "resolve_origins") ((mem "stampTyOrigins" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedPreludeKey" false) (mem "resolvedRuntime" false) (mem "resolvedCore" false) (mem "resolvedModules" false) (mem "resolvedRejectedModules" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omFromPairs" false) (mem "omFromNames" false) (mem "omMapValues" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "nameTest" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "take" false) (mem "last" false) (mem "zipWith" false))))
@@ -3392,7 +3275,7 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasOwnAt" false) (mem "aliasUniverseAt" false) (mem "ceLookupAt" false) (mem "ceRowMethodNames" false) (mem "ceRowRequired" false) (mem "declEnvModule" false) (mem "emptyDeclEnvAcc" false) (mem "funDefs" false) (mem "ieRowInst" false) (mem "ieRowMethodNames" false) (mem "ieRowOrd" false) (mem "ieRowsAll" false) (mem "ieRowTriple" false) (mem "ifaceNamedMethodRows" false) (mem "ifaceTabKey" false) (mem "instRefMid" false) (mem "instRefSeq" false) (mem "importerMethodRows" false) (mem "namesToSet" false) (mem "ordOfIndex" false) (mem "publicDataDecls" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "prependConflict" false) (mem "prependIncomparable" false) (mem "dropAmbiguity" false) (mem "stickyDiagsInPushOrder" false))))
 (DUse false (UseGroup ("types" "tc_scope") ((mem "importFormRows" false) (mem "memberAliasSpellings" false) (mem "qualifiedAliasSpellings" false) (mem "renameAliasedMethods" false) (mem "seedExplicitOverWild" false) (mem "seedFromBindings" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "instantiateTracked" false) (mem "lookupSchemeObls" false) (mem "recordObl" false) (mem "recordSchemeCallObligations" false) (mem "unify" false) (mem "closeScope" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "openScope" false) (mem "ambiguousImportTyvarId" false) (mem "enterLevel" false) (mem "exitLevel" false) (mem "freshVar" false) (mem "recordObl" false) (mem "unify" false) (mem "closeScope" false))))
 (DUse false (UseGroup ("types" "tc_decls_types") ((mem "populateEffectDomainsGraph" false))))
 (DUse false (UseGroup ("types" "tc_decls") ((mem "buildDeclEnvs" false) (mem "dataEnvFromDeclsGo" false) (mem "declEnvAccOf" false) (mem "declEnvModulesFrom" false) (mem "importerDefiners" false) (mem "noExportsSeen" false) (mem "privateModuleExports" false) (mem "publicModuleExports" false) (mem "siblingDepEnv" false) (mem "stampGraphDecls" false) (mem "tagModuleExports" false) (mem "withDeclParamKinds" false))))
 (DUse false (UseGroup ("types" "tc_foreign") ((mem "externDecls" false) (mem "addExternNames" false) (mem "ffiExternTypeRowsWith" false))))
@@ -3429,8 +3312,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "coreOwnContexts" ((PVar "mctx")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "kv")) (ETuple (EApp (EVar "fst") (EApp (EVar "fst") (EVar "kv"))) (EApp (EVar "snd") (EVar "kv"))))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "schemeObligationsRef") "value"))) (EVar "omEmpty")))
 (DTypeSig true "bindingGrantArity" (TyFun (TyCon "DriveOutputs") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Int")))))
 (DFunDef false "bindingGrantArity" ((PVar "o") PWild (PVar "sch")) (EIf (EFieldAccess (EVar "o") "doGrantsEnabled") (EApp (EVar "listLen") (EApp (EVar "grantOrder") (EVar "sch"))) (ELit (LInt 0))))
-(DTypeSig true "elaborateOne" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyApp (TyCon "List") (TyCon "Decl")))))
-(DFunDef false "elaborateOne" ((PVar "inputs") (PVar "resolved")) (EApp (EVar "fst") (EApp (EApp (EVar "elaborateOneFacts") (EVar "inputs")) (EVar "resolved"))))
 (DTypeSig true "elaborateOneFacts" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts")))))
 (DFunDef false "elaborateOneFacts" ((PVar "inputs") (PVar "resolved")) (EBlock (DoLet false false (PVar "elab") (EApp (EApp (EVar "elaborateModules") (EVar "inputs")) (EVar "resolved"))) (DoLet false false (PVar "coreD") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modules") (EFieldAccess (EVar "elab") "erModules")) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules"))) (EApp (EVar "factsOfElab") (EVar "elab"))))))
 (DTypeSig false "setDictEligible" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
@@ -3697,8 +3578,6 @@ preludeMarkFactsOf coreDecls = PreludeMarkFacts {
 (DFunDef false "elabTreesDrive" ((PVar "args")) (EApp (EVar "elabDriveResult") (EApp (EApp (EVar "driveGraphK") (EVar "GOutTrees")) (EVar "args"))))
 (DTypeSig false "elabDriveResult" (TyFun (TyCon "GraphDrive") (TyTuple (TyTuple (TyCon "ElabResult") (TyCon "TcReport") (TyCon "DriveOutputs")) (TyCon "GraphCtx"))))
 (DFunDef false "elabDriveResult" ((PVar "g")) (ETuple (ETuple (ERecordCreate "ElabResult" ((fa "erCore" (EFieldAccess (EVar "g") "gdCore")) (fa "erModules" (EFieldAccess (EVar "g") "gdModules")) (fa "erPerModule" (EApp (EApp (EMethodRef "map") (EVar "dropModSchemes")) (EFieldAccess (EVar "g") "gdPerMod"))) (fa "erResidual" (EFieldAccess (EVar "g") "gdResidual")) (fa "erEvidence" (EFieldAccess (EVar "g") "gdEvTable")) (fa "erDispositions" (EFieldAccess (EVar "g") "gdDispositions")) (fa "erFacts" (EApp (EApp (EVar "elabFactsOf") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdBinders"))))) (EFieldAccess (EVar "g") "gdReport") (EFieldAccess (EVar "g") "gdOutputs")) (EFieldAccess (EVar "g") "gdGraph")))
-(DTypeSig true "elaborateModulesReport" (TyFun (TyCon "DriveInputs") (TyFun (TyCon "ResolvedProgram") (TyCon "TcReport"))))
-(DFunDef false "elaborateModulesReport" ((PVar "inputs") (PVar "resolved")) (EMatch (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EVar "inputs")) (EVar "False")) (EVar "None")) (EVar "resolved")) (arm (PTuple PWild (PVar "report") PWild) () (EVar "report"))))
 (DTypeSig false "attachDrainFindings" (TyFun (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyFun (TyApp (TyCon "List") (TyCon "ModDiags")) (TyApp (TyCon "List") (TyCon "ModDiags")))))
 (DFunDef false "attachDrainFindings" ((PList) (PVar "perMod")) (EVar "perMod"))
 (DFunDef false "attachDrainFindings" ((PVar "findings") (PVar "perMod")) (EBlock (DoLet false false (PVar "orphans") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EBinOp "==" (EApp (EVar "fst") (EVar "pm")) (EFieldAccess (EVar "f") "dfModule")))) (EVar "perMod"))))) (EVar "findings"))) (DoExpr (EMatch (EVar "orphans") (arm (PList) () (ELit LUnit)) (arm (PCons (PVar "f") PWild) () (EApp (EVar "panic") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "evidence hole in module `")) (EApp (EVar "$core.display") (EFieldAccess (EVar "f") "dfModule"))) (ELit (LString "`, which has no diagnostics list: "))) (EApp (EVar "$core.display") (EApp (EVar "tcMsg") (EFieldAccess (EVar "f") "dfDiag")))) (ELit (LString ""))))))) (DoLet false false (PVar "erred") (EApp (EApp (EVar "anyList") (ELam ((PVar "pm")) (EApp (EVar "isNonEmptyL") (EApp (EVar "modDiagErrs") (EVar "pm"))))) (EVar "perMod"))) (DoLet false false (PVar "kept") (EIf (EVar "erred") (EApp (EApp (EVar "filterList") (ELam ((PVar "f")) (EApp (EVar "not") (EFieldAccess (EVar "f") "dfLive")))) (EVar "findings")) (EVar "findings"))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "pm")) (EApp (EApp (EVar "findingsOnto") (EVar "kept")) (EVar "pm")))) (EVar "perMod")))))

@@ -1,0 +1,69 @@
+addIfaceMethods : String -> List String -> Map String String -> Map String String
+asValueDuplicate : List String -> ResError -> ResError
+binderPlaces : Pat -> List (String, Option Loc)
+clauseArityErrors : String -> List (Int, Option Loc) -> List ResError
+contigGo : Int -> Map String Int -> List Decl -> List ResError
+contiguityErrors : List Decl -> List ResError
+dbName : ResError -> String
+declClauseArityErrors : Decl -> List ResError
+declLoc : Decl -> Option Loc
+dupClauseTail : Option Loc -> String -> Bool -> List FunClause -> List ResError
+dupSigGo : List Decl -> Map String (Option Loc) -> List ResError
+dupSigName : ResError -> String
+dupSigOf : Decl -> Option (String, Option Loc)
+dupSignatureErrors : List Decl -> List ResError
+dupValClause : Decl -> Option (String, Bool, Expr)
+dupValGo : Option String -> Bool -> List Decl -> List ResError
+dupValueBindingErrors : List Decl -> List ResError
+duplicateErrors : String -> List Decl -> List Decl -> List ResError
+dvbName : ResError -> String
+externSites : List Decl -> List (String, Option Loc)
+externWithBodyErrors : List String -> List Decl -> List ResError
+fieldBinderPlaces : RecPatField -> List (String, Option Loc)
+filterOutNamesIn : List String -> (ResError -> String) -> List ResError -> List ResError
+findDups : List String -> List String -> List String
+findDupsGo : Map String Unit -> List String -> List String
+firstClauseLoc : List FunClause -> Option Loc
+firstDeclaringIface : String -> List (String, List String) -> Option String
+funClauseArity : Option Loc -> FunClause -> (Int, Option Loc)
+hasNullaryClause : List FunClause -> Bool
+ifaceDefaultArityErrors : IfaceMethod -> List ResError
+ifaceMethodCollisions : List Decl -> List ResError
+ifaceMethodCollisionsGo : Map String String -> List (String, List (String, Option Loc)) -> List ResError
+ifaceMethodErrs : String -> Map String String -> List (String, Option Loc) -> List ResError
+implArityErrors : List ImplMethod -> List ResError
+implClauseArities : List ImplMethod -> Map String (List (Int, Option Loc))
+isTransparentDecl : Decl -> Bool
+letBindArityClauses : LetBind -> List (String, (Int, Option Loc))
+letBindDupErrors : Option Loc -> String -> List FunClause -> List ResError
+memberClauseErrors : String -> List (Int, Option Loc) -> List ResError
+methodSpan : Option Loc -> IfaceMethod -> (String, Option Loc)
+methodValueCollisions : NameScope -> List Decl -> List ResError
+namedLocs : (List Decl -> List String) -> List Decl -> List (String, Option Loc)
+orphanSigError : Map String Unit -> List String -> (String, Option Loc) -> List ResError
+orphanSignatureErrors : List Decl -> List ResError
+ownDups : String -> List (String, Option Loc) -> Map String Unit -> List ResError
+ownInterfaceMethodSpans : List Decl -> List (String, List (String, Option Loc))
+ownInterfaceMethods : List Decl -> List (String, List String)
+patGroupDupErrors : Option Loc -> String -> List Pat -> List ResError
+patsBindings : List Pat -> List String
+reopenedGroupErrors : List (String, Option Loc) -> List ResError
+repeatedBinders : Map String Unit -> List (String, Option Loc) -> List (String, Option Loc)
+repeatedSignatureErrors : List IfaceMethod -> List ResError
+reservedClashes : String -> List String -> List (String, Option Loc) -> List ResError
+sameMember : ImplMethod -> ImplMethod -> Bool
+sigEntryOf : Decl -> List (String, Option Loc)
+signedMember : IfaceMethod -> Option String
+siteOrBody : Loc -> Expr -> Option Loc
+splitFunctionGroupErrors : Option Loc -> List LetBind -> List ResError
+splitMemberErrors : Decl -> List ResError
+topArityClauses : Decl -> List (String, (Int, Option Loc))
+topArityEntries : String -> List (Int, Option Loc) -> List (String, (Int, Option Loc)) -> List Decl -> List ResError
+topArityGo : String -> List (Int, Option Loc) -> List Decl -> List ResError
+topClauseArityErrors : List Decl -> List ResError
+unreserved : List String -> List (String, Option Loc) -> List (String, Option Loc)
+unsignedDefaultErrors : String -> List IfaceMethod -> List ResError
+valueBindNames : List LetBind -> List String
+valueBinderNames : Decl -> List String
+valueDeclName : Decl -> List String
+whenL : Bool -> List a -> List a

@@ -5,7 +5,7 @@
 -- the one `--target` names.  Under a profile of another backend the program
 -- is linked with nothing, so the manifest names none, and a note says what a
 -- native build of the same file would link.
-import driver.build_cmd.{linkedLibraries}
+import driver.link_inputs.{linkedLibraries}
 import driver.link_libraries.{ForeignLib(..)}
 import tools.check_policy.{EntryAnalysis(..), LinkedLibrary(..), linkedRemarks}
 import types.target_profile.{

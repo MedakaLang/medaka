@@ -4,9 +4,9 @@
 -- at the others.
 
 import frontend.ast.{Loc(..)}
-import frontend.resolve.{
-  ResError(..), ppResError, resErrorHelp, resErrorLoc, resErrorName, startsUpper
-}
+import frontend.resolve_error.{ResError(..), resErrorLoc, resErrorName}
+import frontend.resolve_error_text.{ppResError, resErrorHelp}
+import frontend.resolve_suggest.{startsUpper}
 import support.ordmap.{omEmpty, omFromNames, omHasKey, omInsert, omLookup}
 import support.util.{allList, contains, joinWith, listLen, reverseL}
 import list.{sortOn, uniqueOn}

@@ -1,5 +1,5 @@
 # META
-source_lines=4744
+source_lines=3987
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_env: construction of `ImplEnv`, `ClassEnv`, `MethodEnv` and lookup in every declaration
@@ -22,11 +22,10 @@ stages=DESUGAR,MARK
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{
-  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, schemeIds,
-  tyAppSpine, tyVarNames
+  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, tyAppSpine,
+  tyVarNames
 }
 import types.tc_state.{
-  builtinCtors,
   emptyClassEnv,
   emptyDataEnv,
   emptyDeclEnvSeedAcc,
@@ -40,7 +39,7 @@ import frontend.ast.{
   Require(..), Super(..), TabKey(..), Ty(..), TyConOrigin(..), UseMember(..),
   UsePath(..), Variant(..), identOriginFold, identOriginOf, lookupTab,
   mapTyFull, mkIdent, orElseLoc, sameTyConHead, tabKeyEq, tabKeyName, tabKeyOf,
-  tyConBuiltin, variantFieldTys, useMemberLocal, useMemberOrigin
+  variantFieldTys, useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
 import types.effect_param_decode.{domainTop}
@@ -62,7 +61,6 @@ import types.tc_types.{
   ImplScope(..),
   ImplUniverse(..),
   InstRef(..),
-  KeyEntry(..),
   Kind(..),
   MethodEnv(..),
   MethodPredicateSlot(..),
@@ -144,10 +142,9 @@ import types.registry.{
   Registry, RegKey, regKeyNTab, regKeyOfTab, regKeyRender, regLookupK,
   SpellingPop, spInsert, spLookup
 }
-import types.route_key.{implRouteKeyWord}
 import types.solver_contract.{GoalOrigin(..)}
 
--- ── A-3.2b residual (#1512): the alias universe, sourced from stage K ──────
+-- ── the alias universe ────────────────────────────────────────────────────
 --
 -- A row is read at two conditions, the ordinal one through the one predicate
 -- (`declEnvVisibleAt`) and the own-row exclusion.  A reader's own aliases, public and
@@ -216,10 +213,6 @@ superLookup gctx ir =
     (row => (ceRowTyparams row, ceRowSupers row))
     (ceLookupGraph key gctx.declEnvsRef.value.deIfaces)
 
-export
-keyEntryIface : KeyEntry -> String
-keyEntryIface (KeyEntry _ _ _ _ ifn _ _ _) = ifn
-
 -- #1675: the `deAmbigValues` peer of `graphPubDefiners`.  A driver that never built an
 -- envelope (Flat / loader-less) reads the empty map and answers `[]`, so the ambiguity
 -- check FAILS OPEN there — the same discipline `memberDefinerRow`'s fallback takes for
@@ -268,58 +261,19 @@ rangedOver gctx l pat = pat && domainHasPatterns (dtopFor gctx l)
 -- decls, so a "current module" id would attribute every imported type to the
 -- importer).
 --
--- ── What changed, and what drains ─────────────────────────────────────────
--- Both tables are grown per-module across the WHOLE import graph and used to
--- be read by BARE NAME, so `lookupAssoc`'s first-match over a prepend meant
--- the module that registered last won for every importer, regardless of which
--- module's type was actually in scope at the use site.  Three tracked defects
--- were that one sentence: #1069 (a written row erased to its wrapped type,
--- silently, exit 0), #1090 (the same table rejecting a VALID signature with
--- T-EFFECT-KIND-MISMATCH — same collision, opposite symptom, selected by the
--- row's SPELLING at the use site, not by arity) and #1070's alias row (`v : T`
--- resolving to the wrong module's `Float`, wrong VALUE at run time, all three
--- engines agreeing).
+-- ── A miss is silent (`appFallback`) ──────────────────────────────────────
+-- A lookup misses for one of these heads, and none of them can be reported here:
+--   1. A builtin (`Int`, `List`, `Ref`, a tuple).  It has no declaration and so no row,
+--      and it is by far the most common.
+--   2. An alias looked up in `dataParamKindsRef`; T-ALIAS-ARITY judges its saturation.
+--   3. A name that resolve has already rejected.
+--   4. A head whose module declares no such type while another module does.  The key
+--      keeps the two apart, and answering with the other module's row would be wrong.
 --
--- ── MISS POLICY: a miss stays a silent `appFallback`.  Derivation ─────────
--- Every path that reaches `appFallback` (or the equivalent abstention at the
--- other readers) after this change, enumerated:
---   1. A BUILTIN HEAD.  `Int`/`Float`/`String`/`Char`/`Bool`/`Unit`/`List`/
---      `Ref`/`Array` and the tuple heads have NO declaration anywhere (checked
---      tree-wide, not assumed: no `data`/`newtype`/`type` declares any of those
---      names in `stdlib/`, `compiler/` or `sqlite/`), so they have no row in
---      either table and never had one.  This is the case the pre-existing
---      comment on `checkGradedImplHead` already names ("a builtin like `Int`,
---      whose kinds this compiler records nowhere").  It is COMMON and CORRECT.
---   2. an alias head looked up in `dataParamKindsRef` — an alias lives in the
---      other table, and its saturation is already policed by T-ALIAS-ARITY.
---   3. an arity mismatch (`listLen kinds /= listLen args`) — a guard the hot
---      readers apply AFTER the lookup; unchanged by this unit.
---   4. A name with no declaration at all, in a program resolve has already
---      rejected — errors accumulate here rather than exiting, so typecheck
---      still runs over the broken tree.
---   5. new with this unit: a head whose identity names a module that declares
---      no such type, while some OTHER module in the graph does.  That is
---      exactly #1069/#1090/#1070, and abstaining is the FIX, not a residual.
--- So "miss ⇒ hard diagnostic" is not available: case 1 alone would reject
--- every `x : List Int` ever written, and nothing at the read site can tell
--- case 1 from case 5 — the compiler records no kinds for builtins, which is
--- the very reason case 1 exists.  Cases 2–4 are equally legitimate.  A miss
--- therefore keeps doing what it does today.
--- Note what this does NOT say: the drains above do not come from the miss
--- policy, they come from the KEY.  Under bare-name keying #1069's lookup HIT
--- the wrong module's row; under identity keying it hits its own row.  Case 5
--- is the residue (a genuinely absent type), not the mechanism.
---
--- `TkBare` is not a fallback the graph path can reach. `tabKeyEq`
--- (`types/registry.mdk`) never equates a `TkIdent` with a `TkBare`, in either
--- direction, so an identity-bearing lookup can neither hit a bare row nor be hit by one
--- — re-creating the bug "with extra steps" is structurally excluded rather than avoided
--- by care.  What makes that safe rather than a new silent hole is that the two halves
--- cannot mix within one run: an occurrence acquires identity from the resolved graph's
--- module scope (`name_scope`, read through `ScopeAnswers`), whose every layer is
--- derived from declarations that the SAME pass stamps (own / imported / prelude), plus
--- a builtin layer whose names have no declarations (case 1 above).  So
--- "identity-bearing occurrence, unstamped declaration" has no producer.
+-- `tabKeyEq` never equates a `TkIdent` with a `TkBare`, so a lookup with an identity
+-- neither finds a bare row nor is found by one.  That loses nothing, because the two do
+-- not mix within a run: an occurrence takes its identity from a module scope
+-- (`name_scope`) whose layers come from declarations that the same pass stamps.
 export
 tyTabKey : TyConOrigin -> String -> TabKey
 tyTabKey o n = tabKeyOf NsType o n
@@ -340,10 +294,8 @@ tyTabKey o n = tabKeyOf NsType o n
 -- scope's interface namespace (`name_scope.namespaceBinding`), which maps an
 -- interface NAME to the module that DECLARED it (own rung, import rung).
 -- So both sides name the DECLARING module and the two meet — that agreement,
--- not the miss policy, is what makes this key work.  It is the same
--- per-population stamping-agreement argument A-2.3 wrote onto `tyTabKey`,
--- one namespace over; both layers are produced by `stampOneModule`
--- (`resolve.mdk`), in one function, so they cannot drift apart.
+-- not the miss policy, is what makes this key work.  One function, `stampOneModule`
+-- (`resolve.mdk`), produces both layers.
 -- ── MISS POLICY: a miss ABSTAINS.  Derivation ─────────────────────────────
 -- Both readers already abstain on a miss and this unit does not change that:
 --   * `implCompletenessMsgsOfMap`'s `None` arm is `[]` with the pre-existing
@@ -385,22 +337,10 @@ emptyDeclEnvAcc = DeclEnvAcc {
   daOwnerModules = omEmpty,
 }
 
--- the only way to build A ROW.  A-3.2b (#1512) added `demPubDecls`, which is a
--- MEMO of `demDecls` and must never disagree with it; a record literal at a second
--- site is exactly how the two would come to.  Every construction — the graph builder
--- above and the `CE`/`IE` doctest probes below — goes through here.
---
--- `demPubDecls` is the publicity conjunct of `declEnvVisibleTo`, evaluated ONCE per
--- module rather than per decl at every read.  It is a MEMO, not a filtered
--- population: `demDecls` still holds the row's decls unfiltered, which is what the
--- ruling's "K is the whole graph, visibility is a predicate at the READ" requires —
--- the two projections sit side by side and `declEnvRowVisible` picks between them.
---
--- `demKindEntries` is the SAME discipline for the THIRD projection A-3.2b slice 2
--- needed (see `kindPublicDataDecl`): a memo of the row's kind-public entries, not a
--- filtered population.  It is entries rather than decls because the read side wants
--- `(TabKey, List Kind)` pairs and the kind inference is pure — computing it here runs
--- it once per decl for the whole run instead of once per (decl, reading module).
+-- The only way to build a row, so that what it computes in advance agrees with
+-- `demDecls`, which holds every declaration of the module: `demPubDecls` is the public
+-- ones, and `demKindEntries` the kinds that a reader may see (`kindPublicDataDecl`), each
+-- worked out once for the run.  `declEnvRowVisible` picks which one a reader gets.
 -- They are the entries against no imported head: a reader that sees an imported
 -- head with a constructor parameter recomputes them (`declEnvRowKindEntries`).
 export
@@ -491,35 +431,16 @@ ordOfIndex mid index = match omLookup mid index
 -- Do NOT re-add: the live shape is a predicate applied at the READ
 -- (`declEnvVisibleTo` / `declEnvRowVisible` below), not a pre-filtered row list.
 
--- the second visibility predicate — A-3.2b (#1512), the interim rule RATIFIED by
--- the repo owner on that issue for K's declaration environments.  `DataEnv` keeps its
--- unfiltered whole-graph population (K is the whole graph, that is the point) and
--- visibility is applied HERE, at the READ, never open-coded at a read site — exactly
--- the discipline `declEnvVisibleAt` already imposes for the ordinal axis.
+-- The second visibility predicate.  `DataEnv` holds the whole graph, and what a reader may
+-- see is decided here, at the read.
 --
--- the two conjuncts must stay separable, and that is the whole reason this is one
--- function taking `entryIsPublic` rather than a widened `declEnvVisibleAt`:
---   * the ORDINAL conjunct reads `declEnvVisibleAt`, so it is LIVE: the name axis
---     keeps its ordinal body while instance candidacy is the env's scope.  The
---     MEASURED paragraph two down is why — this reader's own narrowing keeps the
---     two axes apart.  A unit that widens the name axis owns that delta with its
---     own fixtures.
---   * the PUBLICITY conjunct is NOT transitional either — it is the language's
---     export semantics, and under the target it MIGRATES TO R (§3 row L7), it does
---     not vanish.
--- The factoring is still what keeps the two answerable separately, and that is now
--- a permanent property rather than a deletion-safety measure: the two
--- `declEnvRowVisible` arms below read "own row ⇒ every decl, any other row ⇒ its
--- public projection", which is what R inherits, and neither conjunct can be widened
--- by editing the other.
+-- It is one function of [entryIsPublic] and the ordinals, so that its two conditions can
+-- be told apart: the ordinal one is `declEnvVisibleAt`'s, and publicity is the language's
+-- export semantics.
 --
--- WHY A predicate is needed at all (MEASURED on this tree, not argued): an unfiltered
--- whole-graph population used as the field-owner source turns a program that compiles
--- into `T-AMBIGUOUS-FIELD`, because a PRIVATE record in an unrelated module starts
--- voting in `resolveFieldByOwners`' ambiguity test.  That is a silent acceptance
--- NARROWING — false rejects on legal programs — and §5 R2's two enumerated exceptions
--- are both WIDENINGS carried by a could-not-pass-before fixture.  A narrowing cannot
--- meet that bar.
+-- Without it, a private record of an unrelated module would take part in
+-- `resolveFieldByOwners`' ambiguity test and refuse a valid program with
+-- T-AMBIGUOUS-FIELD.
 export
 declEnvVisibleTo : Int -> Int -> Bool -> Bool
 declEnvVisibleTo cur entryOrd entryIsPublic =
@@ -556,15 +477,6 @@ declEnvRowVisible cur m
 -- > declEnvVisibleTo 1 1 False
 -- True
 
--- the population half: `kindHeadOf` mirrors `registerData`/`registerVariants` ARM FOR
--- ARM.  `registerData` unwraps `DAttrib`, so this mirror unwraps with it.  Keeping the
--- mirror is the whole discipline here: the moment the two disagree, an attributed decl
--- means one thing where it is declared and another to an importer.  These are the
--- entries against no imported head (`declKindEntriesIn`).
-export
-declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
-declEnvKindEntries gctx decls = declKindEntriesIn gctx [] decls
-
 -- Reuse the largest completed direct dependency, then walk only the edges
 -- outside its closure. Unioning every dependency can repeatedly copy two
 -- large overlapping sets when the imports name successive levels of a chain.
@@ -588,7 +500,6 @@ declEnvImportClosure edges rows mid seed =
     None => seed
   declEnvReachFrom edges [mid] initial
 
-export
 declEnvReachFrom : OrdMap (List String) ->
   List String ->
   OrdMap Unit ->
@@ -618,20 +529,9 @@ moduleReaches reach from to = match omLookup from reach
 declEnvDirectImports : OrdMap (List String) -> String -> List String
 declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 
--- the blank line above is load-BEARING — do not close the gap.  A doctest's
--- EXPECTED OUTPUT runs to the end of the contiguous comment run, so without it
--- this banner is absorbed into A-3.2a's last doctest's expected value and that
--- doctest FAILS with `expected: True / actual: True` plus this text spliced in.
--- MEASURED when A-3.2a and A-3.4 first met in one tree: 13/14, and neither PR
--- could have seen it alone — no conflict marker, two adjacent comment blocks,
--- each correct in isolation.
 -- ═══ THE `IE` REGISTRY — IE-BLOCK-BEGIN ════════════════════════════
--- the two banner lines bounding this block are read by A GATE.  Check 4
--- of `test/registry_keying_ratchet.sh` (which runs inside
--- `test/typecheck_compiler_source.sh`, inside the required soundness job)
--- extracts exactly the text between them and FAILS if the extraction is EMPTY —
--- so renaming or deleting either banner is loud, never a green that examined
--- nothing.  Do not reword them without editing that check.
+-- `test/registry_keying_ratchet.sh` reads the text between the two banner lines of this
+-- block and fails when there is none, so they keep their wording.
 --
 -- what this is.  Stage K's `IE`: one registry answering "what impls exist".  It
 -- is built once, for the whole graph, inside `buildDeclEnvs`, and read through a
@@ -639,24 +539,15 @@ declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 -- transitive imports (DICT-SEMANTICS §8 I5; `ieScopedFor`, `scopeRows`).  The
 -- name tables keep the ordinal prefix of `declEnvVisibleAt`; no `IE` read uses it.
 --
--- THE CONSTRAINT (§9.3), mechanically enforced by check 4 ABOVE.  `IE` is
--- keyed by IMPL IDENTITY.  An interface's default-method arm is a property of the
--- INTERFACE declaration (`CE`, A-3a) and the emit-side method/default *word*
--- namespace belongs to B-2 (#1113).  NO `IE` key component may be A METHOD NAME:
--- a `(method, tag)`-keyed default registry here would rebuild #1265 in the new
--- substrate, since that pair is exactly the key #1265 is the first-match over.
--- A method name enters an `IE` row only as PAYLOAD (the row's method list).
+-- The rows are keyed by the identity of the impl, and no key component may be a method
+-- name: that ratchet refuses one.  Two interfaces may share a method name, so a table
+-- keyed by it would answer with the first match.  A method name is payload only.
 --
--- `IE` is read, and it decides acceptance: "the registry exists" and "the registry
--- answers" are the two halves the arc's progress metric separates.
--- The Module arm's obligation universe — the table `checkCallObligationsU` asks
+-- The obligation universe — the table `checkCallObligationsU` asks
 -- "does an impl exist for this goal", i.e. the table behind every `No impl of X
 -- for Y` on the multi-module path — is a view of the module's scoped `IE`
 -- (`ieUniverse`); no separate accumulator holds it.
 --
--- what is still not read: the row's `InstRef` and method list, both payload for
--- A-3.7 (coherence) and B-2. The standalone decl-list helpers still build their own
--- `buildImplUniverse` over its whole program — that shim retires at E-4, not here.
 
 export
 instRefMid : InstRef -> String
@@ -682,8 +573,8 @@ export
 ieRowIface : ImplRow -> IfaceRef
 ieRowIface (ImplRow _ _ ir _ _ _ _) = ir
 
--- The impl's own explicit/synthesized method table (§1112 A-3's disposition
--- producer reads this to decide `Supplied` vs `InheritedDefault` per slot).
+-- The impl's methods, written and synthesized: they decide `Supplied` against
+-- `InheritedDefault` for each slot.
 export
 ieRowMethodNames : ImplRow -> List String
 ieRowMethodNames (ImplRow _ _ _ _ _ ms _) = ms
@@ -834,50 +725,28 @@ ieIndexRows rows = go (reverseL rows) emptyImplEnv
     go [] env = env
     go (r :: rest) env = go rest (ieFileRow r env)
 
--- ── ARCH B-2.1-a3 (Stage B sprint): the one once-PER-row filing seam ──────────
--- EVERY PER-row index goes here, and the reason is A CORRECTNESS CONSTRAINT,
--- NOT TIDINESS.  `ieInsertRowAt` below is entered ONCE PER `oblIfaceKeys`
--- ELEMENT — i.e. TWICE for every row whose interface carries an origin, which is
--- every row but an `OriginUnresolved` one (`oblIfaceKeys`: identity key + bare
--- compatibility leg).  An index keyed by anything OTHER than the interface, filed
--- there, DOUBLE-FILES: the bucket inflates, and every count, `min⊑` and
--- declaration-order merge taken over it is silently wrong.  That is why
--- `ieByHead` — keyed by HEAD, ACROSS interfaces — is filed here and not there.
--- The doctests at `ieHeadProbeEnv` assert exactly-once and are fail-capable in
--- that direction (a filing moved into `ieInsertRowAt` doubles their expected
--- lists).
+-- ── filing one row ────────────────────────────────────────────────────────
+-- Every index that takes a row once is filed here.  `ieInsertRowAt` runs once for each
+-- key of `oblIfaceKeys`, which is twice for a row whose interface has an origin, so an
+-- index filed there that is not keyed by the interface would hold such a row twice.
 --
--- Both paths, Module (`ieAddRows`) and Flat (`buildFlatImplEnv`), index through
--- `ieIndexRows`, so an index added here reaches both; `ieAddRows` also merges each
--- index it names.
+-- An index added here must also be named in `ieAddRows`, which merges each index.
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
 ieFileRow (r@(ImplRow _ _ ir _ _ _ _)) env =
   ieInsertRowKeys (oblIfaceKeys ir) r (ieFileRowByHead r env)
 
 -- The HEAD-keyed, interface-BLIND index: every row filed under its receiver head's
--- bucket, or the headless bucket for a fully-general `impl C a`.  This is
--- `KeyBuckets`' OWN partition over
--- `IE`'s rows, and the key is minted by the SAME `headBucketKey` both tables now
--- share, so the two cannot drift in keying — only in population, which is the
--- whole point: `KeyBuckets` reaches its reader as a TOPOLOGICAL PREFIX
--- (a stamped per-prefix table), while this holds the whole graph's rows and is scoped
--- at the read (`ieHeadRows`).
+-- bucket, or the headless bucket for a fully-general `impl C a`.  It
+-- holds the whole graph's rows and is scoped at the read (`ieHeadRows`).
 --
--- why an index at all, measured: the method-keyed selection leg
--- is *the checker's
--- hottest selector*, and answering it graph-globally by SCANNING `ieRows` cost
--- `check-self` 21.5 s -> 25.1 s (+17%) — an O(rows) scan per goal, the exact
--- `List`-as-a-map shape `compiler/AGENTS.md` forbids (RUN-B-023,
--- which is why this bite exists and precedes the repoint).
+-- It is an index because the method-keyed selection is the checker's hottest selector:
+-- a scan of `ieRows` for each goal cost `check-self` 17%.
 --
--- ASCENDING BY `instRefSeq`, by construction, and that is load-BEARING.
+-- Every bucket ascends by `instRefSeq`, which `mergeByDeclOrder` needs:
 -- `buildImplEnvGo` threads one whole-graph `seq` across modules in ordinal order,
 -- `ieIndexRows` keeps each module's order and `mregAppendAll` puts it after the
--- earlier modules' — so every bucket is in graph-global forward declaration order.  That is `mergeByDeclIdx`'s documented ascending precondition,
--- which a per-prefix key-bucket table would violate (its numbering restarts at 0 per
--- module, so its indices duplicate and each module's slice is prepended), and it is
--- the property RUN-B-007's declaration-index ruling rests on.  It holds after every
--- `ieAddRows`, not only once the build is finished.
+-- earlier modules'.  It holds after every `ieAddRows`, not only once the build is
+-- finished.
 ieFileRowByHead : ImplRow -> ImplEnv -> ImplEnv
 ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
   let key = headBucketKey (univReceiverTag tys)
@@ -893,12 +762,11 @@ ieFileRowByHead (r@(ImplRow _ _ _ tys reqs _ _)) env =
 -- THE `IE` HEAD-bucket read accessor.  Goal side and impl side project through the SAME `headBucketKey`,
 -- so a lookup cannot silently miss the bucket its rows were filed under (which is
 -- what `dispHeadTab`'s derivation is about).  Returns the rows ASCENDING by
--- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclIdx` depends
+-- `instRefSeq` — see `ieFileRowByHead`; a consumer feeding `mergeByDeclOrder` depends
 -- on that and must not re-order them.
 --
 -- The rows are scoped to the env's module (`scopeRows`); a reader never sees a row
 -- outside the scope by going through this accessor.
-export
 ieHeadRows : Option HeadKey -> ImplEnv -> List ImplRow
 ieHeadRows hd env =
   scopeRows env.ieScope (mregLookupK (headBucketKey hd) env.ieByHead)
@@ -1310,9 +1178,7 @@ ieRowsRequiring env = scopeRows env.ieScope env.ieRequiring
 
 -- `ieRowOrd r == cur`, NOT `declEnvVisibleAt cur (ieRowOrd r)`.  The latter is the
 -- ordinal PREFIX — every earlier module too — which is a different set and the wrong
--- one for a per-module sweep; it would also hand `declEnvVisibleAt` another reader,
--- which A-3.6 (#1558) is counting.  `ceRowsOwnedBy` writes `== cur` for the identical
--- reason; keep the two spellings the same.
+-- one for a per-module sweep.
 export
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
@@ -1562,25 +1428,12 @@ ceLookupAt key cur env = do
 ceLookupGraph : RegKey -> ClassEnv -> Option CeRow
 ceLookupGraph key env = regLookupK key env.ceByKey
 
--- ── the ROW-SET reads, and why there are exactly two ─────────
--- `ceLookupAt` above answers "what does interface I mean here"; the two
--- relocated SCANS (W1 acyclicity, phantom methods) instead need a POPULATION,
--- and they need two DIFFERENT ones.  Both go through `declEnvVisibleAt` — the
--- name-axis ordinal predicate, per A-3.1's routing rule.  This used to end "so
--- A-3.6 still has a single body to delete"; A-3.6 (#1558) split the predicate
--- instead, and `CE` stayed on this one.  The routing rule is what survived and it
--- is why the split cost nothing here.
---
--- the two are not interchangeable, and picking the wrong one is a silent
--- widening rather than a loud one.  `ceRowsVisibleAt` is the reading module's
--- whole PREFIX (prelude + every earlier module + itself) — the population
--- `checkInterfaceCycles` needs.
--- `ceRowsOwnedBy` is the reading module ALONE — it reproduces what
--- `checkPhantomMethods` is handed today (`prog` on the Module arm, the
--- driver-staged USER decls on Flat).  Feeding the prefix to phantom-methods
--- would re-report every imported interface's phantom method once per importing
--- module; feeding own-only to the cycle scan would drop a cycle that closes
--- through an imported superinterface.
+-- ── the two reads of a set of rows ────────────────────────────────────────
+-- `ceRowsVisibleAt` gives the rows of the prelude, of every earlier module and of the
+-- reader: what `checkInterfaceCycles` needs, since a cycle may close through an imported
+-- superinterface.  `ceRowsOwnedBy` gives the reader's own: what `checkPhantomMethods`
+-- needs, since the wider set would report an imported interface's phantom method once
+-- for each importing module.
 export
 ceRowsVisibleAt : Int -> ClassEnv -> List CeRow
 ceRowsVisibleAt cur env =
@@ -1605,13 +1458,8 @@ ceSlotKindsAt key cur i env = do
 -- ordinal — the one source of required-method names for impl completeness; no
 -- registry lookup or bare first-match scan stands beside it.
 --
--- it must go through `ceLookupAt`, NOT `regLookupK … env.ceByKey`.  A second
--- open-coded path to `ceByKey` would bypass `declEnvVisibleAt` and silently widen
--- the `CE` axis.  This said "perform A-3.6's widening early, and A-3.6 depends on
--- there being exactly ONE ordinal predicate to split".  A-3.6 (#1558) has landed and
--- split the predicate; `CE` was NOT the axis it flipped, so the hazard is now an
--- unlicensed widening with no unit behind it at all.  `ceLookupAt`'s own header
--- states the rule.
+-- It goes through `ceLookupAt`: a read of `ceByKey` of its own would skip
+-- `declEnvVisibleAt` and see interfaces of later modules.
 --
 -- MISS POLICY, and it is the unit's primary hazard: `None` means "no interface of
 -- that IDENTITY is visible here", and `implCompletenessMsgsOfMap`'s `None` arm is `[]`
@@ -2084,17 +1932,13 @@ originMethodName : ModuleCtx -> String -> String
 originMethodName mctx name =
   optionOr name (niLookup name mctx.mcCells.aliasMethodOriginsRef.value)
 
--- One `methodIfaceHere`, not two.  Leg 1 (this reader) and Leg 3
--- (`ieImplExistsForHead`) both need "which declaration does this module admit for
--- [name]", and they must get it from the SAME read — S2-DECL (b) is precisely the rule
--- that both halves come from one declaration, so two near-duplicate readers of
--- `methodEntryHere` would be the defect wearing the fix's clothes.  The definition
--- lives with `MethodEnv`; this site consumes it.
+-- [name]'s dispatch index in the declaration of the interface given, which the caller
+-- reads from `methodIfaceHere`: S2-DECL (b) takes the receiver position and the
+-- interface from one declaration.
 --
--- `sameTyConHead`, not a bare `irName` compare: this is a LOOKUP, where a false HIT is a wrong dispatch index (silent
--- wrongness) and a false MISS routes the call site to the standalone instead of falling back
--- to a bare-name answer — see `:9088-9101` for why that is a routing change, not a
--- free miss.
+-- `sameTyConHead`, not a bare `irName` compare: this is a lookup, where a false hit is
+-- a wrong dispatch index (silent wrongness) and a false miss routes the call site to
+-- the standalone.
 export
 lookupIdxById : IfaceRef ->
   String ->
@@ -2258,7 +2102,6 @@ public export data KindReads = KindReads {
 -- the kind built from theirs (`argKindOf`), so `f Option` fixes
 -- `f : (Type -> Type) -> Type`; and its arguments sit at the parameter kinds
 -- its known kind gives (`varSlots`), so `f h` then fixes `h : Type -> Type`.
-export
 kindUses : KindReads ->
   List (String, Kind) ->
   Option Kind ->
@@ -2477,8 +2320,13 @@ kindHasArrow _ = False
 -- One kind-bearing head of a declaration list: its key, whether its kinds
 -- leave the module (`kindPublicDataDecl`), its parameters with their declared
 -- kinds (`None` where unannotated), and every type its body writes.
-data KindHead =
-  KindHead TabKey Bool (List String) (List (Option Kind)) (List Ty)
+data KindHead = KindHead {
+  khKey : TabKey,
+  khPublic : Bool,
+  khParams : List String,
+  khDeclared : List (Option Kind),
+  khUses : List Ty,
+}
 
 -- One entry per declaration of [ds], `None` for one that declares no head.
 kindHeadsOf : GraphCtx -> List Decl -> List (Option KindHead)
@@ -2488,21 +2336,20 @@ kindHeadsOf gctx ds = map (d => kindHeadOf gctx (kindPublicDataDecl d) d) ds
 kindHeadOf : GraphCtx -> Bool -> Decl -> Option KindHead
 kindHeadOf gctx pub x0 = go x0
   where
+    head o n ps ks uses = Some KindHead {
+      khKey = tyTabKey o n,
+      khPublic = pub,
+      khParams = ps,
+      khDeclared = declaredParamKinds gctx ps ks,
+      khUses = uses,
+    }
     go (DAttrib _ d) = go d
     go (DData { dataName = n, dataParams = ps, dataParamKinds = ks, dataCtors = vs, dataOrigin = o }) =
-      Some
-        (KindHead
-          (tyTabKey o n)
-          pub
-          ps
-          (declaredParamKinds gctx ps ks)
-          (flatMap variantFieldTys vs))
+      head o n ps ks (flatMap variantFieldTys vs)
     go (DNewtype { newtypeName = n, newtypeParams = ps, newtypeParamKinds = ks, newtypeFieldTy = fty, newtypeOrigin = o }) =
-      Some
-        (KindHead (tyTabKey o n) pub ps (declaredParamKinds gctx ps ks) [fty])
+      head o n ps ks [fty]
     go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o }) =
-      Some
-        (KindHead (tyTabKey o n) pub ps (declaredParamKinds gctx ps ks) [rhs])
+      head o n ps ks [rhs]
     go _ = None
 
 declaredParamKinds : GraphCtx ->
@@ -2571,11 +2418,7 @@ declKindsReadKnown gctx ds = kindHeadsPassHeads (kindHeadsOf gctx ds)
 
 kindHeadsPassHeads : List (Option KindHead) -> Bool
 kindHeadsPassHeads heads =
-  anyList
-    (h => match h
-      Some (KindHead _ _ _ _ uses) => anyList passesHead uses
-      None => False)
-    heads
+  anyList (h => anyList passesHead h.khUses) (somes heads)
 
 -- Whether [ty] passes a head to a variable (`f Option`), the one use whose
 -- kind reads the head's own (`argKindOf`).
@@ -2600,14 +2443,13 @@ passesHeadIn (TyQual t _ _) = passesHead t
 passesHeadIn _ = False
 
 kindHeadStart : KindHead -> (TabKey, List Kind)
-kindHeadStart (KindHead key _ _ declared _) =
-  (key, map (optionOr KType) declared)
+kindHeadStart h = (h.khKey, map (optionOr KType) h.khDeclared)
 
 withPublicity : List (Option KindHead) ->
   List (Option (TabKey, List Kind)) ->
   List (Option (Bool, (TabKey, List Kind)))
-withPublicity ((Some (KindHead _ pub _ _ _)) :: hs) ((Some e) :: es) =
-  Some (pub, e) :: withPublicity hs es
+withPublicity ((Some h) :: hs) ((Some e) :: es) =
+  Some (h.khPublic, e) :: withPublicity hs es
 withPublicity (_ :: hs) (_ :: es) = None :: withPublicity hs es
 withPublicity _ _ = []
 
@@ -2636,30 +2478,25 @@ kindsFixpoint arrows others heads fuel0 cur0 = go fuel0 cur0
 
 kindHeadInfers : Option KindHead -> Bool
 kindHeadInfers None = False
-kindHeadInfers (Some (KindHead _ _ _ declared _)) = anyList isNone declared
+kindHeadInfers (Some h) = anyList isNone h.khDeclared
 
 -- A head whose parameters are all declared has nothing to infer.
 kindHeadRound : KindReads -> KindHead -> (TabKey, List Kind)
-kindHeadRound reads (KindHead key _ ps declared uses) =
-  if anyList isNone declared then
-    (key, paramKindsFrom (kindEvidence reads ps declared uses) ps declared)
-  else
-    (key, paramKindsFrom [] ps declared)
+kindHeadRound reads h =
+  let evidence =
+    if anyList isNone h.khDeclared then kindEvidence reads h else []
+  (h.khKey, paramKindsFrom evidence h.khParams h.khDeclared)
 
 -- The constructor kinds the uses of a head's parameters fix, its declared
 -- kinds known.
-kindEvidence : KindReads ->
-  List String ->
-  List (Option Kind) ->
-  List Ty ->
-  List (String, Kind)
-kindEvidence reads ps declared uses =
+kindEvidence : KindReads -> KindHead -> List (String, Kind)
+kindEvidence reads h =
   filterList
     (e => kindHasArrow (snd e))
     (varKindsOf
       reads
-      (declaredPairs ps declared)
-      (map (t => (Some KType, t)) uses))
+      (declaredPairs h.khParams h.khDeclared)
+      (map (t => (Some KType, t)) h.khUses))
 
 declaredPairs : List String -> List (Option Kind) -> List (String, Kind)
 declaredPairs (p :: ps) ((Some k) :: ds) = (p, k) :: declaredPairs ps ds
@@ -2680,7 +2517,6 @@ headKindsIn index o n = match tabNameLookup index (tyTabKey o n)
 -- A builtin head's parameter kinds: a tuple takes a `Type` per component,
 -- `List`, `Ref` and `Array` take one, and every other primitive none.  A head
 -- the language provides carries `OriginBuiltin`, and only such a head does.
-export
 builtinParamKinds : TyConOrigin -> String -> Option (List Kind)
 builtinParamKinds OriginBuiltin n
   | contains n ["List", "Ref", "Array"] = Some [KType]
@@ -2814,45 +2650,16 @@ kindIsIndex (KRow | KAuth _ _) = True
 kindIsIndex (KType | KArrow _ _) = False
 
 -- ── the slot key shape ──────────
--- Stage K's `CE` keys a slot as an (identity, slot) pair: `ceRowKey` is
--- `regKeyOfTab (ifaceTabKey o name)` and the slot is supplied POSITIONALLY by
--- `ceRowParamKinds`, so there is no composite key to mint.  The derivation
--- below is why `declGradedScope` carries its scope as an argument.
+-- `CE` finds an interface's row by `ceRowKey`, and a slot's kinds by its position in the
+-- row (`ceRowParamKinds`).
 --
--- ONE key shape: the interface's IDENTITY plus the slot ORDINAL
--- (`regKeyTabAt (ifaceTabKey o iface) i`).  It was the bare string
--- `"\{iface}@\{i}"` until this unit, which is #1257: an ordinary interface and a
--- graded one, same bare name, unrelated modules, one shared key.
--- the slot is an ordinal and stays one.  It is deliberately NOT spliced into the
--- identity's name field — `"Same@0"` is not the name of anything, and putting it
--- there re-creates a bare-string composite inside the very identity that exists to
--- remove one (see `RegKey`'s doc-comment in `types/registry.mdk`).
--- An earlier cut of #822 ALSO stored the bare typaram NAME, so that the
--- elaboration seams — which see a `TyVar h` spine head carrying no interface
--- context — could look it up.  That was an S0: `rowArgNames`/`fromAstTypeE` are the
--- GENERAL signature elaborators (sigToSchemeTvs, astTypeFreshTbl), not an
--- interface-method-only seam, so a program-global `f ↦ [KRow, KType]` was adopted by
--- every unrelated `f a b` in the program — a plain top-level signature
--- (`bad : f Int a -> f String a` type-checked, both arguments erased to `<>` by
--- rowArgOf's catch-all), every OTHER module through the data universe (which is not
--- import-scoped), and the prelude itself (arity-1 `[KRow]` collides with `Mappable`/
--- `Applicative`/`Thenable`/`Foldable`, turning one clean diagnostic into 45
--- mislocated ones).  Poisoning could not save it: an interface-local type-parameter
--- name is simply not a program-global key.  The scope now travels as an explicit
--- argument instead — see declGradedScope and rowArgNamesIn.
--- (`o` is the DECLARATION's identity — `DInterface.ifaceOrigin`, threaded from
--- `registerData`'s record pattern.  Same source, same reason, as
--- `recordParamKinds`' `dataOrigin`: it must not come from ambient state, because
--- `registerAllData` also runs over OTHER modules' decls.)
--- The scope derived straight from the declaration being elaborated, from the
--- kinds its parameters declare (`declaredSlotKinds`).  No name, no table, no
--- lookup — structurally unforgeable.
--- EFFECTS-SEMANTICS §6.3 / §6.8: the graded scope is now DECLARED — an
--- interface parameter is graded iff its head writes an arrow kind with an
--- `Effect` or an `Authority` in it (`(f : Effect -> Type -> Type)`).  The co-occurrence inference
--- (`ifaceParamKindsOf`) is retired as a SOURCE of kinds and survives only as
--- the evidence `checkDeclaredKinds` uses to tell the author which parameter
--- needed the annotation.  [anns] is positional with [typarams].
+-- A type parameter's name is no key: `rowArgNames`/`fromAstTypeE` elaborate every
+-- signature, so a table from `f` to its kinds would be read by every unrelated `f a b` of
+-- the program.  The scope is therefore an argument (`rowArgNamesIn`), and it comes from
+-- the declaration being elaborated.  An interface parameter is graded iff its head writes
+-- an arrow kind with an `Effect` or an `Authority` in it
+-- (`(f : Effect -> Type -> Type)`, EFFECTS-SEMANTICS §6.3, §6.8).  [anns] is positional
+-- with the parameters.
 export
 declGradedScope : GraphCtx ->
   List String ->
@@ -3032,14 +2839,12 @@ constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
       n :: _ => [n]
       [] => []
 
--- the shared retest, and it is spelling-KEYED THROUGH `dispHeadTab` ON PURPOSE —
--- it must be the same projection the bucketing applies, never A STRONGER ONE.
--- Every head comparison in this file bottoms out here (`headTabEq`
--- and `ieImplExistsForHeadGo`), and the buckets they scan are filed by `ieFileRowByHead` =
--- `regKeyRender (regKeyOfTab (dispHeadTab …))`.  So a retest that compared `HeadKey`s
--- STRUCTURALLY (`hd == Some hk`, which `deriving Eq` makes an IDENTITY comparison)
--- would be strictly stronger than the bucket it is scanning, and would answer False
--- wherever the two sides' ORIGINS differ.
+-- The retest a scan of one head bucket owes, spelling-keyed through `dispHeadTab` on
+-- purpose: it must be the projection the bucketing applies, never a stronger one.  The
+-- buckets are filed by `ieFileRowByHead` = `regKeyRender (regKeyOfTab (dispHeadTab …))`,
+-- so a retest that compared `HeadKey`s structurally (`hd == goal`, which `deriving Eq`
+-- makes an identity comparison) would be stronger than the bucket it is scanning, and
+-- would answer False wherever the two sides' origins differ.
 --
 -- That is the normal case, not a corner.  Neither projection GUARANTEES an
 -- identity — both bottom out in `tabKeyOf`, which answers `TkBare` for an
@@ -3060,96 +2865,17 @@ constraintSlotDispatchVar typarams (Constraint { constraintArgs = args }) =
 -- goal side is neither SUPPLIED nor CANONICAL until the follow-on semantics
 -- unit — which is why this site belongs IN that ledger and not outside it.
 -- Corpus: `test/shadow_fixtures/i11_importer_extern_receiver`.
--- This derivation lives on the primitive every retest shares; `headTabOf` and
--- `ieImplExistsForHeadGo` cite it from here.
+-- `dispHeadTab`'s ledger has the enrolment rule.
 --
--- `None` is a headless (fully-general) entry, which lives in the headless
--- bucket and so cannot be reached from a `Some hk` head lookup at all; False
--- is both the unreachable answer and the pre-A-2.2b one (`noneHeadTag` never
--- equalled a projected head name).
-headTabIs : Option HeadKey -> TabKey -> Bool
-headTabIs (Some hk) goal = dispHeadTab hk == goal
-headTabIs None _ = False
-
--- `headTabIs` widened to a goal that may itself be HEADLESS, for the counting
--- scans whose goal is an `Option HeadKey` rather than the bare `HeadKey` an existence test has.
--- Same rule, same reason: both sides go through `dispHeadTab`, so the retest is
--- exactly the partition the entries were filed under and never a stronger one
--- (see the note on `headTabIs` for what a stronger one costs, and
--- `dispHeadTab`'s ledger for the enrolment rule).
---
--- The headless arm answers True on purpose: the headless bucket's every entry
--- carries `None`, and pre-A-2.2b this was the literal
--- `"__none__" == "__none__"` those entries were filed under.  The mixed arms are
--- False, which is likewise what a name-vs-`noneHeadTag` compare answered — minus
--- the forgery, since a head that SPELLS `__none__` can no longer reach the
--- headless bucket at all (`headBucketKey`).
+-- Two headless sides are equal: every entry of the headless bucket carries `None`.
 headTabEq : Option HeadKey -> Option TabKey -> Bool
-headTabEq hd (Some goal) = headTabIs hd goal
-headTabEq None None = True
-headTabEq (Some _) None = False
+headTabEq hd goal = headTabOf hd == goal
 
--- the goal-side projection, hoisted OUT of the scans above: Medaka is strict, so
+-- the goal-side projection, hoisted out of the scans: Medaka is strict, so
 -- projecting inside the per-entry arm would rebuild the same `TabKey` once per
 -- entry in the bucket.
 headTabOf : Option HeadKey -> Option TabKey
-headTabOf None = None
-headTabOf (Some hk) = Some (dispHeadTab hk)
-
--- #2188: the SAME query with the admitted declaration supplied by the CALLER rather than
--- projected from the single-winner table.  The one caller that supplies it is the
--- admitted-set cardinality decision (`checkAdmittedOccObls`), which must ask the query
--- once per admitted declaration — `methodIfaceHere` cannot express that, because it is a
--- cardinality-1 projection by construction.  The body is `ieImplExistsForHead`'s former
--- body verbatim; the three existence READS above are unchanged and still route through
--- the single-argument spelling, so no read has been split off from the set.
-export
-ieImplExistsForHeadOf : ModuleCtx ->
-  ImplEnv ->
-  String ->
-  HeadKey ->
-  Option (List IfaceRef) ->
-  Bool
--- #1386: a row's method set is keyed by the method's own DECLARED name, so an
--- alias-qualified occurrence is resolved to its origin here — once per query, beside
--- the admitted declaration, never inside the row scan.
-ieImplExistsForHeadOf mctx env name hk admitted =
-  ieImplExistsForHeadGo
-    mctx.mcGraph
-    (ieHeadRows (Some hk) env)
-    (originMethodName mctx name)
-    (dispHeadTab hk)
-    admitted
-
--- STILL SPELLING-KEYED, THROUGH `dispHeadTab`/`headTabIs` — the retest keeps the
--- projection strength of the bucket it scans and NOT a stronger one.  The BUCKET is the
--- scoped head bucket, not a topological prefix; the RETEST has no shape of its own.  The
--- full derivation is the note on `headTabIs`: a structural `HeadKey`
--- compare here re-opens #1111's S0 (`debug (stringLength "xy")` printing the
--- standalone's answer at exit 0), because the impl side and the goal side are measured
--- to disagree on ORIGIN per provenance.  `univReceiverTag tys` is the same head
--- projection `ieFileRowByHead` files each row under, so the two sides of `headTabIs`
--- are the partition, exactly as every head retest owes it.
--- The last field lists supplied methods only. An admitted interface's defaults
--- answer too, through the same predicate used by instance selection.
---
--- #1351/#1664 Leg 3: the row's 3rd field, `IfaceRef`, was ALREADY THERE and was
--- discarded by this pattern (`ImplRow _ _ _ tys _ ms`).  Nothing about `ImplRow`
--- widened; the retest stopped throwing away the identity it was already carrying.
-ieImplExistsForHeadGo : GraphCtx ->
-  List ImplRow ->
-  String ->
-  TabKey ->
-  Option (List IfaceRef) ->
-  Bool
-ieImplExistsForHeadGo gctx xs0 name goal admitted = go xs0
-  where
-    go [] = False
-    go ((r@(ImplRow _ _ ir tys _ ms _)) :: rest)
-      | headTabIs (univReceiverTag tys) goal
-        && ieRowAdmittedBy ir admitted
-        && ieRowAnswersMethod gctx r ms name admitted = True
-      | otherwise = go rest
+headTabOf hd = map dispHeadTab hd
 
 -- Does this row's interface match the declaration the querying module admits?
 --
@@ -3175,21 +2901,13 @@ ieRowAdmittedBy : IfaceRef -> Option (List IfaceRef) -> Bool
 ieRowAdmittedBy _ None = True
 ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces
 
--- Only the population moved; the discipline `B-2.1-g` established stays intact:
---   • Key strength is unchanged.  Both sides still project through `dispHeadTab`
+-- Two properties of the test:
+--   • Both sides project through `dispHeadTab`
 --     (`headTabEq`), i.e. the head tycon spelling, as a head-tycon name
 --     compare always did.  A structural
---     `HeadKey` compare here would re-open #1111 — see `headTabIs`'s note.
---   • The `requires`-only filter is kept (`ieRequiringByHead`).  `ImplBuckets` was
---     built by the entry builder, whose `match reqs [] => []` arm drops every impl with
---     no context, so the predecessor could only ever answer True for a
---     `requires`-carrying impl.  Dropping that filter is a SECOND, independent
---     semantic change (it would stop reducing to `compare` for context-free impls
---     that define the method directly) and it is NOT what the S1 needs.  It is
---     recorded as owed rather than smuggled in here.
--- The net motion is therefore a pure WIDENING of the same predicate: every True the
--- prefix answered, this answers; the ones it adds are exactly the impls the global
--- selector could already see and the guard could not.
+--     `HeadKey` compare here would re-open #1111 — see `headTabEq`'s note.
+--   • The `requires`-only filter is kept (`ieRequiringByHead`).  Dropping it would
+--     stop reducing to `compare` for context-free impls that define the method directly.
 export
 ieDefinesReqMethodAt : ImplEnv -> String -> Option HeadKey -> Bool
 ieDefinesReqMethodAt env method hd =
@@ -3250,49 +2968,16 @@ ceRowDoneKey r = regKeyRender (ceRowKey r)
 -- `implMethodNameTc` and its callers route through the module-scoped `IE`
 -- (`ieSelectRowByIface`); a headless impl's own `requires` is discharged the
 -- same way, through `ieSelectRowByIface` with the iface known.
---
--- There is a SECOND SET beyond the registrars (who writes a bucket): the
--- READERS that index a single head bucket DIRECTLY, without the headless
--- union `ieCandidatesFor*` applies -- `ieImplExistsForHead`. Audit this set as
--- a SET, not one member at a time -- [T-GLOBAL-TABLE]'s discipline for any table
--- a new AST constructor or a new bucket population could reach.
 export
 implMethodNameTc : ImplMethod -> String
 implMethodNameTc (ImplMethod n _ _) = n
 
--- the entry's declaration index (see KeyEntry).
-keyEntryIdx : KeyEntry -> Int
-keyEntryIdx (KeyEntry _ _ _ _ _ _ _ i) = i
-
--- THE `noneHeadTag` sentinel is no longer A BUCKET NAME — "this impl has no
--- head type constructor" is spelled STRUCTURALLY, as an EMPTY identity block.
--- That is the one place this unit strictly strengthens the table rather than
--- restructuring it: a reserved NAME can be forged by a head that spells it; an
--- empty identity block cannot be produced by any head at all, because every head
--- contributes exactly one `TabKey`.
---
--- what that bought, recorded here because no selector carries this derivation.  A goal-head
--- bucket could once EQUAL the headless bucket, so the head-plus-headless union had to
--- carry an explicit `tag == noneHeadTag` guard against merging the headless bucket with
--- ITSELF and silently doubling every candidate.  That was live, not defensive:
--- `paramMonoOf` synthesises a head from a TYPE-PARAMETER NAME for any param an
--- occurrence leaves unbound, and `__none__` lexes as a legal type VARIABLE — `data
--- __none__ = N` is a parse error, but `impl Q __none__ where …` type-checks at exit 0,
--- so an interface declared `Ix __none__ e` put the sentinel at `goals[0]`.  The guard's
--- PRECONDITION is now UNREPRESENTABLE: the headless key is `headlessBucketKey`, an
--- EMPTY identity block, while a goal's key is exactly ONE `TabKey` whatever the head is,
--- and `regKeyRender` count-prefixes the block — so a one-element block can never render
--- as a zero-element one.  A `__none__`-spelled head now names the (empty) bucket of a
--- head that happens to be spelled `__none__`.  Do NOT read this as "the guard was
--- defensive after all"; what retires it is that ABSENCE stopped being spelled as a
--- reserved NAME.  A rigid is still keyed by its spelling here (`dispHeadTab`), so the §8
--- I6.1 residual is untouched.
---
--- `noneHeadTag` itself remains the HEAD TAG a headless impl's entries carry for
--- arg-tag dispatch and symbol naming; no dictionary word is ever spelled with it.
--- ARCH B-2.1-a3: the key `IE`'s head-keyed index (`ieFileRowByHead`, which files
--- into a `MultiRegistry`) mints from a head — the SAME partition the retired
--- KeyBuckets table used to mint via `regKeyRender (headBucketKey hd)`.
+-- The key of the head bucket an impl row is filed under (`ieFileRowByHead`) and a goal
+-- looks in.  A row with no head constructor has the empty identity block and every head
+-- contributes exactly one `TabKey`, so no head can spell the headless bucket's key:
+-- `candidatesUnder` never merges that bucket with itself.  A reserved name would not do.
+-- `__none__` lexes as a type variable, so `impl Q __none__ where …` can write
+-- `noneHeadTag`, which is only the head tag of arg-tag dispatch and symbol naming.
 headBucketKey : Option HeadKey -> RegKey
 headBucketKey None = headlessBucketKey
 headBucketKey (Some hk) = regKeyOfTab (dispHeadTab hk)
@@ -3301,54 +2986,27 @@ headBucketKey (Some hk) = regKeyOfTab (dispHeadTab hk)
 headlessBucketKey : RegKey
 headlessBucketKey = regKeyNTab []
 
--- the canonical impl key: not a mirror of eval.mdk's impl key, it IS that function
--- (`route_key.implRouteKeyWord`), reached from both sides of
--- the seam.  This spelling passes `OriginUnresolved`, i.e. the BARE
--- interface name, and it is the mint for exactly ONE thing: `KeyEntry`'s 4th field,
--- written by `keyEntryOfRow` and read by nobody (measured, not grepped:
--- replacing the word at both sites with a literal `"__DEAD__"` builds, passes
--- `make check-self` and passes every assertion of the three dict-semantics
--- conformance gates).  The LIVE route words — the ones that
--- reach a dict cell — are minted at `rowRouteKey` from the winning ROW's own
--- `irOrigin`, so they carry the
--- interface's identity and this one does not.  Do not "unify" them without first
--- giving that field a reader.
-implKeyTc : String -> List Ty -> String
-implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
+-- Stable merge of two row lists, each ascending by `instRefSeq`; a tie keeps the
+-- left operand's row first.
+--
+-- A merge and not `++`: `pickMostSpecificEntry` falls back to the first row when the
+-- matching rows have no least one.  That program is rejected
+-- (`T-AMBIGUOUS-INSTANCE`), but the choice still decides which route the rejected
+-- compile stamps.  `++` would put the head's rows before the headless ones wherever
+-- the source declares them; the merge keeps declaration order, which
+-- test/diff_compiler_dict_semantics_permute_test.mdk permutes and compares.
+--
+-- Both operands are `ieHeadRows` buckets, which are appended to in build order, and
+-- `instRefSeq` counts over the whole graph in that order, so they are ascending.
+mergeByDeclOrder : List ImplRow -> List ImplRow -> List ImplRow
+mergeByDeclOrder [] ys = ys
+mergeByDeclOrder xs [] = xs
+mergeByDeclOrder (x :: xs) (y :: ys)
+  | ieRowSeq x <= ieRowSeq y = x :: mergeByDeclOrder xs (y :: ys)
+  | otherwise = y :: mergeByDeclOrder (x :: xs) ys
 
--- stable merge of two entry lists on the declaration index.  Ties keep the LEFT
--- operand (the goal's own head bucket) first.
---
--- WHY A merge and not `++`.  `pickMostSpecificEntry` falls back to the head of the
--- list when the matching set has no unique min⊑.  That program is rejected
--- (`T-AMBIGUOUS-INSTANCE`), so the tie-break decides no value, but it still decides
--- which route the rejected compile stamps.  Concatenating buckets would make it
--- "concrete first" irrespective of where the impls appear in the source; merging on
--- the declaration index makes it DECLARATION ORDER, which the declaration-order
--- permutation differential (diff_compiler_dict_semantics_permute.sh) can see.
---
--- The PRECONDITION — both operands ascending by index — is a property of the
--- CALLER'S table, not of this function.  That is still worth stating, because it is
--- what makes a future violation possible; but it now holds at every call site, and
--- structurally rather than by convention.  ENUMERATED, since there are only two:
--- `ieCandidatesForIface` and `ieCandidatesForMethod`, both merging `ieHeadRows`
--- buckets whose index is `instRefSeq` — a WHOLE-GRAPH counter appended in build
--- order, so both operands are ascending BY CONSTRUCTION and the tie-break is
--- graph-global declaration order.
---
--- A cumulative accumulator that is not `omEmpty`-seeded per module would break it: the
--- entry numbering would restart at 0 within one table (indices duplicated) and each
--- module's slice would be prepended, never reversed (descending).  No `KeyBuckets`
--- value reaches this function.
---
--- On an unsorted operand this still terminates and is still deterministic; it is only
--- the "= declaration order" claim that would fail.
-mergeByDeclIdx : List KeyEntry -> List KeyEntry -> List KeyEntry
-mergeByDeclIdx [] ys = ys
-mergeByDeclIdx xs [] = xs
-mergeByDeclIdx (x :: xs) (y :: ys)
-  | keyEntryIdx x <= keyEntryIdx y = x :: mergeByDeclIdx xs (y :: ys)
-  | otherwise = y :: mergeByDeclIdx (x :: xs) ys
+ieRowSeq : ImplRow -> Int
+ieRowSeq (ImplRow _ inst _ _ _ _ _) = instRefSeq inst
 
 -- The three selection legs (checker, router, method-keyed) are coupled and must all
 -- be updated together; repointing only two produces a segfault (the impl gains a
@@ -3359,159 +3017,54 @@ mergeByDeclIdx (x :: xs) (y :: ys)
 -- DICT §11 / §6 *uniform resolution* forbids a second min⊑ selector, so every entry
 -- point funnels through `pickMostSpecificEntry` — the same `entryCovers`, the same
 -- closed-goal `T-AMBIGUOUS-INSTANCE` report, the same first-match fallback.
--- `keyEntryOfRow` projects rows into the `KeyEntry` that selector speaks.
---
--- The `instRefSeq` declaration index fixes ordering: every `ieHeadRows` bucket is
--- ascending by construction, so the tie-break at a no-unique-minimum goal is
--- graph-global declaration order.
---
--- The `KeyEntry` projection from a row: the `headTyconTy` head projection, the
--- `implKeyTc` key, the head types, and `instRefSeq` as the ordinal.
--- Rows with no head type (`tys = []`) are unselectable.
-keyEntryOfRow : ImplRow -> List KeyEntry
-keyEntryOfRow (ImplRow _ inst ir tys reqs ms _) = match tys
-  headTy :: _ => [
-    KeyEntry
-      ms
-      (headTyconTy headTy)
-      headTy
-      (implKeyTc ir.irName tys)
-      ir.irName
-      tys
-      reqs
-      (instRefSeq inst),
-  ]
-  [] => []
 
--- `entryHeadMatches` against a row's head vector, without building the row's
--- `KeyEntry` first — the whole point is that the hot scan below allocates only for
--- a row that MATCHES.  A `tys = []` row matches nothing (it has no head pattern to
--- match with), which agrees with `keyEntryOfRow` dropping it.
+-- `entryHeadMatches` against a row's head vector.  A row with no head type matches
+-- nothing.
 ieRowHeadMatches : List Ty -> List Mono -> Bool
 ieRowHeadMatches (tys@(headTy :: _)) goals = entryHeadMatches headTy tys goals
 ieRowHeadMatches [] _ = False
 
--- The iface-keyed candidate scan: every row of [rows] whose interface is [iface]
--- and whose head pattern matches [goals], as `KeyEntry`s, ORDER PRESERVED.  The
--- scan runs on the `IE` rows — same
--- `ifn == iface` filter (NOT method-name membership, so a specific impl inheriting
--- a method via a DEFAULT is still seen) and the same `entryHeadMatches`.
--- `keyEntryOfRow r` is a ONE-element list on this arm (the guard proved `tys`
--- non-empty), so the `++` is a single cons.
+-- The filter is `sameTyConHead` (`frontend/ast.mdk`), the acceptance-direction rule:
+-- the names agree, and the origins do not conflict, which they do only when both are
+-- identities and they differ.  A query whose interface carries no identity therefore
+-- matches by name.  It is not `ifaceIdMatches`, the lookup-direction rule, under which
+-- absence never matches and such a query would find no row.
 --
--- B-4b-i widened the query side to `IfaceRef` and changed nothing else — the
--- REPRESENTATION moved, the ANSWER did not, and the neutrality is STRUCTURAL rather
--- than measured.  The filter is now `sameTyConHead` (`frontend/ast.mdk`), the
--- ACCEPTANCE-direction rule: `n1 == n2 && not (tyConIdsConflict o1 o2)`, whose
--- `tyConIdsConflict` answers True only when BOTH origins are identities and they
--- differ.  Every caller in this tree still constructs its query with
--- `ifaceRefBare` (origin `OriginUnresolved` ⇒ `identOriginOf` = `None`), so the
--- conflict test's `(Some, Some)` arm is UNREACHABLE and the whole predicate
--- collapses to `ir.irName == iface.irName` — today's `==`, byte for byte.  That
--- also disposes of the `OriginBuiltin` asymmetry (`ifaceIdentity` maps it to
--- absence, `identOriginOf` maps it to `Some IdentBuiltin`): a row minted with
--- `OriginBuiltin` still cannot conflict with an ABSENT query, so this site does not
--- depend on the "no interface is builtin" invariant holding.
---
--- NOT `ifaceIdMatches`, and the choice is the whole point of the bite.  That is
--- the LOOKUP-direction rule (`a /= "" && a == b`) — absence NEVER matches — which
--- would make every flat-driver interface (single-file `check`, lsp, repl, doc: they
--- deliberately stamp nothing) a non-match and silently empty this scan.  The two
--- rules document each other at `frontend/ast.mdk`; neither may be copied to the
--- other's site.
---
--- B-4b-ii supplied real identity, so the `(Some, Some)` arm is now reachable and
--- the paragraph above is history, not A CURRENT DESCRIPTION.  Exactly ONE of the
--- family's two entry points supplies it at every call — `findMatchingImplReqsU` →
--- `iface`, read off `Require.requireOrigin` / `Predicate.iface`; see the derivation
--- there.  The other (`entailInst`'s `EKNestedTop` arm) forwards the interface its
--- caller supplies: identity-bearing on the `requires` leg
--- (`argImplReqRoutes` reads `requireOrigin`, #3534), and possibly the bare route word
--- `pushDictApp` projects into on the top-level constrained-call leg.
---
--- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED on it
--- being unreachable: a row whose interface carries `OriginBuiltin` would now conflict
--- with an origin-bearing query, since `ifaceIdentity` maps `OriginBuiltin` to absence
--- while `identOriginOf` maps it to `Some IdentBuiltin`.  DERIVED, not inherited from
--- the comments that assert it: `fillIfaceOccOrigin` asks the scope in the interface
--- namespace (`NsIface`), whose answers are declarations, each stamped `OriginModule`;
--- the builtin names (`bnTypes`, `bnLabels`) are type and label names, so that question
--- cannot return `OriginBuiltin`.  Its other arm only preserves an origin the occurrence
--- already had, and no site in the tree mints `OriginBuiltin` into an
--- interface-occurrence carrier (`tyConBuiltin` builds a `Ty`; `tconBuiltin` /
--- `tconTupleHead` / `headKeyOfCon OriginBuiltin` build type heads).  Corroborated on
--- the binary: every interface row of the origin-agreement corpus reads `mod:…`, the
--- prelude's `Eq`/`Ord`/`Debug` included, and none read builtin.
---
--- The rule is factored into `ieRowIfaceMatches` rather than inlined so the SELECTION
--- family has exactly ONE seam a supply bite has to reason about — and so it cannot be
--- confused with a deliberately spelling-only test, which is a different question.
+-- A row whose interface carried `OriginBuiltin` would conflict with every
+-- origin-bearing query.  None does: `fillIfaceOccOrigin` asks the scope in the
+-- interface namespace, whose answers are declarations stamped `OriginModule`.
 export
 ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =
   sameTyConHead ir.irName ir.irOrigin iface.irName iface.irOrigin
 
-export
-ieEntriesForGoals : List ImplRow -> List Mono -> List KeyEntry
-ieEntriesForGoals xs0 goals = go xs0
-  where
-    go [] = []
-    go ((r@(ImplRow _ _ _ tys _ _ _)) :: rest)
-      | ieRowHeadMatches tys goals = keyEntryOfRow r ++ go rest
-      | otherwise = go rest
-
 -- The METHOD-keyed candidate scan.  Same
 -- method-name membership test, same head match, same order.
 --
--- ── #1182: the candidate key now has an interface component ──────────────────
--- It used to admit a row on `contains name ms` ALONE, so two impls of two
--- DIFFERENT interfaces that merely share a method SPELLING landed in ONE candidate
--- set and were ranked against each other by `pickMostSpecificEntry`.  Their head
--- vectors are ⊑-incomparable for a reason that has nothing to do with overlap, so
--- the selector fell to the head of the list and the declaration order of the two
--- `impl` BLOCKS decided which body ran — silently, at exit 0, on both engines
--- (`test/must_fail_fixtures/1182-two-ifaces-same-method-name-order-decides`: the
--- entry imports the method name from `a1` ONLY, so the occurrence has exactly one
--- binding, and it printed `2` — A2's body — under one ordering and `1` under the
--- other).  §6 C1 is a condition on the instances of ONE class (`match(IE, C τ̄)`);
--- a set drawn across two classes is a candidate-set DEFORMATION, not a program.
+-- A row must also belong to an interface the occurrence can denote ([admitted], from
+-- `methodAdmissionHere`; `ieRowAdmittedBy` tests it).  Two interfaces may share a method
+-- name, and ranking their impls against each other would let the order of the `impl`
+-- blocks pick a body: DICT-SEMANTICS §6 C1 is a condition on the instances of one class.
 --
--- The admitted declaration is the SAME one `ieImplExistsForHeadGo` already tests
--- for the EXISTENCE read (`ieRowAdmittedBy`, `methodAdmissionHere`), through the same
--- comparator — `ieRowIfaceMatches` (`sameTyConHead` over `irName`/`irOrigin`), NOT a
--- bare `irName` compare and NOT a deliberately spelling-only
--- test.  Selection is this shape's SECOND consumer; the existence read was its first.
---
--- `None` (this module's scope decides nothing for [name]) falls back to the
--- BARE-NAME ANSWER — every row passes, i.e. today's behaviour exactly.  The
--- derivation is `ieRowAdmittedBy`'s own doc-comment and is not restated here; the
--- consequence that IS specific to this site is recorded on `candsOneIface`.  Two or
--- more admitted declarations are `Some []`, not `None`, and admit no row
--- (`methodAdmissionHere`).
---
--- BEHAVIOUR-narrowing by design ([W-QUIETER] in the opposite direction): supplying
--- identity REMOVES candidates, so a program that used to dispatch by accident can now
--- fail to find an impl.  That is the point — the removed candidates implement an
--- interface the occurrence does not name.
+-- `None` says that this module's scope decides nothing for [name], and every row passes.
+-- Two or more declarations are `Some []`, which admits no row.
 --
 -- this narrows what the scan ASKS, never which modules' instances may answer: the
 -- env's scope decides that (`DICT-SEMANTICS.md` §8 I5), and `ieHeadRows … env`
 -- applies it.
-ieEntriesForMethod : GraphCtx ->
+ieRowsForMethod : GraphCtx ->
   List ImplRow ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
-  List KeyEntry
-ieEntriesForMethod gctx xs0 name admitted goals = go xs0
-  where
-    go [] = []
-    go ((r@(ImplRow _ _ ir tys _ ms _)) :: rest)
-      | ieRowAdmittedBy ir admitted
+  List ImplRow
+ieRowsForMethod gctx rows name admitted goals =
+  filterList
+    ((r@(ImplRow _ _ ir tys _ ms _)) =>
+      ieRowAdmittedBy ir admitted
         && ieRowHeadMatches tys goals
-        && ieRowAnswersMethod gctx r ms name admitted =
-        keyEntryOfRow r ++ go rest
-      | otherwise = go rest
+        && ieRowAnswersMethod gctx r ms name admitted)
+    rows
 
 -- Does [r] answer [name]: does a call of [name] at this instance reach a body?  It
 -- does for every method the impl supplies ([ms]), and for every method its
@@ -3550,38 +3103,29 @@ ieRowInheritsDefault gctx r name =
 
 -- The head-plus-headless union, on `IE`: the goal head's own bucket merged with the
 -- headless one, since a fully-general `impl C a` matches every goal but heads at
--- none.  Two properties hold of it.
+-- none.  Each bucket is filtered before the merge.  With no headless match, the usual
+-- case, `mergeByDeclOrder` returns the left list itself.
 --
--- FILTER-THEN-MERGE and merge-then-filter
--- are the same list: `mergeByDeclIdx` is a stable merge on an index, and dropping
--- elements cannot reorder the ones that remain or change which side wins a tie
--- (ties keep the LEFT operand, and the left operand is the head bucket on both
--- spellings).  Filtering first is what keeps the scan allocation-free on the rows
--- it rejects.
---
--- and it preserves the empty-headless fast path, which is the
--- path essentially every real lookup takes (no module of compiler/, stdlib/ or
--- sqlite/ declares a bare-tyvar impl head).  Two clauses of `mergeByDeclIdx` do
--- it: `xs [] = xs` returns the left list ITSELF — no copy, no allocation — and
--- `ieEntriesFor*` on the empty headless bucket is its own `[] => []` clause.  So
--- the fast path costs one call and one match, not a bucket copy.
+-- The interface-keyed form asks the interface, never the method names, so a specific
+-- impl that inherits the method as a default is still a candidate.
 export
 ieCandidatesForIface : ImplEnv ->
   Option HeadKey ->
   IfaceRef ->
   List Mono ->
-  List KeyEntry
+  List ImplRow
 ieCandidatesForIface env hd iface goals = candidatesUnder hd (h =>
-  ieEntriesForGoals (ieIfaceHeadRows env h iface) goals)
+  filterList
+    (r => ieRowHeadMatches (ieRowTys r) goals)
+    (ieIfaceHeadRows env h iface))
 
--- The matching entries filed under the head [hd] and those filed under none, in
+-- The matching rows filed under the head [hd] and those filed under none, in
 -- declaration order; for a goal with no head, the latter alone.
 candidatesUnder : Option HeadKey ->
-  (Option HeadKey -> List KeyEntry) ->
-  List KeyEntry
-candidatesUnder None entriesUnder = entriesUnder None
-candidatesUnder hd entriesUnder =
-  mergeByDeclIdx (entriesUnder hd) (entriesUnder None)
+  (Option HeadKey -> List ImplRow) ->
+  List ImplRow
+candidatesUnder None rowsUnder = rowsUnder None
+candidatesUnder hd rowsUnder = mergeByDeclOrder (rowsUnder hd) (rowsUnder None)
 
 export
 ieCandidatesForMethod : GraphCtx ->
@@ -3590,41 +3134,19 @@ ieCandidatesForMethod : GraphCtx ->
   String ->
   Option (List IfaceRef) ->
   List Mono ->
-  List KeyEntry
+  List ImplRow
 ieCandidatesForMethod gctx env hd name admitted goals =
   -- One admitted interface has its own rows at the head: a head such as `Int` has an
   -- impl of every interface the graph gives it.
   let rowsAt h = match admitted
     Some [iface] => ieIfaceHeadRows env h iface
     _ => ieHeadRows h env
-  candidatesUnder hd (h =>
-    ieEntriesForMethod gctx (rowsAt h) name admitted goals)
+  candidatesUnder hd (h => ieRowsForMethod gctx (rowsAt h) name admitted goals)
 
--- The inverse of `keyEntryOfRow`, and it is EXACT rather than heuristic: the
--- winner's `idx` IS its row's `instRefSeq`, a whole-graph counter unique within one
--- compile (`InstRef`), and the winner's row is filed in the bucket of its OWN head
--- — which is the `KeyEntry`'s own second field, minted by the same `headTyconTy`
--- `ieFileRowByHead` files under.  So ONE bucket scan finds it, with no fallback
--- arm to be silently wrong in.
-export
-ieRowOfEntry : ImplEnv -> Option KeyEntry -> Option ImplRow
-ieRowOfEntry _ None = None
-ieRowOfEntry env (Some (KeyEntry _ hd _ _ _ _ _ idx)) = do
-  row <- ieRowWithSeq (mregLookupK (headBucketKey hd) env.ieByHead) idx
-  if ieInScope env.ieScope (ieRowOrd row) then Some row else None
-
-ieRowWithSeq : List ImplRow -> Int -> Option ImplRow
-ieRowWithSeq [] _ = None
-ieRowWithSeq ((r@(ImplRow _ inst _ _ _ _ _)) :: rest) s
-  | instRefSeq inst == s = Some r
-  | otherwise = ieRowWithSeq rest s
-
--- The three `KeyEntry` fields the iface-keyed selector hands the
--- router and the element-route legs — head pattern, FULL head vector, and the
+-- The three parts of a selected row that the router and the element-route legs — head pattern, FULL head vector, and the
 -- impl's OWN `requires` ([] for a no-requires specific impl).  Kept as one
 -- projection so the three consumers cannot drift in what they read off a row.
--- `None` on a `tys = []` row: unselectable by construction (`keyEntryOfRow`), so
--- that arm is totality, not a live fallback.
+-- `None` on a `tys = []` row, which no goal selects (`ieRowHeadMatches`).
 export
 ieRowHeadTriple : Option ImplRow -> Option (Ty, List Ty, List Require)
 ieRowHeadTriple None = None
@@ -3638,76 +3160,11 @@ ieRowHeadTriple (Some _) = None
 -- hedge about the impl side: it is the only thing that keeps a goal whose identity
 -- is UNRECOVERABLE from missing every impl in the program.
 --
--- MEASURED, and it is the finding that shaped this function.  With the identity
--- index ALONE, every predicate re-instantiated through a table with no identity keys
--- `TkBare` while the prelude's own impls key `TkIdent core`, so the lookup misses and
--- the obligation is reported as `No impl` — a FALSE REJECT, not a silent miss.  On
--- this tree that was: `medaka check` of a file containing nothing but
--- `main = println 1` → exit 1 with 9 rejects (`No impl of Applicative for Option`,
--- `Mappable`, `Thenable`, …, all mislocated to line 1); `check stdlib/core.mdk` → 7;
--- `stdlib/list.mdk` → 8; `stdlib/map.mdk` → 7; `check
--- compiler/driver/medaka_cli.mdk` → 37; and #1438's OWN control fixture (a legal
--- program the pin requires to keep working) rejected too.
---
--- the drain condition (#1507) — read it before deleting ANYTHING.  There were three
--- producers of a bare-spelling `IfaceRef` (`ifaceRefBare`), not two, the third being
--- `recordImplObligation`'s method-occurrence goal.  It records `iface`, the
--- identity-carrying `IfaceRef` `methodEntryHere` already held, instead of stripping it
--- via `ifaceRefBare iface.irName`, so every call site of `ifaceRefBare` is its
--- definition or a reader that holds only a spelling.
---
--- **and the leg still may not be deleted — measured, not inferred from the
--- CENSUS ABOVE.**  Zero remaining `ifaceRefBare` *goal-producer* call sites does not by
--- itself mean zero remaining *bare* goals: `methodEntryHere` itself can hold an
--- `IfaceRef` whose `irOrigin` is `OriginUnresolved` — not because a producer stripped
--- it, but because nothing upstream ever stamped one — and `recordImplObligation`
--- forwarding that value FAITHFULLY (which is the whole point of U1c) still produces a
--- bare goal in that case.  Two such sources, one closed by construction and one that
--- is NOT:
---   * The compatibility leg's OWN worked example above (`main = println 1`, …): on
---     the module-graph drivers a prelude interface occurrence carries identity
---     `core`, so goal and impl agree and no bare goal is minted.  The flat drivers
---     are unmeasured here: the prelude answer `stampTyOrigins` reads feeds only
---     `externSchemes`, the extern schemes.
---   * `medaka check stdlib/core.mdk` **directly** (the prelude checking ITSELF, not a
---     user program importing it) is a DIFFERENT shape and is NOT closed.  Checking
---     historically, checking `core.mdk` as the entry reached that checker without a prefix
---     (the "prelude is already flattened into `prog`" arm — see this file's own
---     so `core.mdk`'s own interfaces and impls were
---     stamped with a scope that does not include core.mdk's own declarations at all —
---     they never get an identity, on EITHER layer.  MEASURED, on this branch, with the
---     leg *removed* (a throwaway experiment, reverted — not landed):
---     `medaka check stdlib/core.mdk` regresses from a clean exit 0 to **exit 1 with 32
---     `No impl of <Iface> for <Ty>` false rejects** (re-derive with `grep -c 'No impl'`
---     on the check output rather than trust this number; `Ord`/`Eq`/`Foldable`/`Mappable`/…,
---     the exact cascade shape this leg's worked example predicted). With the leg
---     restored it is clean again. `compiler/driver/medaka_cli.mdk` and
---     `main = println 1` stayed clean in BOTH arms of this experiment — the residual is
---     narrower than the pre-#1227 cascade, but it is real and it is live TODAY, after
---     U1c, not a hypothetical.
---
--- So: **do not delete this leg.**  U1c closes the THIRD `ImplUniverse` goal
--- producer, which is a real and necessary step, but it is NOT the sole remaining
--- condition — a self-checking flat prelude is a fourth source of bare goals this leg
--- protects, independent of any producer, and it has no owner yet. Do not trust a census
--- of `ifaceRefBare` call sites to answer this question by itself; re-run the experiment
--- above (temporarily drop the bare key from `oblIfaceKeys`'s non-`OriginUnresolved`
--- arm, rebuild, `check stdlib/core.mdk`) before believing the leg is dead weight.
---
--- CONSEQUENCE FOR #1438.  U1b drained the PINNED INSTANCE (a signed forwarder,
--- reached through the signature `=>` slot channel U1b widened); the CLASS did not
--- drain with it — deleting one signature line reposed the same goal through the bare
--- METHOD OCCURRENCE producer this file no longer has, and it was a silent accept
--- (`check` exit 0, `build` exit 0, built binary SEGFAULTS at 139) right up to U1c. U1c
--- closes that remaining reach: the minimal pair that used to live at
--- `test/must_fail_fixtures/1507-xmod-iface-name-collision-method-occurrence/` now
--- REJECTS and the pin is retired, replaced by the positive pair
--- `test/dict_fixtures/i4-xmod-method-occurrence-{foreign-iface-rejected,
--- own-iface-control}` (alongside U1b's own
--- `i4-xmod-sig-constraint-{foreign-iface-rejected,own-iface-control}`). **#1438 itself
--- stays open** pending confirmation that no other reach of the same collision survives
--- (see #1507's own issue thread) — this comment records the obligation-channel half,
--- not the whole issue.
+-- Such a goal exists: `methodEntryHere` can hold an `IfaceRef` whose origin is
+-- `OriginUnresolved`, and `recordImplObligation` forwards it as it stands.  Without the
+-- bare key it misses the impls the prelude files under `TkIdent core`, and the program
+-- is rejected with `No impl of …`.  Before deleting the key, drop it here, rebuild, and
+-- run `medaka check stdlib/core.mdk`, which checks the prelude as an ordinary file.
 --
 -- Order within a bucket is preserved per key (`ieIndexRows`), so
 -- `findMatchingImplReqsU`'s declaration-order first-match is unchanged on either leg.
@@ -3721,35 +3178,16 @@ oblIfaceKeys ir =
     TkBare _ _ => [bare]
     ident => [ident, bare]
 
--- ✅ #1446 (T2): the obligation channel'S interface key is an identity.  `Predicate`
--- carries an `IfaceRef` (P1), so `checkOneCallObligation`'s goal side supplies the
--- same `TyConOrigin` the writer reads off `DImpl.implOrigin`, and this key is minted
--- through the ONE total mint (`tabKeyOf`) on both sides.
+-- The obligation channel's interface key: an identity when the reference carries one,
+-- minted through `tabKeyOf` on both sides.  `Predicate` carries an `IfaceRef`, so the
+-- goal side has the `TyConOrigin` the writer reads off `DImpl.implOrigin`.
 --
--- THIS BLOCK'S prediction was measured-wrong in direction, and the correction is
--- the reason the ledger says so rather than being quietly deleted.  It said keying the
--- writer while the readers stayed bare would "silently switch the whole missing-impl
--- obligation check off" — a `loud → silent` severity increase with no golden moving.
--- It is the OPPOSITE.  This is a PAYLOAD table, not a GATE: a missed lookup means "no
--- impl exists", i.e. a REJECT.  Measured twice — #1112's 2026-08-09 P1 experiment
--- (writer-only prototype: `make check-self` exit 1, 634 `No impl of …`, 61/61
--- behaviour goldens moved) and again here on this tree, where leaving just TWO goal
--- producers identity-less made `medaka check` of a file containing only
--- `main = println 1` exit 1 with 9 rejects.  The reasoning that produced the wrong
--- prediction generalised from a GATE-shaped sibling (a registered-interface gate, `Unit`-valued)
--- while describing a payload-shaped table; `.claude/workstreams/TYPECHECK.md` trap 11
--- now carries the rule.
+-- The table is a payload, not a gate: a missed lookup means "no impl exists", which is
+-- a reject.  Keying the writer without the readers therefore rejects valid programs.
 --
--- the head half still does not move, and that is not symmetry-for-its-own-sake:
--- see `dispHeadTab` for the measured derivation (the closed S0 #1277).
--- The `NsIface` tag is not decoration either: it is what stops a future table that
--- mixes namespaces from colliding a bare interface name with a bare type name of the
--- same spelling.
---
--- AN IDENTITY-less goal is still legal and still matches by spelling — see
--- `oblIfaceKeys` for the compatibility leg, the `ifaceRefBare` producers that
--- still need it (U1b/#1482 retired two of three; #1507 owns the last), and the
--- corrected condition under which it is deleted.
+-- The head half stays keyed by spelling (`dispHeadTab`).  The `NsIface` tag keeps a bare
+-- interface name apart from a bare type name of the same spelling.  A goal with no
+-- identity still matches by spelling (`oblIfaceKeys`).
 export
 oblIfaceKey : IfaceRef -> TabKey
 oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
@@ -3769,7 +3207,7 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- The `ImplUniverse`/obligation channel (`ieUniverse` / `univConcreteBucket`)
 -- is keyed by identity (#1446).
 --
--- The rigid arm (`headKeyName (HkRigid n) = n`) is keyed deliberately too: a
+-- The rigid arm (`headKeyTag (HkRigid n) = n`) is keyed deliberately too: a
 -- rigid may legally be spelled `__tupleN__` (`Mono.TRigid`'s naming rule)
 -- and must still land in the tuple head's bucket.
 --
@@ -3777,8 +3215,8 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- spelling, not only for keys built from one: a retest that compares heads
 -- without going through it silently strengthens from spelling-equality to
 -- identity-equality and reroutes calls whose receiver came from an
--- unstamped extern signature (the `ieImplExistsForHeadGo` S0). Enrolment rule: if a site's answer would change
--- when the head half becomes an identity, it goes through this function.
+-- unstamped extern signature (`headTabEq`).  Enrolment rule: if a site's answer
+-- would change when the head half becomes an identity, it goes through this function.
 -- See `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` § "9.4 Data shape, key,
 -- and identity" for the full derivation.
 --
@@ -3867,12 +3305,6 @@ export
 methodSlotKey : IfaceRef -> String -> String
 methodSlotKey iface method = regKeyRender (methodRowKey iface method)
 
--- The environment before any declaration, in the module [mctx]: the builtin
--- constructors and nothing else.
-export
-envFor : ModuleCtx -> TcEnv
-envFor mctx = withCtors mctx builtinCtors
-
 -- name-membership set, built ONCE, so `keepGroupNames` is O(log n)/ref instead of
 -- O(names)/ref (the dep-graph build was O(names²·refs)). Output-order-preserving:
 -- `keepGroupNames`'s `filterList` is unchanged, only its membership test is faster.
@@ -3882,8 +3314,8 @@ namesToSet names m = omFromNames names m
 
 -- does ANY impl of [iface] head at [hk], or head at nothing at all?  The existence twin
 -- of `ieCandidatesForIface`, and it reads the same two buckets in the same order for the
--- same reason: a fully-general `impl C a` matches every goal but heads at none (#1128
--- F-3b), so the headless bucket is part of candidacy at every head.
+-- same reason: a fully-general `impl C a` matches every goal but heads at none, so the
+-- headless bucket is part of candidacy at every head.
 export
 ieHeadCandidateExists : ImplEnv -> IfaceRef -> HeadKey -> Bool
 ieHeadCandidateExists env iface hk =
@@ -3947,7 +3379,6 @@ ordinaryValueScheme : Scheme -> ValueScheme
 ordinaryValueScheme scheme =
   ValueScheme { vsScheme = scheme, vsDeclared = None }
 
-export
 methodEnvBinding : MethodSchemeRow -> EnvBinding
 methodEnvBinding row = EnvBinding {
   ebValue = ordinaryValueScheme row.msrScheme,
@@ -4017,9 +3448,8 @@ export
 importedBindings : UsePath -> Option (List (String, String))
 importedBindings (UseGroup _ ms) = Some (map memberBinding ms)
 importedBindings (UseWild _) = None
-importedBindings (UseName ns)
-  | listLen ns > 1 = Some [selfBinding (lastComponent ns)]
-  | otherwise = Some []
+importedBindings (UseName ns) =
+  Some (map selfBinding (toList (last (drop 1 ns))))
 -- A module alias enumerates the dependency's schemes, so it cannot be expressed as a
 -- fixed member list — importFormSchemes handles it directly.
 importedBindings (UseAlias _ _) = Some []
@@ -4082,7 +3512,7 @@ ifaceMethodIdentPair origin (IfaceMethod mname _ _ _) =
 --
 -- `local` and `origin` are ALWAYS EQUAL here, so `reexportRenamed` never renames.
 -- The parser refuses `export import m as A` and `export import m.{a as b}`
--- (`compiler/frontend/parser.mdk:2369,2376`), so no program renames on re-export.  The
+-- (`compiler/frontend/parse_imports.mdk`), so no program renames on re-export.  The
 -- generality is kept (it costs one `filterList`, and it is the shape a future
 -- `export import … as …` would need) but it is dead today and must not be cited as
 -- behaviour.
@@ -4424,33 +3854,15 @@ variantNamed n ((Variant cn _) :: rest) = cn == n || variantNamed n rest
 -- own name.  Declared names come first: a module that both declares and re-exports a
 -- name answers with its own binding, matching first-match resolution elsewhere.
 --
--- RUN-XMOD-066: THIS IS A table lookup, not A walk, and that is load-bearing for ci.
--- The first cut recursed per call: `flatMap` over every row of `deModules` to find [mid],
--- then a fresh recursive walk per `export import`.  Nothing shares a subresult, so a
--- re-export CHAIN costs O(depth * modules) per importer and a branching re-export DAG
--- costs Fibonacci-many walks (round-3 breaker, F4).  A fuel bound of 64 capped the depth
--- and not the work: `test/diff_compiler_perf_scaling.sh`'s modules shape — 400 modules
--- in one `export import` chain — went from 1.69 s to 2.49 s of typecheck at N=400, with
--- the ADDED term growing 3.2x per doubling of N against ~2x for everything else, and CI's
--- `gates (types)` failed it twice deterministically as SUPERLINEAR (TIME).  A comment
--- landed here calling that cost "acceptable" (RUN-XMOD-064); it was measurably wrong and
--- is retracted.
+-- A table lookup and not a walk: re-exports share no result, so a walk per importer costs
+-- the length of a re-export chain for each module, and more on a branching graph.
+-- `declEnvDefinerIndex` derives the whole table once per graph, by module id, and the
+-- envelope holds it as `deDefiners`.
 --
--- The whole answer is now derived ONCE per graph, in `declEnvDefinerIndex`, and lives on
--- the envelope as `deDefiners` — a real `OrdMap` keyed by module id, O(log modules) to
--- read, NOT a `List` scanned per lookup (this tree's thirteen quadratics are all "a List
--- used as a set or a map"; a memo that reintroduced the scan would be the fourteenth).
+-- The key is the loader's module id, as `deOrdIndex`'s is and as `useModId` gives every
+-- reader.
 --
--- KEY SCOPING.  The key is the loader's module id — the SAME `demId` `deOrdIndex` is
--- keyed by and the same one `useModId` produces at every reader.  Two positions in
--- the module graph cannot collide on it, because a module id names a `deModules` row and
--- `declEnvModulesFrom` builds exactly one row per loader module; and it cannot collide
--- ACROSS graphs, because the table is a field of the envelope rather than a program-global
--- ref — see `declEnvDefinerIndex` for why that is the point.
---
--- Empty when the envelope is (Flat / loader-less drivers), exactly as before: a miss
--- answers `[]`, which is the fail-closed-on-absent-identity discipline the whole seam
--- takes.
+-- Without a loader the envelope is empty, and a miss answers `[]`.
 export
 graphPubDefiners : GraphCtx -> String -> List (String, (String, String))
 graphPubDefiners gctx mid = definersIn gctx.declEnvsRef.value.deDefiners mid
@@ -4506,9 +3918,6 @@ export
 useModuleId : Decl -> List String
 useModuleId (DUse _ path _) = [useModId path]
 useModuleId _ = []
-
-lastComponent : List String -> String
-lastComponent ns = optionOr "" (last ns)
 
 -- The import in [prog] that brings in module [owner]'s declarations: its own
 -- import, or else the first import of a module that reaches it.
@@ -4580,183 +3989,17 @@ export
 builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinIfaceRef gctx c =
   IfaceRef { irName = builtinClassName c, irOrigin = builtinClassOrigin gctx c }
-
--- test-only observation: declarations whose only callers are tests and probes.
-
--- ── ARCH B-2.1-a2 history: standalone-decl-list `ImplEnv` ────────────────────
---
--- `buildImplEnv` above needs an ENVELOPE (`List DeclEnvModule`), which only the
--- graph driver builds (`buildDeclEnvs` ← `graphPreamble`, reached from `driveGraphK`
--- and from `checkModules`'s read of it).
--- The retired single-program path reached this helper through `checkBodyImpl`;
--- by `medaka check <no-import file>`, `lsp`, `repl`, `doc`, and `lint`'s policy pass
--- — never calls it, so `declEnvsRef.deImpls` is `emptyImplEnv` there.  The
--- `snapshot` tool and the `llvm_emit_typed_main` / `wasm_emit_typed_main` entries
--- are NOT on this list: they elaborate through `elaborateModules`, which is the
--- graph driver, so they build a real envelope.
--- That emptiness is the hazard RUN-B-017 probe 3 MEASURED: FLAT is
--- already whole-program and already CORRECT on #1564's shape (it accepts and prints
--- `wrap(int)` where the four-module program rejects), so a later bite that repoints
--- the evidence reader onto an EMPTY Flat `IE` is a correct→broken regression on the
--- busiest verbs in the CLI.  This function removes that emptiness FIRST, additively.
--- `bodyImplEnvRef` is read: the SELECTION legs read it (`concreteReqMatchByIface`,
--- `rowRouteKey`, `implDictRoutesForRow`/`argImplDictRoutesForEncl`),
--- and B-2.1-g added the METHOD-keyed route word (`keyForSite`) plus all three shadow
--- existence reads (`ieImplExistsForHead`).  Derive the set, do not trust a list:
--- `grep -n bodyImplEnvRef compiler/types/typecheck.mdk`.
---
--- One flat program is ONE scope, so every row takes ordinal 0 and [mid], the
--- id the caller gives that scope.  `InstRef`'s `seq` still runs across the whole
--- program, so identities stay unique within the compile, exactly as on Module.
--- Consequence, stated rather than left to be found: `instRefMid` cannot
--- distinguish a prelude impl from a user impl on FLAT.  B-2's route naming must not
--- key on `mid` for that reason — which is what the `InstRef` header already says
--- ("derive a NAME from (module id, interface identity, head) — content, not
--- position"), one path further.
---
--- RUN-B-007's declaration-index ruling depends on `ieRows` and every bucket being
--- ASCENDING by `instRefSeq`: the rows are in hand as one forward-ordered list, and
--- `ieIndexRows` keeps it in each bucket.
---
--- The env keeps its default scope, which admits every row: a path with no import
--- graph has nothing to scope.
-export
-buildFlatImplEnv : String -> List Decl -> ImplEnv
-buildFlatImplEnv mid prog =
-  let rows = implRowsOf mid 0 0 (implDeclFacts prog)
-  ieSeatRows rows (ieIndexRows rows)
-
-export
-buildImplUniverse : String -> List Decl -> ImplUniverse
-buildImplUniverse mid prog =
-  let env = buildFlatImplEnv mid prog
-  ImplUniverse ScopeAll env.ieConcrete env.ieHeadless
-
--- Immutable observer for the method-row preparation contract.  It projects every live
--- scheme/slot cell to ids or rendered text before restoring the caller's three state
--- bundles; no row, Mono, Ref, or graph object escapes.
-export
-methodRowTestIface : String -> String -> List String -> List IfaceMethod -> Decl
-methodRowTestIface moduleId name typarams methods = DInterface {
-  pub = False,
-  def = False,
-  name = name,
-  typarams = typarams,
-  typaramKinds = map (_ => None) typarams,
-  supers = [],
-  methods = methods,
-  ifaceOrigin = OriginModule moduleId,
-  ifaceNameLoc = None,
-}
-
-export
-methodRowTestConstraint : String -> String -> List Ty -> Constraint
-methodRowTestConstraint moduleId name args = Constraint {
-  constraintHead = name,
-  constraintArgs = args,
-  constraintOrigin = OriginModule moduleId,
-  constraintLoc = None,
-}
-
-export
-methodRowTestFoldMapDecl : Decl
-methodRowTestFoldMapDecl =
-  methodRowTestIface
-    "foldable-test"
-    "Foldable"
-    ["t"]
-    [
-      IfaceMethod
-        "foldMap"
-        (TyConstrained
-          [methodRowTestConstraint "monoid-test" "Monoid" [TyVar "m"]]
-          (TyFun
-            (TyFun (TyVar "a") (TyVar "m"))
-            (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "m"))))
-        None
-        None,
-    ]
-
-export
-methodRowTestConstantDecl : Decl
-methodRowTestConstantDecl = methodRowTestIface "constant-test" "Constant" [] [
-  IfaceMethod "token" (tyConBuiltin "Int" None) None None,
-]
-
-export
-methodRowTestSameA : Decl
-methodRowTestSameA = methodRowTestIface "same-a" "A" [] [
-  IfaceMethod
-    "same"
-    (TyFun (tyConBuiltin "Int" None) (tyConBuiltin "Int" None))
-    None
-    None,
-  IfaceMethod "extra" (tyConBuiltin "Int" None) None None,
-]
-
-export
-methodRowTestSameB : Decl
-methodRowTestSameB =
-  methodRowTestIface
-    "same-b"
-    "B"
-    ["t"]
-    [
-      IfaceMethod
-        "same"
-        (TyConstrained
-          [methodRowTestConstraint "d-test" "D" [TyVar "a"]]
-          (TyFun (TyVar "a") (TyVar "a")))
-        None
-        None,
-    ]
-
-export
-methodRowTestNum : String -> Ty -> Decl
-methodRowTestNum moduleId fromIntTy =
-  methodRowTestIface
-    moduleId
-    "Num"
-    ["a"]
-    [IfaceMethod "fromInt" fromIntTy None None]
-
-export
-methodRowTestUserFromInt : Decl
-methodRowTestUserFromInt =
-  methodRowTestIface
-    "user-from-int"
-    "Buildable"
-    ["a"]
-    [
-      IfaceMethod
-        "fromInt"
-        (TyFun (tyConBuiltin "Bool" None) (TyVar "a"))
-        None
-        None,
-    ]
-
-export
-methodRowSameNameView : List MethodSchemeRow -> List (String, String, Int, Int)
-methodRowSameNameView rows =
-  map
-    (row => (
-      row.msrIface.irName,
-      row.msrName,
-      listLen (schemeIds row.msrScheme),
-      listLen row.msrMethodSlots,
-    ))
-    rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "matchTyMonos" false) (mem "nthTy" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "BinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "matchTyMonos" false) (mem "nthTy" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "BinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "carriedUnder" false) (mem "directUnder" false) (mem "isWildPath" false) (mem "namesWritten" false) (mem "settledNames" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "niFromPairs" false) (mem "niLookup" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -4764,7 +4007,6 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAddK" false) (mem "mregAppendAll" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookup" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "GoalOrigin" true))))
 (DTypeSig true "aliasUniverseAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
 (DFunDef false "aliasUniverseAt" (PWild (PList)) (EListLit))
@@ -4780,8 +4022,6 @@ methodRowSameNameView rows =
 (DFunDef false "bindingDeclared" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsDeclared"))))
 (DTypeSig true "superLookup" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super")))))))
 (DFunDef false "superLookup" ((PVar "gctx") (PVar "ir")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "ceRowTyparams") (EVar "row")) (EApp (EVar "ceRowSupers") (EVar "row"))))) (EApp (EApp (EVar "ceLookupGraph") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces"))))))
-(DTypeSig true "keyEntryIface" (TyFun (TyCon "KeyEntry") (TyCon "String")))
-(DFunDef false "keyEntryIface" ((PCon "KeyEntry" PWild PWild PWild PWild (PVar "ifn") PWild PWild PWild)) (EVar "ifn"))
 (DTypeSig true "graphAmbigValues" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "graphAmbigValues" ((PVar "gctx") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deAmbigValues")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EVar "rows"))))
 (DTypeSig true "dtopFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyCon "Param"))))
@@ -4817,11 +4057,9 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvVisibleTo" ((PVar "cur") (PVar "entryOrd") (PVar "entryIsPublic")) (EBinOp "&&" (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EVar "entryOrd")) (EBinOp "||" (EBinOp "==" (EVar "entryOrd") (EVar "cur")) (EVar "entryIsPublic"))))
 (DTypeSig true "declEnvRowVisible" (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvModule") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "declEnvRowVisible" ((PVar "cur") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EFieldAccess (EVar "m") "demDecls") (EIf (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "m") "demPubDecls") (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig true "declEnvKindEntries" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))
-(DFunDef false "declEnvKindEntries" ((PVar "gctx") (PVar "decls")) (EApp (EApp (EApp (EVar "declKindEntriesIn") (EVar "gctx")) (EListLit)) (EVar "decls")))
 (DTypeSig true "declEnvImportClosure" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "declEnvImportClosure" ((PVar "edges") (PVar "rows") (PVar "mid") (PVar "seed")) (EBlock (DoLet false true (PVar "largest") (ELam ((PVar "best")) (ELam ((PVar "dep")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "dep")) (EVar "seed")) (EVar "best") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "dep")) (EVar "rows")) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) (PCon "Some" (PTuple PWild (PVar "previous")))) ((GBool (EBinOp "<=" (EApp (EVar "ScopeMap.size") (EVar "known")) (EApp (EVar "ScopeMap.size") (EVar "previous"))))) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) PWild) () (EApp (EVar "Some") (ETuple (EVar "dep") (EVar "known")))) (arm PWild () (EVar "best"))))))) (DoLet false false (PVar "initial") (EMatch (EApp (EApp (EApp (EVar "fold") (EVar "largest")) (EVar "None")) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid"))) (arm (PCon "Some" (PTuple (PVar "dep") (PVar "known"))) () (EApp (EApp (EVar "ScopeMap.union") (EVar "known")) (EApp (EApp (EApp (EVar "omInsert") (EVar "dep")) (ELit LUnit)) (EVar "seed")))) (arm (PCon "None") () (EVar "seed")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "initial")))))
-(DTypeSig true "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DTypeSig false "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "declEnvReachFrom" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvReachFrom" ((PVar "edges") (PCons (PVar "mid") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "seen"))))) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EBinOp "++" (EVar "fresh") (EVar "rest"))) (EApp (EApp (EVar "declEnvMarkReached") (EVar "fresh")) (EVar "seen"))))))
 (DTypeSig false "declEnvMarkReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
@@ -4880,7 +4118,7 @@ methodRowSameNameView rows =
 (DFunDef false "ieFileRow" ((PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") PWild PWild PWild PWild)) (PVar "env")) (EApp (EApp (EApp (EVar "ieInsertRowKeys") (EApp (EVar "oblIfaceKeys") (EVar "ir"))) (EVar "r")) (EApp (EApp (EVar "ieFileRowByHead") (EVar "r")) (EVar "env"))))
 (DTypeSig false "ieFileRowByHead" (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieFileRowByHead" ((PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") (PVar "reqs") PWild PWild)) (PVar "env")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "headBucketKey") (EApp (EVar "univReceiverTag") (EVar "tys")))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieByHead" (EApp (EApp (EApp (EVar "mregAddK") (EVar "key")) (EVar "r")) (EFieldAccess (EVar "env") "ieByHead"))) (fa "ieRequiringByHead" (EIf (EApp (EVar "implRowHasReqs") (EVar "reqs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "key")) (EVar "r")) (EFieldAccess (EVar "env") "ieRequiringByHead")) (EFieldAccess (EVar "env") "ieRequiringByHead"))))))))
-(DTypeSig true "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DTypeSig false "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))))
 (DTypeSig true "ieIfaceHeadRows" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "ImplRow"))))))
 (DFunDef false "ieIfaceHeadRows" ((PVar "env") (PVar "hd") (PVar "iface")) (EBlock (DoLet false false (PVar "bucket") (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "ieScanIface") (EFieldAccess (EVar "env") "ieScope")) (EVar "iface")) (EVar "headScanLimit")) (EVar "bucket")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EApp (EVar "ieInScope") (EFieldAccess (EVar "env") "ieScope")) (EApp (EVar "ieRowOrd") (EVar "r")))))) (EApp (EApp (EApp (EVar "ieSpelledHeadRows") (EFieldAccess (EVar "iface") "irName")) (EVar "hd")) (EVar "env"))))))))
@@ -5188,7 +4426,7 @@ methodRowSameNameView rows =
 (DTypeSig true "kindClashes" (TyFun (TyCon "Kind") (TyFun (TyCon "Kind") (TyCon "Bool"))))
 (DFunDef false "kindClashes" ((PVar "got") (PVar "want")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "kindTypeOnly") (EVar "got")) (EApp (EVar "isNonEmptyL") (EApp (EVar "kindParams") (EVar "got")))) (EApp (EVar "kindTypeOnly") (EVar "want"))) (EApp (EVar "not") (EApp (EApp (EVar "kindEq") (EVar "got")) (EVar "want")))))
 (DData Public "KindReads" () ((variant "KindReads" (ConNamed (field "krSlots" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "krHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "krIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))))) ())
-(DTypeSig true "kindUses" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
+(DTypeSig false "kindUses" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
 (DFunDef false "kindUses" ((PVar "reads") (PVar "vars") (PVar "pos") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PCon "TyVar" (PVar "v")) (PList)) () (EMatch (EVar "pos") (arm (PCon "Some" (PCon "KType")) () (EListLit)) (arm (PCon "Some" (PVar "k")) () (EListLit (ETuple (EVar "v") (EVar "k")))) (arm (PCon "None") () (EListLit)))) (arm (PTuple (PCon "TyVar" (PVar "v")) (PVar "args")) () (EBinOp "::" (ETuple (EVar "v") (EApp (EVar "kindOfParams") (EApp (EApp (EVar "map") (EApp (EApp (EVar "argKindOf") (EFieldAccess (EVar "reads") "krHeads")) (EVar "vars"))) (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "kindUsesAt") (EVar "reads")) (EVar "vars")) (EApp (EApp (EVar "varSlots") (EVar "vars")) (EVar "v"))) (EVar "args")))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EIf (EApp (EApp (EVar "anyList") (EVar "takesPosition")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "kindUsesAt") (EVar "reads")) (EVar "vars")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "reads") "krSlots") (EVar "o")) (EVar "n")))) (EVar "args")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "kindUses") (EVar "reads")) (EVar "vars")) (EVar "None"))) (EVar "args")))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EApp (EVar "kindUsesIn") (EVar "reads")) (EVar "vars")) (EVar "pos")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "kindUsesIn") (EVar "reads")) (EVar "vars")) (EVar "None")) (EVar "hd")) (EApp (EApp (EVar "flatMap") (EApp (EApp (EApp (EVar "kindUses") (EVar "reads")) (EVar "vars")) (EVar "None"))) (EVar "args"))))))
 (DTypeSig false "varSlots" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))
 (DFunDef false "varSlots" ((PVar "vars") (PVar "v")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EVar "vars")) (arm (PCon "Some" (PVar "k")) ((GBool (EApp (EVar "kindTypeOnly") (EVar "k")))) (EApp (EVar "kindParams") (EVar "k"))) (arm PWild () (EListLit))))
@@ -5260,11 +4498,11 @@ methodRowSameNameView rows =
 (DTypeSig true "kindHasArrow" (TyFun (TyCon "Kind") (TyCon "Bool")))
 (DFunDef false "kindHasArrow" ((PCon "KArrow" (PVar "d") (PVar "r"))) (EApp (EVar "kindTypeOnly") (EApp (EApp (EVar "KArrow") (EVar "d")) (EVar "r"))))
 (DFunDef false "kindHasArrow" (PWild) (EVar "False"))
-(DData Private "KindHead" () ((variant "KindHead" (ConPos (TyCon "TabKey") (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "Ty"))))) ())
+(DData Private "KindHead" () ((variant "KindHead" (ConNamed (field "khKey" (TyCon "TabKey")) (field "khPublic" (TyCon "Bool")) (field "khParams" (TyApp (TyCon "List") (TyCon "String"))) (field "khDeclared" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind")))) (field "khUses" (TyApp (TyCon "List") (TyCon "Ty")))))) ())
 (DTypeSig false "kindHeadsOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))))))
 (DFunDef false "kindHeadsOf" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "kindHeadOf") (EVar "gctx")) (EApp (EVar "kindPublicDataDecl") (EVar "d"))) (EVar "d")))) (EVar "ds")))
 (DTypeSig false "kindHeadOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "KindHead"))))))
-(DFunDef false "kindHeadOf" ((PVar "gctx") (PVar "pub") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EApp (EApp (EVar "flatMap") (EVar "variantFieldTys")) (EVar "vs"))))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EListLit (EVar "fty"))))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EListLit (EVar "rhs"))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "kindHeadOf" ((PVar "gctx") (PVar "pub") (PVar "x0")) (ELetGroup ((lgb "head" (clause ((PVar "o") (PVar "n") (PVar "ps") (PVar "ks") (PVar "uses")) (EApp (EVar "Some") (ERecordCreate "KindHead" ((fa "khKey" (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (fa "khPublic" (EVar "pub")) (fa "khParams" (EVar "ps")) (fa "khDeclared" (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (fa "khUses" (EVar "uses"))))))) (lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EApp (EApp (EVar "flatMap") (EVar "variantFieldTys")) (EVar "vs")))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "fty")))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "rhs")))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "declaredParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind")))))))
 (DFunDef false "declaredParamKinds" ((PVar "gctx") (PVar "ps") (PVar "ks")) (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "kindAnnAtom") (EVar "gctx")))) (EApp (EApp (EVar "padAnns") (EVar "ps")) (EVar "ks"))))
 (DTypeSig true "declKindsIn" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))
@@ -5278,7 +4516,7 @@ methodRowSameNameView rows =
 (DTypeSig true "declKindsReadKnown" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "declKindsReadKnown" ((PVar "gctx") (PVar "ds")) (EApp (EVar "kindHeadsPassHeads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))))
 (DTypeSig false "kindHeadsPassHeads" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyCon "Bool")))
-(DFunDef false "kindHeadsPassHeads" ((PVar "heads")) (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EMatch (EVar "h") (arm (PCon "Some" (PCon "KindHead" PWild PWild PWild PWild (PVar "uses"))) () (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "uses"))) (arm (PCon "None") () (EVar "False"))))) (EVar "heads")))
+(DFunDef false "kindHeadsPassHeads" ((PVar "heads")) (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EFieldAccess (EVar "h") "khUses")))) (EApp (EVar "somes") (EVar "heads"))))
 (DTypeSig false "passesHead" (TyFun (TyCon "Ty") (TyCon "Bool")))
 (DFunDef false "passesHead" ((PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PCon "TyVar" PWild) (PVar "args")) () (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isHeadArg")) (EVar "args")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "args")))) (arm (PTuple PWild (PList)) () (EApp (EVar "passesHeadIn") (EVar "ty"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "||" (EApp (EVar "passesHeadIn") (EVar "hd")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "args"))))))
 (DTypeSig false "isHeadArg" (TyFun (TyCon "Ty") (TyCon "Bool")))
@@ -5292,27 +4530,27 @@ methodRowSameNameView rows =
 (DFunDef false "passesHeadIn" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "passesHead") (EVar "t")))
 (DFunDef false "passesHeadIn" (PWild) (EVar "False"))
 (DTypeSig false "kindHeadStart" (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))
-(DFunDef false "kindHeadStart" ((PCon "KindHead" (PVar "key") PWild PWild (PVar "declared") PWild)) (ETuple (EVar "key") (EApp (EApp (EVar "map") (EApp (EVar "optionOr") (EVar "KType"))) (EVar "declared"))))
+(DFunDef false "kindHeadStart" ((PVar "h")) (ETuple (EFieldAccess (EVar "h") "khKey") (EApp (EApp (EVar "map") (EApp (EVar "optionOr") (EVar "KType"))) (EFieldAccess (EVar "h") "khDeclared"))))
 (DTypeSig false "withPublicity" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "Bool") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))
-(DFunDef false "withPublicity" ((PCons (PCon "Some" (PCon "KindHead" PWild (PVar "pub") PWild PWild PWild)) (PVar "hs")) (PCons (PCon "Some" (PVar "e")) (PVar "es"))) (EBinOp "::" (EApp (EVar "Some") (ETuple (EVar "pub") (EVar "e"))) (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
+(DFunDef false "withPublicity" ((PCons (PCon "Some" (PVar "h")) (PVar "hs")) (PCons (PCon "Some" (PVar "e")) (PVar "es"))) (EBinOp "::" (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "h") "khPublic") (EVar "e"))) (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
 (DFunDef false "withPublicity" ((PCons PWild (PVar "hs")) (PCons PWild (PVar "es"))) (EBinOp "::" (EVar "None") (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
 (DFunDef false "withPublicity" (PWild PWild) (EListLit))
 (DTypeSig false "kindsFixpoint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "kindsFixpoint" ((PVar "arrows") (PVar "others") (PVar "heads") (PVar "fuel0") (PVar "cur0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "cur")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tabNameIndex") (EBinOp "++" (EApp (EVar "somes") (EVar "cur")) (EVar "arrows")))) (DoLet false false (PVar "reads") (ERecordCreate "KindReads" ((fa "krSlots" (EApp (EVar "headKindsIn") (EVar "table"))) (fa "krHeads" (ELam ((PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "table")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "headKindsIn") (EVar "others")) (EVar "o")) (EVar "n")))))) (fa "krIfaces" (ELam (PWild PWild) (EVar "None")))))) (DoLet false false (PVar "next") (EApp (EApp (EVar "map") (EApp (EVar "map") (EApp (EVar "kindHeadRound") (EVar "reads")))) (EVar "heads"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EApp (EApp (EVar "sameKindRows") (EVar "cur")) (EVar "next"))) (EVar "next") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "cur0"))))
 (DTypeSig false "kindHeadInfers" (TyFun (TyApp (TyCon "Option") (TyCon "KindHead")) (TyCon "Bool")))
 (DFunDef false "kindHeadInfers" ((PCon "None")) (EVar "False"))
-(DFunDef false "kindHeadInfers" ((PCon "Some" (PCon "KindHead" PWild PWild PWild (PVar "declared") PWild))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")))
+(DFunDef false "kindHeadInfers" ((PCon "Some" (PVar "h"))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EFieldAccess (EVar "h") "khDeclared")))
 (DTypeSig false "kindHeadRound" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))
-(DFunDef false "kindHeadRound" ((PVar "reads") (PCon "KindHead" (PVar "key") PWild (PVar "ps") (PVar "declared") (PVar "uses"))) (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EApp (EApp (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "ps")) (EVar "declared")) (EVar "uses"))) (EVar "ps")) (EVar "declared"))) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EListLit)) (EVar "ps")) (EVar "declared")))))
-(DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
-(DFunDef false "kindEvidence" ((PVar "reads") (PVar "ps") (PVar "declared") (PVar "uses")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "kindHasArrow") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EApp (EVar "varKindsOf") (EVar "reads")) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "declared"))) (EApp (EApp (EVar "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EVar "uses")))))
+(DFunDef false "kindHeadRound" ((PVar "reads") (PVar "h")) (EBlock (DoLet false false (PVar "evidence") (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EFieldAccess (EVar "h") "khDeclared")) (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "h")) (EListLit))) (DoExpr (ETuple (EFieldAccess (EVar "h") "khKey") (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "evidence")) (EFieldAccess (EVar "h") "khParams")) (EFieldAccess (EVar "h") "khDeclared"))))))
+(DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
+(DFunDef false "kindEvidence" ((PVar "reads") (PVar "h")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "kindHasArrow") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EApp (EVar "varKindsOf") (EVar "reads")) (EApp (EApp (EVar "declaredPairs") (EFieldAccess (EVar "h") "khParams")) (EFieldAccess (EVar "h") "khDeclared"))) (EApp (EApp (EVar "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EFieldAccess (EVar "h") "khUses")))))
 (DTypeSig false "declaredPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
 (DFunDef false "declaredPairs" ((PCons (PVar "p") (PVar "ps")) (PCons (PCon "Some" (PVar "k")) (PVar "ds"))) (EBinOp "::" (ETuple (EVar "p") (EVar "k")) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "ds"))))
 (DFunDef false "declaredPairs" ((PCons PWild (PVar "ps")) (PCons (PCon "None") (PVar "ds"))) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "ds")))
 (DFunDef false "declaredPairs" (PWild PWild) (EListLit))
 (DTypeSig true "headKindsIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))))
 (DFunDef false "headKindsIn" ((PVar "index") (PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "index")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EVar "builtinParamKinds") (EVar "o")) (EVar "n")))))
-(DTypeSig true "builtinParamKinds" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))
+(DTypeSig false "builtinParamKinds" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "builtinParamKinds" ((PCon "OriginBuiltin") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EListLit (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")))) (EApp (EVar "Some") (EListLit (EVar "KType"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tupleTagArity") (EVar "n")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Some") (EApp (EApp (EVar "map") (ELam (PWild) (EVar "KType"))) (ERangeList (ELit (LInt 1)) (EVar "k") true)))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "builtinParamKinds" (PWild PWild) (EVar "None"))
 (DTypeSig true "tabNameIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))))))
@@ -5405,20 +4643,10 @@ methodRowSameNameView rows =
 (DFunDef false "anyArgMentions" ((PVar "typarams") (PCons (PVar "ty") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "argMentions") (EVar "typarams")) (EVar "ty")) (EApp (EApp (EVar "anyArgMentions") (EVar "typarams")) (EVar "rest"))))
 (DTypeSig false "constraintSlotDispatchVar" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "constraintSlotDispatchVar" ((PVar "typarams") (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EVar "flatMap") (EVar "tyVarNames")) (EVar "args"))) (DoExpr (EMatch (EApp (EApp (EVar "removeAllS") (EVar "typarams")) (EVar "vars")) (arm (PCons (PVar "n") PWild) () (EListLit (EVar "n"))) (arm (PList) () (EMatch (EVar "vars") (arm (PCons (PVar "n") PWild) () (EListLit (EVar "n"))) (arm (PList) () (EListLit))))))))
-(DTypeSig false "headTabIs" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "TabKey") (TyCon "Bool"))))
-(DFunDef false "headTabIs" ((PCon "Some" (PVar "hk")) (PVar "goal")) (EBinOp "==" (EApp (EVar "dispHeadTab") (EVar "hk")) (EVar "goal")))
-(DFunDef false "headTabIs" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "headTabEq" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyCon "Bool"))))
-(DFunDef false "headTabEq" ((PVar "hd") (PCon "Some" (PVar "goal"))) (EApp (EApp (EVar "headTabIs") (EVar "hd")) (EVar "goal")))
-(DFunDef false "headTabEq" ((PCon "None") (PCon "None")) (EVar "True"))
-(DFunDef false "headTabEq" ((PCon "Some" PWild) (PCon "None")) (EVar "False"))
+(DFunDef false "headTabEq" ((PVar "hd") (PVar "goal")) (EBinOp "==" (EApp (EVar "headTabOf") (EVar "hd")) (EVar "goal")))
 (DTypeSig false "headTabOf" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "Option") (TyCon "TabKey"))))
-(DFunDef false "headTabOf" ((PCon "None")) (EVar "None"))
-(DFunDef false "headTabOf" ((PCon "Some" (PVar "hk"))) (EApp (EVar "Some") (EApp (EVar "dispHeadTab") (EVar "hk"))))
-(DTypeSig true "ieImplExistsForHeadOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "String") (TyFun (TyCon "HeadKey") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
-(DFunDef false "ieImplExistsForHeadOf" ((PVar "mctx") (PVar "env") (PVar "name") (PVar "hk") (PVar "admitted")) (EApp (EApp (EApp (EApp (EApp (EVar "ieImplExistsForHeadGo") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "name"))) (EApp (EVar "dispHeadTab") (EVar "hk"))) (EVar "admitted")))
-(DTypeSig false "ieImplExistsForHeadGo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
-(DFunDef false "ieImplExistsForHeadGo" ((PVar "gctx") (PVar "xs0") (PVar "name") (PVar "goal") (PVar "admitted")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild)) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "headTabIs") (EApp (EVar "univReceiverTag") (EVar "tys"))) (EVar "goal")) (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "headTabOf" ((PVar "hd")) (EApp (EApp (EVar "map") (EVar "dispHeadTab")) (EVar "hd")))
 (DTypeSig false "ieRowAdmittedBy" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool"))))
 (DFunDef false "ieRowAdmittedBy" (PWild (PCon "None")) (EVar "True"))
 (DFunDef false "ieRowAdmittedBy" ((PVar "ir") (PCon "Some" (PVar "ifaces"))) (EApp (EApp (EVar "anyList") (EApp (EVar "ieRowIfaceMatches") (EVar "ir"))) (EVar "ifaces")))
@@ -5441,48 +4669,36 @@ methodRowSameNameView rows =
 (DFunDef false "ceRowDoneKey" ((PVar "r")) (EApp (EVar "regKeyRender") (EApp (EVar "ceRowKey") (EVar "r"))))
 (DTypeSig true "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameTc" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
-(DTypeSig false "keyEntryIdx" (TyFun (TyCon "KeyEntry") (TyCon "Int")))
-(DFunDef false "keyEntryIdx" ((PCon "KeyEntry" PWild PWild PWild PWild PWild PWild PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "headBucketKey" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "RegKey")))
 (DFunDef false "headBucketKey" ((PCon "None")) (EVar "headlessBucketKey"))
 (DFunDef false "headBucketKey" ((PCon "Some" (PVar "hk"))) (EApp (EVar "regKeyOfTab") (EApp (EVar "dispHeadTab") (EVar "hk"))))
 (DTypeSig false "headlessBucketKey" (TyCon "RegKey"))
 (DFunDef false "headlessBucketKey" () (EApp (EVar "regKeyNTab") (EListLit)))
-(DTypeSig false "implKeyTc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String"))))
-(DFunDef false "implKeyTc" ((PVar "iface") (PVar "tys")) (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "OriginUnresolved")) (EVar "iface")) (EVar "tys")) (EVar "None")))
-(DTypeSig false "mergeByDeclIdx" (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "mergeByDeclIdx" ((PList) (PVar "ys")) (EVar "ys"))
-(DFunDef false "mergeByDeclIdx" ((PVar "xs") (PList)) (EVar "xs"))
-(DFunDef false "mergeByDeclIdx" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "keyEntryIdx") (EVar "x")) (EApp (EVar "keyEntryIdx") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeByDeclIdx") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeByDeclIdx") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "keyEntryOfRow" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "KeyEntry"))))
-(DFunDef false "keyEntryOfRow" ((PCon "ImplRow" PWild (PVar "inst") (PVar "ir") (PVar "tys") (PVar "reqs") (PVar "ms") PWild)) (EMatch (EVar "tys") (arm (PCons (PVar "headTy") PWild) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "KeyEntry") (EVar "ms")) (EApp (EVar "headTyconTy") (EVar "headTy"))) (EVar "headTy")) (EApp (EApp (EVar "implKeyTc") (EFieldAccess (EVar "ir") "irName")) (EVar "tys"))) (EFieldAccess (EVar "ir") "irName")) (EVar "tys")) (EVar "reqs")) (EApp (EVar "instRefSeq") (EVar "inst"))))) (arm (PList) () (EListLit))))
+(DTypeSig false "mergeByDeclOrder" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "mergeByDeclOrder" ((PList) (PVar "ys")) (EVar "ys"))
+(DFunDef false "mergeByDeclOrder" ((PVar "xs") (PList)) (EVar "xs"))
+(DFunDef false "mergeByDeclOrder" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "ieRowSeq") (EVar "x")) (EApp (EVar "ieRowSeq") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeByDeclOrder") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeByDeclOrder") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "ieRowSeq" (TyFun (TyCon "ImplRow") (TyCon "Int")))
+(DFunDef false "ieRowSeq" ((PCon "ImplRow" PWild (PVar "inst") PWild PWild PWild PWild PWild)) (EApp (EVar "instRefSeq") (EVar "inst")))
 (DTypeSig false "ieRowHeadMatches" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "ieRowHeadMatches" ((PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "goals")) (EApp (EApp (EApp (EVar "entryHeadMatches") (EVar "headTy")) (EVar "tys")) (EVar "goals")))
 (DFunDef false "ieRowHeadMatches" ((PList) PWild) (EVar "False"))
 (DTypeSig true "ieRowIfaceMatches" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "ieRowIfaceMatches" ((PVar "ir") (PVar "iface")) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "ir") "irName")) (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")))
-(DTypeSig true "ieEntriesForGoals" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "ieEntriesForGoals" ((PVar "xs0") (PVar "goals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "rest"))) (EIf (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals")) (EBinOp "++" (EApp (EVar "keyEntryOfRow") (EVar "r")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "ieEntriesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry"))))))))
-(DFunDef false "ieEntriesForMethod" ((PVar "gctx") (PVar "xs0") (PVar "name") (PVar "admitted") (PVar "goals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild)) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted")) (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))) (EBinOp "++" (EApp (EVar "keyEntryOfRow") (EVar "r")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "ieRowsForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))))
+(DFunDef false "ieRowsForMethod" ((PVar "gctx") (PVar "rows") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "filterList") (ELam ((PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted")) (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))))) (EVar "rows")))
 (DTypeSig false "ieRowAnswersMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
 (DFunDef false "ieRowAnswersMethod" ((PVar "_gctx") PWild (PVar "ms") (PVar "name") (PCon "None")) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")))
 (DFunDef false "ieRowAnswersMethod" ((PVar "gctx") (PVar "r") (PVar "ms") (PVar "name") (PCon "Some" PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")) (EApp (EApp (EApp (EVar "ieRowInheritsDefault") (EVar "gctx")) (EVar "r")) (EVar "name"))))
 (DTypeSig false "ieRowInheritsDefault" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ieRowInheritsDefault" ((PVar "gctx") (PVar "r") (PVar "name")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "ceRow")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))))))
-(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
-(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EVar "ieEntriesForGoals") (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (EVar "goals")))))
-(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "KeyEntry"))) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "candidatesUnder" ((PCon "None") (PVar "entriesUnder")) (EApp (EVar "entriesUnder") (EVar "None")))
-(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "entriesUnder")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EVar "entriesUnder") (EVar "hd"))) (EApp (EVar "entriesUnder") (EVar "None"))))
-(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
-(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EBlock (DoLet false true (PVar "rowsAt") (ELam ((PVar "h")) (EMatch (EVar "admitted") (arm (PCon "Some" (PList (PVar "iface"))) () (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (arm PWild () (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env")))))) (DoExpr (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EVar "rowsAt") (EVar "h"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))))
-(DTypeSig true "ieRowOfEntry" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))
-(DFunDef false "ieRowOfEntry" (PWild (PCon "None")) (EVar "None"))
-(DFunDef false "ieRowOfEntry" ((PVar "env") (PCon "Some" (PCon "KeyEntry" PWild (PVar "hd") PWild PWild PWild PWild PWild (PVar "idx")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "ieRowWithSeq") (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))) (EVar "idx"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "ieInScope") (EFieldAccess (EVar "env") "ieScope")) (EApp (EVar "ieRowOrd") (EVar "row"))) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
-(DTypeSig false "ieRowWithSeq" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ImplRow")))))
-(DFunDef false "ieRowWithSeq" ((PList) PWild) (EVar "None"))
-(DFunDef false "ieRowWithSeq" ((PCons (PAs "r" (PCon "ImplRow" PWild (PVar "inst") PWild PWild PWild PWild PWild)) (PVar "rest")) (PVar "s")) (EIf (EBinOp "==" (EApp (EVar "instRefSeq") (EVar "inst")) (EVar "s")) (EApp (EVar "Some") (EVar "r")) (EIf (EVar "otherwise") (EApp (EApp (EVar "ieRowWithSeq") (EVar "rest")) (EVar "s")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
+(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowHeadMatches") (EApp (EVar "ieRowTys") (EVar "r"))) (EVar "goals")))) (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))))))
+(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "ImplRow"))) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "candidatesUnder" ((PCon "None") (PVar "rowsUnder")) (EApp (EVar "rowsUnder") (EVar "None")))
+(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "rowsUnder")) (EApp (EApp (EVar "mergeByDeclOrder") (EApp (EVar "rowsUnder") (EVar "hd"))) (EApp (EVar "rowsUnder") (EVar "None"))))
+(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))))
+(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EBlock (DoLet false true (PVar "rowsAt") (ELam ((PVar "h")) (EMatch (EVar "admitted") (arm (PCon "Some" (PList (PVar "iface"))) () (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (arm PWild () (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env")))))) (DoExpr (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowsForMethod") (EVar "gctx")) (EApp (EVar "rowsAt") (EVar "h"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))))
 (DTypeSig true "ieRowHeadTriple" (TyFun (TyApp (TyCon "Option") (TyCon "ImplRow")) (TyApp (TyCon "Option") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))
 (DFunDef false "ieRowHeadTriple" ((PCon "None")) (EVar "None"))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" (PCon "ImplRow" PWild PWild PWild (PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "reqs") PWild PWild))) (EApp (EVar "Some") (ETuple (EVar "headTy") (EVar "tys") (EVar "reqs"))))
@@ -5517,8 +4733,6 @@ methodRowSameNameView rows =
 (DFunDef false "legacyMethodSchemes" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "row") "msrName") (EFieldAccess (EVar "row") "msrScheme")) (EApp (EVar "legacyMethodSchemes") (EVar "rest"))))
 (DTypeSig true "methodSlotKey" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "methodSlotKey" ((PVar "iface") (PVar "method")) (EApp (EVar "regKeyRender") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "method"))))
-(DTypeSig true "envFor" (TyFun (TyCon "ModuleCtx") (TyCon "TcEnv")))
-(DFunDef false "envFor" ((PVar "mctx")) (EApp (EApp (EVar "withCtors") (EVar "mctx")) (EVar "builtinCtors")))
 (DTypeSig true "namesToSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "namesToSet" ((PVar "names") (PVar "m")) (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "m")))
 (DTypeSig true "ieHeadCandidateExists" (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "HeadKey") (TyCon "Bool")))))
@@ -5540,7 +4754,7 @@ methodRowSameNameView rows =
 (DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")) (fa "ebBuiltBy" (EVar "None")))))
 (DTypeSig false "ordinaryValueScheme" (TyFun (TyCon "Scheme") (TyCon "ValueScheme")))
 (DFunDef false "ordinaryValueScheme" ((PVar "scheme")) (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "scheme")) (fa "vsDeclared" (EVar "None")))))
-(DTypeSig true "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
+(DTypeSig false "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
 (DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")) (fa "ebBuiltBy" (EVar "None")))))
 (DTypeSig true "lookupMethodRowById" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Registry") (TyCon "MethodSchemeRow")) (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))))))
 (DFunDef false "lookupMethodRowById" ((PVar "iface") (PVar "n") (PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "regLookupK") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "n"))) (EVar "rows"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName")) (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
@@ -5552,7 +4766,7 @@ methodRowSameNameView rows =
 (DTypeSig true "importedBindings" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importedBindings" ((PCon "UseGroup" PWild (PVar "ms"))) (EApp (EVar "Some") (EApp (EApp (EVar "map") (EVar "memberBinding")) (EVar "ms"))))
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
-(DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EApp (EVar "Some") (EApp (EApp (EVar "map") (EVar "selfBinding")) (EApp (EVar "toList") (EApp (EVar "last") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "ns")))))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
@@ -5630,8 +4844,6 @@ methodRowSameNameView rows =
 (DTypeSig true "useModuleId" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "useModuleId" ((PCon "DUse" PWild (PVar "path") PWild)) (EListLit (EApp (EVar "useModId") (EVar "path"))))
 (DFunDef false "useModuleId" (PWild) (EListLit))
-(DTypeSig false "lastComponent" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastComponent" ((PVar "ns")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns"))))
 (DTypeSig true "importLocFor" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "importLocFor" ((PVar "reach") (PVar "prog") (PVar "owner")) (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EVar "findMap") (EApp (EVar "importLocOf") (EVar "owner"))) (EVar "prog"))) (EApp (EApp (EVar "findMap") (EApp (EApp (EVar "importLocReaching") (EVar "reach")) (EVar "owner"))) (EVar "prog"))))
 (DTypeSig false "importLocOf" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))
@@ -5656,39 +4868,17 @@ methodRowSameNameView rows =
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BSemigroup")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcSemigroup"))
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
-(DTypeSig true "buildFlatImplEnv" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv"))))
-(DFunDef false "buildFlatImplEnv" ((PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EVar "mid")) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EVar "rows")) (EApp (EVar "ieIndexRows") (EVar "rows"))))))
-(DTypeSig true "buildImplUniverse" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplUniverse"))))
-(DFunDef false "buildImplUniverse" ((PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "buildFlatImplEnv") (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))))
-(DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
-(DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EVar "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
-(DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))
-(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "constraintLoc" (EVar "None")))))
-(DTypeSig true "methodRowTestFoldMapDecl" (TyCon "Decl"))
-(DFunDef false "methodRowTestFoldMapDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "foldable-test"))) (ELit (LString "Foldable"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "foldMap"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "monoid-test"))) (ELit (LString "Monoid"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "m"))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyApp") (EApp (EVar "TyVar") (ELit (LString "t")))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestConstantDecl" (TyCon "Decl"))
-(DFunDef false "methodRowTestConstantDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "constant-test"))) (ELit (LString "Constant"))) (EListLit)) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "token"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestSameA" (TyCon "Decl"))
-(DFunDef false "methodRowTestSameA" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "same-a"))) (ELit (LString "A"))) (EListLit)) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "same"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "extra"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestSameB" (TyCon "Decl"))
-(DFunDef false "methodRowTestSameB" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "same-b"))) (ELit (LString "B"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "same"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "d-test"))) (ELit (LString "D"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "a"))))))) (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "a")))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestNum" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Decl"))))
-(DFunDef false "methodRowTestNum" ((PVar "moduleId") (PVar "fromIntTy")) (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (EVar "moduleId")) (ELit (LString "Num"))) (EListLit (ELit (LString "a")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "fromInt"))) (EVar "fromIntTy")) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestUserFromInt" (TyCon "Decl"))
-(DFunDef false "methodRowTestUserFromInt" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "user-from-int"))) (ELit (LString "Buildable"))) (EListLit (ELit (LString "a")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "fromInt"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Bool"))) (EVar "None"))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowSameNameView" (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "methodRowSameNameView" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName") (EFieldAccess (EVar "row") "msrName") (EApp (EVar "listLen") (EApp (EVar "schemeIds") (EFieldAccess (EVar "row") "msrScheme"))) (EApp (EVar "listLen") (EFieldAccess (EVar "row") "msrMethodSlots"))))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "matchTyMonos" false) (mem "nthTy" false) (mem "schemeIds" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
-(DUse false (UseGroup ("types" "tc_state") ((mem "builtinCtors" false) (mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "BinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "tyConBuiltin" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "argMentions" false) (mem "entryHeadMatches" false) (mem "headTyconTy" false) (mem "matchTyMonos" false) (mem "nthTy" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_state") ((mem "emptyClassEnv" false) (mem "emptyDataEnv" false) (mem "emptyDeclEnvSeedAcc" false) (mem "emptyImplEnv" false) (mem "emptyMethodEnv" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "methodLevelConstraints" false) (mem "ImplSource" false) (mem "implIfaceLoc" false) (mem "Constraint" true) (mem "DataVis" true) (mem "BinderId" false) (mem "Decl" true) (mem "Expr" true) (mem "FunClause" true) (mem "Ident" true) (mem "IfaceMethod" true) (mem "ImplMethod" true) (mem "KindAnn" true) (mem "LetBind" true) (mem "Loc" true) (mem "Ns" true) (mem "Pat" true) (mem "Require" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "UseMember" true) (mem "UsePath" true) (mem "Variant" true) (mem "identOriginFold" false) (mem "identOriginOf" false) (mem "lookupTab" false) (mem "mapTyFull" false) (mem "mkIdent" false) (mem "orElseLoc" false) (mem "sameTyConHead" false) (mem "tabKeyEq" false) (mem "tabKeyName" false) (mem "tabKeyOf" false) (mem "variantFieldTys" false) (mem "useMemberLocal" false) (mem "useMemberOrigin" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "normalize" false) (mem "tupleTagArity" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "domainTop" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffLabel" true) (mem "labelKey" false))))
 (DUse false (UseGroup ("types" "effect_infer") ((mem "AlphaBinder" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "KeyEntry" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "CeRow" true) (mem "ClassEnv" true) (mem "DeclEnvAcc" true) (mem "DeclEnvModule" true) (mem "DeclEnvs" true) (mem "EnvBinding" true) (mem "GraphCtx" true) (mem "ImplAcc" true) (mem "ImplEnv" true) (mem "ImplRow" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "InstRef" true) (mem "Kind" true) (mem "MethodEnv" true) (mem "MethodPredicateSlot" true) (mem "MethodRow" true) (mem "MethodSchemeRow" true) (mem "ModuleCtx" true) (mem "RecordInfo" true) (mem "TcEnv" true) (mem "ValueScheme" true) (mem "AliasDecl" false) (mem "CDeclared" false) (mem "BuiltinClass" true) (mem "dynFor" false) (mem "MethodEntry" false))))
 (DUse false (UseGroup ("frontend" "visibility") ((mem "ExportView" true) (mem "carriedPaths" false) (mem "carriedRows" false) (mem "carriedUnder" false) (mem "directUnder" false) (mem "isWildPath" false) (mem "namesWritten" false) (mem "settledNames" false) (mem "nsIfaceMethods" false) (mem "nsValues" false) (mem "plainUsePaths" false) (mem "subjectOf" false) (mem "viewFor" false) (mem "useModId" false) (mem "pubUsePaths" false) (mem "declExportsIn" false) (mem "declExportsCtors" false) (mem "nsInterfaces" false) (mem "nsTypes" false))))
 (DUse false (UseGroup ("support" "name_index") ((mem "niFromPairs" false) (mem "niLookup" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromNames" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omKeys" false) (mem "omLookup" false) (mem "omMapValues" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -5696,7 +4886,6 @@ methodRowSameNameView rows =
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "last" false) (mem "mapWithIndex" false) (mem "partition" false) (mem "somes" false) (mem "take" false))))
 (DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "selfBinding" false) (mem "zipL" false) (mem "preludeModuleId" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "HeadKey" true) (mem "headKeyTag" false) (mem "mregAddK" false) (mem "mregAppendAll" false) (mem "mregLookupK" false) (mem "regInsertK" false) (mem "Registry" false) (mem "RegKey" false) (mem "regKeyNTab" false) (mem "regKeyOfTab" false) (mem "regKeyRender" false) (mem "regLookupK" false) (mem "SpellingPop" false) (mem "spInsert" false) (mem "spLookup" false))))
-(DUse false (UseGroup ("types" "route_key") ((mem "implRouteKeyWord" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "GoalOrigin" true))))
 (DTypeSig true "aliasUniverseAt" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyCon "AliasDecl"))) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty")))))))
 (DFunDef false "aliasUniverseAt" (PWild (PList)) (EListLit))
@@ -5712,8 +4901,6 @@ methodRowSameNameView rows =
 (DFunDef false "bindingDeclared" ((PVar "env") (PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "lookupBinding") (EVar "env")) (EVar "name"))) (ELam ((PVar "binding")) (EFieldAccess (EFieldAccess (EVar "binding") "ebValue") "vsDeclared"))))
 (DTypeSig true "superLookup" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "IfaceRef") (TyApp (TyCon "Option") (TyTuple (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Super")))))))
 (DFunDef false "superLookup" ((PVar "gctx") (PVar "ir")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "ir") "irName")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EApp (EVar "ceRowTyparams") (EVar "row")) (EApp (EVar "ceRowSupers") (EVar "row"))))) (EApp (EApp (EVar "ceLookupGraph") (EVar "key")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces"))))))
-(DTypeSig true "keyEntryIface" (TyFun (TyCon "KeyEntry") (TyCon "String")))
-(DFunDef false "keyEntryIface" ((PCon "KeyEntry" PWild PWild PWild PWild (PVar "ifn") PWild PWild PWild)) (EVar "ifn"))
 (DTypeSig true "graphAmbigValues" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "graphAmbigValues" ((PVar "gctx") (PVar "mid")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "mid")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deAmbigValues")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" (PVar "rows")) () (EVar "rows"))))
 (DTypeSig true "dtopFor" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "EffLabel") (TyCon "Param"))))
@@ -5749,11 +4936,9 @@ methodRowSameNameView rows =
 (DFunDef false "declEnvVisibleTo" ((PVar "cur") (PVar "entryOrd") (PVar "entryIsPublic")) (EBinOp "&&" (EApp (EApp (EVar "declEnvVisibleAt") (EVar "cur")) (EVar "entryOrd")) (EBinOp "||" (EBinOp "==" (EVar "entryOrd") (EVar "cur")) (EVar "entryIsPublic"))))
 (DTypeSig true "declEnvRowVisible" (TyFun (TyCon "Int") (TyFun (TyCon "DeclEnvModule") (TyApp (TyCon "List") (TyCon "Decl")))))
 (DFunDef false "declEnvRowVisible" ((PVar "cur") (PVar "m")) (EIf (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EFieldAccess (EVar "m") "demDecls") (EIf (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "m") "demPubDecls") (EIf (EVar "otherwise") (EListLit) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig true "declEnvKindEntries" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))
-(DFunDef false "declEnvKindEntries" ((PVar "gctx") (PVar "decls")) (EApp (EApp (EApp (EVar "declKindEntriesIn") (EVar "gctx")) (EListLit)) (EVar "decls")))
 (DTypeSig true "declEnvImportClosure" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "declEnvImportClosure" ((PVar "edges") (PVar "rows") (PVar "mid") (PVar "seed")) (EBlock (DoLet false true (PVar "largest") (ELam ((PVar "best")) (ELam ((PVar "dep")) (EIf (EApp (EApp (EVar "omHasKey") (EVar "dep")) (EVar "seed")) (EVar "best") (EMatch (ETuple (EApp (EApp (EVar "omLookup") (EVar "dep")) (EVar "rows")) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) (PCon "Some" (PTuple PWild (PVar "previous")))) ((GBool (EBinOp "<=" (EApp (EVar "ScopeMap.size") (EVar "known")) (EApp (EVar "ScopeMap.size") (EVar "previous"))))) (EVar "best")) (arm (PTuple (PCon "Some" (PVar "known")) PWild) () (EApp (EVar "Some") (ETuple (EVar "dep") (EVar "known")))) (arm PWild () (EVar "best"))))))) (DoLet false false (PVar "initial") (EMatch (EApp (EApp (EApp (EMethodRef "fold") (EVar "largest")) (EVar "None")) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid"))) (arm (PCon "Some" (PTuple (PVar "dep") (PVar "known"))) () (EApp (EApp (EVar "ScopeMap.union") (EVar "known")) (EApp (EApp (EApp (EVar "omInsert") (EVar "dep")) (ELit LUnit)) (EVar "seed")))) (arm (PCon "None") () (EVar "seed")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EListLit (EVar "mid"))) (EVar "initial")))))
-(DTypeSig true "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
+(DTypeSig false "declEnvReachFrom" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "declEnvReachFrom" (PWild (PList) (PVar "seen")) (EVar "seen"))
 (DFunDef false "declEnvReachFrom" ((PVar "edges") (PCons (PVar "mid") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "fresh") (EApp (EApp (EVar "filterList") (ELam ((PVar "d")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "d")) (EVar "seen"))))) (EApp (EApp (EVar "declEnvDirectImports") (EVar "edges")) (EVar "mid")))) (DoExpr (EApp (EApp (EApp (EVar "declEnvReachFrom") (EVar "edges")) (EBinOp "++" (EVar "fresh") (EVar "rest"))) (EApp (EApp (EVar "declEnvMarkReached") (EVar "fresh")) (EVar "seen"))))))
 (DTypeSig false "declEnvMarkReached" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
@@ -5812,7 +4997,7 @@ methodRowSameNameView rows =
 (DFunDef false "ieFileRow" ((PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") PWild PWild PWild PWild)) (PVar "env")) (EApp (EApp (EApp (EVar "ieInsertRowKeys") (EApp (EVar "oblIfaceKeys") (EVar "ir"))) (EVar "r")) (EApp (EApp (EVar "ieFileRowByHead") (EVar "r")) (EVar "env"))))
 (DTypeSig false "ieFileRowByHead" (TyFun (TyCon "ImplRow") (TyFun (TyCon "ImplEnv") (TyCon "ImplEnv"))))
 (DFunDef false "ieFileRowByHead" ((PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") (PVar "reqs") PWild PWild)) (PVar "env")) (EBlock (DoLet false false (PVar "key") (EApp (EVar "headBucketKey") (EApp (EVar "univReceiverTag") (EVar "tys")))) (DoExpr (EVariantUpdate "ImplEnv" (EVar "env") ((fa "ieByHead" (EApp (EApp (EApp (EVar "mregAddK") (EVar "key")) (EVar "r")) (EFieldAccess (EVar "env") "ieByHead"))) (fa "ieRequiringByHead" (EIf (EApp (EVar "implRowHasReqs") (EVar "reqs")) (EApp (EApp (EApp (EVar "mregAddK") (EVar "key")) (EVar "r")) (EFieldAccess (EVar "env") "ieRequiringByHead")) (EFieldAccess (EVar "env") "ieRequiringByHead"))))))))
-(DTypeSig true "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DTypeSig false "ieHeadRows" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "ImplEnv") (TyApp (TyCon "List") (TyCon "ImplRow")))))
 (DFunDef false "ieHeadRows" ((PVar "hd") (PVar "env")) (EApp (EApp (EVar "scopeRows") (EFieldAccess (EVar "env") "ieScope")) (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))))
 (DTypeSig true "ieIfaceHeadRows" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "ImplRow"))))))
 (DFunDef false "ieIfaceHeadRows" ((PVar "env") (PVar "hd") (PVar "iface")) (EBlock (DoLet false false (PVar "bucket") (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "ieScanIface") (EFieldAccess (EVar "env") "ieScope")) (EVar "iface")) (EVar "headScanLimit")) (EVar "bucket")) (arm (PCon "Some" (PVar "rows")) () (EVar "rows")) (arm (PCon "None") () (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EBinOp "&&" (EApp (EApp (EVar "ieRowOfIface") (EVar "iface")) (EVar "r")) (EApp (EApp (EVar "ieInScope") (EFieldAccess (EVar "env") "ieScope")) (EApp (EVar "ieRowOrd") (EVar "r")))))) (EApp (EApp (EApp (EVar "ieSpelledHeadRows") (EFieldAccess (EVar "iface") "irName")) (EVar "hd")) (EVar "env"))))))))
@@ -6120,7 +5305,7 @@ methodRowSameNameView rows =
 (DTypeSig true "kindClashes" (TyFun (TyCon "Kind") (TyFun (TyCon "Kind") (TyCon "Bool"))))
 (DFunDef false "kindClashes" ((PVar "got") (PVar "want")) (EBinOp "&&" (EBinOp "&&" (EBinOp "||" (EApp (EVar "kindTypeOnly") (EVar "got")) (EApp (EVar "isNonEmptyL") (EApp (EVar "kindParams") (EVar "got")))) (EApp (EVar "kindTypeOnly") (EVar "want"))) (EApp (EVar "not") (EApp (EApp (EVar "kindEq") (EVar "got")) (EVar "want")))))
 (DData Public "KindReads" () ((variant "KindReads" (ConNamed (field "krSlots" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "krHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "krIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))))) ())
-(DTypeSig true "kindUses" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
+(DTypeSig false "kindUses" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
 (DFunDef false "kindUses" ((PVar "reads") (PVar "vars") (PVar "pos") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PCon "TyVar" (PVar "v")) (PList)) () (EMatch (EVar "pos") (arm (PCon "Some" (PCon "KType")) () (EListLit)) (arm (PCon "Some" (PVar "k")) () (EListLit (ETuple (EVar "v") (EVar "k")))) (arm (PCon "None") () (EListLit)))) (arm (PTuple (PCon "TyVar" (PVar "v")) (PVar "args")) () (EBinOp "::" (ETuple (EVar "v") (EApp (EVar "kindOfParams") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "argKindOf") (EFieldAccess (EVar "reads") "krHeads")) (EVar "vars"))) (EVar "args")))) (EApp (EApp (EApp (EApp (EVar "kindUsesAt") (EVar "reads")) (EVar "vars")) (EApp (EApp (EVar "varSlots") (EVar "vars")) (EVar "v"))) (EVar "args")))) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EIf (EApp (EApp (EVar "anyList") (EVar "takesPosition")) (EVar "args")) (EApp (EApp (EApp (EApp (EVar "kindUsesAt") (EVar "reads")) (EVar "vars")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "reads") "krSlots") (EVar "o")) (EVar "n")))) (EVar "args")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "kindUses") (EVar "reads")) (EVar "vars")) (EVar "None"))) (EVar "args")))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EApp (EVar "kindUsesIn") (EVar "reads")) (EVar "vars")) (EVar "pos")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "++" (EApp (EApp (EApp (EApp (EVar "kindUsesIn") (EVar "reads")) (EVar "vars")) (EVar "None")) (EVar "hd")) (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EApp (EVar "kindUses") (EVar "reads")) (EVar "vars")) (EVar "None"))) (EVar "args"))))))
 (DTypeSig false "varSlots" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Kind")))))
 (DFunDef false "varSlots" ((PVar "vars") (PVar "v")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EVar "vars")) (arm (PCon "Some" (PVar "k")) ((GBool (EApp (EVar "kindTypeOnly") (EVar "k")))) (EApp (EVar "kindParams") (EVar "k"))) (arm PWild () (EListLit))))
@@ -6192,11 +5377,11 @@ methodRowSameNameView rows =
 (DTypeSig true "kindHasArrow" (TyFun (TyCon "Kind") (TyCon "Bool")))
 (DFunDef false "kindHasArrow" ((PCon "KArrow" (PVar "d") (PVar "r"))) (EApp (EVar "kindTypeOnly") (EApp (EApp (EVar "KArrow") (EVar "d")) (EVar "r"))))
 (DFunDef false "kindHasArrow" (PWild) (EVar "False"))
-(DData Private "KindHead" () ((variant "KindHead" (ConPos (TyCon "TabKey") (TyCon "Bool") (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyCon "Ty"))))) ())
+(DData Private "KindHead" () ((variant "KindHead" (ConNamed (field "khKey" (TyCon "TabKey")) (field "khPublic" (TyCon "Bool")) (field "khParams" (TyApp (TyCon "List") (TyCon "String"))) (field "khDeclared" (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind")))) (field "khUses" (TyApp (TyCon "List") (TyCon "Ty")))))) ())
 (DTypeSig false "kindHeadsOf" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))))))
 (DFunDef false "kindHeadsOf" ((PVar "gctx") (PVar "ds")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EApp (EApp (EApp (EVar "kindHeadOf") (EVar "gctx")) (EApp (EVar "kindPublicDataDecl") (EVar "d"))) (EVar "d")))) (EVar "ds")))
 (DTypeSig false "kindHeadOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "Bool") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "KindHead"))))))
-(DFunDef false "kindHeadOf" ((PVar "gctx") (PVar "pub") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldTys")) (EVar "vs"))))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EListLit (EVar "fty"))))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "KindHead") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (EVar "pub")) (EVar "ps")) (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (EListLit (EVar "rhs"))))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
+(DFunDef false "kindHeadOf" ((PVar "gctx") (PVar "pub") (PVar "x0")) (ELetGroup ((lgb "head" (clause ((PVar "o") (PVar "n") (PVar "ps") (PVar "ks") (PVar "uses")) (EApp (EVar "Some") (ERecordCreate "KindHead" ((fa "khKey" (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (fa "khPublic" (EVar "pub")) (fa "khParams" (EVar "ps")) (fa "khDeclared" (EApp (EApp (EApp (EVar "declaredParamKinds") (EVar "gctx")) (EVar "ps")) (EVar "ks"))) (fa "khUses" (EVar "uses"))))))) (lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PRec "DData" ((rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EApp (EApp (EDictApp "flatMap") (EVar "variantFieldTys")) (EVar "vs")))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "fty")))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o"))) false)) (EApp (EApp (EApp (EApp (EApp (EVar "head") (EVar "o")) (EVar "n")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "rhs")))) (clause (PWild) (EVar "None")))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "declaredParamKinds" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind")))))))
 (DFunDef false "declaredParamKinds" ((PVar "gctx") (PVar "ps") (PVar "ks")) (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "kindAnnAtom") (EVar "gctx")))) (EApp (EApp (EVar "padAnns") (EVar "ps")) (EVar "ks"))))
 (DTypeSig true "declKindsIn" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))
@@ -6210,7 +5395,7 @@ methodRowSameNameView rows =
 (DTypeSig true "declKindsReadKnown" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Bool"))))
 (DFunDef false "declKindsReadKnown" ((PVar "gctx") (PVar "ds")) (EApp (EVar "kindHeadsPassHeads") (EApp (EApp (EVar "kindHeadsOf") (EVar "gctx")) (EVar "ds"))))
 (DTypeSig false "kindHeadsPassHeads" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyCon "Bool")))
-(DFunDef false "kindHeadsPassHeads" ((PVar "heads")) (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EMatch (EVar "h") (arm (PCon "Some" (PCon "KindHead" PWild PWild PWild PWild (PVar "uses"))) () (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "uses"))) (arm (PCon "None") () (EVar "False"))))) (EVar "heads")))
+(DFunDef false "kindHeadsPassHeads" ((PVar "heads")) (EApp (EApp (EVar "anyList") (ELam ((PVar "h")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EFieldAccess (EVar "h") "khUses")))) (EApp (EVar "somes") (EVar "heads"))))
 (DTypeSig false "passesHead" (TyFun (TyCon "Ty") (TyCon "Bool")))
 (DFunDef false "passesHead" ((PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PCon "TyVar" PWild) (PVar "args")) () (EBinOp "||" (EApp (EApp (EVar "anyList") (EVar "isHeadArg")) (EVar "args")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "args")))) (arm (PTuple PWild (PList)) () (EApp (EVar "passesHeadIn") (EVar "ty"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EBinOp "||" (EApp (EVar "passesHeadIn") (EVar "hd")) (EApp (EApp (EVar "anyList") (EVar "passesHead")) (EVar "args"))))))
 (DTypeSig false "isHeadArg" (TyFun (TyCon "Ty") (TyCon "Bool")))
@@ -6224,27 +5409,27 @@ methodRowSameNameView rows =
 (DFunDef false "passesHeadIn" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "passesHead") (EVar "t")))
 (DFunDef false "passesHeadIn" (PWild) (EVar "False"))
 (DTypeSig false "kindHeadStart" (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))
-(DFunDef false "kindHeadStart" ((PCon "KindHead" (PVar "key") PWild PWild (PVar "declared") PWild)) (ETuple (EVar "key") (EApp (EApp (EMethodRef "map") (EApp (EVar "optionOr") (EVar "KType"))) (EVar "declared"))))
+(DFunDef false "kindHeadStart" ((PVar "h")) (ETuple (EFieldAccess (EVar "h") "khKey") (EApp (EApp (EMethodRef "map") (EApp (EVar "optionOr") (EVar "KType"))) (EFieldAccess (EVar "h") "khDeclared"))))
 (DTypeSig false "withPublicity" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "Bool") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))
-(DFunDef false "withPublicity" ((PCons (PCon "Some" (PCon "KindHead" PWild (PVar "pub") PWild PWild PWild)) (PVar "hs")) (PCons (PCon "Some" (PVar "e")) (PVar "es"))) (EBinOp "::" (EApp (EVar "Some") (ETuple (EVar "pub") (EVar "e"))) (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
+(DFunDef false "withPublicity" ((PCons (PCon "Some" (PVar "h")) (PVar "hs")) (PCons (PCon "Some" (PVar "e")) (PVar "es"))) (EBinOp "::" (EApp (EVar "Some") (ETuple (EFieldAccess (EVar "h") "khPublic") (EVar "e"))) (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
 (DFunDef false "withPublicity" ((PCons PWild (PVar "hs")) (PCons PWild (PVar "es"))) (EBinOp "::" (EVar "None") (EApp (EApp (EVar "withPublicity") (EVar "hs")) (EVar "es"))))
 (DFunDef false "withPublicity" (PWild PWild) (EListLit))
 (DTypeSig false "kindsFixpoint" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindHead"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind")))))))))))
 (DFunDef false "kindsFixpoint" ((PVar "arrows") (PVar "others") (PVar "heads") (PVar "fuel0") (PVar "cur0")) (ELetGroup ((lgb "go" (clause ((PVar "fuel") (PVar "cur")) (EBlock (DoLet false false (PVar "table") (EApp (EVar "tabNameIndex") (EBinOp "++" (EApp (EVar "somes") (EVar "cur")) (EVar "arrows")))) (DoLet false false (PVar "reads") (ERecordCreate "KindReads" ((fa "krSlots" (EApp (EVar "headKindsIn") (EVar "table"))) (fa "krHeads" (ELam ((PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EVar "table")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "headKindsIn") (EVar "others")) (EVar "o")) (EVar "n")))))) (fa "krIfaces" (ELam (PWild PWild) (EVar "None")))))) (DoLet false false (PVar "next") (EApp (EApp (EMethodRef "map") (EApp (EMethodRef "map") (EApp (EVar "kindHeadRound") (EVar "reads")))) (EVar "heads"))) (DoExpr (EIf (EBinOp "||" (EBinOp "<=" (EVar "fuel") (ELit (LInt 0))) (EApp (EApp (EVar "sameKindRows") (EVar "cur")) (EVar "next"))) (EVar "next") (EApp (EApp (EVar "go") (EBinOp "-" (EVar "fuel") (ELit (LInt 1)))) (EVar "next")))))))) (EApp (EApp (EVar "go") (EVar "fuel0")) (EVar "cur0"))))
 (DTypeSig false "kindHeadInfers" (TyFun (TyApp (TyCon "Option") (TyCon "KindHead")) (TyCon "Bool")))
 (DFunDef false "kindHeadInfers" ((PCon "None")) (EVar "False"))
-(DFunDef false "kindHeadInfers" ((PCon "Some" (PCon "KindHead" PWild PWild PWild (PVar "declared") PWild))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")))
+(DFunDef false "kindHeadInfers" ((PCon "Some" (PVar "h"))) (EApp (EApp (EVar "anyList") (EVar "isNone")) (EFieldAccess (EVar "h") "khDeclared")))
 (DTypeSig false "kindHeadRound" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))))
-(DFunDef false "kindHeadRound" ((PVar "reads") (PCon "KindHead" (PVar "key") PWild (PVar "ps") (PVar "declared") (PVar "uses"))) (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EVar "declared")) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EApp (EApp (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "ps")) (EVar "declared")) (EVar "uses"))) (EVar "ps")) (EVar "declared"))) (ETuple (EVar "key") (EApp (EApp (EApp (EVar "paramKindsFrom") (EListLit)) (EVar "ps")) (EVar "declared")))))
-(DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
-(DFunDef false "kindEvidence" ((PVar "reads") (PVar "ps") (PVar "declared") (PVar "uses")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "kindHasArrow") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EApp (EVar "varKindsOf") (EVar "reads")) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "declared"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EVar "uses")))))
+(DFunDef false "kindHeadRound" ((PVar "reads") (PVar "h")) (EBlock (DoLet false false (PVar "evidence") (EIf (EApp (EApp (EVar "anyList") (EVar "isNone")) (EFieldAccess (EVar "h") "khDeclared")) (EApp (EApp (EVar "kindEvidence") (EVar "reads")) (EVar "h")) (EListLit))) (DoExpr (ETuple (EFieldAccess (EVar "h") "khKey") (EApp (EApp (EApp (EVar "paramKindsFrom") (EVar "evidence")) (EFieldAccess (EVar "h") "khParams")) (EFieldAccess (EVar "h") "khDeclared"))))))
+(DTypeSig false "kindEvidence" (TyFun (TyCon "KindReads") (TyFun (TyCon "KindHead") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
+(DFunDef false "kindEvidence" ((PVar "reads") (PVar "h")) (EApp (EApp (EVar "filterList") (ELam ((PVar "e")) (EApp (EVar "kindHasArrow") (EApp (EVar "snd") (EVar "e"))))) (EApp (EApp (EApp (EVar "varKindsOf") (EVar "reads")) (EApp (EApp (EVar "declaredPairs") (EFieldAccess (EVar "h") "khParams")) (EFieldAccess (EVar "h") "khDeclared"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EFieldAccess (EVar "h") "khUses")))))
 (DTypeSig false "declaredPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
 (DFunDef false "declaredPairs" ((PCons (PVar "p") (PVar "ps")) (PCons (PCon "Some" (PVar "k")) (PVar "ds"))) (EBinOp "::" (ETuple (EVar "p") (EVar "k")) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "ds"))))
 (DFunDef false "declaredPairs" ((PCons PWild (PVar "ps")) (PCons (PCon "None") (PVar "ds"))) (EApp (EApp (EVar "declaredPairs") (EVar "ps")) (EVar "ds")))
 (DFunDef false "declaredPairs" (PWild PWild) (EListLit))
 (DTypeSig true "headKindsIn" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyApp (TyCon "List") (TyCon "Kind"))))) (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))))
 (DFunDef false "headKindsIn" ((PVar "index") (PVar "o") (PVar "n")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EMethodRef "index")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PVar "kinds")) () (EApp (EVar "Some") (EVar "kinds"))) (arm (PCon "None") () (EApp (EApp (EVar "builtinParamKinds") (EVar "o")) (EVar "n")))))
-(DTypeSig true "builtinParamKinds" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))
+(DTypeSig false "builtinParamKinds" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind"))))))
 (DFunDef false "builtinParamKinds" ((PCon "OriginBuiltin") (PVar "n")) (EIf (EApp (EApp (EVar "contains") (EVar "n")) (EListLit (ELit (LString "List")) (ELit (LString "Ref")) (ELit (LString "Array")))) (EApp (EVar "Some") (EListLit (EVar "KType"))) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tupleTagArity") (EVar "n")) (arm (PCon "Some" (PVar "k")) () (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "KType"))) (ERangeList (ELit (LInt 1)) (EVar "k") true)))) (arm (PCon "None") () (EApp (EVar "Some") (EListLit)))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DFunDef false "builtinParamKinds" (PWild PWild) (EVar "None"))
 (DTypeSig true "tabNameIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyTuple (TyCon "TabKey") (TyVar "v"))))))
@@ -6337,20 +5522,10 @@ methodRowSameNameView rows =
 (DFunDef false "anyArgMentions" ((PVar "typarams") (PCons (PVar "ty") (PVar "rest"))) (EBinOp "||" (EApp (EApp (EVar "argMentions") (EVar "typarams")) (EVar "ty")) (EApp (EApp (EVar "anyArgMentions") (EVar "typarams")) (EVar "rest"))))
 (DTypeSig false "constraintSlotDispatchVar" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "constraintSlotDispatchVar" ((PVar "typarams") (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EDictApp "flatMap") (EVar "tyVarNames")) (EVar "args"))) (DoExpr (EMatch (EApp (EApp (EVar "removeAllS") (EVar "typarams")) (EVar "vars")) (arm (PCons (PVar "n") PWild) () (EListLit (EVar "n"))) (arm (PList) () (EMatch (EVar "vars") (arm (PCons (PVar "n") PWild) () (EListLit (EVar "n"))) (arm (PList) () (EListLit))))))))
-(DTypeSig false "headTabIs" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "TabKey") (TyCon "Bool"))))
-(DFunDef false "headTabIs" ((PCon "Some" (PVar "hk")) (PVar "goal")) (EBinOp "==" (EApp (EVar "dispHeadTab") (EVar "hk")) (EVar "goal")))
-(DFunDef false "headTabIs" ((PCon "None") PWild) (EVar "False"))
 (DTypeSig false "headTabEq" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyApp (TyCon "Option") (TyCon "TabKey")) (TyCon "Bool"))))
-(DFunDef false "headTabEq" ((PVar "hd") (PCon "Some" (PVar "goal"))) (EApp (EApp (EVar "headTabIs") (EVar "hd")) (EVar "goal")))
-(DFunDef false "headTabEq" ((PCon "None") (PCon "None")) (EVar "True"))
-(DFunDef false "headTabEq" ((PCon "Some" PWild) (PCon "None")) (EVar "False"))
+(DFunDef false "headTabEq" ((PVar "hd") (PVar "goal")) (EBinOp "==" (EApp (EVar "headTabOf") (EVar "hd")) (EVar "goal")))
 (DTypeSig false "headTabOf" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "Option") (TyCon "TabKey"))))
-(DFunDef false "headTabOf" ((PCon "None")) (EVar "None"))
-(DFunDef false "headTabOf" ((PCon "Some" (PVar "hk"))) (EApp (EVar "Some") (EApp (EVar "dispHeadTab") (EVar "hk"))))
-(DTypeSig true "ieImplExistsForHeadOf" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "String") (TyFun (TyCon "HeadKey") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
-(DFunDef false "ieImplExistsForHeadOf" ((PVar "mctx") (PVar "env") (PVar "name") (PVar "hk") (PVar "admitted")) (EApp (EApp (EApp (EApp (EApp (EVar "ieImplExistsForHeadGo") (EFieldAccess (EVar "mctx") "mcGraph")) (EApp (EApp (EVar "ieHeadRows") (EApp (EVar "Some") (EVar "hk"))) (EVar "env"))) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "name"))) (EApp (EVar "dispHeadTab") (EVar "hk"))) (EVar "admitted")))
-(DTypeSig false "ieImplExistsForHeadGo" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
-(DFunDef false "ieImplExistsForHeadGo" ((PVar "gctx") (PVar "xs0") (PVar "name") (PVar "goal") (PVar "admitted")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "False")) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild)) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "headTabIs") (EApp (EVar "univReceiverTag") (EVar "tys"))) (EVar "goal")) (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))) (EVar "True") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "headTabOf" ((PVar "hd")) (EApp (EApp (EMethodRef "map") (EVar "dispHeadTab")) (EVar "hd")))
 (DTypeSig false "ieRowAdmittedBy" (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool"))))
 (DFunDef false "ieRowAdmittedBy" (PWild (PCon "None")) (EVar "True"))
 (DFunDef false "ieRowAdmittedBy" ((PVar "ir") (PCon "Some" (PVar "ifaces"))) (EApp (EApp (EVar "anyList") (EApp (EVar "ieRowIfaceMatches") (EVar "ir"))) (EVar "ifaces")))
@@ -6373,48 +5548,36 @@ methodRowSameNameView rows =
 (DFunDef false "ceRowDoneKey" ((PVar "r")) (EApp (EVar "regKeyRender") (EApp (EVar "ceRowKey") (EVar "r"))))
 (DTypeSig true "implMethodNameTc" (TyFun (TyCon "ImplMethod") (TyCon "String")))
 (DFunDef false "implMethodNameTc" ((PCon "ImplMethod" (PVar "n") PWild PWild)) (EVar "n"))
-(DTypeSig false "keyEntryIdx" (TyFun (TyCon "KeyEntry") (TyCon "Int")))
-(DFunDef false "keyEntryIdx" ((PCon "KeyEntry" PWild PWild PWild PWild PWild PWild PWild (PVar "i"))) (EVar "i"))
 (DTypeSig false "headBucketKey" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyCon "RegKey")))
 (DFunDef false "headBucketKey" ((PCon "None")) (EVar "headlessBucketKey"))
 (DFunDef false "headBucketKey" ((PCon "Some" (PVar "hk"))) (EApp (EVar "regKeyOfTab") (EApp (EVar "dispHeadTab") (EVar "hk"))))
 (DTypeSig false "headlessBucketKey" (TyCon "RegKey"))
 (DFunDef false "headlessBucketKey" () (EApp (EVar "regKeyNTab") (EListLit)))
-(DTypeSig false "implKeyTc" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String"))))
-(DFunDef false "implKeyTc" ((PVar "iface") (PVar "tys")) (EApp (EApp (EApp (EApp (EVar "implRouteKeyWord") (EVar "OriginUnresolved")) (EVar "iface")) (EVar "tys")) (EVar "None")))
-(DTypeSig false "mergeByDeclIdx" (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyFun (TyApp (TyCon "List") (TyCon "KeyEntry")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "mergeByDeclIdx" ((PList) (PVar "ys")) (EVar "ys"))
-(DFunDef false "mergeByDeclIdx" ((PVar "xs") (PList)) (EVar "xs"))
-(DFunDef false "mergeByDeclIdx" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "keyEntryIdx") (EVar "x")) (EApp (EVar "keyEntryIdx") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeByDeclIdx") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeByDeclIdx") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "keyEntryOfRow" (TyFun (TyCon "ImplRow") (TyApp (TyCon "List") (TyCon "KeyEntry"))))
-(DFunDef false "keyEntryOfRow" ((PCon "ImplRow" PWild (PVar "inst") (PVar "ir") (PVar "tys") (PVar "reqs") (PVar "ms") PWild)) (EMatch (EVar "tys") (arm (PCons (PVar "headTy") PWild) () (EListLit (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "KeyEntry") (EVar "ms")) (EApp (EVar "headTyconTy") (EVar "headTy"))) (EVar "headTy")) (EApp (EApp (EVar "implKeyTc") (EFieldAccess (EVar "ir") "irName")) (EVar "tys"))) (EFieldAccess (EVar "ir") "irName")) (EVar "tys")) (EVar "reqs")) (EApp (EVar "instRefSeq") (EVar "inst"))))) (arm (PList) () (EListLit))))
+(DTypeSig false "mergeByDeclOrder" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "mergeByDeclOrder" ((PList) (PVar "ys")) (EVar "ys"))
+(DFunDef false "mergeByDeclOrder" ((PVar "xs") (PList)) (EVar "xs"))
+(DFunDef false "mergeByDeclOrder" ((PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "<=" (EApp (EVar "ieRowSeq") (EVar "x")) (EApp (EVar "ieRowSeq") (EVar "y"))) (EBinOp "::" (EVar "x") (EApp (EApp (EVar "mergeByDeclOrder") (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EIf (EVar "otherwise") (EBinOp "::" (EVar "y") (EApp (EApp (EVar "mergeByDeclOrder") (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig false "ieRowSeq" (TyFun (TyCon "ImplRow") (TyCon "Int")))
+(DFunDef false "ieRowSeq" ((PCon "ImplRow" PWild (PVar "inst") PWild PWild PWild PWild PWild)) (EApp (EVar "instRefSeq") (EVar "inst")))
 (DTypeSig false "ieRowHeadMatches" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Bool"))))
 (DFunDef false "ieRowHeadMatches" ((PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "goals")) (EApp (EApp (EApp (EVar "entryHeadMatches") (EVar "headTy")) (EVar "tys")) (EVar "goals")))
 (DFunDef false "ieRowHeadMatches" ((PList) PWild) (EVar "False"))
 (DTypeSig true "ieRowIfaceMatches" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "IfaceRef") (TyCon "Bool"))))
 (DFunDef false "ieRowIfaceMatches" ((PVar "ir") (PVar "iface")) (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EVar "ir") "irName")) (EFieldAccess (EVar "ir") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")))
-(DTypeSig true "ieEntriesForGoals" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "ieEntriesForGoals" ((PVar "xs0") (PVar "goals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild PWild (PVar "tys") PWild PWild PWild)) (PVar "rest"))) (EIf (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals")) (EBinOp "++" (EApp (EVar "keyEntryOfRow") (EVar "r")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
-(DTypeSig false "ieEntriesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry"))))))))
-(DFunDef false "ieEntriesForMethod" ((PVar "gctx") (PVar "xs0") (PVar "name") (PVar "admitted") (PVar "goals")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild)) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted")) (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))) (EBinOp "++" (EApp (EVar "keyEntryOfRow") (EVar "r")) (EApp (EVar "go") (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DTypeSig false "ieRowsForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow"))))))))
+(DFunDef false "ieRowsForMethod" ((PVar "gctx") (PVar "rows") (PVar "name") (PVar "admitted") (PVar "goals")) (EApp (EApp (EVar "filterList") (ELam ((PAs "r" (PCon "ImplRow" PWild PWild (PVar "ir") (PVar "tys") PWild (PVar "ms") PWild))) (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "ieRowAdmittedBy") (EVar "ir")) (EVar "admitted")) (EApp (EApp (EVar "ieRowHeadMatches") (EVar "tys")) (EVar "goals"))) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowAnswersMethod") (EVar "gctx")) (EVar "r")) (EVar "ms")) (EVar "name")) (EVar "admitted"))))) (EVar "rows")))
 (DTypeSig false "ieRowAnswersMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyCon "Bool")))))))
 (DFunDef false "ieRowAnswersMethod" ((PVar "_gctx") PWild (PVar "ms") (PVar "name") (PCon "None")) (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")))
 (DFunDef false "ieRowAnswersMethod" ((PVar "gctx") (PVar "r") (PVar "ms") (PVar "name") (PCon "Some" PWild)) (EBinOp "||" (EApp (EApp (EVar "contains") (EVar "name")) (EVar "ms")) (EApp (EApp (EApp (EVar "ieRowInheritsDefault") (EVar "gctx")) (EVar "r")) (EVar "name"))))
 (DTypeSig false "ieRowInheritsDefault" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplRow") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "ieRowInheritsDefault" ((PVar "gctx") (PVar "r") (PVar "name")) (EBlock (DoLet false false (PTuple (PVar "iface") PWild PWild) (EApp (EVar "ieRowTriple") (EVar "r"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "ceLookupAt") (EApp (EVar "regKeyOfTab") (EApp (EApp (EVar "ifaceTabKey") (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")))) (EApp (EVar "ieRowOrd") (EVar "r"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "declEnvsRef") "value") "deIfaces")) (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "ceRow")) () (EBinOp "&&" (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowMethodNames") (EVar "ceRow"))) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "name")) (EApp (EVar "ceRowRequired") (EVar "ceRow"))))))))))
-(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))
-(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EVar "ieEntriesForGoals") (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (EVar "goals")))))
-(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "KeyEntry"))) (TyApp (TyCon "List") (TyCon "KeyEntry")))))
-(DFunDef false "candidatesUnder" ((PCon "None") (PVar "entriesUnder")) (EApp (EVar "entriesUnder") (EVar "None")))
-(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "entriesUnder")) (EApp (EApp (EVar "mergeByDeclIdx") (EApp (EVar "entriesUnder") (EVar "hd"))) (EApp (EVar "entriesUnder") (EVar "None"))))
-(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "KeyEntry")))))))))
-(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EBlock (DoLet false true (PVar "rowsAt") (ELam ((PVar "h")) (EMatch (EVar "admitted") (arm (PCon "Some" (PList (PVar "iface"))) () (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (arm PWild () (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env")))))) (DoExpr (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieEntriesForMethod") (EVar "gctx")) (EApp (EVar "rowsAt") (EVar "h"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))))
-(DTypeSig true "ieRowOfEntry" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "KeyEntry")) (TyApp (TyCon "Option") (TyCon "ImplRow")))))
-(DFunDef false "ieRowOfEntry" (PWild (PCon "None")) (EVar "None"))
-(DFunDef false "ieRowOfEntry" ((PVar "env") (PCon "Some" (PCon "KeyEntry" PWild (PVar "hd") PWild PWild PWild PWild PWild (PVar "idx")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "ieRowWithSeq") (EApp (EApp (EVar "mregLookupK") (EApp (EVar "headBucketKey") (EVar "hd"))) (EFieldAccess (EVar "env") "ieByHead"))) (EVar "idx"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EVar "ieInScope") (EFieldAccess (EVar "env") "ieScope")) (EApp (EVar "ieRowOrd") (EVar "row"))) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
-(DTypeSig false "ieRowWithSeq" (TyFun (TyApp (TyCon "List") (TyCon "ImplRow")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ImplRow")))))
-(DFunDef false "ieRowWithSeq" ((PList) PWild) (EVar "None"))
-(DFunDef false "ieRowWithSeq" ((PCons (PAs "r" (PCon "ImplRow" PWild (PVar "inst") PWild PWild PWild PWild PWild)) (PVar "rest")) (PVar "s")) (EIf (EBinOp "==" (EApp (EVar "instRefSeq") (EVar "inst")) (EVar "s")) (EApp (EVar "Some") (EVar "r")) (EIf (EVar "otherwise") (EApp (EApp (EVar "ieRowWithSeq") (EVar "rest")) (EVar "s")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DTypeSig true "ieCandidatesForIface" (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))
+(DFunDef false "ieCandidatesForIface" ((PVar "env") (PVar "hd") (PVar "iface") (PVar "goals")) (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "ieRowHeadMatches") (EApp (EVar "ieRowTys") (EVar "r"))) (EVar "goals")))) (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))))))
+(DTypeSig false "candidatesUnder" (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyApp (TyCon "List") (TyCon "ImplRow"))) (TyApp (TyCon "List") (TyCon "ImplRow")))))
+(DFunDef false "candidatesUnder" ((PCon "None") (PVar "rowsUnder")) (EApp (EVar "rowsUnder") (EVar "None")))
+(DFunDef false "candidatesUnder" ((PVar "hd") (PVar "rowsUnder")) (EApp (EApp (EVar "mergeByDeclOrder") (EApp (EVar "rowsUnder") (EVar "hd"))) (EApp (EVar "rowsUnder") (EVar "None"))))
+(DTypeSig true "ieCandidatesForMethod" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ImplEnv") (TyFun (TyApp (TyCon "Option") (TyCon "HeadKey")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "IfaceRef"))) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyCon "ImplRow")))))))))
+(DFunDef false "ieCandidatesForMethod" ((PVar "gctx") (PVar "env") (PVar "hd") (PVar "name") (PVar "admitted") (PVar "goals")) (EBlock (DoLet false true (PVar "rowsAt") (ELam ((PVar "h")) (EMatch (EVar "admitted") (arm (PCon "Some" (PList (PVar "iface"))) () (EApp (EApp (EApp (EVar "ieIfaceHeadRows") (EVar "env")) (EVar "h")) (EVar "iface"))) (arm PWild () (EApp (EApp (EVar "ieHeadRows") (EVar "h")) (EVar "env")))))) (DoExpr (EApp (EApp (EVar "candidatesUnder") (EVar "hd")) (ELam ((PVar "h")) (EApp (EApp (EApp (EApp (EApp (EVar "ieRowsForMethod") (EVar "gctx")) (EApp (EVar "rowsAt") (EVar "h"))) (EVar "name")) (EVar "admitted")) (EVar "goals")))))))
 (DTypeSig true "ieRowHeadTriple" (TyFun (TyApp (TyCon "Option") (TyCon "ImplRow")) (TyApp (TyCon "Option") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Require"))))))
 (DFunDef false "ieRowHeadTriple" ((PCon "None")) (EVar "None"))
 (DFunDef false "ieRowHeadTriple" ((PCon "Some" (PCon "ImplRow" PWild PWild PWild (PAs "tys" (PCons (PVar "headTy") PWild)) (PVar "reqs") PWild PWild))) (EApp (EVar "Some") (ETuple (EVar "headTy") (EVar "tys") (EVar "reqs"))))
@@ -6449,8 +5612,6 @@ methodRowSameNameView rows =
 (DFunDef false "legacyMethodSchemes" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "::" (ETuple (EFieldAccess (EVar "row") "msrName") (EFieldAccess (EVar "row") "msrScheme")) (EApp (EVar "legacyMethodSchemes") (EVar "rest"))))
 (DTypeSig true "methodSlotKey" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "methodSlotKey" ((PVar "iface") (PVar "method")) (EApp (EVar "regKeyRender") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "method"))))
-(DTypeSig true "envFor" (TyFun (TyCon "ModuleCtx") (TyCon "TcEnv")))
-(DFunDef false "envFor" ((PVar "mctx")) (EApp (EApp (EVar "withCtors") (EVar "mctx")) (EVar "builtinCtors")))
 (DTypeSig true "namesToSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "namesToSet" ((PVar "names") (PVar "m")) (EApp (EApp (EVar "omFromNames") (EVar "names")) (EVar "m")))
 (DTypeSig true "ieHeadCandidateExists" (TyFun (TyCon "ImplEnv") (TyFun (TyCon "IfaceRef") (TyFun (TyCon "HeadKey") (TyCon "Bool")))))
@@ -6472,7 +5633,7 @@ methodRowSameNameView rows =
 (DFunDef false "ordinaryEnvBinding" ((PVar "scheme")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EVar "scheme"))) (fa "ebMethodRow" (EVar "None")) (fa "ebStandalone" (EVar "None")) (fa "ebBuiltBy" (EVar "None")))))
 (DTypeSig false "ordinaryValueScheme" (TyFun (TyCon "Scheme") (TyCon "ValueScheme")))
 (DFunDef false "ordinaryValueScheme" ((PVar "scheme")) (ERecordCreate "ValueScheme" ((fa "vsScheme" (EVar "scheme")) (fa "vsDeclared" (EVar "None")))))
-(DTypeSig true "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
+(DTypeSig false "methodEnvBinding" (TyFun (TyCon "MethodSchemeRow") (TyCon "EnvBinding")))
 (DFunDef false "methodEnvBinding" ((PVar "row")) (ERecordCreate "EnvBinding" ((fa "ebValue" (EApp (EVar "ordinaryValueScheme") (EFieldAccess (EVar "row") "msrScheme"))) (fa "ebMethodRow" (EApp (EVar "Some") (EVar "row"))) (fa "ebStandalone" (EVar "None")) (fa "ebBuiltBy" (EVar "None")))))
 (DTypeSig true "lookupMethodRowById" (TyFun (TyCon "IfaceRef") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Registry") (TyCon "MethodSchemeRow")) (TyApp (TyCon "Option") (TyCon "MethodSchemeRow"))))))
 (DFunDef false "lookupMethodRowById" ((PVar "iface") (PVar "n") (PVar "rows")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "regLookupK") (EApp (EApp (EVar "methodRowKey") (EVar "iface")) (EVar "n"))) (EVar "rows"))) (ELam ((PVar "row")) (EIf (EApp (EApp (EApp (EApp (EVar "sameTyConHead") (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName")) (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EFieldAccess (EVar "iface") "irOrigin")) (EApp (EVar "Some") (EVar "row")) (EVar "None")))))
@@ -6484,7 +5645,7 @@ methodRowSameNameView rows =
 (DTypeSig true "importedBindings" (TyFun (TyCon "UsePath") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))))
 (DFunDef false "importedBindings" ((PCon "UseGroup" PWild (PVar "ms"))) (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EVar "memberBinding")) (EVar "ms"))))
 (DFunDef false "importedBindings" ((PCon "UseWild" PWild)) (EVar "None"))
-(DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "ns")) (ELit (LInt 1))) (EApp (EVar "Some") (EListLit (EApp (EVar "selfBinding") (EApp (EVar "lastComponent") (EVar "ns"))))) (EIf (EVar "otherwise") (EApp (EVar "Some") (EListLit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "importedBindings" ((PCon "UseName" (PVar "ns"))) (EApp (EVar "Some") (EApp (EApp (EMethodRef "map") (EVar "selfBinding")) (EApp (EMethodRef "toList") (EApp (EVar "last") (EApp (EApp (EVar "drop") (ELit (LInt 1))) (EVar "ns")))))))
 (DFunDef false "importedBindings" ((PCon "UseAlias" PWild PWild)) (EApp (EVar "Some") (EListLit)))
 (DTypeSig false "memberBinding" (TyFun (TyCon "UseMember") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "memberBinding" ((PVar "m")) (ETuple (EApp (EVar "useMemberOrigin") (EVar "m")) (EApp (EVar "useMemberLocal") (EVar "m"))))
@@ -6562,8 +5723,6 @@ methodRowSameNameView rows =
 (DTypeSig true "useModuleId" (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "useModuleId" ((PCon "DUse" PWild (PVar "path") PWild)) (EListLit (EApp (EVar "useModId") (EVar "path"))))
 (DFunDef false "useModuleId" (PWild) (EListLit))
-(DTypeSig false "lastComponent" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastComponent" ((PVar "ns")) (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns"))))
 (DTypeSig true "importLocFor" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc"))))))
 (DFunDef false "importLocFor" ((PVar "reach") (PVar "prog") (PVar "owner")) (EApp (EApp (EVar "orElseLoc") (EApp (EApp (EVar "findMap") (EApp (EVar "importLocOf") (EVar "owner"))) (EVar "prog"))) (EApp (EApp (EVar "findMap") (EApp (EApp (EVar "importLocReaching") (EVar "reach")) (EVar "owner"))) (EVar "prog"))))
 (DTypeSig false "importLocOf" (TyFun (TyCon "String") (TyFun (TyCon "Decl") (TyApp (TyCon "Option") (TyCon "Loc")))))
@@ -6588,25 +5747,3 @@ methodRowSameNameView rows =
 (DFunDef false "builtinClassOrigin" ((PVar "gctx") (PCon "BSemigroup")) (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "crossRun") "builtinClassesRef") "value") "bcSemigroup"))
 (DTypeSig true "builtinIfaceRef" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "BuiltinClass") (TyCon "IfaceRef"))))
 (DFunDef false "builtinIfaceRef" ((PVar "gctx") (PVar "c")) (ERecordCreate "IfaceRef" ((fa "irName" (EApp (EVar "builtinClassName") (EVar "c"))) (fa "irOrigin" (EApp (EApp (EVar "builtinClassOrigin") (EVar "gctx")) (EVar "c"))))))
-(DTypeSig true "buildFlatImplEnv" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplEnv"))))
-(DFunDef false "buildFlatImplEnv" ((PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "rows") (EApp (EApp (EApp (EApp (EVar "implRowsOf") (EVar "mid")) (ELit (LInt 0))) (ELit (LInt 0))) (EApp (EVar "implDeclFacts") (EVar "prog")))) (DoExpr (EApp (EApp (EVar "ieSeatRows") (EVar "rows")) (EApp (EVar "ieIndexRows") (EVar "rows"))))))
-(DTypeSig true "buildImplUniverse" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ImplUniverse"))))
-(DFunDef false "buildImplUniverse" ((PVar "mid") (PVar "prog")) (EBlock (DoLet false false (PVar "env") (EApp (EApp (EVar "buildFlatImplEnv") (EVar "mid")) (EVar "prog"))) (DoExpr (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EFieldAccess (EVar "env") "ieConcrete")) (EFieldAccess (EVar "env") "ieHeadless")))))
-(DTypeSig true "methodRowTestIface" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "IfaceMethod")) (TyCon "Decl"))))))
-(DFunDef false "methodRowTestIface" ((PVar "moduleId") (PVar "name") (PVar "typarams") (PVar "methods")) (ERecordCreate "DInterface" ((fa "pub" (EVar "False")) (fa "def" (EVar "False")) (fa "name" (EVar "name")) (fa "typarams" (EVar "typarams")) (fa "typaramKinds" (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "None"))) (EVar "typarams"))) (fa "supers" (EListLit)) (fa "methods" (EVar "methods")) (fa "ifaceOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "ifaceNameLoc" (EVar "None")))))
-(DTypeSig true "methodRowTestConstraint" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Constraint")))))
-(DFunDef false "methodRowTestConstraint" ((PVar "moduleId") (PVar "name") (PVar "args")) (ERecordCreate "Constraint" ((fa "constraintHead" (EVar "name")) (fa "constraintArgs" (EVar "args")) (fa "constraintOrigin" (EApp (EVar "OriginModule") (EVar "moduleId"))) (fa "constraintLoc" (EVar "None")))))
-(DTypeSig true "methodRowTestFoldMapDecl" (TyCon "Decl"))
-(DFunDef false "methodRowTestFoldMapDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "foldable-test"))) (ELit (LString "Foldable"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "foldMap"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "monoid-test"))) (ELit (LString "Monoid"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "m"))))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "TyApp") (EApp (EVar "TyVar") (ELit (LString "t")))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EApp (EVar "TyVar") (ELit (LString "m"))))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestConstantDecl" (TyCon "Decl"))
-(DFunDef false "methodRowTestConstantDecl" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "constant-test"))) (ELit (LString "Constant"))) (EListLit)) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "token"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestSameA" (TyCon "Decl"))
-(DFunDef false "methodRowTestSameA" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "same-a"))) (ELit (LString "A"))) (EListLit)) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "same"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None")))) (EVar "None")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "extra"))) (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Int"))) (EVar "None"))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestSameB" (TyCon "Decl"))
-(DFunDef false "methodRowTestSameB" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "same-b"))) (ELit (LString "B"))) (EListLit (ELit (LString "t")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "same"))) (EApp (EApp (EVar "TyConstrained") (EListLit (EApp (EApp (EApp (EVar "methodRowTestConstraint") (ELit (LString "d-test"))) (ELit (LString "D"))) (EListLit (EApp (EVar "TyVar") (ELit (LString "a"))))))) (EApp (EApp (EVar "TyFun") (EApp (EVar "TyVar") (ELit (LString "a")))) (EApp (EVar "TyVar") (ELit (LString "a")))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestNum" (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyCon "Decl"))))
-(DFunDef false "methodRowTestNum" ((PVar "moduleId") (PVar "fromIntTy")) (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (EVar "moduleId")) (ELit (LString "Num"))) (EListLit (ELit (LString "a")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "fromInt"))) (EVar "fromIntTy")) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowTestUserFromInt" (TyCon "Decl"))
-(DFunDef false "methodRowTestUserFromInt" () (EApp (EApp (EApp (EApp (EVar "methodRowTestIface") (ELit (LString "user-from-int"))) (ELit (LString "Buildable"))) (EListLit (ELit (LString "a")))) (EListLit (EApp (EApp (EApp (EApp (EVar "IfaceMethod") (ELit (LString "fromInt"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "tyConBuiltin") (ELit (LString "Bool"))) (EVar "None"))) (EApp (EVar "TyVar") (ELit (LString "a"))))) (EVar "None")) (EVar "None")))))
-(DTypeSig true "methodRowSameNameView" (TyFun (TyApp (TyCon "List") (TyCon "MethodSchemeRow")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "Int")))))
-(DFunDef false "methodRowSameNameView" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (ETuple (EFieldAccess (EFieldAccess (EVar "row") "msrIface") "irName") (EFieldAccess (EVar "row") "msrName") (EApp (EVar "listLen") (EApp (EVar "schemeIds") (EFieldAccess (EVar "row") "msrScheme"))) (EApp (EVar "listLen") (EFieldAccess (EVar "row") "msrMethodSlots"))))) (EVar "rows")))

@@ -1,38 +1,23 @@
 # META
-source_lines=358
+source_lines=343
 stages=DESUGAR,MARK
 # SOURCE
--- compiler/tools/codemod.mdk — the `medaka codemod` framework + registry.
+-- compiler/tools/codemod.mdk — `medaka codemod`: named rewrites of a file's
+-- syntax tree, printed by the formatter that keeps comments
+-- (`tools.fmt.formatRewritten`).  A new codemod is a constructor function and an
+-- entry in `allCodemods`.
 --
--- A codemod is a NAMED, source-preserving AST transform: parse a `.mdk` file
--- (WITH positions + comments), rewrite its declarations, and re-render through
--- the comment-preserving formatter (`tools.fmt.formatRewritten`).  The registry
--- mirrors `tools.lint`'s `Rule` pattern — adding a codemod is ONE constructor
--- function + ONE entry in `allCodemods`.  The CLI layer (medaka_cli.mdk) never
--- touches the record fields directly; it goes through the exported accessors
--- (`codemodName`/`codemodMk`/`codemodWarnDecls`/…) exactly as it does for lint.
---
--- ── Position/comment invariant (why re-render is safe) ──────────────────────
 -- `codemodSource` prints the rewritten declarations over the positions the source
--- was parsed with.  That is only sound because a codemod transform NEVER adds,
--- removes, or reorders a decl, a `data` variant, or a continuation-chain operand —
--- it only rewrites TYPES in place.  A transform that violates that (e.g. one that
--- splices a new decl) would desynchronise the positions and MUST NOT reuse this
--- core.
+-- was parsed with.  So a codemod may only change types in place; one that adds,
+-- removes or reorders a declaration, a variant or an operand of a chain must not
+-- use it.
 --
--- A declaration with a comment the printer cannot place is kept as its source text,
--- which would drop the rewrite.  `codemodSource` answers `KeptAsWritten` then, and no
--- part of the file is rewritten.
+-- A declaration with a comment the printer cannot place is kept as its source
+-- text, which would drop the rewrite.  `codemodSource` answers `KeptAsWritten`
+-- then, and no part of the file is rewritten.
 --
--- No stdlib imports (compiler isolation): generic helpers come from support.util.
---
--- ⚠️ The total Ty/Decl/Expr rewrite this framework runs on (`mapTyInDecl`) MOVED
--- to `frontend/ast.mdk` in #1110 — resolve's type-constructor origin stamper needs
--- the same walk and a frontend stage cannot import `tools/`.  It is still
--- hand-rolled rather than reusing desugar's `Expr -> Expr` engine, for the reason
--- that put it here originally: the CHANGED flag threads purely (an in-place
--- mutable-cell approach would leak a host capability into the transform's
--- otherwise-pure type).
+-- The walk over types is `frontend/ast.mdk`'s `mapTyInDecl`, whose result says
+-- whether anything changed.
 
 import frontend.ast.{
   Ty(..), Loc, Decl(..), mapTyInDecl, EffAtomTy(..), effAtomSurface
@@ -62,7 +47,7 @@ import support.util.{
 -- What a codemod run does with the rewritten text.  `CmDry` is the default and
 -- writes nothing, so idempotence is a plain exit-code check; only `CmWrite`
 -- mutates, and only for files that actually change.  The flags that select one
--- are parsed by the verb in `compiler/driver/medaka_cli.mdk`.
+-- are parsed by the verb in `compiler/tools/codemod_verb.mdk`.
 public export data CodeMode = CmDry | CmWrite | CmStdout
 
 -- A registered codemod.  `mk` parses the codemod-specific CLI arguments and

@@ -1,12 +1,12 @@
 # META
-source_lines=1247
+source_lines=1187
 stages=DESUGAR,MARK
 # SOURCE
--- tc_state: mints, copies and carries of the state records (including `emptyShadowDicts`, the
--- check-run and module seed mints `seedCheckRun` and `plainModuleSeed`, and the span carries
--- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process interners cell and
--- its high-water carries to and from a graph run (`raiseToHighWater`, `noteHighWater`), and the
--- `Windowed` channel ops.
+-- tc_state: mints, copies and carries of the state records (including the check-run and
+-- module seed mints `seedCheckRunOver` and `plainModuleSeed`, and the span carries
+-- `sameSpan`, `mctxAt`, `dynAt`, `envAt` with their `IfSome` forms), the process
+-- interners cell and its high-water carries to and from a graph run
+-- (`raiseToHighWater`, `noteHighWater`), and the `Windowed` channel ops.
 --
 -- Spec: TYPECHECK-CONTRACTS section 5; CELL-LIFETIMES.md.
 --
@@ -32,8 +32,8 @@ import types.tc_types.{
   GraphRun(..), ImplEnv(..), ImplScope(..), ImplUniverse(..), Interners(..),
   InvocationBasis(..), InvocationView(..), Lineage(..), LocalAbsState(..),
   MethodEnv(..), ModuleCells(..), ModuleCtx(..), ModuleSeed(..),
-  NumericPredicateTraceEntry(..), ShadowDicts(..), SigVars(..), TcConfig(..),
-  TcEnv(..), TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
+  NumericPredicateTraceEntry(..), SigVars(..), TcConfig(..), TcEnv(..),
+  TraceSink(..), Resting(..), Windowed(..), StampCtx, UObligation,
   funSlotTableOf, predicateSlotIndexOf
 }
 import map as M
@@ -44,7 +44,7 @@ import types.scopes.{
   DefaultBodyIdentity(..), ScopeCursor(..), ScopeOwner(..), ScopeStore
 }
 import types.scopes as Scopes
-import frontend.exhaust.{OracleAcc, buildOracle, buildOracleOver, builtinOracle}
+import frontend.exhaust.{OracleAcc, buildOracleOver, builtinOracle}
 import hash_map as HM
 import support.name_index.{niEmpty}
 import support.ordmap.{omEmpty, omKeys}
@@ -58,10 +58,9 @@ export
 callUOblsWindow : ModuleCtx -> Int -> List UObligation
 callUOblsWindow mctx mark = wWindow mctx.mcCells.obls mark
 
--- The entries a channel gained since `mark` — this module's own, in the order the
--- per-module list used to hold them.  [now] is the channel's length, read off its own
--- counter: measuring the RUN-WIDE list here instead made every windowed read cost the
--- whole graph, which is the module-count superlinearity #2724 measures.
+-- The entries a channel gained since [mark], newest first.  [now] is the channel's length
+-- by its own counter: measuring the run-wide list instead would make every windowed read
+-- cost the whole graph.
 export
 moduleWindow : Int -> Int -> List a -> List a
 moduleWindow now mark xs = take (now - mark) xs
@@ -73,21 +72,6 @@ checkRunResidue : ModuleCtx -> CheckRunSeed
 checkRunResidue m = CheckRunSeed {
   crsOracle = m.mcCells.matchOracle.value,
   crsWarnings = m.mcCells.matchWarnings.value,
-}
-
--- #415 item 1: the seeding PREAMBLE every runtime-seeded entry point runs before its
--- typecheck pass — the head half of the sandwich whose tail is `runFinalChecks`.
--- [oracleDecls] is the decl set the ctor oracle is built from: the ONE axis the callers
--- legitimately differ on (the flat paths pass the program; checkModuleFullDiags builds its
--- oracle over its own decls FIRST, then the drive's accumulated public data decls, through
--- `seedCheckRunOver` — see the P0-9 note there, that order is load-bearing).
--- The module's mint (`checkBodyImpl`) installs the seed: this oracle and an empty
--- warnings list.
-export
-seedCheckRun : List Decl -> CheckRunSeed
-seedCheckRun oracleDecls = CheckRunSeed {
-  crsOracle = buildOracle oracleDecls,
-  crsWarnings = [],
 }
 
 -- `seedCheckRun (front ++ ds)`, where [acc] is `oracleAccExtend` applied to the
@@ -116,7 +100,7 @@ enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
-  moduleCtxFrom False s s saved s s
+  moduleCtxFrom s s saved s s
 
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
@@ -127,11 +111,10 @@ enterStampCtx saved ctx =
 -- and are seeded by the core pass.
 --   * interface-method names: not an accumulator; `methodCandsAt` reads
 --     `deMethods` at the reader's ordinal.
---     (Do not add an impl KEY-BUCKET accumulator beside this list: all three
---     boolean existence reads read the module-scoped `bodyImplEnvRef` instead
---     (`ieImplExistsForHead`), and a cumulative topological PREFIX is the wrong
---     universe for that test -- see `docs/spec/SHADOW-SEMANTICS.md`'s
---     closure-vs-prefix distinction.)
+--     (Do not add an impl key-bucket accumulator beside this list: which impls exist
+--     is read from the module-scoped `bodyImplEnvRef`, and a cumulative topological
+--     prefix is the wrong universe for that test -- see
+--     `docs/spec/SHADOW-SEMANTICS.md`'s closure-vs-prefix distinction.)
 --   * interface name -> REQUIRED-method names, read via checkImplCompletenessMap's
 --     ceRequiredAt lookup on CE (typecheck.mdk:23989/6924). Interface names are
 --     NOT globally unique across modules (only within one) -- the correction,
@@ -246,7 +229,7 @@ plainModuleSeed schemes = ModuleSeed {
   msSuppliers = None,
 }
 
--- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
+-- ── the empty declaration environments ────────────────────────────────────
 -- This index is deliberately syntactic: an identity-keyed table over the raw
 -- `Variant`/`Field`/`Ty` declaration nodes, carrying no elaborated
 -- `Scheme`/`RecordInfo`/`Mono`. Elaborating (`registerAllData`,
@@ -304,12 +287,6 @@ export
 emptyClassEnv : ClassEnv
 emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
--- the blank line above is load-BEARING — do not close the gap.  Same trap
--- A-3.2a's own banner documents: a doctest's expected output runs to the end
--- of the contiguous comment run, so without this blank line the CE-BLOCK-END
--- banner is absorbed into the ungraded-kind doctest's expected value and it
--- FAILS with `expected == actual` plus the banner spliced in.  MEASURED on
--- this branch while writing this unit — not a borrowed warning.
 -- ── CE-BLOCK-END ─────────────────────────────────────────────────
 
 export
@@ -449,7 +426,7 @@ interfaceHighWater _ =
 -- this process minted; those ids come from the effect-variable counter, and a file's
 -- [high] is the largest of them.  Raising the high-water to [high] starts every later
 -- serving drive above them.  One bound covers both counters.  A quantified id is not
--- counted: `tc_unify.mdk:instantiate` replaces it by a fresh variable.
+-- counted: `tc_scheme.mdk:instantiate` replaces it by a fresh variable.
 export
 raiseHighWaterTo : Int -> Unit
 raiseHighWaterTo high =
@@ -465,19 +442,10 @@ noteHighWater gctx =
   lineage.lnTyvarHigh := max lineage.lnTyvarHigh.value r.tyvarCounter.value
   lineage.lnEffvarHigh := max lineage.lnEffvarHigh.value r.effvarCounter.value
 
--- A test probe's graph record: every field fresh, as a process's first record.
+-- A graph record outside any drive: every field fresh, as a process's first record.
 export
 probeGraphCtx : Unit -> GraphCtx
 probeGraphCtx _ = initialGraphCtx builtinCtors (freshGraphRun ())
-
--- [g] with fresh cross-module accumulators and a fresh graph run: the record a test
--- probe's next phase runs in, keeping [g]'s other fields.
-export
-freshSubRecordsOf : GraphCtx -> GraphCtx
-freshSubRecordsOf g = GraphCtx { g |
-  crossRun = freshCrossRun builtinCtors,
-  graphRun = freshGraphRun (),
-}
 
 -- dict-passing state (the typed pipeline's `=>`-constraint layer):
 --   funConstraintsRef: constrained fn name → its constraints' quantified tyvar
@@ -640,12 +608,6 @@ wPushAll w (x :: rest) =
   wPush w x
   wPushAll w rest
 
--- the empty shadow-dict stamp: an unconstrained standalone, or a route that resolves to
--- nothing.  Byte-identical to the `([], [])` this returned before the vectors joined it.
-export
-emptyShadowDicts : ShadowDicts
-emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
-
 -- #11 soundness (native obligation hole, ALWAYS-ON, independent of the dict-
 -- elaboration machinery): per top-level binding, the deferred impl obligations it
 -- generalizes over — (iface, the quantified-var id the obligation discriminates on).
@@ -703,7 +665,7 @@ emptyShadowDicts = ShadowDicts { sdMonos = [], sdIfaces = [], sdArgVecs = [] }
 -- impl → a concrete RKey to it; ≥2 → an AmbiguousImpl error.  Recorded from the same
 -- expanded (iface, id) pairing inferDictAtFound already builds for recordCallObligations.
 
--- #1161 (F-3a-ii): the FOURTH field is the slot-parallel GOAL VECTOR list — for each
+-- #1161: the FOURTH field is the slot-parallel GOAL VECTOR list — for each
 -- slot, the whole predicate's instantiated argument vector (`Ix a Char` at `a = Int`
 -- ⇒ `[Int, Char]`).  Slots 2/3 are unchanged and remain the authority on slot COUNT
 -- and ORDER; this field only widens the GOAL each slot's route is selected with, so
@@ -773,7 +735,6 @@ mctxAtIfSome : Option Loc -> ModuleCtx -> ModuleCtx
 mctxAtIfSome None mctx = mctx
 mctxAtIfSome loc mctx = mctxAt loc mctx
 
-export
 dynAt : Option Loc -> DynCtx -> DynCtx
 dynAt loc dyn =
   if sameSpan loc dyn.dcModule.mcLoc then
@@ -1073,35 +1034,29 @@ blankModuleCtx gctx mid =
 -- whole-record operation is a call of this function.
 --   [run] — what the module's inference, its channels and its stampers accumulate, the
 --     graph record they accumulate in (`mcGraph`), and the span of the construct around
---     a check (`mcLoc`, none in every record passed here).  A carry takes a fresh
---     record's, minted in the graph it is given; a stamp context takes the
---     module's own (shared); the drain's enter takes the stamp context's.
---   [tables] — the module's declared tables and its match oracle and warnings.  A carry
---     copies the module's; a stamp context drops them.
+--     a check (`mcLoc`, none in every record passed here).  A stamp context takes the
+--     module's own; the drain's enter takes the stamp context's.
+--   [tables] — the module's declared tables and its match oracle and warnings.  A stamp
+--     context drops them.
 --   [drain] — the two tables the stampers read (`standaloneValuesRef`,
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
 --   [ident] — the module id and the invocation view.  As [tables].
 --   [entry] — what no stamper reads: a module's own check does, and a drive's caller
 --     from the record of the last module checked (`captureEntryTables`): the locals a
---     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed (`seedOut`).  A
---     carry takes a fresh record's; a stamp context drops them, since every module's
---     would otherwise stay live until the drain; the drain's enter takes the stamp
---     context's.
--- With [detach] every field of the last four classes is a fresh `Ref` over the
--- source's value, so later writes on either side do not reach the other.
+--     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed
+--     (`seedOut`).  A stamp context drops them, since every module's would otherwise
+--     stay live until the drain; the drain's enter takes the stamp context's.
 export
-moduleCtxFrom : Bool ->
-  ModuleCtx ->
+moduleCtxFrom : ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx
-moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
+moduleCtxFrom run tables drain ident entry = ModuleCtx {
   mcCells =
     moduleCellsFrom
-      detach
       run.mcCells
       tables.mcCells
       drain.mcCells
@@ -1112,40 +1067,26 @@ moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
   mcJudged = run.mcJudged,
 }
 
-moduleCellsFrom : Bool ->
-  ModuleCells ->
+moduleCellsFrom : ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells
-moduleCellsFrom detach run tables drain ident entry = { run |
-  sigNameSetRef = refFrom detach tables.sigNameSetRef,
-  sigTyMapRef = refFrom detach tables.sigTyMapRef,
-  matchOracle = refFrom detach tables.matchOracle,
-  matchWarnings = refFrom detach tables.matchWarnings,
-  standaloneValuesRef = refFrom detach drain.standaloneValuesRef,
-  methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
-  currentModuleRef = refFrom detach ident.currentModuleRef,
-  invocationBasisRef = refFrom detach ident.invocationBasisRef,
-  localBindRefs = refFrom detach entry.localBindRefs,
-  localSchemesOut = refFrom detach entry.localSchemesOut,
-  ctorsOut = refFrom detach entry.ctorsOut,
-  seedOut = refFrom detach entry.seedOut,
+moduleCellsFrom run tables drain ident entry = { run |
+  sigNameSetRef = tables.sigNameSetRef,
+  sigTyMapRef = tables.sigTyMapRef,
+  matchOracle = tables.matchOracle,
+  matchWarnings = tables.matchWarnings,
+  standaloneValuesRef = drain.standaloneValuesRef,
+  methodDispatchIdxByIdRef = drain.methodDispatchIdxByIdRef,
+  currentModuleRef = ident.currentModuleRef,
+  invocationBasisRef = ident.invocationBasisRef,
+  localBindRefs = entry.localBindRefs,
+  localSchemesOut = entry.localSchemesOut,
+  ctorsOut = entry.ctorsOut,
+  seedOut = entry.seedOut,
 }
-
-refFrom : Bool -> Ref a -> Ref a
-refFrom detach r = if detach then Ref r.value else r
-
--- A record with fresh run cells in the graph record [gctx] and [m]'s table, drain and
--- ident cells copied by value (later writes on either side do not reach the other):
--- what a test probe runs in.  It shares nothing with [m]; `mctxAt` is what shares
--- `mcCells`.
-export
-carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
-carryModuleCtx gctx m =
-  let fresh = initialModuleCtx gctx
-  moduleCtxFrom True fresh m m m fresh
 
 export
 emptySigVars : SigVars
@@ -1209,7 +1150,6 @@ export
 defaultReceiverOrdinal : Int
 defaultReceiverOrdinal = -1
 
-export
 emptyImplUniverse : ImplUniverse
 emptyImplUniverse = ImplUniverse ScopeAll mregEmpty mregEmpty
 
@@ -1255,7 +1195,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "noLiveMembers" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "noLiveMembers" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1263,7 +1203,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("support" "name_index") ((mem "niEmpty" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
@@ -1278,12 +1218,10 @@ mintGraphCtx inputs =
 (DFunDef false "moduleWindow" ((PVar "now") (PVar "mark") (PVar "xs")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EVar "mark"))) (EVar "xs")))
 (DTypeSig true "checkRunResidue" (TyFun (TyCon "ModuleCtx") (TyCon "CheckRunSeed")))
 (DFunDef false "checkRunResidue" ((PVar "m")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchOracle") "value")) (fa "crsWarnings" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchWarnings") "value")))))
-(DTypeSig true "seedCheckRun" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))
-(DFunDef false "seedCheckRun" ((PVar "oracleDecls")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EVar "oracleDecls"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
 (DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
+(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
 (DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deAliasesBefore" (EVar "omEmpty")) (fa "deAliasesAcyclic" (EVar "False")) (fa "deAliasesByName" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
@@ -1322,8 +1260,6 @@ mintGraphCtx inputs =
 (DFunDef false "noteHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EVar "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value"))))))
 (DTypeSig true "probeGraphCtx" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
 (DFunDef false "probeGraphCtx" (PWild) (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))
-(DTypeSig true "freshSubRecordsOf" (TyFun (TyCon "GraphCtx") (TyCon "GraphCtx")))
-(DFunDef false "freshSubRecordsOf" ((PVar "g")) (EVariantUpdate "GraphCtx" (EVar "g") ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "builtinCtors"))) (fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig false "wNew" (TyFun (TyCon "Unit") (TyApp (TyCon "Windowed") (TyVar "a"))))
 (DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "resting" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "wPush" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
@@ -1351,8 +1287,6 @@ mintGraphCtx inputs =
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
 (DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))
-(DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
-(DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
 (DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "storedReadsRef" (EApp (EVar "Ref") (EVar "emptyStored"))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
@@ -1365,7 +1299,7 @@ mintGraphCtx inputs =
 (DTypeSig true "mctxAtIfSome" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAtIfSome" ((PCon "None") (PVar "mctx")) (EVar "mctx"))
 (DFunDef false "mctxAtIfSome" ((PVar "loc") (PVar "mctx")) (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx")))
-(DTypeSig true "dynAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
+(DTypeSig false "dynAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
 (DFunDef false "dynAt" ((PVar "loc") (PVar "dyn")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EVar "dyn") (ERecordUpdate (EVar "dyn") ((fa "dcModule" (ERecordUpdate (EFieldAccess (EVar "dyn") "dcModule") ((fa "mcLoc" (EVar "loc")))))))))
 (DTypeSig true "dynAtIfSome" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
 (DFunDef false "dynAtIfSome" ((PCon "None") (PVar "dyn")) (EVar "dyn"))
@@ -1393,14 +1327,10 @@ mintGraphCtx inputs =
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (EVar "preludeModuleId")))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
 (DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))))))
-(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
-(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells"))))))))
-(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))) (fa "localBindRefs" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localBindRefs"))) (fa "localSchemesOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localSchemesOut"))) (fa "ctorsOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "ctorsOut"))) (fa "seedOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "seedOut"))))))
-(DTypeSig false "refFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyApp (TyCon "Ref") (TyVar "a")))))
-(DFunDef false "refFrom" ((PVar "detach") (PVar "r")) (EIf (EVar "detach") (EApp (EVar "Ref") (EFieldAccess (EVar "r") "value")) (EVar "r")))
-(DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
+(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
+(DFunDef false "moduleCtxFrom" ((PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
+(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))
+(DFunDef false "moduleCellsFrom" ((PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EFieldAccess (EVar "tables") "sigNameSetRef")) (fa "sigTyMapRef" (EFieldAccess (EVar "tables") "sigTyMapRef")) (fa "matchOracle" (EFieldAccess (EVar "tables") "matchOracle")) (fa "matchWarnings" (EFieldAccess (EVar "tables") "matchWarnings")) (fa "standaloneValuesRef" (EFieldAccess (EVar "drain") "standaloneValuesRef")) (fa "methodDispatchIdxByIdRef" (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef")) (fa "currentModuleRef" (EFieldAccess (EVar "ident") "currentModuleRef")) (fa "invocationBasisRef" (EFieldAccess (EVar "ident") "invocationBasisRef")) (fa "localBindRefs" (EFieldAccess (EVar "entry") "localBindRefs")) (fa "localSchemesOut" (EFieldAccess (EVar "entry") "localSchemesOut")) (fa "ctorsOut" (EFieldAccess (EVar "entry") "ctorsOut")) (fa "seedOut" (EFieldAccess (EVar "entry") "seedOut")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None")))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
@@ -1413,7 +1343,7 @@ mintGraphCtx inputs =
 (DFunDef false "dictParamName" ((PVar "fn") (PVar "slot")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$dict_")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "slot")))) (ELit (LString ""))))
 (DTypeSig true "defaultReceiverOrdinal" (TyCon "Int"))
 (DFunDef false "defaultReceiverOrdinal" () (EUnOp "-" (ELit (LInt 1))))
-(DTypeSig true "emptyImplUniverse" (TyCon "ImplUniverse"))
+(DTypeSig false "emptyImplUniverse" (TyCon "ImplUniverse"))
 (DFunDef false "emptyImplUniverse" () (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EVar "mregEmpty")) (EVar "mregEmpty")))
 (DTypeSig true "builtinCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))
 (DFunDef false "builtinCtors" () (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "pop") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "OriginBuiltin")) (EVar "n"))) (EVar "n")) (ELit (LString "Bool"))) (EApp (EVar "monoScheme") (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (EVar "pop")))) (EVar "spEmpty")) (EListLit (ELit (LString "True")) (ELit (LString "False")))))
@@ -1425,7 +1355,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "TyConOrigin" true) (mem "defaultReceiverDict" false) (mem "Ns" true) (mem "mkIdent" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Scheme" true) (mem "Tyvar" true))))
 (DUse false (UseAlias ("types" "effect_solver") "EffectSolver"))
-(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "noLiveMembers" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "ShadowDicts" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "emptyMethodRowUniverse" false) (mem "noLiveMembers" false) (mem "qualEmpty" false) (mem "MethodRowUniverse" true) (mem "AliasTable" true) (mem "AssumptionTraceEntry" true) (mem "BuiltinClasses" true) (mem "CheckRunSeed" true) (mem "ClassEnv" true) (mem "CrossRun" true) (mem "DataEnv" true) (mem "DeclEnvs" true) (mem "DeclEnvSeedAcc" true) (mem "DriveInputs" true) (mem "DynCtx" true) (mem "GrantState" true) (mem "GraphCtx" true) (mem "GraphRun" true) (mem "ImplEnv" true) (mem "ImplScope" true) (mem "ImplUniverse" true) (mem "Interners" true) (mem "InvocationBasis" true) (mem "InvocationView" true) (mem "Lineage" true) (mem "LocalAbsState" true) (mem "MethodEnv" true) (mem "ModuleCells" true) (mem "ModuleCtx" true) (mem "ModuleSeed" true) (mem "NumericPredicateTraceEntry" true) (mem "SigVars" true) (mem "TcConfig" true) (mem "TcEnv" true) (mem "TraceSink" true) (mem "Resting" true) (mem "Windowed" true) (mem "StampCtx" false) (mem "UObligation" false) (mem "funSlotTableOf" false) (mem "predicateSlotIndexOf" false))))
 (DUse false (UseAlias ("map") "M"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -1433,7 +1363,7 @@ mintGraphCtx inputs =
 (DUse false (UseGroup ("types" "evidence") ((mem "EvidenceBinderId" true) (mem "ScopeId" true))))
 (DUse false (UseGroup ("types" "scopes") ((mem "DefaultBodyIdentity" true) (mem "ScopeCursor" true) (mem "ScopeOwner" true) (mem "ScopeStore" false))))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
-(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracle" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
+(DUse false (UseGroup ("frontend" "exhaust") ((mem "OracleAcc" false) (mem "buildOracleOver" false) (mem "builtinOracle" false))))
 (DUse false (UseAlias ("hash_map") "HM"))
 (DUse false (UseGroup ("support" "name_index") ((mem "niEmpty" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omKeys" false))))
@@ -1448,12 +1378,10 @@ mintGraphCtx inputs =
 (DFunDef false "moduleWindow" ((PVar "now") (PVar "mark") (PVar "xs")) (EApp (EApp (EVar "take") (EBinOp "-" (EVar "now") (EVar "mark"))) (EVar "xs")))
 (DTypeSig true "checkRunResidue" (TyFun (TyCon "ModuleCtx") (TyCon "CheckRunSeed")))
 (DFunDef false "checkRunResidue" ((PVar "m")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchOracle") "value")) (fa "crsWarnings" (EFieldAccess (EFieldAccess (EFieldAccess (EVar "m") "mcCells") "matchWarnings") "value")))))
-(DTypeSig true "seedCheckRun" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed")))
-(DFunDef false "seedCheckRun" ((PVar "oracleDecls")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "buildOracle") (EVar "oracleDecls"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "seedCheckRunOver" (TyFun (TyCon "OracleAcc") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "CheckRunSeed"))))
 (DFunDef false "seedCheckRunOver" ((PVar "acc") (PVar "front")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EApp (EVar "buildOracleOver") (EVar "acc")) (EVar "front"))) (fa "crsWarnings" (EListLit)))))
 (DTypeSig true "enterStampCtx" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "StampCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "False")) (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
+(DFunDef false "enterStampCtx" ((PVar "saved") (PVar "ctx")) (EBlock (DoLet false false (PVar "s") (EFieldAccess (EVar "ctx") "scModuleCtx")) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "s")) (EVar "s")) (EVar "saved")) (EVar "s")) (EVar "s")))))
 (DTypeSig false "emptyDeclEnvs" (TyCon "DeclEnvs"))
 (DFunDef false "emptyDeclEnvs" () (ERecordCreate "DeclEnvs" ((fa "deModules" (EListLit)) (fa "deOrdIndex" (EVar "omEmpty")) (fa "deDefiners" (EVar "omEmpty")) (fa "deAmbigValues" (EVar "omEmpty")) (fa "deAllDecls" (EListLit)) (fa "deData" (EVar "emptyDataEnv")) (fa "deImpls" (EVar "emptyImplEnv")) (fa "deIfaces" (EVar "emptyClassEnv")) (fa "deMethods" (EVar "emptyMethodEnv")) (fa "deKindsBefore" (EVar "omEmpty")) (fa "deNameIndexBefore" (EVar "omEmpty")) (fa "dePolaritiesBefore" (EVar "omEmpty")) (fa "deAtomsBefore" (EVar "omEmpty")) (fa "deOwnersBefore" (EVar "omEmpty")) (fa "deOwnerModules" (EVar "omEmpty")) (fa "deReach" (EVar "omEmpty")) (fa "deScopes" (EVar "omEmpty")) (fa "deAliasesBefore" (EVar "omEmpty")) (fa "deAliasesAcyclic" (EVar "False")) (fa "deAliasesByName" (EVar "omEmpty")) (fa "deOverlayIdx" (EVar "omEmpty")))))
 (DTypeSig true "emptyDeclEnvSeedAcc" (TyCon "DeclEnvSeedAcc"))
@@ -1492,8 +1420,6 @@ mintGraphCtx inputs =
 (DFunDef false "noteHighWater" ((PVar "gctx")) (EBlock (DoLet false false (PVar "lineage") (EFieldAccess (EFieldAccess (EVar "interners") "value") "lineage")) (DoLet false false (PVar "r") (EFieldAccess (EVar "gctx") "graphRun")) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnTyvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnTyvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "tyvarCounter") "value")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "lineage") "lnEffvarHigh")) (EApp (EApp (EMethodRef "max") (EFieldAccess (EFieldAccess (EVar "lineage") "lnEffvarHigh") "value")) (EFieldAccess (EFieldAccess (EVar "r") "effvarCounter") "value"))))))
 (DTypeSig true "probeGraphCtx" (TyFun (TyCon "Unit") (TyCon "GraphCtx")))
 (DFunDef false "probeGraphCtx" (PWild) (EApp (EApp (EVar "initialGraphCtx") (EVar "builtinCtors")) (EApp (EVar "freshGraphRun") (ELit LUnit))))
-(DTypeSig true "freshSubRecordsOf" (TyFun (TyCon "GraphCtx") (TyCon "GraphCtx")))
-(DFunDef false "freshSubRecordsOf" ((PVar "g")) (EVariantUpdate "GraphCtx" (EVar "g") ((fa "crossRun" (EApp (EVar "freshCrossRun") (EVar "builtinCtors"))) (fa "graphRun" (EApp (EVar "freshGraphRun") (ELit LUnit))))))
 (DTypeSig false "wNew" (TyFun (TyCon "Unit") (TyApp (TyCon "Windowed") (TyVar "a"))))
 (DFunDef false "wNew" (PWild) (ERecordCreate "Windowed" ((fa "items" (EApp (EVar "Ref") (EListLit))) (fa "n" (EApp (EVar "Ref") (ELit (LInt 0)))) (fa "resting" (EApp (EVar "Ref") (EListLit))))))
 (DTypeSig true "wPush" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Unit"))))
@@ -1521,8 +1447,6 @@ mintGraphCtx inputs =
 (DTypeSig true "wPushAll" (TyFun (TyApp (TyCon "Windowed") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Unit"))))
 (DFunDef false "wPushAll" (PWild (PList)) (ELit LUnit))
 (DFunDef false "wPushAll" ((PVar "w") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "wPush") (EVar "w")) (EVar "x"))) (DoExpr (EApp (EApp (EVar "wPushAll") (EVar "w")) (EVar "rest")))))
-(DTypeSig true "emptyShadowDicts" (TyCon "ShadowDicts"))
-(DFunDef false "emptyShadowDicts" () (ERecordCreate "ShadowDicts" ((fa "sdMonos" (EListLit)) (fa "sdIfaces" (EListLit)) (fa "sdArgVecs" (EListLit)))))
 (DTypeSig false "freshCrossRun" (TyFun (TyApp (TyCon "SpellingPop") (TyCon "Scheme")) (TyCon "CrossRun")))
 (DFunDef false "freshCrossRun" ((PVar "ctors")) (ERecordCreate "CrossRun" ((fa "universeMethodRowsRef" (EApp (EVar "Ref") (EVar "emptyMethodRowUniverse"))) (fa "universeMethodDispatchIdxByIdRef" (EApp (EVar "Ref") (EListLit))) (fa "universeDataCtors" (EApp (EVar "Ref") (EListLit))) (fa "universeCtorPop" (EApp (EVar "Ref") (EVar "ctors"))) (fa "universeRecordPop" (EApp (EVar "Ref") (EVar "spEmpty"))) (fa "builtinClassesRef" (EApp (EVar "Ref") (EVar "emptyBuiltinClasses"))) (fa "crossModuleFunPredicateSlotsRef" (EApp (EVar "Ref") (EApp (EVar "funSlotTableOf") (EListLit)))) (fa "crossModuleFunPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleFunConstraintDeclaredRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleFunConstraintDeclaredQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "crossModuleMethodPredicateSlotsRef" (EApp (EVar "Ref") (EListLit))) (fa "crossModuleMethodPredicateSlotsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "coreSchemeObligationsRef" (EApp (EVar "Ref") (EVar "omEmpty"))) (fa "crossModuleSchemeOblsQualRef" (EApp (EVar "Ref") (EVar "qualEmpty"))) (fa "initOrdersRef" (EApp (EVar "Ref") (EListLit))) (fa "storedReadsRef" (EApp (EVar "Ref") (EVar "emptyStored"))) (fa "foreignSymbolsRef" (EApp (EVar "Ref") (EVar "omEmpty"))))))
 (DTypeSig true "mctxAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
@@ -1535,7 +1459,7 @@ mintGraphCtx inputs =
 (DTypeSig true "mctxAtIfSome" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
 (DFunDef false "mctxAtIfSome" ((PCon "None") (PVar "mctx")) (EVar "mctx"))
 (DFunDef false "mctxAtIfSome" ((PVar "loc") (PVar "mctx")) (EApp (EApp (EVar "mctxAt") (EVar "loc")) (EVar "mctx")))
-(DTypeSig true "dynAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
+(DTypeSig false "dynAt" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
 (DFunDef false "dynAt" ((PVar "loc") (PVar "dyn")) (EIf (EApp (EApp (EVar "sameSpan") (EVar "loc")) (EFieldAccess (EFieldAccess (EVar "dyn") "dcModule") "mcLoc")) (EVar "dyn") (ERecordUpdate (EVar "dyn") ((fa "dcModule" (ERecordUpdate (EFieldAccess (EVar "dyn") "dcModule") ((fa "mcLoc" (EVar "loc")))))))))
 (DTypeSig true "dynAtIfSome" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "DynCtx") (TyCon "DynCtx"))))
 (DFunDef false "dynAtIfSome" ((PCon "None") (PVar "dyn")) (EVar "dyn"))
@@ -1563,14 +1487,10 @@ mintGraphCtx inputs =
 (DFunDef false "initialModuleCtx" ((PVar "gctx")) (EApp (EApp (EVar "blankModuleCtx") (EVar "gctx")) (EVar "preludeModuleId")))
 (DTypeSig true "blankModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ModuleCtx"))))
 (DFunDef false "blankModuleCtx" ((PVar "gctx") (PVar "mid")) (EApp (EApp (EApp (EVar "freshModuleCtx") (EVar "gctx")) (ERecordCreate "CheckRunSeed" ((fa "crsOracle" (EApp (EVar "builtinOracle") (ELit LUnit))) (fa "crsWarnings" (EListLit))))) (EVar "mid")))
-(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))))))
-(DFunDef false "moduleCtxFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EVar "detach")) (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
-(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "Bool") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells"))))))))
-(DFunDef false "moduleCellsFrom" ((PVar "detach") (PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigNameSetRef"))) (fa "sigTyMapRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "sigTyMapRef"))) (fa "matchOracle" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchOracle"))) (fa "matchWarnings" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "tables") "matchWarnings"))) (fa "standaloneValuesRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "standaloneValuesRef"))) (fa "methodDispatchIdxByIdRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef"))) (fa "currentModuleRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "currentModuleRef"))) (fa "invocationBasisRef" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "ident") "invocationBasisRef"))) (fa "localBindRefs" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localBindRefs"))) (fa "localSchemesOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "localSchemesOut"))) (fa "ctorsOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "ctorsOut"))) (fa "seedOut" (EApp (EApp (EVar "refFrom") (EVar "detach")) (EFieldAccess (EVar "entry") "seedOut"))))))
-(DTypeSig false "refFrom" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Ref") (TyVar "a")) (TyApp (TyCon "Ref") (TyVar "a")))))
-(DFunDef false "refFrom" ((PVar "detach") (PVar "r")) (EIf (EVar "detach") (EApp (EVar "Ref") (EFieldAccess (EVar "r") "value")) (EVar "r")))
-(DTypeSig true "carryModuleCtx" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx"))))
-(DFunDef false "carryModuleCtx" ((PVar "gctx") (PVar "m")) (EBlock (DoLet false false (PVar "fresh") (EApp (EVar "initialModuleCtx") (EVar "gctx"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "moduleCtxFrom") (EVar "True")) (EVar "fresh")) (EVar "m")) (EVar "m")) (EVar "m")) (EVar "fresh")))))
+(DTypeSig true "moduleCtxFrom" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "ModuleCtx") (TyCon "ModuleCtx")))))))
+(DFunDef false "moduleCtxFrom" ((PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordCreate "ModuleCtx" ((fa "mcCells" (EApp (EApp (EApp (EApp (EApp (EVar "moduleCellsFrom") (EFieldAccess (EVar "run") "mcCells")) (EFieldAccess (EVar "tables") "mcCells")) (EFieldAccess (EVar "drain") "mcCells")) (EFieldAccess (EVar "ident") "mcCells")) (EFieldAccess (EVar "entry") "mcCells"))) (fa "mcGraph" (EFieldAccess (EVar "run") "mcGraph")) (fa "mcLoc" (EFieldAccess (EVar "run") "mcLoc")) (fa "mcJudged" (EFieldAccess (EVar "run") "mcJudged")))))
+(DTypeSig false "moduleCellsFrom" (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyFun (TyCon "ModuleCells") (TyCon "ModuleCells")))))))
+(DFunDef false "moduleCellsFrom" ((PVar "run") (PVar "tables") (PVar "drain") (PVar "ident") (PVar "entry")) (ERecordUpdate (EVar "run") ((fa "sigNameSetRef" (EFieldAccess (EVar "tables") "sigNameSetRef")) (fa "sigTyMapRef" (EFieldAccess (EVar "tables") "sigTyMapRef")) (fa "matchOracle" (EFieldAccess (EVar "tables") "matchOracle")) (fa "matchWarnings" (EFieldAccess (EVar "tables") "matchWarnings")) (fa "standaloneValuesRef" (EFieldAccess (EVar "drain") "standaloneValuesRef")) (fa "methodDispatchIdxByIdRef" (EFieldAccess (EVar "drain") "methodDispatchIdxByIdRef")) (fa "currentModuleRef" (EFieldAccess (EVar "ident") "currentModuleRef")) (fa "invocationBasisRef" (EFieldAccess (EVar "ident") "invocationBasisRef")) (fa "localBindRefs" (EFieldAccess (EVar "entry") "localBindRefs")) (fa "localSchemesOut" (EFieldAccess (EVar "entry") "localSchemesOut")) (fa "ctorsOut" (EFieldAccess (EVar "entry") "ctorsOut")) (fa "seedOut" (EFieldAccess (EVar "entry") "seedOut")))))
 (DTypeSig true "emptySigVars" (TyCon "SigVars"))
 (DFunDef false "emptySigVars" () (ERecordCreate "SigVars" ((fa "svRows" (EListLit)) (fa "svAuths" (EListLit)) (fa "svKinds" (EListLit)) (fa "svAlias" (EVar "None")))))
 (DTypeSig false "freshLocalAbsState" (TyFun (TyCon "Unit") (TyCon "LocalAbsState")))
@@ -1583,7 +1503,7 @@ mintGraphCtx inputs =
 (DFunDef false "dictParamName" ((PVar "fn") (PVar "slot")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "$dict_")) (EApp (EVar "$core.display") (EVar "fn"))) (ELit (LString "_"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "slot")))) (ELit (LString ""))))
 (DTypeSig true "defaultReceiverOrdinal" (TyCon "Int"))
 (DFunDef false "defaultReceiverOrdinal" () (EUnOp "-" (ELit (LInt 1))))
-(DTypeSig true "emptyImplUniverse" (TyCon "ImplUniverse"))
+(DTypeSig false "emptyImplUniverse" (TyCon "ImplUniverse"))
 (DFunDef false "emptyImplUniverse" () (EApp (EApp (EApp (EVar "ImplUniverse") (EVar "ScopeAll")) (EVar "mregEmpty")) (EVar "mregEmpty")))
 (DTypeSig true "builtinCtors" (TyApp (TyCon "SpellingPop") (TyCon "Scheme")))
 (DFunDef false "builtinCtors" () (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "pop") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "spInsert") (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsCtor")) (EVar "OriginBuiltin")) (EVar "n"))) (EVar "n")) (ELit (LString "Bool"))) (EApp (EVar "monoScheme") (EApp (EVar "tconBuiltin") (ELit (LString "Bool"))))) (EVar "pop")))) (EVar "spEmpty")) (EListLit (ELit (LString "True")) (ELit (LString "False")))))

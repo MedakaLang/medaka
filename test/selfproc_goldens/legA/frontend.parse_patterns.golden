@@ -1,0 +1,84 @@
+appToParams : Expr -> Option (List Pat)
+appToPat : Expr -> Option Pat
+appToPatCtor : String -> List Expr -> Option Pat
+appToPatH : Expr -> List Expr -> Option Pat
+armAltEnd : List Pat -> Token -> ParserE <> Pat
+armPatAlts : List Pat -> Token -> ParserE <> Pat
+asAtOrElse : ParserE <> a -> ParserE <> a -> ParseContext -> Int -> PR a
+barSteer : ParserE <> a -> ParserE <> a
+barSteerKind : PR Token -> ParseDiagnosticKind
+byteBound : ParserE <> Lit
+byteBoundFor : Token -> ParserE <> Lit
+bytePatRest : Lit -> ParserE <> Pat
+charBound : ParserE <> Lit
+charBoundFor : Token -> ParserE <> Lit
+charPatRest : Lit -> ParserE <> Pat
+consField : RecPatField -> (List RecPatField, Bool) -> (List RecPatField, Bool)
+ctorOrVar : Loc -> String -> Pat
+dropFirst : List a -> List a
+exprToParams : Expr -> Option (List Pat)
+exprToPat : Expr -> Option Pat
+fieldAssignToPat : FieldAssign -> Option RecPatField
+headSpan : Pat -> Loc -> Loc
+intBound : ParserE <> Lit
+intBoundFor : Token -> ParserE <> Lit
+intLitTooBigMsg : ParseDiagnosticKind
+intMinLit : Int
+intPatRest : Lit -> ParserE <> Pat
+isIntMinLit : Int -> Bool
+lamParamPats : ParserE <> (List Pat)
+litPatRest : ParserE <> Lit -> Lit -> ParserE <> Pat
+mixedByteBoundMsg : String
+mkRec : String -> (List RecPatField, Bool) -> Pat
+nameAtStart : String -> Loc -> Loc
+negIntPat : ParserE <> Pat
+negIntRng : Lit -> ParserE <> Pat
+noPatternHere : String -> Token -> ParserE <> a
+orAlts : Pat -> List Pat
+orPatOf : List Pat -> Pat
+paramsForCtor : String -> Expr -> Option (List Pat)
+paramsForHead : Expr -> Expr -> Option (List Pat)
+parseArmPat : ParserE <> Pat
+parseAsPat : ParserE <> Pat
+parseParamAsPat : ParserE <> Pat
+parseParamPat : ParserE <> Pat
+parsePat : ParserE <> Pat
+parsePatAlts : ParserE <> Pat
+parsePatApp : ParserE <> Pat
+parsePatAtom : ParserE <> Pat
+parsePatAtomRaw : ParserE <> Pat
+parsePatCons : ParserE <> Pat
+parsePatList : ParserE <> Pat
+parsePatParen : ParserE <> Pat
+patAlt : ParserE <> Pat
+patAppFor : Token -> ParserE <> Pat
+patConsTail : Pat -> ParserE <> Pat
+patListFor : Token -> ParserE <> Pat
+patParenFor : Token -> ParserE <> Pat
+placedAt : ParseContext -> Int -> PR Pat -> PR Pat
+punField : (String, Loc) -> RecPatField
+punLabel : Expr -> Option (String, Loc)
+punLabels : List Expr -> Option (List (String, Loc))
+recPatFieldOf : String -> Expr -> Option RecPatField
+recordParamMsg : String
+recordPat : String -> ParserE <> Pat
+recordPatField : ParserE <> RecPatField
+recordPatFieldRest : String -> Loc -> Token -> ParserE <> RecPatField
+recordPatFields : ParserE <> (List RecPatField, Bool)
+recordPatFieldsFor : Token -> ParserE <> (List RecPatField, Bool)
+recordPatFieldsRest : RecPatField -> Token -> ParserE <> (List RecPatField, Bool)
+reservedIdentKeyword : Token -> Option String
+reservedKeywordMsg : String -> ParseDiagnosticKind
+reservedOrPatFail : Token -> ParserE <> Pat
+rngPatRest : Lit -> ParserE <> Lit -> Token -> ParserE <> Pat
+setLitToPat : String -> Option (List (String, Loc)) -> Option Pat
+spineHead : Expr -> Expr
+spineHeadLoc : List Expr -> Loc
+spineList : Expr -> List Expr
+spineOnto : Expr -> List Expr -> List Expr
+stripLoc : Expr -> Expr
+stripLoc1 : Expr -> Expr
+tuplePatOrSingle : List Pat -> Pat
+upperAtomRest : String -> Token -> ParserE <> Pat
+upperPatRest : String -> Token -> ParserE <> Pat
+widePatMsg : String -> ParseDiagnosticKind

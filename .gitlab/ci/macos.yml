@@ -101,6 +101,9 @@ macos-smoke:
       changes:
         - runtime/**/*
         - compiler/driver/build_cmd.mdk
+        - compiler/driver/clang_*.mdk
+        - compiler/driver/find_libgc.mdk
+        - compiler/driver/runtime_object.mdk
         - test/build_native_medaka.sh
         - test/bootstrap_from_seed.sh
         - scripts/make_dist.sh

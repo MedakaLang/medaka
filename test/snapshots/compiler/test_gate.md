@@ -11,18 +11,18 @@ stages=DESUGAR,MARK
 
 import frontend.ast.{Decl}
 import tools.target_parse.{TestTarget}
-import frontend.resolve.{ResolvedProgram, TrustClasses, resolvedErrorsByFile}
+import frontend.resolve.{ResolvedProgram, resolvedErrorsByFile}
+import frontend.resolve_trust.{TrustClasses}
 import driver.loader.{
   modIdToPath, LoadError, readSource, projectTrust, heldTrust, EntryTrust,
   entryTrust, heldEntryTrust
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
-import driver.diagnostics.{
-  loadErrorDiags, ppDiagOrBare, ppDiagCliLines, srcLinesArr, Diag(..),
-  diagIsError, diagIdKind, diagOfResError, hintResErrorPairs,
-  stdlibExportsReader
-}
+import driver.diagnostics.{loadErrorDiags, Diag(..), diagIsError, diagIdKind}
+import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
+import driver.stage_diags.{diagOfResError}
+import driver.diag_text.{ppDiagOrBare, ppDiagCliLines, srcLinesArr}
 import driver.judge_text.{judgeText}
 import support.util.{joinNl, isNonEmptyL}
 
@@ -160,11 +160,15 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" false) (mem "resolvedErrorsByFile" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedErrorsByFile" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "modIdToPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfResError" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "isNonEmptyL" false))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())
@@ -202,11 +206,15 @@ isNameDiag (Diag _ ident _ _ _ _ _) = diagIdKind ident == "resolve"
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
-(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "TrustClasses" false) (mem "resolvedErrorsByFile" false))))
+(DUse false (UseGroup ("frontend" "resolve") ((mem "ResolvedProgram" false) (mem "resolvedErrorsByFile" false))))
+(DUse false (UseGroup ("frontend" "resolve_trust") ((mem "TrustClasses" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "modIdToPath" false) (mem "LoadError" false) (mem "readSource" false) (mem "projectTrust" false) (mem "heldTrust" false) (mem "EntryTrust" false) (mem "entryTrust" false) (mem "heldEntryTrust" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "testPolicyRef" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omLookup" false))))
-(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false) (mem "diagOfResError" false) (mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "diagnostics") ((mem "loadErrorDiags" false) (mem "Diag" true) (mem "diagIsError" false) (mem "diagIdKind" false))))
+(DUse false (UseGroup ("driver" "stdlib_exports") ((mem "hintResErrorPairs" false) (mem "stdlibExportsReader" false))))
+(DUse false (UseGroup ("driver" "stage_diags") ((mem "diagOfResError" false))))
+(DUse false (UseGroup ("driver" "diag_text") ((mem "ppDiagOrBare" false) (mem "ppDiagCliLines" false) (mem "srcLinesArr" false))))
 (DUse false (UseGroup ("driver" "judge_text") ((mem "judgeText" false))))
 (DUse false (UseGroup ("support" "util") ((mem "joinNl" false) (mem "isNonEmptyL" false))))
 (DData Public "TestReportError" () ((variant "TestSetupError" (ConPos (TyCon "String"))) (variant "TestDiagnosticError" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Diag"))))))) ())

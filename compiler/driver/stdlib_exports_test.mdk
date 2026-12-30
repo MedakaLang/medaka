@@ -1,0 +1,124 @@
+-- The stdlib modules an unbound name's import hint names (`driver/stdlib_exports.mdk`).
+
+import driver.stdlib_exports.{
+  exportsAmong, moduleExports, spellsName, stdlibExportsReader, stdlibExportsRef
+}
+import driver.loader.{availableModuleIds, moduleFileOf}
+import support.ordmap.{omInsert, omLookup}
+import test_process.{withScratchDir}
+import test.{expectAll, expectAtLeast, expectEqual, fail}
+
+-- A stdlib of two modules in [dir]: `measure` exports `len`, and `longer` only
+-- spells it inside `length`.
+writeLenStdlib : String -> String -> <FileWrite> Result String Unit
+writeLenStdlib dir note = do
+  _ <- writeFile "\{dir}/longer.mdk" "export\nlength : Int\nlength = 1\n"
+  writeFile "\{dir}/measure.mdk" "-- \{note}\nexport\nlen : Int\nlen = 1\n"
+
+test "the stdlib reader parses a module only when it spells the name as a word, and once per text" = withScratchDir
+  (dir => match writeLenStdlib dir "first"
+    Err e => fail e
+    Ok _ =>
+      let first = stdlibExportsReader [dir] ["len"]
+      let parsed = (
+        isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
+        isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
+      )
+      -- An entry that says the module exports nothing: the reader answers from
+      -- it while the file's text stands, and parses again once the text moves.
+      let text =
+        optionOr "" (map fst (omLookup "\{dir}/measure" !stdlibExportsRef))
+      stdlibExportsRef :=
+        omInsert "\{dir}/measure" (text, Some []) !stdlibExportsRef
+      let kept = stdlibExportsReader [dir] ["len"]
+      match writeLenStdlib dir "second"
+        Err e => fail e
+        Ok _ =>
+          expectEqual
+            ([("measure", ["len"])], (True, False), [], [("measure", ["len"])])
+            (first, parsed, kept, stdlibExportsReader [dir] ["len"]))
+
+-- The names stdlib module [mid] exports that the reader's text test would not
+-- find in its source, each as `module.name`.
+unspelledExports : String -> <IO, FileRead> List String
+unspelledExports mid = match moduleFileOf [] ["stdlib"] mid
+  None => ["\{mid}: no file"]
+  Some file => match readFile file
+    Err e => ["\{mid}: \{e}"]
+    Ok src => match moduleExports src
+      None => ["\{mid}: does not parse"]
+      Some names =>
+        map (n => "\{mid}.\{n}") (filter (n => not (spellsName n src)) names)
+
+test "the stdlib reader's text test passes every module for each name it exports" =
+  let ids = availableModuleIds "stdlib"
+  expectAll [
+    expectAtLeast 60 (length ids),
+    expectEqual [] (flatMap unspelledExports ids),
+  ]
+
+test "a module named by an unbound name is kept though it exports none of them" =
+  expectEqual
+    [("list", []), ("json_decode", ["list"])]
+    (exportsAmong
+      ["list"]
+      [
+        ("list", """
+export
+head : Int
+head = 1
+"""),
+        ("json_decode", """
+export
+list : Int
+list = 1
+"""),
+        ("other", """
+export
+far : Int
+far = 1
+"""),
+      ])
+
+test "a module is read for the values and the types it exports, not its constructors" =
+  let shapes =
+    """
+public export data Shape = Circle Int
+
+data Hidden = Hidden
+
+export
+area : Shape -> Int
+area _ = 0
+
+side : Int
+side = 1
+"""
+  expectEqual
+    [("shapes", ["area", "Shape"])]
+    (exportsAmong
+      ["Shape", "Circle", "Hidden", "area", "side"]
+      [
+        ("shapes", shapes),
+        ("broken", "export data = ="),
+        ("other", """
+export
+far : Int
+far = 1
+"""),
+      ])
+
+-- Sixteen names or more are sought by one walk over the text's words (`spellsOneOf`).
+test "many unbound names find the modules that spell one of them as a word" = withScratchDir
+  (dir => match writeLenStdlib dir "many"
+    Err e => fail e
+    Ok _ =>
+      let absent = map (i => "gone\{intToString i}") [1..=20]
+      let found = stdlibExportsReader [dir] (absent ++ ["len", "+++"])
+      expectEqual
+        ([("measure", ["len"])], True, False)
+        (
+          found,
+          isSome (omLookup "\{dir}/measure" !stdlibExportsRef),
+          isSome (omLookup "\{dir}/longer" !stdlibExportsRef),
+        ))

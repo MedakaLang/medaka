@@ -1,5 +1,5 @@
 # META
-source_lines=643
+source_lines=721
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_worker.mdk — the interpreter child of `medaka test`: the
@@ -15,7 +15,8 @@ import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
 import driver.loader.{readSource}
-import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import eval.eval.{
   Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
@@ -42,10 +43,12 @@ import tools.eval_props.{
 import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{runOneTestEnv, uncapableExternsEnv}
-import support.util.{envOr, isNonEmptyL, joinNl, splitNl}
+import support.util.{isNonEmptyL, joinNl, splitNl}
 import support.path.{dirOf, joinPath}
 import support.stage_count.{forwardStageLines, stageExit}
-import json.{Json(..), render}
+import json.{Json(..), asString, parse as parseJson, render}
+import args.{Args(..)}
+import driver.cli_diagnostics.{dieMsg}
 import list.{drop, indexed, zipWith}
 import string.{splitOnce, trimAscii}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
@@ -336,6 +339,81 @@ workerProtocolRows requests message =
     (map (helperProtocolResult "eval" message) (workerPropRequests requests))
     (erroredTestRows requests message)
 
+-- The supervisor sends the target, the `--filter` value (a JSON string, or
+-- null for none), the property count N, N JSON-string encoded exact `(name,
+-- seed, cases)` triples, then one `(kind, index, name, line)` group per `test`
+-- or doctest example: `kind` is "test" or "example" and `index` its position
+-- among the file's selected ones. These are
+-- internal replay requests, so they do not share normal test's target
+-- expansion or user-facing defaulting rules.
+export
+runEvalWorkerCmd : Args -> <IO> Unit
+runEvalWorkerCmd a = match parseEvalWorkerPositionals a.positionals
+  Err message => dieMsg "medaka test --eval-worker: \{message}"
+  Ok (target, filterOpt, requests) => runEvalWorker target filterOpt requests
+
+parseEvalWorkerPositionals : List String ->
+  Result String (String, Option String, List EvalWorkerRequest)
+parseEvalWorkerPositionals (target :: filterText :: countText :: fields) = do
+  filterOpt <- parseWorkerFilter filterText
+  count <- parseWorkerInt "property count" countText
+  requests <- parseEvalWorkerRequests count fields
+  Ok (target, filterOpt, requests)
+parseEvalWorkerPositionals _ =
+  Err "expected a target, a filter, a property count and the requests"
+
+parseWorkerFilter : String -> Result String (Option String)
+parseWorkerFilter text = match parseJson text
+  Ok JNull => Ok None
+  Ok (JString filter) => Ok (Some filter)
+  _ => Err "the filter is not a JSON string or null"
+
+-- [count] property triples, then the test and example groups.
+parseEvalWorkerRequests : Int ->
+  List String ->
+  Result String (List EvalWorkerRequest)
+parseEvalWorkerRequests 0 fields = parseEvalTestRequests fields
+parseEvalWorkerRequests count (nameText :: seedText :: casesText :: rest) = do
+  name <- parseWorkerField "name" nameText
+  seed <- parseWorkerInt "seed" seedText
+  cases <- parseWorkerInt "cases" casesText
+  if cases <= 0 then
+    Err "property request \{debug name} has a non-positive case budget"
+  else do
+    requests <- parseEvalWorkerRequests (count - 1) rest
+    Ok (EvalPropRequest (PropRequest name seed cases) :: requests)
+parseEvalWorkerRequests _ _ =
+  Err "property requests must be name, seed, cases triples"
+
+parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
+parseEvalTestRequests [] = Ok []
+parseEvalTestRequests (kindText :: indexText :: nameText :: lineText :: rest) =
+  do
+    kind <- parseWorkerField "kind" kindText
+    index <- parseWorkerInt "test index" indexText
+    name <- parseWorkerField "name" nameText
+    line <- parseWorkerInt "test line" lineText
+    requests <- parseEvalTestRequests rest
+    match kind
+      "test" => Ok (EvalTestRequest index name line :: requests)
+      "example" => Ok (EvalExampleRequest index name line :: requests)
+      _ => Err "unknown request kind \{debug kind}"
+parseEvalTestRequests _ =
+  Err "test and example requests must be kind, index, name, line groups"
+
+parseWorkerInt : String -> String -> Result String Int
+parseWorkerInt role text = do
+  field <- parseWorkerField role text
+  match Int.parse field
+    Some value => Ok value
+    None => Err "property request \{role} is not an integer: \{debug field}"
+
+parseWorkerField : String -> String -> Result String String
+parseWorkerField role text = match parseJson text
+  Ok json => match asString json
+    Some field => Ok field
+    None => Err "property request \{role} is not a JSON string"
+  Err _ => Err "property request \{role} is not a JSON string"
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
 -- `test` requests, or a list of examples (`runExampleRequests`).
@@ -343,7 +421,7 @@ export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = joinPath root "stdlib"
   match readPreludeSources stdlibDir
     Err message => evalWorkerDie "could not read the prelude: \{message}"
@@ -650,7 +728,8 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" false) (mem "EvalEnv" false) (mem "evalModulesRootEvalEnvFacts" false) (mem "currentEvalFile" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "testCapableExterns" false) (mem "seedRunRng" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" false) (mem "Example" false) (mem "RunResult" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "hasUseDecls" false) (mem "judgeExample" false) (mem "runResultOf" false))))
@@ -661,10 +740,12 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asString" false) (mem "parse" false "parseJson") (mem "render" false))))
+(DUse false (UseGroup ("args") ((mem "Args" true))))
+(DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
@@ -721,8 +802,27 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "workerRuntimeRequestRows" ((PVar "requests") (PVar "propDetail") (PVar "testDetail")) (EApp (EApp (EVar "EvalWorkerRows") (EApp (EApp (EVar "workerRuntimeRows") (EApp (EVar "workerPropRequests") (EVar "requests"))) (EVar "propDetail"))) (EApp (EApp (EVar "erroredTestRows") (EVar "requests")) (EVar "testDetail"))))
 (DTypeSig false "workerProtocolRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyCon "EvalWorkerRows"))))
 (DFunDef false "workerProtocolRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EVar "EvalWorkerRows") (EApp (EApp (EVar "map") (EApp (EApp (EVar "helperProtocolResult") (ELit (LString "eval"))) (EVar "message"))) (EApp (EVar "workerPropRequests") (EVar "requests")))) (EApp (EApp (EVar "erroredTestRows") (EVar "requests")) (EVar "message"))))
+(DTypeSig true "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
+(DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerPositionals" ((PCons (PVar "target") (PCons (PVar "filterText") (PCons (PVar "countText") (PVar "fields"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseWorkerFilter") (EVar "filterText"))) (ELam ((PVar "filterOpt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "property count"))) (EVar "countText"))) (ELam ((PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EVar "count")) (EVar "fields"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (ETuple (EVar "target") (EVar "filterOpt") (EVar "requests"))))))))))
+(DFunDef false "parseEvalWorkerPositionals" (PWild) (EApp (EVar "Err") (ELit (LString "expected a target, a filter, a property count and the requests"))))
+(DTypeSig false "parseWorkerFilter" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "parseWorkerFilter" ((PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PCon "JNull")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Ok" (PCon "JString" (PVar "filter"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EVar "filter")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the filter is not a JSON string or null"))))))
+(DTypeSig false "parseEvalWorkerRequests" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerRequests" ((PLit (LInt 0)) (PVar "fields")) (EApp (EVar "parseEvalTestRequests") (EVar "fields")))
+(DFunDef false "parseEvalWorkerRequests" ((PVar "count") (PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EBinOp "-" (EVar "count") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EVar "EvalPropRequest") (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EVar "requests")))))))))))))
+(DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
+(DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "kindText") (PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "kind"))) (EVar "kindText"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EMatch (EVar "kind") (arm (PLit (LString "test")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm (PLit (LString "example")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalExampleRequest") (EVar "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown request kind ")) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "kind")))) (ELit (LString "")))))))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test and example requests must be kind, index, name, line groups"))))
+(DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EVar "debug") (EVar "field")))) (ELit (LString "")))))))))
+(DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
 (DTypeSig true "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
+(DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))
@@ -767,7 +867,8 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false) (mem "parsedTarget" false) (mem "parseTargetResult" false) (mem "targetExamples" false))))
 (DUse false (UseGroup ("driver" "loader") ((mem "readSource" false))))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "readPreludeSources" false) (mem "defaultMedakaRoot" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "prelude_sources") ((mem "readPreludeSources" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "Value" false) (mem "EvalEnv" false) (mem "evalModulesRootEvalEnvFacts" false) (mem "currentEvalFile" false) (mem "readOutput" false) (mem "resetOutput" false) (mem "testCapableExterns" false) (mem "seedRunRng" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "ExResult" true) (mem "withPrinted" false) (mem "Engine" true) (mem "DoctestBatch" false) (mem "Example" false) (mem "RunResult" false) (mem "exampleLabel" false) (mem "exampleLine" false) (mem "hasUseDecls" false) (mem "judgeExample" false) (mem "runResultOf" false))))
@@ -778,10 +879,12 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "abortLine" false) (mem "testSeedRef" false) (mem "runUnderSeed" false))))
 (DUse false (UseGroup ("tools" "test_pins") ((mem "TargetPins" false))))
 (DUse false (UseGroup ("tools" "test_runner") ((mem "runOneTestEnv" false) (mem "uncapableExternsEnv" false))))
-(DUse false (UseGroup ("support" "util") ((mem "envOr" false) (mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
+(DUse false (UseGroup ("support" "util") ((mem "isNonEmptyL" false) (mem "joinNl" false) (mem "splitNl" false))))
 (DUse false (UseGroup ("support" "path") ((mem "dirOf" false) (mem "joinPath" false))))
 (DUse false (UseGroup ("support" "stage_count") ((mem "forwardStageLines" false) (mem "stageExit" false))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "render" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asString" false) (mem "parse" false "parseJson") (mem "render" false))))
+(DUse false (UseGroup ("args") ((mem "Args" true))))
+(DUse false (UseGroup ("driver" "cli_diagnostics") ((mem "dieMsg" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("string") ((mem "splitOnce" false) (mem "trimAscii" false))))
 (DUse false (UseGroup ("tools" "test_decls") ((mem "rootTestsOf" false) (mem "uncapableExternsMsg" false))))
@@ -838,8 +941,27 @@ emitTestRequestErrors nonce message requests0 = go 0 requests0
 (DFunDef false "workerRuntimeRequestRows" ((PVar "requests") (PVar "propDetail") (PVar "testDetail")) (EApp (EApp (EVar "EvalWorkerRows") (EApp (EApp (EVar "workerRuntimeRows") (EApp (EVar "workerPropRequests") (EVar "requests"))) (EVar "propDetail"))) (EApp (EApp (EVar "erroredTestRows") (EVar "requests")) (EVar "testDetail"))))
 (DTypeSig false "workerProtocolRows" (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "String") (TyCon "EvalWorkerRows"))))
 (DFunDef false "workerProtocolRows" ((PVar "requests") (PVar "message")) (EApp (EApp (EVar "EvalWorkerRows") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "helperProtocolResult") (ELit (LString "eval"))) (EVar "message"))) (EApp (EVar "workerPropRequests") (EVar "requests")))) (EApp (EApp (EVar "erroredTestRows") (EVar "requests")) (EVar "message"))))
+(DTypeSig true "runEvalWorkerCmd" (TyFun (TyCon "Args") (TyEffect ("IO") None (TyCon "Unit"))))
+(DFunDef false "runEvalWorkerCmd" ((PVar "a")) (EMatch (EApp (EVar "parseEvalWorkerPositionals") (EFieldAccess (EVar "a") "positionals")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "dieMsg") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PTuple (PVar "target") (PVar "filterOpt") (PVar "requests"))) () (EApp (EApp (EApp (EVar "runEvalWorker") (EVar "target")) (EVar "filterOpt")) (EVar "requests")))))
+(DTypeSig false "parseEvalWorkerPositionals" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerPositionals" ((PCons (PVar "target") (PCons (PVar "filterText") (PCons (PVar "countText") (PVar "fields"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseWorkerFilter") (EVar "filterText"))) (ELam ((PVar "filterOpt")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "property count"))) (EVar "countText"))) (ELam ((PVar "count")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EDictApp "count")) (EVar "fields"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (ETuple (EVar "target") (EVar "filterOpt") (EVar "requests"))))))))))
+(DFunDef false "parseEvalWorkerPositionals" (PWild) (EApp (EVar "Err") (ELit (LString "expected a target, a filter, a property count and the requests"))))
+(DTypeSig false "parseWorkerFilter" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "parseWorkerFilter" ((PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PCon "JNull")) () (EApp (EVar "Ok") (EVar "None"))) (arm (PCon "Ok" (PCon "JString" (PVar "filter"))) () (EApp (EVar "Ok") (EApp (EVar "Some") (EMethodRef "filter")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "the filter is not a JSON string or null"))))))
+(DTypeSig false "parseEvalWorkerRequests" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest"))))))
+(DFunDef false "parseEvalWorkerRequests" ((PLit (LInt 0)) (PVar "fields")) (EApp (EVar "parseEvalTestRequests") (EVar "fields")))
+(DFunDef false "parseEvalWorkerRequests" ((PVar "count") (PCons (PVar "nameText") (PCons (PVar "seedText") (PCons (PVar "casesText") (PVar "rest"))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "seed"))) (EVar "seedText"))) (ELam ((PVar "seed")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "cases"))) (EVar "casesText"))) (ELam ((PVar "cases")) (EIf (EBinOp "<=" (EVar "cases") (ELit (LInt 0))) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "name")))) (ELit (LString " has a non-positive case budget")))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseEvalWorkerRequests") (EBinOp "-" (EDictApp "count") (ELit (LInt 1)))) (EVar "rest"))) (ELam ((PVar "requests")) (EApp (EVar "Ok") (EBinOp "::" (EApp (EVar "EvalPropRequest") (EApp (EApp (EApp (EVar "PropRequest") (EVar "name")) (EVar "seed")) (EVar "cases"))) (EVar "requests")))))))))))))
+(DFunDef false "parseEvalWorkerRequests" (PWild PWild) (EApp (EVar "Err") (ELit (LString "property requests must be name, seed, cases triples"))))
+(DTypeSig false "parseEvalTestRequests" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")))))
+(DFunDef false "parseEvalTestRequests" ((PList)) (EApp (EVar "Ok") (EListLit)))
+(DFunDef false "parseEvalTestRequests" ((PCons (PVar "kindText") (PCons (PVar "indexText") (PCons (PVar "nameText") (PCons (PVar "lineText") (PVar "rest")))))) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "kind"))) (EVar "kindText"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test index"))) (EVar "indexText"))) (ELam ((PVar "index")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (ELit (LString "name"))) (EVar "nameText"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerInt") (ELit (LString "test line"))) (EVar "lineText"))) (ELam ((PVar "line")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseEvalTestRequests") (EVar "rest"))) (ELam ((PVar "requests")) (EMatch (EVar "kind") (arm (PLit (LString "test")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalTestRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm (PLit (LString "example")) () (EApp (EVar "Ok") (EBinOp "::" (EApp (EApp (EApp (EVar "EvalExampleRequest") (EMethodRef "index")) (EVar "name")) (EVar "line")) (EVar "requests")))) (arm PWild () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "unknown request kind ")) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "kind")))) (ELit (LString "")))))))))))))))))
+(DFunDef false "parseEvalTestRequests" (PWild) (EApp (EVar "Err") (ELit (LString "test and example requests must be kind, index, name, line groups"))))
+(DTypeSig false "parseWorkerInt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Int")))))
+(DFunDef false "parseWorkerInt" ((PVar "role") (PVar "text")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "parseWorkerField") (EVar "role")) (EVar "text"))) (ELam ((PVar "field")) (EMatch (EApp (EVar "Int.parse") (EVar "field")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Ok") (EVar "value"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not an integer: "))) (EApp (EVar "$core.display") (EApp (EMethodRef "debug") (EVar "field")))) (ELit (LString "")))))))))
+(DTypeSig false "parseWorkerField" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "String")))))
+(DFunDef false "parseWorkerField" ((PVar "role") (PVar "text")) (EMatch (EApp (EVar "parseJson") (EVar "text")) (arm (PCon "Ok" (PVar "json")) () (EMatch (EApp (EVar "asString") (EVar "json")) (arm (PCon "Some" (PVar "field")) () (EApp (EVar "Ok") (EVar "field"))) (arm (PCon "None") () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string"))))))) (arm (PCon "Err" PWild) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "property request ")) (EApp (EVar "$core.display") (EVar "role"))) (ELit (LString " is not a JSON string")))))))
 (DTypeSig true "runEvalWorker" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyEffect ("IO") None (TyCon "Unit"))))))
-(DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit)))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
+(DFunDef false "runEvalWorker" ((PVar "target") (PVar "filterOpt") (PVar "requests")) (EBlock (DoLet false false (PVar "nonce") (EApp (EVar "startEvalPropWorker") (ELit LUnit))) (DoLet false false (PVar "root") (EApp (EVar "installedRoot") (ELit LUnit))) (DoLet false false (PVar "stdlibDir") (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "stdlib")))) (DoExpr (EMatch (EApp (EVar "readPreludeSources") (EVar "stdlibDir")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read the prelude: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "inputs")) () (EMatch (EApp (EVar "readSource") (EVar "target")) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "evalWorkerDie") (EBinOp "++" (EBinOp "++" (ELit (LString "could not read worker target: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "source")) () (EMatch (EApp (EVar "parseTargetResult") (EVar "source")) (arm (PCon "Err" PWild) () (EApp (EVar "evalWorkerDie") (ELit (LString "could not parse worker target")))) (arm (PCon "Ok" PWild) () (EBlock (DoLet false false (PVar "parsed") (EApp (EApp (EApp (EVar "parsedTarget") (EVar "stdlibDir")) (EVar "target")) (EVar "source"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "runEvalWorkerSource") (EVar "parsed")) (EVar "nonce")) (EVar "filterOpt")) (EVar "requests")) (EVar "inputs")))))))))))))
 (DTypeSig false "evalWorkerDie" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "evalWorkerDie" ((PVar "message")) (ELet false PWild (EApp (EVar "ePutStrLn") (EBinOp "++" (EBinOp "++" (ELit (LString "medaka test --eval-worker: ")) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "")))) (EApp (EVar "stageExit") (ELit (LInt 1)))))
 (DTypeSig false "runEvalWorkerSource" (TyFun (TyCon "TestTarget") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "EvalWorkerRequest")) (TyFun (TyCon "PreludeInputs") (TyEffect ("IO") None (TyCon "Unit"))))))))

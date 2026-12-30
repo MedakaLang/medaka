@@ -370,7 +370,6 @@ ffiNonCrossableMsg n t =
 
 -- `written` is the runtime.mdk spelling (`generatedExternSpelling`), never the
 -- generated name, which no program can write.
-export
 ffiGeneratedNameMsg : String -> String
 ffiGeneratedNameMsg written =
   "foreign declaration `\{written}` names a runtime-generated extern: the runtime declares it itself, and no program may declare it; rename the extern"

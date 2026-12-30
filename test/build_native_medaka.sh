@@ -575,7 +575,7 @@ promote_binary() {
 #
 #   FP_COMPILER  = compiler/**.mdk + stdlib/**.mdk.  Stamped into ./medaka by the
 #                  generated provenance object (stage B) and recomputed at runtime by
-#                  `liveSourceFingerprint` in compiler/driver/medaka_cli.mdk,
+#                  `liveSourceFingerprint` in compiler/driver/staleness_guard.mdk,
 #                  which is documented as a byte-for-byte mirror hashing the
 #                  SAME find expression. The baked value MUST match that live
 #                  computation, else every ./medaka invocation warns "stale"
@@ -594,7 +594,7 @@ promote_binary() {
 # Both fingerprints exclude `*_test.mdk`: a test sibling (compiler/types/registry_test.mdk
 # and peers) is never linked into the emitter or the CLI, so hashing one would make
 # editing a test rebuild the compiler and — because the baked FP_COMPILER is recomputed
-# at runtime — make every ./medaka invocation warn stale. medaka_cli.mdk's
+# at runtime — make every ./medaka invocation warn stale. staleness_guard.mdk's
 # `liveSourceFingerprint` carries the identical exclusion and the same `find -H` walk (a symlinked
 # `compiler/` or `stdlib/` is followed); the exclusion, `-H` and the sort must move together.
 # FORCE_EMITTER_REBUILD=1 overrides the FP_FULL skip regardless.
@@ -691,7 +691,7 @@ fi
 BUILD_DATE="$(date -u +%Y-%m-%d 2>/dev/null)"
 
 # ---- Resolve GC flags ----------------------------------------------------------
-# Same order and the same archive choice as detectGC in compiler/driver/build_cmd.mdk:
+# Same order and the same archive choice as detectGC in compiler/driver/find_libgc.mdk:
 # GC_PREFIX, then the vendored libgc (runtime/bdwgc/build.sh builds it and prints
 # its prefix), then pkg-config, then brew, then a bare -lgc probe. An install that
 # ships libgc.a links the archive, so the linker resolves libgc's thread-local
@@ -2899,7 +2899,7 @@ else
   # from.  It reaches the binary through the provenance object below — never the
   # emitter IR, which is produced before any clang runs — so it is fixpoint/seed-safe.
   # We stamp FP_COMPILER (compiler/**.mdk + stdlib/**.mdk), NOT FP_FULL: the driver's
-  # `liveSourceFingerprint` (compiler/driver/medaka_cli.mdk) recomputes the SAME
+  # `liveSourceFingerprint` (compiler/driver/staleness_guard.mdk) recomputes the SAME
   # file set as a hash at runtime and hard-fails a mismatch under MEDAKA_STRICT,
   # so the baked value must stay byte-for-byte identical to that live computation.
   # FP_FULL (which additionally folds in runtime/*.c for the emitter-rebuild
@@ -2917,7 +2917,7 @@ else
   # PROVENANCE OBJECT: the stamps live in their OWN translation unit, built
   # here and linked into ./medaka alone. runtime/medaka_rt.c declares them weak and
   # empty (the heap size weak 0), so every other consumer of that file — stage A,
-  # bootstrap_from_seed.sh, selfcompile_fixpoint.sh, build_cmd.mdk's rt.o for user
+  # bootstrap_from_seed.sh, selfcompile_fixpoint.sh, runtime_object.mdk's rt.o for user
   # builds — links no provenance object and reads "" / 0, the contract those paths
   # already had.
   #
@@ -3185,7 +3185,7 @@ if [ "$ONE_STAGE" != "1" ] && [ -z "${CI:-}" ] && [ "$CLI_STAMP_APPLIES" = "1" ]
 fi
 
 # probe_env_keep: what `medaka test` hands the builder when it emits the probe of
-# a test of a module of this tree (compiler/driver/build_cmd.mdk, `builderProbe`):
+# a test of a module of this tree (compiler/driver/builder_probe.mdk, `builderProbe`):
 # the environment builder_emit gives it for the compiler's own units, so that the
 # unit this build made of a module is the one such a probe is linked from. Without
 # units or a builder there is none, and a probe is built whole by this tree's own

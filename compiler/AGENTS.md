@@ -133,7 +133,7 @@ When a symbol dominates, **check its stack DEPTH, not just its count.**
 ## Before you land a change to a hot file
 
 The three files where a mistake costs the most, because everything runs through them:
-**`frontend/resolve.mdk`**, **`types/typecheck.mdk`**, **`backend/llvm_emit.mdk`**.
+**`frontend/resolve.mdk`**, **`types/typecheck.mdk`**, **`backend/llvm_emit_expr.mdk`**.
 
 `types/typecheck.mdk` may not grow (D1, #4200): `test/arch_ratchet.sh` compares its code
 lines with the PR base, and a commit in the PR carrying `Arch-Growth-Override: <reason>`

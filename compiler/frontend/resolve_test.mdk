@@ -38,7 +38,7 @@ import frontend.name_scope_test.{
   varsNamed,
 }
 import types.tc_mark.{scopeAnswersOf}
-import types.tc_test_support.{stampedUnder}
+import types.tc_test_support_test.{stampedUnder}
 import types.tc_types.{ScopeAnswers(..)}
 import frontend.desugar.{desugar, desugarPrelude, desugarStamped}
 import frontend.parser.{parse, parseLocated}
@@ -48,97 +48,43 @@ import frontend.name_scope.{
   bareBinding,
 }
 import frontend.ast_walk.{firstExprLoc}
-import frontend.resolve.{
-  ResError(..),
-  ResolvedProgram,
-  ResolveWalk(..),
-  aliasCtx,
-  bestOfNames,
-  contiguityErrors,
-  dbName,
-  filterNsInSetFor,
-  buildFieldOwnerIndex,
-  findExports,
-  hintableUnboundNames,
-  withStdlibExports,
-  mapOriginsInDecl,
-  importNamesIn,
-  importedNamesMM,
-  usePathsOf,
-  fileDriveName,
-  ppResError,
-  resErrorCode,
-  resErrorDidYouMean,
-  resErrorAroundName,
-  resErrorText,
-  resErrorLoc,
-  resErrorSexp,
-  resolveFile,
-  resolvedScopes,
-  resolveGraph,
-  resolveGraphWithCheckedLibraries,
-  resolveLastAgain,
-  resolveModule,
-  resolveModulesToLines,
-  resolveProgram,
-  resolvedErrors,
-  resolvedErrorsByModule,
-  resolvedExportTable,
-  resolvedModules,
-  resolvedRejectedModules,
-  restrictResolved,
-  openWalk,
-  sugQueryOf,
-  stampGraphTyOrigins,
-  stampTopScope,
-  unqualIfExported,
+import frontend.resolve_error.{
+  ResError(..), resErrorDidYouMean, resErrorAroundName, resErrorLoc,
+  resErrorSexp
 }
+import frontend.resolve.{
+  ResolvedProgram, ResolveWalk(..), fileDriveName, resolveFile, resolvedScopes,
+  resolveGraph, resolveGraphWithCheckedLibraries, resolveLastAgain,
+  resolveModule, resolveModulesToLines, resolveProgram, resolvedErrors,
+  resolvedErrorsByModule, resolvedExportTable, resolvedModules,
+  resolvedRejectedModules, restrictResolved, openWalk
+}
+import frontend.resolve_origins.{stampGraphTyOrigins}
+import frontend.resolve_suggest.{bestOfNames, sugQueryOf}
+import frontend.resolve_definitions.{contiguityErrors, dbName}
+import frontend.resolve_env.{buildFieldOwnerIndex}
+import frontend.resolve_refs.{hintableUnboundNames, withStdlibExports}
+import frontend.resolve_error_text.{ppResError, resErrorCode, resErrorText}
+import frontend.resolve_stamp.{stampTopScope}
 import frontend.ast.{
-  Arm(..),
-  BinderId,
-  ConPayload(..),
-  DoStmt(..),
-  Expr(..),
-  Guard(..),
-  GuardArm(..),
-  NameRef(..),
-  Ns(..),
-  PropParam(..),
-  SiblingPair(..),
-  KindAnn(..),
-  Ty(..),
-  EffAtomTy(..),
-  TyConOrigin(..),
-  patBinders,
-  injectIntoLast,
-  Decl(..),
-  Field(..),
-  FunClause(..),
-  Ident(..),
-  LetBind(..),
-  Loc(..),
-  UsePath(..),
-  Variant(..),
-  identOriginBuiltin,
+  Arm(..), BinderId, ConPayload(..), DoStmt(..), Expr(..), Guard(..),
+  GuardArm(..), NameRef(..), Ns(..), PropParam(..), SiblingPair(..), patBinders,
+  injectIntoLast, Decl(..), Field(..), FunClause(..), Ident(..), LetBind(..),
+  Loc(..), Variant(..), identOriginBuiltin
 }
 import frontend.visibility.{
-  ExpNs,
   ModuleExports,
   buildExportsWith,
   coreExports,
-  exportsIn,
-  nsInterfaces,
-  nsTypes,
-  useModId,
 }
 import ir.sexp.{exprSexp, programToSexp}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
 import hash_map as HM
-import support.name_index.{nsFromNames}
-import support.util.{contains, dedup, filterList, lookupAssoc, preludeModuleId}
+import support.util.{contains, filterList, lookupAssoc, preludeModuleId}
 import string.{endsWith, indexOf, lines, stripPrefix, trim, words}
 import path.{basename, dirname, stem}
 import fs.{fixtureDirs, fixtureFilesIn}
+import frontend.resolve_imports_test.{exportedDecls}
 
 visibilitySourcePath : String
 visibilitySourcePath = "compiler/frontend/visibility.mdk"
@@ -1728,95 +1674,6 @@ test "sharing a recursive scope preserves unrelated unbound-variable diagnostics
 test "a recursive expression binding is in scope in both its RHS and body" =
   expectEqual [] (desugaredCodes "main = let rec loop = n => loop n in loop 1")
 
--- ── importNamesIn: the prebuilt export sets ───────────────────────────────
-
--- `ma` declares a type, two constructors and an interface; `mre` re-exports `ma`.
-importKnown : OrdMap ModuleExports
-importKnown =
-  let core = coreExports []
-  let ma = buildExportsWith core omEmpty "ma" (exportedDecls maSource) []
-  let known = omInsert "ma" ma omEmpty
-  let mre =
-    buildExportsWith core known "mre" (exportedDecls "export import ma.*\n") []
-  omInsert "mre" mre known
-
-exportedDecls : String -> List Decl
-exportedDecls src = desugar (parse src)
-
-maSource : String
-maSource =
-  """public export data Shape = Circle Int | Square Int
-export interface Area a where
-  area : a -> Int
-"""
-
--- Reference definition: builds the namespace set afresh on every call.  The test
--- pins the prebuilt-set `importNamesIn` to it, so the two must list the same names.
-importNamesFromScratch : ExpNs String -> UsePath -> List String
-importNamesFromScratch ns path =
-  if useModId path == "core" then
-    []
-  else match findExports (useModId path) importKnown
-    None => []
-    Some exp =>
-      let (bound, _) = importedNamesMM (_ => None) path exp
-      filterNsInSetFor
-        path
-        (nsFromNames (exportsIn ns exp))
-        (map (sp => sp.spName) bound)
-
-importPathsOf : String -> List UsePath
-importPathsOf src = usePathsOf (parse src)
-
-importSources : List String
-importSources = [
-  "import core.*\n",
-  "import ma.*\n",
-  "import ma.{Shape(..)}\n",
-  "import ma.{Area}\n",
-  "import ma as A\n",
-  "import mre.*\n",
-  "import mre as R\n",
-  "import nowhere.*\n",
-]
-
-test "importNamesIn answers what the per-call set did, for types and interfaces" =
-  expectAll
-    (map
-      (src =>
-        expectEqual
-          (flatMap (importNamesFromScratch nsTypes) (importPathsOf src)
-            ++ flatMap
-              (importNamesFromScratch nsInterfaces)
-              (importPathsOf src))
-          (flatMap (importNamesIn NsType importKnown) (importPathsOf src)
-            ++ flatMap (importNamesIn NsIface importKnown) (importPathsOf src)))
-      importSources)
-
--- docs/spec/SYNTAX.md's import table: a constructor is bound by `T(..)`, a
--- wildcard or an alias, never by a plain member naming its type.
-test "importNamesIn binds a constructor by (..), a wildcard or an alias, and none by a plain member or through core" = expectEach
-  [
-    (
-      "a re-exporting hub's wildcard",
-      ctorsBoundBy "import mre.*\n" ["Circle", "Square"],
-    ),
-    ("core", ctorsBoundBy "import core.*\n" []),
-    (
-      "a (..) member",
-      ctorsBoundBy "import ma.{Shape(..)}\n" ["Circle", "Square"],
-    ),
-    ("a plain member", ctorsBoundBy "import ma.{Shape}\n" []),
-    ("a dotted name", ctorsBoundBy "import ma.Shape\n" []),
-    ("an alias", ctorsBoundBy "import ma as A\n" ["A.Circle", "A.Square"]),
-  ]
-
-ctorsBoundBy : String -> List String -> Expectation
-ctorsBoundBy src expected =
-  expectEqual
-    expected
-    (flatMap (importNamesIn NsCtor importKnown) (importPathsOf src))
-
 -- ── clause arity ─────────────────────────────────────────────────────────
 
 arityMessages : String -> List String
@@ -2050,6 +1907,7 @@ test "equal arities, an eta-reduced single clause and a nullary value are accept
 -- ── stamped references (stampExpr) ───────────────────────────────────────
 
 -- [src] desugared and stamped as typecheck's module driver does, under module [mid].
+export
 stampedWith : String -> String -> List Decl
 stampedWith mid src = stampedUnder (_ => None) mid (desugar (parseLocated src))
 
@@ -2325,12 +2183,14 @@ useUnboundCtor = Nowhere
 ]
 
 -- What the scopes resolve builds for [graph], against `scopeCore`, answer.
+export
 answersOfGraph : List (String, List Decl) -> ScopeAnswers
 answersOfGraph graph =
   scopeAnswersOf (resolveGraph (openWalk [] scopeCore) graph)
 
 -- The declarations of `main` in [graph] after the origin stamp, with [namespace]
 -- answering every spelling and every head.
+export
 stampedMain : (String -> Ns -> String -> Option NameRef) ->
   List (String, List Decl) ->
   List Decl
@@ -2668,17 +2528,6 @@ test "an own, explicitly imported, wildcard-imported and prelude constructor hol
     ),
   ]
 
-test "only two segments owned by an alias lose their qualifier" =
-  let ctx = aliasCtx ["Δ"] (_ _ => None)
-  let shorten = unqualIfExported (n _ => n /= "Δ.Hidden") ctx
-  expectEach [
-    ("Unicode alias", expectEqual "葉" (shorten "Δ.葉")),
-    ("bare", expectEqual "葉" (shorten "葉")),
-    ("other alias", expectEqual "L.葉" (shorten "L.葉")),
-    ("unexported", expectEqual "Δ.Hidden" (shorten "Δ.Hidden")),
-    ("three segments", expectEqual "Δ.Inner.葉" (shorten "Δ.Inner.葉")),
-  ]
-
 -- `main` reaches `lib`'s constructors only through the alias `L`: nothing binds a bare
 -- `Node`.
 aliasOnlyGraph : List (String, List Decl)
@@ -2721,165 +2570,6 @@ test "an alias-qualified constructor the strip shortens holds the identity its w
         [0, 1]
         [bareVarsOf "Node" unanswered, bareVarsOf "L.Node" unanswered],
     ),
-  ]
-
--- `lib` declares a type, an interface, a label and a value; `main` reads each
--- through a wildcard import or the alias `L`, and the prelude's `Option` and the
--- builtin `Int` through no import.
-originGraph : List (String, List Decl)
-originGraph = [
-  (
-    "lib",
-    desugar
-      (parse
-        """
-public export data T = T
-
-export
-interface Shape a where
-  area : a -> Int
-
-export effect Store
-
-export
-size : Int
-size = 1
-"""),
-  ),
-  (
-    "main",
-    desugar
-      (parse
-        """
-import lib.*
-import lib as L
-
-data Box a = Box a
-
-f : T -> Option Int -> Int
-f _ _ = 1
-
-g : Shape a => a -> Int
-g x = area x
-
-interface Shape2 a requires Shape a where
-  area2 : a -> Int
-
-impl Shape (Box a) requires Shape a where
-  area _ = 1
-
-h : Int -> <Store> Int
-h x = x
-
-data Dir (d : Authority Store) = Dir
-
-useCtor = L.T
-useValue = L.size
-"""),
-  ),
-]
-
--- Every origin the stamp left on [decls] by carrier and spelling: a type head as
--- `type T`, a label as `label L`, an interface occurrence by its carrier, and a
--- label in a kind as `kind L`.
-originRows : List Decl -> List ((String, String), TyConOrigin)
-originRows decls =
-  let rows = Ref []
-  let noteTy t = match t
-    TyCon { tyConName = n, tyConOrigin = o, ... } =>
-      rows := (("type", n), o) :: !rows
-      (t, False)
-    TyEffect atoms _ _ =>
-      rows := map (a => (("label", a.eatLabel), a.eatOrigin)) atoms ++ !rows
-      (t, False)
-    _ => (t, False)
-  let noteIface tag n o =
-    rows := ((tag, n), o) :: !rows
-    o
-  let _ = map (mapOriginsInDecl noteTy noteIface) decls
-  !rows ++ flatMap kindRows decls
-
-kindRows : Decl -> List ((String, String), TyConOrigin)
-kindRows (DData { dataParamKinds = ks, ... }) = flatMap authorityRow ks
-kindRows _ = []
-
-authorityRow : Option KindAnn -> List ((String, String), TyConOrigin)
-authorityRow (Some (KindAuthority l o _ _)) = [(("kind", l), o)]
-authorityRow _ = []
-
--- The origins [rows] hold for [key], one per occurrence, as `mod:<id>`,
--- `builtin` or `unresolved`.
-originsAt : (String, String) ->
-  List ((String, String), TyConOrigin) ->
-  List String
-originsAt key rows =
-  map (r => originText (snd r)) (filterList (r => fst r == key) rows)
-
-originText : TyConOrigin -> String
-originText OriginBuiltin = "builtin"
-originText (OriginModule m) = "mod:\{m}"
-originText _ = "unresolved"
-
-test "every head, label and interface occurrence takes the declaring module of what the module's scope binds its spelling to" =
-  let answers = answersOfGraph originGraph
-  let stamped = stampedMain answers.saNamespace originGraph
-  let rows = originRows stamped
-  let lib = "mod:lib"
-  expectEach [
-    ("type head", expectEqual [lib] (originsAt ("type", "T") rows)),
-    (
-      "prelude type",
-      expectEqual ["mod:core"] (originsAt ("type", "Option") rows),
-    ),
-    (
-      "builtin type",
-      expectEqual ["builtin"] (dedup (originsAt ("type", "Int") rows)),
-    ),
-    (
-      "constraint",
-      expectEqual [lib] (originsAt ("constraintOrigin", "Shape") rows),
-    ),
-    ("super", expectEqual [lib] (originsAt ("superOrigin", "Shape") rows)),
-    ("impl", expectEqual [lib] (originsAt ("implOrigin", "Shape") rows)),
-    ("require", expectEqual [lib] (originsAt ("requireOrigin", "Shape") rows)),
-    ("label", expectEqual [lib] (originsAt ("label", "Store") rows)),
-    ("kind authority", expectEqual [lib] (originsAt ("kind", "Store") rows)),
-    ("strip yes", expectEqual [declRef NsCtor "lib" "T"] (refsOf "T" stamped)),
-    (
-      "strip no for a value",
-      expectEqual
-        [1, 0]
-        [bareVarsOf "L.size" stamped, bareVarsOf "size" stamped],
-    ),
-  ]
-
--- `a` and `b` each export a type `T`, and `main` imports both by wildcard.
-ambiguousTypeGraph : List (String, List Decl)
-ambiguousTypeGraph = [
-  ("a", desugar (parse "public export data T = A\n")),
-  ("b", desugar (parse "public export data T = B\n")),
-  (
-    "main",
-    desugar (parse """
-import a.*
-import b.*
-
-f : T -> Int
-f _ = 1
-"""),
-  ),
-]
-
-test "a head the module's scope binds to two declarations is left unresolved" =
-  let answers = answersOfGraph ambiguousTypeGraph
-  let stamped = stampedMain answers.saNamespace ambiguousTypeGraph
-  expectEqual ["unresolved"] (originsAt ("type", "T") (originRows stamped))
-
-test "a test driver whose module has no scope gets no answer and every imported name stays EVar" =
-  let decls = stampedWith "m" "f = optionOr 0 None\n"
-  expectEach [
-    ("no reference", expectEqual [] (refsOf "optionOr" decls)),
-    ("still EVar", expectEqual 1 (bareVarsOf "optionOr" decls)),
   ]
 
 declNamed : String -> Decl -> Bool

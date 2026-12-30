@@ -53,9 +53,9 @@ import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEvFor, mangledName}
 import types.capability_manifest.{ManifestRequirement}
 import ir.core_ir_lower.{
-  lowerProgramEmitChecked, lowerProgramEmitLinked, wholeProgramConfig,
-  indexTwinNames
+  lowerProgramEmitChecked, lowerProgramEmitLinked, wholeProgramConfig
 }
+import ir.trap_sites.{indexTwinNames}
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts(..), originModule,
@@ -1274,7 +1274,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false) (mem "mangledName" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "lowerProgramEmitLinked" false) (mem "wholeProgramConfig" false) (mem "indexTwinNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "lowerProgramEmitLinked" false) (mem "wholeProgramConfig" false))))
+(DUse false (UseGroup ("ir" "trap_sites") ((mem "indexTwinNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "DeclFacts" true) (mem "originModule" false) (mem "isModuleMain" false) (mem "implOwner" false) (mem "entryKey" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "extendLinkedBindings" false) (mem "extendLinkedInstances" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omLookup" false))))
@@ -1481,7 +1482,8 @@ checkRuntimeExterns (_ :: rest) = checkRuntimeExterns rest
 (DUse false (UseGroup ("types" "program_facts") ((mem "ProgramFacts" true) (mem "withSymbolOrigins" false))))
 (DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false) (mem "mangledName" false))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" false))))
-(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "lowerProgramEmitLinked" false) (mem "wholeProgramConfig" false) (mem "indexTwinNames" false))))
+(DUse false (UseGroup ("ir" "core_ir_lower") ((mem "lowerProgramEmitChecked" false) (mem "lowerProgramEmitLinked" false) (mem "wholeProgramConfig" false))))
+(DUse false (UseGroup ("ir" "trap_sites") ((mem "indexTwinNames" false))))
 (DUse false (UseGroup ("ir" "core_pass") ((mem "PassConfig" false) (mem "defaultPassConfig" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CProgram" true) (mem "CBind" true) (mem "CImplEntry" true) (mem "DeclFacts" true) (mem "originModule" false) (mem "isModuleMain" false) (mem "implOwner" false) (mem "entryKey" false) (mem "LinkedRows" true) (mem "LinkedInstance" true) (mem "extendLinkedBindings" false) (mem "extendLinkedInstances" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omKeys" false) (mem "omFromNames" false) (mem "omEmpty" false) (mem "omHasKey" false) (mem "omLookup" false))))

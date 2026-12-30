@@ -1,5 +1,5 @@
 # META
-source_lines=368
+source_lines=358
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/probe_backend.mdk — how one `medaka test` probe is built and
@@ -13,20 +13,13 @@ stages=DESUGAR,MARK
 -- `node <root>/test/wasm/run.js`, with the same environment assignments ahead
 -- of the command, so the probe reads the same seed and section selector.
 
-import driver.build_cmd.{
-  BuildPaths,
-  BuildOptions,
-  BuildReport,
-  buildErr,
-  buildOk,
-  defaultMedakaRoot,
-  ppBuildReport,
-  runBuildNativeRoots,
-  runBuildWasmRoots,
-  toolReachable,
-  wasmEmitterMissing,
-  wasmEmitterUnset,
-  wasmToolsRemedy,
+import driver.build_cmd.{runBuildNativeRoots}
+import driver.build_report.{BuildReport, buildErr, buildOk, ppBuildReport}
+import driver.install_root.{installedRoot}
+import driver.build_request.{BuildPaths, BuildOptions}
+import driver.wasm_build.{
+  runBuildWasmRoots, toolReachable, wasmEmitterMissing, wasmEmitterUnset,
+  wasmToolsRemedy
 }
 import tools.probe_transcript.{
   Splice, builtToken, probeBuildWords, regionLine, runUnderSeed, spliceLine
@@ -322,7 +315,7 @@ probeBackendReady NativeProbe = Ok ()
 probeBackendReady VmProbe = Ok ()
 probeBackendReady WasmProbe =
   let emitter = envOr "MEDAKA_WASM_EMITTER" ""
-  let script = wasmHostScript (probeRoot ())
+  let script = wasmHostScript (installedRoot ())
   wasmReadiness WasmPieces {
     wpEmitter = if emitter == "" then None else Some emitter,
     wpEmitterFound = fileExists emitter,
@@ -367,12 +360,13 @@ wasmToolsReadiness pieces
 
 wasmHostScript : String -> String
 wasmHostScript root = joinPath root "test/wasm/run.js"
-
-probeRoot : Unit -> <IO> String
-probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "runBuildNativeRoots" false))))
+(DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
+(DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
@@ -444,7 +438,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "probeBackendReady" ((PCon "NativeProbe")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "probeBackendReady" ((PCon "VmProbe")) (EApp (EVar "Ok") (ELit LUnit)))
-(DFunDef false "probeBackendReady" ((PCon "WasmProbe")) (EBlock (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_WASM_EMITTER"))) (ELit (LString "")))) (DoLet false false (PVar "script") (EApp (EVar "wasmHostScript") (EApp (EVar "probeRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "wasmReadiness") (ERecordCreate "WasmPieces" ((fa "wpEmitter" (EIf (EBinOp "==" (EVar "emitter") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "emitter")))) (fa "wpEmitterFound" (EApp (EVar "fileExists") (EVar "emitter"))) (fa "wpWasmTools" (EApp (EVar "toolReachable") (ELit (LString "wasm-tools")))) (fa "wpNode" (EApp (EVar "toolReachable") (ELit (LString "node")))) (fa "wpScript" (EVar "script")) (fa "wpScriptFound" (EApp (EVar "fileExists") (EVar "script")))))))))
+(DFunDef false "probeBackendReady" ((PCon "WasmProbe")) (EBlock (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_WASM_EMITTER"))) (ELit (LString "")))) (DoLet false false (PVar "script") (EApp (EVar "wasmHostScript") (EApp (EVar "installedRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "wasmReadiness") (ERecordCreate "WasmPieces" ((fa "wpEmitter" (EIf (EBinOp "==" (EVar "emitter") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "emitter")))) (fa "wpEmitterFound" (EApp (EVar "fileExists") (EVar "emitter"))) (fa "wpWasmTools" (EApp (EVar "toolReachable") (ELit (LString "wasm-tools")))) (fa "wpNode" (EApp (EVar "toolReachable") (ELit (LString "node")))) (fa "wpScript" (EVar "script")) (fa "wpScriptFound" (EApp (EVar "fileExists") (EVar "script")))))))))
 (DData Private "WasmPieces" () ((variant "WasmPieces" (ConNamed (field "wpEmitter" (TyApp (TyCon "Option") (TyCon "String"))) (field "wpEmitterFound" (TyCon "Bool")) (field "wpWasmTools" (TyCon "Bool")) (field "wpNode" (TyCon "Bool")) (field "wpScript" (TyCon "String")) (field "wpScriptFound" (TyCon "Bool"))))) ())
 (DTypeSig false "wasmReadiness" (TyFun (TyCon "WasmPieces") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "wasmReadiness" ((PVar "pieces")) (EMatch (EFieldAccess (EVar "pieces") "wpEmitter") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "wasmEmitterUnset") (ELit (LString "--engines wasm"))))) (arm (PCon "Some" (PVar "emitter")) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpEmitterFound")) (EApp (EVar "Err") (EApp (EVar "wasmEmitterMissing") (EVar "emitter"))) (EApp (EVar "wasmToolsReadiness") (EVar "pieces"))))))
@@ -452,11 +446,13 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "wasmToolsReadiness" ((PVar "pieces")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpWasmTools")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--engines wasm needs wasm-tools on PATH; ")) (EApp (EVar "$core.display") (EVar "wasmToolsRemedy"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpNode")) (EApp (EVar "Err") (ELit (LString "--engines wasm runs each probe under node, which is not on PATH; install Node 24 or later"))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpScriptFound")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--engines wasm needs the wasm host script ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pieces") "wpScript"))) (ELit (LString "; set MEDAKA_ROOT to a medaka checkout")))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "wasmHostScript" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wasmHostScript" ((PVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "test/wasm/run.js"))))
-(DTypeSig false "probeRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "probeRoot" (PWild) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("driver" "build_cmd") ((mem "BuildPaths" false) (mem "BuildOptions" false) (mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "defaultMedakaRoot" false) (mem "ppBuildReport" false) (mem "runBuildNativeRoots" false) (mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
+(DUse false (UseGroup ("driver" "build_cmd") ((mem "runBuildNativeRoots" false))))
+(DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" false) (mem "buildErr" false) (mem "buildOk" false) (mem "ppBuildReport" false))))
+(DUse false (UseGroup ("driver" "install_root") ((mem "installedRoot" false))))
+(DUse false (UseGroup ("driver" "build_request") ((mem "BuildPaths" false) (mem "BuildOptions" false))))
+(DUse false (UseGroup ("driver" "wasm_build") ((mem "runBuildWasmRoots" false) (mem "toolReachable" false) (mem "wasmEmitterMissing" false) (mem "wasmEmitterUnset" false) (mem "wasmToolsRemedy" false))))
 (DUse false (UseGroup ("tools" "probe_transcript") ((mem "Splice" false) (mem "builtToken" false) (mem "probeBuildWords" false) (mem "regionLine" false) (mem "runUnderSeed" false) (mem "spliceLine" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "lookupProfile" false))))
@@ -528,7 +524,7 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DTypeSig true "probeBackendReady" (TyFun (TyCon "ProbeBackend") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))
 (DFunDef false "probeBackendReady" ((PCon "NativeProbe")) (EApp (EVar "Ok") (ELit LUnit)))
 (DFunDef false "probeBackendReady" ((PCon "VmProbe")) (EApp (EVar "Ok") (ELit LUnit)))
-(DFunDef false "probeBackendReady" ((PCon "WasmProbe")) (EBlock (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_WASM_EMITTER"))) (ELit (LString "")))) (DoLet false false (PVar "script") (EApp (EVar "wasmHostScript") (EApp (EVar "probeRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "wasmReadiness") (ERecordCreate "WasmPieces" ((fa "wpEmitter" (EIf (EBinOp "==" (EVar "emitter") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "emitter")))) (fa "wpEmitterFound" (EApp (EVar "fileExists") (EVar "emitter"))) (fa "wpWasmTools" (EApp (EVar "toolReachable") (ELit (LString "wasm-tools")))) (fa "wpNode" (EApp (EVar "toolReachable") (ELit (LString "node")))) (fa "wpScript" (EVar "script")) (fa "wpScriptFound" (EApp (EVar "fileExists") (EVar "script")))))))))
+(DFunDef false "probeBackendReady" ((PCon "WasmProbe")) (EBlock (DoLet false false (PVar "emitter") (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_WASM_EMITTER"))) (ELit (LString "")))) (DoLet false false (PVar "script") (EApp (EVar "wasmHostScript") (EApp (EVar "installedRoot") (ELit LUnit)))) (DoExpr (EApp (EVar "wasmReadiness") (ERecordCreate "WasmPieces" ((fa "wpEmitter" (EIf (EBinOp "==" (EVar "emitter") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EVar "emitter")))) (fa "wpEmitterFound" (EApp (EVar "fileExists") (EVar "emitter"))) (fa "wpWasmTools" (EApp (EVar "toolReachable") (ELit (LString "wasm-tools")))) (fa "wpNode" (EApp (EVar "toolReachable") (ELit (LString "node")))) (fa "wpScript" (EVar "script")) (fa "wpScriptFound" (EApp (EVar "fileExists") (EVar "script")))))))))
 (DData Private "WasmPieces" () ((variant "WasmPieces" (ConNamed (field "wpEmitter" (TyApp (TyCon "Option") (TyCon "String"))) (field "wpEmitterFound" (TyCon "Bool")) (field "wpWasmTools" (TyCon "Bool")) (field "wpNode" (TyCon "Bool")) (field "wpScript" (TyCon "String")) (field "wpScriptFound" (TyCon "Bool"))))) ())
 (DTypeSig false "wasmReadiness" (TyFun (TyCon "WasmPieces") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "wasmReadiness" ((PVar "pieces")) (EMatch (EFieldAccess (EVar "pieces") "wpEmitter") (arm (PCon "None") () (EApp (EVar "Err") (EApp (EVar "wasmEmitterUnset") (ELit (LString "--engines wasm"))))) (arm (PCon "Some" (PVar "emitter")) () (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpEmitterFound")) (EApp (EVar "Err") (EApp (EVar "wasmEmitterMissing") (EVar "emitter"))) (EApp (EVar "wasmToolsReadiness") (EVar "pieces"))))))
@@ -536,5 +532,3 @@ probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
 (DFunDef false "wasmToolsReadiness" ((PVar "pieces")) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpWasmTools")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--engines wasm needs wasm-tools on PATH; ")) (EApp (EVar "$core.display") (EVar "wasmToolsRemedy"))) (ELit (LString "")))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpNode")) (EApp (EVar "Err") (ELit (LString "--engines wasm runs each probe under node, which is not on PATH; install Node 24 or later"))) (EIf (EApp (EVar "not") (EFieldAccess (EVar "pieces") "wpScriptFound")) (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "--engines wasm needs the wasm host script ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "pieces") "wpScript"))) (ELit (LString "; set MEDAKA_ROOT to a medaka checkout")))) (EIf (EVar "otherwise") (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "$fallthrough") (ELit LUnit)))))))
 (DTypeSig false "wasmHostScript" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "wasmHostScript" ((PVar "root")) (EApp (EApp (EVar "joinPath") (EVar "root")) (ELit (LString "test/wasm/run.js"))))
-(DTypeSig false "probeRoot" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "String"))))
-(DFunDef false "probeRoot" (PWild) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_ROOT"))) (EApp (EVar "defaultMedakaRoot") (ELit LUnit))))

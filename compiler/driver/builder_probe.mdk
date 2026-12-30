@@ -1,0 +1,125 @@
+-- The builder of a development tree, and whether it emits a program of that tree.
+
+import driver.build_request.{BuildPaths(..), BuildOptions(..)}
+import driver.prelude_object.{preludeObjOf}
+import support.util.{envOr, splitOnChar}
+import string.{chars, splitOnce, startsWith}
+import support.ordmap.{omKeys, omLookup}
+import driver.interface_files.{preludeCompilerEnv}
+import driver.loader.{findProjectRoot, manifestSiteRoot}
+import driver.package_graph.{entryDirOf}
+import support.path.{joinPath, canonicalOrSelf}
+import types.target_profile.{targetProfileEnv}
+import driver.emit_child.{standInRows}
+
+-- A development tree's `medaka` is linked from units its builder emitted
+-- (`test/build_native_medaka.sh`), and a store holds them.  The probe of a
+-- test of a module of that tree is the same modules and a few more, so the
+-- builder emits it too, under the environment the build gave it: every unit
+-- the build made is found, with the object the last probe compiled of it, and
+-- only the test's own modules are lowered.  The verdict on the test's source
+-- is the one the test verb's own gate gave.  The probe's machine code is the
+-- builder's, as the tree's `medaka` is.
+public export data BuilderProbe = BuilderProbe {
+  bbEmitter : String,
+  -- the arguments of the `env` that runs it: what it unsets, then what it sets
+  bbEnv : List String,
+}
+
+-- The file the build leaves beside its builder: the environment it emitted the
+-- compiler's units under, a `NAME=value` a line.
+builderEnvFile : String
+builderEnvFile = "probe.env"
+
+-- `MEDAKA_TEST_BUILDER=0` has every probe built whole by this compiler's own
+-- emitter.
+builderProbeEnv : String
+builderProbeEnv = "MEDAKA_TEST_BUILDER"
+
+-- `MEDAKA_BUILD_BUILDER=1` has `medaka build` hand a program to the builder
+-- where a probe would be handed to it.  A build says so itself: its program
+-- may be the thing under test, and then the tree's own emitter is what the
+-- test is of.  `test/build_oracles.sh` sets it for the oracles, which are
+-- programs over the compiler's own modules that a gate runs and does not
+-- compare the machine code of.
+export
+builderBuildEnv : String
+builderBuildEnv = "MEDAKA_BUILD_BUILDER"
+
+-- The builder a probe built under [options] is emitted by, when there is one.
+export
+builderProbe : BuildPaths -> BuildOptions -> <IO> Option BuilderProbe
+builderProbe paths options = builderOf paths options (probeTarget options)
+
+-- The builder the program that stands for the file [target] is emitted by,
+-- when there is one: nothing in the environment chose an emitter or a way to
+-- split the program, the tree holds a builder and the environment of its last
+-- emission, and the file's project names its trap sites from the tree's
+-- root, as the build names the compiler's.  Under any other root a module's
+-- unit would be another than the build's, kept under a name only this path
+-- gives.  A program built to hold itself reads the same units: the profile is
+-- in the entry's unit alone (`tools.emit_units.KeyConfig`).
+export
+builderOf : BuildPaths ->
+  BuildOptions ->
+  Option String ->
+  <IO> Option BuilderProbe
+builderOf paths options target =
+  let root = paths.bpRoot
+  let dir = joinPath (joinPath root ".medaka") "builder"
+  let emitter = joinPath dir "medaka_emitter"
+  let chosen =
+    envOr "MEDAKA_EMITTER" "" /= ""
+      || envOr "MEDAKA_BUILD_UNITS" "" /= ""
+      || envOr builderProbeEnv "" == "0"
+      || envOr "MEDAKA_NO_OBJ_CACHE" "" /= ""
+      || preludeObjOf () /= ""
+      || options.boKeepIr
+  if chosen || not (fileExists emitter) then
+    None
+  else do
+    real <- target
+    project <- findProjectRoot (entryDirOf (joinPath root "stdlib") real)
+    base <- match manifestSiteRoot project
+      Ok (Some rel) => Some (canonicalOrSelf (joinPath project rel))
+      _ => None
+    text <- toOption (readFile (joinPath dir builderEnvFile))
+    let set = filter isBuilderSetting (splitOnChar '\n' text)
+    if base == canonicalOrSelf root && not (isEmpty set) then
+      Some
+        BuilderProbe {
+          bbEmitter = emitter,
+          -- A probe lowers its own few modules: a second lowering process
+          -- costs more than it saves.
+          bbEnv =
+            ["-u", targetProfileEnv, "-u", preludeCompilerEnv, "MEDAKA_STRICT="]
+              ++ set
+              ++ ["MEDAKA_UNIT_JOBS=1"],
+        }
+    else
+      None
+
+-- A file the probe built under [options] stands for: the target of a test's
+-- own probe, or the first of a group's.
+export
+probeTarget : BuildOptions -> <IO> Option String
+probeTarget options = match (options.boRealTarget, options.boStandIns)
+  (Some real, _) => Some real
+  (None, Some rowsFile) => do
+    text <- toOption (readFile rowsFile)
+    rows <- toOption (standInRows text)
+    match omKeys rows
+      copy :: _ => omLookup copy rows
+      [] => None
+  (None, None) => None
+
+-- Whether [line] sets a variable of the compiler's own: `env` runs anything
+-- else as a command.
+isBuilderSetting : String -> Bool
+isBuilderSetting line = match splitOnce "=" line
+  Some (name, _) =>
+    startsWith "MEDAKA_" name
+      && all
+        (c => c == '_' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9')
+        (chars name)
+  None => False

@@ -1,5 +1,5 @@
 # META
-source_lines=192
+source_lines=184
 stages=DESUGAR,MARK
 # SOURCE
 -- Admission compares a frozen demand with constant grants; it never solves cells.
@@ -73,14 +73,6 @@ malformedLine : (FrozenAtom, Permit) -> List String
 malformedLine (a, Malformed message) =
   ["   policy entry for \{a.label}: \{message}\n"]
 malformedLine _ = []
-
-export
-permitFrozen : List (String, Param) ->
-  FrozenAtom ->
-  List (String, EffParamTy) ->
-  Permit
-permitFrozen domains atom policy =
-  permitAmong domains atom (entriesFor atom policy)
 
 -- Whether [entries], every entry a policy has for [atom], admits it.
 export
@@ -220,8 +212,6 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
-(DTypeSig true "permitFrozen" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
-(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))))
 (DTypeSig true "permitAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Permit")))))
 (DFunDef false "permitAmong" (PWild PWild (PList)) (EVar "Forbidden"))
 (DFunDef false "permitAmong" ((PVar "domains") (PVar "atom") (PVar "entries")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EVar "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "entries"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))
@@ -296,8 +286,6 @@ allOk ((Ok value) :: rest) = map (value :: _) (allOk rest)
 (DTypeSig false "malformedLine" (TyFun (TyTuple (TyCon "FrozenAtom") (TyCon "Permit")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "malformedLine" ((PTuple (PVar "a") (PCon "Malformed" (PVar "message")))) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "   policy entry for ")) (EApp (EVar "$core.display") (EFieldAccess (EVar "a") "label"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "message"))) (ELit (LString "\n")))))
 (DFunDef false "malformedLine" (PWild) (EListLit))
-(DTypeSig true "permitFrozen" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffParamTy"))) (TyCon "Permit")))))
-(DFunDef false "permitFrozen" ((PVar "domains") (PVar "atom") (PVar "policy")) (EApp (EApp (EApp (EVar "permitAmong") (EVar "domains")) (EVar "atom")) (EApp (EApp (EVar "entriesFor") (EVar "atom")) (EVar "policy"))))
 (DTypeSig true "permitAmong" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "FrozenAtom") (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyCon "Permit")))))
 (DFunDef false "permitAmong" (PWild PWild (PList)) (EVar "Forbidden"))
 (DFunDef false "permitAmong" ((PVar "domains") (PVar "atom") (PVar "entries")) (EMatch (EApp (EVar "allOk") (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "decodeWrittenParam") (EVar "domains")) (EApp (EApp (EVar "EffLabel") (EFieldAccess (EVar "atom") "label")) (EFieldAccess (EVar "atom") "origin")))) (EVar "entries"))) (arm (PCon "Err" (PVar "message")) () (EApp (EVar "Malformed") (EVar "message"))) (arm (PCon "Ok" (PVar "grants")) () (EIf (EApp (EApp (EVar "within") (EFieldAccess (EVar "atom") "authority")) (EApp (EVar "dantichain") (EVar "grants"))) (EVar "Permitted") (EVar "Forbidden")))))

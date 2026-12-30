@@ -1,0 +1,179 @@
+-- The scratch project a native test probe is compiled in: its manifest, the target's own
+-- dependencies and libraries, and the shim package it reaches the stdlib through.
+
+import driver.install_root.{installedStdlib}
+import driver.clang_flags.{buildCc}
+import driver.build_output.{firstWriteError}
+import driver.link_inputs.{targetGraph, PlanSite(..), judgedPlanOf}
+import fs.{makeDirAll}
+import support.util.{joinNl}
+import driver.loader.{findProjectRootOrSelf, readDeps}
+import driver.package_graph.{PackageGraph, entryDirOf}
+import driver.link_libraries.{ForeignLib(..)}
+import support.manifest.{keyValueLine}
+import support.path.{joinPath, canonicalOrSelf}
+
+-- The manifest of the scratch project a native probe for `target` is compiled
+-- in, written to [tmpDir]'s `medaka.toml` by its caller.  It carries the
+-- target project's own `[dependencies]`, because dependency names are resolved
+-- from the ENTRY's manifest, never from the module search roots (`loader.mdk`'s
+-- `readDeps` -> path resolution): a scratch manifest with no `[dependencies]`
+-- makes every cross-project import of the target unresolvable in the probe,
+-- however many roots the emitter is handed.  Every dep path is absolutized by
+-- canonicalizing the project root FIRST: `readDeps` joins each declared path
+-- onto the root literally, so a relatively named target would otherwise yield
+-- a relatively named dep that the scratch dir re-resolves wrongly, silently.
+--
+-- It also carries one private dependency, a package of the generated name
+-- `spRuntimeDep` written beside the manifest (`writeProbeShim`): two modules
+-- that re-export the installed stdlib's `runtime` and `io`.  The name is
+-- nonce-qualified by its caller, so it cannot redirect an ordinary target
+-- import.  A target that already claims that exact name is an error: replacing
+-- it would make a valid project silently compile against another package.
+--
+-- The probe's load has the scratch directory as its root package, so the
+-- target's own packages and libraries are judged here first, from the target
+-- (`judgedPlanOf`, probing in `spTmpDir`): a fault in either then reads as
+-- `build` reports it, naming the project's manifests, and its callers print it
+-- as it is.  When the probe links (`spLinks`), the libraries of the target's link
+-- are written as root lines, each name with its directory made absolute, so the
+-- probe's own link carries them and has nothing left to judge or note.  The
+-- plan's notes go to stderr once per process.  A probe that does not link has
+-- its packages judged and no plan read.  A git dependency is written as the path of its cache entry, which
+-- the probe's load holds to that entry as it would the git line.
+export
+scratchProbeManifest : ScratchProbe -> <IO> Result ScratchManifestError String
+scratchProbeManifest probe =
+  let stdlib = installedStdlib ()
+  let home = entryDirOf stdlib probe.spTarget
+  let targetRoot = canonicalOrSelf (findProjectRootOrSelf home)
+  let deps = readDeps targetRoot
+  if scratchDepExists probe.spRuntimeDep deps then
+    Err
+      (ScratchFailure
+        ("native probe scratch manifest: target dependency name "
+          ++ probe.spRuntimeDep
+          ++ " is already declared"))
+  else match targetGraph stdlib probe.spTarget
+    Err fault => Err (TargetPackages fault)
+    Ok g => match scratchLibs probe home g
+      Err why => Err (TargetPackages why)
+      Ok libs => match writeProbeShim probe
+        Err why => Err (ScratchFailure why)
+        Ok shimDir =>
+          Ok
+            (scratchManifestText
+              probe.spName
+              (deps ++ [(probe.spRuntimeDep, shimDir)])
+              libs)
+
+-- The package a probe reaches the stdlib's `runtime` and `env` through, written
+-- as the directory `spRuntimeDep` of the scratch directory and returned as that
+-- directory's absolute path.  Its modules are named `rt` and `sys`
+-- (`runtimeShimModule`, `envShimModule`) and never `runtime` or `env`: the
+-- package's own root is searched before the stdlib, so a module of either name
+-- would re-export itself.  The package re-exports rather than copies, so a type
+-- of `runtime` has the one identity it has everywhere.
+writeProbeShim : ScratchProbe -> <IO> Result String String
+writeProbeShim probe =
+  let dir = joinPath probe.spTmpDir probe.spRuntimeDep
+  match makeDirAll dir
+    Err e => Err "native probe scratch manifest: could not create \{display e}"
+    Ok _ => match firstWriteError [
+      (
+        joinPath dir "medaka.toml",
+        "[package]\nname = \"\{probe.spRuntimeDep}\"\n",
+      ),
+      (joinPath dir "rt.mdk", "export import runtime.*\n"),
+      (joinPath dir "sys.mdk", "export import env.*\n"),
+    ]
+      Some e => Err e
+      None => Ok (canonicalOrSelf dir)
+
+-- The libraries a probe's scratch manifest carries as root lines.  A probe that
+-- is linked ([spLinks]) reads the target's plan and prints its notes; any other
+-- probe carries none, and its graph has been judged for faults by the load.
+scratchLibs : ScratchProbe ->
+  String ->
+  PackageGraph ->
+  <IO> Result String (List (String, String))
+scratchLibs probe home g
+  | probe.spLinks = do
+    (_, plan) <- judgedPlanOf (PlanSite (buildCc ()) probe.spTmpDir home) g
+    let _ = noteOnce plan.lpNotes
+    Ok (map scratchLibRoot plan.lpLibs)
+  | otherwise = Ok []
+
+-- The notes a native test build already printed: the engines build one probe
+-- per file and kind, each reading the same target plan, and a note says its
+-- one thing once.
+printedNotes : Ref (List String)
+printedNotes = Ref []
+
+noteOnce : List String -> <IO> Unit
+noteOnce notes = each noteOne notes
+
+noteOne : String -> <IO> Unit
+noteOne note =
+  if elem note !printedNotes then
+    ()
+  else
+    printedNotes := note :: !printedNotes
+    ePutStrLn note
+
+-- Why a native probe has no scratch manifest: the target project's packages
+-- are invalid (the fault as `check` words it) or its libraries cannot be
+-- linked (the fault as `build` words it), or the manifest cannot be made
+-- (why).  Both are failures, printed differently, not failure and success.
+-- lint-disable-next-line rule-clone-type
+public export data ScratchManifestError =
+  | TargetPackages String
+  | ScratchFailure String
+  deriving (Eq, Debug)
+
+-- The probe a scratch manifest is written for: the project name it carries,
+-- the target the user gave, the generated name of the runtime dependency, the
+-- scratch directory, and whether the probe is linked with the target's
+-- libraries.
+public export data ScratchProbe = ScratchProbe {
+  spName : String,
+  spTarget : String,
+  spRuntimeDep : String,
+  spTmpDir : String,
+  spLinks : Bool,
+}
+
+scratchDepExists : String -> List (String, String) -> Bool
+scratchDepExists _ [] = False
+scratchDepExists wanted ((name, _) :: rest) =
+  name == wanted || scratchDepExists wanted rest
+
+-- The scratch project's manifest: its [project] name, its `[dependencies]`
+-- as (name, path) and its `[foreign-libraries]` as (name, directory).
+export
+scratchManifestText : String ->
+  List (String, String) ->
+  List (String, String) ->
+  String
+scratchManifestText projectName deps libs = stringConcat [
+  "[project]\nname = \"",
+  projectName,
+  "\"\n",
+  renderScratchSection "dependencies" (map scratchLine deps),
+  renderScratchSection "foreign-libraries" (map scratchLine libs),
+]
+
+renderScratchSection : String -> List String -> String
+renderScratchSection _ [] = ""
+renderScratchSection title lines =
+  stringConcat ["\n[", title, "]\n", joinNl lines, "\n"]
+
+scratchLine : (String, String) -> String
+scratchLine (name, value) = keyValueLine name value
+
+-- A library of the plan as a root line's name and directory: the directory made
+-- absolute (`""` for none), so no reader of the scratch manifest resolves it
+-- against the scratch project.
+scratchLibRoot : ForeignLib -> <IO> (String, String)
+scratchLibRoot lib =
+  (lib.flName, if lib.flDir == "" then "" else canonicalOrSelf lib.flDir)

@@ -1,5 +1,5 @@
 # META
-source_lines=903
+source_lines=881
 stages=DESUGAR,MARK
 # SOURCE
 -- One module's checked diagnostics-arm contribution as a value, the key it is
@@ -32,7 +32,7 @@ stages=DESUGAR,MARK
 -- from the effect-variable counter (`tc_unify.mdk:freshAuthvarRanged` calls
 -- `tc_mono.mdk:newEffvarId`); a drive that serves starts both counters above the
 -- largest of them (`Lineage`, `tc_state.mdk:raiseToHighWater`).  A quantified id
--- needs no such start: `tc_unify.mdk:instantiate` replaces each by a fresh
+-- needs no such start: `tc_scheme.mdk:instantiate` replaces each by a fresh
 -- variable.  A module whose own roots keep a variable no quantifier binds (a weak
 -- top-level variable the drain does not default) is never recorded
 -- (`serve_policy.mdk:ownRootsOpen`), and neither is a REPL input that exports a type with an
@@ -160,28 +160,6 @@ fileKeyText k =
 -- A loaded module as its file key reads it: its id, its source text and the ids
 -- of its direct imports.
 export type ModuleSource = (String, String, List String)
-
--- The file key of each module, given the digest function, the format version, the
--- two prelude digests and the compiler identity once, and the loaded modules in load
--- order.  An import is read from the keys already made, so a module reaching
--- another that loads after it, or none, takes no digest for it, as the prelude
--- takes none.  The digest must be a cryptographic hash of its text, because a
--- weak one would let an edited import hide; callers pass
--- `types.interface_frame.sha256Hex`.
-export
-fileKeysOf : (String -> String) ->
-  Int ->
-  List String ->
-  String ->
-  List ModuleSource ->
-  List FileKey
-fileKeysOf digest format prelude compiler modules =
-  fileKeysFromDigests
-    digest
-    format
-    prelude
-    compiler
-    (map ((mid, src, imports) => (mid, digest src, imports)) modules)
 
 -- Each row carries the digest of the exact source loaded for that module.
 export
@@ -934,8 +912,6 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig true "fileKeyText" (TyFun (TyCon "FileKey") (TyCon "String")))
 (DFunDef false "fileKeyText" ((PVar "k")) (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkModule")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkSource")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkCompiler")) (EApp (EVar "lenKey") (EApp (EVar "intToString") (EFieldAccess (EVar "k") "fkFormat"))) (EApp (EVar "lenKey") (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "lenKey")) (EFieldAccess (EVar "k") "fkPrelude"))))) (EApp (EApp (EVar "map") (EVar "importPairText")) (EFieldAccess (EVar "k") "fkImports")))))
 (DTypeAlias true "ModuleSource" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DTypeSig true "fileKeysOf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSource")) (TyApp (TyCon "List") (TyCon "FileKey"))))))))
-(DFunDef false "fileKeysOf" ((PVar "digest") (PVar "format") (PVar "prelude") (PVar "compiler") (PVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "fileKeysFromDigests") (EVar "digest")) (EVar "format")) (EVar "prelude")) (EVar "compiler")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "mid") (PVar "src") (PVar "imports"))) (ETuple (EVar "mid") (EApp (EVar "digest") (EVar "src")) (EVar "imports")))) (EVar "modules"))))
 (DTypeSig true "fileKeysFromDigests" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "FileKey"))))))))
 (DFunDef false "fileKeysFromDigests" ((PVar "digest") (PVar "format") (PVar "prelude") (PVar "compiler") (PVar "modules")) (EBlock (DoLet false false (PVar "template") (ERecordCreate "FileKey" ((fa "fkModule" (ELit (LString ""))) (fa "fkSource" (ELit (LString ""))) (fa "fkImports" (EListLit)) (fa "fkPrelude" (EVar "prelude")) (fa "fkCompiler" (EVar "compiler")) (fa "fkFormat" (EVar "format"))))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccum") (EApp (EApp (EVar "keyOne") (EVar "digest")) (EVar "template"))) (EVar "omEmpty")) (EVar "modules"))))))
 (DTypeSig false "keyOne" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "FileKey") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "FileKey")))))))
@@ -1063,8 +1039,6 @@ currentModuleInterfaces _ = map snd (M.entries moduleCacheRef.value.mcEntries)
 (DTypeSig true "fileKeyText" (TyFun (TyCon "FileKey") (TyCon "String")))
 (DFunDef false "fileKeyText" ((PVar "k")) (EApp (EVar "joinNl") (EBinOp "++" (EListLit (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkModule")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkSource")) (EApp (EVar "lenKey") (EFieldAccess (EVar "k") "fkCompiler")) (EApp (EVar "lenKey") (EApp (EVar "intToString") (EFieldAccess (EVar "k") "fkFormat"))) (EApp (EVar "lenKey") (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "lenKey")) (EFieldAccess (EVar "k") "fkPrelude"))))) (EApp (EApp (EMethodRef "map") (EVar "importPairText")) (EFieldAccess (EVar "k") "fkImports")))))
 (DTypeAlias true "ModuleSource" () (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DTypeSig true "fileKeysOf" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ModuleSource")) (TyApp (TyCon "List") (TyCon "FileKey"))))))))
-(DFunDef false "fileKeysOf" ((PVar "digest") (PVar "format") (PVar "prelude") (PVar "compiler") (PVar "modules")) (EApp (EApp (EApp (EApp (EApp (EVar "fileKeysFromDigests") (EVar "digest")) (EVar "format")) (EVar "prelude")) (EVar "compiler")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "mid") (PVar "src") (PVar "imports"))) (ETuple (EVar "mid") (EApp (EVar "digest") (EVar "src")) (EVar "imports")))) (EVar "modules"))))
 (DTypeSig true "fileKeysFromDigests" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "FileKey"))))))))
 (DFunDef false "fileKeysFromDigests" ((PVar "digest") (PVar "format") (PVar "prelude") (PVar "compiler") (PVar "modules")) (EBlock (DoLet false false (PVar "template") (ERecordCreate "FileKey" ((fa "fkModule" (ELit (LString ""))) (fa "fkSource" (ELit (LString ""))) (fa "fkImports" (EListLit)) (fa "fkPrelude" (EVar "prelude")) (fa "fkCompiler" (EVar "compiler")) (fa "fkFormat" (EVar "format"))))) (DoExpr (EApp (EVar "snd") (EApp (EApp (EApp (EVar "mapAccum") (EApp (EApp (EVar "keyOne") (EVar "digest")) (EVar "template"))) (EVar "omEmpty")) (EVar "modules"))))))
 (DTypeSig false "keyOne" (TyFun (TyFun (TyCon "String") (TyCon "String")) (TyFun (TyCon "FileKey") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))) (TyTuple (TyApp (TyCon "OrdMap") (TyCon "String")) (TyCon "FileKey")))))))

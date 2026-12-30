@@ -232,7 +232,7 @@ echo "  ok: ratchet helper sees untracked files"
 # TWO checks, because the first alone is a hole: `tyConUnresolved` is only the
 # HELPER, and a direct `TyCon { …, tyConOrigin = OriginUnresolved }` record
 # literal bypasses it entirely. So the constructor itself is pinned too. Its
-# allowed set is SMALLER, and deliberately so — `frontend/{parser,desugar}.mdk`
+# allowed set is SMALLER, and deliberately so — `frontend/parse_types.mdk`, `frontend/desugar.mdk`
 # and the fuzz generator all go through the helper, so only the module that
 # DEFINES the type and the module that CONSUMES it in a pattern may name it.
 #
@@ -249,7 +249,7 @@ echo "checking #1110 OriginUnresolved producer set ..."
 tyconun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
 compiler/frontend/desugar.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_types.mdk
 compiler/tools/lint_index.mdk
 compiler/tools/prop_runner_test.mdk"
 # `tools/lint_index.mdk` builds the result type of a constructor row (`T a b`)
@@ -297,7 +297,7 @@ compiler/tools/prop_runner_test.mdk"
 # `unresolved` and reads that atom back, so it reproduces an origin a frozen row
 # already held and acquires none. `frontend/ast_codec.mdk` and its sibling test do
 # the same for the elaborated tree: they name the constructor to write and read it.
-# `frontend/parser.mdk`, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
+# The `frontend/parse_*.mdk` grammar, `frontend/desugar.mdk` and `entries/fuzz_gen_main.mdk` build the
 # four nodes that carry a constructor origin (`PCon`, `PRec`, `ERecordCreate`,
 # `EVariantUpdate`) BEFORE resolve, where the field has no answer yet, so they write the
 # sentinel directly; the `*_test.mdk` files listed build the same nodes as inputs. Two
@@ -329,8 +329,11 @@ compiler/frontend/desugar.mdk
 compiler/frontend/exhaust.mdk
 compiler/frontend/exhaust_search_test.mdk
 compiler/frontend/exhaust_test.mdk
-compiler/frontend/parser.mdk
-compiler/frontend/resolve.mdk
+compiler/frontend/parse_exprs.mdk
+compiler/frontend/parse_patterns.mdk
+compiler/frontend/parse_types.mdk
+compiler/frontend/resolve_origins.mdk
+compiler/frontend/resolve_stamp.mdk
 compiler/frontend/resolved_check.mdk
 compiler/frontend/resolved_check_test.mdk
 compiler/ir/core_codec.mdk
@@ -353,13 +356,12 @@ compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
 compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
-compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk
 compiler/types/tc_stamp.mdk
 compiler/types/tc_state.mdk
-compiler/types/tc_test_support.mdk"
+compiler/types/tc_test_support_test.mdk"
 tyconun_actual=$(ratchet_producer_files 'tyConUnresolved')
 if [ "$tyconun_actual" != "$tyconun_allowed" ]; then
   echo "FAIL: the #1110 \`tyConUnresolved\` producer set changed."
@@ -394,7 +396,7 @@ echo "  ok: $(printf '%s\n' "$tyconun_actual" | grep -c .) pre-resolve producer 
 # these declarations have never acquired a resolver identity.
 declun_allowed="compiler/entries/fuzz_gen_main.mdk
 compiler/frontend/ast.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_decls.mdk
 compiler/ir/dce_test.mdk
 compiler/tools/printer.mdk"
 declun_actual=$(ratchet_producer_files 'dDataUnresolved|dTypeAliasUnresolved|dNewtypeUnresolved|dInterfaceUnresolved')
@@ -445,7 +447,8 @@ echo "  ok: $(printf '%s\n' "$declun_actual" | grep -c .) decl-layer producer fi
 # ir/dce_test.mdk also constructs a fresh synthetic impl to test method roots.
 occun_allowed="compiler/frontend/ast.mdk
 compiler/frontend/desugar.mdk
-compiler/frontend/parser.mdk
+compiler/frontend/parse_decls.mdk
+compiler/frontend/parse_types.mdk
 compiler/ir/dce_test.mdk
 compiler/types/route_key.mdk"
 occun_actual=$(ratchet_producer_files 'constraintUnresolved|requireUnresolved|superUnresolved|dImplUnresolved')
@@ -563,10 +566,6 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # ⚠️ #1446 (P1) ADDED SIX LINES, ALL AT THE INTERFACE-OCCURRENCE LAYER AND NONE AT
 # THE `Ty` LAYER — which is the distinction this pin exists to make, so they are
 # listed rather than the grep widened.
-#   * `ifaceRefBare` — the ONE mint for an interface occurrence whose identity is not
-#     recoverable at the site (`funConstraintIfacesRef` / `schemeObligationsRef`, both
-#     inside #1425's seam). Its two callers are the residual worklist; `grep -n
-#     ifaceRefBare compiler/types/tc_solve.mdk` is the drain check.
 #   * `oblIfaceKeys`' `OriginUnresolved => [TkBare NsIface …]` arm — an ELIMINATOR,
 #     `OriginUnresolved` is on the LEFT. It constructs nothing.
 #   * `emptyBuiltinClasses`' four fields — the §8 I7 built-in-class table before any
@@ -574,15 +573,8 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 #     prelude-free program declares none of the four and implements none of them), and
 #     it is the value a `Ty`-layer sentinel would be WRONG to have: nothing stamps this
 #     table, so there is no immunity rule to make a first write permanent.
-# ⚠️ U1b (#1482) ADDED ONE LINE, `ifaceRefNone`, AND IT IS A DIFFERENT FACT FROM
-# `ifaceRefBare` — which is the whole reason it is a second name rather than a call.
-# The slot-parallel interface channels (`funConstraintIfacesRef` and the `CSlot`
-# lists derived from it) have always used the EMPTY SPELLING `""` to mean "this dict
-# slot has no recoverable interface at all"; every reader tests `irName == ""` and
-# SKIPS the slot. `ifaceRefBare` means the opposite kind of thing — a real interface
-# whose IDENTITY is not recoverable here — and its call sites are the residual
-# worklist `grep -n ifaceRefBare` drains. Routing the empty sentinel through it would
-# put a permanent non-drainable hit on that worklist and make the drain check lie.
+# `ifaceRefNone` is the empty spelling "", which means "this dict slot has no
+# recoverable interface at all"; every reader tests `irName == ""` and skips the slot.
 # It is at the interface-occurrence layer, not the `Ty` layer, so the same reasoning
 # as the six #1446 lines applies: listed here rather than the grep widened. It mints
 # no identity a `stampTyHead` immunity rule could make permanent — the value is never
@@ -620,26 +612,10 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # Listed here rather than the grep widened, per the remedy this ratchet's other
 # entries state — a widened grep would stop reporting a FOURTH inhabitant, which is
 # the discoverability this ratchet exists to protect.
-# ⚠️ B-2.2-b1 ADDED ONE LINE, AND IT IS THE SECOND ENTRY THAT *CONSTRUCTS* —
-# `implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None`. It is a
-# `Ty`-layer literal in the sense the failure message warns about, so it needs the
-# justification stated here rather than a widened grep:
-#   * `implKeyTc` no longer mints a ROUTE. After `b1` its ONLY callers are
-#     `keyEntryOf`/`keyEntryOfRow`, which write `KeyEntry`'s 4th field — a field with
-#     NO READER (measured: stamping a literal `"__DEAD__"` at both sites builds,
-#     passes `make check-self`, and passes all three dict-semantics gates).
-#     The live route words are minted from the winning ROW's own `irOrigin` at
-#     `keyForSite`/`keyForSiteByIface`, which is what carries identity.
-#   * It constructs no NODE. `OriginUnresolved` here is an ARGUMENT to a word mint
-#     that renders it as "no module prefix"; nothing is stamped, so there is no
-#     immunity rule for it to make permanent — the same reasoning `ifaceRefBare`'s
-#     entry above carries, one layer further out.
-# If `KeyEntry`'s key field ever acquires a reader, this line stops being justified
-# and the word must come from the row like the other two.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
 # key (`cellTypeHeads`); it constructs no node, and keeping the match exhaustive
 # is why it names the constructor rather than ending in a wildcard.
-# `tc_test_support.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
+# `tc_test_support_test.mdk` binds `noCtorOrigin = OriginUnresolved` once and the `tc_*_test.mdk`
 # files that build the constructor-origin nodes as inputs import that name, so their
 # pattern and record fixtures add one line here rather than one per fixture.
 # `interfaceId` (`tc_dispatch_evidence.mdk`) eliminates an interface's origin to the
@@ -655,9 +631,7 @@ bcOrd = OriginUnresolved,
 bcSemigroup = OriginUnresolved,
 ceSuperOrigin (Super { superOrigin = OriginUnresolved, ... }) = \"<unresolved>\"
 cellHeadKey n OriginUnresolved = \"unresolved|\\{n}\"
-ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
-implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
 noCtorOrigin = OriginUnresolved
 tconUnresolved n = TCon n OriginUnresolved
@@ -980,7 +954,7 @@ echo "  ok: $mono_tcon_mints Mono.TCon mint(s) + $mono_tcon_pats origin-binding 
 # contemplates "a future prelude `data List`" -- an occurrence would carry
 # `OriginModule "core"` while `tconBuiltin "List"` still hands out `OriginBuiltin`,
 # and this gate would stay GREEN. Whoever relaxes it owes both sites.
-prim_block=$(sed -n '/^primitiveTypes : List String$/,/^$/p' "$ROOT/compiler/frontend/resolve.mdk")
+prim_block=$(sed -n '/^primitiveTypes : List String$/,/^$/p' "$ROOT/compiler/frontend/resolve_builtins.mdk")
 prim_names=$(grep -ohE 'tconBuiltin "[A-Za-z0-9_]+"' "$ROOT/compiler/types/typecheck.mdk" "$ROOT"/compiler/types/tc_*.mdk \
              | sed 's/.*"\(.*\)"/\1/' | LC_ALL=C sort -u)
 # ⚠️ COUNTED, not just checked: an empty `prim_names` would walk zero iterations and
@@ -1003,7 +977,7 @@ for n in $prim_names; do
 done
 if [ -n "$prim_bad" ]; then
   echo "FAIL: \`tconBuiltin\` is claiming §8 I6.2(a)'s program-global identity for"
-  echo "  head(s) that are NOT in compiler/frontend/resolve.mdk's \`primitiveTypes\`:"
+  echo "  head(s) that are NOT in compiler/frontend/resolve_builtins.mdk's \`primitiveTypes\`:"
   printf '    %s\n' $prim_bad
   echo "  A name outside that list CAN be declared by a module (it is the same list"
   echo "  duplicate-type rejection seeds from), so the Ty layer would attribute it to"
@@ -1030,7 +1004,7 @@ predicate_slot_src="$ROOT/compiler/types/typecheck.mdk"
 tc_types_src="$ROOT/compiler/types/tc_types.mdk"
 eval_src="$ROOT/compiler/eval/eval.mdk"
 tc_env_src="$ROOT/compiler/types/tc_env.mdk"
-tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support.mdk"
+tc_trace_sink_src="$ROOT/compiler/types/tc_solve_test_support_test.mdk"
 # Absence anchors read every declaration of the former single file: typecheck.mdk plus the tc_*.mdk layer modules.
 tc_union_src="$RESULTS/tc_union.mdk"
 cat "$predicate_slot_src" "$ROOT"/compiler/types/tc_*.mdk > "$tc_union_src"
@@ -1158,7 +1132,7 @@ done || exit 1
 # drive's `MethodRowUniverse`, which `growMethodRows` extends by the interfaces no module
 # before it read; positional key/scheme zips are retired.
 method_row_required='ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
-seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
+numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
   List MethodSchemeRow ->
   let currentMethodRows = ifaceMethodSchemeRows mctx prog
     addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read'
@@ -1524,12 +1498,12 @@ printf '%s\n' "$local_boundaries" | while read -r reader next disposition; do
   require_typecheck_arm_flat "$reader" "$next" "finishValueEffectsKeeping env.teDyn $disposition"
 done || exit 1
 for reader in 'blockLet inferRecordCreate' 'inferLetSimple inferLetBody' \
-  'processLetGroup inferLetBinds' 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
+  'processLetGroup inferLetBinds' 'blockRecLet blockLet'; do
   require_typecheck_arm ${reader% *} ${reader#* } 'exitLevel env.teDyn.dcModule ()'
 done
-for reader in 'blockRecLet blockLet' 'inferRecLet registerLocalScheme'; do
-  require_typecheck_arm ${reader% *} ${reader#* } 'inferRecursiveValue env x'
-done
+require_typecheck_arm blockRecLet blockLet 'inferRecursiveValue env x'
+# An inline recursive `let` is a block's, so it needs no level or summary scope of its own.
+require_typecheck_arm inferRecLet inferRecursiveValue 'blockRecLet '
 require_typecheck_arm finishValueEffectsKeeping settleOpenLocal 'settleOpenLocal dyn disposition monos'
 require_typecheck_arm_flat settleOpenLocal localRole 'exitLevel dyn.dcModule () settleLocalBoundary dyn disposition members'
 

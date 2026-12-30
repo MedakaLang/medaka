@@ -1,0 +1,214 @@
+-- The module's type section.
+
+import ir.constructor_facts.{declaredRuntimeType}
+import frontend.runtime_constructors.{
+  RuntimeOwner(..), runtimeCtorName, runtimeRoster
+}
+import backend.wasm_demand as WD
+import backend.wasm_closures as WC
+import list.{range, replicate}
+import support.util.{contains, filterList, joinWith, reverseL}
+import backend.wasm_preamble_strings.{strTypeLines}
+import backend.wasm_preamble_closures.{closTypeLines}
+import backend.wasm_emit_state.{WasmEmit(..), emitDemandW}
+import backend.wasm_emit_prog.{
+  Prog(..), WasmProgramIndex(..), progEmit, progIndex
+}
+import backend.wasm_emit_ctors.{
+  ctorArity, ctorStructName, ctorsOfType, isReservedType, reservedCtorArity,
+  rootFieldCount, syntheticCtorType, tupleCtorName, typeRootName
+}
+
+-- The module's types, in one recursive group.  A type with constructors is a root struct
+-- and one struct a constructor with fields, each holding its constructor's i32 tag
+-- first: without the tag, two constructors with the same fields would be one type.  A
+-- constructor without fields is an i31 and has no struct.
+export
+emitTypeSection : Prog -> WC.ClosureReach -> List String
+emitTypeSection prog reach =
+  let cells = WC.closureCells reach
+  let userTypes = userTypesWithCtors prog
+  let userStructs = flatMap (emitTypeStructs prog) userTypes
+  let reservedStructs = emitReservedStructs prog
+  let closTypes =
+    if contains "clos" (emitDemandW (progEmit prog)).representationTypes then
+      closTypeLines cells
+    else
+      []
+  let strTypes =
+    if contains "str" (emitDemandW (progEmit prog)).representationTypes then
+      strTypeLines
+    else
+      []
+  let slotTypes =
+    slotTypeLines
+      ((emitDemandW (progEmit prog)).methodSlotTypes
+        ++ map
+          (n => WC.slotTypeName (n + 1))
+          (filterList WC.isDirectArity cells))
+  let containerTypes = emitContainerTypes (progEmit prog)
+  [
+      "  ;; ── §3 type section (rec group) — §3.4 ADT structs + §8.6 (ref eq)/i31 ──",
+      "  (rec",
+      "    ;; layer-17 §2.1: boxed Int outside ±2^30 (the $mdk_box_int/$mdk_unbox_int seam).",
+      "    (type $boxint (sub final (struct (field i64))))",
+      "    ;; boxed Float (§3.3) — declared, unused until a Float fixture needs it.",
+      "    (type $float (sub final (struct (field f64))))",
+      -- A dictionary is a method table (llvm_emit's `[hdr | supers | slots | requires]`):
+      -- field 0 = i32 header (the instance key's `dictTag`), field 1 = a $dictarr holding
+      -- the supers then the `requires` dictionaries, field 2 = a $slotarr holding one
+      -- $slotN function per interface method, in declaration order, field 3 = a $dictarr
+      -- holding, per slot, the `$clos` of the impl's own value count (see "method
+      -- tables").  A word that is not a $dict (the i31 0 of an unconstrained witness)
+      -- has no slots.
+      "    (type $dictarr (array (mut (ref eq))))",
+      "    (type $slotarr (array funcref))",
+      "    (type $dict (sub final (struct (field i32) (field (ref $dictarr)) (field (ref $slotarr)) (field (ref $dictarr)))))",
+    ]
+    ++ slotTypes
+    ++ strTypes
+    ++ closTypes
+    ++ userStructs
+    ++ reservedStructs
+    ++ containerTypes
+    ++ ["  )"]
+
+-- The declaration of each slot function type the demand plan lists: `$slotN` takes
+-- N `(ref eq)` operands (the dictionary, the method-level dictionaries, the values)
+-- and returns one.
+slotTypeLines : List String -> List String
+slotTypeLines types =
+  map
+    (n =>
+      "    (type $\{WC.slotTypeName n} (func\{joinWith "" (replicate n " (param (ref eq))")} (result (ref eq))))")
+    (filterList
+      (n => contains (WC.slotTypeName n) types)
+      (range 1 (WD.slotTypeMax + 1)))
+
+-- The types of the built-in containers the program uses, each a root and a cell like a
+-- user type's.  `[]` is an i31, so a list has the one struct; a tuple has one
+-- constructor and carries a tag so that it is matched as any other type is.
+emitContainerTypes : WasmEmit -> List String
+emitContainerTypes emit =
+  let listT =
+    if contains "T_List" (emitDemandW emit).representationTypes then
+      [
+        "    (type $T_List (sub (struct (field i32))))",
+        -- the tail is `mut`: a loop that builds a list links each cell into the last
+        -- (`wasm_emit_tmc.mdk`)
+        "    (type $C_Cons (sub final $T_List (struct (field i32) (field (ref eq)) (field (mut (ref eq))))))",
+      ]
+    else
+      []
+  let tupTs = flatMap tupleTypeDecl (reverseL !emit.tupleArities)
+  let arrT =
+    if contains "arr" (emitDemandW emit).representationTypes then
+      ["    (type $arr (array (mut (ref eq))))"]
+    else
+      []
+  let refT =
+    if contains "refbox" (emitDemandW emit).representationTypes then
+      ["    (type $refbox (sub final (struct (field (mut (ref eq))))))"]
+    else
+      []
+  -- a `U64` is a `$u64` cell, never an i31 or a `$boxint`: the i64 payload is read
+  -- unsigned, and a separate type keeps every `ref.test` on the other shapes false.
+  let u64T =
+    if contains "u64" (emitDemandW emit).representationTypes then
+      ["    (type $u64 (sub final (struct (field i64))))"]
+    else
+      []
+  -- an `I64` is an `$i64` cell: the same payload as `$u64`, read signed, and a
+  -- type of its own so a shape-dispatched helper never reads one as the other.
+  let i64T =
+    if contains "i64" (emitDemandW emit).representationTypes then
+      ["    (type $i64 (sub final (struct (field i64))))"]
+    else
+      []
+  listT ++ tupTs ++ arrT ++ refT ++ u64T ++ i64T
+
+tupleTypeDecl : Int -> List String
+tupleTypeDecl n =
+  let fields = joinWith "" (replicate n " (field (ref eq))")
+  let root = typeRootName (syntheticCtorType (tupleCtorName n))
+  let cs = ctorStructName (tupleCtorName n)
+  [
+    "    (type $" ++ root ++ " (sub (struct (field i32))))",
+    "    (type $\{cs} (sub final $\{root} (struct (field i32)\{fields})))",
+  ]
+
+-- distinct user type names (declaration order) that actually own ctors, paired
+-- with their ctor list.  Reserved types, and the program's own declarations of them,
+-- are handled separately so they are never double-declared.
+userTypesWithCtors : Prog -> List String
+userTypesWithCtors prog =
+  filterList
+    (t =>
+      not (isReservedType t)
+        && isNone (declaredRuntimeType (progIndex prog).ctor t))
+    prog.typeNames
+
+-- per-type: a root struct (the i32 tag, then the fields `rootFieldCount` gives it) +
+-- one struct per PAYLOAD ctor (tag + fields), each declared `(sub $root …)`.  Nullary
+-- ctors get no struct.
+emitTypeStructs : Prog -> String -> List String
+emitTypeStructs prog ty =
+  let ctors = ctorsOfType prog ty
+  let root =
+    "    (type $\{typeRootName ty} (sub (struct (field i32)\{payloadFieldsW (rootFieldCount prog ctors)})))"
+  let payloadStructs = flatMap (emitCtorStruct prog ty) ctors
+  [root] ++ payloadStructs
+
+emitCtorStruct : Prog -> String -> String -> List String
+emitCtorStruct prog ty ctor =
+  let arity = ctorArity prog ctor
+  if arity == 0 then
+    []
+  else
+    -- the fields are `mut` for the loops that link a cell into the one before it
+    -- (`wasm_emit_tmc.mdk`)
+    [
+      "    (type $\{ctorStructName ctor} (sub final $\{typeRootName ty} (struct (field i32)\{payloadFieldsW arity})))",
+    ]
+
+payloadFieldsW : Int -> String
+payloadFieldsW n = joinWith "" (replicate n " (field (mut (ref eq)))")
+
+-- reserved Option/Result/Ordering: declare each type's root + payload structs.
+-- Emitted UNCONDITIONALLY in ref-mode (they are small; unused struct types are
+-- valid WasmGC).  Detecting exact usage would need to scan the whole program for
+-- reserved-ctor occurrences (constructions AND match heads) — the ctor table only
+-- lists USER ctors — so always-declare is the simple correct choice for this slice.
+emitReservedStructs : Prog -> List String
+emitReservedStructs prog =
+  reservedTypeStructs
+      prog
+      "Option"
+      (filterMap runtimeCtorName (runtimeRoster RuntimeOption))
+    ++ reservedTypeStructs
+      prog
+      "Result"
+      (filterMap runtimeCtorName (runtimeRoster RuntimeResult))
+    ++ reservedTypeStructs
+      prog
+      "Ordering"
+      (filterMap runtimeCtorName (runtimeRoster RuntimeOrdering))
+
+reservedTypeStructs : Prog -> String -> List String -> List String
+reservedTypeStructs _prog ty ctors =
+  let root = "    (type $" ++ typeRootName ty ++ " (sub (struct (field i32))))"
+  let payloadStructs = flatMap (emitReservedCtorStruct ty) ctors
+  [root] ++ payloadStructs
+
+-- reserved-ctor arities are fixed: Some/Ok/Err carry 1 payload field; None/Lt/Eq/Gt
+-- are nullary.
+emitReservedCtorStruct : String -> String -> List String
+emitReservedCtorStruct ty ctor =
+  if reservedCtorArity ctor == 0 then
+    []
+  else
+    let fields =
+      joinWith "" (replicate (reservedCtorArity ctor) " (field (ref eq))")
+    [
+      "    (type $\{ctorStructName ctor} (sub final $\{typeRootName ty} (struct (field i32)\{fields})))",
+    ]

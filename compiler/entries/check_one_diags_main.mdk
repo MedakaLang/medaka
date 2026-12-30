@@ -11,7 +11,7 @@
 -- (or `-` on ACCEPT).  Single-file only (no import graph) — matches the shape of
 -- the FLAT arm's own corpus rows in the grader above.  `coreP` is the prelude
 -- (stdlib/core.mdk), passed SEPARATELY from the user program — exactly as
--- `checkOneDiags`/`elaborateOne` expect (see their own header comments) — so
+-- `checkOneDiags`/`elaborateOneFacts` expect (see their own header comments) — so
 -- prelude names like `println` resolve.
 
 import support.diag_codes.{codeText}

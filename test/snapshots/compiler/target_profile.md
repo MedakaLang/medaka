@@ -1,5 +1,5 @@
 # META
-source_lines=268
+source_lines=267
 stages=DESUGAR,MARK
 # SOURCE
 -- The one table of target profiles: a profile is a backend, the host ABI that
@@ -66,7 +66,6 @@ grantsLabel p label = any (g => fst g == label) (profileGrants p)
 -- Can a program performing this label run under the profile?  `IO` is the
 -- join of the host labels the profile grants (`ioJoinGrants`), so it is
 -- reached exactly when that join is non-empty.
-export
 reachesLabel : TargetProfile -> String -> Bool
 reachesLabel p "IO" = isNonEmptyL (ioJoinGrants (Some p))
 reachesLabel p label = grantsLabel p label
@@ -298,7 +297,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "grantsLabel" ((PVar "p") (PVar "label")) (EApp (EApp (EVar "any") (ELam ((PVar "g")) (EBinOp "==" (EApp (EVar "fst") (EVar "g")) (EVar "label")))) (EApp (EVar "profileGrants") (EVar "p"))))
-(DTypeSig true "reachesLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "reachesLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "reachesLabel" ((PVar "p") (PLit (LString "IO"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "ioJoinGrants") (EApp (EVar "Some") (EVar "p")))))
 (DFunDef false "reachesLabel" ((PVar "p") (PVar "label")) (EApp (EApp (EVar "grantsLabel") (EVar "p")) (EVar "label")))
 (DTypeSig true "withheldLabels" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -377,7 +376,7 @@ targetProfileEnv = "MEDAKA_TARGET_PROFILE"
 (DFunDef false "profileBindingHost" ((PVar "p")) (EMatch (EApp (EVar "profileBackend") (EVar "p")) (arm (PCon "BackendLlvm") () (EApp (EVar "Some") (ELit (LString "c")))) (arm (PCon "BackendWasmgc") () (EApp (EVar "Some") (ELit (LString "js")))) (arm (PCon "BackendEval") () (EVar "None"))))
 (DTypeSig false "grantsLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "grantsLabel" ((PVar "p") (PVar "label")) (EApp (EApp (EDictApp "any") (ELam ((PVar "g")) (EBinOp "==" (EApp (EVar "fst") (EVar "g")) (EVar "label")))) (EApp (EVar "profileGrants") (EVar "p"))))
-(DTypeSig true "reachesLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
+(DTypeSig false "reachesLabel" (TyFun (TyCon "TargetProfile") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "reachesLabel" ((PVar "p") (PLit (LString "IO"))) (EApp (EVar "isNonEmptyL") (EApp (EVar "ioJoinGrants") (EApp (EVar "Some") (EVar "p")))))
 (DFunDef false "reachesLabel" ((PVar "p") (PVar "label")) (EApp (EApp (EVar "grantsLabel") (EVar "p")) (EVar "label")))
 (DTypeSig true "withheldLabels" (TyFun (TyCon "TargetProfile") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))

@@ -1,6 +1,6 @@
 -- compiler/frontend/resolved_check.mdk — the scope invariants of a stamped tree.
 --
--- Resolve's stamp walk (`stampExpr`, compiler/frontend/resolve.mdk) turns an
+-- Resolve's stamp walk (`stampExpr`, compiler/frontend/resolve_stamp.mdk) turns an
 -- `EVar` that a local binder holds into `ERef n (Local b)`, and one that no local
 -- binder holds but a top-level binder or the module's scope does into
 -- `ERef n (Global i)`.  This module reads a stamped body back against the same

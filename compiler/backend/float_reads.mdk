@@ -2,11 +2,11 @@
 -- locals: as a `double`, or as a word, which needs the Float's heap box.
 --
 -- The native emitter holds a Float local as a `double` where that saves its box
--- (`llvm_emit`, "Raw workers").  How many reads there are of each kind steers the
+-- (`llvm_emit_raw_plan`).  How many reads there are of each kind steers the
 -- choice of a representation and never its correctness: a read this analysis
 -- counts as the other kind is still emitted right.
 --
--- That there is a `double` read is more than that.  `readsAsDouble` in `llvm_emit`
+-- That there is a `double` read is more than that.  `readsAsDouble` in `llvm_emit_raw_plan`
 -- takes it as the proof that a parameter whose stamp names no type is a `Float`,
 -- and a word taken for a `Float` by mistake is a wrong value or a wild load.  So
 -- `asDouble` holds only on a fact about the type of the very variable read:

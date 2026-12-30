@@ -1,0 +1,317 @@
+-- compiler/tools/lint_twin.mdk — functions that are the same up to renaming: one
+-- file's functions with their local names numbered, and the grouping of every
+-- file's functions into classes of twins.
+--
+-- A `TwinFun` is a top-level function with every name it binds itself replaced by
+-- a number, in the order the names are met, and every other function it names
+-- lifted out into `tfCalls`.  Two functions are twins when their `tfShape`s are
+-- equal and the functions they name are, place by place, the same function or
+-- twins in turn.  So a copy that also renamed its helper is found, and two loops
+-- of one form over different helpers are not.
+
+import frontend.ast.{
+  Decl(..),
+  Expr(..),
+  InterpPart(..),
+  LetBind(..),
+  Loc(..),
+  Pat(..),
+  RecPatField(..),
+  Ty,
+  locLine,
+}
+import frontend.visibility.{exportedValueNames}
+import frontend.ast_walk.{mapChildExprs, mapDeclPats}
+import hash_map.{
+  HashMap,
+  fromList,
+  fromListWith,
+  get,
+  getOr,
+  getOrInsertWithInPlace,
+  has,
+  new,
+  size,
+  values,
+}
+import ir.sexp.{exprSexp}
+import list.{drop, groupBy, indexed, reverse, sortOn, take}
+import string.{stripSuffix}
+import support.util.{joinWith, longerThan, splitOnChar}
+import tools.lint_core.{TwinCall(..), TwinFun(..)}
+import tools.lint_dup.{clauseKey, isPureDataExpr}
+import tools.lint_scope.{
+  Binder(..),
+  BinderKind(..),
+  FileScopes,
+  binderOf,
+  isLocalBinder,
+}
+import tools.lint_shared.{isCtorRef, nameSetOf, unwrapLoc}
+import tools.lint_signature.{sigTyMapOf, tyCanon}
+
+-- ── one file's functions ────────────────────────────────────────────────────
+
+-- What the reader of a function asks of its file.
+data File = File {
+  scopes : FileScopes,
+  signatures : HashMap String Ty,
+  exports : HashMap String Unit,
+}
+
+-- What the reader of one function has met so far: the number of each local binder
+-- by binder id, the local names and the calls, newest first, and whether the body
+-- reads or updates a record field.
+data Seen = Seen {
+  locals : HashMap Int Int,
+  localNames : Ref (List String),
+  calls : Ref (List TwinCall),
+  usesFields : Ref Bool,
+}
+
+data Clause = Clause { clName : String, clLine : Int, clDecl : Decl }
+
+-- The top-level functions of a file.  The clauses of one function stand next to
+-- each other in the declarations.
+export
+twinFunsOf : FileScopes -> List (Decl, Option Loc) -> List TwinFun
+twinFunsOf scopes declLocs =
+  let decls = map fst declLocs
+  let file = File {
+    scopes = scopes,
+    signatures = sigTyMapOf decls,
+    exports = nameSetOf (exportedValueNames decls),
+  }
+  map (twinFun file) (groupBy sameName (flatMap clauseOf declLocs))
+
+sameName : Clause -> Clause -> Bool
+sameName a b = a.clName == b.clName
+
+clauseOf : (Decl, Option Loc) -> List Clause
+clauseOf (DAttrib _ d, loc) = clauseOf (d, loc)
+clauseOf (d@(DFunDef _ name _ _ _ _), loc) =
+  [Clause { clName = name, clLine = option 1 locLine loc, clDecl = d }]
+clauseOf _ = []
+
+twinFun : File -> List Clause -> TwinFun
+twinFun _ [] = panic "twinFun: a function has a clause"
+twinFun file (clauses@(first :: _)) =
+  let seen = Seen {
+    locals = new (),
+    localNames = Ref [],
+    calls = Ref [],
+    usesFields = Ref False,
+  }
+  let shape =
+    joinWith "\n" (map (c => clauseShape file.scopes seen c.clDecl) clauses)
+  let signature = get first.clName file.signatures
+  TwinFun {
+    tfName = first.clName,
+    tfLine = first.clLine,
+    tfShape = shape,
+    tfTypes = if !seen.usesFields then option "" tyCanon signature else "",
+    tfLocals = joinWith " " (reverse !seen.localNames),
+    tfCalls = reverse !seen.calls,
+    tfPlain = all (c => isPlainClause c.clDecl) clauses,
+    tfExported = has first.clName file.exports,
+  }
+
+isPlainClause : Decl -> Bool
+isPlainClause (DFunDef _ _ _ body _ _) = isPureDataExpr body || isTemplate body
+isPlainClause _ = False
+
+-- A string literal whose holes are names: `"\{owner}.\{name}"`.
+isTemplate : Expr -> Bool
+isTemplate e = match unwrapLoc e
+  EStringInterp parts => all isNamePart parts
+  _ => False
+
+isNamePart : InterpPart -> Bool
+isNamePart (InterpStr _) = True
+isNamePart (InterpExpr e) = isPureDataExpr e
+
+clauseShape : FileScopes -> Seen -> Decl -> String
+clauseShape scopes seen d = match mapDeclPats (numberPat scopes seen) d
+  DFunDef _ _ ps body _ _ =>
+    clauseKey ps (exprSexp (numberExpr scopes seen body))
+  _ => ""
+
+numberPat : FileScopes -> Seen -> Pat -> Pat
+numberPat scopes seen p0 = go p0
+  where
+    go (PVar n l b) = PVar (localToken scopes seen l n) l b
+    go (PAs n l b p) = PAs (localToken scopes seen l n) l b (go p)
+    go (PCon c origin ps) = PCon c origin (map go ps)
+    go (PCons a b) = PCons (go a) (go b)
+    go (PTuple ps) = PTuple (map go ps)
+    go (PList ps) = PList (map go ps)
+    go (POr ps) = POr (map go ps)
+    go (PRec c origin fields rest) = PRec c origin (map goField fields) rest
+    go (PAnn p ty) = PAnn (go p) ty
+    go (PLoc _ p) = go p
+    go (p@(PWild | PLit _ | PRng _ _ _)) = p
+    goField (RecPatField label l b None) =
+      RecPatField label l b (Some (PVar (localToken scopes seen l label) l b))
+    goField (RecPatField label l b (Some p)) =
+      RecPatField label l b (Some (go p))
+
+-- A use of a name is filed in the scope model at the span of the nearest `ELoc`
+-- around it.
+numberExpr : FileScopes -> Seen -> Expr -> Expr
+numberExpr scopes seen e0 = go None e0
+  where
+    go _ (ELoc l e) = go (Some l) e
+    go (Some l) (EVar n) = EVar (useToken scopes seen l n)
+    go loc (ELetGroup binds body) =
+      mapChildExprs
+        (go loc)
+        (ELetGroup (map (numberBind scopes seen) binds) body)
+    go loc e =
+      noteFields seen e
+      mapChildExprs (go loc) e
+
+numberBind : FileScopes -> Seen -> LetBind -> LetBind
+numberBind scopes seen (LetBind n clauses l b) =
+  LetBind (localToken scopes seen l n) clauses l b
+
+-- A field belongs to one record type, so two functions over different records are
+-- no twins however alike they read.  A field of a module qualifier is a function.
+noteFields : Seen -> Expr -> Unit
+noteFields seen (EFieldAccess owner _ _) =
+  if isCtorRef owner then () else seen.usesFields := True
+noteFields seen (ERecordUpdate _ _ _) = seen.usesFields := True
+noteFields _ _ = ()
+
+localToken : FileScopes -> Seen -> Loc -> String -> String
+localToken scopes seen l n = option n (numbered seen) (binderOf scopes l)
+
+numbered : Seen -> Binder -> String
+numbered seen b =
+  let next = size seen.locals
+  let i = getOrInsertWithInPlace (_ => next) b.binderId seen.locals
+  if i == next then seen.localNames := b.binderName :: !seen.localNames
+  "$\{i}"
+
+useToken : FileScopes -> Seen -> Loc -> String -> String
+useToken scopes seen l n = match binderOf scopes l
+  None => n
+  Some b if isLocalBinder b => numbered seen b
+  Some b if b.binderKind == BImport =>
+    noteCall seen (CallsImport (joinWith "." b.binderFrom) b.binderOrigin)
+  Some _ => noteCall seen (CallsOwn n)
+
+noteCall : Seen -> TwinCall -> String
+noteCall seen call =
+  seen.calls := call :: !seen.calls
+  "@"
+
+-- ── classes over every file ────────────────────────────────────────────────
+
+-- One function with the file it is in, as typed and as its canonical path.
+public export data TwinSite = TwinSite {
+  tsPath : String,
+  tsCanon : String,
+  tsFun : TwinFun,
+}
+
+-- A callee as the grouping sees it: a function of the run by its number, or `Err`
+-- of its name when it has no twin candidate or no file of the run defines it.
+type Callee = Result String Int
+
+data Node = Node { ndId : Int, ndSite : TwinSite, ndCallees : List Callee }
+
+-- A function and its place in the order the functions were given.
+type Numbered = (Int, TwinSite)
+
+-- The classes of two or more twins, each in the order its functions were given.
+export
+twinClasses : List TwinSite -> List (List TwinSite)
+twinClasses sites =
+  let candidates = sharing shapeKey (indexed sites)
+  let resolve = calleeResolver (map (s => s.tsPath) sites) (flat candidates)
+  settle (map (map (nodeOf resolve)) candidates)
+    |> map (sortOn (n => n.ndId))
+    |> sortOn (map (n => n.ndId))
+    |> map (map (n => n.ndSite))
+
+shapeKey : Numbered -> (String, String)
+shapeKey (_, site) = (site.tsFun.tfShape, site.tsFun.tfTypes)
+
+nodeOf : (String -> TwinCall -> Callee) -> Numbered -> Node
+nodeOf resolve (i, site) = Node {
+  ndId = i,
+  ndSite = site,
+  ndCallees = map (resolve site.tsPath) site.tsFun.tfCalls,
+}
+
+-- The groups of two or more elements with an equal key, in no fixed order.
+sharing : (Eq k, Hashable k) => (a -> k) -> List a -> List (List a)
+sharing key xs =
+  xs
+    |> map (n => (key n, [n]))
+    |> fromListWith (++)
+    |> values
+    |> filter (longerThan 1)
+
+-- Splits the classes until the functions each call names are, place by place, of
+-- one class.  A split makes a class more or, when it leaves a function alone, a
+-- member less.
+settle : List (List Node) -> List (List Node)
+settle classes =
+  let next = splitOnce classes
+  if length next == length classes && members next == members classes then
+    classes
+  else
+    settle next
+
+members : List (List Node) -> Int
+members classes = sum (map length classes)
+
+splitOnce : List (List Node) -> List (List Node)
+splitOnce classes =
+  let classOf =
+    fromList
+      (flatMap ((c, nodes) => map (n => (n.ndId, c)) nodes) (indexed classes))
+  flatMap
+    (sharing (n => joinWith " " (map (calleeKey classOf) n.ndCallees)))
+    classes
+
+calleeKey : HashMap Int Int -> Callee -> String
+calleeKey classOf (Ok i) = match get i classOf
+  Some c => "class \{c}"
+  None => "alone \{i}"
+calleeKey _ (Err name) = name
+
+-- ── what a call names ──────────────────────────────────────────────────────
+
+-- Resolves a call written in the file at a path, given the path of each function of
+-- the run and the functions that may have a twin.  An import names a file by the end
+-- of its path; one that ends the paths of two files, or of none, stays a name.
+calleeResolver : List String -> List Numbered -> String -> TwinCall -> Callee
+calleeResolver sitePaths candidates =
+  let ids =
+    fromList (map ((i, s) => ((s.tsPath, s.tsFun.tfName), i)) candidates)
+  let paths = pathsByModule sitePaths
+  let known path name = okOr "\{path}.\{name}" (get (path, name) ids)
+  path call => match call
+    CallsOwn name => known path name
+    CallsImport modName name => match getOr [] modName paths
+      [from] => known from name
+      _ => Err "\{modName}.\{name}"
+
+-- The files each module name may stand for.  The paths of one file are adjacent.
+pathsByModule : List String -> HashMap String (List String)
+pathsByModule paths =
+  let files = flatMap (take 1) (groupBy (==) paths)
+  fromListWith
+    (++)
+    (flatMap (path => map (m => (m, [path])) (moduleNames path)) files)
+
+-- The names an import can write a file by: `util`, `support.util`,
+-- `compiler.support.util`.
+moduleNames : String -> List String
+moduleNames path =
+  let parts = splitOnChar '/' (optionOr path (stripSuffix ".mdk" path))
+  map
+    (k => joinWith "." (drop (length parts - k) parts))
+    [1..=min 3 (length parts)]

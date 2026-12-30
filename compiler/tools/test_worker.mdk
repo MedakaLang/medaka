@@ -11,7 +11,8 @@ import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
 import driver.loader.{readSource}
-import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.install_root.{installedRoot}
+import driver.prelude_sources.{readPreludeSources}
 import driver.interface_files.{PreludeInputs}
 import eval.eval.{
   Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
@@ -38,10 +39,12 @@ import tools.eval_props.{
 import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{runOneTestEnv, uncapableExternsEnv}
-import support.util.{envOr, isNonEmptyL, joinNl, splitNl}
+import support.util.{isNonEmptyL, joinNl, splitNl}
 import support.path.{dirOf, joinPath}
 import support.stage_count.{forwardStageLines, stageExit}
-import json.{Json(..), render}
+import json.{Json(..), asString, parse as parseJson, render}
+import args.{Args(..)}
+import driver.cli_diagnostics.{dieMsg}
 import list.{drop, indexed, zipWith}
 import string.{splitOnce, trimAscii}
 import tools.test_decls.{rootTestsOf, uncapableExternsMsg}
@@ -332,6 +335,81 @@ workerProtocolRows requests message =
     (map (helperProtocolResult "eval" message) (workerPropRequests requests))
     (erroredTestRows requests message)
 
+-- The supervisor sends the target, the `--filter` value (a JSON string, or
+-- null for none), the property count N, N JSON-string encoded exact `(name,
+-- seed, cases)` triples, then one `(kind, index, name, line)` group per `test`
+-- or doctest example: `kind` is "test" or "example" and `index` its position
+-- among the file's selected ones. These are
+-- internal replay requests, so they do not share normal test's target
+-- expansion or user-facing defaulting rules.
+export
+runEvalWorkerCmd : Args -> <IO> Unit
+runEvalWorkerCmd a = match parseEvalWorkerPositionals a.positionals
+  Err message => dieMsg "medaka test --eval-worker: \{message}"
+  Ok (target, filterOpt, requests) => runEvalWorker target filterOpt requests
+
+parseEvalWorkerPositionals : List String ->
+  Result String (String, Option String, List EvalWorkerRequest)
+parseEvalWorkerPositionals (target :: filterText :: countText :: fields) = do
+  filterOpt <- parseWorkerFilter filterText
+  count <- parseWorkerInt "property count" countText
+  requests <- parseEvalWorkerRequests count fields
+  Ok (target, filterOpt, requests)
+parseEvalWorkerPositionals _ =
+  Err "expected a target, a filter, a property count and the requests"
+
+parseWorkerFilter : String -> Result String (Option String)
+parseWorkerFilter text = match parseJson text
+  Ok JNull => Ok None
+  Ok (JString filter) => Ok (Some filter)
+  _ => Err "the filter is not a JSON string or null"
+
+-- [count] property triples, then the test and example groups.
+parseEvalWorkerRequests : Int ->
+  List String ->
+  Result String (List EvalWorkerRequest)
+parseEvalWorkerRequests 0 fields = parseEvalTestRequests fields
+parseEvalWorkerRequests count (nameText :: seedText :: casesText :: rest) = do
+  name <- parseWorkerField "name" nameText
+  seed <- parseWorkerInt "seed" seedText
+  cases <- parseWorkerInt "cases" casesText
+  if cases <= 0 then
+    Err "property request \{debug name} has a non-positive case budget"
+  else do
+    requests <- parseEvalWorkerRequests (count - 1) rest
+    Ok (EvalPropRequest (PropRequest name seed cases) :: requests)
+parseEvalWorkerRequests _ _ =
+  Err "property requests must be name, seed, cases triples"
+
+parseEvalTestRequests : List String -> Result String (List EvalWorkerRequest)
+parseEvalTestRequests [] = Ok []
+parseEvalTestRequests (kindText :: indexText :: nameText :: lineText :: rest) =
+  do
+    kind <- parseWorkerField "kind" kindText
+    index <- parseWorkerInt "test index" indexText
+    name <- parseWorkerField "name" nameText
+    line <- parseWorkerInt "test line" lineText
+    requests <- parseEvalTestRequests rest
+    match kind
+      "test" => Ok (EvalTestRequest index name line :: requests)
+      "example" => Ok (EvalExampleRequest index name line :: requests)
+      _ => Err "unknown request kind \{debug kind}"
+parseEvalTestRequests _ =
+  Err "test and example requests must be kind, index, name, line groups"
+
+parseWorkerInt : String -> String -> Result String Int
+parseWorkerInt role text = do
+  field <- parseWorkerField role text
+  match Int.parse field
+    Some value => Ok value
+    None => Err "property request \{role} is not an integer: \{debug field}"
+
+parseWorkerField : String -> String -> Result String String
+parseWorkerField role text = match parseJson text
+  Ok json => match asString json
+    Some field => Ok field
+    None => Err "property request \{role} is not a JSON string"
+  Err _ => Err "property request \{role} is not a JSON string"
 -- The internal worker reuses the normal loading, elaboration, helper injection,
 -- and actual-root-environment paths. It runs the property requests, then the
 -- `test` requests, or a list of examples (`runExampleRequests`).
@@ -339,7 +417,7 @@ export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = joinPath root "stdlib"
   match readPreludeSources stdlibDir
     Err message => evalWorkerDie "could not read the prelude: \{message}"

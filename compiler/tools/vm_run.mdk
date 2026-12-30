@@ -49,9 +49,9 @@ import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
 import types.private_mangle.{mangleUnitsEvFor, mangledName}
 import types.capability_manifest.{ManifestRequirement}
 import ir.core_ir_lower.{
-  lowerProgramEmitChecked, lowerProgramEmitLinked, wholeProgramConfig,
-  indexTwinNames
+  lowerProgramEmitChecked, lowerProgramEmitLinked, wholeProgramConfig
 }
+import ir.trap_sites.{indexTwinNames}
 import ir.core_pass.{PassConfig, defaultPassConfig}
 import ir.core_ir.{
   CProgram(..), CBind(..), CImplEntry(..), DeclFacts(..), originModule,

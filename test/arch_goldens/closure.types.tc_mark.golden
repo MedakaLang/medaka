@@ -7,6 +7,20 @@ frontend.import_qualifier
 frontend.let_order
 frontend.name_scope
 frontend.resolve
+frontend.resolve_builtins
+frontend.resolve_decls
+frontend.resolve_definitions
+frontend.resolve_env
+frontend.resolve_error
+frontend.resolve_error_text
+frontend.resolve_exprs
+frontend.resolve_imports
+frontend.resolve_origins
+frontend.resolve_refs
+frontend.resolve_stamp
+frontend.resolve_suggest
+frontend.resolve_trust
+frontend.resolve_types
 frontend.route
 frontend.typo_index
 frontend.visibility
@@ -58,6 +72,8 @@ types.stored_reads
 types.superclass
 types.target_profile
 types.tc_decls
+types.tc_decls_alias
+types.tc_decls_kinds
 types.tc_decls_types
 types.tc_decls_variance
 types.tc_diag
@@ -67,6 +83,7 @@ types.tc_foreign
 types.tc_grants
 types.tc_mono
 types.tc_occurrence
+types.tc_scheme
 types.tc_scope
 types.tc_shadow
 types.tc_solve

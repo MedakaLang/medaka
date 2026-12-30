@@ -27,8 +27,8 @@
 
 import frontend.visibility.{ExportView(..)}
 import frontend.ast.{
-  TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..), NameRef(..),
-  Ident(..), Ns(..), Loc(..), noBinderId, identModule
+  unplaced, TyConOrigin(..), Lit(..), Pat(..), Addr(..), Decl, Expr(..),
+  NameRef(..), Ident(..), Ns(..), Loc(..), noBinderId, identModule
 }
 import frontend.desugar.{mapDecl}
 import types.extern_source.{runtimeExternSymbol}
@@ -49,12 +49,8 @@ import ir.core_ir.{
   CHead(..),
   FailSite(..),
 }
-import ir.core_ir_lower.{
-  lowerGroupsWith,
-  lowerImplsWithFacts,
-  instanceReqCounts,
-  declaredMethodArities,
-}
+import ir.core_ir_lower.{lowerGroupsWith, lowerImplsWithFacts}
+import ir.method_facts.{instanceReqCounts, declaredMethodArities}
 import ir.let_group.{cellExterns}
 import types.program_facts.{ProgramFacts(..), emptyFacts}
 import support.util.{dedup, contains, filterList, preludeModuleId}
@@ -384,9 +380,7 @@ headExtract (HCon c a) v = extractWith (PCon c OriginUnresolved (cBinders a)) v
 headExtract (HTuple n) v = extractWith (PTuple (cBinders n)) v
 headExtract HCons v =
   extractWith
-    (PCons
-      (PVar "$d0" (Loc "" 0 0 0 0) noBinderId)
-      (PVar "$d1" (Loc "" 0 0 0 0) noBinderId))
+    (PCons (PVar "$d0" unplaced noBinderId) (PVar "$d1" unplaced noBinderId))
     v
 headExtract HNil v = extractWith (PList []) v
 headExtract HUnit v = extractWith (PLit LUnit) v
@@ -405,8 +399,7 @@ cBindersGo : Int -> Int -> List Pat
 cBindersGo i n
   | i >= n = []
   | otherwise =
-    PVar ("$d" ++ intToString i) (Loc "" 0 0 0 0) noBinderId
-      :: cBindersGo (i + 1) n
+    PVar ("$d" ++ intToString i) unplaced noBinderId :: cBindersGo (i + 1) n
 
 nthArm : List CArm -> Int -> Option CArm
 -- Intentional cross-file duplicate of llvm_emit.mdk's copy. This interpreter is

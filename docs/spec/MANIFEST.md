@@ -2201,7 +2201,7 @@ uses `codePointText`. The text of a refused line prints a control byte as its es
 (`controlsEscaped`, `compiler/support/manifest.mdk:292`), for every fault of the package graph
 and every import fault (`packageErrorText`, `loadErrorMessage`, `compiler/driver/loader.mdk`).
 `build` asks the package graph and `linkPlanOf` before it runs an emitter (`judgedFirst`,
-`compiler/driver/build_cmd.mdk:1273`; `linkInputsOf`, `:1293`), and probes each library
+`compiler/driver/link_inputs.mdk`; `linkInputsOf`), and probes each library
 with the C compiler (`foreignLibErr`, `:1730`; `missingLibMsg`, `:1767`).
 
 `entryDirOf` (`compiler/driver/package_graph.mdk:157`) is where every door's project root
@@ -2216,7 +2216,7 @@ its cache entry. Its callers read the declared list and resolve nothing through 
 walk (`compiler/tools/lint_walk.mdk:984`, `compiler/tools/gate_cmd.mdk:2578` and
 `:3290`, `compiler/tools/test_trees.mdk:157`, `compiler/tools/native_props.mdk:293`,
 `compiler/driver/diagnostics.mdk:3666`, `compiler/driver/vm_probe.mdk:279`,
-`compiler/driver/build_cmd.mdk:442`, and the loader's own walk and
+`compiler/driver/scratch_project.mdk`, and the loader's own walk and
 `projectTrust` and `stdlibOwnedMods`, `compiler/driver/loader.mdk:1136`, `:1738`,
 `:1827` and `:2465`).
 
@@ -2248,7 +2248,7 @@ fetched package's name). The editor keeps a writer's rules for the token it writ
 the tail of a line it replaces, and it refuses to write into a manifest the reader
 refuses a line of, except a line of the key it writes. The other writers produce a
 manifest and read none: `medaka new` (`compiler/tools/new_cmd.mdk:52`) and the scratch manifests of the native test
-probes (`scratchProbeManifest`, `compiler/driver/build_cmd.mdk:441`, called by
+probes (`scratchProbeManifest`, `compiler/driver/scratch_project.mdk`, called by
 `compiler/tools/native_probe.mdk:226`, `native_doctest.mdk:265`,
 `native_props.mdk:546` and `native_test_decls.mdk:185`). A scratch manifest writes
 every dependency as a quoted path, a git line as the path of its cache entry.

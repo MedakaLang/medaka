@@ -224,11 +224,8 @@ visExported VisPublic = True
 
 -- `T a b` for a type named `T` with parameters `a b`.
 resultTy : String -> List String -> Ty
-resultTy name params = applyVars (tyConUnresolved name None) params
-
-applyVars : Ty -> List String -> Ty
-applyVars t [] = t
-applyVars t (p :: rest) = applyVars (TyApp t (TyVar p)) rest
+resultTy name params =
+  fold (t p => TyApp t (TyVar p)) (tyConUnresolved name None) params
 
 -- `f1 -> f2 -> ... -> result`.
 funTy : List Ty -> Ty -> Ty
@@ -847,7 +844,10 @@ depNamed roots (name, depRoot) =
 mkScope : String -> List IndexRow -> IndexScope
 mkScope digest rows =
   let m = new ()
-  groupInto (reverse rows) m
+  -- prepending the rows last-first keeps each name's rows in input order
+  each
+    (r => insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m)
+    (reverse rows)
   let signed = filterList isExportedSigValue rows
   IndexScope {
     ixsByName = m,
@@ -887,13 +887,6 @@ rowName r = r.ixrName
 
 rowModule : IndexRow -> String
 rowModule r = r.ixrModule
-
--- Prepending the rows last-first keeps each name's rows in input order.
-groupInto : List IndexRow -> HashMap String (List IndexRow) -> Unit
-groupInto [] _ = ()
-groupInto (r :: rest) m =
-  insertInPlace r.ixrName (r :: getOr [] r.ixrName m) m
-  groupInto rest m
 
 sortedUnique : List String -> List String
 sortedUnique xs = dropRepeats (sortBy stringCompare xs)
@@ -1012,12 +1005,7 @@ answerOf (ProjectIndex _ _ roots _ _) (QOwner path) =
 -- Whether `modId` is a file of the project, where the file's states say; `None`
 -- for a module they do not cover.
 localModState : ProjectIndex -> String -> Option Bool
-localModState (ProjectIndex _ _ _ states _) modId = lookupState modId states
-
-lookupState : String -> List (String, Bool) -> Option Bool
-lookupState _ [] = None
-lookupState modId ((m, present) :: rest) =
-  if m == modId then Some present else lookupState modId rest
+localModState (ProjectIndex _ _ _ states _) modId = lookup modId states
 
 -- What an answer is compared by when a cached finding is checked against
 -- today's index.  Rows are digested in the order returned, every field but the
@@ -1280,7 +1268,7 @@ indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 -- The project root a file belongs to, as the index read it.  Abstract: the
 -- only way to have one is `fileRootOf`, which logs the question, so every
 -- root-scope question in a log is about a root the log names.
-export data FileRoot = FileRoot String
+export data FileRoot = FileRoot String deriving (Eq)
 
 -- The project root of the index that the file at canonical `path` belongs to;
 -- the root "" when the index read none it lies under.  The answer is logged, so

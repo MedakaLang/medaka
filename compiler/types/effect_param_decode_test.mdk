@@ -3,7 +3,7 @@ import types.effect_domain.{Param(..), drender}
 import types.effect_param_decode.{
   decodeWrittenParam, dtopIn, writtenParam, writtenAxis, effectParamProblems,
   wildcardProblems, effectParamMsg, atomicLabelParamText, repeatedNames,
-  decodeSetParam, atomOfLabel
+  atomOfLabel
 }
 import types.effect_rows.{EffLabel(..), builtinLabel, renderAtom}
 import test.{expectEqual, expectEach, expectErrContains}
@@ -318,19 +318,8 @@ test "a star inside an element is a problem of source, not of a policy" =
     ),
   ]
 
-test "comma and repeated-name decoders retain empty filtering sorting and first-occurrence order" = expectEach
+test "repeated names are reported once, in first-occurrence order" = expectEach
   [
-    (
-      "braces",
-      expectEqual ["HOME", "PATH"] (decodeSetParam "{PATH,,HOME,PATH,}"),
-    ),
-    ("bare", expectEqual ["a", "b"] (decodeSetParam ",b,a,b,")),
-    ("empty braces", expectEqual [] (decodeSetParam "{}")),
-    ("empty text", expectEqual [] (decodeSetParam "")),
-    (
-      "no whitespace normalization",
-      expectEqual [" a", "a"] (decodeSetParam "a, a"),
-    ),
     (
       "repeated names",
       expectEqual ["b", "a"] (repeatedNames ["b", "a", "b", "a", "b"] []),

@@ -1,0 +1,2552 @@
+-- Expressions: `emitRefExpr` leaves a value on the stack, `emitRefTail` returns it.
+-- The two and the lowerings of each form call one another, so they are one module.
+
+import backend.wasm_symbol_names as WN
+import support.diag_codes.{DiagCode(..)}
+import backend.wasm_repr.{
+  WasmRepr(..), WasmValue(..), physicalType, valueLines, valueRepr
+}
+import backend.wasm_demand.{
+  Env, JsImport(..), envBindUnstamped, envEmpty, envHas, envRestrict,
+  exprHasFallthrough, isCmpOp, paramEnvOver
+}
+import backend.wasm_demand as WD
+import backend.trmc_analysis.{
+  SelfRef(..), clauseArityOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields,
+  ctorTailName, dispCallee, dispIsBaseLeaf, dispSaturates, flattenApp, freeVars,
+  freeVarsClauses, isCtorTail, isSelfSatApp, selfFree
+}
+import ir.core_walk.{bindName, patBinders}
+import ir.let_group.{isValue}
+import backend.wasm_let_groups.{LgCycle(..), LgMember(..), planLgCycles}
+import backend.emit_target.{Backend(..)}
+import frontend.ast.{
+  Addr(..), BinderId(..), Lit(..), Loc(..), Pat(..), Route(..),
+  isTaggedFixedHead, noBinderId, noDeclLoc
+}
+import ir.extern_lower.{externRuntimeKey}
+import ir.core_ir.{
+  CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
+  CHead(..), CStmt(..), CTBranch(..), CTree(..), CallMode(..),
+  MethodEvidence(..), instanceWord, intNumKey, intNumTestName,
+  isRuntimeBoundHead, siteSentinelName
+}
+import list.{chunks, drop, indexed, partition, range, replicate}
+import backend.extern_catalog.{WasmFamily(..)}
+import backend.core_validate.{isUnprovidedOn}
+import support.ordmap.{omEmpty, omFromNames, omHasKey, omLookup}
+import support.util.{anyList, contains, dedup, filterList, listLen, startsWith}
+import ir.call_modes.{callModeFor}
+import types.private_mangle.{dictTag}
+import backend.emit_plan.{EmitPlan(..), MethodSlot(..), interfaceSlots}
+import backend.emit_support.{
+  appParts, appSourceLoc, forEachU, isExactCall, isFallthroughSentinel,
+  isTailCall, labelFallthrough, siteLiteralLoc
+}
+import backend.wasm_text_coverage.{isCheckedCall}
+import backend.wasm_preamble_text.{textWords}
+import backend.wasm_emit_lines.{
+  gname, indent, indentBy, labelName, symNameW, syntheticLocalName, userFnW,
+  userGlobalW, wrapperW
+}
+import backend.wasm_emit_impl_entries.{implEntrySymW, staticEntryDictRoutesW}
+import backend.wasm_emit_params.{
+  WParam(..), allPlainParams, capLoadAt, codeHeadW, codeParamLoadsW,
+  codeParamLocalsW, codeShapeW, selfClosureW, synthParams, synthWParams,
+  syntheticEnv
+}
+import backend.wasm_emit_state.{WasmEmit(..), freshLamId}
+import backend.wasm_emit_or_arms.{
+  OrArm(..), orArms, orBlockExit, orBodyEnv, withOrBodies
+}
+import backend.wasm_emit_prog.{
+  FnCtx(..), Prog(..), SelfLoopW(..), WDispCtx(..), WTrmcCtx(..),
+  WasmProgramIndex(..), canonFn, cexprIsFloat, definedArityW, fnParamCountW,
+  implForWSite, leafArm, methodValueArityW, progBinding, progEmit, progFnCtx,
+  progFnMemberW, progForBinding, progInFn, progIndex, progValMemberW,
+  progWithOrBlocks, progWithSelfLoop, rawProgramW, stampedAppW
+}
+import backend.wasm_emit_gaps.{ctag, gapLP, missLP, missOr, unprovidedExternW}
+import backend.wasm_emit_registry.{globalW, noteFuncRef, typeNameW}
+import backend.wasm_emit_calls.{
+  CallEndW(..), applyLocalW, applyPackedW, applyW, boxIntW, callFnW,
+  callOrJumpW, endValueW, rtCallW, selfLoopBodyW, unboxIntW
+}
+import backend.wasm_emit_constants.{
+  constantLinesW, hoistConstW, staticOpOk, wConstClos
+}
+import backend.wasm_emit_lifted.{addLifted, addLiftedNamed, closNewW}
+import backend.wasm_emit_ctors.{
+  conHeadInfo, ctorArity, ctorOrdinal, ctorStructName, fieldReadStruct, isCtor,
+  switchTypeName, syntheticCtorOrdinal, tupleCtorName, typeCtorCount
+}
+import backend.wasm_emit_locals.{
+  cFieldExpr, clauseLocals, collectExprLocals, divrLocal, fileBoundW,
+  localDeclRef, localTargetW, maxIndexAt, mintLocalW, notIn, projLocalName,
+  scratchLocal, scratchLocalDecls
+}
+import backend.wasm_emit_literals.{
+  emitLitI32, emitLitRef, floatLitOperands, strBytesW
+}
+import backend.wasm_emit_traps.{
+  emitDivZeroGuard, siteLocInstrs, sitePackedW, trapOperands, trapWordInstr,
+  wasmFailTrap, wasmNonexhTrap, wasmTrapBytes
+}
+import backend.wasm_emit_prim.{
+  binBranchW, binOpReprW, fixedWidthWrapW, i32OrW, intChkCall, intChkNegCall,
+  intOpCanOverflow, normInt64, safeDivisorW, unboxI64W, unboxU64W, unboxedW,
+  valueArithName, valueRelName, wasmBinOp32, wasmBinOp64, wasmFloatArith,
+  wasmFloatCmp, wasmU64Op
+}
+import backend.wasm_emit_dicts.{
+  callSlotW, isDictRouteW, missesArity, routeWitnesses, slotArityW, slotFieldW,
+  slotIndexW
+}
+import backend.wasm_emit_switch.{
+  branchOrdMapW, conSwitchBodies, conSwitchOpen, conSwitchSlots, switchFieldOccs
+}
+import backend.wasm_emit_pattern.{
+  bindParamAliases, bindPatRef, clausePatCodeEnv, envBind, patTestBind
+}
+import backend.wasm_emit_extern_call.{ExternCallW(..), OperandW(..)}
+import backend.wasm_emit_extern_strings.{stringExternW}
+import backend.wasm_emit_extern_scalars.{scalarExternW}
+import backend.wasm_emit_extern_host.{hostExternW, indexTrapW, messageTrapW}
+import backend.wasm_emit_extern_arrays.{arrayExternW, byteBlockExternW}
+import backend.wasm_emit_externs.{
+  emitFfiEtaW, externDisplayW, externFamilyW, hasFamilyW, isFfiExternW,
+  isRefSetW, isWasmEtaExtern, jsImportForW, jsffiWrapperW, runtimeNameW
+}
+import backend.wasm_emit_tmc.{
+  emitFtSentinel, ftSentinelInstrs, isWDispWrapper, isWTrmcWrapper,
+  trmcCellOrdinal, trmcCellStruct, wDispDestL, wDispEdgeTarget, wDispFirstL,
+  wDispHeadL, wDispLoopName, wDispSpineParts, wTrmcDestL, wTrmcFirstL,
+  wTrmcHeadL, wTrmcLinkParent, wTrmcRecordDctor, wTrmcStoreSlots, wTrmcTempL
+}
+
+-- a foreign function applied: its wrapper called with as many arguments as it has, else
+-- its closure applied
+emitFfiAppW : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  String ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitFfiAppW prog env d hd name args end = match jsImportForW prog name
+  Err gap => gap
+  Ok imp =>
+    if listLen args == listLen imp.params then
+      flatMap (a => emitRefExpr prog env d a) args
+        ++ [callFnW prog end (jsffiWrapperW prog imp) (listLen args)]
+    else
+      emitIndirectApp prog env d hd args end
+
+-- Data fixed at compile time: one immutable global made when the module starts, where
+-- every instruction of it may stand in an initializer; else the expression as it is.
+emitStaticRef : Prog -> Env -> Int -> CExpr -> List String
+emitStaticRef prog env d x =
+  let emit = progEmit prog
+  emit.inStatic := True
+  let ins = emitRefExpr prog env d x
+  emit.inStatic := False
+  if all staticOpOk ins then
+    hoistConstW prog "eq" (constantLinesW ins)
+  else if any (i => startsWith "array.new_fixed $u8arr" i) ins then
+    emitRefExpr prog env d x
+  else
+    ins
+
+execBoundKind : Int
+execBoundKind = 2
+
+-- Entering a file bound pushes its grant and asks the host for a frame.  Off a tail
+-- position ([keep]) the host always makes one, so leaving pops one.  In a tail position
+-- it makes one only where no equal bound is active, and says whether it did, so a loop
+-- that enters its bound again keeps its tail call.
+fileBoundEnterW : Prog -> Env -> Int -> CExpr -> Int -> Bool -> List String
+fileBoundEnterW prog env d g mode keep =
+  emitRefExpr prog env d g
+    ++ [
+      rtCallW prog "mdk_push_grant" 1,
+      "i32.const \{intToString mode}",
+      "i32.const \{if keep then "1" else "0"}",
+      rtCallW prog "mdk_file_bound_enter" 2,
+    ]
+
+export
+programReprW : Prog -> WasmRepr
+programReprW prog = if rawProgramW prog then WInt63 else WBoxEq
+
+programValueW : Prog -> List String -> WasmValue
+programValueW prog lines = WasmValue (programReprW prog) lines
+
+prependValueW : List String -> WasmValue -> WasmValue
+prependValueW prefix (WasmValue repr lines) = WasmValue repr (prefix ++ lines)
+
+-- A position that consumes a machine value (a condition, an operand of a primitive
+-- operator) asks for that value instead of a reference: `emitCondW`, `emitIntRawW`
+-- and `emitFloatRawW` leave an i32, an i64 and an f64.  Each descends into the
+-- expressions that pass a value on, and otherwise emits the reference: where its
+-- last instruction boxes a value of the wanted kind, the box is left out, and where
+-- it does not, an unbox follows.  In a scalar program every value is an i64 already.
+emitCondW : Prog -> Env -> Int -> CExpr -> List String
+emitCondW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 ++ ["i64.const 0", "i64.ne"] else go env0 e0
+  where
+    go _ (CLit (LBool b)) = [if b then "i32.const 1" else "i32.const 0"]
+    go env (CBinPrim op l r tag loc)
+      | isCmpOp op = compareI32W prog env d BinopW { op, l, r, tag, loc }
+    go env (CIf c t f) =
+      go env c
+        ++ ["if (result i32)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e =
+      i32OrW ["ref.cast (ref i31)", "i31.get_u"] (emitRefExpr prog env d e)
+
+emitIntRawW : Prog -> Env -> Int -> CExpr -> List String
+emitIntRawW prog env0 d e0 = if rawProgramW prog then emitRefExpr prog env0 d e0 else go env0 e0
+  where
+    go _ (CLit (LInt n)) = ["i64.const " ++ intToString n]
+    go env (CIf c t f) =
+      emitCondW prog env d c
+        ++ ["if (result i64)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e =
+      unboxedW
+        ((box, before) =>
+          if isCheckedCall "mdk_box_int" box then
+            Some []
+          else if box == "ref.i31" && before == "array.len" then
+            Some ["i64.extend_i32_u"]
+          else
+            None)
+        [unboxIntW prog]
+        (emitRefExpr prog env d e)
+
+-- An index already held to its container's bounds, as an i32.
+emitIndexW : Prog -> Env -> Int -> CExpr -> List String
+emitIndexW prog env d e =
+  i32OrW ["ref.cast (ref i31)", "i31.get_s"] (emitRefExpr prog env d e)
+
+emitFloatRawW : Prog -> Env -> Int -> CExpr -> List String
+emitFloatRawW prog env0 d e0 = go env0 e0
+  where
+    go env (CIf c t f) =
+      emitCondW prog env d c
+        ++ ["if (result f64)"]
+        ++ indent (go env t)
+        ++ ["else"]
+        ++ indent (go env f)
+        ++ ["end"]
+    go env e =
+      unboxedW
+        ((box, _) => if box == "struct.new $float" then Some [] else None)
+        ["ref.cast (ref $float)", "struct.get $float 0"]
+        (emitRefExpr prog env d e)
+
+-- The clauses of a function over its parameters: each in a block that a clause whose
+-- patterns miss, or whose guards all fail, leaves for the next one.  [base] is what is in
+-- scope besides the parameters: what a local function captures.
+--
+-- A single clause of plain parameters has nothing to test and needs no block, unless its
+-- guards can fall through.
+export
+emitClausesW : Prog -> Env -> List WParam -> List CClause -> List String
+emitClausesW prog base params [CClause pats body]
+  | allPlainParams pats && not (exprHasFallthrough body) =
+    let aliases = bindParamAliases prog pats params
+    aliases ++ emitRefTail prog (paramEnvOver pats base) body
+emitClausesW prog base params clauses = go clauses 0
+  where
+    go [] _ = wasmNonexhTrap (progEmit prog) (progFnCtx prog).site
+    go ((CClause pats body) :: rest) i =
+      let label = labelName WN.WClause i
+      let (tests, binds, env) = clausePatCodeEnv prog base pats params label
+      -- the fall-through names its block in the tree, so what it lowers to does not
+      -- depend on when it is lowered
+      let labelled = labelFallthrough body label
+      ["block " ++ label]
+        ++ indent (tests ++ binds ++ emitRefTail prog env labelled)
+        ++ ["end"]
+        ++ go rest (i + 1)
+
+-- Occurrences of methods and of constrained functions.  The evidence says which
+-- dictionaries they take, and those go ahead of the values: the method's own, then the
+-- instance's.  `backend/wasm_emit_dicts.mdk` has the dictionary itself.
+
+-- The method [name] applied to [args].
+--
+-- A selected instance is a direct call where the arguments are as many as its function
+-- takes.  Any other application goes through the method as a value, after every argument
+-- is evaluated; a function with no value parameter is no value of that kind, and its call
+-- is made once the arguments are evaluated.  Through a dictionary the site cannot know
+-- how many the function takes, and calls its slot (`emitDictRoutedRef`).
+emitMethodRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  MethodEvidence ->
+  List CExpr ->
+  CallMode ->
+  CallEndW ->
+  List String
+emitMethodRef prog env d name ev args mode end = match ev.meDispatch
+  RKey _ _ _ _ if missesArity mode =>
+    let head = emitMethodValueRef prog env d name ev
+    if methodValueArityW prog (CMethod name ev) <= 0 then
+      emitLateHeadApp prog env d head args end
+    else
+      head
+        ++ flatMap (a => emitRefExpr prog env d a) args
+        ++ applyW prog end (listLen args)
+  RKey _ _ _ _ => emitMethodRKeyCallRef prog env d name ev args end
+  RDict dict => emitDictRoutedRef prog env d name ev dict args end
+  RDictFwd dict => emitDictRoutedRef prog env d name ev dict args end
+  route@(RProj r path) =>
+    -- a super read out of a dictionary: into a local, then as any other
+    let dict = projLocalName r path
+    routeWitnesses prog env [route]
+      ++ ["local.set $" ++ gname dict]
+      ++ emitDictRoutedRef
+        prog
+        (envBindUnstamped dict env)
+        d
+        name
+        ev
+        dict
+        args
+        end
+  RNone =>
+    gapLP
+        prog
+        ("wasm W5: RNone arg-tag dispatch for '" ++ name ++ "' is out of slice")
+      ++ endValueW end
+  RScalar _ =>
+    gapLP
+        prog
+        ("wasm W5: RScalar route for method '" ++ name ++ "' is out of slice")
+      ++ endValueW end
+
+-- The direct call of a selected instance's method.  A function that reads none of its
+-- instance's dictionaries is defined without them, so the call passes only those the
+-- definition has (`staticEntryDictRoutesW`).
+emitMethodRKeyCallRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  MethodEvidence ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitMethodRKeyCallRef prog env d name ev args end =
+  let tag = optionOr "" (instanceWord ev.meDispatch)
+  let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+  match implForWSite prog name ev.meIface tag ev.meArity
+    Some entry =>
+      let kept = staticEntryDictRoutesW entry ev
+      let words = routeWitnesses prog env kept
+      words
+        ++ argInstrs
+        ++ callOrJumpW
+          prog
+          end
+          (implEntrySymW name entry)
+          (listLen kept + listLen args)
+    None =>
+      missLP
+          prog
+          "wasm layer-15: no impl of method '\{name}' for instance '\{tag}'"
+        ++ endValueW end
+
+-- The method [name] through its slot of the dictionary in the local [dict], given that
+-- dictionary, the method's own and the values.  As many values as the interface declares
+-- call the slot's function.  Any other count applies the slot's closure, which takes as
+-- many as the instance's function does.  A word that is no dictionary traps.
+emitDictRoutedRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  MethodEvidence ->
+  String ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitDictRoutedRef prog env d name ev dict args end =
+  let slots = interfaceSlots (progIndex prog).methodTables ev.meIface
+  match slotIndexW name 0 slots
+    None =>
+      missLP
+          prog
+          "wasm: method '\{name}' is not a slot of interface '\{ev.meIface}'"
+        ++ endValueW end
+    Some (i, slot) =>
+      if envHas dict env then
+        let operands =
+          ["local.get $" ++ gname dict]
+            ++ routeWitnesses prog env ev.meContext
+            ++ flatMap (a => emitRefExpr prog env d a) args
+        if listLen args == slot.valueArity then
+          operands
+            ++ slotFieldW dict 2 "$slotarr" i
+            ++ callSlotW prog (slotArityW slot) end
+        else
+          slotFieldW dict 3 "$dictarr" i
+            ++ operands
+            ++ applyW prog end (1 + listLen ev.meContext + listLen args)
+      else
+        missLP prog "wasm W5: dict param '\{dict}' not in scope"
+          ++ endValueW end
+
+-- The constrained function [name] applied to [args], a dictionary for each constraint
+-- ahead of them.  Only an exact application is a direct call: a function written without
+-- its last parameter returns a closure, and takes the rest through that.
+emitDictRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  List Route ->
+  List CExpr ->
+  CallMode ->
+  CallEndW ->
+  List String
+emitDictRef prog env d name routes args mode end =
+  if envHas name env then
+    emitLocalDictRef prog env d name routes args end
+  else if not (progFnMemberW prog name) then
+    missLP prog ("wasm W5: CDict over unknown function '" ++ name ++ "'")
+      ++ endValueW end
+  else if isExactCall mode then
+    let words = routeWitnesses prog env routes
+    let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+    words
+      ++ argInstrs
+      ++ callOrJumpW prog end (userFnW name) (listLen routes + listLen args)
+  else if optionOr 0 (definedArityW prog (CDict name routes)) <= 0 then
+    let head = emitDictValueRef prog env d name routes
+    emitLateHeadApp prog env d head args end
+  else
+    emitIndirectApp prog env d (CDict name routes) args end
+
+-- a constrained local function: a closure whose first parameters are the dictionaries
+emitLocalDictRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  List Route ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitLocalDictRef prog env d name routes args end =
+  let words = routeWitnesses prog env routes
+  let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+  emitVarRef prog env d name
+    ++ words
+    ++ argInstrs
+    ++ applyLocalW prog env name end (listLen routes + listLen args)
+
+-- The method [name] as a value: a lambda of as many parameters as it takes, whose body is
+-- the call with them all, and whose captures are the dictionaries the evidence names.
+-- One that takes none is its call, and through a dictionary the value is the slot's
+-- closure applied to the dictionaries alone.
+emitMethodValueRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  MethodEvidence ->
+  List String
+emitMethodValueRef prog env d name ev =
+  let node = CMethod name ev
+  let arity = methodValueArityW prog node
+  if arity <= 0 || isDictRouteW ev.meDispatch then
+    let mode = callModeFor (definedArityW prog node) 0
+    emitMethodRef prog env d name ev [] mode CallValueW
+  else
+    etaClosureW prog env node arity
+
+-- the constrained function [name] as a value, the same way
+emitDictValueRef : Prog -> Env -> Int -> String -> List Route -> List String
+emitDictValueRef prog env d name routes =
+  let node = CDict name routes
+  if envHas name env then
+    emitLocalDictRef prog env d name routes [] CallValueW
+  else if progFnMemberW prog name then
+    let arity = optionOr 0 (definedArityW prog node)
+    if arity <= 0 then
+      emitDictRef prog env d name routes [] CallExact CallValueW
+    else
+      etaClosureW prog env node arity
+  else
+    missLP prog ("wasm E23: CDict value over unknown function '" ++ name ++ "'")
+
+-- [head] as a lambda of [arity] parameters; no source name starts with `$`
+etaClosureW : Prog -> Env -> CExpr -> Int -> List String
+etaClosureW prog env head arity =
+  let names = map (i => "$hov" ++ intToString i) (range 0 arity)
+  let params = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
+  let body = stampedAppW prog head (map (n => CVar n AGlobal) names)
+  emitClosure prog env params body
+
+-- An expression as a value: an i64 in a program whose every value is one, else a
+-- `(ref eq)`.  [d] counts the matches and switches around it, each of which keeps what it
+-- reads in the scratch local of its depth.
+
+export
+emitRefExpr : Prog -> Env -> Int -> CExpr -> List String
+emitRefExpr prog env d expr = valueLines (emitValueW prog env d expr)
+
+refOnlyValueW : Prog -> CExpr -> (Unit -> List String) -> WasmValue
+refOnlyValueW prog expr body =
+  if rawProgramW prog then
+    programValueW
+      prog
+      (gapLP prog ("scalar-mode: unsupported Core IR node " ++ ctag expr))
+  else
+    WasmValue WBoxEq (body ())
+
+export
+emitValueW : Prog -> Env -> Int -> CExpr -> WasmValue
+emitValueW prog env0 d app0 = go env0 app0
+  where
+    go _env (CLit l) =
+      if rawProgramW prog then
+        emitLitI32 prog l
+      else
+        WasmValue WBoxEq (emitLitRef prog l)
+    go env (CVar x _) = programValueW prog (emitVarRef prog env d x)
+    go env (CBinPrim op l r tag loc) =
+      let b = BinopW { op, l, r, tag, loc }
+      if rawProgramW prog then
+        WasmValue (binOpReprW op) (emitIntBinRef prog env d b)
+      else
+        WasmValue WBoxEq (emitBinRef prog env d b)
+    go env (CUnOp op x tag loc) =
+      programValueW prog (emitUnRef prog env d op x tag loc)
+    go env (CIf c t f) =
+      let ci = emitCondW prog env d c
+      let tv = go env t
+      let fv = go env f
+      WasmValue
+        (valueRepr tv)
+        (ci
+          ++ ["if (result " ++ physicalType (programReprW prog) ++ ")"]
+          ++ indent (valueLines tv)
+          ++ ["else"]
+          ++ indent (valueLines fv)
+          ++ ["end"])
+    go env (CLet recF pat e1 e2) =
+      let (prefix, env2) = emitLetBindingW prog env d recF pat e1
+      prependValueW prefix (go env2 e2)
+    go env (CLetGroup binds body) = refOnlyValueW prog (CLetGroup
+      binds
+      body) (() =>
+      emitLetGroupWith
+        prog
+        env
+        d
+        (env2 b => emitRefExpr prog env2 d b)
+        binds
+        body)
+    go env (CBlock stmts) = emitBlockRef prog env d stmts
+    go env (app@(CApp _ _ _)) = programValueW prog (emitAppRef prog env d app)
+    go env (node@(CDecision scrut arms tree)) =
+      refOnlyValueW prog node (() => emitDecisionRef prog env d scrut arms tree)
+    go env (node@(CLam pats body)) =
+      refOnlyValueW prog node (() => emitClosure prog env pats body)
+    go env (node@(CMethod name ev)) =
+      refOnlyValueW prog node (() => emitMethodValueRef prog env d name ev)
+    go env (node@(CDict name routes)) =
+      refOnlyValueW prog node (() => emitDictValueRef prog env d name routes)
+    go env (node@(CTuple es)) =
+      refOnlyValueW prog node (() => emitTupleRef prog env d es)
+    go env (node@(CList es)) =
+      refOnlyValueW prog node (() => emitListRef prog env d es)
+    go env (node@(CRangeList lo hi incl)) =
+      refOnlyValueW prog node (() => emitRangeListRef prog env d lo hi incl)
+    go env (node@(CArray es)) =
+      refOnlyValueW prog node (() => emitArrayCreateRef prog env d es)
+    go env (node@(CRangeArray lo hi incl)) =
+      refOnlyValueW prog node (() => emitRangeArrayRef prog env d lo hi incl)
+    go env (node@(CRecord name fields)) =
+      refOnlyValueW prog node (() => emitRecordRef prog env d name fields)
+    go env (node@(CFieldAccess ex label recName ord)) = refOnlyValueW
+      prog
+      node
+      (() => emitFieldAccessRef prog env d ex label recName ord)
+    go env (node@(CRecordUpdate recName base fields)) = refOnlyValueW
+      prog
+      node
+      (() => emitRecordUpdateRef prog env d recName base fields)
+    go env (node@(CVariantUpdate con base fields)) = refOnlyValueW
+      prog
+      node
+      (() => emitVariantUpdateRef prog env d con base fields)
+    go env (CStatic x) =
+      if rawProgramW prog then
+        go env x
+      else
+        WasmValue WBoxEq (emitStaticRef prog env d x)
+    go _env other =
+      programValueW
+        prog
+        (gapLP prog (if rawProgramW prog then
+          "scalar-mode: unsupported Core IR node " ++ ctag other
+        else
+          "ref-mode: unsupported Core IR node \{ctag other} [in \{progBinding prog}]"))
+
+-- a name as a value: a local, a global, a constructor, or the closure of a function
+emitVarRef : Prog -> Env -> Int -> String -> List String
+emitVarRef prog env d x =
+  if rawProgramW prog then
+    if envHas x env then
+      ["local.get " ++ localTargetW prog env x]
+    else if progValMemberW prog x then
+      [globalW prog "global.get" ("$" ++ userGlobalW x)]
+    else if progFnMemberW prog x then
+      [callFnW prog CallValueW (userFnW x) 0]
+    else if isUnprovidedOn
+      WasmBackend
+      (optionOr "" (externRuntimeKey (progEmit prog).externFacts x)) then
+      unprovidedExternW
+        (progEmit prog)
+        (optionOr "" (externRuntimeKey (progEmit prog).externFacts x))
+    else
+      missLP
+        prog
+        ("unbound variable '"
+          ++ externDisplayW (progEmit prog) x
+          ++ "' (scalar mode: not a local, global value, or known function)")
+  else
+    emitVarRefBoxed prog env d x
+
+emitVarRefBoxed : Prog -> Env -> Int -> String -> List String
+emitVarRefBoxed prog env d x = match emitFtSentinel x
+  Some instrs => instrs
+  None => emitVarRefPlain prog env d x
+
+emitVarRefPlain : Prog -> Env -> Int -> String -> List String
+emitVarRefPlain prog env d x =
+  if envHas x env then
+    ["local.get " ++ localTargetW prog env x]
+  else if progValMemberW prog x then
+    [globalW prog "global.get" ("$" ++ userGlobalW x), "ref.as_non_null"]
+  else if x == "True" then
+    ["i32.const 1", "ref.i31"]
+  else if x == "False" then
+    ["i32.const 0", "ref.i31"]
+  else if hasFamilyW prog x "constant" then
+    runtimeConstantW prog (runtimeNameW prog x)
+  else if hasFamilyW prog x "fallthrough" then
+    ftSentinelInstrs (runtimeNameW prog x)
+  else if isCtor prog x then
+    if ctorArity prog x == 0 then
+      emitCtorConstruct prog env d x []
+    else
+      emitCtorEtaClosure prog x
+  else if progFnMemberW prog x then
+    noteFuncRef prog ("$" ++ wrapperW x)
+    wConstClos prog ("$" ++ wrapperW x) (fnParamCountW prog x)
+  else if canonFn prog x /= x then
+    -- a prelude name that a desugaring wrote, under the name the prelude defines it by
+    emitVarRef prog env d (canonFn prog x)
+  else if isWasmEtaExtern (progEmit prog) (runtimeNameW prog x) then
+    emitExternEtaClosure prog x
+  else if isFfiExternW prog x then
+    emitFfiEtaW prog x
+  else if isUnprovidedOn WasmBackend (runtimeNameW prog x) then
+    unprovidedExternW (progEmit prog) (runtimeNameW prog x)
+  else
+    missLP
+      prog
+      "unbound variable '\{x}' (not a local, global value, constructor, or known function) [in \{progBinding prog}]"
+
+-- A constant of the runtime.  A Char is its codepoint; an Int has 63 bits, whose bounds
+-- are written as text because their neighbours are past what the compiler itself computes
+-- in.
+runtimeConstantW : Prog -> String -> List String
+runtimeConstantW _ "charMinBound" = ["i32.const 0", "ref.i31"]
+runtimeConstantW _ "charMaxBound" = ["i32.const 1114111", "ref.i31"]
+runtimeConstantW _ "pi" = ["f64.const 3.141592653589793", "struct.new $float"]
+runtimeConstantW _ "e" = ["f64.const 2.718281828459045", "struct.new $float"]
+runtimeConstantW prog "intMaxBound" =
+  ["i64.const 4611686018427387903", boxIntW prog]
+runtimeConstantW prog "intMinBound" =
+  ["i64.const -4611686018427387904", boxIntW prog]
+runtimeConstantW prog name = missLP prog "wasm: unknown constant '\{name}'"
+
+-- an extern as a value: a closure whose code makes the call from its argument array
+emitExternEtaClosure : Prog -> String -> List String
+emitExternEtaClosure prog name =
+  let arity = match omLookup name (progEmit prog).externFacts
+    Some fact => match fact.callableShape
+      Some shape => shape.loweredCoreArity
+      None => panic ("internal error: missing-extern-abi: " ++ name)
+    None => panic ("internal error: missing-extern-requirement: " ++ name)
+  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WExternEta name 0)
+  noteFuncRef prog lamName
+  addLiftedNamed
+    prog
+    lamName
+    (codeShapeW arity)
+    (emitExternEtaDefine prog lamName name arity)
+  wConstClos prog lamName arity
+
+-- The scratch locals of an array or byte-block call at depth 0
+-- (`wasm_emit_extern_arrays.mdk`), which are all a wrapper of one declares.
+arrayEtaScratchLocals : List String
+arrayEtaScratchLocals = [
+  "(local \{syntheticLocalName WN.W7Aexi 0} i32)",
+  "(local \{syntheticLocalName WN.W7Aexn 0} i32)",
+  "(local \{syntheticLocalName WN.W7Aexarr 0} (ref null $arr))",
+  "(local \{syntheticLocalName WN.W7Aexlst 0} (ref eq))",
+  "(local \{syntheticLocalName WN.W7Aexf 0} (ref eq))",
+  "(local \{syntheticLocalName WN.W7Aexv 0} (ref eq))",
+  "(local \{syntheticLocalName WN.W7Aexbits 0} i64)",
+  "(local \{syntheticLocalName WN.W7Raarr 0} (ref null $arr))",
+]
+
+emitExternEtaDefine : Prog -> String -> String -> Int -> List String
+emitExternEtaDefine outer lamName symbol arity =
+  let prog = progInFn outer
+  let params = synthParams arity
+  let name = runtimeNameW prog symbol
+  let family = optionOr WasmLeaf (externFamilyW (progEmit prog) name)
+  let call =
+    emitExternCallW
+      prog
+      (syntheticEnv params 0 envEmpty)
+      0
+      noDeclLoc
+      family
+      name
+      (map (p => CVar p AGlobal) params)
+  let arrayScratch = match family
+    WasmArray => arrayEtaScratchLocals
+    WasmByteBlock => arrayEtaScratchLocals
+    _ => scratchLocalDecls prog
+  let localLines = codeParamLocalsW arity ++ arrayScratch
+  [codeHeadW lamName arity]
+    ++ map ("  " ++ _) localLines
+    ++ indent (codeParamLoadsW arity ++ call ++ ["return"])
+    ++ ["  )"]
+
+-- a constructor with fields as a value: a closure that builds the cell
+emitCtorEtaClosure : Prog -> String -> List String
+emitCtorEtaClosure prog ctor =
+  let arity = ctorArity prog ctor
+  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WCtorEta ctor 0)
+  noteFuncRef prog lamName
+  addLiftedNamed
+    prog
+    lamName
+    (codeShapeW arity)
+    (emitCtorEtaDefine prog lamName ctor arity)
+  wConstClos prog lamName arity
+
+emitCtorEtaDefine : Prog -> String -> String -> Int -> List String
+emitCtorEtaDefine prog lamName ctor arity =
+  let params = synthParams arity
+  let argVars = map (p => CVar p AGlobal) params
+  let body =
+    emitCtorConstruct prog (syntheticEnv params 0 envEmpty) 0 ctor argVars
+  let localLines = codeParamLocalsW arity
+  [codeHeadW lamName arity]
+    ++ map ("  " ++ _) localLines
+    ++ indent (codeParamLoadsW arity ++ body ++ ["return"])
+    ++ ["  )"]
+
+-- A primitive operator applied: the type its operands were stamped with, and its place.
+data BinopW = BinopW {
+  op : String,
+  l : CExpr,
+  r : CExpr,
+  tag : String,
+  loc : Loc,
+}
+
+siteOfW : Prog -> BinopW -> Int
+siteOfW prog b = sitePackedW (progEmit prog) b.loc
+
+emitBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitBinRef prog env d b
+  -- the operands' type is not known here: the runtime looks at the left one's shape
+  | b.op == "++" =
+    emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ [rtCallW prog "mdk_append" 2]
+  | b.op == "::" =
+    ["i32.const 0"]
+      ++ emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ ["struct.new $C_Cons"]
+  | isCmpOp b.op && not (rawProgramW prog) =
+    compareI32W prog env d b ++ ["ref.i31"]
+  | otherwise = boxedBinW prog env d b
+
+boxedBinW : Prog -> Env -> Int -> BinopW -> List String
+boxedBinW prog env d b = match binBranchW prog env b.op b.l b.r b.tag
+  "u64" => emitU64BinRef prog env d b
+  "i64" => emitI64BinRef prog env d b
+  "float" => emitFloatBinRef prog env d b
+  branch if startsWith "value-" branch =>
+    emitRefExpr prog env d b.l
+      ++ emitRefExpr prog env d b.r
+      ++ [rtCallW prog ("mdk_value_" ++ valueArithName b.op) 2]
+  _ => emitIntBinRef prog env d b
+
+-- A comparison in a ref-mode program, as an i32 0 or 1.
+compareI32W : Prog -> Env -> Int -> BinopW -> List String
+compareI32W prog env d b = match binBranchW prog env b.op b.l b.r b.tag
+  "u64" => both (e => emitRefExpr prog env d e ++ unboxU64W) ++ [wasmU64Op b.op]
+  "i64" =>
+    both (e => emitRefExpr prog env d e ++ unboxI64W) ++ [wasmBinOp64 prog b.op]
+  "float" => both (emitFloatRawW prog env d) ++ [wasmFloatCmp b.op]
+  "string" =>
+    let code = both (e => emitRefExpr prog env d e ++ ["ref.cast (ref $str)"])
+    match b.op
+      "==" => code ++ [rtCallW prog "mdk_str_eq" 2]
+      "/=" => code ++ [rtCallW prog "mdk_str_eq" 2, "i32.eqz"]
+      op =>
+        code ++ [rtCallW prog "mdk_str_cmp" 2, "i32.const 0", wasmBinOp32 op]
+  "compare" => emitValueCmpW prog env d "" b
+  "compare-number" => emitValueCmpW prog env d "_num" b
+  _ => both (emitIntRawW prog env d) ++ [wasmBinOp64 prog b.op]
+  where
+    both operand =
+      let l = operand b.l
+      l ++ operand b.r
+
+-- An `Int` operator, or a fixed-width one of at most 32 bits, over i64s: an Int past
+-- 2^30 is boxed, so no i32 holds every one.  `+ - * /` of `Int` go through a checked
+-- operator, which stops the program where the result is no Int; a fixed-width result is
+-- brought back into its range instead (`fixedWidthWrapW`).
+emitIntBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitIntBinRef prog env d b =
+  let raw = rawProgramW prog
+  let box = if raw then [] else [boxIntW prog]
+  let site = siteOfW prog b
+  let li = emitIntRawW prog env d b.l
+  let ri = emitIntRawW prog env d b.r
+
+  let fixed = isTaggedFixedHead b.tag
+  let instrs =
+    if intOpCanOverflow b.op && not fixed then
+      intChkCall prog b.op site
+    else if raw && fixed && intOpCanOverflow b.op then
+      wasmBinOp64 prog b.op :: normInt64
+    else
+      [wasmBinOp64 prog b.op]
+  let wrap = fixedWidthWrapW b.tag b.op
+  if isDivisionW b.op && safeDivisorW b.r then
+    li ++ ri ++ [wasmBinOp64 prog b.op] ++ wrap ++ box
+  else if isDivisionW b.op then
+    let divisor =
+      if raw then syntheticLocalName WN.WScalarDivr 0 else divrLocal prog d
+    li
+      ++ ri
+      ++ emitDivZeroGuard (progEmit prog) b.op divisor site
+      ++ instrs
+      ++ wrap
+      ++ box
+  else if isCmpOp b.op then
+    li ++ ri ++ [wasmBinOp64 prog b.op, "i64.extend_i32_u"]
+  else
+    li ++ ri ++ instrs ++ wrap ++ box
+
+isDivisionW : String -> Bool
+isDivisionW op = op == "/" || op == "%"
+
+-- `U64` arithmetic, unsigned over the boxed i64s; `+ - *` wrap as i64s do.
+emitU64BinRef : Prog -> Env -> Int -> BinopW -> List String
+emitU64BinRef prog env d b =
+  let li = emitRefExpr prog env d b.l ++ unboxU64W
+  let ri = emitRefExpr prog env d b.r ++ unboxU64W
+  li ++ ri ++ wideDivGuardW prog d b ++ [wasmU64Op b.op, "struct.new $u64"]
+
+-- `I64` arithmetic.  `/` is a runtime function, since `i64.div_s` traps on
+-- `minBound / -1`; `i64.rem_s` answers 0 there.
+emitI64BinRef : Prog -> Env -> Int -> BinopW -> List String
+emitI64BinRef prog env d b =
+  let li = emitRefExpr prog env d b.l ++ unboxI64W
+  let ri = emitRefExpr prog env d b.r ++ unboxI64W
+  let instr =
+    if b.op == "/" then rtCallW prog "mdk_i64_div" 2 else wasmBinOp64 prog b.op
+  li ++ ri ++ wideDivGuardW prog d b ++ [instr, "struct.new $i64"]
+
+wideDivGuardW : Prog -> Int -> BinopW -> List String
+wideDivGuardW prog d b =
+  if isDivisionW b.op then
+    emitDivZeroGuard (progEmit prog) b.op (divrLocal prog d) (siteOfW prog b)
+  else
+    []
+
+-- [value], and after it the location [site] holds.
+locatedOperand : Prog -> Env -> Int -> CExpr -> CExpr -> List String
+locatedOperand prog env d (CLit (LInt 0)) value = emitRefExpr prog env d value
+locatedOperand prog env d site value = match siteLiteralLoc site
+  Some loc =>
+    emitRefExpr prog env d value
+      ++ siteLocInstrs (progEmit prog) (sitePackedW (progEmit prog) loc)
+  None => trapOperands prog d (emitIntRawW prog env d site) (emitRefExpr
+    prog
+    env
+    d
+    value) [
+    rtCallW prog "mdk_write_err_loc" 1,
+  ]
+
+-- A comparison whose operands state no scalar type, through the runtime's
+-- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the
+-- number-only `$mdk_value_*_num` ([suffix]).  Ordering has one helper an operator
+-- and not a three-way result, which cannot say that NaN is unordered.
+emitValueCmpW : Prog -> Env -> Int -> String -> BinopW -> List String
+emitValueCmpW prog env d suffix b =
+  let operands = emitRefExpr prog env d b.l ++ emitRefExpr prog env d b.r
+  -- each helper answers with a boxed Bool
+  let helper =
+    name => [
+      rtCallW prog "mdk_value_\{name}\{suffix}" 2,
+      "ref.cast (ref i31)",
+      "i31.get_u",
+    ]
+  match b.op
+    "==" => operands ++ helper "eq"
+    "/=" => operands ++ helper "eq" ++ ["i32.eqz"]
+    op => operands ++ helper (valueRelName op)
+
+-- Float arithmetic; Wasm has no remainder of f64s, so `%` is a runtime function.
+emitFloatBinRef : Prog -> Env -> Int -> BinopW -> List String
+emitFloatBinRef prog env d b =
+  let l = emitFloatRawW prog env d b.l
+  let r = emitFloatRawW prog env d b.r
+  let instr =
+    if b.op == "%" then rtCallW prog "mdk_float_rem" 2 else wasmFloatArith b.op
+  l ++ r ++ [instr, "struct.new $float"]
+
+envBindGroups : List CBind -> Env -> Env
+envBindGroups = WD.envBindGroups
+
+emitUnRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  String ->
+  Loc ->
+  List String
+emitUnRef prog env d "-" x tag loc =
+  if not (rawProgramW prog) && cexprIsFloat prog env (CUnOp "-" x tag loc) then
+    emitFloatRawW prog env d x ++ ["f64.neg", "struct.new $float"]
+  else
+    -- checked: the least Int has no negation
+    emitIntRawW prog env d x
+      ++ intChkNegCall prog (sitePackedW (progEmit prog) loc)
+      ++ (if rawProgramW prog then [] else [boxIntW prog])
+emitUnRef prog _ _ op _ _ _ =
+  gapLP
+    prog
+    "\{if rawProgramW prog then "scalar-mode" else "ref-mode"}: unsupported unary op '\{op}'"
+-- A `let` of a pattern, which the typechecker proved to match: [e1] goes to a scratch
+-- local one past those it uses itself, and the names are read out of that.
+emitDestructureLet : Prog -> Env -> Int -> Pat -> CExpr -> (List String, Env)
+emitDestructureLet prog env d pat e1 =
+  let de = maxIndexAt e1 d + 1
+  let sv = scratchLocal prog WN.WScratch de
+  let rhs = emitRefExpr prog env d e1 ++ ["local.set " ++ sv]
+  let (binds, env2) = bindPatRef prog env pat ["local.get " ++ sv]
+  (rhs ++ binds, env2)
+
+-- a `let`'s instructions, and the scope after it
+emitLetBindingW : Prog ->
+  Env ->
+  Int ->
+  Bool ->
+  Pat ->
+  CExpr ->
+  (List String, Env)
+emitLetBindingW prog env d False (PVar x _ bid) e1 =
+  let rhs = emitRefExpr prog env d e1
+  mintLocalW prog x bid
+  let env2 = envBind x bid env
+  (rhs ++ ["local.set " ++ localTargetW prog env2 x], env2)
+emitLetBindingW prog env d False PWild e1 =
+  (emitRefExpr prog env d e1 ++ ["drop"], env)
+emitLetBindingW prog env d False pat e1 =
+  if rawProgramW prog then
+    (
+      gapLP prog "scalar-mode: only non-recursive `let x = e` / `let _ = e`",
+      env,
+    )
+  else
+    emitDestructureLet prog env d pat e1
+emitLetBindingW prog env _ True (PVar x _ bid) (CLam pats body) =
+  if rawProgramW prog then
+    (
+      gapLP prog "scalar-mode: only non-recursive `let x = e` / `let _ = e`",
+      env,
+    )
+  else
+    emitSelfRecLocalBind prog env x bid pats body
+emitLetBindingW prog env _ _ _ _ = (
+  gapLP prog (if rawProgramW prog then
+    "scalar-mode: only non-recursive `let x = e` / `let _ = e`"
+  else
+    "ref-mode: recursive non-function `let` binding (value knot)"),
+  env,
+)
+
+emitBlockRef : Prog -> Env -> Int -> List CStmt -> WasmValue
+emitBlockRef prog env0 d xs0 = go env0 xs0
+  where
+    go env [CSExpr ex] = emitValueW prog env d ex
+    go env ((CSExpr ex) :: rest) =
+      let prefix = emitRefExpr prog env d ex ++ ["drop"]
+      prependValueW prefix (go env rest)
+    go env ((CSLet recF pat ex) :: rest) =
+      let (prefix, env2) = emitBlockBindingW prog env d recF pat ex
+      prependValueW prefix (go env2 rest)
+    go env ((CSAssign x ex) :: rest) =
+      let prefix =
+        emitRefExpr prog env d ex ++ ["local.set " ++ localTargetW prog env x]
+      prependValueW prefix (go env rest)
+    go env [] = emitValueW prog env d (CLit LUnit)
+
+emitBlockBindingW : Prog ->
+  Env ->
+  Int ->
+  Bool ->
+  Pat ->
+  CExpr ->
+  (List String, Env)
+emitBlockBindingW prog env d _ pat ex = match (pat, ex)
+  (PVar x _ bid, CLam pats body) =>
+    if rawProgramW prog then
+      emitLetBindingW prog env d False pat ex
+    else
+      emitSelfRecLocalBind prog env x bid pats body
+  _ => emitLetBindingW prog env d False pat ex
+
+emitDirectRawCallW : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  List CExpr ->
+  Bool ->
+  List String
+emitDirectRawCallW prog env d (CVar f _) args tail =
+  if progFnMemberW prog f then
+    flatMap (a => emitRefExpr prog env d a) args
+      ++ [
+        callFnW
+          prog
+          (if tail then CallTailW else CallValueW)
+          (userFnW f)
+          (listLen args),
+      ]
+  else
+    gapLP
+      prog
+      ("scalar-mode: application of non-top-level head '"
+        ++ f
+        ++ "' (closures/HOFs are W4)")
+emitDirectRawCallW prog _ _ _ _ _ =
+  gapLP
+    prog
+    "scalar-mode: application of a non-variable head (closures/HOFs are W4)"
+
+-- An application whose value is wanted here.  A known function given exactly its
+-- arguments is called; a constructor builds its cell; anything else is a closure value
+-- applied to what it is given.
+emitAppRef : Prog -> Env -> Int -> CExpr -> List String
+emitAppRef prog env d app =
+  let (hd, args, mode) = appParts app
+  if rawProgramW prog then
+    emitDirectRawCallW prog env d hd args False
+  else match hd
+    CVar f0 _ =>
+      let f = canonFn prog f0
+      if isRuntimeBoundHead f0 then match fileBoundW app
+        Some (_, body, kind) if kind == execBoundKind =>
+          emitRefExpr prog env d body
+        Some (g, body, mode) =>
+          fileBoundEnterW prog env d g mode True
+            ++ ["drop"]
+            ++ emitRefExpr prog env d body
+            ++ [rtCallW prog "mdk_file_bound_exit" 0]
+        None => missLP prog "wasm: a file bound requires a grant and a thunk"
+      else if isFallthroughSentinel f0 || hasFamilyW prog f0 "fallthrough" then
+        ftSentinelInstrs f0
+      else if envHas f0 env then
+        -- first, since a local name hides a constructor, function or extern of the same
+        -- spelling
+        emitIndirectApp prog env d hd args CallValueW
+      else if isCtor prog f then
+        emitCtorApp prog env d f args
+      else if f0 == siteSentinelName then
+        emitSiteLiteralW prog args
+      else if f0 == intNumTestName then
+        emitIntNumTestW prog env args
+      else if hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref" then
+        emitRefBoxNew prog env d args
+      else if isRefSetW prog f0 then
+        emitRefBoxSet prog env d args
+      else if isFfiExternW prog f then
+        emitFfiAppW prog env d hd f args CallValueW
+      else match externFamilyW (progEmit prog) (runtimeNameW prog f0)
+        Some family =>
+          emitExternCallW
+            prog
+            env
+            d
+            (appSourceLoc app)
+            family
+            (runtimeNameW prog f0)
+            args
+        _ =>
+          if progFnMemberW prog f && isExactCall mode then
+            let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+            argInstrs ++ [callFnW prog CallValueW (userFnW f) (listLen args)]
+          else
+            emitIndirectApp prog env d hd args CallValueW
+    CMethod name ev => emitMethodRef prog env d name ev args mode CallValueW
+    CDict name routes => emitDictRef prog env d name routes args mode CallValueW
+    _ => emitIndirectApp prog env d hd args CallValueW
+
+-- Whether the dictionary of the method occurrence in the arguments is
+-- `Num Int`'s: its header is that instance key's tag.
+emitIntNumTestW : Prog -> Env -> List CExpr -> List String
+emitIntNumTestW prog env [CMethod _ ev] =
+  routeWitnesses prog env [ev.meDispatch]
+    ++ [
+      "ref.cast (ref $dict)",
+      "struct.get $dict 0",
+      "i32.const " ++ intToString (dictTag intNumKey),
+      "i32.eq",
+      "ref.i31",
+    ]
+emitIntNumTestW prog _ _ =
+  missLP prog "wasm: a Num Int test takes one method occurrence"
+
+-- An extern of [family] lowered in line, called at [loc].
+emitExternCallW : Prog ->
+  Env ->
+  Int ->
+  Loc ->
+  WasmFamily ->
+  String ->
+  List CExpr ->
+  List String
+emitExternCallW prog env d loc family name args0 = match (name, args0)
+  -- writes are unbuffered, so nothing is left to do but evaluate the operand, a Unit
+  ("flushStdout", [operand]) => emitRefExpr prog env d operand
+  ("indexErrorAtSite", [site, index]) =>
+    indexTrapW prog (locatedOperand prog env d site index)
+  ("panicAt", [site, msg]) =>
+    locatedOperand prog env d site msg ++ messageTrapW prog EPanic
+  ("sliceError", [lo, hi]) => emitSliceErrorW prog env d loc lo hi
+  _ => match externCallW prog d loc family name
+    Some (ExternCallW operands rest) =>
+      let pushed = emitOperandsW prog env d name operands args0
+      pushed ++ rest ()
+    None => gapLP prog "wasm: unsupported extern '\{name}'"
+
+externCallW : Prog -> Int -> Loc -> WasmFamily -> String -> Option ExternCallW
+externCallW prog _ loc WasmStr name = stringExternW prog loc name
+externCallW prog d _ WasmArray name = arrayExternW prog d name
+externCallW prog d _ WasmByteBlock name = byteBlockExternW prog d name
+externCallW prog _ loc _ name = match scalarExternW prog name
+  None => hostExternW prog loc name
+  call => call
+
+emitOperandsW : Prog ->
+  Env ->
+  Int ->
+  String ->
+  List OperandW ->
+  List CExpr ->
+  List String
+emitOperandsW prog env d name = go
+  where
+    go ((Constant instrs) :: operands) args = instrs ++ go operands args
+    go (operand :: operands) (arg :: args) =
+      let pushed = emitOperandW prog env d operand arg
+      pushed ++ go operands args
+    go [] [] = []
+    go _ _ = missLP prog "wasm: \{name} is given a wrong number of arguments"
+
+emitOperandW : Prog -> Env -> Int -> OperandW -> CExpr -> List String
+emitOperandW prog env d (Converted instrs) arg =
+  emitRefExpr prog env d arg ++ instrs
+emitOperandW prog env d AsInt arg = emitIntRawW prog env d arg
+emitOperandW prog env d AsI32 arg =
+  i32OrW [rtCallW prog "mdk_int_i32" 1] (emitRefExpr prog env d arg)
+emitOperandW prog env d AsLowI32 arg =
+  emitIntRawW prog env d arg ++ ["i32.wrap_i64"]
+emitOperandW prog env d AsIndex arg = emitIndexW prog env d arg
+emitOperandW prog env d AsFloat arg = emitFloatRawW prog env d arg
+emitOperandW prog env d Discarded arg = emitRefExpr prog env d arg ++ ["drop"]
+emitOperandW _ _ _ (Constant instrs) _ = instrs
+
+emitSliceErrorW : Prog -> Env -> Int -> Loc -> CExpr -> CExpr -> List String
+emitSliceErrorW prog env d loc lo hi =
+  let emit = progEmit prog
+  let writeInt = [unboxIntW prog, rtCallW prog "mdk_write_err_int" 1]
+  trapOperands
+      prog
+      d
+      (emitRefExpr prog env d lo)
+      (emitRefExpr prog env d hi)
+      (siteLocInstrs emit (sitePackedW emit loc)
+        ++ wasmTrapBytes emit "runtime error [\{ESliceOob}]: slice ["
+        ++ writeInt
+        ++ flatMap (trapWordInstr emit) (textWords (strBytesW "..")))
+    ++ [unboxIntW prog]
+    ++ ["i64.const 1", "i64.add"]
+    ++ [rtCallW prog "mdk_write_err_int" 1]
+    ++ trapWordInstr emit (charCode ']')
+    ++ wasmTrapBytes emit " out of bounds\n"
+    ++ ["unreachable"]
+
+-- A trap-site literal: a file and its range, packed as the runtime reads them.
+emitSiteLiteralW : Prog -> List CExpr -> List String
+emitSiteLiteralW prog [CLit (LString f), CLit (LInt line), CLit (LInt col), CLit (LInt endLine), CLit (LInt endCol)] =
+  emitLitRef
+    prog
+    (LInt (sitePackedW (progEmit prog) (Loc f line col endLine endCol)))
+emitSiteLiteralW prog _ =
+  missLP
+    prog
+    "wasm: a trap-site literal takes a file and four range coordinates"
+
+-- `Ref x`: a fresh one-field mutable `$refbox`.
+emitRefBoxNew : Prog -> Env -> Int -> List CExpr -> List String
+emitRefBoxNew prog env d [x] =
+  emitRefExpr prog env d x ++ ["struct.new $refbox"]
+emitRefBoxNew prog _env _d _ =
+  missLP prog "wasm Ref: Ref takes exactly one argument"
+
+-- `setRef r v`, whose value is `()`
+emitRefBoxSet : Prog -> Env -> Int -> List CExpr -> List String
+emitRefBoxSet prog env d [r, v] =
+  emitRefExpr prog env d r
+    ++ ["ref.cast (ref $refbox)"]
+    ++ emitRefExpr prog env d v
+    ++ ["struct.set $refbox 0", "i32.const 0", "ref.i31"]
+emitRefBoxSet prog _env _d _ =
+  missLP prog "wasm Ref: setRef takes exactly two arguments"
+
+-- A constructor applied: its cell where it has all its fields, else its closure applied
+-- to those it has.
+emitCtorApp : Prog -> Env -> Int -> String -> List CExpr -> List String
+emitCtorApp prog env d ctor args =
+  if listLen args == ctorArity prog ctor then
+    emitCtorConstruct prog env d ctor args
+  else
+    emitCtorEtaClosure prog ctor
+      ++ flatMap (a => emitRefExpr prog env d a) args
+      ++ applyW prog CallValueW (listLen args)
+
+-- A closure value applied.  How many arguments it takes is read from the closure, so
+-- fewer, as many and more are one call (`applyW`).
+emitIndirectApp : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitIndirectApp prog env d hd args end =
+  emitRefExpr prog env d hd
+    ++ flatMap (a => emitRefExpr prog env d a) args
+    ++ (match hd
+      CVar x _ => applyLocalW prog env x end (listLen args)
+      _ => applyW prog end (listLen args))
+
+-- Apply the value [head] computes to [args], each of which is evaluated before
+-- [head]'s instructions run: the head is a method or a constrained function with no
+-- value parameter, so its body is what the application enters.
+emitLateHeadApp : Prog ->
+  Env ->
+  Int ->
+  List String ->
+  List CExpr ->
+  CallEndW ->
+  List String
+emitLateHeadApp prog env d head args end =
+  let argsL = scratchLocal prog WN.W7Oargs d
+  emitArgsArray prog env d args
+    ++ ["local.set " ++ argsL]
+    ++ head
+    ++ [
+      "local.get " ++ argsL,
+      "ref.as_non_null",
+      applyPackedW prog end (listLen args),
+    ]
+
+-- the arguments as an array, for a call of the general apply
+emitArgsArray : Prog -> Env -> Int -> List CExpr -> List String
+emitArgsArray prog env d args =
+  let n = listLen args
+  let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+  argInstrs ++ ["array.new_fixed $argarr " ++ intToString n]
+
+-- An expression as the function's result.  A call in tail position replaces this frame
+-- (`return_call`), so a loop written as one runs in constant stack; anything else
+-- leaves its value and returns.
+--
+-- In a function emitted as a loop, or a member of a dispatch group, the leaves are the
+-- loop's: only the forms that have a tail of their own are walked as usual.
+export
+emitRefTail : Prog -> Env -> CExpr -> List String
+emitRefTail prog env e = match (progFnCtx prog).trmc
+  WTrmcOn self sarity pslots ctorSet _ loopLbl exitLbl =>
+    if isWTrmcWrapper e then
+      emitRefTailWrap prog env e
+    else
+      emitWasmTrmcLeaf prog env self sarity pslots ctorSet loopLbl exitLbl e
+  WTrmcOff => match (progFnCtx prog).disp
+    WDispOn root loopLbl rootArity members entries =>
+      if isWDispWrapper e then
+        emitRefTailWrap prog env e
+      else
+        emitWDispLeaf prog env root loopLbl rootArity members entries e
+    WDispOff => emitRefTailWrap prog env e
+
+-- A leaf of a dispatch group's member.  Cells consed onto a call of a member are built
+-- and linked, and the member is called; a call of a member alone is just called, the
+-- destination untouched; any other value closes the destination.
+emitWDispLeaf : Prog ->
+  Env ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  List String ->
+  CExpr ->
+  List String
+emitWDispLeaf prog env root loopLbl _rootArity members entries (e@(CBinPrim "::" _ _ _ _)) =
+  match wDispSpineParts prog (f => contains f members) e
+    Some (heads, f, routes, args) =>
+      emitWDispSpineCons
+        prog
+        env
+        root
+        (wDispEdgeTarget root loopLbl entries f)
+        heads
+        routes
+        args
+    None =>
+      -- the plan found no member in it, so it is the end of the list
+      emitWDispBase prog env root members e
+emitWDispLeaf prog env root loopLbl rootArity members entries other =
+  match flattenApp other []
+    (CVar f0 _, _) if isFallthroughSentinel f0 => ftSentinelInstrs f0
+    _ => match dispCallee (canonFn prog) other
+      Some (f, routes, args) =>
+        -- past the root's wrapper, which would start a new list
+        if f == root && dispSaturates rootArity routes args then
+          emitWDispEdge prog env loopLbl routes args
+        else
+          emitWDispTailOrBase prog env root members entries f routes args other
+      None => emitWDispBase prog env root members other
+
+-- the call of the member emitted as [target] (`wDispEdgeTarget`)
+emitWDispEdge : Prog -> Env -> String -> List Route -> List CExpr -> List String
+emitWDispEdge prog env target routes args =
+  routeWitnesses prog env routes
+    ++ flatMap (a => emitRefExpr prog env 0 a) args
+    ++ [callFnW prog CallTailW target (listLen routes + listLen args)]
+
+-- A leaf that calls [f].  An exact call of a member hands it the destination, past an
+-- entry's wrapper; any other value closes it.
+emitWDispTailOrBase : Prog ->
+  Env ->
+  String ->
+  List String ->
+  List String ->
+  String ->
+  List Route ->
+  List CExpr ->
+  CExpr ->
+  List String
+emitWDispTailOrBase prog env root members entries f routes args e =
+  match appParts e
+    (_, _, mode) =>
+      if contains f members && isExactCall mode then
+        if contains f entries then
+          emitWDispEdge prog env (wDispLoopName f) routes args
+        else
+          emitAppTail prog env e
+      else
+        emitWDispBase prog env root members e
+
+-- the tail of each form that has one, and any other expression's value returned
+emitRefTailWrap : Prog -> Env -> CExpr -> List String
+emitRefTailWrap prog env (CIf c t f) =
+  let ci = emitCondW prog env 0 c
+  let ti = emitRefTail prog env t
+  let fi = emitRefTail prog env f
+  ci ++ ["if"] ++ indent ti ++ ["else"] ++ indent fi ++ ["end", "unreachable"]
+emitRefTailWrap prog env (CLet recF pat e1 e2) =
+  let (prefix, env2) = emitLetBindingW prog env 0 recF pat e1
+  prefix ++ emitRefTail prog env2 e2
+emitRefTailWrap prog env (node@(CLetGroup binds body)) =
+  valueLines
+    (refOnlyValueW prog node (() =>
+      emitLetGroupWith
+        prog
+        env
+        0
+        (env2 b => emitRefTail prog env2 b)
+        binds
+        body))
+emitRefTailWrap prog env (CBlock stmts) = emitBlockTail prog env stmts
+emitRefTailWrap prog env (node@(CDecision scrut arms tree)) =
+  valueLines
+    (refOnlyValueW prog node (() => emitDecisionTail prog env scrut arms tree))
+emitRefTailWrap prog env (app@(CApp _ _ _)) = emitAppTail prog env app
+-- a fall-through is a jump, and nothing may follow it
+emitRefTailWrap prog env (e@(CVar x _)) =
+  if not (rawProgramW prog) && isFallthroughSentinel x then
+    ftSentinelInstrs x
+  else
+    emitRefExpr prog env 0 e ++ ["return"]
+emitRefTailWrap prog env other = emitRefExpr prog env 0 other ++ ["return"]
+
+-- A leaf of a function emitted as a loop: a cell to link, a call of itself, or the value
+-- that ends the list.
+emitWasmTrmcLeaf : Prog ->
+  Env ->
+  SelfRef ->
+  Int ->
+  List String ->
+  List (String, Int) ->
+  String ->
+  String ->
+  CExpr ->
+  List String
+emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
+  if isCtorTail (c => isCtor prog c) (c => ctorArity prog c) self arity e then
+    -- `h :: t` builds the list's cell, a constructor the program calls `Cons` its own;
+    -- all the leaves of one function build one type
+    emitWasmTrmcCtor
+      prog
+      env
+      pslots
+      ctorSet
+      (ctorTailIsCons e)
+      (ctorTailName e)
+      loopLbl
+      (ctorTailLeadFields e)
+      (consTailArgs e)
+  else if isSelfSatApp self arity e then
+    emitWasmTrmcTailCall prog env pslots loopLbl e
+  else if selfFree self e then
+    emitWasmTrmcBase prog env exitLbl e
+  else
+    [missOr prog "a self-call is left inside the loop that replaces it" "0"]
+
+-- A leaf that conses: the cell with a placeholder for the recursive field, linked as the
+-- last cell's tail or as the head, then the self-call's arguments in the parameters and
+-- a jump back.  The last cell may be of another constructor (`wTrmcLinkParent`).
+emitWasmTrmcCtor : Prog ->
+  Env ->
+  List String ->
+  List (String, Int) ->
+  Bool ->
+  String ->
+  String ->
+  List CExpr ->
+  List CExpr ->
+  List String
+emitWasmTrmcCtor prog env pslots ctorSet isBuiltinList ctorName loopLbl leadFields args =
+  let cellStruct = trmcCellStruct isBuiltinList ctorName
+  let tag =
+    ["i32.const " ++ intToString (trmcCellOrdinal isBuiltinList prog ctorName)]
+  let leadInstrs = flatMap (a => emitRefExpr prog env 0 a) leadFields
+  -- written over before the list is read
+  let placeholder = ["i32.const 1", "ref.i31"]
+  let buildCell =
+    tag
+      ++ leadInstrs
+      ++ placeholder
+      ++ ["struct.new $" ++ typeNameW prog cellStruct]
+  let stashNew = buildCell ++ ["local.set " ++ wTrmcTempL 0]
+  let cellVal = ["local.get " ++ wTrmcTempL 0, "ref.as_non_null"]
+  let linkSet = wTrmcLinkParent prog isBuiltinList ctorSet cellVal
+  let linkSeed = [
+    "local.get " ++ wTrmcTempL 0,
+    "local.set " ++ wTrmcHeadL,
+    "i32.const 0",
+    "local.set " ++ wTrmcFirstL,
+  ]
+  let linkInstrs =
+    ["local.get " ++ wTrmcFirstL, "if"]
+      ++ indent linkSeed
+      ++ ["else"]
+      ++ indent linkSet
+      ++ ["end"]
+  let advance =
+    ["local.get " ++ wTrmcTempL 0, "local.set " ++ wTrmcDestL]
+      ++ wTrmcRecordDctor ctorSet ctorName
+  -- All of them before the first parameter is written, since one may read a parameter.
+  -- The leading parameters that are dictionaries do not change, and get no argument.
+  let argTemps = wTrmcEmitArgsToTemps prog env args 1
+  let storeSlots =
+    wTrmcStoreSlots (drop (listLen pslots - listLen args) pslots) args 1
+  stashNew
+    ++ linkInstrs
+    ++ advance
+    ++ argTemps
+    ++ storeSlots
+    ++ ["br " ++ loopLbl]
+
+-- a self-call that adds no cell: the arguments in the parameters and a jump back
+emitWasmTrmcTailCall : Prog ->
+  Env ->
+  List String ->
+  String ->
+  CExpr ->
+  List String
+emitWasmTrmcTailCall prog env pslots loopLbl e =
+  let (_, args) = flattenApp e []
+  let argTemps = wTrmcEmitArgsToTemps prog env args 0
+  let storeSlots =
+    wTrmcStoreSlots (drop (listLen pslots - listLen args) pslots) args 0
+  argTemps ++ storeSlots ++ ["br " ++ loopLbl]
+
+-- the value that ends the list: the last cell's tail, or the whole result where there is
+-- no cell
+emitWasmTrmcBase : Prog -> Env -> String -> CExpr -> List String
+emitWasmTrmcBase prog env exitLbl e =
+  let valInstrs = emitRefExpr prog env 0 e
+  match (progFnCtx prog).trmc
+    WTrmcOn _ _ _ ctorSet isBuiltinList _ _ =>
+      let storeBranch = wTrmcLinkParent prog isBuiltinList ctorSet valInstrs
+      let seedBranch = valInstrs ++ ["local.set " ++ wTrmcHeadL]
+      ["local.get " ++ wTrmcFirstL, "if"]
+        ++ indent seedBranch
+        ++ ["else"]
+        ++ indent storeBranch
+        ++ ["end", "br " ++ exitLbl]
+    WTrmcOff => valInstrs ++ ["return"]
+
+-- each argument into its temporary, the first into number [base]
+wTrmcEmitArgsToTemps : Prog -> Env -> List CExpr -> Int -> List String
+wTrmcEmitArgsToTemps prog env args base = wTrmcArgsGo prog env args base 0
+
+wTrmcArgsGo : Prog -> Env -> List CExpr -> Int -> Int -> List String
+wTrmcArgsGo prog env xs0 base k0 = go xs0 k0
+  where
+    go [] _ = []
+    go (a :: rest) k =
+      emitRefExpr prog env 0 a
+        ++ ["local.set " ++ wTrmcTempL (base + k)]
+        ++ go rest (k + 1)
+
+-- Cells consed onto a call of a member: each is built in order and linked as the last
+-- one's tail, then the member is called.
+emitWDispSpineCons : Prog ->
+  Env ->
+  String ->
+  String ->
+  List CExpr ->
+  List Route ->
+  List CExpr ->
+  List String
+emitWDispSpineCons prog env root target heads routes args =
+  flatMap (h => emitWDispCell prog env root h) heads
+    ++ emitWDispEdge prog env target routes args
+
+-- one of those cells: built, linked, and now the last
+emitWDispCell : Prog -> Env -> String -> CExpr -> List String
+emitWDispCell prog env root head =
+  let cellStruct = "C_Cons"
+  -- the list's own cell, whatever the program calls `Cons`
+  let tag = ["i32.const " ++ intToString (syntheticCtorOrdinal "Cons")]
+  let headInstrs = emitRefExpr prog env 0 head
+  let placeholder = ["i32.const 1", "ref.i31"]
+  let buildCell =
+    tag
+      ++ headInstrs
+      ++ placeholder
+      ++ ["struct.new $" ++ typeNameW prog cellStruct]
+  let stashNew = buildCell ++ ["local.set " ++ wTrmcTempL 0]
+  let linkSeed = [
+    "local.get " ++ wTrmcTempL 0,
+    globalW prog "global.set" (wDispHeadL root),
+    "i32.const 0",
+    globalW prog "global.set" (wDispFirstL root),
+  ]
+  let linkSet = [
+    globalW prog "global.get" (wDispDestL root),
+    "ref.cast (ref $" ++ typeNameW prog cellStruct ++ ")",
+    "local.get " ++ wTrmcTempL 0,
+    "ref.as_non_null",
+    "struct.set $" ++ typeNameW prog cellStruct ++ " 2",
+  ]
+  let linkInstrs =
+    [globalW prog "global.get" (wDispFirstL root), "if"]
+      ++ indent linkSeed
+      ++ ["else"]
+      ++ indent linkSet
+      ++ ["end"]
+  let advance = [
+    "local.get " ++ wTrmcTempL 0,
+    globalW prog "global.set" (wDispDestL root),
+  ]
+  stashNew ++ linkInstrs ++ advance
+
+-- the value that ends a dispatch group's list: the last cell's tail, or the whole result
+-- where there is no cell
+emitWDispBase : Prog -> Env -> String -> List String -> CExpr -> List String
+emitWDispBase prog env root members e =
+  if dispIsBaseLeaf
+    (canonFn prog)
+    (progFnMemberW prog)
+    (fnParamCountW prog)
+    members
+    e then
+    closeWDispDest prog env root e
+  else
+    [missOr prog "a group call is left inside the loop that replaces it" "0"]
+
+closeWDispDest : Prog -> Env -> String -> CExpr -> List String
+closeWDispDest prog env root e =
+  let valInstrs = emitRefExpr prog env 0 e
+  let cellStruct = "C_Cons"
+  let storeBranch =
+    [
+        globalW prog "global.get" (wDispDestL root),
+        "ref.cast (ref $" ++ typeNameW prog cellStruct ++ ")",
+      ]
+      ++ valInstrs
+      ++ ["struct.set $" ++ typeNameW prog cellStruct ++ " 2"]
+  let seedBranch = valInstrs ++ [globalW prog "global.set" (wDispHeadL root)]
+  [globalW prog "global.get" (wDispFirstL root), "if"]
+    ++ indent seedBranch
+    ++ ["else"]
+    ++ indent storeBranch
+    ++ ["end"]
+    ++ [
+      globalW prog "global.get" (wDispHeadL root),
+      "ref.as_non_null",
+      "return",
+    ]
+
+-- A tail-position application.  A file bound and a fall-through sentinel are
+-- control, not calls, and keep their own lowering.  An application the lowering
+-- flagged as the tail call (`isTailCall`) replaces this function's frame
+-- (`emitTailCallW`); any other is computed and returned.
+emitAppTail : Prog -> Env -> CExpr -> List String
+emitAppTail prog env app =
+  let (hd, args, _) = appParts app
+  if rawProgramW prog then
+    if isTailCall app then
+      emitDirectRawCallW prog env 0 hd args True
+    else
+      emitAppRef prog env 0 app ++ ["return"]
+  else match hd
+    CVar f0 _ =>
+      if isRuntimeBoundHead f0 then match fileBoundW app
+        Some (_, body, kind) if kind == execBoundKind =>
+          emitRefTail prog env body
+        Some (g, body, mode) =>
+          let pushed =
+            emitRefExpr prog env 0 body
+              ++ [rtCallW prog "mdk_file_bound_exit" 0, "return"]
+          fileBoundEnterW prog env 0 g mode False
+            ++ ["if"]
+            ++ indent pushed
+            ++ ["else"]
+            ++ indent (emitRefTail prog env body)
+            ++ ["end", "unreachable"]
+        None => missLP prog "wasm: a file bound requires a grant and a thunk"
+      else if isFallthroughSentinel f0 || hasFamilyW prog f0 "fallthrough" then
+        ftSentinelInstrs f0
+      else
+        emitFlaggedAppW prog env app
+    _ => emitFlaggedAppW prog env app
+
+emitFlaggedAppW : Prog -> Env -> CExpr -> List String
+emitFlaggedAppW prog env app =
+  if isTailCall app then
+    emitTailCallW prog env app
+  else
+    emitAppRef prog env 0 app ++ ["return"]
+
+-- The call `emitAppRef` would make, in place of this function's frame.  A constructor,
+-- `Ref`, `setRef` and an extern compute a value and return it.
+emitTailCallW : Prog -> Env -> CExpr -> List String
+emitTailCallW prog env app =
+  let (hd, args, mode) = appParts app
+  match hd
+    CVar f0 _ =>
+      let f = canonFn prog f0
+      if envHas f0 env then
+        -- first, as in `emitAppRef`
+
+        emitIndirectApp prog env 0 hd args CallTailW
+      else if isCtor prog f then
+        emitRefExpr prog env 0 app ++ ["return"]
+      else if isFfiExternW prog f then
+        emitFfiAppW prog env 0 hd f args CallTailW
+      else if f0 == siteSentinelName
+        || hasFamilyW prog f0 "ref" && runtimeNameW prog f0 == "Ref"
+        || isRefSetW prog f0
+        || isSome (externFamilyW (progEmit prog) (runtimeNameW prog f0)) then
+        emitAppRef prog env 0 app ++ ["return"]
+      else if progFnMemberW prog f && isExactCall mode then
+        flatMap (a => emitRefExpr prog env 0 a) args
+          ++ callOrJumpW prog CallTailW (userFnW f) (listLen args)
+      else
+        emitIndirectApp prog env 0 hd args CallTailW
+    CMethod name ev => emitMethodRef prog env 0 name ev args mode CallTailW
+    CDict name routes => emitDictRef prog env 0 name routes args mode CallTailW
+    _ => emitIndirectApp prog env 0 hd args CallTailW
+
+emitBlockTail : Prog -> Env -> List CStmt -> List String
+emitBlockTail prog env0 ss0 = go env0 ss0
+  where
+    go env [CSExpr ex] = emitRefTail prog env ex
+    go env ((CSExpr ex) :: rest) =
+      emitRefExpr prog env 0 ex ++ ["drop"] ++ go env rest
+    go env ((CSLet recF pat ex) :: rest) =
+      let (prefix, env2) = emitBlockBindingW prog env 0 recF pat ex
+      prefix ++ go env2 rest
+    go env ((CSAssign x ex) :: rest) =
+      emitRefExpr prog env 0 ex
+        ++ ["local.set " ++ localTargetW prog env x]
+        ++ go env rest
+    go env [] = emitRefTail prog env (CLit LUnit)
+
+-- A lambda as a closure: a lifted function that takes the closure and its arguments, and
+-- the values of the enclosing names its body reads, in a fixed order.
+emitClosure : Prog -> Env -> List Pat -> CExpr -> List String
+emitClosure prog env pats body =
+  let n = freshLamId (progEmit prog)
+  let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WLambda "" n)
+  let boundVars = flatMap patBinders pats
+  let captured =
+    filterList (c => envHas c env) (dedup (freeVars boundVars body))
+  noteFuncRef prog lamName
+  addLifted
+    prog
+    lamName
+    (codeShapeW (listLen pats))
+    (emitLamDefine prog lamName pats captured (envRestrict captured env) body)
+  -- one that captures nothing is a constant
+  match captured
+    [] => wConstClos prog lamName (listLen pats)
+    _ =>
+      ["i32.const " ++ intToString (listLen pats)]
+        ++ map (c => "local.get $" ++ gname c) captured
+        ++ closNewW prog lamName (listLen pats) (listLen captured)
+
+-- The lifted function: the captures out of the closure and the parameters into their
+-- locals, then the body.
+emitLamDefine : Prog ->
+  String ->
+  List Pat ->
+  List String ->
+  Env ->
+  CExpr ->
+  List String
+emitLamDefine outer lamName pats captured capEnv body =
+  -- a function of its own: it is in no loop and no dispatch group its place is in
+  let prog = progInFn outer
+  let arity = listLen pats
+  let synthPs = synthWParams arity
+  let capPrologue = flatMap (capLoadAt arity) (indexed captured)
+  let missLabel = labelName WN.WClause 0
+  let (paramTests, paramBinds, bodyEnv) =
+    clausePatCodeEnv prog capEnv pats synthPs missLabel
+  let patBoundVars = flatMap patBinders pats
+  let bodyLocals =
+    filterList
+      (notIn (captured ++ patBoundVars))
+      (dedup (collectExprLocals body))
+  let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
+  let localLines =
+    selfLocal
+      ++ map (l => localDeclRef l) (captured ++ patBoundVars ++ bodyLocals)
+      ++ codeParamLocalsW arity
+  let bodyLines = emitRefTail prog bodyEnv body
+  -- the tests of a pattern that can miss come before its bindings
+  let paramsAndBody =
+    if isEmpty paramTests then
+      paramBinds ++ bodyLines
+    else
+      ["block " ++ missLabel]
+        ++ indent (paramTests ++ paramBinds ++ bodyLines)
+        ++ ["end"]
+        ++ wasmNonexhTrap (progEmit prog) 0
+  let scratch = scratchLocalDecls prog
+  [codeHeadW lamName arity]
+    ++ map ("  " ++ _) (localLines ++ scratch)
+    ++ indent (setup ++ capPrologue ++ codeParamLoadsW arity ++ paramsAndBody)
+    ++ ["  )"]
+
+-- The local functions of a `where` or `let` group, lifted to functions of the module.
+-- `backend/wasm_let_groups.mdk` decides what each closure holds:
+--   * what the member itself reads, siblings included, and not what another member reads,
+--     so a group's text grows with its references;
+--   * the members are built one reference cycle at a time, after the cycles they read.  A
+--     sibling of the same cycle that has no closure yet is a null in the captures, filled
+--     once the cycle's closures exist (`$argarr` is mutable, `$clos` is not);
+--   * a member that reads itself takes the closure it was called through;
+--   * a cycle that captures nothing but constant closures is constant too: each member is
+--     a global (`wConstClos`), and a sibling that reads it loads the global.
+--
+-- A binding without parameters is a value, evaluated into its local before the closures
+-- that may capture it.  One that names a sibling function is refused here;
+-- `ir/let_group.mdk` puts such a value in a group inside the function's.
+
+-- a function bound by a `let` statement, as a group of one
+emitSelfRecLocalBind : Prog ->
+  Env ->
+  String ->
+  BinderId ->
+  List Pat ->
+  CExpr ->
+  (List String, Env)
+emitSelfRecLocalBind prog env x bid pats body =
+  let gid = freshLamId (progEmit prog)
+  bindLgFunctions prog env gid [CBind x [CClause pats body] noDeclLoc bid]
+
+-- A let-group: its members, then `body` emitted by `emitBody` with every member
+-- bound (the let-group contract).
+emitLetGroupWith : Prog ->
+  Env ->
+  Int ->
+  (Env -> CExpr -> List String) ->
+  List CBind ->
+  CExpr ->
+  List String
+emitLetGroupWith prog env d emitBody binds body =
+  let gid = freshLamId (progEmit prog)
+  let (valBinds, fnBinds) = partition isValue binds
+  let names = omFromNames (map bindName fnBinds) omEmpty
+  if anyList (x => omHasKey x names) (flatMap freeVarsOfBind valBinds) then
+    gapLP
+      prog
+      "wasm W9: unsupported let-group — a VALUE binding's right-hand side calls a sibling FUNCTION of the same group; the value must be computed before the group's closures are built (peer of the native emitter's knot-tying restriction)"
+  else
+    let valInit = emitLgValBinds prog env d valBinds
+    let (fnInit, scope) =
+      bindLgFunctions prog (envBindGroups valBinds env) gid fnBinds
+    valInit ++ fnInit ++ emitBody scope body
+
+-- Lift the functions of group [gid] and bind each one's closure to its local, in
+-- the scope returned.
+bindLgFunctions : Prog -> Env -> Int -> List CBind -> (List String, Env)
+bindLgFunctions prog env gid binds =
+  let cycles =
+    planLgCycles
+      (x => envHas x env)
+      (map (b => (b, dedup (freeVarsOfBind b))) binds)
+  let bound =
+    fold
+      (scope (CBind name clauses _ bid) =>
+        WD.envBindFunction
+          name
+          bid
+          (symNameW (lgSymbol gid name))
+          (clauseArityOf clauses)
+          scope)
+      env
+      binds
+  forEachU
+    (cycle => forEachU (emitLgLifted prog gid bound) cycle.members)
+    cycles
+  (flatMap (installLgCycle prog gid) cycles, bound)
+
+-- Build the closures of one cycle, each into its member's local.
+installLgCycle : Prog -> Int -> LgCycle -> List String
+installLgCycle prog gid cycle =
+  if cycle.constant then
+    flatMap
+      (m => constLgClosure prog gid (bindName m.bind) (lgArity m))
+      cycle.members
+  else
+    flatMap (buildLgClosure prog gid) cycle.members
+      ++ flatMap fillLgSlots cycle.members
+
+-- a constant member's closure, read from its global into the member's local
+constLgClosure : Prog -> Int -> String -> Int -> List String
+constLgClosure prog gid name arity =
+  wConstClos prog (lgSymbol gid name) arity ++ ["local.set $" ++ gname name]
+
+-- one member's closure, a null in each slot whose sibling has no closure yet
+buildLgClosure : Prog -> Int -> LgMember -> List String
+buildLgClosure prog gid m =
+  let name = bindName m.bind
+  ["i32.const " ++ intToString (lgArity m)]
+    ++ map
+      (c => if c.late then "ref.null eq" else "local.get $" ++ gname c.name)
+      m.captures
+    ++ closNewW prog (lgSymbol gid name) (lgArity m) (listLen m.captures)
+    ++ ["local.set $" ++ gname name]
+
+-- the null slots of [m]'s closure, filled now that every sibling has one
+fillLgSlots : LgMember -> List String
+fillLgSlots m =
+  flatMap
+    ((i, c) =>
+      if c.late then
+        [
+          "local.get $" ++ gname (bindName m.bind),
+          "ref.cast (ref $clos)",
+          "struct.get $clos $env",
+          "i32.const " ++ intToString i,
+          "local.get $" ++ gname c.name,
+          "array.set $argarr",
+        ]
+      else
+        [])
+    (indexed m.captures)
+
+lgSymbol : Int -> String -> String
+lgSymbol gid name = "$" ++ WN.wasmName (WN.WGenerated WN.WGroup name gid)
+
+-- the group's values in order, each in scope for the next
+emitLgValBinds : Prog -> Env -> Int -> List CBind -> List String
+emitLgValBinds prog env0 d xs0 = go env0 xs0
+  where
+    go _ [] = []
+    go env ((CBind name [CClause [] rhs] _ bid) :: rest) =
+      emitRefExpr prog env d rhs
+        ++ ["local.set $" ++ gname name]
+        ++ go (envBind name bid env) rest
+    go env (_ :: rest) = go env rest
+
+-- The function of one member: its captures, itself and the constant siblings it reads
+-- into their locals, then its parameters and clauses.
+emitLgLifted : Prog -> Int -> Env -> LgMember -> Unit
+emitLgLifted prog gid groupEnv m =
+  let (CBind name clauses bindLoc _) = m.bind
+  let lamName = lgSymbol gid name
+  noteFuncRef prog lamName
+  let arity = lgArity m
+  let captured = map (c => c.name) m.captures
+  let siblings = (if m.readsSelf then [name] else []) ++ map fst m.constants
+  -- by position: a parameter's own name may be a capture's or a sibling's too
+  let params = synthWParams arity
+  let memberProg =
+    prog
+      |> progForBinding
+        ("lg:" ++ name)
+        bindLoc
+        (sitePackedW (progEmit prog) bindLoc)
+      |> progWithSelfLoop (symNameW lamName) params True
+  let capPrologue = flatMap (capLoadAt arity) (indexed captured)
+  let selfPrologue =
+    if m.readsSelf then
+      [
+        "local.get \{syntheticLocalName WN.WAbiSelf 0}",
+        "local.set $" ++ gname name,
+      ]
+    else
+      []
+  let constPrologue =
+    flatMap ((x, xArity) => constLgClosure prog gid x xArity) m.constants
+  let bodyLines =
+    emitClausesW
+      memberProg
+      (envRestrict (captured ++ siblings) groupEnv)
+      params
+      clauses
+  let boundLocals = dedup (clauseLocals clauses)
+  let bodyLocals = filterList (notIn (captured ++ siblings)) boundLocals
+  let closed = capPrologue ++ selfPrologue ++ constPrologue
+  -- a body that binds the name of a capture or a sibling again overwrites its local,
+  -- which every turn of the loop then loads anew
+  let rebinds = anyList (x => contains x (captured ++ siblings)) boundLocals
+  let (selfLocal, setup) = selfClosureW arity (not (isEmpty captured))
+  let localLines =
+    selfLocal
+      ++ map (n => "(local $" ++ gname n ++ " (ref eq))") siblings
+      ++ codeParamLocalsW arity
+      ++ map localDeclRef (captured ++ bodyLocals)
+      ++ scratchLocalDecls memberProg
+  let def =
+    [codeHeadW lamName arity]
+      ++ map ("  " ++ _) localLines
+      ++ indent
+        (setup
+          ++ codeParamLoadsW arity
+          ++ (if rebinds then
+            selfLoopBodyW memberProg (closed ++ bodyLines)
+          else
+            closed ++ selfLoopBodyW memberProg bodyLines))
+      ++ ["  )"]
+  addLifted prog lamName (codeShapeW arity) def
+
+lgArity : LgMember -> Int
+lgArity m = clauseArityOf (lgClauses m.bind)
+
+lgClauses : CBind -> List CClause
+lgClauses (CBind _ clauses _ _) = clauses
+
+-- the names the clauses of a let-group binding read and do not bind
+freeVarsOfBind : CBind -> List String
+freeVarsOfBind b = freeVarsClauses omEmpty (lgClauses b)
+
+-- A constructor with all its fields: a struct of its ordinal and them, or the ordinal
+-- alone, as an i31, where it has none.  Ordinals count within a type, and a match only
+-- meets values of one.
+emitCtorConstruct : Prog -> Env -> Int -> String -> List CExpr -> List String
+emitCtorConstruct prog env d ctor args =
+  let arity = ctorArity prog ctor
+  if arity == 0 then
+    ["i32.const " ++ intToString (ctorOrdinal prog ctor), "ref.i31"]
+  else
+    let tagField = ["i32.const " ++ intToString (ctorOrdinal prog ctor)]
+    let argInstrs = flatMap (a => emitRefExpr prog env d a) args
+    tagField
+      ++ argInstrs
+      ++ ["struct.new $" ++ typeNameW prog (ctorStructName ctor)]
+
+-- a tuple, laid out as the one constructor of its type
+emitTupleRef : Prog -> Env -> Int -> List CExpr -> List String
+emitTupleRef prog env d es =
+  let n = listLen es
+  let argInstrs = flatMap (a => emitRefExpr prog env d a) es
+  ["i32.const 0"]
+    ++ argInstrs
+    ++ ["struct.new $" ++ typeNameW prog (ctorStructName (tupleCtorName n))]
+
+-- A list: the ordinal and value of each cell in order, the list's own `Nil`, and as many
+-- `struct.new`s.  Written so and not by recursion over the tail, which would copy the
+-- text once an element.
+emitListRef : Prog -> Env -> Int -> List CExpr -> List String
+emitListRef prog env d es =
+  let prefixes = flatMap (x => ["i32.const 0"] ++ emitRefExpr prog env d x) es
+  let nilTerm =
+    ["i32.const " ++ intToString (syntheticCtorOrdinal "Nil"), "ref.i31"]
+  let closers = replicate (listLen es) "struct.new $C_Cons"
+  prefixes ++ nilTerm ++ closers
+
+-- a range as a list, built from its last element
+emitRangeListRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
+-- As i64s: an Int past 2^30 is boxed, and `hi + 1` at the greatest Int is 2^62, which an
+-- i64 holds.
+emitRangeListRef prog env d lo hi incl =
+  let loI = emitIntRawW prog env d lo
+  let hiI = emitIntRawW prog env d hi
+  let accL = scratchLocal prog WN.W7Rlacc d
+  let iL = scratchLocal prog WN.W7Rli d
+  let loL = scratchLocal prog WN.W7Rllo d
+  let adj = if incl then ["i64.const 1", "i64.add"] else []
+  loI
+    ++ hiI
+    ++ adj
+    ++ ["local.set " ++ iL, "local.set " ++ loL]
+    ++ ["i32.const 1", "ref.i31", "local.set " ++ accL]
+    ++ [
+      "local.get " ++ iL,
+      "local.get " ++ loL,
+      "i64.sub",
+      "i64.const 1",
+      "i64.sub",
+      "local.set " ++ iL,
+    ]
+    ++ [
+      "block " ++ labelName WN.WLabelRld d,
+      "loop " ++ labelName WN.WLabelRll d,
+    ]
+    ++ [
+      "local.get " ++ iL,
+      "i64.const 0",
+      "i64.lt_s",
+      "br_if " ++ labelName WN.WLabelRld d,
+    ]
+    ++ ["i32.const 0"]
+    ++ ["local.get " ++ loL, "local.get " ++ iL, "i64.add", boxIntW prog]
+    ++ ["local.get " ++ accL]
+    ++ ["struct.new $C_Cons", "local.set " ++ accL]
+    ++ ["local.get " ++ iL, "i64.const 1", "i64.sub", "local.set " ++ iL]
+    ++ ["br " ++ labelName WN.WLabelRll d, "end", "end"]
+    ++ ["local.get " ++ accL]
+
+emitArrayCreateRef : Prog -> Env -> Int -> List CExpr -> List String
+emitArrayCreateRef prog env d es =
+  let n = listLen es
+  if n <= newFixedMax then
+    flatMap (a => emitRefExpr prog env d a) es
+      ++ ["array.new_fixed $arr " ++ intToString n]
+  else
+    let arrL = scratchLocal prog WN.W7Raarr d
+    let copyPart at part =
+      let m = intToString (listLen part)
+      [
+          "local.get " ++ arrL,
+          "ref.as_non_null",
+          "i32.const " ++ intToString at,
+        ]
+        ++ flatMap (a => emitRefExpr prog env (d + 1) a) part
+        ++ [
+          "array.new_fixed $arr " ++ m,
+          "i32.const 0",
+          "i32.const " ++ m,
+          "array.copy $arr $arr",
+        ]
+    [
+        "i32.const 0",
+        "ref.i31",
+        "i32.const " ++ intToString n,
+        "array.new $arr",
+        "local.set " ++ arrL,
+      ]
+      ++ flatMap
+        ((i, part) => copyPart (i * newFixedMax) part)
+        (indexed (chunks newFixedMax es))
+      ++ ["local.get " ++ arrL, "ref.as_non_null"]
+
+-- the most operands an engine takes for one `array.new_fixed` (the JS API's limit)
+newFixedMax : Int
+newFixedMax = 10000
+
+-- a range as an array, filled by a loop
+emitRangeArrayRef : Prog -> Env -> Int -> CExpr -> CExpr -> Bool -> List String
+emitRangeArrayRef prog env d lo hi incl =
+  let loI = emitIntRawW prog env d lo
+  let hiI = emitIntRawW prog env d hi
+  let arrL = scratchLocal prog WN.W7Raarr d
+  let iL = scratchLocal prog WN.W7Rai d
+  let loL = scratchLocal prog WN.W7Ralo d
+  let cntL = scratchLocal prog WN.W7Racnt d
+  -- as in `emitRangeListRef`; the index is an i32, which is what `array.set` takes
+  let adj = if incl then ["i64.const 1", "i64.add"] else []
+  loI
+    ++ hiI
+    ++ adj
+    ++ ["local.set " ++ cntL, "local.set " ++ loL]
+    ++ [
+      "local.get " ++ cntL,
+      "local.get " ++ loL,
+      "i64.sub",
+      "local.set " ++ cntL,
+    ]
+    -- an empty range has no elements
+    ++ [
+      "local.get " ++ cntL,
+      "i64.const 0",
+      "i64.lt_s",
+      "if",
+      "i64.const 0",
+      "local.set " ++ cntL,
+      "end",
+    ]
+    -- a count past an i32 is the greatest one, whose allocation fails, and not a small one
+    ++ [
+      "local.get " ++ cntL,
+      "i64.const 2147483647",
+      "i64.gt_s",
+      "if",
+      "i64.const 2147483647",
+      "local.set " ++ cntL,
+      "end",
+    ]
+    ++ [
+      "i32.const 0",
+      "ref.i31",
+      "local.get " ++ cntL,
+      "i32.wrap_i64",
+      "array.new $arr",
+      "local.set " ++ arrL,
+    ]
+    ++ ["i32.const 0", "local.set " ++ iL]
+    ++ [
+      "block " ++ labelName WN.WLabelRad d,
+      "loop " ++ labelName WN.WLabelRal d,
+    ]
+    ++ [
+      "local.get " ++ iL,
+      "i64.extend_i32_u",
+      "local.get " ++ cntL,
+      "i64.ge_s",
+      "br_if " ++ labelName WN.WLabelRad d,
+    ]
+    ++ ["local.get " ++ arrL, "ref.as_non_null", "local.get " ++ iL]
+    ++ [
+      "local.get " ++ loL,
+      "local.get " ++ iL,
+      "i64.extend_i32_u",
+      "i64.add",
+      boxIntW prog,
+    ]
+    ++ ["array.set $arr"]
+    ++ ["local.get " ++ iL, "i32.const 1", "i32.add", "local.set " ++ iL]
+    ++ ["br " ++ labelName WN.WLabelRal d, "end", "end"]
+    ++ ["local.get " ++ arrL, "ref.as_non_null"]
+
+-- a record, whose fields the lowering put in declared order
+emitRecordRef : Prog -> Env -> Int -> String -> List CField -> List String
+emitRecordRef prog env d name fields =
+  let tagField = ["i32.const " ++ intToString (ctorOrdinal prog name)]
+  let argInstrs = flatMap (f => emitRefExpr prog env d (cFieldExpr f)) fields
+  tagField
+    ++ argInstrs
+    ++ ["struct.new $" ++ typeNameW prog (ctorStructName name)]
+
+-- A field, by the index the lowering stamped.  The label `value` without an index reads a
+-- `Ref`.  The stamp names one constructor of the record's type and the value may be of
+-- another: a field they all have is read through the type's root struct
+-- (`fieldReadStruct`).
+emitFieldAccessRef : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  String ->
+  String ->
+  Int ->
+  List String
+emitFieldAccessRef prog env d ex label recName ord =
+  if label == "value" && ord < 0 then
+    emitRefExpr prog env d ex
+      ++ ["ref.cast (ref $refbox)", "struct.get $refbox 0"]
+  else if ord >= 0 then
+    let struct = typeNameW prog (fieldReadStruct prog recName ord)
+    emitRefExpr prog env d ex
+      ++ [
+        "ref.cast (ref $\{struct})",
+        "struct.get $\{struct} \{intToString (ord + 1)}",
+      ]
+  else
+    missLP
+      prog
+      ("ref-mode: CFieldAccess on unknown field '"
+        ++ label
+        ++ "' (no record ctor in the field-order table)")
+
+-- `{ base | f = v }`
+emitRecordUpdateRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  List CField ->
+  List String
+emitRecordUpdateRef prog env d recName base fields =
+  emitUpdateCopy prog env d recName base fields
+
+-- `Con { base | f = v }`
+emitVariantUpdateRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  List CField ->
+  List String
+emitVariantUpdateRef prog env d con base fields =
+  emitUpdateCopy prog env d con base fields
+
+-- A copy of the cell [base] with some fields replaced.  The base stays in a scratch local
+-- while the new values are computed, so they are emitted a depth further in: an update
+-- inside one of them keeps its own base elsewhere.
+emitUpdateCopy : Prog ->
+  Env ->
+  Int ->
+  String ->
+  CExpr ->
+  List CField ->
+  List String
+emitUpdateCopy prog env d ctor base fields =
+  let bL = scratchLocal prog WN.W7Rub d
+  let baseI =
+    emitRefExpr prog env d base
+      ++ [
+        "ref.cast (ref $" ++ typeNameW prog (ctorStructName ctor) ++ ")",
+        "local.set " ++ bL,
+      ]
+  let tagField = ["i32.const " ++ intToString (ctorOrdinal prog ctor)]
+  baseI
+    ++ tagField
+    ++ flatMap
+      (idx => oneUpdateField prog env d ctor bL fields idx)
+      (range 0 (ctorArity prog ctor))
+    ++ ["struct.new $" ++ typeNameW prog (ctorStructName ctor)]
+
+oneUpdateField : Prog ->
+  Env ->
+  Int ->
+  String ->
+  String ->
+  List CField ->
+  Int ->
+  List String
+oneUpdateField prog env d ctor bL fields idx = match findUpdateExpr idx fields
+  Some ex => emitRefExpr prog env (d + 1) ex
+  None => [
+    "local.get " ++ bL,
+    "ref.cast (ref $" ++ typeNameW prog (ctorStructName ctor) ++ ")",
+    "struct.get $\{typeNameW prog (ctorStructName ctor)} \{intToString (idx + 1)}",
+  ]
+
+findUpdateExpr : Int -> List CField -> Option CExpr
+findUpdateExpr _ [] = None
+findUpdateExpr idx ((CField _ o ex) :: rest) =
+  if o == idx then Some ex else findUpdateExpr idx rest
+
+-- ── matches ─────────────────────────────────────────────────────────────────
+
+-- A match being emitted: the instructions that push its scrutinee, its arms, and the
+-- block an arm leaves with its value; None in tail position, where an arm returns it.
+data MatchW = MatchW {
+  prog : Prog,
+  env : Env,
+  root : List String,
+  arms : List CArm,
+  exit : Option String,
+}
+
+-- A match as a value.  The scrutinee is kept in the scratch local of depth [d], and what
+-- the match emits is at [d + 1], so a match inside it has locals and labels of its own.
+emitDecisionRef : Prog ->
+  Env ->
+  Int ->
+  CExpr ->
+  List CArm ->
+  CTree ->
+  List String
+emitDecisionRef prog env d scrut arms tree =
+  let st = emitRefExpr prog env d scrut
+  let scrutL = scratchLocal prog WN.WScratch d
+  let label = labelName WN.WDecision d
+  let shared = orArms ("$or" ++ intToString (d + 1)) arms tree
+  let m = MatchW {
+    prog = progWithOrBlocks shared prog,
+    env = env,
+    root = ["local.get " ++ scrutL],
+    arms = arms,
+    exit = Some label,
+  }
+  let treeCode = emitTreeW m (d + 1) [m.root] tree
+  let body =
+    withOrBodies
+      ["br " ++ label]
+      (a => emitRefExpr prog (orBodyEnv env a) (d + 1) a.oaBody)
+      treeCode
+      shared
+  st
+    ++ ["local.set " ++ scrutL]
+    ++ ["block " ++ label ++ " (result (ref eq))"]
+    ++ indent body
+    ++ ["end"]
+
+-- A match in tail position, whose arms are in tail position too: each leaves the
+-- function, so there is no block for a value.
+emitDecisionTail : Prog -> Env -> CExpr -> List CArm -> CTree -> List String
+emitDecisionTail prog env scrut arms tree =
+  let st = emitRefExpr prog env 0 scrut
+  let scrutL = scratchLocal prog WN.WScratch 0
+  let shared = orArms "$ort" arms tree
+  let m = MatchW {
+    prog = progWithOrBlocks shared prog,
+    env = env,
+    root = ["local.get " ++ scrutL],
+    arms = arms,
+    exit = None,
+  }
+  let treeCode = emitTreeW m 1 [m.root] tree
+  st
+    ++ ["local.set " ++ scrutL]
+    ++ withOrBodies
+      ["unreachable"]
+      (a => emitRefTail prog (orBodyEnv env a) a.oaBody)
+      treeCode
+      shared
+
+-- The decision tree over the columns [occs], each the instructions that push it.  No
+-- path falls off its end: a leaf leaves the match and a failure traps.
+emitTreeW : MatchW -> Int -> List (List String) -> CTree -> List String
+emitTreeW m d = go
+  where
+    go _ (CTFail fs) = wasmFailTrap (progEmit m.prog) fs
+    go _ (CTLeaf i) = emitLeafW m d i
+    go occs (CTGuard i fail) = emitGuardArmW m d occs i fail
+    go occs (CTDrop sub) = go (drop 1 occs) sub
+    go occs (CTSwitch branches dft) = emitSwitchW m d occs branches dft
+
+-- a leaf: the arm's pattern matched again to bind its names, then its body
+emitLeafW : MatchW -> Int -> Int -> List String
+emitLeafW m d i = match leafArm m.prog m.arms i
+  Some (pat, _, body, share) =>
+    let (binds, env) = bindPatRef m.prog m.env pat m.root
+    binds ++ armExitW m env d body share
+  None => missLP m.prog "ref-mode: decision arm index out of range"
+
+-- a matched arm's body and the way out, or the branch to the block that holds the body
+armExitW : MatchW -> Env -> Int -> CExpr -> Option OrArm -> List String
+armExitW _ _ _ _ (Some shared) = orBlockExit shared
+armExitW m env d body None = match m.exit
+  Some label => emitRefExpr m.prog env d body ++ ["br " ++ label]
+  None => emitRefTail m.prog env body
+
+-- A guarded arm, in a block that a failed guard leaves for the [fail] subtree.  The
+-- pattern is tested here and not only bound, because the tree treats a range as a
+-- wildcard.  The guards are emitted at [d], above the locals [fail] reads.
+emitGuardArmW : MatchW ->
+  Int ->
+  List (List String) ->
+  Int ->
+  CTree ->
+  List String
+emitGuardArmW m d occs i fail = match leafArm m.prog m.arms i
+  Some (pat, guards, body, share) =>
+    let family = match m.exit
+      Some _ => WN.WGuardValue
+      None => WN.WGuardTail
+    let label = labelName family d
+    let (tests, binds, patEnv) = patTestBind m.prog pat m.root label m.env
+    let (guardCode, env) = emitGuardChainRef m.prog patEnv d label guards
+    let armCode =
+      ["block " ++ label]
+        ++ indent (tests ++ binds ++ guardCode ++ armExitW m env d body share)
+        ++ ["end"]
+    armCode ++ emitTreeW m d occs fail
+  None => missLP m.prog "ref-mode: guarded arm index out of range"
+
+-- An arm's guards, each leaving [label] where it fails, and the scope they end with: the
+-- names a `p <- e` binds are seen by the guards after it and by the body.
+--
+-- `patTestBind` reads what it matches once a test and once a name, so the value of a
+-- `p <- e` goes to a local first.  One local serves the whole function: it is read at
+-- once, after any guard inside [e] is done with it.
+emitGuardChainRef : Prog ->
+  Env ->
+  Int ->
+  String ->
+  List CGuard ->
+  (List String, Env)
+emitGuardChainRef prog env0 d label = go env0
+  where
+    go env [] = ([], env)
+    go env ((CGBool g) :: rest) =
+      let check = emitCondW prog env d g ++ ["i32.eqz", "br_if " ++ label]
+      let (more, env2) = go env rest
+      (check ++ more, env2)
+    go env ((CGBind p ex) :: rest) =
+      let sv = scratchLocal prog WN.WGuard 0
+      let rhs = emitRefExpr prog env d ex ++ ["local.set " ++ sv]
+      let (tests, binds, env2) =
+        patTestBind prog p ["local.get " ++ sv] label env
+      let (more, env3) = go env2 rest
+      (rhs ++ tests ++ binds ++ more, env3)
+
+-- a switch on the first column, whose heads are all of one kind
+emitSwitchW : MatchW ->
+  Int ->
+  List (List String) ->
+  List CTBranch ->
+  CTree ->
+  List String
+emitSwitchW m d [] _ dft = emitTreeW m d [] dft
+emitSwitchW m d (_ :: rest) [] dft = emitTreeW m d rest dft
+emitSwitchW m d (foc :: rest) (branches@((CTBranch (HLit _) _) :: _)) dft =
+  emitLitSwitchW m d foc rest branches dft
+emitSwitchW m d (_ :: rest) ((CTBranch HUnit sub) :: _) _ =
+  emitTreeW m d rest sub
+emitSwitchW m d (foc :: rest) (branches@((CTBranch h _) :: _)) dft =
+  match conHeadInfo h
+    Some _ => emitConSwitchW m d foc rest branches dft
+    None =>
+      gapLP
+        m.prog
+        "ref-mode: unsupported switch head (constructor / int-literal / unit only)"
+
+-- A switch on a constructor: a block for each ordinal that has a branch, and a jump
+-- table over all of them that sends the others to the default.  For branches at the
+-- ordinals i < … < j:
+--
+--   block $swd
+--     block $sw_i … block $sw_j
+--       <ordinal>  br_table <a label for each ordinal> $swd
+--     end           ;; $sw_j: ordinal j
+--     <branch j>
+--     …
+--     end           ;; $sw_i: ordinal i
+--     <branch i>
+--   end             ;; $swd
+--   <default>
+--
+-- Up to `ctorTestMax` branches are a test each instead of a table, where the last of a
+-- type's constructors needs none; the branch of its only constructor needs no default.
+emitConSwitchW : MatchW ->
+  Int ->
+  List String ->
+  List (List String) ->
+  List CTBranch ->
+  CTree ->
+  List String
+emitConSwitchW m d foc rest branches dft =
+  let ty = switchTypeName m.prog branches
+  let nOrd = typeCtorCount m.prog ty
+  let sv = scratchLocal m.prog WN.WScratch d
+  let svRead = ["local.get " ++ sv]
+  let slots = conSwitchSlots (branchOrdMapW m.prog branches) nOrd
+  let slotBody (_, CTBranch h sub) =
+    emitTreeW m (d + 1) (switchFieldOccs m.prog svRead h ++ rest) sub
+  let family = match m.exit
+    Some _ => WN.WSwitch
+    None => WN.WSwitchTail
+  let tower = match conSwitchOpen m.prog family svRead ty d nOrd slots
+    None => flatMap slotBody slots
+    Some open =>
+      open
+        ++ conSwitchBodies (map slotBody slots)
+        ++ emitTreeW m (d + 1) rest dft
+  foc ++ ["local.set " ++ sv] ++ tower
+
+-- A switch on a literal: a chain of tests.  The `if` answers nothing, since its arms
+-- leave the match; the `unreachable` after it says so to the validator, which takes the
+-- end of an `if` without a result as reached.
+--
+-- [depth] is the chain's own indentation: a test's text is padded once, and not again
+-- for each test above it (`indentBy`).
+emitLitSwitchW : MatchW ->
+  Int ->
+  List String ->
+  List (List String) ->
+  List CTBranch ->
+  CTree ->
+  List String
+emitLitSwitchW m d foc rest branches0 dft = go branches0 0
+  where
+    go [] depth = indentBy depth (emitTreeW m d rest dft)
+    go ((CTBranch (HLit lit) sub) :: more) depth =
+      indentBy depth (litTestW m.prog foc lit ++ ["if"])
+        ++ indentBy (depth + 1) (emitTreeW m d rest sub)
+        ++ indentBy depth ["else"]
+        ++ go more (depth + 1)
+        ++ indentBy depth ["end", "unreachable"]
+    go _ _ = gapLP m.prog "ref-mode: unexpected literal switch head"
+
+-- whether the value [foc] pushes is the literal, as an i32
+litTestW : Prog -> List String -> Lit -> List String
+litTestW prog foc (LInt k) =
+  -- as i64: an Int past 2^30 is boxed, and is no i32 constant
+  foc ++ [unboxIntW prog, "i64.const " ++ intToString k, "i64.eq"]
+litTestW _ foc (LChar c) =
+  foc
+    ++ [
+      "ref.cast (ref i31)",
+      "i31.get_u",
+      "i32.const "
+        ++ intToString (charCode (arrayGetUnsafe 0 (stringToChars c))),
+      "i32.eq",
+    ]
+litTestW prog foc (LString s) =
+  foc
+    ++ ["ref.cast (ref $str)"]
+    ++ emitLitRef prog (LString s)
+    ++ [rtCallW prog "mdk_str_eq" 2]
+litTestW _ foc (LFloat f) = foc ++ floatLitOperands f ++ ["f64.eq"]
+litTestW prog _ _ = gapLP prog "ref-mode: unexpected literal switch head"

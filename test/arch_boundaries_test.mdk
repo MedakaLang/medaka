@@ -800,8 +800,17 @@ test "arch_boundaries: types.tc_scope closure matches its golden" =
 test "arch_boundaries: types.tc_unify closure matches its golden" =
   closurePin "types.tc_unify"
 
+test "arch_boundaries: types.tc_scheme closure matches its golden" =
+  closurePin "types.tc_scheme"
+
 test "arch_boundaries: types.tc_decls_variance closure matches its golden" =
   closurePin "types.tc_decls_variance"
+
+test "arch_boundaries: types.tc_decls_alias closure matches its golden" =
+  closurePin "types.tc_decls_alias"
+
+test "arch_boundaries: types.tc_decls_kinds closure matches its golden" =
+  closurePin "types.tc_decls_kinds"
 
 test "arch_boundaries: types.tc_decls_types closure matches its golden" =
   closurePin "types.tc_decls_types"
@@ -865,6 +874,9 @@ test "arch_boundaries: types.tc_stamp closure matches its golden" =
 
 test "arch_boundaries: types.tc_init closure matches its golden" =
   closurePin "types.tc_init"
+
+test "arch_boundaries: types.tc_imports closure matches its golden" =
+  closurePin "types.tc_imports"
 
 test "arch_boundaries: types.tc_module closure matches its golden" =
   closurePin "types.tc_module"
@@ -1046,17 +1058,25 @@ identChar c = wordChar c || c == '\''
 wordChar : Char -> Bool
 wordChar c = isAlphaNumAscii c || c == '_'
 
-namesOf : List (String, List String) -> String -> S.Set String
-namesOf mods m = match filter (p => fst p == m) mods
-  [] => S.fromList []
-  (_, ls) :: _ => S.fromList (filterMap definedName ls)
+-- The names the emitter [m] defines, over the module [m] and every `[m]_*`.
+emitterNames : List (String, List String) -> String -> S.Set String
+emitterNames mods m =
+  S.fromList
+    (flatMap
+      ((name, ls) =>
+        if name == m
+          || startsWith "\{m}_" name && not (endsWith "_test" name) then
+          filterMap definedName ls
+        else
+          [])
+      mods)
 
--- The `llvm_emit` names with a `wasm_emit` twin under any of four conventions:
+-- The LLVM emitter's names with a Wasm twin under any of four conventions:
 -- same name, `n+"W"` when `n` is not in wasm, `n+"Ref"`, `"wasm"+Capitalized(n)`.
 twinNames : List (String, List String) -> List String
 twinNames mods =
-  let ll = namesOf mods "backend.llvm_emit"
-  let ww = namesOf mods "backend.wasm_emit"
+  let ll = emitterNames mods "backend.llvm_emit"
+  let ww = emitterNames mods "backend.wasm_emit"
   sort
     (filter
       (n =>
@@ -1476,8 +1496,8 @@ test "arch_boundaries: global order has one shared authority" =
     "topoValVisitDeps"
   ]
   let names =
-    toList (namesOf (loadModules ()) "backend.llvm_emit")
-      ++ toList (namesOf (loadModules ()) "backend.wasm_emit")
+    toList (emitterNames (loadModules ()) "backend.llvm_emit")
+      ++ toList (emitterNames (loadModules ()) "backend.wasm_emit")
   expectEqual [] (filter (n => S.has n (S.fromList names)) forbidden)
 
 test "arch_boundaries: identical-body names match dupbodies.golden" =
@@ -1660,7 +1680,10 @@ typecheckFamily = [
   "types.tc_diag",
   "types.tc_scope",
   "types.tc_unify",
+  "types.tc_scheme",
   "types.tc_decls_variance",
+  "types.tc_decls_alias",
+  "types.tc_decls_kinds",
   "types.tc_decls_types",
   "types.tc_decls",
   "types.tc_foreign",
@@ -1682,6 +1705,7 @@ typecheckFamily = [
   "types.tc_global",
   "types.tc_stamp",
   "types.tc_init",
+  "types.tc_imports",
   "types.tc_module",
   "types.tc_dispatch_evidence",
 ]
@@ -1735,8 +1759,7 @@ test "arch_boundaries: CELL-LIFETIMES rows equal the cell census" =
 
 -- The module-field partition (`moduleCtxFrom` and `moduleCellsFrom` in
 -- `types.tc_state`): each field the two name, with the class argument it is taken
--- from, read off their bodies' `field = <class>.field` and
--- `field = refFrom detach <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
+-- from, read off their bodies' `field = <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
 -- own: `moduleCellsFrom` builds it, and its rows are the cells.  `moduleCellsFrom` is a
 -- record update over `run`, so it names only the fields of the other classes; every
 -- cell it does not name is `run`.
@@ -1744,11 +1767,11 @@ partitionHeaders : List (String, String)
 partitionHeaders = [
   (
     "ModuleCtx",
-    "moduleCtxFrom detach run tables drain ident entry = ModuleCtx {",
+    "moduleCtxFrom run tables drain ident entry = ModuleCtx {",
   ),
   (
     "ModuleCells",
-    "moduleCellsFrom detach run tables drain ident entry = { run |",
+    "moduleCellsFrom run tables drain ident entry = { run |",
   ),
 ]
 
@@ -1832,14 +1855,12 @@ layerRowId l = match split " | " l
 layerTableIds : List String -> List String
 layerTableIds ls = filterMap layerRowId (sectionUnder "## Layer order" ls)
 
--- The modules a table row must exist for: every `types/tc_*.mdk` on disk but the
--- `*_test_support` siblings, plus the entry. `loadModules` already drops `*_test`.
+-- The modules a table row must exist for: every `types/tc_*.mdk` on disk, plus the
+-- entry. `loadModules` already drops `*_test`.
 layerDiskIds : List (String, List String) -> List String
 layerDiskIds mods =
   filter
-    (m =>
-      m == "types.typecheck"
-        || startsWith "types.tc_" m && not (endsWith "_test_support" m))
+    (m => m == "types.typecheck" || startsWith "types.tc_" m)
     (map fst mods)
 
 -- Rows whose module is missing on disk, modules with no row, and repeated rows.

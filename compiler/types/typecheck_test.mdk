@@ -77,9 +77,9 @@ import types.tc_types.{
   MethodReturnTraceEntry(..),
   MethodReturnTraceStage(..),
 }
-import types.module_interface_test_support.{noValueMain}
+import types.module_interface_test_support_test.{noValueMain}
 import types.tc_diag_text.{implGoalFixesHeadMsg, stickyDiagsInPushOrder}
-import types.tc_solve_test_support.{
+import types.tc_solve_test_support_test.{
   checkDiags,
   beginAssumptionTrace,
   dispatchSites,
@@ -5710,7 +5710,7 @@ test "a local literal is defaulted at its own boundary and checks" =
 
 -- ── the method-return solver, the discharge memo and the route stamps through one check ──
 
--- `elaborateOne`'s decls beside the evidence table of the drive that built them.
+-- `elaborateOneFacts`'s decls beside the evidence table of the drive that built them.
 elaborateOneEvidence : DriveInputs ->
   List Decl ->
   List Decl ->

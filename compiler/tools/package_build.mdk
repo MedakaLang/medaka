@@ -20,16 +20,18 @@ import driver.loader.{
   stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
 }
 import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages, internalFrontWalk
+  siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
+import driver.diag_text.{reportErrorMessages}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{runtimeDomain}
 import backend.llvm_emit.{
-  emitPackage, makeEmitInput, withNoInlineFns, cStringParts, PackageEmission(..)
+  emitPackage, makeEmitInput, withNoInlineFns, PackageEmission(..)
 }
+import backend.llvm_emit_literals.{cStringParts}
 import backend.package_identity.{
   planLibraryIdentity, libraryBase, renderIdentityDefect, packageFileMark
 }
@@ -37,9 +39,9 @@ import backend.package_interface.{
   PackageInterface(..), interfaceDigest, encodeInterface
 }
 import backend.package_plan.{PackagePlan(..)}
-import ir.core_ir_lower.{
-  lowerProgramEmitChecked, ctorFieldTypeNames, noInlineFnNames
-}
+import ir.core_ir_lower.{lowerProgramEmitChecked}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_pass.{PassConfig(..), defaultPassConfig}
 import ir.core_opt_unfold.{unfoldingRows}
 import tools.stdlib_fingerprint.{

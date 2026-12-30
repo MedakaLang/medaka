@@ -9,6 +9,9 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_scheme.{
+  qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   funConstraintDeclaredFor,
@@ -21,14 +24,12 @@ import types.tc_types.{
   ImplEnv,
   MethodTrackedInstantiation,
   ModuleCtx,
-  ShadowDicts(..),
   TcEnv(..),
   ValueScheme,
   siteFor,
 }
 import types.tc_mono.{nthFunDomain, substMono}
 import types.tc_diag_text.{ambiguousShadowHelp, shadowIfaceLabel}
-import types.tc_state.{emptyShadowDicts}
 import types.tc_env.{
   hasImportDefiner,
   lookupIdxById,
@@ -42,13 +43,6 @@ import types.tc_scope.{
   methodAdmittedHere,
   methodEntryHere,
   methodVisibleHere,
-}
-import types.tc_unify.{
-  clampPrefix,
-  predicateSlotArgs,
-  predicateSlotCSlots,
-  qualConstraintDecl,
-  zipSlotVecs,
 }
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
@@ -185,12 +179,10 @@ localDeclaredConstraintFor mctx name =
 -- Slot-parallel to `callSlotMonos`, and it must stay that way: both walk the same slot
 -- list and drop a slot by the one rule `callSlotMono` states, so slot i of the result describes
 -- slot i of [monos].
--- S-dict-arity-contract: each slot now arrives PAIRED with its own vector — the stored
+-- Each slot arrives paired with its own vector — the stored
 -- signature vector of the declared slot.  A slot whose vector is empty — an
 -- inferred/promoted fn — still yields the singleton `[m]`, the scalar
--- goal `routesOfMonosTop` already used.  A CROSS-module callee is no longer in that
--- LIST: S-xmod-vector-supply (#1868/#1867) gave it a real vector — see the `cdArgs`
--- arms of `declaredConstraintFor` (`grep -n 'cdArgs = predicateSlotArgs'`).
+-- goal `routesOfMonosTop` uses.
 export
 callArgVecsV : GraphCtx ->
   List (CSlot, List Mono) ->
@@ -209,12 +201,11 @@ callArgVecsV gctx slots0 subst = go slots0
 -- tyvar rewritten too, which is what `substMono` does and a top-level id lookup does
 -- not: leave `List b` as a stale signature var and `matchTyMonos` fails against every
 -- `impl Ix Int (List Char)`-shaped head, the candidate set comes back EMPTY, and the
--- route silently degrades to the bare head tag — i.e. first-declared-wins, the very bug
--- this closes, at a different shape.  F-3c cannot catch that class either:
--- `pickMostSpecificEntry []` returns None, not the ambiguity arm.  Regression:
+-- route degrades to the bare head tag, so the first declared impl wins and nothing
+-- reports it (`pickMostSpecificEntry []` is `None`).  Regression:
 -- test/dict_fixtures/s3-nary-sig-constraint-structured-arg.mdk, graded on its
 -- value by diff_compiler_dict_semantics_test.mdk and on its order-freedom by
--- diff_compiler_dict_semantics_permute.sh (no _swapped file needed).
+-- diff_compiler_dict_semantics_permute_test.mdk.
 substArgVec : GraphCtx -> List (Int, Mono) -> Mono -> List Mono -> List Mono
 substArgVec _gctx _ m [] = [m]
 substArgVec gctx subst _ v = map (substMono gctx subst [] []) v
@@ -303,36 +294,6 @@ standaloneValueBinding env name
   | singleTyparamIfaceMethod env.teDyn.dcModule name =
     lookupStandaloneValue env name
   | otherwise = None
-
--- the standalone's dict ROUTE slots for this call: its declared constraint ids mapped
--- through the call's instantiation subst.  They are the slots as the declaration's
--- registration made them, which `dictArityOf` sizes the definition's leading dict params
--- from, so call and definition agree slot for slot.  [args] comes from the same
--- `declaredConstraintFor` entry as [slots].  Empty on the plain `check` path
--- (funConstraintsRef is empty there) — check stamps no routes, so that is correct;
--- recordStandaloneSigObligations is what gives `check` its reject direction.
-export
-shadowStandaloneDictSlots : GraphCtx ->
-  List CSlot ->
-  List (List Mono) ->
-  List (Int, Mono) ->
-  ShadowDicts
-shadowStandaloneDictSlots gctx slots args subst =
-  if isEmptyL slots then
-    emptyShadowDicts
-  else
-    let expandedV = zipSlotVecs slots args
-    let expanded = map fst expandedV
-    -- the ROUTE half stays a SPELLING, exactly as `inferDictAtFound`'s `pushDictApp`
-    -- does — route words, not identities (see `dispHeadTab`).
-    -- [sdArgVecs] is `callArgVecsV` over the SAME expansion against the SAME subst, so it
-    -- is slot-parallel to [sdMonos] by construction (that function's own header states
-    -- the invariant and the shared drop rule that preserves it).
-    ShadowDicts {
-      sdMonos = callSlotMonos expandedV subst,
-      sdIfaces = map (sl => sl.csIface) expanded,
-      sdArgVecs = callArgVecsV gctx expandedV subst,
-    }
 
 -- The admitted declarations are the only candidates, and the occurrence decides none of
 -- them (`admittedSelection`).  The interface list is sorted, so the message does not

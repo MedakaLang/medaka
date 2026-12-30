@@ -36,7 +36,7 @@ import frontend.ast_walk.{childExprs}
 import list.{findMap, get, last}
 import tools.lint_calls.{lastSegment}
 import tools.lint_scope.{Binder(..), BinderKind(..), FileScopes, binderOf}
-import tools.lint_shared.{mentionsVar, unwrapLoc, varSite}
+import tools.lint_shared.{isEVarNamed, mentionsVar, unwrapLoc, varSite}
 
 -- One clause of a function: its name, its parameter patterns and where the
 -- name is bound: `None` at top level, else the span of the name token of the
@@ -221,14 +221,9 @@ boundIndex n (Bound m j _) = if n == m then Some j else None
 
 isSelfCall : FileScopes -> Owner -> Expr -> List Expr -> Bool
 isSelfCall scopes (owner@(Owner name ps _)) hd args =
-  isNamed name hd
+  isEVarNamed name hd
     && length args == length ps
     && bindsOwner scopes owner (varSite hd)
-
-isNamed : String -> Expr -> Bool
-isNamed name e = match unwrapLoc e
-  EVar n => n == name
-  _ => False
 
 bindsOwner : FileScopes -> Owner -> Option Loc -> Bool
 bindsOwner _ _ None = False

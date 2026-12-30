@@ -1,0 +1,181 @@
+-- `medaka snapshot`: its flags, the one mode a run needs, and the scope `--bless` must
+-- name.  The runner is `tools/snapshot.mdk`.
+
+import driver.cli_args.{requireArgs}
+import driver.cli_diagnostics.{dieMsg}
+import tools.snapshot.{
+  runSnapshotWorker, runSnapshotSupervisor, parseStages, SnapMode(..)
+}
+import driver.install_root.{installedRoot}
+import support.util.{joinNl, joinWith, filterList}
+import support.stage_count.{stageExit}
+import args.{
+  ArgSpec, Args(..), spec, switch, value, internal, flag, flagValue,
+  withStrictDash
+}
+import support.cli_targets.{expandLintTarget}
+
+-- ── snapshot ────────────────────────────────────────────────────────────────
+-- `medaka snapshot [--check | --new | --bless] [--out <dir>] [--isolate] <paths...>`
+--
+-- Exactly one mode is required, since one of them rewrites the expectations.  The
+-- modes and the limits on `--bless` are described in tools/snapshot.mdk.
+--
+-- `--worker` is internal: the supervisor starts this binary again with it.
+-- `--isolate` gives every fixture a process of its own, for debugging; a fixture
+-- known to crash says `isolate=true` in its `# META`.
+--
+-- A target is a fixture or a directory of them, expanded as `medaka lint` expands
+-- one, and never a snapshot: `--out` names files by their last segment, so the path
+-- of the fixture cannot be had from the `.md`.
+
+-- Refuses a target that does not exist.  Rendered, it would be a snapshot that says
+-- the fixture cannot be read, which every later `--check` would match.
+assertSnapshotTargetsExist : List String -> <IO> Unit
+assertSnapshotTargetsExist files =
+  let missing = filter (f => not (fileExists f)) files
+  if isEmpty missing then
+    ()
+  else
+    ePutStrLn "medaka snapshot: these targets do not exist:"
+    dieMsg (joinNl (map (m => "  \{m}") missing))
+
+-- Lock 1, on its own, with its own message.  A `--bless` naming nothing is refused BEFORE
+-- target expansion, so the refusal cannot be confused with "your glob matched no files".
+assertBlessIsScoped : Bool -> List String -> <IO> Unit
+assertBlessIsScoped blessOn targets =
+  if not blessOn || not (isEmpty targets) then
+    ()
+  else
+    ePutStrLn
+      "medaka snapshot: --bless requires explicit targets; there is no whole-suite bless"
+    ePutStrLn "  name what you are approving, such as:"
+    ePutStrLn
+      "    medaka snapshot --bless --out test/snapshots/compiler compiler/frontend/lexer.mdk"
+    ePutStrLn
+      "  or, family-aware: sh test/snapshot_bless.sh --bless compiler/frontend/lexer.mdk"
+    stageExit 1
+
+export
+snapshotHelpText : String
+snapshotHelpText = stringConcat [
+  "medaka snapshot — Per-stage snapshot tests\n", "\n", "Usage:\n",
+  "  medaka snapshot [--check | --new | --bless] <paths...>\n",
+  "                  [--out <dir>] [--stages <a,b,...>] [--isolate]\n", "\n",
+  "One mode is REQUIRED, and the three are mutually exclusive:\n",
+  "  --check   compare against the existing snapshot; write nothing\n",
+  "  --new     create a MISSING snapshot; never touch an existing one\n",
+  "  --bless   rewrite an EXISTING snapshot; never create one; requires\n",
+  "            explicit targets (no whole-suite bless)\n", "\n",
+  "  --out <dir>       snapshot directory (default derived from MEDAKA_ROOT)\n",
+  "  --root <dir>      compiler/stdlib root, overriding MEDAKA_ROOT\n",
+  "  --stages a,b,...  restrict to the named stages (default: every stage)\n",
+  "  --isolate         run one process per fixture (debug aid for a crasher)\n",
+  "\n",
+  "  --worker          INTERNAL, not for direct use: the supervisor re-spawns\n",
+  "                    this binary with --worker to render one batch in a child\n",
+  "                    process, so a fixture that crashes the renderer does not\n",
+  "                    take the run down. Documented because the verb parses it\n",
+  "                    (an undocumented arm is a lie by omission), not because\n",
+  "                    you should type it.\n", "\n",
+  "A path may be a file or directory (recursively expanded).\n"
+]
+
+-- `--worker` is INTERNAL (the supervisor re-spawns this binary with it) but it
+-- is still a flag this verb parses, so it belongs in the known set — omitting
+-- it would make the crash-resume mechanism reject itself.
+-- Declaration order is the roster order, reproducing the old
+-- `snapshotBoolFlags ++ snapshotValueFlags` rendering.  `--worker` is marked
+-- `internal`: it is a flag this verb genuinely parses (so it must stay in the
+-- roster — omitting it would make the crash-resume mechanism reject itself)
+-- but it is not for direct use.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as a target
+-- path ("these targets do not exist"); it is rejected as an unknown flag.
+snapshotArgSpec : ArgSpec
+snapshotArgSpec =
+  withStrictDash
+    (spec "snapshot" [
+      switch ["--check"] "compare against the existing snapshot; write nothing",
+      switch ["--new"] "create a MISSING snapshot; never touch an existing one",
+      switch
+        ["--bless"]
+        "rewrite an EXISTING snapshot; requires explicit targets",
+      switch ["--isolate"] "run one process per fixture",
+      internal
+        (switch ["--worker"] "INTERNAL: render one batch in a child process"),
+      value ["--out"] "DIR" "snapshot directory",
+      value ["--root"] "DIR" "compiler/stdlib root, overriding MEDAKA_ROOT",
+      value ["--stages"] "a,b,..." "restrict to the named stages",
+    ])
+
+export
+runSnapshotCmd : List String -> <IO> Unit
+runSnapshotCmd argv0 =
+  -- Both `--stages=parse` and `--stages parse` must take effect (dropping the
+  -- `=` form would render every stage and say nothing), and an unrecognized
+  -- `--`-shaped token must be rejected (otherwise it is swallowed by the
+  -- mode-missing usage line or, WITH a mode present, dropped without a word).
+  let a = requireArgs snapshotArgSpec argv0
+  let root = match flagValue "--root" a
+    Some r => r
+    None => installedRoot ()
+  let sel = snapshotStages a
+  let targets = a.positionals
+  assertBlessIsScoped (flag "--bless" a) targets
+  let files = flatMap expandLintTarget targets
+  assertSnapshotTargetsExist files
+  if isEmpty files then
+    ePutStrLn
+      "usage: medaka snapshot [--check|--new|--bless] [--out <dir>] [--stages <a,b,…>] <paths...>"
+    stageExit 1
+  else if flag "--worker" a then
+    runSnapshotWorker root sel files
+  else match snapshotMode a
+    None =>
+      ePutStrLn
+        "medaka snapshot: pass --check, --new or --bless; exactly one mode is required"
+      stageExit 1
+    Some mode =>
+      let ok =
+        runSnapshotSupervisor
+          root
+          mode
+          (flag "--isolate" a)
+          (flagValue "--out" a)
+          sel
+          files
+      if ok then () else stageExit 1
+
+-- Exactly one mode, and it is mandatory.  Two modes at once is a hard error rather than
+-- a precedence rule: `--check --bless` is a person who does not know which one they
+-- meant, and guessing for them is how a verify run turns into a rewrite run.
+snapshotMode : Args -> <IO> Option SnapMode
+snapshotMode a =
+  let modes = filterList (f => flag f a) ["--check", "--new", "--bless"]
+  match modes
+    ["--check"] => Some SnapCheck
+    ["--new"] => Some SnapNew
+    ["--bless"] => Some SnapBless
+    [] => None
+    many =>
+      ePutStrLn
+        "medaka snapshot: \{joinWith " " many} are mutually exclusive; pass one"
+      stageExit 1
+      None
+
+-- `--stages parse,desugar,mark` restricts which sections a fixture renders (see
+-- tools/snapshot.mdk).  Absent == every stage.  A typo'd stage name EXITS rather than
+-- being dropped: silently rendering fewer sections than asked for would report a clean
+-- pass over a stage that never ran.
+snapshotStages : Args -> <IO> List String
+snapshotStages a = match flagValue "--stages" a
+  None => []
+  Some spec => match parseStages spec
+    Ok names => names
+    Err msg =>
+      ePutStrLn "medaka snapshot: \{msg}"
+      stageExit 1
+      []
+
+-- `Args.positionals` is exactly the non-flag args minus every value-taking
+-- flag's VALUE, and `flagValue` reads the first occurrence.

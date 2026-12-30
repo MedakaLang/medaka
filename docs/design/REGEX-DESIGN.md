@@ -215,7 +215,7 @@ Notes:
   from the start.
 - **Offsets are codepoint offsets**, consistent with `string.indexOf` and
   `stringSlice`. The compiler sites that need positions (`mcp.mdk`
-  `identsOf`, `gate_cmd.mdk` `firstBadChar`, `lsp.mdk` occurrences) get them
+  `identsOf`, `gate_verify.mdk` `firstBadChar`, `lsp.mdk` occurrences) get them
   from `Match.start`.
 - **`escape`** is what turns the two glob engines and SQL `LIKE` into
   translations: `*` becomes `.*`, `?` and `_` become `.`, `%` becomes `.*`,

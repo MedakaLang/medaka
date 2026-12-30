@@ -9,7 +9,7 @@ workload the arms alternate every round (a, b, a, b, ...), so drift in box load
 hits every arm alike. Every run is `perf stat -e instructions:u,cycles:u`, so the
 metrics are user-space event counts plus kernel-accounted CPU time; wall time is
 never recorded. measure.json also records `link`, the link mode `medaka build` picks on
-this box ("ThinLTO" or "plain", the decision of `detectLto` in build_cmd.mdk, replayed
+this box ("ThinLTO" or "plain", the decision of `detectLto` in clang_flags.mdk, replayed
 here). Per arm per workload, measure.json holds:
 
   instr_median / instr_spread   median and max-min of user instructions
@@ -68,7 +68,7 @@ sys.exit(os.waitstatus_to_exitcode(st))
 
 
 def link_mode():
-    """The decision of `detectLto` (compiler/driver/build_cmd.mdk) for CC=clang."""
+    """The decision of `detectLto` (compiler/driver/clang_flags.mdk) for CC=clang."""
     if os.environ.get("MEDAKA_NO_LTO"):
         return "plain"
     v = subprocess.run(["clang", "--version"], capture_output=True, text=True)

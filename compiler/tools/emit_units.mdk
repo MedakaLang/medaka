@@ -34,7 +34,7 @@ import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackagePlan, planPackage
 }
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
-import driver.diagnostics.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
+import driver.emit_child.{emitWarnedEnv, siblingStandInsEnv, siblingTargetEnv}
 import path.{dirname}
 import driver.loader.{loadedSourceDigest, loadedSourceOf}
 import support.replace_file.{writeAllAtomically}
@@ -50,35 +50,15 @@ import frontend.observed_decls.{
 import frontend.desugar.{freshBinderId}
 import frontend.visibility.{directIn, nsValues, useModuleIds}
 import ir.core_ir.{
-  CArm(..),
-  CBind(..),
-  CClause(..),
-  CExpr(..),
-  CField(..),
-  CGuard(..),
-  CStmt(..),
-  CImplBody(..),
-  CImplEntry(..),
-  CProgram(..),
-  bindersAsked,
-  bodiesRead,
-  bodyReads,
-  entryArityKey,
-  entryKey,
-  entryMethod,
-  entryParts,
-  exposeBodies,
-  LinkedBinding(..),
-  LinkedRows(..),
-  LinkedUnfolding(..),
-  linkedRowsOf,
-  notingReads,
-  siteRef,
-  siteRefOf,
-  UnfoldTarget(..),
-  unitRows,
+  CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
+  CStmt(..), CImplBody(..), CImplEntry(..), CProgram(..), bindersAsked,
+  bodiesRead, bodyReads, entryArityKey, entryKey, entryMethod, entryParts,
+  exposeBodies, LinkedBinding(..), LinkedRows(..), LinkedUnfolding(..),
+  linkedRowsOf, notingReads, siteRef, siteRefOf, UnfoldTarget(..), unitRows
 }
-import ir.core_ir_lower.{ctorFieldTypeNames, lowerUnit, noInlineFnNames}
+import ir.method_facts.{ctorFieldTypeNames}
+import ir.core_ir_lower.{lowerUnit}
+import ir.lower_passes.{noInlineFnNames}
 import ir.core_opt_num_sites.{numTestClash}
 import ir.core_locs.{mapBindLocs, mapEntryLocs, mapUnfoldingLocs}
 import ir.core_opt_inline.{inlineBudget}
@@ -93,21 +73,19 @@ import ir.unit_rows.{
   encodeUnitRows,
   renumberUnitRows,
 }
-import backend.llvm_emit.{
+import backend.llvm_emit_unit_facts.{
   UnitFacts,
   mergedUnitFacts,
   decodeUnitFacts,
-  emitUnit,
   encodeUnitFacts,
-  makeEmitInput,
   namedUnitFacts,
   restOfUnitFacts,
   unitFactsAmong,
   unitImplHeads,
-  withNoInlineFns,
-  withProgramProfile,
-  withSelfChecks,
-  withUnit,
+}
+import backend.llvm_emit_units.{emitUnit}
+import backend.llvm_emit_input.{
+  makeEmitInput, withNoInlineFns, withProgramProfile, withSelfChecks, withUnit
 }
 import hash_map.{HashMap, new, get, insertInPlace, keys as hashKeys}
 import list.{findMap, range, reverse, sort, sortOn, take, zip}

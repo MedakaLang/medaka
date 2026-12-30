@@ -1,5 +1,5 @@
 # META
-source_lines=443
+source_lines=440
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_foreign: extern signatures checked against the FFI-ABI crossable set and the FFI-ABI rules on
@@ -17,6 +17,7 @@ stages=DESUGAR,MARK
 -- `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`,
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_alias.{expandAliasHeadTy, expandAliasHeadTyWith}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_env.{aliasTable}
 import types.tc_types.{
@@ -26,10 +27,6 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_diag.{pushTypeErrorAt}
-import types.tc_decls_types.{
-  expandAliasHeadTy,
-  expandAliasHeadTyWith,
-}
 import frontend.ast.{
   Decl(..),
   EffAtomTy(..),
@@ -446,11 +443,11 @@ export
 declExternNames : List Decl -> List String
 declExternNames decls = map fst (directExternSigs decls)
 # DESUGAR
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiEarlyRowDiag" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))
@@ -528,11 +525,11 @@ declExternNames decls = map fst (directExternSigs decls)
 (DTypeSig true "declExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "declExternNames" ((PVar "decls")) (EApp (EApp (EVar "map") (EVar "fst")) (EApp (EVar "directExternSigs") (EVar "decls"))))
 # MARK
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "aliasTable" false))))
 (DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" false) (mem "ForeignSymbol" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeErrorAt" false))))
-(DUse false (UseGroup ("types" "tc_decls_types") ((mem "expandAliasHeadTy" false) (mem "expandAliasHeadTyWith" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "EffAtomTy" true) (mem "ExternBind" true) (mem "ExternDecl" true) (mem "externBindings" false) (mem "Loc" true) (mem "TabKey" true) (mem "Ty" true) (mem "firstTyLoc" false) (mem "isFixedIntHead" false) (mem "orElseLoc" false))))
 (DUse false (UseGroup ("types" "ffi_bindings") ((mem "FfiDiag" true) (mem "ffiDeclarationDiags" false) (mem "ffiEarlyRowDiag" false) (mem "ffiNonCrossableMsg" false) (mem "ffiSymbolSignatureMsg" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false) (mem "OrdMap" false))))

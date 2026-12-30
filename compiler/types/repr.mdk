@@ -45,130 +45,35 @@ import support.util.{
 public export data Mono =
   | TVar (Ref Tyvar)
   | TCon String TyConOrigin
-  -- The GOAL-SIDE dispatch head, and the second field is #1110's module identity
-  -- for it (DICT-SEMANTICS §8 I4's `(originModule, name)`).  Same three
-  -- inhabitants as `Ty.TyCon`'s `tyConOrigin` and the four decl-layer carriers,
-  -- for the reason `frontend/ast.mdk` gives at the type: the layers name the SAME
-  -- fact, and a parallel ADT would buy a conversion at every seam relating a
-  -- declaration to a head that spells it.
+  -- A type constructor: its name and its origin, which together identify the declaration
+  -- (DICT-SEMANTICS §8 I4).  The origin decides acceptance: every "are these the same
+  -- type?" test (`unifyN`, `cohGoR`, `cohStep`, `cohEqR`, `matchStep`, `monoSameGiven`)
+  -- goes through `sameTyConHead` (`frontend/ast.mdk`), which owns the rule for an absent
+  -- origin.  Dispatch reads it too: `headTyconMono` hands it to `headKeyOfCon`, and
+  -- `headKeyTag` renders the key.
   --
-  -- THIS FIELD IS READ, AND IT DECIDES ACCEPTANCE (#1111 Stage A-2 unit
-  -- A-2.10).  It said "CARRIER ONLY — NOTHING READS IT YET, and no answer
-  -- changes" until A-2.2b, then "IT IS READ, AND STILL NO ANSWER CHANGES" until
-  -- this unit.  The first was already FALSE on `main` when it was written
-  -- (`headTyconMono` read the field from A-2.2 onward), and a reviewer traced a
-  -- shipped S0 to someone believing it — the retained `hd == Some hk` guard in
-  -- the impl-existence head walk, which compared an origin-carrying impl head against a
-  -- frequently-origin-less goal head inside a bucket keyed by spelling, and so
-  -- answered `False` wherever they differed.  The lesson survives both
-  -- corrections and is worth more than either: a "nothing reads this" / "no
-  -- answer changes" claim is a NEGATIVE ABOUT THE WHOLE FILE, it expires the
-  -- moment any unit adds a reader, and no gate notices.
+  -- A dispatch key is a word, not an identity.  A test that compares keys must not be
+  -- changed to compare identities as a tidy-up: a goal's head often has no origin where
+  -- the impl's has one, and the two would stop matching (`dispHeadTab`).
   --
-  -- WHAT IS TRUE NOW, in the two halves A-2.2b separated (they are INDEPENDENT
-  -- facts and collapsing them is what the wording above kept getting wrong):
-  --
-  --   * THE COMPARISONS READ IT AND ACCEPTANCE MOVED.  The six "are these the
-  --     same type?" tests — `unifyN`, `cohGoR`, `cohStep`, `cohEqR`,
-  --     `matchStep`, `monoSameGiven` — all read the field, all through the
-  --     single seam `sameTyConHead` (`frontend/ast.mdk`), whose doc-comment owns
-  --     the absent-origin rule and its derivation.  Two modules' same-named
-  --     types no longer unify (#1208, #1209).
-  --   * The dispatch key reads it too, through its module (#1397).
-  --     `headTyconMono`'s `TCon n o` arm hands `o` to `headKeyOfCon`, and every
-  --     consumer of that `HeadKey` renders it with `headKeyTag`
-  --     (`route_key.typeTagOf`): a prelude type keeps its bare spelling, any
-  --     other type is `<module id>.<name>`.  That word is the bucket key
-  --     (`dispHeadTab`) and the emitted route word, and eval and the core IR's
-  --     constructor-to-type table spell a value's type the same way.  The word
-  --     is injective over type identities; a backend escapes it into a symbol
-  --     with `injectiveIdent`, never the many-to-one `sanitizeId`.
-  --
-  -- SO A LEDGERED RETEST IS STILL NOT AN IDENTITY COMPARISON, AND PROMOTING
-  -- ONE AS A TIDY-UP STILL CHANGES ACCEPTANCE — that is exactly what A-2.2b did
-  -- three times before review caught it, and A-2.10 narrowing the COMPARISONS
-  -- does not license it on the DISPATCH side.  Derive the reader set rather than
-  -- trusting this prose; the grep finds a reader whatever it is called:
-  --
-  --     grep -n TCon compiler/types/typecheck.mdk \
-  --       | grep -vE '^[0-9]+:[[:space:]]*--' | grep -vE 'TCon [^ )]+ _'
-  --
-  -- THE CONSTRUCTOR IS NEVER APPLIED OUTSIDE THE FOUR MINTS BELOW
-  -- (`tconBuiltin` / `tconTupleHead` / `tconFrom` / `tconUnresolved`), and that is
-  -- the property this widening rests on rather than "every construction site is
-  -- individually right".  There is no stamping pass at this layer and no
-  -- first-write immunity rule to lean on — `stampTyHead`'s filter protects the
-  -- `Ty` layer only — so identity has to be correct AT CONSTRUCTION.  Funnelling
-  -- every construction through four one-line helpers makes that four decisions,
-  -- each named after the identity class it claims, and
-  -- `test/typecheck_compiler_source.sh` pins the set.  Everything else that
-  -- mentions `TCon` in this file is a PATTERN — most with `_` in the origin
-  -- slot, and (since A-2.10) a set of them that BIND it.  The ratchet's own
-  -- remedy predicted exactly that ("a pattern that legitimately BINDS the origin
-  -- is the expected first false positive; list it, and the list stays the
-  -- audit"), so THE BINDING SET IS ENUMERATED THERE AND THE ENUMERATION IS THE
-  -- AUDIT.  Derive it, do not read it here:
-  --
-  --   sh test/typecheck_compiler_source.sh   # prints "N Mono.TCon mint(s) +
-  --                                          # M origin-binding pattern(s)"
-  --   grep -n 'mono_tcon_allowed' -A20 test/typecheck_compiler_source.sh
-  --
-  -- THIS PARAGRAPH SAID "SEVEN that BIND it: `headTyconMono` plus the six
-  -- comparisons above" AND WAS WRONG BY ONE ON ITS FIRST DAY — it omitted
-  -- `firstIdConflict` (the diagnostic-side reader that pairs the two conflicting
-  -- identities so `Type mismatch: T vs T` can name both modules), which binds
-  -- BOTH origins.  A count of the binding sites is an encoded fact with no
-  -- derivation, and the number of PATTERN LINES is not even the number of
-  -- FUNCTIONS (`cohStep` and `monoSameGiven` contribute two lines each), so the
-  -- reader has to pick which is meant.  Do not re-describe this population with a
-  -- rule of thumb — `_`-shaped or numeric.
-  --
-  -- Nothing rebuilds one from its name.  `substMono` (reached
-  -- from `instantiate`, i.e. every use of every imported binding) return the
-  -- matched node, never a rebuilt `TCon n => TCon n`, so preservation is
-  -- structural rather than a per-site promise — and one allocation per head per
-  -- instantiation goes away with it.  `unifyN`'s mismatch arms likewise hand
-  -- `typeMismatch` the node they matched.
+  -- No pass stamps a `Mono` later, so the origin must be right where the node is built.
+  -- Only the mints of `types/tc_mono.mdk` (`tconBuiltin`, `tconTupleHead`, `tconFrom`,
+  -- `tconUnresolved`) and the interface decoder apply this constructor, and
+  -- `test/typecheck_compiler_source.sh` pins them with every pattern that binds the
+  -- origin.  A walk over a `Mono` returns the node it matched and never rebuilds one from
+  -- its name.
   | TRigid String
-  -- A RIGID type variable: a head fabricated from a type-PARAMETER name, not
-  -- from any declaration.  It has exactly two producers — `fromAstTypeE`'s
-  -- `TyVar` fallback and `paramMonoOf` — and both mint it from a name the
-  -- parser already routed through `TIdent` (`parseTyAtom`,
-  -- `compiler/frontend/parser.mdk:2049`).
+  -- A rigid type variable, by the name of the type parameter it stands for.  It carries
+  -- no origin, because it is no declaration (DICT-SEMANTICS §8 I6.1).
   --
-  -- THE NAMING RULE, STATED CORRECTLY — it is the safety argument for every
-  -- consumer that does NOT carry a `TRigid` arm, so getting it wrong silently
-  -- changes answers:
-  --   * a RIGID name never starts with an UPPERCASE letter.  It is not
-  --     necessarily lowercase: `scanAt` (`frontend/lex_scan.mdk`) is
-  --     `isLower … || … == '_'`, so `_k`/`_v`/`_a` (synthesized by
-  --     `frontend/desugar.mdk:964,967`), `_` (`frontend/parser.mdk:2720`) and
-  --     `__tuple2__` are all legal rigid spellings.
-  --   * a REAL head is uppercase-initial, OR one of the reserved `__tupleN__`
-  --     builtin tags (`tupleCtorTyName`, `frontend/parser.mdk:2137`;
-  --     `tupleHeadTagTc` below).
-  -- So the two populations are disjoint on the UPPERCASE test alone, and they
-  -- DO collide on `__tupleN__` — which is why `tupleSpine` and `matchStep` each
-  -- carry an explicit answer-preserving `TRigid` arm rather than relying on a
-  -- wildcard.  An earlier version of this comment claimed "rigid = lowercase,
-  -- real = uppercase"; both halves are false at the edges and the claim is what
-  -- let the `matchStep` case through review.  DICT-SEMANTICS §8 I6.2(b) tracks
-  -- the `__tupleN__` forgery as OWED-#1110.
+  -- A rigid name never starts with an uppercase letter; it may start with `_`.  A `TCon`
+  -- name starts with an uppercase letter, or is one of the builtin tuple tags
+  -- `__tupleN__`.  So the two constructors can hold the same name only for a tuple tag,
+  -- and a consumer that must keep answering for that case, such as `tupleSpine` and
+  -- `matchStep`, has a `TRigid` arm of its own.
   --
-  -- WHY IT IS ITS OWN CONSTRUCTOR (#1110, DICT-SEMANTICS §8 I6.1 ∧ I6.3):
-  -- a rigid variable must carry NO module identity, a real head MUST carry
-  -- one.  While both lived in `TCon String` that field could not be added at
-  -- all.  This split is the carrier step only — every arm below reproduces
-  -- the answer the shared `TCon` gave, byte for byte.  The field has since
-  -- landed on `TCon` (above); `TRigid` deliberately did NOT grow one, which is
-  -- the I6.1 half — "a rigid carries no identity" is now unrepresentable-wrong
-  -- rather than merely unwritten.
-  --
-  -- It does NOT yet satisfy I6.1: a rigid is still usable as a dispatch
-  -- key wherever `headTyconMono`/`headTyconNameMono` hand one out (both keep an
-  -- explicit answer-preserving `TRigid` arm, deliberately).  The gain is that
-  -- the violation is now GREPPABLE — `grep -nw TRigid` — instead of invisible
-  -- inside `TCon`.  Eliminating it is the follow-on step, not this one.
+  -- `headTyconMono` and `headTyconNameMono` still answer with a rigid's name, which I6.1
+  -- forbids as a dispatch key; `grep -nw TRigid` lists every such arm.
   | TApp Mono Mono
   | TFun Mono EffRow Mono
   -- arg -> <effect row> result
@@ -195,12 +100,7 @@ public export data Tyvar =
   | Unbound Int Int  -- Unbound id level | Link
   | Link Mono
 
--- ── the FOUR mints of `Mono.TCon` (#1110) ─────────────────────────────────
--- These four one-line bodies are the ONLY applications of the `TCon`
--- constructor in this file; `test/typecheck_compiler_source.sh` pins that set,
--- and `Mono`'s own comment says why the property is worth buying.  Each name
--- states the identity class it claims, so a reviewer grades a CALL rather than
--- re-deriving what a bare third argument meant.
+-- ── schemes ───────────────────────────────────────────────────────────────
 
 -- forall <quantified tyvar ids> <quantified effvar ids> <quantified authvar ids>
 -- <residual authority obligations>. mono
@@ -222,71 +122,32 @@ public export data AuthResidual = AuthResidual {
   arExact : Bool,
 }
 
--- The unified obligation record.  `pred.args` is the
--- ALREADY-PROJECTED dispatch/argument vector — exactly the call channel's existing
--- shape (contrast the impl channel's un-projected method type, out of scope this
--- increment).  `originId` is the #837 binding id of the binding this obligation was
--- DEFERRED BY (0 = anchorless/local/cross-module, mirroring incr1's id-0 fallback);
--- populated now so a later increment does not re-key every record (#838 §2.2).
--- `prov` is documentary in I1 — the checker below does not yet branch on it (that is
--- I2's uniform-deferral work); it is carried now so I2 does not need a second
--- migration to add it.
--- ── P1 (#1446): THE INTERFACE HALF OF AN OBLIGATION IS AN IDENTITY, NOT A NAME ──
--- DICT-SEMANTICS §8 I4: a class is a `(module, name)` pair.  `Predicate.iface` used
--- to be a bare `String`, so the whole entailment/obligation channel could not tell
--- two same-spelled interfaces from different modules apart — an imported, unrelated
--- `Sizer` silently satisfied a locally-declared `Sizer` constraint (#1438: `check`
--- clean, `run` panics, the built binary segfaults at 139).
+-- The interface half of an obligation.  A class is a (module, name) pair
+-- (DICT-SEMANTICS §8 I4), so two modules' same-named interfaces are two classes.
 --
--- `irOrigin` is the `TyConOrigin` of the DECLARATION this occurrence denotes, read
--- off whichever carrier the site already has (`Constraint.constraintOrigin`,
--- `Require.requireOrigin`, `DInterface.ifaceOrigin` via `methodEntryHere`,
--- `DImpl.implOrigin`).  `irName` is kept ALONGSIDE it, not derived from it: every
--- diagnostic in this channel prints the spelling, and `concreteReqMatchByIface`
--- still asks the SPELLING-keyed `KeyBuckets` registry a route-word question that
--- must NOT become an identity question (the closed S0 #1277 — see
--- `dispHeadTab`).  One value carrying both halves is what keeps those two questions
--- from drifting apart.
---
--- `OriginUnresolved` IS A LEGAL INHABITANT AND MUST STAY ONE.  A flat user
--- module's own interface is unstamped on BOTH sides (its `interface` decl and its
--- `impl` alike), so it keys `TkBare`/`TkBare` symmetrically and is unaffected by the
--- re-key — that symmetry is why this change is not a mass false-reject.  A TOTAL
--- identity would require #1115 (E-1) to land first, and `stampTyHead`'s immunity
--- rule makes an invented one PERMANENT.  `tabKeyOf`'s `None => TkBare` arm and
--- `tabKeyEq`'s refusal to equate `TkBare` with `TkIdent` are the representation
--- built for exactly this.
+-- [irOrigin] is the origin of the declaration the occurrence denotes, read off the
+-- carrier the site has (`Constraint.constraintOrigin`, `Require.requireOrigin`,
+-- `DInterface.ifaceOrigin` through `methodEntryHere`, `DImpl.implOrigin`).
+-- `OriginUnresolved` is a legal value: a module checked without a loader has no id to
+-- stamp, on its interfaces and on its impls alike, so both sides key a `TkBare` and meet.
 public export data IfaceRef = IfaceRef {
-  irName : String,  -- the SPELLING; still needed for diagnostics and for the spelling-keyed KeyBuckets question
+  irName : String,  -- the spelling, which diagnostics print
   irOrigin : TyConOrigin,  -- the I4 identity of the declaration this occurrence denotes
 }
 
--- U1b (#1482): ONE vector obligation — one interface OCCURRENCE (identity-carrying,
--- identity-carrying) applied to one vector of scheme-quantified tyvar ids.  This is the payload
--- of `schemeObligationsRef` and of its three cross-module mirrors.
+-- One vector obligation: one interface occurrence, by identity, applied to a vector of
+-- the scheme's quantified variables.  It is the payload of `schemeObligationsRef` and of
+-- the tables that carry a scheme's obligations across modules.
 --
--- The point of the record is not ergonomics.  Before it, this payload was
--- `(String, List Int)` — the SAME shape as the function-constraints table's `(fn name, slot ids)`
--- entries, 58 lines of the file apart, with nothing but a convention keeping the two
--- meanings from being passed to each other's readers.  Widening the interface half to
--- `IfaceRef` removes M1 from that shape, which leaves the fn-name meaning as its only
--- inhabitant: a cross-family mixup is now an ordinary type error in the compiler's own
--- typechecker, defended by `make check-self` / `typecheck_compiler_source.sh` rather
--- than by care.  The widening IS the disambiguation.
+-- [voArgs] is the whole argument vector as types, at the instantiation of the site that
+-- recorded it, so a predicate with a ground argument (`Ix a Bool =>`) keeps it.  `[]`
+-- means that no vector was recoverable, as `PSArgsUnknown` does for a slot.
 --
--- #1161 (S-obligation-nary-payload): [voArgs] is the predicate's WHOLE argument
--- vector as monos, at the recording site's instantiation — the `Predicate.args`
--- shape, carried here so a predicate with a GROUND argument (`Ix a Bool =>`)
--- survives the channel at all.  `[]` means "no vector was recoverable", exactly
--- the convention the slot channel's `PSArgsUnknown` uses, and
--- it reproduces the pre-widening ids-only behaviour byte for byte.
---
--- [voIds] cannot be derived from it.  One
--- producer has only an id (it lifts a `CSlot`, whose payload is `csId : Int`), and a
--- `Mono` is a `Ref Tyvar` that cannot be minted from an id.  [voIds] also remains
--- the currency of the dict-slot cardinality (`leadInferredPred`), which has nothing to
--- say about a ground argument.  When [voArgs] is non-empty, [voIds] holds the ids of exactly
--- its BARE-TYVAR positions, in order.
+-- [voIds] cannot be derived from it.  One producer has only an id (it lifts a `CSlot`,
+-- whose payload is `csId : Int`), and a `Mono` is a `Ref Tyvar` that cannot be minted
+-- from an id.  [voIds] is also what counts dictionary slots (`leadInferredPred`), which a
+-- ground argument has no part in.  When [voArgs] is non-empty, [voIds] holds the ids of
+-- exactly its bare-variable positions, in order.
 public export data VecObl = VecObl {
   voIface : IfaceRef,
   voIds : List Int,
@@ -482,7 +343,6 @@ contextText classes residuals =
 
 -- Each residual as `lower <= upper`, under the naming context the body was
 -- rendered in, so a binder reads the same on both sides of `=>`.
-export
 renderResiduals : Ref TypeNames -> Ref Int -> List AuthResidual -> List String
 renderResiduals ctx cnt residual =
   sortUniqS
@@ -535,7 +395,6 @@ ppSchemeCon cons (Forall _ _ _ residual force t) =
 -- before #607.
 -- An interface prints as its spelling, qualified by its declaring module only when
 -- the context holds another interface of that spelling.
-export
 renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
 renderConstraintCtx ctx cnt xs0 = go xs0
   where
@@ -659,7 +518,6 @@ nameOf ctx cnt id = match typeNameOf id !ctx
 -- authority takes its binder's own name (`ppAuthvarName`), so a letter handed
 -- out later must skip it, or `<Net a | a>` would name two variables one way.
 -- `e` is an effect variable's (`effectNameOf`), whichever of the two is met first.
-export
 assignName : Ref TypeNames -> Ref Int -> Int -> String
 assignName ctx cnt id = go ()
   where
@@ -730,7 +588,6 @@ ppAuthArg ctx cnt q = match authNorm q
 
 -- `T @p` outside an arrow domain (an arrow domain renders as the named
 -- argument `(p : T)` in `ppFun`, the form a signature writes).
-export
 ppQual : Ref TypeNames -> Ref Int -> Int -> Mono -> Authority -> String
 ppQual ctx cnt prec inner q
   | authIsTop q = ppGo ctx cnt prec inner
@@ -759,7 +616,6 @@ ppAuthority ctx cnt q =
 -- A signature binder's own name where it has one and is not already taken by
 -- a different variable in this context; otherwise a letter from a private
 -- namespace, as an effect variable takes one.
-export
 ppAuthvarName : Ref TypeNames -> Ref Int -> Ref Authvar -> String
 ppAuthvarName ctx cnt cell =
   let key = authvarId cell + 2000000
@@ -777,7 +633,6 @@ ppAuthvarName ctx cnt cell =
 -- Render a row sitting in type-argument position (the `e` of `Async e a`).  Bare
 -- open tail → the row var's name (reads `Async e a`); labels → `<IO>`/`<IO | e>`;
 -- closed empty → `<>`.
-export
 ppEffArg : Ref TypeNames -> Ref Int -> EffRow -> String
 ppEffArg ctx cnt r = match effrowNorm r
   EffRow labels tail =>
@@ -820,13 +675,11 @@ ppEffArgFmt l t
   | t == "" = "<" ++ l ++ ">"
   | otherwise = "<\{l} | \{t}>"
 
-export
 ppVar : Ref TypeNames -> Ref Int -> Ref Tyvar -> String
 ppVar ctx cnt cell = match !cell
   Unbound id _ => nameOf ctx cnt id
   Link _ => "_"
 
-export
 ppApp : Ref TypeNames -> Ref Int -> Int -> Mono -> Mono -> String
 ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
   -- a fully-saturated `__tupleN__` spine renders back to surface `(e1, …, eN)`
@@ -836,7 +689,6 @@ ppApp ctx cnt prec a b = match tupleSpine (TApp a b)
     let sb = ppGo ctx cnt 3 b
     wrapIf (prec > 2) "\{sa} \{sb}"
 
-export
 ppFun : Ref TypeNames -> Ref Int -> Int -> Mono -> EffRow -> Mono -> String
 ppFun ctx cnt prec a eff b =
   let sa = ppDomain ctx cnt a
@@ -892,7 +744,6 @@ ppEach ctx cnt prec xs0 = go xs0
       let s = ppGo ctx cnt prec t
       s :: go ts
 
-export
 wrapIf : Bool -> String -> String
 wrapIf True s = "(" ++ s ++ ")"
 wrapIf False s = s
@@ -959,14 +810,12 @@ export
 tupleTagArity : String -> Option Int
 tupleTagArity n = if startsWith "__tuple" n then tupleTagArityGo n 2 else None
 
-export
 tupleTagArityGo : String -> Int -> Option Int
 tupleTagArityGo n k
   | k > 32 = None
   | tupleHeadTagTc k == n = Some k
   | otherwise = tupleTagArityGo n (k + 1)
 
-export
 commaStr : Int -> String
 commaStr n = if n <= 0 then "" else "," ++ commaStr (n - 1)
 
@@ -1035,13 +884,11 @@ ppEffAtomTy : EffAtomTy -> String
 ppEffAtomTy a = effAtomSurface escStr a
 
 -- single constraint: no outer parens; multiple: wrap in parens (mirrors OCaml)
-export
 ppConstraints : List Constraint -> String
 ppConstraints [c] = ppConstraint c
 ppConstraints cs = "(" ++ joinWith ", " (map ppConstraint cs) ++ ")"
 
 -- argument of `->`: wrap TyFun (prec>=1) but not TyApp (prec<2)
-export
 ppTyFunArg : Ty -> String
 ppTyFunArg (TyFun a b) = "(" ++ ppTy (TyFun a b) ++ ")"
 ppTyFunArg t = ppTy t
@@ -1055,7 +902,6 @@ ppTyAtom (TyApp a b) = "(" ++ ppTy (TyApp a b) ++ ")"
 ppTyAtom (t@(TyQual _ _ _)) = "(\{ppTy t})"
 ppTyAtom t = ppTy t
 
-export
 ppConstraint : Constraint -> String
 ppConstraint (Constraint { constraintHead = iface, constraintArgs = [] }) =
   iface

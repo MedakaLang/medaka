@@ -67,7 +67,7 @@ public export data Disposition f =
   | NotProvided GapKind String
 
 -- The LLVM backend's emitter paths.  The first twenty-one are the extern
--- families `llvm_emit.mdk` dispatches a saturated call through; the last four
+-- families `llvm_emit_expr.mdk` dispatches a saturated call through; the last four
 -- are the externs it handles by exact name elsewhere: `arrayMakeWith`'s own
 -- emitter, the `Ref` cell, the constants `emitVar` writes in place, and the
 -- guard fallthrough sentinel.

@@ -18,38 +18,24 @@ import frontend.parser.{
 }
 import frontend.desugar.{desugarIn}
 import frontend.resolve.{
-  ResolvedProgram,
-  TrustClasses(..),
-  resolveFile,
-  resolveGraph,
-  resolvedErrorsByFile,
-  resolvedErrors,
+  ResolvedProgram, resolveFile, resolveGraph, resolvedErrorsByFile,
+  resolvedErrors
 }
+import frontend.resolve_trust.{TrustClasses(..)}
 import driver.diagnostics.{
-  CheckJson(..),
-  Diag,
-  TextJudge,
-  cjDiagnostic,
-  cjGraphParts,
-  cjLoadFailure,
-  cjSingleParts,
-  cjWithOverrideNotes,
-  emitOverrideNotes,
-  guardedFrontWalk,
-  ppCheckJson,
-  readFileSafe,
-  siblingPairsOf,
-  relDiagPath,
-  hintResErrorPairs,
-  mainEntryError,
-  ppDiagsOrBare,
-  ppDiagCliLines,
-  loadErrorDiags,
-  ppMainEntryError,
-  ppResolveErrorsByFile,
-  srcLinesArr,
-  stdlibExportsReader,
-  surfaceErrors,
+  Diag, TextJudge, emitOverrideNotes, guardedFrontWalk, siblingPairsOf,
+  loadErrorDiags, ppResolveErrorsByFile, surfaceErrors
+}
+import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
+import driver.diag_text.{
+  readFileSafe, ppDiagsOrBare, ppDiagCliLines, srcLinesArr
+}
+import driver.diag_json.{cjDiagnostic}
+import driver.diag_report.{relDiagPath}
+import driver.main_shape.{mainEntryError, ppMainEntryError}
+import driver.check_json.{
+  CheckJson(..), cjGraphParts, cjLoadFailure, cjSingleParts,
+  cjWithOverrideNotes, ppCheckJson
 }
 import driver.loader.{
   LoadError(..),

@@ -77,7 +77,6 @@ import types.repr.{
 import types.registry.{HeadKey, headKeyOfCon}
 import types.tc_types.{
   DeclaringBinder(..),
-  KeyEntry(..),
   Kind(..),
   MethodBodyKind(..),
   RecordInfo,
@@ -1877,13 +1876,9 @@ implHeadQualifierMsg : String -> String
 implHeadQualifierMsg written =
   "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
 
--- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
--- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,
--- for which "make them disjoint" really is the fix, because no third impl can rank
--- them.  The ⊑-INCOMPARABLE class takes `cohIncomparableMsg` instead, whose remedy
--- is the opposite one (declare the common instance).  #614 filed the old wording as
--- an S2 precisely because it gave the disjointness advice to the incomparable class,
--- where it is both wrong and ineffective.
+-- The message for two impls whose heads are equal up to renaming.  No third impl can rank
+-- them, so the advice is to make them disjoint.  For two incomparable heads the remedy is
+-- the opposite, to declare the common instance (`cohIncomparableMsg`).
 export
 cohOverlapMsg : String -> List Mono -> List Mono -> String
 cohOverlapMsg iface xs ys = match cohPpPair xs ys
@@ -1978,15 +1973,15 @@ cyclicSuperIfaceMsg path =
 --
 -- Wording is arity-neutral: three mutually incomparable impls are constructible
 -- (`C (T Int b c)` / `C (T a Int c)` / `C (T a b Int)`), so every count-bearing word is
--- derived from `listLen cands`, never hardcoded to two.
+-- derived from `listLen heads`, never hardcoded to two.
 --
 -- The remedy clause suggests annotation rather than editing, because a competing impl
--- may be prelude or imported code the reader does not own — `KeyEntry` carries no
--- module id, so the message cannot name which impl that is.
+-- may be prelude or imported code the reader does not own.  [heads] are the competing
+-- impls' heads.
 export
-ambiguousOverlapMsg : String -> List Mono -> List KeyEntry -> String
-ambiguousOverlapMsg iface goals cands =
-  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (implHeadLabel iface) cands)}, and \{noMinimumClause (listLen cands)}; make them disjoint, or annotate this expression with a type only one of them matches"
+ambiguousOverlapMsg : String -> List Mono -> List (List Ty) -> String
+ambiguousOverlapMsg iface goals heads =
+  "ambiguous instance for `\{iface}`: the goal `\{iface} \{ppPredArgsShared goals}` matches \{joinAnd (map (headLabel iface) heads)}, and \{noMinimumClause (listLen heads)}; make them disjoint, or annotate this expression with a type only one of them matches"
 
 -- "neither is more specific than the other" reads better than the general form at the
 -- overwhelmingly common arity, and presupposes exactly two, so it is gated on two.
@@ -2001,9 +1996,6 @@ joinAnd [] = ""
 joinAnd [x] = x
 joinAnd [x, y] = "\{x} and \{y}"
 joinAnd (x :: rest) = "\{x}, \{joinAnd rest}"
-
-implHeadLabel : String -> KeyEntry -> String
-implHeadLabel iface (KeyEntry _ _ _ _ _ itys _ _) = headLabel iface itys
 
 headLabel : String -> List Ty -> String
 headLabel iface tys = "`impl \{iface} \{joinWith " " (map ppHeadArg tys)}`"
@@ -2401,22 +2393,6 @@ annotTooGeneralMsg ty =
   "type annotation `"
     ++ ppTy ty
     ++ "` is more polymorphic than the expression: a type variable in it is a specific type, or two of its variables are the same type"
-
--- recover the sig-tyvar NAME for a constraint var id (for a readable message);
--- falls back to "a" if the id isn't found among the member's sig tyvars.
-export
-varNameForId : List (String, Ty, List (String, Mono)) -> String -> Int -> String
-varNameForId sigTvMaps m id = match findSigTvMap m sigTvMaps
-  None => "a"
-  Some tvMap => optionOr "a" (findTvName id tvMap)
-
-findSigTvMap : String ->
-  List (String, Ty, List (String, Mono)) ->
-  Option (List (String, Mono))
-findSigTvMap _ [] = None
-findSigTvMap m ((n, _, tvMap) :: rest)
-  | n == m = Some tvMap
-  | otherwise = findSigTvMap m rest
 
 -- wording mirrors `cohCrossModuleMsg`'s shape — name the thing, then name BOTH owners —
 -- without reusing its sentence, which is about a conflicting `impl` and would misname

@@ -14,7 +14,6 @@ declaredConstraintIds : ModuleCtx -> String -> List Int
 evIdModule : EvId -> String
 exactReturnRow : TcEnv -> String -> Scheme -> Option MethodSchemeRow
 firstDispatchIdx : List String -> Int -> List Ty -> Option Int
-firstMethodRow : List MethodSchemeRow -> MethodSchemeRow
 freshEvId : ModuleCtx -> Unit -> EvId
 hasMethodLevelConstraint : Ty -> Bool
 hasPredicateSlots : String -> PredicateSlotIndex -> Bool
@@ -32,9 +31,7 @@ instantiateMethodPredicateArgument : GraphCtx -> MethodInstantiationSubst -> Opt
 instantiateMethodPredicateSlot : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> Option PredicateSlot
 instantiateMethodPredicateSlots : GraphCtx -> List MethodPredicateSlot -> MethodInstantiationSubst -> List PredicateSlot
 instantiateMethodPredicateTemplate : GraphCtx -> MethodPredicateTemplate -> MethodInstantiationSubst -> MethodPredicateTemplate
-instantiateStandaloneOccurrence : TcEnv -> String -> String -> Option Loc -> ValueScheme -> SelectedValueOccurrence
 instantiateVarTrackedDeclared : TcEnv -> String -> Int -> Scheme -> Option CDeclared -> MethodTrackedInstantiation
-instantiateVarTrackedId : TcEnv -> String -> Int -> Scheme -> Mono
 instantiateVarTrackedWithSubst : TcEnv -> String -> Int -> Scheme -> MethodTrackedInstantiation
 instantiatedMethodPredicate : GraphCtx -> MethodPredicateSlot -> MethodInstantiationSubst -> List (Int, Mono) -> PredicateSlot
 instantiatedMethodPredicateArgs : GraphCtx -> PredicateSlotArgs -> List (Int, Mono) -> List (Int, Ref Effvar) -> List (Int, Authority) -> PredicateSlotArgs
@@ -47,8 +44,6 @@ methodConstraintNameOf : IfaceMethod -> List String
 methodConstraintNames : List Decl -> List String
 methodConstraintNamesOfDecl : Decl -> List String
 methodOmittedVars : ModuleCtx -> String -> List (String, Mono)
-methodReturnProbeCodes : ModuleCtx -> MethodSchemeRow -> List Decl -> (List String, ModuleCtx)
-methodReturnProbeRequest : ModuleCtx -> MethodSchemeRow -> MethodReturnRequest
 methodReturnRequest : ModuleCtx -> MethodSchemeRow -> Mono -> MethodInstantiationSubst -> Option EvId -> MethodReturnRequest
 methodSlotSubst : List Int -> List Int -> List (Int, Mono) -> Option (List (Int, Mono))
 mintMethodCellRaw : ModuleCtx -> String -> Option Int -> Route -> List Route -> EvId
@@ -100,6 +95,7 @@ siteHeadCell : GraphCtx -> EvId -> Ref String
 siteObligation : GoalKind -> Ref Inner -> EvId -> PendingEntry -> Obligation
 siteRouteCell : GraphCtx -> EvId -> Ref Route
 spineArguments : Expr -> List Expr -> List Expr
+standaloneOccurrenceMono : TcEnv -> String -> ValueScheme -> Mono
 unboundVarFresh : ModuleCtx -> String -> Mono
 valueReferences : Expr -> List Expr
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)

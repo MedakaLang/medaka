@@ -1,0 +1,740 @@
+-- compiler/frontend/parse_patterns.mdk - the grammar of patterns, and the reading
+-- of an expression already parsed as the pattern it turned out to be.
+
+import frontend.parse_engine.{
+  PR(..), PFail(..), ParserE(..), Parser, ParseContext, runPWith, contextTokens,
+  contextP, getPos, peekTok, peekP, peek2P, advance, emit, expectTok, failP,
+  fatalP, orElse as parseOrElse, orElseFrom, orElseFromMissed, many, sepBy1,
+  locOfSpan, withDepth
+}
+import frontend.parse_diagnostic.{ParseDiagnosticKind(..)}
+import frontend.ast.{
+  unplaced, holdsPlace, writtenLoc, placedPat, TyConOrigin(..), noBinderId,
+  negateLiteral, Lit(..), Pat(..), RecPatField(..), FieldAssign(..),
+  Section(..), Expr(..), Loc(..)
+}
+import frontend.lexer.{Token(..)}
+import support.util.{reverseL}
+import frontend.parse_names.{
+  identNameP, optTrailingComma, optTrailingCommaTuple, isCtorName, maxNestDepth,
+  nestTooDeepMsg, upperQualTail
+}
+
+-- A lambda's parameters read as patterns.  A constructor name takes the atoms
+-- after it as its arguments, as `exprToParams` divides an application.
+export
+lamParamPats : Parser (List Pat)
+lamParamPats = defer
+  first <- parsePat
+  rest <- many parseParamPat
+  deferPure (first :: rest)
+
+-- convert a lambda LHS expression to a parameter-pattern list (mirrors the
+-- reference expr_to_pats): a bare EApp spine is a multi-arg lambda (one pattern
+-- per spine element), unless its head is a constructor name, which makes it a
+-- single constructor pattern; anything else, an application in parentheses
+-- included, is a single pattern.
+export
+exprToParams : Expr -> Option (List Pat)
+exprToParams (EApp f x) = appToParams (EApp f x)
+exprToParams e = map (p => [p]) (exprToPat e)
+
+appToParams : Expr -> Option (List Pat)
+appToParams app = paramsForHead (spineHead app) app
+
+paramsForHead : Expr -> Expr -> Option (List Pat)
+paramsForHead (EVar c) app = paramsForCtor c app
+paramsForHead _ app = traverse exprToPat (spineList app)
+
+paramsForCtor : String -> Expr -> Option (List Pat)
+paramsForCtor c app
+  | isCtorName c = map (p => [p]) (exprToPat app)
+  | otherwise = traverse exprToPat (spineList app)
+
+-- head of an EApp spine.  App nodes are un-wrapped (the app level builds bare
+-- EApp), but the leaf head is ELoc-wrapped — strip it so callers can match the
+-- raw `EVar`/etc. shape.  Only the one ELoc of the atom is stripped: what is left
+-- under a second is in parentheses, where an application is a spine of its own and
+-- a constructor name takes no argument from outside them.
+spineHead : Expr -> Expr
+spineHead (EApp f _) = spineHead f
+spineHead e = stripLoc1 e
+
+-- flatten an EApp spine into [head, arg1, arg2, …]
+spineList : Expr -> List Expr
+spineList e = spineOnto e []
+
+spineOnto : Expr -> List Expr -> List Expr
+spineOnto (EApp f x) acc = spineOnto f (x :: acc)
+spineOnto e acc = e :: acc
+
+export
+exprToPat : Expr -> Option Pat
+-- A name read as an expression keeps its token as the binder's.
+exprToPat (ELoc loc (EVar x)) = Some (ctorOrVar loc x)
+exprToPat (ELoc loc (EAsPat x sub)) =
+  map (PAs x (nameAtStart x loc) noBinderId) (exprToPat sub)
+exprToPat (ELoc loc e) = map (p => placedPat (headSpan p loc) p) (exprToPat e)
+exprToPat (EVar x) = Some (ctorOrVar unplaced x)
+exprToPat (ELit l) = Some (PLit l)
+-- PLAN.md #11 §0.4: an integer in pattern (binding-LHS) position stays a
+-- monomorphic `Int` pattern; only EXPRESSION-position integers go polymorphic.
+exprToPat (ENumLit n _ _) = Some (PLit (LInt n))
+exprToPat (EWideLit hi lo _ _) = Some (PLit (LU64 hi lo))
+exprToPat (ETuple es) = map PTuple (traverse exprToPat es)
+exprToPat (EListLit es) = map PList (traverse exprToPat es)
+exprToPat (EBinOp "::" a b _) = map2 PCons (exprToPat a) (exprToPat b)
+-- `(x :: _)` in a binding LHS: the `_` was eaten by the left-section rewrite
+-- (parenResult/leftSectionOrExpr); recover it as a cons pattern (mirrors the
+-- reference expr_to_pat's `SecLeft (a, "::")` case).
+exprToPat (ESection (SecLeft a "::" _)) = map (p => PCons p PWild) (exprToPat a)
+exprToPat (EAsPat x sub) = map (PAs x unplaced noBinderId) (exprToPat sub)
+exprToPat (EOrPat es) = map orPatOf (traverse exprToPat es)
+exprToPat (EApp f x) = appToPat (EApp f x)
+exprToPat (EAnnot e t) = map (p => PAnn p t) (exprToPat e)
+exprToPat (ERecordCreate c _ fs) =
+  map (rs => PRec c OriginUnresolved rs False) (traverse fieldAssignToPat fs)
+exprToPat (ESetLit c es) = setLitToPat c (punLabels es)
+exprToPat (ELam _ _ | ELet _ _ _ _ _ | EMatch _ _ | EIf _ _ _ | EBinOp _ _ _ _ | EUnOp _ _ _ | EInfix _ _ _ | EFieldAccess _ _ _ | EArrayLit _ | ERangeList _ _ _ | ERangeArray _ _ _ | ESlice _ _ _ _ | ELetGroup _ _ | ESection _ | EIndex _ _ | EHeadAnnot _ _ | EBlock _ | EDo _ _ | EStringInterp _ | EGuards _ | ERecordUpdate _ _ _ | EVariantUpdate _ _ _ _ | EMapLit _ _ | EMethodRef _ | EDictApp _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | EDoOrigin _ _) =
+  None
+
+-- the span of [name] where [loc] starts; [loc] when it is no span of the source.
+nameAtStart : String -> Loc -> Loc
+nameAtStart name (loc@(Loc file line col _ _)) = match writtenLoc loc
+  None => loc
+  Some _ => Loc file line col line (col + stringLength name)
+
+-- `C { a, b }` and `C {}` are parsed as set literals; as a pattern they are a pun record
+-- and an empty record pattern (a constructor test). A non-name item is not a record pattern.
+setLitToPat : String -> Option (List (String, Loc)) -> Option Pat
+setLitToPat c (Some ns) = Some (PRec c OriginUnresolved (map punField ns) False)
+setLitToPat _ _ = None
+
+punLabels : List Expr -> Option (List (String, Loc))
+punLabels [] = Some []
+punLabels (e :: es) = match (punLabel e, punLabels es)
+  (Some x, Some xs) => Some (x :: xs)
+  _ => None
+
+export
+punLabel : Expr -> Option (String, Loc)
+punLabel (ELoc loc (EVar x)) = Some (x, loc)
+punLabel (ELoc _ e) = punLabel e
+punLabel (EVar x) = Some (x, unplaced)
+punLabel _ = None
+
+punField : (String, Loc) -> RecPatField
+punField (n, loc) = RecPatField n loc noBinderId None
+
+-- A pun `{ k }` reaches here as `k = k`; both forms bind `k`, so it maps to the pun field.
+fieldAssignToPat : FieldAssign -> Option RecPatField
+fieldAssignToPat (FieldAssign n e) = recPatFieldOf n e
+
+recPatFieldOf : String -> Expr -> Option RecPatField
+recPatFieldOf n e = match punLabel e
+  Some (m, loc) if n == m => Some (punField (n, loc))
+  _ => map (p => RecPatField n unplaced noBinderId (Some p)) (exprToPat e)
+
+-- Alternatives joined into one pattern; nested or-patterns are flattened so a
+-- POr never sits directly inside a POr.
+orPatOf : List Pat -> Pat
+orPatOf [p] = p
+orPatOf ps = POr (flatMap orAlts ps)
+
+orAlts : Pat -> List Pat
+orAlts (POr qs) = qs
+orAlts (PLoc _ (POr qs)) = qs
+orAlts p = [p]
+
+ctorOrVar : Loc -> String -> Pat
+ctorOrVar loc x
+  | x == "_" = placedPat loc PWild
+  | isCtorName x = placedPat loc (PCon x OriginUnresolved [])
+  | otherwise = PVar x loc noBinderId
+
+-- constructor-application pattern: the spine head must be uppercase
+appToPat : Expr -> Option Pat
+appToPat app = appToPatH (spineHead app) (spineList app)
+
+appToPatH : Expr -> List Expr -> Option Pat
+appToPatH (EVar c) spine = appToPatCtor c spine
+appToPatH _ _ = None
+
+appToPatCtor : String -> List Expr -> Option Pat
+appToPatCtor c spine
+  | isCtorName c =
+    map
+      (args => placedPat (spineHeadLoc spine) (PCon c OriginUnresolved args))
+      (traverse exprToPat (dropFirst spine))
+  | otherwise = None
+
+spineHeadLoc : List Expr -> Loc
+spineHeadLoc ((ELoc loc _) :: _) = loc
+spineHeadLoc _ = unplaced
+
+dropFirst : List a -> List a
+dropFirst [] = []
+dropFirst (_ :: xs) = xs
+
+-- Peel transparent ELoc wrappers to expose the underlying expr shape.  Mirrors
+-- parser.mly's local strip (used before expr_to_pat/section detection): the
+-- binding-LHS→pattern conversions and section recovery match on the raw node
+-- kind, so they must see through the ELoc the atom level now puts on leaves.
+export
+stripLoc : Expr -> Expr
+stripLoc (ELoc _ e) = stripLoc e
+stripLoc e = e
+
+-- #164: a BOUNDED (single-layer) variant of `stripLoc`, for the one call site
+-- (`leftSectionOrExpr`) that would otherwise pay for the full recursive unwind at every
+-- paren-nesting level.  `parseAtom = located parseAtomRaw` wraps EVERY atom
+-- production in exactly one fresh `ELoc`, including a parenthesised expr read
+-- back as an atom by its enclosing parens — so at nesting level k the content
+-- handed to `leftSectionOrExpr` already carries k accumulated `ELoc` layers,
+-- and the full `stripLoc` walked all k of them, on EVERY one of the N levels:
+-- O(N) work summed N times = O(N^2) (confirmed by perf: 44% self-time here).
+--
+-- A single-layer strip is sufficient here and nowhere else needs to change: an
+-- `EBinOp` node is NEVER itself wrapped in `ELoc` (binop levels stay unwrapped
+-- — see the comment on `parseAtom` below), so the only way `stripLoc1`'s single
+-- peel could miss a genuine left-section is if a real `EBinOp op lhs (EVar
+-- "_")` sat under 2+ ELoc layers here. It cannot: the FIRST paren level that
+-- ever sees that raw `EBinOp` directly (unwrapped, e.g. literally `(e op _)`)
+-- already runs `leftSectionOrExpr` on it right then and converts it to
+-- `ESection` before any further `ELoc` wrapping is ever applied — so a plain
+-- `EBinOp` can never survive to be re-discovered two-or-more parens further
+-- out. (Multiple PLAIN paren layers around a non-section value, e.g.
+-- `((((1))))`, is exactly the pathological case this fixes: one strip reveals
+-- another `ELoc`, correctly falls through to "not a section" every time,
+-- without walking the rest of the stack.)
+export
+stripLoc1 : Expr -> Expr
+stripLoc1 (ELoc _ e) = e
+stripLoc1 e = e
+
+-- ── The 2^62 int literal: legal only under a unary `-` (#171) ───────────────
+-- `Int` is 63-bit (`word = (n << 1) | 1`), spanning [-2^62, 2^62-1].  The lexer
+-- sees only unsigned digits — the `-` is a separate token — so its magnitude
+-- guard (`intLitOverflows`) must admit 2^62 to keep the minimum -2^62 writable,
+-- and `parseIntFrom` spells that magnitude as `intMinBound` on the spot.  The
+-- SIGN only exists here, in the parser, so this is the only place the remaining
+-- asymmetry can be resolved: 2^62 is in range as a negative and out of range as
+-- a positive.  C, Rust and Haskell all carry the same INT_MIN literal asymmetry.
+--
+-- A `TInt` carrying exactly `intMinBound` can ONLY have come from the digit
+-- string 2^62 (every admissible smaller magnitude parses non-negative), so the
+-- value is an exact discriminator and needs no extra token.  In a PATTERN the
+-- positive 2^62 is rejected (`intLitTooBigMsg`); in an EXPRESSION it is the wide
+-- literal it spells (`intMinAsWide`), which only a `U64` accepts, so at `Int` the
+-- typechecker rejects it with the same text.  The negation sites consume the token
+-- themselves and keep the value as-is (`negateLiteral` leaves `intMinBound`
+-- fixed), which is the wanted number.  Rejection is FATAL: an enclosing
+-- `many (appArg …)` would otherwise swallow a recoverable failure and the user
+-- would get "unexpected INT" instead.
+--
+-- Written as arithmetic rather than as the literal `-4611686018427387904` so
+-- that the constant does not depend on the very rule it defines.
+intMinLit : Int
+intMinLit = 0 - 4611686018427387903 - 1
+
+export
+isIntMinLit : Int -> Bool
+isIntMinLit n = n == intMinLit
+
+intLitTooBigMsg : ParseDiagnosticKind
+intLitTooBigMsg = PositiveIntOverflow
+
+-- A literal above 2^62 (`TWideInt`) is a `U64` or `I64` literal or nothing: no
+-- sign makes it fit `Int`, and a literal PATTERN is typed `Int`/`U8`/`U16`/`U32`/
+-- `I32` only (INTEGER-TYPES-DESIGN §3.2 item 5; `U64` and `I64` patterns are not
+-- built). A negated one is an ordinary `-`
+-- applied to it, which the typechecker accepts only at `I64`.
+widePatMsg : String -> ParseDiagnosticKind
+widePatMsg lx = WidePattern lx
+
+-- `parseOrElse asForm plain` for an [asForm] that opens with `identNameP` and
+-- `expectTok TAsAt` and changes nothing before them.  Unless an identifier and
+-- `@` are next it fails at one of the two, and [plain] is run without it.
+export
+asAtOrElse : Parser a -> Parser a -> ParseContext -> Int -> PR a
+asAtOrElse asForm plain ctx pos =
+  let toks = contextTokens ctx
+  match peekTok toks pos
+    TIdent _ => match peekTok toks (pos + 1)
+      TAsAt => runPWith ctx (parseOrElse asForm plain) pos
+      next => orElseFromMissed next TAsAt plain ctx pos
+    _ => orElseFrom plain ctx pos
+
+-- A parameter list or a pattern stopped by [t], where [expected] was due.
+export
+noPatternHere : String -> Token -> Parser a
+noPatternHere _ TLBrace = failP recordParamMsg
+noPatternHere expected _ = failP expected
+
+export
+recordParamMsg : String
+recordParamMsg =
+  "a record pattern names its constructor, in parentheses when it is a parameter: `f (Point { x, y }) = …`"
+
+-- A match-arm pattern: alternatives `p | q | ...` joined by a bare `|`.  A `|`
+-- followed by something that is not a pattern ending the alternative (`=>`,
+-- `if`, another `|`) is the Haskell guard habit (`pat | cond => ...`) and
+-- keeps the targeted `if` message; it is committed (`barSteer`) so the steer
+-- survives `armsLoop`'s backtracking (#591).
+export
+parseArmPat : Parser Pat
+parseArmPat = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parsePat
+        t <- peekP
+        armPatAlts [p] t)
+      pos))
+
+armPatAlts : List Pat -> Token -> Parser Pat
+armPatAlts acc TPipe = barSteer (defer
+  advance
+  q <- parsePat
+  t <- peekP
+  armAltEnd (q :: acc) t)
+armPatAlts acc _ = deferPure (orPatOf (reverseL acc))
+
+armAltEnd : List Pat -> Token -> Parser Pat
+armAltEnd acc TPipe = armPatAlts acc TPipe
+armAltEnd acc TFatArrow = armPatAlts acc TFatArrow
+armAltEnd acc TIf = armPatAlts acc TIf
+armAltEnd _ _ = failP "expected `=>` after the alternative"
+
+-- A recoverable failure after a `|` becomes the committed steer, positioned at
+-- the `|` so the diagnostic and its `if` fix land on it.  A `|` that ends its
+-- line is an or-pattern wrapped onto the next line (the layout opens a block
+-- there), not a guard, so that steer carries no `if` fix.
+barSteer : Parser a -> Parser a
+barSteer p = ParserE (ctx pos => match runPWith ctx p pos
+  PErr _ _ => PFatal (FailProblem (barSteerKind (runPWith ctx peek2P pos))) pos
+  r => r)
+
+barSteerKind : PR Token -> ParseDiagnosticKind
+barSteerKind (POk TIndent _) = MatchGuardBarWrapped
+barSteerKind _ = MatchGuardBar
+
+-- ── Patterns ────────────────────────────────────────────────────────────
+-- A full pattern is a cons-pattern; the as-pattern `x@p` is a cons HEAD, so `@`
+-- binds tighter than `::` (see parsePatCons/parseAsPat below).  AS_AT is the
+-- lexer's `@`-adjacent-to-ident token; if it doesn't follow, parseOrElse backtracks.
+export
+parsePat : Parser Pat
+parsePat = ParserE (ctx pos =>
+  runPWith
+    ctx
+    (defer
+      parsePatCons)
+    pos)
+
+-- `@` binds TIGHTER than `::`: `t@(A _)::rest` is `PCons (PAs t (A _)) rest`,
+-- not `PAs t (PCons (A _) rest)` (#812).  So the as-pattern is parsed as a cons
+-- HEAD (below), and its sub-pattern is a `parsePatApp` — an application/atom that
+-- does NOT swallow a following `::` tail.
+parseAsPat : Parser Pat
+parseAsPat = defer
+  ctx <- contextP
+  s <- getPos
+  x <- identNameP
+  q <- getPos
+  expectTok TAsAt
+  sub <- parsePatApp
+  deferPure (PAs x (locOfSpan ctx s q) noBinderId sub)
+
+parsePatCons : Parser Pat
+parsePatCons = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parseOrElse parseAsPat parsePatApp
+        parseOrElse (patConsTail p) (deferPure p))
+      pos))
+
+-- The pattern read from [pos] with its place (`PLoc`), unless it has one.
+placedAt : ParseContext -> Int -> PR Pat -> PR Pat
+placedAt ctx pos (POk p q)
+  | not (holdsPlace p) = POk (placedPat (headSpan p (locOfSpan ctx pos q)) p) q
+placedAt _ _ r = r
+
+-- The span of a constructor's name where [span] starts, or [span] of any other pattern.
+headSpan : Pat -> Loc -> Loc
+headSpan (PCon c _ _ | PRec c _ _ _) span = nameAtStart c span
+headSpan _ span = span
+
+patConsTail : Pat -> Parser Pat
+patConsTail p = defer
+  expectTok TCons
+  q <- parsePatCons
+  deferPure (PCons p q)
+
+parsePatApp : Parser Pat
+parsePatApp = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        t <- peekP
+        patAppFor t)
+      pos))
+
+patAppFor : Token -> Parser Pat
+patAppFor (TUpper c) = defer
+  advance
+  n <- upperQualTail c
+  t <- peekP
+  upperPatRest n t
+patAppFor _ = parsePatAtom
+
+-- after an uppercase ctor in pattern position: a record pattern `C { … }`,
+-- else a constructor application `C p…`
+upperPatRest : String -> Token -> Parser Pat
+upperPatRest c TLBrace = recordPat c
+upperPatRest c _ = defer
+  args <- many parsePatAtom
+  deferPure (PCon c OriginUnresolved args)
+
+-- record pattern: `C { field, field = pat, … }` with an optional `...` rest
+recordPat : String -> Parser Pat
+recordPat c = defer
+  expectTok TLBrace
+  fr <- recordPatFields
+  expectTok TRBrace
+  deferPure (mkRec c fr)
+
+mkRec : String -> (List RecPatField, Bool) -> Pat
+mkRec c (fields, rest) = PRec c OriginUnresolved fields rest
+
+recordPatFields : Parser (List RecPatField, Bool)
+recordPatFields = defer
+  t <- peekP
+  recordPatFieldsFor t
+
+recordPatFieldsFor : Token -> Parser (List RecPatField, Bool)
+recordPatFieldsFor TEllipsis = defer
+  advance
+  deferPure ([], True)
+-- trailing comma: a `}` directly after a comma closes the field list (also
+-- accepts an empty `C {}` record pattern, which is harmless and additive)
+recordPatFieldsFor TRBrace = deferPure ([], False)
+recordPatFieldsFor _ = defer
+  f <- recordPatField
+  t <- peekP
+  recordPatFieldsRest f t
+
+recordPatFieldsRest : RecPatField -> Token -> Parser (List RecPatField, Bool)
+recordPatFieldsRest f TComma = defer
+  advance
+  fr <- recordPatFields
+  deferPure (consField f fr)
+recordPatFieldsRest f _ = deferPure ([f], False)
+
+consField : RecPatField -> (List RecPatField, Bool) -> (List RecPatField, Bool)
+consField f (fs, rest) = (f :: fs, rest)
+
+recordPatField : Parser RecPatField
+recordPatField = defer
+  ctx <- contextP
+  s <- getPos
+  name <- identNameP
+  t <- peekP
+  recordPatFieldRest name (locOfSpan ctx s (s + 1)) t
+
+recordPatFieldRest : String -> Loc -> Token -> Parser RecPatField
+recordPatFieldRest name nameLoc TEqual = defer
+  advance
+  p <- parsePatAlts
+  deferPure (RecPatField name nameLoc noBinderId (Some p))
+recordPatFieldRest name nameLoc _ =
+  deferPure (RecPatField name nameLoc noBinderId None)
+
+-- The spelling of a keyword that stands where a pattern or an identifier is wanted,
+-- or None for any other token.  No keyword starts a pattern, so the parse is refused
+-- there with the reserved name; None keeps the failure recoverable, which is how
+-- `many parseParamPat` and a list pattern end.
+--
+-- `let`, `if`, `then`, `else` and `rec` answer None: `if` follows a match arm's
+-- pattern as its guard and `rec` follows `let`, so a fatal answer would refuse
+-- `pat if cond => body` and `let rec go = ...`.  They are reserved all the same, and
+-- the prescan (`parse_hints.prescanLineStart`) reports one that is bound.
+reservedIdentKeyword : Token -> Option String
+reservedIdentKeyword TWith = Some "with"
+reservedIdentKeyword TMut = Some "mut"
+reservedIdentKeyword TIn = Some "in"
+reservedIdentKeyword TMatch = Some "match"
+reservedIdentKeyword TData = Some "data"
+reservedIdentKeyword TInterface = Some "interface"
+reservedIdentKeyword TDefault = Some "default"
+reservedIdentKeyword TImpl = Some "impl"
+reservedIdentKeyword TImport = Some "import"
+reservedIdentKeyword TExport = Some "export"
+reservedIdentKeyword TPublic = Some "public"
+reservedIdentKeyword TWhere = Some "where"
+reservedIdentKeyword TOf = Some "of"
+reservedIdentKeyword TDo = Some "do"
+reservedIdentKeyword TDefer = Some "defer"
+reservedIdentKeyword TAs = Some "as"
+reservedIdentKeyword TExtern = Some "extern"
+reservedIdentKeyword TRequires = Some "requires"
+reservedIdentKeyword TDeriving = Some "deriving"
+reservedIdentKeyword TType = Some "type"
+reservedIdentKeyword TNewtype = Some "newtype"
+reservedIdentKeyword TProp = Some "prop"
+reservedIdentKeyword TTest = Some "test"
+reservedIdentKeyword TBench = Some "bench"
+reservedIdentKeyword TEffect = Some "effect"
+reservedIdentKeyword TFunction = Some "function"
+reservedIdentKeyword _ = None
+
+export
+reservedKeywordMsg : String -> ParseDiagnosticKind
+reservedKeywordMsg name = ReservedKeyword name
+
+-- Committed (`fatalP`) so the message reaches the user through the enclosing
+-- `many`/`parseOrElse` (which discard a recoverable `PErr`) — the same channel
+-- `intLitTooBigMsg` uses.  A structural token stays a recoverable `failP`.
+reservedOrPatFail : Token -> Parser Pat
+reservedOrPatFail t = match reservedIdentKeyword t
+  Some name => fatalP (reservedKeywordMsg name)
+  None => noPatternHere "expected a pattern" t
+
+-- Shares the invocation depth/`maxNestDepth` with `parseAtom` above — a
+-- pattern's own recursive re-entry (`parsePatParen`/`parsePatList` calling back
+-- into `parsePat` -> ... -> `parsePatAtom`) was NOT reached by the expression
+-- cap, so pathologically deep pattern nesting (e.g. `((((...(x)...))))` in a
+-- `match` arm) still exhausted the native stack with an unlocated exit 134.
+-- One counter shared across expr/pattern/type mirrors how a single adversarial
+-- input can nest through more than one grammar at once, and does not move
+-- `parseAtom`'s own already-verified boundary: an expr-only input still only
+-- ever increments at `parseAtom`.
+parsePatAtom : Parser Pat
+parsePatAtom = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (withDepth maxNestDepth (FailMsg nestTooDeepMsg) parsePatAtomRaw)
+      pos))
+
+parsePatAtomRaw : Parser Pat
+parsePatAtomRaw = defer
+  ctx <- contextP
+  t <- peekP
+  match t
+    TIdent x => defer
+      s <- getPos
+      advance
+      deferPure (PVar x (locOfSpan ctx s (s + 1)) noBinderId)
+    TUnderscore => emit PWild
+    TInt n _ if isIntMinLit n => fatalP intLitTooBigMsg
+    TInt n _ => intPatRest (LInt n)
+    TWideInt _ _ lx => fatalP (widePatMsg lx)
+    TMinus => negIntPat
+    TMinusTight => negIntPat
+    TFloat f => emit (PLit (LFloat f))
+    TString s => emit (PLit (LString s))
+    TChar s => charPatRest (LChar s)
+    TByte n => bytePatRest (LByte n)
+    TUpper c => defer
+      advance
+      n <- upperQualTail c
+      t2 <- peekP
+      upperAtomRest n t2
+    TLParen => parsePatParen
+    TLBracket => parsePatList
+    _ => reservedOrPatFail t
+
+-- atom-level uppercase: a record pattern `C { … }` or a bare nullary ctor `C`
+-- (an *applied* ctor `C p…` needs parens at atom level, like the OCaml grammar).
+upperAtomRest : String -> Token -> Parser Pat
+upperAtomRest c TLBrace = recordPat c
+upperAtomRest c _ = deferPure (PCon c OriginUnresolved [])
+
+-- A function-definition parameter: a pat_atom, plus the `@` as-pattern
+-- (`x@atom`).  `parseOrElse` backtracks, so a plain-ident / non-`@` param falls
+-- through to parsePatAtom.
+export
+parseParamPat : Parser Pat
+parseParamPat =
+  ParserE (ctx pos => asAtOrElse parseParamAsPat parsePatAtom ctx pos)
+
+parseParamAsPat : Parser Pat
+parseParamAsPat = defer
+  ctx <- contextP
+  s <- getPos
+  x <- identNameP
+  q <- getPos
+  expectTok TAsAt
+  sub <- parsePatAtom
+  deferPure (PAs x (locOfSpan ctx s q) noBinderId sub)
+
+-- an int literal pattern, or a range pattern `lo..hi` / `lo..=hi`
+intPatRest : Lit -> Parser Pat
+intPatRest lo = litPatRest intBound lo
+
+-- a negative int literal pattern `-N`, or a negative-bound range `-N..hi`
+-- Mirrors OCaml grammar: only `MINUS INT` followed by `..` or `..=` is valid;
+-- a bare `-1` literal pattern is not accepted (consistent with OCaml parser).
+negIntPat : Parser Pat
+negIntPat = defer
+  advance
+  t <- peekP
+  match t
+    TInt n _ => negIntRng (LInt (negateLiteral n))
+    _ => failP "expected an integer after `-`"
+-- consume MINUS
+
+-- After parsing MINUS INT, require a `..` or `..=` (range is mandatory).
+negIntRng : Lit -> Parser Pat
+negIntRng lo = defer
+  advance
+  t <- peekP
+  match t
+    TDotDot => defer
+      advance
+      hi <- intBound
+      deferPure (PRng lo hi False)
+    TDotDotEq => defer
+      advance
+      hi <- intBound
+      deferPure (PRng lo hi True)
+    _ => failP "expected `..` or `..=` after the range bound"
+-- consume INT
+
+charPatRest : Lit -> Parser Pat
+charPatRest lo = litPatRest charBound lo
+
+bytePatRest : Lit -> Parser Pat
+bytePatRest lo = litPatRest byteBound lo
+
+-- a literal pattern of one kind, or a range whose upper bound parses with [bound]
+litPatRest : Parser Lit -> Lit -> Parser Pat
+litPatRest bound lo = defer
+  advance
+  t <- peekP
+  rngPatRest lo bound t
+
+rngPatRest : Lit -> Parser Lit -> Token -> Parser Pat
+rngPatRest lo bound TDotDot = defer
+  advance
+  hi <- bound
+  deferPure (PRng lo hi False)
+rngPatRest lo bound TDotDotEq = defer
+  advance
+  hi <- bound
+  deferPure (PRng lo hi True)
+rngPatRest lo _ _ = deferPure (PLit lo)
+
+intBound : Parser Lit
+intBound = defer
+  t <- peekP
+  intBoundFor t
+
+intBoundFor : Token -> Parser Lit
+intBoundFor (TInt n _)
+  | isIntMinLit n = fatalP intLitTooBigMsg
+intBoundFor (TInt n _) = emit (LInt n)
+intBoundFor (TWideInt _ _ lx) = fatalP (widePatMsg lx)
+intBoundFor TMinus = defer
+  advance
+  t <- peekP
+  match t
+    TInt n _ => emit (LInt (negateLiteral n))
+    _ => failP "expected an integer after `-` in the range bound"
+intBoundFor TMinusTight = defer
+  advance
+  t <- peekP
+  match t
+    TInt n _ => emit (LInt (negateLiteral n))
+    _ => failP "expected an integer after `-` in the range bound"
+intBoundFor (TByte _) = fatalP (GenericParse mixedByteBoundMsg)
+intBoundFor _ = failP "expected an integer range bound"
+
+charBound : Parser Lit
+charBound = defer
+  t <- peekP
+  charBoundFor t
+
+byteBound : Parser Lit
+byteBound = defer
+  t <- peekP
+  byteBoundFor t
+
+byteBoundFor : Token -> Parser Lit
+byteBoundFor (TByte n) = emit (LByte n)
+byteBoundFor (TInt _ _) = fatalP (GenericParse mixedByteBoundMsg)
+byteBoundFor (TChar _) = fatalP (GenericParse mixedByteBoundMsg)
+byteBoundFor _ = failP "expected a byte range bound"
+
+mixedByteBoundMsg : String
+mixedByteBoundMsg =
+  "a range pattern cannot mix a byte literal bound with an integer or character bound; write both bounds as byte literals (`b'a'..=b'z'`) or neither"
+
+charBoundFor : Token -> Parser Lit
+charBoundFor (TChar s) = emit (LChar s)
+charBoundFor (TByte _) = fatalP (GenericParse mixedByteBoundMsg)
+charBoundFor _ = failP "expected a character range bound"
+
+tuplePatOrSingle : List Pat -> Pat
+tuplePatOrSingle [p] = p
+tuplePatOrSingle ps = PTuple ps
+
+parsePatParen : Parser Pat
+parsePatParen = defer
+  expectTok TLParen
+  t <- peekP
+  patParenFor t
+
+patParenFor : Token -> Parser Pat
+patParenFor TRParen = emit (PLit LUnit)
+patParenFor _ = defer
+  ps <- sepBy1 parsePatAlts (expectTok TComma)
+  optTrailingCommaTuple ps
+  expectTok TRParen
+  deferPure (tuplePatOrSingle ps)
+
+-- `p | q | ...` inside parentheses, a list pattern or a record pattern's field.
+parsePatAlts : Parser Pat
+parsePatAlts = ParserE (ctx pos =>
+  placedAt
+    ctx
+    pos
+    (runPWith
+      ctx
+      (defer
+        p <- parsePat
+        rest <- many patAlt
+        deferPure (orPatOf (p :: rest)))
+      pos))
+
+patAlt : Parser Pat
+patAlt = defer
+  expectTok TPipe
+  parsePat
+
+parsePatList : Parser Pat
+parsePatList = defer
+  expectTok TLBracket
+  t <- peekP
+  patListFor t
+
+patListFor : Token -> Parser Pat
+patListFor TRBracket = emit (PList [])
+patListFor _ = defer
+  ps <- sepBy1 parsePatAlts (expectTok TComma)
+  optTrailingComma
+  expectTok TRBracket
+  deferPure (PList ps)

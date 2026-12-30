@@ -1,0 +1,48 @@
+-- compiler/frontend/resolve_suggest_test.mdk - a did-you-mean pool is built once
+-- for an `Env`, on the first fuzzy lookup.
+
+import support.ordmap.{omEmpty}
+import frontend.visibility.{coreExports}
+import frontend.name_scope.{nameScopeWith, preludeNamesOf}
+import test.{expectAll, expectNone, expectTrue}
+
+import frontend.resolve.{buildEnv, userModuleId}
+import frontend.resolve_builtins.{builtinNames}
+import frontend.resolve_env.{Env, Scope(..)}
+import frontend.resolve_suggest.{suggestNameFuzzy, suggestTypeFuzzy}
+import frontend.resolve_trust.{openGuard}
+
+-- Directly observes the #2800 claim: a freshly built `Env` carries no pool
+-- yet, and one fuzzy lookup materializes it.
+-- The environment of a user module that declares and imports nothing.
+emptyModuleEnv : Unit -> Env
+emptyModuleEnv () =
+  buildEnv
+    userModuleId
+    (nameScopeWith
+      userModuleId
+      (preludeNamesOf omEmpty builtinNames (coreExports []))
+      []
+      [])
+    []
+    (coreExports [])
+    []
+    openGuard
+
+test "the value pool memo is empty until the first fuzzy lookup, then holds one" =
+  let env = emptyModuleEnv ()
+  let beforeLookup = isNone !env.sugValuesMemo
+  let suggestion = suggestNameFuzzy env (Scope [] omEmpty) "widgetish"
+  expectAll [
+    expectNone suggestion,
+    expectTrue (beforeLookup && isSome !env.sugValuesMemo),
+  ]
+
+test "the type pool memo is empty until the first fuzzy lookup, then holds one" =
+  let env = emptyModuleEnv ()
+  let beforeLookup = isNone !env.sugTypesMemo
+  let suggestion = suggestTypeFuzzy env "widgetish"
+  expectAll [
+    expectNone suggestion,
+    expectTrue (beforeLookup && isSome !env.sugTypesMemo),
+  ]

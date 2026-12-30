@@ -49,22 +49,14 @@ import frontend.parser.{
   parse,
   parseLocated,
 }
-import frontend.resolve.{
-  openWalk,
-  resolveFile,
-  resolveGraph,
-  stampDeclWith,
-  stampGraphTyOrigins,
-  userModuleId,
-}
+import frontend.resolve.{openWalk, resolveFile, resolveGraph, userModuleId}
+import frontend.resolve_stamp.{stampDeclWith}
+import frontend.resolve_origins.{stampGraphTyOrigins}
 import support.ordmap.{
   omFromNames,
   OrdMap,
   omEmpty,
   omInsert,
-}
-import types.tc_env.{
-  envFor,
 }
 import types.tc_mark.{
   constrainedSigNames,
@@ -90,11 +82,8 @@ import types.tc_shadow.{
 import types.tc_state.{
   probeGraphCtx,
 }
-import types.tc_test_support.{
-  noPreludeFacts,
-  placeholderMarkSets,
-  scoped,
-  stampedUnder,
+import types.tc_test_support_test.{
+  noPreludeFacts, placeholderMarkSets, scoped, stampedUnder, envFor
 }
 import types.tc_types.{
   ModuleCtx(..),

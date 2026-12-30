@@ -28,7 +28,7 @@ import tools.agent_symbols.{
   openSnapshot, sourceText, targetAt, tokenAt
 }
 import tools.agent_symbols_test.{placeOf, shown, utf16Column}
-import tools.change_check.{Toolchain(..)}
+import driver.interface_files.{PreludeInputs(..), shippedInputs}
 import tools.field_uses.{FieldCheck(..)}
 import tools.mcp_edits.{renameReply}
 import tools.mcp_edits_test.{writeIn}
@@ -1045,14 +1045,13 @@ ask args =
     Structured
     (renameReply (newSession ()) (toolchainHere ()) (jObject args))
 
-toolchainHere : Unit -> <IO> Toolchain
+toolchainHere : Unit -> <IO> PreludeInputs
 toolchainHere () =
   let stdlibDir = library ()
-  Toolchain {
-    tcStdlibDir = stdlibDir,
-    tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
-    tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
-  }
+  shippedInputs
+    stdlibDir
+    (resultOr "" (readFile "\{stdlibDir}/runtime.mdk"))
+    (resultOr "" (readFile "\{stdlibDir}/core.mdk"))
 
 field : String -> Json -> Json
 field key j = optionOr JNull (member key j)

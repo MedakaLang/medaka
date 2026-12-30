@@ -1,5 +1,5 @@
 # META
-source_lines=131
+source_lines=126
 stages=DESUGAR,MARK
 # SOURCE
 -- impl_orphan: decide whether an impl may be declared in a module.
@@ -41,7 +41,6 @@ public export data ImplPlacement =
 
 -- The stdlib module that carries a builtin type's impls, `None` when it is the
 -- prelude.  The name is for the diagnostic; ownership is `ImplOwner`'s.
-export
 builtinTypeHome : String -> Option String
 builtinTypeHome "U8" = Some "u8"
 builtinTypeHome "U16" = Some "u16"
@@ -109,11 +108,7 @@ ifaceHome (IfaceRef { irName, irOrigin }) = match originHome irName irOrigin
   Some h => [h]
   None => []
 
-export
-implPlacement : ImplOwner -> IfaceRef -> List Ty -> ImplPlacement
-implPlacement = implPlacementAmong (_ => False)
-
--- `implPlacement` for a module that is one increment of a module: [increment]
+-- Where an impl sits in a module that is one increment of a module: [increment]
 -- holds of the id of each other increment, whose declarations are the owner's.
 export
 implPlacementAmong : (String -> Bool) ->
@@ -148,7 +143,7 @@ declaredAmong _ (StdlibShared _) = False
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig true "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "u8"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "u16"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LString "u32"))))
@@ -185,8 +180,6 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "tyHeads" ((PCon "TyAuth" PWild PWild)) (EListLit))
 (DTypeSig false "ifaceHome" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Home"))))
 (DFunDef false "ifaceHome" ((PRec "IfaceRef" ((rf "irName" None) (rf "irOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "irName")) (EVar "irOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (EVar "h"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig true "implPlacement" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement")))))
-(DFunDef false "implPlacement" () (EApp (EVar "implPlacementAmong") (ELam (PWild) (EVar "False"))))
 (DTypeSig true "implPlacementAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement"))))))
 (DFunDef false "implPlacementAmong" ((PVar "increment") (PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EVar "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoLet false true (PVar "owned") (ELam ((PVar "home")) (EBinOp "||" (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "home")) (EApp (EApp (EVar "declaredAmong") (EVar "increment")) (EVar "home"))))) (DoExpr (EIf (EApp (EApp (EVar "any") (EVar "owned")) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EVar "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EVar "owned") (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "unique") (EApp (EApp (EVar "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EVar "map") (EVar "snd")) (EVar "heads"))))))))))))
 (DTypeSig false "declaredAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Home") (TyCon "Bool"))))
@@ -207,7 +200,7 @@ declaredAmong _ (StdlibShared _) = False
 (DData Public "ImplPlacement" () ((variant "PlacedByIface" (ConPos)) (variant "PlacedByType" (ConPos (TyCon "String"))) (variant "Orphan" (ConPos (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DImpl true "Eq" ((TyCon "ImplPlacement")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "PlacedByIface") (PCon "PlacedByIface")) () (EVar "True")) (arm (PTuple (PCon "PlacedByType" (PVar "$der$a0")) (PCon "PlacedByType" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "Orphan" (PVar "$der$a0")) (PCon "Orphan" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "ImplPlacement")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "PlacedByIface") () (ELit (LString "PlacedByIface"))) (arm (PCon "PlacedByType" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "PlacedByType ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "Orphan" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Orphan ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0")))))))))
-(DTypeSig true "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
+(DTypeSig false "builtinTypeHome" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "String"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U8"))) (EApp (EVar "Some") (ELit (LString "u8"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U16"))) (EApp (EVar "Some") (ELit (LString "u16"))))
 (DFunDef false "builtinTypeHome" ((PLit (LString "U32"))) (EApp (EVar "Some") (ELit (LString "u32"))))
@@ -244,8 +237,6 @@ declaredAmong _ (StdlibShared _) = False
 (DFunDef false "tyHeads" ((PCon "TyAuth" PWild PWild)) (EListLit))
 (DTypeSig false "ifaceHome" (TyFun (TyCon "IfaceRef") (TyApp (TyCon "List") (TyCon "Home"))))
 (DFunDef false "ifaceHome" ((PRec "IfaceRef" ((rf "irName" None) (rf "irOrigin" None)) false)) (EMatch (EApp (EApp (EVar "originHome") (EVar "irName")) (EVar "irOrigin")) (arm (PCon "Some" (PVar "h")) () (EListLit (EVar "h"))) (arm (PCon "None") () (EListLit))))
-(DTypeSig true "implPlacement" (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement")))))
-(DFunDef false "implPlacement" () (EApp (EVar "implPlacementAmong") (ELam (PWild) (EVar "False"))))
 (DTypeSig true "implPlacementAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "IfaceRef") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "ImplPlacement"))))))
 (DFunDef false "implPlacementAmong" ((PVar "increment") (PVar "owner") (PVar "iface") (PVar "tys")) (EBlock (DoLet false false (PVar "heads") (EApp (EApp (EDictApp "flatMap") (EVar "tyHeads")) (EVar "tys"))) (DoLet false true (PVar "owned") (ELam ((PVar "home")) (EBinOp "||" (EApp (EApp (EVar "homeOwnedBy") (EVar "owner")) (EVar "home")) (EApp (EApp (EVar "declaredAmong") (EVar "increment")) (EVar "home"))))) (DoExpr (EIf (EApp (EApp (EDictApp "any") (EVar "owned")) (EApp (EVar "ifaceHome") (EVar "iface"))) (EVar "PlacedByIface") (EMatch (EApp (EApp (EMethodRef "filter") (ELam ((PTuple PWild (PVar "h"))) (EApp (EVar "owned") (EVar "h")))) (EVar "heads")) (arm (PCons (PTuple (PVar "name") PWild) PWild) () (EApp (EVar "PlacedByType") (EVar "name"))) (arm (PList) () (EApp (EVar "Orphan") (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (EVar "homeName")) (EBinOp "++" (EApp (EVar "ifaceHome") (EVar "iface")) (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "heads"))))))))))))
 (DTypeSig false "declaredAmong" (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "Home") (TyCon "Bool"))))

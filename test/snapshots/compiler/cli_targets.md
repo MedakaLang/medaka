@@ -1,5 +1,5 @@
 # META
-source_lines=141
+source_lines=137
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/support/cli_targets.mdk — the shared CLI TARGET walk.
@@ -23,13 +23,9 @@ stages=DESUGAR,MARK
 import support.path.{pathFailure}
 import support.util.{endsWith, sortUniqS, startsWith}
 
--- #1173: a lint target that is neither a listable directory nor a readable
--- file would otherwise fall through `expandLintTarget`'s `Err _ => [target]` arm as a
--- literal path, which `lintFileDiagTriple` then reads via `readFileSafe` — the
--- same "" -on-error helper `checkJsonFile` uses — so a nonexistent path parses
--- as EMPTY SOURCE and reports a clean 0-diagnostic result at exit 0. Fail
--- loudly up front instead (mirrors `assertSnapshotTargetsExist` in
--- `compiler/driver/medaka_cli.mdk`).
+-- Refuses targets that are neither a directory nor a file that can be read.
+-- `expandLintTarget` keeps such a target as a path and `readFileSafe` reads it as
+-- empty source, which has no findings, so a mistyped path would pass.
 export
 lintTargetExists : String -> <IO> Bool
 lintTargetExists t = match listDir t

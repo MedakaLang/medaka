@@ -1,0 +1,108 @@
+-- Sibling test module for `compiler/frontend/parse_exprs.mdk`: a production that
+-- reads its first token once answers as the alternation it stands for.
+
+import frontend.parse_exprs.{
+  parseAspatAt, parsePostfix, parseAspat, appArgChain, appArgFor
+}
+import frontend.ast.{Expr(..), unminted}
+import frontend.parse_engine.{PR(..), ParserE(..), Parser, renderFail, runPWith}
+import test.{expectEqual, expectEach, Expectation}
+import frontend.parse_engine as E
+import ir.sexp.{exprSexp}
+
+import frontend.parser_test.{ctxOf}
+
+-- All a run at the first token of [src] leaves to read.
+runOn : (a -> String) ->
+  String ->
+  (E.ParseContext -> PR a) ->
+  (String, Int, (List (Int, Int), List (Int, Int, Int)), Int, Option (String, Int))
+runOn render src run =
+  let ctx = ctxOf src
+  let (answer, at) = match run ctx
+    POk x q => ("ok \{render x}", q)
+    PErr f q => (renderFail f, q)
+    PFatal f q => ("fatal: \{renderFail f}", q)
+  (
+    answer,
+    at,
+    E.contextCues ctx,
+    E.depthOf ctx,
+    map ((f, q) => (renderFail f, q)) (E.discardedBeyond ctx 0),
+  )
+
+-- [short] against [general] over each source, labelled by the source.
+export
+sameOn : (a -> String) ->
+  List String ->
+  Parser a ->
+  Parser a ->
+  List (String, Expectation)
+sameOn render srcs general short =
+  map
+    (src => (
+      "`\{src}`",
+      expectEqual
+        (runOn render src (ctx => runPWith ctx general 0))
+        (runOn render src (ctx => runPWith ctx short 0)),
+    ))
+    srcs
+
+test "an expression atom answers as the alternation of an as-pattern and a postfix" =
+  expectEach
+    (sameOn
+      exprSexp
+      [
+        "x",
+        "x@y",
+        "x@(y, z)",
+        "x @ y",
+        "x@",
+        "x@)",
+        "x.y",
+        "x.",
+        "x[0]",
+        "x[",
+        "X",
+        "1",
+        "(x)",
+        "(x",
+        ")",
+        "",
+        "[x@y]",
+        "!x",
+        "-1",
+        "x y",
+      ]
+      (E.orElse parseAspatAt parsePostfix)
+      parseAspat)
+
+test "an application argument answers as the chain of its three alternatives" =
+  let f = EVar "f"
+  let five = ENumLit 5 unminted "5"
+  expectEach
+    (flatMap
+      (head =>
+        sameOn
+          exprSexp
+          [
+            "x",
+            "x@y",
+            "-1",
+            "-1.5",
+            "- 1",
+            "-x",
+            "-",
+            "!r",
+            "!",
+            "!!r",
+            "!r.f",
+            "(a b)",
+            "(a",
+            "1",
+            "[",
+          ]
+          (appArgChain head)
+          (ParserE (ctx pos =>
+            appArgFor head (E.peekTok (E.contextTokens ctx) pos) ctx pos)))
+      [f, five])

@@ -12,8 +12,9 @@ import support.util.{
   lookupAssoc, envOr, dedup, joinNl, joinWith, initList, anyList
 }
 import driver.loader.{
-  LoadedDecls, ModuleParser, loadProgramFilesLocatedCachedSourcesE,
-  loadErrorMessage, loadedSourceOf, loadedSourceDigest, availableModuleIds
+  LoadedDecls, ModuleParser, JudgedLoad(..),
+  loadProgramFilesLocatedCachedSourcesJudgedE, loadErrorMessage, loadedSourceOf,
+  loadedSourceDigest, availableModuleIds
 }
 import io.{runCommandOk}
 import frontend.visibility.{declUseIds, exportedValueNames, useModuleIds}
@@ -782,17 +783,18 @@ loadModuleClosure root ids = do
 
 loadProbe : Probe -> <IO> Result String (List LoadedModule)
 loadProbe probe =
-  let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesE
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      (_ src => parseLocatedResult src)
       (Ref omEmpty)
       (_ => None)
       probe.pbEntry
       probe.pbRoots
-  match result
+  match load.jlResult
     Err e => Err (loadErrorMessage e)
-    Ok mods =>
+    Ok (mods, _) =>
       traverse
-        (loadedFrom sources)
+        (loadedFrom load.jlSources)
         (filter ((_, path, _) => path /= probe.pbEntry) mods)
 
 loadedFrom : OrdMap String -> LoadedDecls -> Result String LoadedModule

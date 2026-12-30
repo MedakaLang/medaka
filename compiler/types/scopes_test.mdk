@@ -7,26 +7,45 @@ import frontend.ast.{TyConOrigin(..)}
 import types.evidence.{ScopeId(..)}
 import types.repr.{IfaceRef(..)}
 import types.scopes.{
-  DefaultBodyIdentity(..),
-  ScopeCursor(..),
-  ScopeFrame(..),
-  ScopeOwner(..),
-  ScopeStore(..),
-  binderAt,
-  captureScopeCursor,
-  closeScopeCursor,
-  enclosingDefaultBody,
-  freshScope,
-  freshScopeStore,
-  givenVisibleFrom,
-  openScopeCursor,
-  scopeFrame,
-  scopeFrameStats,
-  scopeOwnerLabel,
-  visibleChain,
-  visibleOnChain,
+  DefaultBodyIdentity(..), ScopeCursor(..), ScopeFrame(..), ScopeOwner(..),
+  ScopeStore(..), binderAt, captureScopeCursor, closeScopeCursor,
+  enclosingDefaultBody, freshScope, freshScopeStore, openScopeCursor,
+  scopeFrame, visibleChain, visibleOnChain
 }
-import support.util.{listLen}
+import support.util.{listLen, splitOnChar}
+
+export
+scopeTraceContext : ScopeStore -> ScopeId -> (String, String)
+scopeTraceContext store sid =
+  let frame = scopeFrame store sid
+  (frame.sfModuleId, scopeOwnerLabel frame.sfOwner)
+
+export
+scopeFrameStats : ScopeStore -> (Int, Int)
+scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)
+
+scopeOwnerLabel : ScopeOwner -> String
+scopeOwnerLabel ModuleOwner = "module"
+scopeOwnerLabel (BindingOwner name | ImplMethodOwner _ name) =
+  "binding:" ++ name
+-- A local binder's owner name is its renamed binder (`f$m$d$3$lb`); the label shows the
+-- name it was written with.
+scopeOwnerLabel (LocalBindingOwner name) = match splitOnChar '$' name
+  written :: _ => "local:" ++ written
+  [] => "local:" ++ name
+scopeOwnerLabel AnnotationOwner = "annotation"
+scopeOwnerLabel (DefaultBodyOwner owner) = "default:" ++ owner.dbiMethod
+scopeOwnerLabel (PropOwner name) = "prop:" ++ name
+scopeOwnerLabel (TestOwner name) = "test:" ++ name
+
+givenVisibleFrom : ScopeStore -> ScopeId -> ScopeId -> Bool
+givenVisibleFrom store useScope0 binderScope = go useScope0
+  where
+    go useScope
+      | useScope == binderScope = True
+      | otherwise = match (scopeFrame store useScope).sfParent
+        Some parent => go parent
+        None => False
 
 copyScopeStore : ScopeStore -> ScopeStore
 copyScopeStore store = ScopeStore {

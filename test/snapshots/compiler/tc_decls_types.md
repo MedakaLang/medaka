@@ -1,12 +1,11 @@
 # META
-source_lines=4083
+source_lines=3014
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_decls_types: the written-type layer of declaration analysis: AST types to `Mono`
--- (`fromAstType`, `fromAstTypeE` and their application, alias-argument, effect-row and
+-- (`fromAstTypeE` and their application, alias-argument, effect-row and
 -- authority-qualifier cases `qualifyByTerms`, with the signature binder sets `SigVars` they read),
--- the expansion of an applied alias, at conversion and at a written head (`aliasArgBindings`,
--- `aliasScopeE`, `expandAliasHeadTy`, `substAliasArgs`),
+-- the scope an applied alias converts in (`aliasArgBindings`, `aliasScopeE`),
 -- declared-kind consistency (`checkDeclaredKinds`, `checkHeadKinds`, `checkIfaceHeadKinds`,
 -- `checkSuperKinds`), effect domains (`registerEffectDomain`, `populateEffectDomainsGraph`,
 -- `checkDomainAxes`, `checkWrittenElementCap`), authority terms and binders (`authArgOf`,
@@ -27,11 +26,16 @@ stages=DESUGAR,MARK
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_alias.{
+  aliasParamLabels, expandAliasHeadTy, refuseUnplacedParams, substRowTailsAt
+}
+import types.tc_decls_kinds.{
+  KindScope, headParamKinds, reportIfaceArity, reportWrittenKinds,
+  writtenTypeSpan
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   AliasTable(..),
-  ImplEnv,
-  ImplRow,
   Kind(..),
   SigVars(..),
   AliasUse(..),
@@ -39,7 +43,6 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
-  implDeclsWithReqs,
   joinCellOf,
   newEffvarId,
   tconBuiltin,
@@ -50,7 +53,6 @@ import types.tc_mono.{
 }
 import types.type_spelling.{writtenHeads}
 import types.tc_diag_text.{
-  orphanImplMsg,
   aliasArityMsg,
   authorityAsTypeMsg,
   authorityParamAsRowMsg,
@@ -74,7 +76,6 @@ import types.tc_diag_text.{
   mixedVariableMsg,
   fieldBinderMsg,
   nameNotAuthorityMsg,
-  unplacedParam,
   unplacedParamProblem,
   nestedBinderMsg,
   ordinaryInPatternSlotMsg,
@@ -96,27 +97,14 @@ import types.tc_diag_text.{
   typeVarAsAuthorityMsg,
   unannotatedGradedParamMsg,
   unannotatedRowParamMsg,
-  writtenKindArityMsg,
-  writtenKindMismatchMsg,
 }
 import types.tc_state.{emptySigVars, mctxAtIfSome}
 import types.tc_env.{
   aliasRow,
-  ieRowLoc,
-  ieRowTriple,
-  ieRowsOwnedBy,
-  kindClashes,
-  openedHead,
   appliedKinds,
   tabNameLookup,
-  KindReads(..),
-  ceParamKindsAt,
   kindEq,
-  kindOfParams,
   kindParams,
-  kindTypeOnly,
-  headKindsIn,
-  varKindsOf,
   anyKRow,
   ceLookupAt,
   ceRowParamKinds,
@@ -138,12 +126,11 @@ import types.tc_diag.{
   pushTypeErrorOnceAt,
   pushTypeErrorHelpOncePerSite,
   pushTypeErrorOncePerSite,
-  typeErrorsArmed,
   leavingSaidErrors,
 }
 import types.tc_unify.{
   atomBindersIn, authSlotNamesIn, freshAuthBinderRanged, freshAuthvarRanged,
-  freshEffMap, freshTvMap, freshVar, namedArgDomains, refusedTvMap
+  freshEffMap, freshTvMap, freshVar, namedArgDomains
 }
 import types.tc_decls_variance.{payloadAstTypes, variantPayload}
 import types.effect_authority.{
@@ -196,7 +183,6 @@ import frontend.ast.{
   firstTyLocList,
   lookupTab,
   locateTyAt,
-  mapTyFull,
   orElseLoc,
   patternMark,
   qualifierSource,
@@ -205,11 +191,9 @@ import frontend.ast.{
   variantName,
 }
 import types.repr.{
-  noTypeNames, IfaceRef(..), Mono(..), isTextType, normalize, ppAuthArg,
-  ppConName, ppTy, ppTyAtom
+  noTypeNames, IfaceRef(..), Mono(..), isTextType, normalize, ppAuthArg, ppTy
 }
-import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
-import support.ordmap.{omEmpty, omFromPairs, omHasKey, omInsert}
+import support.ordmap.{omEmpty, omFromPairs, omInsert}
 import types.effect_domain.{
   Param(..),
   canonParam,
@@ -233,10 +217,8 @@ import support.util.{
   lookupAssoc,
   reverseL,
   zipL,
-  preludeModuleId,
 }
-import list.{drop, filterMap, findMap, get, mapWithIndex, take, zipWith}
-import string.{join}
+import list.{filterMap, findMap, get, take}
 import types.effect_param_decode.{
   atomicLabelParamText,
   axisNamesArgument,
@@ -446,7 +428,6 @@ export
 atomsOfWritten : GraphCtx -> List EffAtomTy -> List Atom
 atomsOfWritten gctx ls = atomsOfWrittenIn gctx emptySigVars ls
 
-export
 atomsOfWrittenIn : GraphCtx -> SigVars -> List EffAtomTy -> List Atom
 atomsOfWrittenIn gctx sv ls = atomsNorm (flatMap (writtenAtoms gctx sv) ls)
 
@@ -504,59 +485,6 @@ checkEffectParamsDecl mctx (DImpl { tys = tys, reqs = reqs, implSource = source 
         each (refuseHeadRow mctx "an argument of a `requires` clause" at) args)
     reqs
 checkEffectParamsDecl _mctx _ = ()
-
--- An impl's head, a `requires` and a method's own context are read with
--- their aliases expanded, and a parameter of an alias the expansion could not
--- place (`aliasExpansion`) is refused here, where the alias is written,
--- wherever in the type it was left: a head is matched by its shape and a
--- context is discharged at a use, so neither elaborates the name where it
--- stands.  The rest of a method's type does, and refuses it there.
-refuseUnplacedParams : ModuleCtx -> Ty -> Unit
-refuseUnplacedParams mctx ty =
-  each
-    ((n, loc) =>
-      pushTypeErrorOncePerSite
-        mctx
-        TAuthorityKind
-        (orElseLoc loc (firstTyLoc ty))
-        (nameNotAuthorityMsg n))
-    (unplacedIn None ty)
-
--- Each such parameter [ty] names, with the nearest span around it: an atom
--- keeps the alias declaration's span, so one in a row is placed at the type
--- the row is on.
-unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
-unplacedIn at (TyVar n) = unplacedName at n
-unplacedIn _ (TyCon {}) = []
-unplacedIn at (TyApp a b) =
-  let here = orElseLoc (firstTyLoc a) at
-  unplacedIn here a ++ unplacedIn here b
-unplacedIn at (TyFun a b) = unplacedIn at a ++ unplacedIn at b
-unplacedIn at (TyTuple ts) = flatMap (unplacedIn at) ts
-unplacedIn at (TyEffect atoms _ t) =
-  flatMap (unplacedAtom (orElseLoc (firstTyLoc t) at)) atoms ++ unplacedIn at t
-unplacedIn at (TyRow atoms _ l) = flatMap (unplacedAtom (orElseLoc l at)) atoms
-unplacedIn at (TyAuth terms l) = flatMap (unplacedTerm (orElseLoc l at)) terms
-unplacedIn at (TyQual t terms l) =
-  flatMap (unplacedTerm (orElseLoc l at)) terms ++ unplacedIn at t
-unplacedIn at (TyNamed _ t _) = unplacedIn at t
-unplacedIn at (TyConstrained cs t) =
-  flatMap
-      (c => match c
-        Constraint { constraintArgs = args } => flatMap (unplacedIn at) args)
-      cs
-    ++ unplacedIn at t
-
-unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
-unplacedAtom at atom = unplacedTerm at atom.eatParam
-
-unplacedTerm : Option Loc -> EffParamTy -> List (String, Option Loc)
-unplacedTerm at (EPName n) = unplacedName at n
-unplacedTerm at (EPProduct axes) = flatMap (snd >> unplacedTerm at) axes
-unplacedTerm _ (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
-
-unplacedName : Option Loc -> String -> List (String, Option Loc)
-unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []
 
 -- A declaration's `Authority L` parameter, or a constructor's existential
 -- `(q : Authority L)` binder, has L's domain, so each use of it in the
@@ -691,15 +619,8 @@ zipParamKinds _ _ = []
 --     body is judged where it converts (`astTypeFreshTbl`).
 export
 checkDeclaredKinds : ModuleCtx -> KindScope -> List Decl -> Unit
-checkDeclaredKinds mctx sc prog = checkDeclaredKindsGo mctx sc prog prog
-
-checkDeclaredKindsGo : ModuleCtx -> KindScope -> List Decl -> List Decl -> Unit
-checkDeclaredKindsGo mctx sc prog xs0 = go xs0
-  where
-    go [] = ()
-    go (d :: rest) =
-      checkDeclaredKindsDecl mctx sc prog d
-      go rest
+checkDeclaredKinds mctx sc prog =
+  each (checkDeclaredKindsDecl mctx sc prog) prog
 
 checkDeclaredKindsDecl : ModuleCtx -> KindScope -> List Decl -> Decl -> Unit
 checkDeclaredKindsDecl mctx sc prog x0 = go x0
@@ -2075,10 +1996,6 @@ tailCellsOf etbl (n :: ns) = match lookupAssoc n etbl.svRows
   Some cell => cell :: tailCellsOf etbl ns
   None => tailCellsOf etbl ns
 
-export
-fromAstType : ModuleCtx -> List (String, Mono) -> Ty -> Mono
-fromAstType mctx tvs ty = fromAstTypeE mctx emptySigVars tvs ty
-
 -- The type [ty] writes, read from its head: a row it leads with is the
 -- caller's to keep (`writtenBindingForce`) and is not part of the type, and a
 -- row anywhere under the head is read by the arrow whose result it leads or
@@ -3099,1014 +3016,28 @@ substAuthVars gctx sub =
         [(fst b, Ref (ALink (newEffvarId gctx ()) (authDomainTop q) q None))]
       _ => [])
     sub
-
--- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
---
--- `type CFn = Int -> <> Int; extern cCall : CFn` declares the extern's `Ty` as a
--- bare `TyCon "CFn"`, so the SYNTACTIC walk over the extern's declared `Ty`
--- (`ffiDeclaredRow` today, a stamping walk when this was first written) fell
--- straight through its catch-all: the extern typed as a pure `Int -> Int` with no
--- `FFI` anywhere, and any caller could reach the foreign call invisibly.  With the
--- walk now READING rather than writing, the same blindness would silently EXEMPT
--- the declaration from the label rule — same hole, quieter.  That is not the
--- nullary residual below (there, no arrow exists at all); here the arrow exists
--- and the walk just could not see through the name.
---
--- This is a straight `Ty`-level MIRROR of `fromAstTypeE`'s `TyCon` arm and
--- `fromAstTypeApp` — same two `Some` branches, same `_ => unchanged` fallback —
--- with one deliberate difference: NO arity diagnostic.  An unapplied parameterized
--- alias or an arity mismatch falls through unchanged here, because the real
--- `T-ALIAS-ARITY` error already fires once from the `fromAstTypeE` conversion that
--- runs later on this same signature.  This helper's only job is to expose an arrow
--- that is genuinely there; duplicating error reporting is not its business.
---
--- No cycle guard: `rejectCyclicAliases` has already removed every cyclic entry
--- from `aliasTableRef` before `userExternSchemes` is ever reached, so the
--- recursion terminates on the surviving table.
-export
-expandAliasHeadTy : ModuleCtx -> Ty -> Ty
-expandAliasHeadTy mctx ty =
-  expandAliasHeadTyAt
-    (aliasParamLabels mctx)
-    mctx.mcCells.aliasTableRef.value
-    ty
-
--- The label of each `Authority` parameter of the alias [key] names, from the
--- kinds its declaration gives [params].
-aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, EffLabel)
-aliasParamLabels mctx key params =
-  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key
-    Some kinds => flatMap authorityKindLabel (zipL params kinds)
-    None => []
-
-authorityKindLabel : (String, Kind) -> List (String, EffLabel)
-authorityKindLabel (p, KAuth l False) = [(p, l)]
-authorityKindLabel _ = []
-
--- The explicit-table form is the carrier seam for post-typecheck consumers.  The
--- live declaration checks in `tc_foreign` call `expandAliasHeadTy`, whose table is the
--- current module's `ModuleCells.mcCells.aliasTableRef`; the emitter-side FFI index calls this
--- same function body with stage K's module-scoped alias projection.  Keeping the
--- table as an argument here means lowering does not grow a second alias expander
--- (or a third alias registry) merely because it runs after the per-module Ref has
--- been reset.  It expands the head position only; an impl head's alias normal form,
--- arguments included, is `tyAliasNormalForm`'s.  A table alone names no
--- parameter's label, and these consumers read a type's heads and row, never a
--- qualifier's domain.
-export
-expandAliasHeadTyWith : AliasTable -> Ty -> Ty
-expandAliasHeadTyWith = expandAliasHeadTyAt (_ _ => [])
-
--- [labelsOf] gives the label of each `Authority` parameter of an alias, by its
--- key and parameters (`substAliasArgs`).
-expandAliasHeadTyAt : (TabKey -> List String -> List (String, EffLabel)) ->
-  AliasTable ->
-  Ty ->
-  Ty
-expandAliasHeadTyAt labelsOf aliases ty = go ty
-  where
-    go (t@(TyCon { tyConName = n, tyConOrigin = o })) =
-      match aliasRow aliases (tyTabKey o n)
-        Some (params, rhs) if listLen params == 0 => go rhs
-        _ => t
-    go (t@(TyApp _ _)) = match tyAppSpine t
-      (TyCon { tyConName = n, tyConOrigin = o }, args) =>
-        let key = tyTabKey o n
-        match aliasRow aliases key
-          Some (params, rhs) if listLen params == listLen args =>
-            go (substAliasArgs (labelsOf key params) (zipL params args) rhs)
-          _ => t
-      _ => t
-    go (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
-      t
-
--- A written signature with its arrow spine exposed: an alias written where the
--- signature, or the result of one of its arrows, stands is replaced by its
--- expansion when that is itself an arrow, so every argument the signature
--- takes is an arrow of the type returned.  A binder is an argument's name, and
--- an alias means its expansion wherever a type is written, so the walks that
--- read a signature's binders read this form: `f : Reader` over `type Reader =
--- (path : String) -> <FileRead path> String` binds `path` as the written-out
--- signature does.  Arguments and non-arrow results stay as written; the
--- conversion expands those in their own scope.
-export
-signatureSpine : ModuleCtx -> Ty -> Ty
-signatureSpine mctx ty =
-  let aliases = mctx.mcCells.aliasTableRef.value
-  if isEmptyL aliases.atRows then
-    ty
-  else
-    signatureSpineWith (expandAliasHeadTyAt (aliasParamLabels mctx) aliases) ty
-
--- [expand] is the expansion of an alias at the head of a type.
-signatureSpineWith : (Ty -> Ty) -> Ty -> Ty
-signatureSpineWith expand (TyFun a b) = TyFun a (signatureSpineWith expand b)
-signatureSpineWith expand (TyConstrained cs t) =
-  TyConstrained cs (signatureSpineWith expand t)
-signatureSpineWith expand (TyEffect es tails t) =
-  TyEffect es tails (signatureSpineWith expand t)
-signatureSpineWith expand (t@(TyCon {} | TyApp _ _)) = match expand t
-  expanded@(TyFun _ _ | TyEffect _ _ _ | TyConstrained _ _) =>
-    signatureSpineWith expand expanded
-  _ => t
-signatureSpineWith _ (t@(TyVar _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
-  t
-
--- substitute interface-typaram NAMES → impl type PATTERNS inside a declared Ty.
---
--- The `TyCon` arm preserves the matched node and clears only the span:
--- rebuilding it from its name alone would silently destroy the `tyConOrigin`
--- identity resolve already acquired, and re-stamping here is not an option
--- because this function does not know an identity and would be guessing one.
---
--- The span clear is deliberate and must STAY: a substituted head is no longer
--- at the source position the interface's declared type named it at, and the
--- located-diagnostic paths downstream would otherwise squiggle the interface
--- declaration for an error in the impl.  Preserving `tyConLoc` here is NOT a
--- byte-identical change; preserving `tyConOrigin` is.
-substTyVars : List (String, Ty) -> Ty -> Ty
-substTyVars sub (TyVar n) = optionOr (TyVar n) (lookupAssoc n sub)
-substTyVars _ (t@(TyCon {})) = TyCon { t | tyConLoc = None }
-substTyVars sub (TyApp a b) = TyApp (substTyVars sub a) (substTyVars sub b)
-substTyVars sub (TyFun a b) = TyFun (substTyVars sub a) (substTyVars sub b)
-substTyVars sub (TyTuple ts) = TyTuple (map (substTyVars sub) ts)
-substTyVars sub (TyEffect es eff t) = TyEffect es eff (substTyVars sub t)
-substTyVars sub (TyConstrained cs t) = TyConstrained cs (substTyVars sub t)
--- No wrapped type to recurse into, and (like `TyEffect`'s `eff` above,
--- untouched by this substitution) a row's tail var is never one of `sub`'s
--- ordinary type-var names — a bare row atom substitutes to itself.
-substTyVars _ (TyRow es eff l) = TyRow es eff l
-substTyVars _ (TyAuth p l) = TyAuth p l
-substTyVars sub (TyNamed n t d) = TyNamed n (substTyVars sub t) d
-substTyVars sub (TyQual t ns l) = TyQual (substTyVars sub t) ns l
-
--- An alias's arguments substituted into its right-hand side.  A type parameter
--- occurs as a `TyVar` (`substTyVars`); an `Effect` parameter also occurs as a
--- row tail (`<Stdout | e>`), where the written argument row is spliced in: its
--- atoms join the row's and its tails replace the parameter's name, as
--- `fromAstTypeApp` binds it.  Tails go first, so a tail name inside an argument
--- that `substTyVars` then inserts is the caller's, never read as a parameter.
---
--- An `Authority` parameter occurs as a name in an atom (`<FileRead p>`), a
--- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`).  `fromAstTypeApp`
--- binds it to a cell of its label's domain, and what is substituted here must
--- mean what that cell means, so only the parameters in [labels] are, each
--- with its label, and a parameter whose place cannot say the same keeps its
--- name, which the type's elaboration then refuses:
---   * an argument is a name of the signature's or written terms; any other
---     form is the kind error `authArgOf` reports, and is left to it;
---   * an atom and a join say which label their terms are read in.  A
---     qualifier does not: its literals are read in the domain of the cell it
---     names, so with the parameter gone each is written at the parameter's
---     label, the right-hand side's own included, and a qualifier that would
---     hold a name, a set, axes or `*` keeps the parameter.
--- A pattern parameter (`Authority L*`) is not in [labels]: its argument is
--- held to patterns where the cell is bound, which nothing here checks.
-export
-substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
-substAliasArgs labels sub rhs =
-  substTyVars sub (fst (mapTyFull (substRowTailsAt labels sub) rhs))
-
-substRowTailsAt : List (String, EffLabel) ->
-  List (String, Ty) ->
-  Ty ->
-  (Ty, Bool)
-substRowTailsAt labels sub (TyEffect atoms tails t) =
-  let (extra, tails2) = spliceRowTails sub tails
-  (TyEffect (flatMap (atomsAt labels sub) atoms ++ extra) tails2 t, False)
-substRowTailsAt labels sub (TyRow atoms tails l) =
-  let (extra, tails2) = spliceRowTails sub tails
-  (TyRow (flatMap (atomsAt labels sub) atoms ++ extra) tails2 l, False)
-substRowTailsAt labels sub (TyQual t terms l) =
-  (TyQual t (qualifierTermsAt labels sub terms) l, False)
-substRowTailsAt labels sub (TyAuth terms l) =
-  (TyAuth (flatMap (authorityTermsAt labels sub) terms) l, False)
-substRowTailsAt _ _ t = (t, False)
-
--- The right-hand side [rhs] of the alias [alias] with its arguments [sub] in
--- place (`substAliasArgs`).  Each `Authority` parameter ([auths], with its
--- label and whether it is a pattern parameter) is first renamed to a name no
--- binder can have (`unplacedParam`): one the substitution does not place is
--- then refused where the type elaborates, and is never taken for a binder of
--- the signature the alias is written in.  A pattern parameter is given no
--- argument, so it is not placed anywhere, a type argument included.
-export
-aliasExpansion : String ->
-  List (String, (EffLabel, Bool)) ->
-  List (String, Ty) ->
-  Ty ->
-  Ty
-aliasExpansion alias auths sub rhs =
-  let apart = map (fst >> (p => (p, unplacedParam alias p))) auths
-  let renamed p = optionOr p (lookupAssoc p apart)
-  let placeable =
-    flatMap ((p, (l, pat)) => if pat then [] else [(renamed p, l)]) auths
-  let given =
-    flatMap
-      ((p, arg) => match lookupAssoc p auths
-        Some (_, True) => []
-        _ => [(renamed p, arg)])
-      sub
-  substAliasArgs placeable given (renameAuthorityNames apart rhs)
-
--- Whether [atom] holds a parameter of an alias the expansion did not place.
--- What is wrong with it is the argument, so it is reported where the alias is
--- used and not at the alias.
-export
-atomUnplaced : EffAtomTy -> Bool
-atomUnplaced atom = isNonEmptyL (unplacedTerm None atom.eatParam)
-
--- [ty] with each authority name of [names] renamed, wherever a parameter of
--- an alias can be named: an atom, a qualifier, a join, an axis of any of
--- them, and a type argument.
-renameAuthorityNames : List (String, String) -> Ty -> Ty
-renameAuthorityNames names ty = fst (mapTyFull (t => (renamedAt t, False)) ty)
-  where
-    renamedAt (TyEffect atoms tails t) = TyEffect (map atom atoms) tails t
-    renamedAt (TyRow atoms tails l) = TyRow (map atom atoms) tails l
-    renamedAt (TyQual t terms l) = TyQual t (map term terms) l
-    renamedAt (TyAuth terms l) = TyAuth (map term terms) l
-    renamedAt (TyVar n) = TyVar (name n)
-    renamedAt t = t
-    atom a = { a | eatParam = term a.eatParam }
-    term (EPName n) = EPName (name n)
-    term (EPProduct axes) = EPProduct (map ((axis, t) => (axis, term t)) axes)
-    term (t@(EPTop | EPLit _ | EPSet _ | EPIn _ _ _)) = t
-    name n = optionOr n (lookupAssoc n names)
-
--- An atom at each term its parameter stands for: one atom, or one for each
--- term of a joined argument, which a row reads as their join.
-atomsAt : List (String, EffLabel) ->
-  List (String, Ty) ->
-  EffAtomTy ->
-  List EffAtomTy
-atomsAt labels sub atom =
-  map
-    (term => { atom | eatParam = term })
-    (authorityTermsAt labels sub atom.eatParam)
-
--- The terms an authority term stands for once the alias's arguments are in
--- place: those of the argument a parameter of [labels] was given, else itself.
-authorityTermsAt : List (String, EffLabel) ->
-  List (String, Ty) ->
-  EffParamTy ->
-  List EffParamTy
-authorityTermsAt labels sub (EPName n) = match (
-  lookupAssoc n labels,
-  lookupAssoc n sub,
-)
-  (Some _, Some (TyAuth terms _)) => terms
-  (Some _, Some (TyVar v)) => [EPName v]
-  _ => [EPName n]
-authorityTermsAt _ _ term = [term]
-
--- A qualifier's terms with its parameters' arguments in place, when every
--- term is then a literal: each at the label of the parameter it came from,
--- and the qualifier's own at the label of the first parameter it names.
-qualifierTermsAt : List (String, EffLabel) ->
-  List (String, Ty) ->
-  List EffParamTy ->
-  List EffParamTy
-qualifierTermsAt labels sub terms =
-  let placed = flatMap (labelledTermsAt labels sub) terms
-  match filterMap (parameterLabel labels) terms
-    (EffLabel l o) :: _ if allList isLiteralTerm placed =>
-      map (labelledAt l o) placed
-    _ => terms
-
-labelledTermsAt : List (String, EffLabel) ->
-  List (String, Ty) ->
-  EffParamTy ->
-  List EffParamTy
-labelledTermsAt labels sub term = match parameterLabel labels term
-  Some (EffLabel l o) => map (labelledAt l o) (authorityTermsAt labels sub term)
-  None => [term]
-
-parameterLabel : List (String, EffLabel) -> EffParamTy -> Option EffLabel
-parameterLabel labels (EPName n) = lookupAssoc n labels
-parameterLabel _ _ = None
-
-labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
-labelledAt l o (EPLit s) = EPIn l o s
-labelledAt _ _ term = term
-
-isLiteralTerm : EffParamTy -> Bool
-isLiteralTerm (EPLit _ | EPIn _ _ _) = True
-isLiteralTerm _ = False
-
--- A row argument is written bare (`T <Net>`), in the degenerate wrapped
--- spelling (`T (<Net> Unit)`), or as a signature's own row name (`T e2`).
--- Anything else is ill-kinded, diagnosed where the signature elaborates, and
--- keeps the parameter's name.
-spliceRowTails : List (String, Ty) ->
-  List String ->
-  (List EffAtomTy, List String)
-spliceRowTails _ [] = ([], [])
-spliceRowTails sub (n :: rest) =
-  let (atoms, names) = spliceRowTails sub rest
-  match lookupAssoc n sub
-    Some (TyRow written tails _) => (written ++ atoms, tails ++ names)
-    Some (TyEffect written tails _) => (written ++ atoms, tails ++ names)
-    Some (TyVar v) => (atoms, v :: names)
-    _ => (atoms, n :: names)
-
--- ── Written-type kinds (EFFECTS-SEMANTICS §6.2, §6.4) ───────────────────
--- Every written type agrees with the kinds of what it applies: a head's
--- arguments with its parameter kinds (`declKindsIn`), and a constructor
--- written where a type goes applied to every parameter.  A variable has the
--- kind its declaration gives it, or else the one its uses fix (`kindUses`).
--- A position of kind `Effect` or `Authority` is judged by the checks above, except where
--- a variable is applied, and an alias applied at the wrong arity by `T-ALIAS-ARITY`.
--- A written type reports its first error only.
-
--- The kinds one module's written types are judged against: a head's and an
--- interface's parameter kinds (`None` for one not known here), and whether a
--- head is an alias.  A head's kinds come from the module's name index of its
--- head table (`dataParamNameIndexRef`), so no lookup walks the table.
-public export data KindScope = KindScope {
-  ksHeads : TyConOrigin -> String -> Option (List Kind),
-  ksIfaces : TyConOrigin -> String -> Option (List Kind),
-  ksAlias : TyConOrigin -> String -> Bool,
-}
-
--- What a judge of one type reads (`KindReads`).
-kindReadsOf : KindScope -> KindReads
-kindReadsOf sc = KindReads {
-  krSlots = sc.ksHeads,
-  krHeads = sc.ksHeads,
-  krIfaces = sc.ksIfaces,
-}
-
-export
-kindScopeOf : ModuleCtx -> KindScope
-kindScopeOf mctx =
-  let envs = mctx.mcGraph.declEnvsRef.value
-  let heads = mctx.mcCells.dataParamNameIndexRef.value
-  let aliases = mctx.mcCells.aliasTableRef.value
-  KindScope {
-    ksHeads = headKindsIn heads,
-    ksIfaces =
-      ceParamKindsAt
-        (declEnvsOrdOf mctx.mcCells.currentModuleRef.value envs)
-        envs.deIfaces,
-    ksAlias = o n => isSome (aliasRow aliases (tyTabKey o n)),
-  }
-
--- Reports the first kind error of each of [items], a written type with the
--- kind its position takes.  [declared] are the kinds of the variables a
--- declaration binds; every other variable takes the kind its uses across all
--- of [items] fix, and one used at an `Effect` or `Authority` kind is left to
--- the checks of those kinds.  [site] is where the declaration names what the
--- type is written for; an error with no span of its own, as one about a type
--- variable has, is reported at the written type's (`writtenTypeSpan`).
-export
-reportWrittenKinds : ModuleCtx ->
-  KindScope ->
-  List (String, Kind) ->
-  Option Loc ->
-  List (Option Kind, Ty) ->
-  Unit
-reportWrittenKinds mctx sc declared site items =
-  let kj = kindJudgeOf sc declared items
-  each
-    (it => match kindErrorIn kj (fst it) (snd it)
-      Some (KindError code loc msg) =>
-        pushTypeErrorOncePerSite
-          mctx
-          code
-          (orElseLoc loc (writtenTypeSpan site (snd it)))
-          msg
-      None => ())
-    items
-
--- From [site], or else the first positioned part of [ty], to the end of the
--- last positioned part of [ty].  A type variable carries no position, so this
--- is the nearest span that holds one.
-writtenTypeSpan : Option Loc -> Ty -> Option Loc
-writtenTypeSpan site ty = match (orElseLoc site (firstTyLoc ty), lastTyLoc ty)
-  (Some (Loc f sl sc el ec), Some (Loc _ _ _ el2 ec2)) =>
-    if el2 > el || el2 == el && ec2 > ec then
-      Some (Loc f sl sc el2 ec2)
-    else
-      Some (Loc f sl sc el ec)
-  (start, _) => start
-
--- The span of the last part of [ty] that has one, in written order.
-lastTyLoc : Ty -> Option Loc
-lastTyLoc (TyCon { tyConLoc = loc }) = loc
-lastTyLoc (TyApp f x) = orElseLoc (lastTyLoc x) (lastTyLoc f)
-lastTyLoc (TyFun a b) = orElseLoc (lastTyLoc b) (lastTyLoc a)
-lastTyLoc (TyTuple ts) = findMap lastTyLoc (reverseL ts)
-lastTyLoc (TyEffect _ _ t) = lastTyLoc t
-lastTyLoc (TyNamed _ t _) = lastTyLoc t
-lastTyLoc (TyQual t _ l) = orElseLoc l (lastTyLoc t)
-lastTyLoc (TyConstrained _ t) = lastTyLoc t
-lastTyLoc (TyRow _ _ l) = l
-lastTyLoc (TyAuth _ l) = l
-lastTyLoc (TyVar _) = None
-
--- What the written types [items] are judged with: the module's kinds, the
--- kinds of their variables, and the names a fix may not reuse.
-data KindJudge = KindJudge {
-  kjScope : KindScope,
-  kjVars : List (String, Kind),
-  kjNames : List String,
-}
-
-kindJudgeOf : KindScope ->
-  List (String, Kind) ->
-  List (Option Kind, Ty) ->
-  KindJudge
-kindJudgeOf sc declared items = KindJudge {
-  kjScope = sc,
-  kjVars = varKindsOf (kindReadsOf sc) declared items,
-  kjNames = map fst declared ++ flatMap (it => tyVarNames (snd it)) items,
-}
-
--- A written type's first kind error: its code, its span, if it has one, and the
--- message.  An alias at the wrong arity is `TAliasArity`, any other error
--- `TWrittenKindMismatch`.
-data KindError = KindError DiagCode (Option Loc) String
-
--- The first kind error of [ty] at a position of kind [want] (`None` where it
--- is unknown).
-kindErrorIn : KindJudge -> Option Kind -> Ty -> Option KindError
-kindErrorIn kj (Some k) ty =
-  if kindTypeOnly k then spineKindError kj (Some k) ty else None
-kindErrorIn kj None ty = spineKindError kj None ty
-
-spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
-spineKindError kj want ty = match tyAppSpine ty
-  (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
-    match kj.kjScope.ksHeads o n
-      Some params =>
-        headKindError
-          kj
-          True
-          want
-          n
-          (aliasMisapplied kj o n params args)
-          loc
-          params
-          args
-      None => argKindErrors kj [] args
-  (TyVar v, args) =>
-    varKindError kj want v (optionOr KType (lookupAssoc v kj.kjVars)) args
-  (hd, []) => formKindError kj want hd
-  (hd, args) =>
-    orElseWith (formKindError kj None hd) (_ => argKindErrors kj [] args)
-
--- Whether the head [o]/[n] is an alias applied at other than its arity, the
--- one case where being an alias changes the judgement.
-aliasMisapplied : KindJudge ->
-  TyConOrigin ->
-  String ->
-  List Kind ->
-  List Ty ->
-  Bool
-aliasMisapplied kj o n params args =
-  listLen args /= listLen params && kj.kjScope.ksAlias o n
-
--- A head applied to [args]: too many arguments, an argument of the wrong
--- kind, or what is left unapplied disagreeing with [want].  An alias at the
--- wrong arity ([misapplied]) is `T-ALIAS-ARITY`'s, so only its arguments are
--- judged.  [counts] says whether a head left wanting arguments may be told to
--- supply them, which only a head's own parameter kinds justify.
-headKindError : KindJudge ->
-  Bool ->
-  Option Kind ->
-  String ->
-  Bool ->
-  Option Loc ->
-  List Kind ->
-  List Ty ->
-  Option KindError
-headKindError kj counts want n misapplied loc params args
-  | not misapplied && listLen args > listLen params =
-    appKindError kj counts want n misapplied loc params args
-  | otherwise = orElseWith (argKindErrors kj params args) (_ =>
-    appKindError kj counts want n misapplied loc params args)
-
--- The error of a head's own application, its arguments aside (`headKindError`).
-appKindError : KindJudge ->
-  Bool ->
-  Option Kind ->
-  String ->
-  Bool ->
-  Option Loc ->
-  List Kind ->
-  List Ty ->
-  Option KindError
-appKindError kj counts want n misapplied loc params args
-  | misapplied =
-    Some
-      (KindError
-        TAliasArity
-        loc
-        (aliasArityMsg n (listLen params) (listLen args)))
-  | listLen args > listLen params =
-    Some
-      (KindError
-        TWrittenKindMismatch
-        loc
-        (writtenKindArityMsg n (listLen params) (listLen args) kj.kjNames))
-  | otherwise =
-    kindAgainst
-      kj
-      counts
-      loc
-      (_ => ppConName n)
-      (listLen args)
-      (kindOfParams (drop (listLen args) params))
-      want
-
--- A variable applied to [args], judged as a head of kind [k] is.  Its
--- arguments' kinds come from its own inferred kind, so a head among them is
--- not told to take more arguments.  The variable has no span, so neither has
--- its error (`writtenTypeSpan`).  A variable used at a row or an authority is
--- judged by the checks of those kinds.
-varKindError : KindJudge ->
-  Option Kind ->
-  String ->
-  Kind ->
-  List Ty ->
-  Option KindError
-varKindError kj want v k args
-  | isEmptyL (kindParams k) && not (kindTypeOnly k) = argKindErrors kj [] args
-  | listLen args > listLen (kindParams k) =
-    Some
-      (KindError
-        TWrittenKindMismatch
-        None
-        (writtenKindArityMsg
-          v
-          (listLen (kindParams k))
-          (listLen args)
-          kj.kjNames))
-  | otherwise = orElseWith (varArgKindErrors kj (kindParams k) args) (_ =>
-    kindAgainst
-      kj
-      True
-      None
-      (_ => v)
-      (listLen args)
-      (kindOfParams (drop (listLen args) (kindParams k)))
-      want)
-
-varArgKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
-varArgKindErrors _ (KRow :: _) (a :: _)
-  | isTypeNotRow a =
-    Some (KindError TWrittenKindMismatch (firstTyLoc a) (typeInRowSlotMsg a))
-varArgKindErrors kj (k :: ks) (a :: as2) =
-  let here = match tyAppSpine a
-    (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
-      match kj.kjScope.ksHeads o n
-        Some params =>
-          headKindError
-            kj
-            False
-            (Some k)
-            n
-            (aliasMisapplied kj o n params args)
-            loc
-            params
-            args
-        None => kindErrorIn kj (Some k) a
-    _ => kindErrorIn kj (Some k) a
-  orElseWith here (_ => varArgKindErrors kj ks as2)
-varArgKindErrors kj [] args = argKindErrors kj [] args
-varArgKindErrors _ _ [] = None
-
--- Whether [ty] is written as a type.  A bare name can be a row's.
-isTypeNotRow : Ty -> Bool
-isTypeNotRow (TyVar _ | TyRow _ _ _ | TyAuth _ _) = False
-isTypeNotRow (TyCon { tyConName = _ } | TyApp _ _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _) =
-  True
-
--- The forms `tyAppSpine` leaves whole: an arrow and a tuple are of kind
--- `Type`; a row and an authority term are judged where their slots are.
-formKindError : KindJudge -> Option Kind -> Ty -> Option KindError
-formKindError kj want (TyFun a b) = firstKindError [
-  _ => kindErrorIn kj (Some KType) a,
-  _ => kindErrorIn kj (Some KType) b,
-  _ => kindAgainst kj True (firstTyLoc a) (_ => ppTy (TyFun a b)) 0 KType want,
-]
-formKindError kj want (TyTuple ts) = firstKindError [
-  _ => argKindErrors kj (map (_ => KType) ts) ts,
-  _ =>
-    kindAgainst
-      kj
-      True
-      (firstTyLocList ts)
-      (_ => ppTy (TyTuple ts))
-      0
-      KType
-      want,
-]
-formKindError kj want (TyEffect _ _ t) = kindErrorIn kj want t
-formKindError kj want (TyConstrained cs t) =
-  let clashing = clashingVars kj cs
-  firstKindError
-    (map (c => _ => constraintKindError kj clashing c) cs
-      ++ [_ => kindErrorIn kj want t])
-formKindError kj want (TyNamed _ t _) = kindErrorIn kj want t
-formKindError kj want (TyQual t _ _) = kindErrorIn kj want t
-formKindError _ _ _ = None
-
--- A constraint's argument count, else its arguments at its interface's parameter
--- kinds, but for the variables [clashing].
-constraintKindError : KindJudge -> List String -> Constraint -> Option KindError
-constraintKindError kj clashing c =
-  let judge =
-    (k, arg) => match arg
-      TyVar v if contains v clashing => None
-      _ => kindErrorIn kj k arg
-  orElseWith (ifaceArityError
-    kj.kjScope
-    c.constraintOrigin
-    c.constraintHead
-    c.constraintLoc
-    (listLen c.constraintArgs)) (_ =>
-    findMap judge (constraintArgKinds kj c))
-
--- The error of interface [o]/[n] written at [loc] with [nArgs] arguments, when
--- that is not how many parameters it declares.  An interface not known here has
--- none; resolve reports it.
-ifaceArityError : KindScope ->
-  TyConOrigin ->
-  String ->
-  Option Loc ->
-  Int ->
-  Option KindError
-ifaceArityError sc o n loc nArgs = match sc.ksIfaces o n
-  Some params if listLen params /= nArgs =>
-    Some
-      (KindError
-        TWrittenKindMismatch
-        loc
-        (writtenKindArityMsg n (listLen params) nArgs []))
-  _ => None
-
--- Whether [d] is no impl that gives its interface the wrong number of arguments.  Such
--- a head pairs no type with a parameter, so `reportIfaceArity`'s error is the only one
--- its methods and its placement have.
-export
-implHeadStands : KindScope -> Decl -> Bool
-implHeadStands sc d =
-  allList
-    ((iface, tys, _) => ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
-    (implDeclsWithReqs [d])
-
-ifaceTakes : KindScope -> TyConOrigin -> String -> Int -> Bool
-ifaceTakes sc o n nArgs = isNone (ifaceArityError sc o n None nArgs)
-
--- Reports an interface named in a head or a `requires` clause with the wrong
--- number of arguments, and says whether it did.
-export
-reportIfaceArity : ModuleCtx ->
-  KindScope ->
-  TyConOrigin ->
-  String ->
-  Option Loc ->
-  Int ->
-  Bool
-reportIfaceArity mctx sc o n loc nArgs = match ifaceArityError sc o n loc nArgs
-  Some (KindError code at msg) =>
-    pushTypeErrorOncePerSite mctx code at msg
-    True
-  None => False
-
--- The arguments of [c], each at the kind its interface's parameter has.
-constraintArgKinds : KindJudge -> Constraint -> List (Option Kind, Ty)
-constraintArgKinds kj (Constraint { constraintHead = n, constraintOrigin = o, constraintArgs = args }) =
-  let kinds = optionOr [] (kj.kjScope.ksIfaces o n)
-  mapWithIndex (i arg => (get i kinds, arg)) args
-
--- The variables [cs] require at two kinds, one of them over `Effect` or `Authority`:
--- such a variable has no one kind, and `qualifiedConstraintKinds` reports it.
-clashingVars : KindJudge -> List Constraint -> List String
-clashingVars kj cs =
-  let required = flatMap (constraintVarKinds kj) cs
-  filterList
-    (v =>
-      let kinds = filterMap ((w, k) => if w == v then Some k else None) required
-      anyList (k => not (kindTypeOnly k)) kinds
-        && anyList (k => anyList (j => not (kindEq j k)) kinds) kinds)
-    (dedup (map fst required))
-
-constraintVarKinds : KindJudge -> Constraint -> List (String, Kind)
-constraintVarKinds kj c =
-  filterMap
-    (arg => match arg
-      (Some k, TyVar v) => Some (v, k)
-      _ => None)
-    (constraintArgKinds kj c)
-
--- Argument i at the i-th of [kinds]; an argument past them at no known kind.
-argKindErrors : KindJudge -> List Kind -> List Ty -> Option KindError
-argKindErrors _ _ [] = None
-argKindErrors kj (k :: ks) (a :: as2) =
-  orElseWith (kindErrorIn kj (Some k) a) (_ => argKindErrors kj ks as2)
-argKindErrors kj [] (a :: as2) =
-  orElseWith (kindErrorIn kj None a) (_ => argKindErrors kj [] as2)
-
--- [written], of kind [got], where [want] is expected (`kindClashes`).  [written] renders only for a message;
--- [applied] is how many arguments it was given, so that, where [counts], a
--- head still wanting arguments reads as a count (`Option` expects 1 type
--- argument, got 0).
-kindAgainst : KindJudge ->
-  Bool ->
-  Option Loc ->
-  (Unit -> String) ->
-  Int ->
-  Kind ->
-  Option Kind ->
-  Option KindError
-kindAgainst kj counts loc written applied got (Some want) =
-  if kindClashes got want then
-    let missing = listLen (kindParams got) - listLen (kindParams want)
-    let msg =
-      if counts && missing > 0 then
-        writtenKindArityMsg (written ()) (applied + missing) applied kj.kjNames
-      else
-        writtenKindMismatchMsg (written ()) got want
-    Some (KindError TWrittenKindMismatch loc msg)
-  else
-    None
-kindAgainst _ _ _ _ _ _ None = None
-
-firstKindError : List (Unit -> Option KindError) -> Option KindError
-firstKindError checks = findMap (check => check ()) checks
-
--- ── Recovery from a rejected written type ──────────────────────────────────
--- A constructor whose own application the judgement above rejects reads as a
--- type variable wherever a value's written type converts, so the error reported
--- where it is written is the only one it causes.  The judgement is made on the
--- type being converted, so it is the check's for that type and depends on nothing
--- recorded about other types.  An impl's head converts through `openedHead`:
--- a variable there is an impl for every type.
-
--- [ty] with each rejected occurrence (`recoverIn`) replaced by a variable no
--- program can write, with those variables' names.  A rejected occurrence is
--- reported before it converts, so a drive with no error has none to replace: [ty]
--- is not judged again there, and no program is accepted with a type replaced.
-recoveredWrittenType : ModuleCtx -> Ty -> (Ty, List String)
-recoveredWrittenType mctx ty =
-  if typeErrorsArmed mctx.mcGraph () then
-    let kj = kindJudgeOf (kindScopeOf mctx) [] [(Some KType, ty)]
-    let (out, n) = recoverIn mctx kj (Some KType) 0 ty
-    (out, recoveredNames n)
-  else
-    (ty, [])
-
--- Whether [ty] has an occurrence `recoveredWrittenType` replaces.
-export
-writtenTypeRecovers : ModuleCtx -> Ty -> Bool
-writtenTypeRecovers mctx ty = isNonEmptyL (snd (recoveredWrittenType mctx ty))
-
--- The constructors [variants] of the head [o]/[name] with the rejected types of
--- their fields replaced, and the variables that stand there.  A declaration's
--- fields elaborate ahead of `checkDeclaredKinds`, so what is asked here is that
--- check's own question.
-export
-recoveredVariants : ModuleCtx ->
-  TyConOrigin ->
-  String ->
-  List String ->
-  List Variant ->
-  (List Variant, List String)
-recoveredVariants mctx o name params variants =
-  let sc = kindScopeOf mctx
-  let items =
-    map
-      (t => (Some KType, t))
-      (flatMap (v => payloadAstTypes (variantPayload v)) variants)
-  let kj = kindJudgeOf sc (headParamKinds sc o name params) items
-  if isSome (findMap (it => kindErrorIn kj (fst it) (snd it)) items) then
-    let (out, n) = recoverVariants mctx kj 0 variants
-    (out, recoveredNames n)
-  else
-    (variants, [])
-
-recoverVariants : ModuleCtx ->
-  KindJudge ->
-  Int ->
-  List Variant ->
-  (List Variant, Int)
-recoverVariants mctx kj n0 vs0 = go n0 vs0
-  where
-    go n [] = ([], n)
-    go n ((Variant c payload) :: rest) =
-      let (tys, n2) = recoverAll mctx kj n (payloadAstTypes payload)
-      let (rest2, n3) = go n2 rest
-      (Variant c (payloadWithTypes tys payload) :: rest2, n3)
-
-payloadWithTypes : List Ty -> ConPayload -> ConPayload
-payloadWithTypes tys (ConPos _) = ConPos tys
-payloadWithTypes tys (ConNamed fields omitted) =
-  ConNamed (zipWith fieldWithType fields tys) omitted
-
-fieldWithType : Field -> Ty -> Field
-fieldWithType (Field name _) ty = Field name ty
-
--- [ty] as it converts, with its rejected occurrences replaced
--- (`recoveredWrittenType`), and [tvs] with a fresh variable for each.
-export
-recoveredScope : ModuleCtx ->
-  List (String, Mono) ->
-  Ty ->
-  (Ty, List (String, Mono))
-recoveredScope mctx tvs ty = match recoveredWrittenType mctx ty
-  (_, []) => (ty, tvs)
-  (written, names) => (written, tvs ++ refusedTvMap mctx names)
-
-recoveredName : Int -> String
-recoveredName i = "$kind$\{intToString i}$"
-
--- The first [n] names `recoveredName` mints.
-recoveredNames : Int -> List String
-recoveredNames n =
-  if n <= 0 then [] else recoveredNames (n - 1) ++ [recoveredName (n - 1)]
-
--- Whether a position of kind [want] is one this judgement covers.
-judgedAt : Option Kind -> Bool
-judgedAt (Some k) = kindTypeOnly k
-judgedAt None = True
-
--- [ty] at a position of kind [want], its rejected occurrences replaced from
--- the [n]th name on, with the count of names used.  An occurrence is
--- rejected when its own application is (`appKindError`), or when it is an
--- alias whose right-hand side is.
-recoverIn : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
-recoverIn mctx kj want n ty
-  | not (judgedAt want) = (ty, n)
-  | otherwise = match tyAppSpine ty
-    (hd@(TyCon { tyConName = c, tyConOrigin = o, tyConLoc = loc }), args) =>
-      match kj.kjScope.ksHeads o c
-        Some params =>
-          let misapplied = aliasMisapplied kj o c params args
-          if isSome (appKindError kj True want c misapplied loc params args)
-            || kj.kjScope.ksAlias o c
-              && rejectedAlias mctx kj o c params args then
-            (TyVar (recoveredName n), n + 1)
-          else
-            recoverArgs mctx kj hd (map Some params) n args
-        None => recoverArgs mctx kj hd [] n args
-    (hd@(TyVar v), args) =>
-      let k = optionOr KType (lookupAssoc v kj.kjVars)
-      let kinds = map Some (kindParams k)
-      recoverArgs mctx kj hd kinds n args
-    (hd, []) => recoverForm mctx kj want n hd
-    (hd, args) => recoverArgs mctx kj hd [] n args
-
--- [hd] applied to [args], each recovered at the i-th of [kinds].
-recoverArgs : ModuleCtx ->
-  KindJudge ->
-  Ty ->
-  List (Option Kind) ->
-  Int ->
-  List Ty ->
-  (Ty, Int)
-recoverArgs mctx kj hd0 kinds0 n0 xs0 = go hd0 kinds0 n0 xs0
-  where
-    go hd _ n [] = (hd, n)
-    go hd kinds n (a :: rest) =
-      let (k, ks) = match kinds
-        k1 :: more => (k1, more)
-        [] => (None, [])
-      let (a2, n2) = recoverIn mctx kj k n a
-      go (TyApp hd a2) ks n2 rest
-
-recoverForm : ModuleCtx -> KindJudge -> Option Kind -> Int -> Ty -> (Ty, Int)
-recoverForm mctx kj _ n (TyFun a b) =
-  let (a2, n2) = recoverIn mctx kj (Some KType) n a
-  let (b2, n3) = recoverIn mctx kj (Some KType) n2 b
-  (TyFun a2 b2, n3)
-recoverForm mctx kj _ n (TyTuple ts) =
-  let (ts2, n2) = recoverAll mctx kj n ts
-  (TyTuple ts2, n2)
-recoverForm mctx kj want n (TyEffect atoms tails t) =
-  let (t2, n2) = recoverIn mctx kj want n t
-  (TyEffect atoms tails t2, n2)
-recoverForm mctx kj want n (TyConstrained cs t) =
-  let (t2, n2) = recoverIn mctx kj want n t
-  (TyConstrained cs t2, n2)
-recoverForm mctx kj want n (TyNamed name t d) =
-  let (t2, n2) = recoverIn mctx kj want n t
-  (TyNamed name t2 d, n2)
-recoverForm mctx kj want n (TyQual t ps loc) =
-  let (t2, n2) = recoverIn mctx kj want n t
-  (TyQual t2 ps loc, n2)
-recoverForm _ _ _ n ty = (ty, n)
-
-recoverAll : ModuleCtx -> KindJudge -> Int -> List Ty -> (List Ty, Int)
-recoverAll mctx kj n0 xs0 = go n0 xs0
-  where
-    go n [] = ([], n)
-    go n (t :: rest) =
-      let (t2, n2) = recoverIn mctx kj (Some KType) n t
-      let (rest2, n3) = go n2 rest
-      (t2 :: rest2, n3)
-
--- Whether the alias [o]/[n], applied at its arity, has a right-hand side the
--- check of its declaration rejects.
-rejectedAlias : ModuleCtx ->
-  KindJudge ->
-  TyConOrigin ->
-  String ->
-  List Kind ->
-  List Ty ->
-  Bool
-rejectedAlias mctx kj o n params args =
-  listLen params == listLen args
-    && (match aliasRow mctx.mcCells.aliasTableRef.value (tyTabKey o n)
-      Some (ps, rhs) =>
-        let items = [(Some KType, rhs)]
-        isSome
-          (kindErrorIn
-            (kindJudgeOf kj.kjScope (zipL ps params) items)
-            (Some KType)
-            rhs)
-      None => False)
-
--- The kinds a head of [o]/[n] gives its parameters [ps], as registered.
-headParamKinds : KindScope ->
-  TyConOrigin ->
-  String ->
-  List String ->
-  List (String, Kind)
-headParamKinds sc o n ps = zipL ps (optionOr [] (sc.ksHeads o n))
-
--- Reject each impl this module declares that it may not declare: it declares neither the
--- interface nor a type constructor written in the head ([mid] is the module, [cur] its
--- ordinal).
-export
-checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
-checkImplOrphans mctx mid env cur =
-  let increments = mctx.mcGraph.config.value.tcIncrements
-  let increment other = omHasKey mid increments && omHasKey other increments
-  let sc = kindScopeOf mctx
-  each
-    (orphanRowCheck mctx increment (implOwnerOf mctx.mcGraph mid))
-    (filterList
-      (row =>
-        let (iface, tys, _) = ieRowTriple row
-        ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
-      (ieRowsOwnedBy cur env))
-
--- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
--- flat-entry fact, and the prelude is the stdlib's.  Any other id is a loaded
--- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
-implOwnerOf : GraphCtx -> String -> ImplOwner
-implOwnerOf gctx mid =
-  let config = gctx.config.value
-  let owned =
-    if mid == "__user__" then
-      config.tcFlatEntryIsStdlib
-    else
-      mid == preludeModuleId || omHasKey mid config.tcStdlibOwned
-  if owned then StdlibModule mid else UserModule mid
-
-orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
-orphanRowCheck mctx increment owner row =
-  let (iface, tys, _) = ieRowTriple row
-  match implPlacementAmong increment owner iface tys
-    -- A misapplied alias in the head has its own report, and the type it was meant
-    -- for may be one this module declares.
-    Orphan _ if isSome (openedHead mctx iface tys) => ()
-    Orphan homes =>
-      pushTypeErrorAt
-        mctx
-        TOrphanImpl
-        (ieRowLoc row)
-        (orphanImplMsg iface.irName (orphanHeadText tys) homes)
-    _ => ()
-
-orphanHeadText : List Ty -> String
-orphanHeadText [t] = ppTy t
-orphanHeadText tys = join " " (map ppTyAtom tys)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "ieRowLoc" false) (mem "ieRowTriple" false) (mem "ieRowsOwnedBy" false) (mem "kindClashes" false) (mem "openedHead" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "KindReads" true) (mem "ceParamKindsAt" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "headKindsIn" false) (mem "varKindsOf" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "typeErrorsArmed" false) (mem "leavingSaidErrors" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false) (mem "refusedTvMap" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "kindEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authJoinAll" false) (mem "authPatternClose" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarIsPattern" false) (mem "boundWithin" false) (mem "plainBinder" false) (mem "isPatternParam" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomsNorm" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "labelKey" false) (mem "pureRow" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "mapTyFull" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "isTextType" false) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
-(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "isTextType" false) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppTy" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "take" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("string") ((mem "join" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomicLabelParamText" false) (mem "axisNamesArgument" false) (mem "isEPName" false) (mem "isEPProduct" false) (mem "namesNoArgument" false) (mem "qualifierDomainTop" false) (mem "shapeOf" false) (mem "unlabelledBeside" false) (mem "wrongShape" false) (mem "authorityAtomicLabelMsg" false) (mem "effectParamFault" false) (mem "effectParamMsg" false) (mem "hostNamesakeClause" false) (mem "standsForHostLabel" false) (mem "effectParamProblems" false) (mem "repeatedNames" false) (mem "writtenAxis" false) (mem "wildcardProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
@@ -4144,7 +3075,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "writtenAxisTerm" ((PVar "sv") (PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "EPName" (PVar "n"))) () (EMatch (EApp (EApp (EApp (EVar "binderAtDomain") (EVar "top")) (EVar "n")) (EVar "sv")) (arm (PCon "Some" (PVar "cell")) () (ETuple (EVar "name") (EApp (EVar "AVar") (EVar "cell")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top")))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "writtenAxis") (ETuple (EVar "name") (EVar "p"))) (arm (PTuple PWild (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top")))) (arm (PTuple PWild (PVar "v")) () (ETuple (EVar "name") (EApp (EVar "AConst") (EApp (EVar "canonParam") (EVar "v"))))))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top"))))))
 (DTypeSig true "atomsOfWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsOfWritten" ((PVar "gctx") (PVar "ls")) (EApp (EApp (EApp (EVar "atomsOfWrittenIn") (EVar "gctx")) (EVar "emptySigVars")) (EVar "ls")))
-(DTypeSig true "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DTypeSig false "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "writtenAtoms") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
 (DTypeSig false "writtenAtoms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "writtenAtoms" ((PVar "gctx") (PVar "sv") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin") (EListLit (EApp (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv")) (EVar "a")))))
@@ -4161,28 +3092,6 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DInterface" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EVar "fold") (ELam (PWild (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" PWild (PVar "t") PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EApp (EVar "sigConstraintsOf") (EVar "t")))))))))) (ELit LUnit)) (EVar "ms")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DImpl" ((rf "tys" (PVar "tys")) (rf "reqs" (PVar "reqs")) (rf "implSource" (PVar "source"))) false)) (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EVar "refuseImplHeadRows") (EVar "mctx")) (EApp (EVar "implIfaceLoc") (EVar "source"))) (EVar "tys"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "r")) (EMatch (EVar "r") (arm (PRec "Require" ((rf "requireArgs" (PVar "args")) (rf "requireLoc" (PVar "at"))) false) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EVar "args"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "an argument of a `requires` clause"))) (EVar "at"))) (EVar "args")))))))) (EVar "reqs")))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "_mctx") PWild) (ELit LUnit))
-(DTypeSig false "refuseUnplacedParams" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
-(DFunDef false "refuseUnplacedParams" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "n") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))) (EApp (EApp (EVar "unplacedIn") (EVar "None")) (EVar "ty"))))
-(DTypeSig false "unplacedIn" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyVar" (PVar "n"))) (EApp (EApp (EVar "unplacedName") (EVar "at")) (EVar "n")))
-(DFunDef false "unplacedIn" (PWild (PRec "TyCon" () false)) (EListLit))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyApp" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "a"))) (EVar "at"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "unplacedIn") (EVar "here")) (EVar "a")) (EApp (EApp (EVar "unplacedIn") (EVar "here")) (EVar "b"))))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "a")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "b"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedIn") (EVar "at"))) (EVar "ts")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedAtom") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EVar "at")))) (EVar "atoms")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyRow" (PVar "atoms") PWild (PVar "l"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedAtom") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "atoms")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedTerm") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "terms")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedTerm") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "terms")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EVar "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false) () (EApp (EApp (EVar "flatMap") (EApp (EVar "unplacedIn") (EVar "at"))) (EVar "args")))))) (EVar "cs")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DTypeSig false "unplacedAtom" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedAtom" ((PVar "at") (PVar "atom")) (EApp (EApp (EVar "unplacedTerm") (EVar "at")) (EFieldAccess (EVar "atom") "eatParam")))
-(DTypeSig false "unplacedTerm" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedTerm" ((PVar "at") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "unplacedName") (EVar "at")) (EVar "n")))
-(DFunDef false "unplacedTerm" ((PVar "at") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EVar "flatMap") (EBinOp ">>" (EVar "snd") (EApp (EVar "unplacedTerm") (EVar "at")))) (EVar "axes")))
-(DFunDef false "unplacedTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
-(DTypeSig false "unplacedName" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedName" ((PVar "at") (PVar "n")) (EIf (EApp (EVar "isSome") (EApp (EVar "unplacedParamProblem") (EVar "n"))) (EListLit (ETuple (EVar "n") (EVar "at"))) (EListLit)))
 (DTypeSig true "checkDeclAuthorityUses" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkDeclAuthorityUses" ((PVar "mctx") (PVar "ds")) (EApp (EApp (EVar "each") (EApp (EVar "checkDeclAuthorityUsesDecl") (EVar "mctx"))) (EVar "ds")))
 (DTypeSig true "checkExternAliases" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
@@ -4211,9 +3120,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "zipParamKinds" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "k") (PVar "ks"))) (EBinOp "::" (ETuple (EVar "p") (EVar "k")) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks"))))
 (DFunDef false "zipParamKinds" (PWild PWild) (EListLit))
 (DTypeSig true "checkDeclaredKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
-(DFunDef false "checkDeclaredKinds" ((PVar "mctx") (PVar "sc") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "checkDeclaredKindsGo") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "prog")))
-(DTypeSig false "checkDeclaredKindsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))))
-(DFunDef false "checkDeclaredKindsGo" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkDeclaredKindsDecl") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "d"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "checkDeclaredKinds" ((PVar "mctx") (PVar "sc") (PVar "prog")) (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "checkDeclaredKindsDecl") (EVar "mctx")) (EVar "sc")) (EVar "prog"))) (EVar "prog")))
 (DTypeSig false "checkDeclaredKindsDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Decl") (TyCon "Unit"))))))
 (DFunDef false "checkDeclaredKindsDecl" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PCon "DEffect" PWild (PVar "name") (PVar "domain") (PVar "axes") PWild (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkDomainAxes") (EVar "mctx")) (EVar "loc")) (EVar "name")) (EVar "domain")) (EVar "axes"))) (clause ((PRec "DData" ((rf "dataVis" (PVar "vis")) (rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataCtorBinders" (PVar "bs")) (rf "dataOrigin" (PVar "o")) (rf "dataNameLoc" (PVar "nloc")) (rf "dataCtorLocs" (PVar "clocs"))) false)) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "vs"))) (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EBinOp "++" (EVar "ks") (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "x"))))) (EVar "b")))) (EVar "bs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EVar "fieldTys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkPhantomAuthorityExport") (EVar "mctx")) (EVar "vis")) (EVar "n")) (EApp (EApp (EVar "authorityParamNames") (EVar "ps")) (EVar "ks"))) (EApp (EApp (EApp (EVar "ctorsAt") (EVar "nloc")) (EVar "clocs")) (EVar "vs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EApp (EApp (EVar "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EVar "fieldTys")))))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeCtorBinders" (PVar "bs")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeNameLoc" (PVar "nloc"))) false)) (EBlock (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EBinOp "++" (EVar "ks") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "b"))))) (EVar "bs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "fty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "fty"))))))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o")) (rf "tyAliasNameLoc" (PVar "nloc"))) false)) (EBlock (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EVar "ks"))) (DoExpr (EApp (EApp (EApp (EVar "checkAliasPatternSlots") (EVar "mctx")) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks"))) (EVar "rhs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "rhs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "rhs"))))))) (clause ((PRec "DInterface" ((rf "name" None) (rf "typarams" None) (rf "typaramKinds" None) (rf "supers" None) (rf "methods" None) (rf "ifaceOrigin" (PVar "o"))) true)) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkIfaceHeadKinds") (EVar "mctx")) (EVar "name")) (EVar "typarams")) (EApp (EApp (EVar "padAnns") (EVar "typarams")) (EVar "typaramKinds"))) (EVar "methods"))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "zipL") (EVar "typarams")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "name"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkSuperKinds") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "name")) (EVar "declared")) (EVar "methods")) (EVar "supers"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PCon "IfaceMethod" PWild (PVar "mty") PWild (PVar "mloc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EVar "declared")) (EVar "mloc")) (EListLit (EVar "mty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EVar "declared")) (EVar "mloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "mty")))))))) (EVar "methods"))))) (clause ((PCon "DTypeSig" PWild PWild (PVar "ty") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))))) (clause ((PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "ty")) (rf "edLoc" (PVar "loc"))) false))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "checkAliasPatternSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (TyFun (TyCon "Ty") (TyCon "Unit")))))
@@ -4488,8 +3395,6 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "tailCellsOf" (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
 (DFunDef false "tailCellsOf" (PWild (PList)) (EListLit))
 (DFunDef false "tailCellsOf" ((PVar "etbl") (PCons (PVar "n") (PVar "ns"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svRows")) (arm (PCon "Some" (PVar "cell")) () (EBinOp "::" (EVar "cell") (EApp (EApp (EVar "tailCellsOf") (EVar "etbl")) (EVar "ns")))) (arm (PCon "None") () (EApp (EApp (EVar "tailCellsOf") (EVar "etbl")) (EVar "ns")))))
-(DTypeSig true "fromAstType" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono")))))
-(DFunDef false "fromAstType" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "emptySigVars")) (EVar "tvs")) (EVar "ty")))
 (DTypeSig true "fromAstTypeE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
 (DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
 (DTypeSig false "fromAstPartE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
@@ -4635,222 +3540,28 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "substRowVars" ((PVar "gctx") (PVar "sub")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EMatch (EApp (EVar "normalize") (EApp (EVar "snd") (EVar "b"))) (arm (PCon "TEff" (PVar "row")) () (EListLit (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "Ref") (EApp (EApp (EVar "ELink") (EApp (EApp (EVar "newEffvarId") (EVar "gctx")) (ELit LUnit))) (EVar "row")))))) (arm PWild () (EListLit))))) (EVar "sub")))
 (DTypeSig false "substAuthVars" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "substAuthVars" ((PVar "gctx") (PVar "sub")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "b")) (EMatch (EApp (EVar "normalize") (EApp (EVar "snd") (EVar "b"))) (arm (PCon "TAuth" (PVar "q")) () (EListLit (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EApp (EVar "newEffvarId") (EVar "gctx")) (ELit LUnit))) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "q")) (EVar "None")))))) (arm PWild () (EListLit))))) (EVar "sub")))
-(DTypeSig true "expandAliasHeadTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandAliasHeadTy" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
-(DTypeSig false "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))
-(DFunDef false "aliasParamLabels" ((PVar "mctx") (PVar "key") (PVar "params")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EVar "flatMap") (EVar "authorityKindLabel")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "kinds")))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "authorityKindLabel" (TyFun (TyTuple (TyCon "String") (TyCon "Kind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") (PCon "False")))) (EListLit (ETuple (EVar "p") (EVar "l"))))
-(DFunDef false "authorityKindLabel" (PWild) (EListLit))
-(DTypeSig true "expandAliasHeadTyWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandAliasHeadTyWith" () (EApp (EVar "expandAliasHeadTyAt") (ELam (PWild PWild) (EListLit))))
-(DTypeSig false "expandAliasHeadTyAt" (TyFun (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))))) (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
-(DFunDef false "expandAliasHeadTyAt" ((PVar "labelsOf") (PVar "aliases") (PVar "ty")) (ELetGroup ((lgb "go" (clause ((PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EApp (EVar "go") (EVar "rhs"))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (PCon "TyApp" PWild PWild))) (EMatch (EApp (EVar "tyAppSpine") (EVar "t")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "substAliasArgs") (EApp (EApp (EVar "labelsOf") (EVar "key")) (EVar "params"))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "rhs")))) (arm PWild () (EVar "t")))))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t")))) (EApp (EVar "go") (EVar "ty"))))
-(DTypeSig true "signatureSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))))
-(DTypeSig false "signatureSpineWith" (TyFun (TyFun (TyCon "Ty") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "b"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyEffect" (PVar "es") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EVar "es")) (EVar "tails")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyApp" PWild PWild)))) (EMatch (EApp (EVar "expand") (EVar "t")) (arm (PAs "expanded" (POr (PCon "TyFun" PWild PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild))) () (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "expanded"))) (arm PWild () (EVar "t"))))
-(DFunDef false "signatureSpineWith" (PWild (PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t"))
-(DTypeSig false "substTyVars" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyVar" (PVar "n"))) (EApp (EApp (EVar "optionOr") (EApp (EVar "TyVar") (EVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub"))))
-(DFunDef false "substTyVars" (PWild (PAs "t" (PRec "TyCon" () false))) (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConLoc" (EVar "None")))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "a"))) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "b"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "a"))) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "b"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "TyTuple") (EApp (EApp (EVar "map") (EApp (EVar "substTyVars") (EVar "sub"))) (EVar "ts"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyEffect" (PVar "es") (PVar "eff") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EVar "es")) (EVar "eff")) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "t"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "t"))))
-(DFunDef false "substTyVars" (PWild (PCon "TyRow" (PVar "es") (PVar "eff") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EVar "es")) (EVar "eff")) (EVar "l")))
-(DFunDef false "substTyVars" (PWild (PCon "TyAuth" (PVar "p") (PVar "l"))) (EApp (EApp (EVar "TyAuth") (EVar "p")) (EVar "l")))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyNamed" (PVar "n") (PVar "t") (PVar "d"))) (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "t"))) (EVar "d")))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyQual" (PVar "t") (PVar "ns") (PVar "l"))) (EApp (EApp (EApp (EVar "TyQual") (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EVar "t"))) (EVar "ns")) (EVar "l")))
-(DTypeSig true "substAliasArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty")))))
-(DFunDef false "substAliasArgs" ((PVar "labels") (PVar "sub") (PVar "rhs")) (EApp (EApp (EVar "substTyVars") (EVar "sub")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "substRowTailsAt") (EVar "labels")) (EVar "sub"))) (EVar "rhs")))))
-(DTypeSig false "substRowTailsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EVar "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EVar "sub")) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" (PWild PWild (PVar "t")) (ETuple (EVar "t") (EVar "False")))
-(DTypeSig true "aliasExpansion" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))))
-(DFunDef false "aliasExpansion" ((PVar "alias") (PVar "auths") (PVar "sub") (PVar "rhs")) (EBlock (DoLet false false (PVar "apart") (EApp (EApp (EVar "map") (EBinOp ">>" (EVar "fst") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EVar "unplacedParam") (EVar "alias")) (EVar "p")))))) (EVar "auths"))) (DoLet false true (PVar "renamed") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "p")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "apart"))))) (DoLet false false (PVar "placeable") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "p") (PTuple (PVar "l") (PVar "pat")))) (EIf (EVar "pat") (EListLit) (EListLit (ETuple (EApp (EVar "renamed") (EVar "p")) (EVar "l")))))) (EVar "auths"))) (DoLet false false (PVar "given") (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "p") (PVar "arg"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "auths")) (arm (PCon "Some" (PTuple PWild (PCon "True"))) () (EListLit)) (arm PWild () (EListLit (ETuple (EApp (EVar "renamed") (EVar "p")) (EVar "arg"))))))) (EVar "sub"))) (DoExpr (EApp (EApp (EApp (EVar "substAliasArgs") (EVar "placeable")) (EVar "given")) (EApp (EApp (EVar "renameAuthorityNames") (EVar "apart")) (EVar "rhs"))))))
-(DTypeSig true "atomUnplaced" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
-(DFunDef false "atomUnplaced" ((PVar "atom")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "unplacedTerm") (EVar "None")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "renameAuthorityNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "renameAuthorityNames" ((PVar "names") (PVar "ty")) (ELetGroup ((lgb "renamedAt" (clause ((PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EApp (EApp (EVar "map") (EVar "atom")) (EVar "atoms"))) (EVar "tails")) (EVar "t"))) (clause ((PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EApp (EApp (EVar "map") (EVar "atom")) (EVar "atoms"))) (EVar "tails")) (EVar "l"))) (clause ((PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EVar "map") (EVar "term")) (EVar "terms"))) (EVar "l"))) (clause ((PCon "TyAuth" (PVar "terms") (PVar "l"))) (EApp (EApp (EVar "TyAuth") (EApp (EApp (EVar "map") (EVar "term")) (EVar "terms"))) (EVar "l"))) (clause ((PCon "TyVar" (PVar "n"))) (EApp (EVar "TyVar") (EApp (EVar "name") (EVar "n")))) (clause ((PVar "t")) (EVar "t"))) (lgb "atom" (clause ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "eatParam" (EApp (EVar "term") (EFieldAccess (EVar "a") "eatParam"))))))) (lgb "term" (clause ((PCon "EPName" (PVar "n"))) (EApp (EVar "EPName") (EApp (EVar "name") (EVar "n")))) (clause ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "EPProduct") (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "axis") (PVar "t"))) (ETuple (EVar "axis") (EApp (EVar "term") (EVar "t"))))) (EVar "axes")))) (clause ((PAs "t" (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild)))) (EVar "t"))) (lgb "name" (clause ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "names")))))) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EVar "renamedAt") (EVar "t")) (EVar "False")))) (EVar "ty")))))
-(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
-(DFunDef false "atomsAt" ((PVar "labels") (PVar "sub") (PVar "atom")) (EApp (EApp (EVar "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "authorityTermsAt" ((PVar "labels") (PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild))) () (EVar "terms")) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyVar" (PVar "v")))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
-(DFunDef false "authorityTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
-(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PVar "terms")) (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EVar "flatMap") (EApp (EApp (EVar "labelledTermsAt") (EVar "labels")) (EVar "sub"))) (EVar "terms"))) (DoExpr (EMatch (EApp (EApp (EVar "filterMap") (EApp (EVar "parameterLabel") (EVar "labels"))) (EVar "terms")) (arm (PCons (PCon "EffLabel" (PVar "l") (PVar "o")) PWild) ((GBool (EApp (EApp (EVar "allList") (EVar "isLiteralTerm")) (EVar "placed")))) (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "placed"))) (arm PWild () (EVar "terms"))))))
-(DTypeSig false "labelledTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "labelledTermsAt" ((PVar "labels") (PVar "sub") (PVar "term")) (EMatch (EApp (EApp (EVar "parameterLabel") (EVar "labels")) (EVar "term")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) () (EApp (EApp (EVar "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EVar "sub")) (EVar "term")))) (arm (PCon "None") () (EListLit (EVar "term")))))
-(DTypeSig false "parameterLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "Option") (TyCon "EffLabel")))))
-(DFunDef false "parameterLabel" ((PVar "labels") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")))
-(DFunDef false "parameterLabel" (PWild PWild) (EVar "None"))
-(DTypeSig false "labelledAt" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))))
-(DFunDef false "labelledAt" ((PVar "l") (PVar "o") (PCon "EPLit" (PVar "s"))) (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s")))
-(DFunDef false "labelledAt" (PWild PWild (PVar "term")) (EVar "term"))
-(DTypeSig false "isLiteralTerm" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isLiteralTerm" ((POr (PCon "EPLit" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
-(DFunDef false "isLiteralTerm" (PWild) (EVar "False"))
-(DTypeSig false "spliceRowTails" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "spliceRowTails" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "spliceRowTails" ((PVar "sub") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "names")) (EApp (EApp (EVar "spliceRowTails") (EVar "sub")) (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "sub")) (arm (PCon "Some" (PCon "TyRow" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyEffect" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (ETuple (EVar "atoms") (EBinOp "::" (EVar "v") (EVar "names")))) (arm PWild () (ETuple (EVar "atoms") (EBinOp "::" (EVar "n") (EVar "names"))))))))
-(DData Public "KindScope" () ((variant "KindScope" (ConNamed (field "ksHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksAlias" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Bool"))))))) ())
-(DTypeSig false "kindReadsOf" (TyFun (TyCon "KindScope") (TyCon "KindReads")))
-(DFunDef false "kindReadsOf" ((PVar "sc")) (ERecordCreate "KindReads" ((fa "krSlots" (EFieldAccess (EVar "sc") "ksHeads")) (fa "krHeads" (EFieldAccess (EVar "sc") "ksHeads")) (fa "krIfaces" (EFieldAccess (EVar "sc") "ksIfaces")))))
-(DTypeSig true "kindScopeOf" (TyFun (TyCon "ModuleCtx") (TyCon "KindScope")))
-(DFunDef false "kindScopeOf" ((PVar "mctx")) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "heads") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (ERecordCreate "KindScope" ((fa "ksHeads" (EApp (EVar "headKindsIn") (EVar "heads"))) (fa "ksIfaces" (EApp (EApp (EVar "ceParamKindsAt") (EApp (EApp (EVar "declEnvsOrdOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "envs"))) (EFieldAccess (EVar "envs") "deIfaces"))) (fa "ksAlias" (ELam ((PVar "o") (PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))))))))))
-(DTypeSig true "reportWrittenKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))) (TyCon "Unit")))))))
-(DFunDef false "reportWrittenKinds" ((PVar "mctx") (PVar "sc") (PVar "declared") (PVar "site") (PVar "items")) (EBlock (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EVar "sc")) (EVar "declared")) (EVar "items"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "it")) (EMatch (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "fst") (EVar "it"))) (EApp (EVar "snd") (EVar "it"))) (arm (PCon "Some" (PCon "KindError" (PVar "code") (PVar "loc") (PVar "msg"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "code")) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EApp (EApp (EVar "writtenTypeSpan") (EVar "site")) (EApp (EVar "snd") (EVar "it"))))) (EVar "msg"))) (arm (PCon "None") () (ELit LUnit))))) (EVar "items")))))
-(DTypeSig false "writtenTypeSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "writtenTypeSpan" ((PVar "site") (PVar "ty")) (EMatch (ETuple (EApp (EApp (EVar "orElseLoc") (EVar "site")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "lastTyLoc") (EVar "ty"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el2") (PVar "ec2")))) () (EIf (EBinOp "||" (EBinOp ">" (EVar "el2") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "el2") (EVar "el")) (EBinOp ">" (EVar "ec2") (EVar "ec")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el2")) (EVar "ec2"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (arm (PTuple (PVar "start") PWild) () (EVar "start"))))
-(DTypeSig false "lastTyLoc" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "lastTyLoc" ((PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false)) (EVar "loc"))
-(DFunDef false "lastTyLoc" ((PCon "TyApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "lastTyLoc") (EVar "x"))) (EApp (EVar "lastTyLoc") (EVar "f"))))
-(DFunDef false "lastTyLoc" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "lastTyLoc") (EVar "b"))) (EApp (EVar "lastTyLoc") (EVar "a"))))
-(DFunDef false "lastTyLoc" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "findMap") (EVar "lastTyLoc")) (EApp (EVar "reverseL") (EVar "ts"))))
-(DFunDef false "lastTyLoc" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyQual" (PVar "t") PWild (PVar "l"))) (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EApp (EVar "lastTyLoc") (EVar "t"))))
-(DFunDef false "lastTyLoc" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyRow" PWild PWild (PVar "l"))) (EVar "l"))
-(DFunDef false "lastTyLoc" ((PCon "TyAuth" PWild (PVar "l"))) (EVar "l"))
-(DFunDef false "lastTyLoc" ((PCon "TyVar" PWild)) (EVar "None"))
-(DData Private "KindJudge" () ((variant "KindJudge" (ConNamed (field "kjScope" (TyCon "KindScope")) (field "kjVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind")))) (field "kjNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig false "kindJudgeOf" (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))) (TyCon "KindJudge")))))
-(DFunDef false "kindJudgeOf" ((PVar "sc") (PVar "declared") (PVar "items")) (ERecordCreate "KindJudge" ((fa "kjScope" (EVar "sc")) (fa "kjVars" (EApp (EApp (EApp (EVar "varKindsOf") (EApp (EVar "kindReadsOf") (EVar "sc"))) (EVar "declared")) (EVar "items"))) (fa "kjNames" (EBinOp "++" (EApp (EApp (EVar "map") (EVar "fst")) (EVar "declared")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "it")) (EApp (EVar "tyVarNames") (EApp (EVar "snd") (EVar "it"))))) (EVar "items")))))))
-(DData Private "KindError" () ((variant "KindError" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
-(DTypeSig false "kindErrorIn" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "kindErrorIn" ((PVar "kj") (PCon "Some" (PVar "k")) (PVar "ty")) (EIf (EApp (EVar "kindTypeOnly") (EVar "k")) (EApp (EApp (EApp (EVar "spineKindError") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "ty")) (EVar "None")))
-(DFunDef false "kindErrorIn" ((PVar "kj") (PCon "None") (PVar "ty")) (EApp (EApp (EApp (EVar "spineKindError") (EVar "kj")) (EVar "None")) (EVar "ty")))
-(DTypeSig false "spineKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "spineKindError" ((PVar "kj") (PVar "want") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "headKindError") (EVar "kj")) (EVar "True")) (EVar "want")) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "n")) (EVar "params")) (EVar "args"))) (EVar "loc")) (EVar "params")) (EVar "args"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args"))))) (arm (PTuple (PCon "TyVar" (PVar "v")) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "varKindError") (EVar "kj")) (EVar "want")) (EVar "v")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EFieldAccess (EVar "kj") "kjVars")))) (EVar "args"))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EVar "formKindError") (EVar "kj")) (EVar "want")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EVar "formKindError") (EVar "kj")) (EVar "None")) (EVar "hd"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")))))))
-(DTypeSig false "aliasMisapplied" (TyFun (TyCon "KindJudge") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool")))))))
-(DFunDef false "aliasMisapplied" ((PVar "kj") (PVar "o") (PVar "n") (PVar "params") (PVar "args")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksAlias") (EVar "o")) (EVar "n"))))
-(DTypeSig false "headKindError" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError")))))))))))
-(DFunDef false "headKindError" ((PVar "kj") (PVar "counts") (PVar "want") (PVar "n") (PVar "misapplied") (PVar "loc") (PVar "params") (PVar "args")) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "misapplied")) (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "counts")) (EVar "want")) (EVar "n")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args")) (EIf (EVar "otherwise") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EVar "params")) (EVar "args"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "counts")) (EVar "want")) (EVar "n")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "appKindError" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError")))))))))))
-(DFunDef false "appKindError" ((PVar "kj") (PVar "counts") (PVar "want") (PVar "n") (PVar "misapplied") (PVar "loc") (PVar "params") (PVar "args")) (EIf (EVar "misapplied") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TAliasArity")) (EVar "loc")) (EApp (EApp (EApp (EVar "aliasArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "listLen") (EVar "args"))))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "listLen") (EVar "args"))) (EFieldAccess (EVar "kj") "kjNames")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "counts")) (EVar "loc")) (ELam (PWild) (EApp (EVar "ppConName") (EVar "n")))) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EApp (EVar "listLen") (EVar "args"))) (EVar "params")))) (EVar "want")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "varKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Kind") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))))
-(DFunDef false "varKindError" ((PVar "kj") (PVar "want") (PVar "v") (PVar "k") (PVar "args")) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EVar "kindParams") (EVar "k"))) (EApp (EVar "not") (EApp (EVar "kindTypeOnly") (EVar "k")))) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "k")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "v")) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "k")))) (EApp (EVar "listLen") (EVar "args"))) (EFieldAccess (EVar "kj") "kjNames")))) (EIf (EVar "otherwise") (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EVar "varArgKindErrors") (EVar "kj")) (EApp (EVar "kindParams") (EVar "k"))) (EVar "args"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EVar "None")) (ELam (PWild) (EVar "v"))) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindParams") (EVar "k"))))) (EVar "want")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "varArgKindErrors" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "varArgKindErrors" (PWild (PCons (PCon "KRow") PWild) (PCons (PVar "a") PWild)) (EIf (EApp (EVar "isTypeNotRow") (EVar "a")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EApp (EVar "firstTyLoc") (EVar "a"))) (EApp (EVar "typeInRowSlotMsg") (EVar "a")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "varArgKindErrors" ((PVar "kj") (PCons (PVar "k") (PVar "ks")) (PCons (PVar "a") (PVar "as2"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "tyAppSpine") (EVar "a")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "headKindError") (EVar "kj")) (EVar "False")) (EApp (EVar "Some") (EVar "k"))) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "n")) (EVar "params")) (EVar "args"))) (EVar "loc")) (EVar "params")) (EVar "args"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))))) (DoExpr (EApp (EApp (EVar "orElseWith") (EVar "here")) (ELam (PWild) (EApp (EApp (EApp (EVar "varArgKindErrors") (EVar "kj")) (EVar "ks")) (EVar "as2")))))))
-(DFunDef false "varArgKindErrors" ((PVar "kj") (PList) (PVar "args")) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")))
-(DFunDef false "varArgKindErrors" (PWild PWild (PList)) (EVar "None"))
-(DTypeSig false "isTypeNotRow" (TyFun (TyCon "Ty") (TyCon "Bool")))
-(DFunDef false "isTypeNotRow" ((POr (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EVar "False"))
-(DFunDef false "isTypeNotRow" ((POr (PRec "TyCon" ((rf "tyConName" PWild)) false) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild))) (EVar "True"))
-(DTypeSig false "formKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EVar "firstKindError") (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "b"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EApp (EVar "firstTyLoc") (EVar "a"))) (ELam (PWild) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyFun") (EVar "a")) (EVar "b"))))) (ELit (LInt 0))) (EVar "KType")) (EVar "want"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "firstKindError") (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EApp (EApp (EVar "map") (ELam (PWild) (EVar "KType"))) (EVar "ts"))) (EVar "ts"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EApp (EVar "firstTyLocList") (EVar "ts"))) (ELam (PWild) (EApp (EVar "ppTy") (EApp (EVar "TyTuple") (EVar "ts"))))) (ELit (LInt 0))) (EVar "KType")) (EVar "want"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PVar "clashing") (EApp (EApp (EVar "clashingVars") (EVar "kj")) (EVar "cs"))) (DoExpr (EApp (EVar "firstKindError") (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ELam (PWild) (EApp (EApp (EApp (EVar "constraintKindError") (EVar "kj")) (EVar "clashing")) (EVar "c"))))) (EVar "cs")) (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" (PWild PWild PWild) (EVar "None"))
-(DTypeSig false "constraintKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EFieldAccess (EVar "kj") "kjScope")) (EFieldAccess (EVar "c") "constraintOrigin")) (EFieldAccess (EVar "c") "constraintHead")) (EFieldAccess (EVar "c") "constraintLoc")) (EApp (EVar "listLen") (EFieldAccess (EVar "c") "constraintArgs")))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))))
-(DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
-(DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
-(DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
-(DTypeSig false "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
-(DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
-(DFunDef false "reportIfaceArity" ((PVar "mctx") (PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EVar "nArgs")) (arm (PCon "Some" (PCon "KindError" (PVar "code") (PVar "at") (PVar "msg"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "code")) (EVar "at")) (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "constraintArgKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))
-(DFunDef false "constraintArgKinds" ((PVar "kj") (PRec "Constraint" ((rf "constraintHead" (PVar "n")) (rf "constraintOrigin" (PVar "o")) (rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksIfaces") (EVar "o")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "arg")) (ETuple (EApp (EApp (EVar "get") (EVar "i")) (EVar "kinds")) (EVar "arg")))) (EVar "args")))))
-(DTypeSig false "clashingVars" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "clashingVars" ((PVar "kj") (PVar "cs")) (EBlock (DoLet false false (PVar "required") (EApp (EApp (EVar "flatMap") (EApp (EVar "constraintVarKinds") (EVar "kj"))) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "w") (PVar "k"))) (EIf (EBinOp "==" (EVar "w") (EVar "v")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EVar "required"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "kindTypeOnly") (EVar "k"))))) (EVar "kinds")) (EApp (EApp (EVar "anyList") (ELam ((PVar "k")) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "kindEq") (EVar "j")) (EVar "k"))))) (EVar "kinds")))) (EVar "kinds"))))))) (EApp (EVar "dedup") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "required")))))))
-(DTypeSig false "constraintVarKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
-(DFunDef false "constraintVarKinds" ((PVar "kj") (PVar "c")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "arg")) (EMatch (EVar "arg") (arm (PTuple (PCon "Some" (PVar "k")) (PCon "TyVar" (PVar "v"))) () (EApp (EVar "Some") (ETuple (EVar "v") (EVar "k")))) (arm PWild () (EVar "None"))))) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))
-(DTypeSig false "argKindErrors" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "argKindErrors" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "argKindErrors" ((PVar "kj") (PCons (PVar "k") (PVar "ks")) (PCons (PVar "a") (PVar "as2"))) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EVar "ks")) (EVar "as2")))))
-(DFunDef false "argKindErrors" ((PVar "kj") (PList) (PCons (PVar "a") (PVar "as2"))) (EApp (EApp (EVar "orElseWith") (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "None")) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "as2")))))
-(DTypeSig false "kindAgainst" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Kind") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyApp (TyCon "Option") (TyCon "KindError"))))))))))
-(DFunDef false "kindAgainst" ((PVar "kj") (PVar "counts") (PVar "loc") (PVar "written") (PVar "applied") (PVar "got") (PCon "Some" (PVar "want"))) (EIf (EApp (EApp (EVar "kindClashes") (EVar "got")) (EVar "want")) (EBlock (DoLet false false (PVar "missing") (EBinOp "-" (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "got"))) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "want"))))) (DoLet false false (PVar "msg") (EIf (EBinOp "&&" (EVar "counts") (EBinOp ">" (EVar "missing") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EApp (EVar "written") (ELit LUnit))) (EBinOp "+" (EVar "applied") (EVar "missing"))) (EVar "applied")) (EFieldAccess (EVar "kj") "kjNames")) (EApp (EApp (EApp (EVar "writtenKindMismatchMsg") (EApp (EVar "written") (ELit LUnit))) (EVar "got")) (EVar "want")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EVar "msg"))))) (EVar "None")))
-(DFunDef false "kindAgainst" (PWild PWild PWild PWild PWild PWild (PCon "None")) (EVar "None"))
-(DTypeSig false "firstKindError" (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyCon "KindError")))) (TyApp (TyCon "Option") (TyCon "KindError"))))
-(DFunDef false "firstKindError" ((PVar "checks")) (EApp (EApp (EVar "findMap") (ELam ((PVar "check")) (EApp (EVar "check") (ELit LUnit)))) (EVar "checks")))
-(DTypeSig false "recoveredWrittenType" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "recoveredWrittenType" ((PVar "mctx") (PVar "ty")) (EIf (EApp (EApp (EVar "typeErrorsArmed") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EBlock (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (EListLit)) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))) (DoLet false false (PTuple (PVar "out") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (ELit (LInt 0))) (EVar "ty"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "recoveredNames") (EVar "n"))))) (ETuple (EVar "ty") (EListLit))))
-(DTypeSig true "writtenTypeRecovers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
-(DFunDef false "writtenTypeRecovers" ((PVar "mctx") (PVar "ty")) (EApp (EVar "isNonEmptyL") (EApp (EVar "snd") (EApp (EApp (EVar "recoveredWrittenType") (EVar "mctx")) (EVar "ty")))))
-(DTypeSig true "recoveredVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyTuple (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "recoveredVariants" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "params") (PVar "variants")) (EBlock (DoLet false false (PVar "sc") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (DoLet false false (PVar "items") (EApp (EApp (EVar "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EApp (EApp (EVar "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants")))) (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "name")) (EVar "params"))) (EVar "items"))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "findMap") (ELam ((PVar "it")) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "fst") (EVar "it"))) (EApp (EVar "snd") (EVar "it"))))) (EVar "items"))) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "n")) (EApp (EApp (EApp (EApp (EVar "recoverVariants") (EVar "mctx")) (EVar "kj")) (ELit (LInt 0))) (EVar "variants"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "recoveredNames") (EVar "n"))))) (ETuple (EVar "variants") (EListLit))))))
-(DTypeSig false "recoverVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyTuple (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Int")))))))
-(DFunDef false "recoverVariants" ((PVar "mctx") (PVar "kj") (PVar "n0") (PVar "vs0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (ETuple (EListLit) (EVar "n"))) (clause ((PVar "n") (PCons (PCon "Variant" (PVar "c") (PVar "payload")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "tys") (PVar "n2")) (EApp (EApp (EApp (EApp (EVar "recoverAll") (EVar "mctx")) (EVar "kj")) (EVar "n")) (EApp (EVar "payloadAstTypes") (EVar "payload")))) (DoLet false false (PTuple (PVar "rest2") (PVar "n3")) (EApp (EApp (EVar "go") (EVar "n2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "Variant") (EVar "c")) (EApp (EApp (EVar "payloadWithTypes") (EVar "tys")) (EVar "payload"))) (EVar "rest2")) (EVar "n3"))))))) (EApp (EApp (EVar "go") (EVar "n0")) (EVar "vs0"))))
-(DTypeSig false "payloadWithTypes" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyCon "ConPayload") (TyCon "ConPayload"))))
-(DFunDef false "payloadWithTypes" ((PVar "tys") (PCon "ConPos" PWild)) (EApp (EVar "ConPos") (EVar "tys")))
-(DFunDef false "payloadWithTypes" ((PVar "tys") (PCon "ConNamed" (PVar "fields") (PVar "omitted"))) (EApp (EApp (EVar "ConNamed") (EApp (EApp (EApp (EVar "zipWith") (EVar "fieldWithType")) (EVar "fields")) (EVar "tys"))) (EVar "omitted")))
-(DTypeSig false "fieldWithType" (TyFun (TyCon "Field") (TyFun (TyCon "Ty") (TyCon "Field"))))
-(DFunDef false "fieldWithType" ((PCon "Field" (PVar "name") PWild) (PVar "ty")) (EApp (EApp (EVar "Field") (EVar "name")) (EVar "ty")))
-(DTypeSig true "recoveredScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))
-(DFunDef false "recoveredScope" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EMatch (EApp (EApp (EVar "recoveredWrittenType") (EVar "mctx")) (EVar "ty")) (arm (PTuple PWild (PList)) () (ETuple (EVar "ty") (EVar "tvs"))) (arm (PTuple (PVar "written") (PVar "names")) () (ETuple (EVar "written") (EBinOp "++" (EVar "tvs") (EApp (EApp (EVar "refusedTvMap") (EVar "mctx")) (EVar "names")))))))
-(DTypeSig false "recoveredName" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "recoveredName" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "$kind$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "$"))))
-(DTypeSig false "recoveredNames" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recoveredNames" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "++" (EApp (EVar "recoveredNames") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EListLit (EApp (EVar "recoveredName") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "judgedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Bool")))
-(DFunDef false "judgedAt" ((PCon "Some" (PVar "k"))) (EApp (EVar "kindTypeOnly") (EVar "k")))
-(DFunDef false "judgedAt" ((PCon "None")) (EVar "True"))
-(DTypeSig false "recoverIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Int"))))))))
-(DFunDef false "recoverIn" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PVar "ty")) (EIf (EApp (EVar "not") (EApp (EVar "judgedAt") (EVar "want"))) (ETuple (EVar "ty") (EVar "n")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "c")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false)) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "c")) (arm (PCon "Some" (PVar "params")) () (EBlock (DoLet false false (PVar "misapplied") (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "c")) (EVar "params")) (EVar "args"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "True")) (EVar "want")) (EVar "c")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args"))) (EBinOp "&&" (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksAlias") (EVar "o")) (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "rejectedAlias") (EVar "mctx")) (EVar "kj")) (EVar "o")) (EVar "c")) (EVar "params")) (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EApp (EVar "recoveredName") (EVar "n"))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EApp (EApp (EVar "map") (EVar "Some")) (EVar "params"))) (EVar "n")) (EVar "args")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EListLit)) (EVar "n")) (EVar "args"))))) (arm (PTuple (PAs "hd" (PCon "TyVar" (PVar "v"))) (PVar "args")) () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EFieldAccess (EVar "kj") "kjVars")))) (DoLet false false (PVar "kinds") (EApp (EApp (EVar "map") (EVar "Some")) (EApp (EVar "kindParams") (EVar "k")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EVar "kinds")) (EVar "n")) (EVar "args"))))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EApp (EApp (EVar "recoverForm") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EListLit)) (EVar "n")) (EVar "args")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "recoverArgs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyCon "Int")))))))))
-(DFunDef false "recoverArgs" ((PVar "mctx") (PVar "kj") (PVar "hd0") (PVar "kinds0") (PVar "n0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "hd") PWild (PVar "n") (PList)) (ETuple (EVar "hd") (EVar "n"))) (clause ((PVar "hd") (PVar "kinds") (PVar "n") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k") (PVar "ks")) (EMatch (EVar "kinds") (arm (PCons (PVar "k1") (PVar "more")) () (ETuple (EVar "k1") (EVar "more"))) (arm (PList) () (ETuple (EVar "None") (EListLit))))) (DoLet false false (PTuple (PVar "a2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "k")) (EVar "n")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "TyApp") (EVar "hd")) (EVar "a2"))) (EVar "ks")) (EVar "n2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "hd0")) (EVar "kinds0")) (EVar "n0")) (EVar "xs0"))))
-(DTypeSig false "recoverForm" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Int"))))))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") PWild (PVar "n") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PTuple (PVar "a2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n")) (EVar "a"))) (DoLet false false (PTuple (PVar "b2") (PVar "n3")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n2")) (EVar "b"))) (DoExpr (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "n3")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") PWild (PVar "n") (PCon "TyTuple" (PVar "ts"))) (EBlock (DoLet false false (PTuple (PVar "ts2") (PVar "n2")) (EApp (EApp (EApp (EApp (EVar "recoverAll") (EVar "mctx")) (EVar "kj")) (EVar "n")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "ts2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EVar "atoms")) (EVar "tails")) (EVar "t2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyNamed" (PVar "name") (PVar "t") (PVar "d"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "name")) (EVar "t2")) (EVar "d")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "loc"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t2")) (EVar "ps")) (EVar "loc")) (EVar "n2")))))
-(DFunDef false "recoverForm" (PWild PWild PWild (PVar "n") (PVar "ty")) (ETuple (EVar "ty") (EVar "n")))
-(DTypeSig false "recoverAll" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Int")))))))
-(DFunDef false "recoverAll" ((PVar "mctx") (PVar "kj") (PVar "n0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (ETuple (EListLit) (EVar "n"))) (clause ((PVar "n") (PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "n3")) (EApp (EApp (EVar "go") (EVar "n2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "t2") (EVar "rest2")) (EVar "n3"))))))) (EApp (EApp (EVar "go") (EVar "n0")) (EVar "xs0"))))
-(DTypeSig false "rejectedAlias" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool"))))))))
-(DFunDef false "rejectedAlias" ((PVar "mctx") (PVar "kj") (PVar "o") (PVar "n") (PVar "params") (PVar "args")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))) (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "rhs"))) () (EBlock (DoLet false false (PVar "items") (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "rhs")))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "kindErrorIn") (EApp (EApp (EApp (EVar "kindJudgeOf") (EFieldAccess (EVar "kj") "kjScope")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "params"))) (EVar "items"))) (EApp (EVar "Some") (EVar "KType"))) (EVar "rhs")))))) (arm (PCon "None") () (EVar "False")))))
-(DTypeSig false "headParamKinds" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
-(DFunDef false "headParamKinds" ((PVar "sc") (PVar "o") (PVar "n") (PVar "ps")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksHeads") (EVar "o")) (EVar "n")))))
-(DTypeSig true "checkImplOrphans" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "checkImplOrphans" ((PVar "mctx") (PVar "mid") (PVar "env") (PVar "cur")) (EBlock (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "increment") (ELam ((PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "increments"))))) (DoLet false false (PVar "sc") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (DoExpr (EApp (EApp (EVar "each") (EApp (EApp (EApp (EVar "orphanRowCheck") (EVar "mctx")) (EVar "increment")) (EApp (EApp (EVar "implOwnerOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))))) (EApp (EApp (EVar "ieRowsOwnedBy") (EVar "cur")) (EVar "env")))))))
-(DTypeSig false "implOwnerOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ImplOwner"))))
-(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid"))))))
-(DTypeSig false "orphanRowCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "ImplRow") (TyCon "Unit"))))))
-(DFunDef false "orphanRowCheck" ((PVar "mctx") (PVar "increment") (PVar "owner") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "implPlacementAmong") (EVar "increment")) (EVar "owner")) (EVar "iface")) (EVar "tys")) (arm (PCon "Orphan" PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EVar "tys"))))) (ELit LUnit)) (arm (PCon "Orphan" (PVar "homes")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TOrphanImpl")) (EApp (EVar "ieRowLoc") (EVar "row"))) (EApp (EApp (EApp (EVar "orphanImplMsg") (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "orphanHeadText") (EVar "tys"))) (EVar "homes")))) (arm PWild () (ELit LUnit))))))
-(DTypeSig false "orphanHeadText" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String")))
-(DFunDef false "orphanHeadText" ((PList (PVar "t"))) (EApp (EVar "ppTy") (EVar "t")))
-(DFunDef false "orphanHeadText" ((PVar "tys")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EVar "map") (EVar "ppTyAtom")) (EVar "tys"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("types" "tc_decls_alias") ((mem "aliasParamLabels" false) (mem "expandAliasHeadTy" false) (mem "refuseUnplacedParams" false) (mem "substRowTailsAt" false))))
+(DUse false (UseGroup ("types" "tc_decls_kinds") ((mem "KindScope" false) (mem "headParamKinds" false) (mem "reportIfaceArity" false) (mem "reportWrittenKinds" false) (mem "writtenTypeSpan" false))))
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "ImplEnv" false) (mem "ImplRow" false) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
-(DUse false (UseGroup ("types" "tc_mono") ((mem "implDeclsWithReqs" false) (mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "AliasTable" true) (mem "Kind" true) (mem "SigVars" true) (mem "AliasUse" true) (mem "GraphCtx" false) (mem "ModuleCtx" false))))
+(DUse false (UseGroup ("types" "tc_mono") ((mem "joinCellOf" false) (mem "newEffvarId" false) (mem "tconBuiltin" false) (mem "tconFrom" false) (mem "tupleMono" false) (mem "tyAppSpine" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "type_spelling") ((mem "writtenHeads" false))))
-(DUse false (UseGroup ("types" "tc_diag_text") ((mem "orphanImplMsg" false) (mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParam" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false) (mem "writtenKindArityMsg" false) (mem "writtenKindMismatchMsg" false))))
+(DUse false (UseGroup ("types" "tc_diag_text") ((mem "aliasArityMsg" false) (mem "authorityAsTypeMsg" false) (mem "authorityParamAsRowMsg" false) (mem "authorityParamAsTypeMsg" false) (mem "authorityTermAsTypeMsg" false) (mem "binderDomainMsg" false) (mem "hostLabelHiddenHelp" false) (mem "binderOrderMsg" false) (mem "binderDomainTypeMsg" false) (mem "boundOffTextHelp" false) (mem "boundOffTextMsg" false) (mem "binderNoDomainMsg" false) (mem "binderTypeMsg" false) (mem "effectArrowOnDataHeadMsg" false) (mem "effectParamAsTypeMsg" false) (mem "exactInPatternSlotMsg" false) (mem "ifaceParamAuthorityKindMsg" false) (mem "ifaceParamEffectKindMsg" false) (mem "ifaceSlotDeclaredTypeMsg" false) (mem "joinDomainMsg" false) (mem "mixedVariableMsg" false) (mem "fieldBinderMsg" false) (mem "nameNotAuthorityMsg" false) (mem "unplacedParamProblem" false) (mem "nestedBinderMsg" false) (mem "ordinaryInPatternSlotMsg" false) (mem "patternDomainMsg" false) (mem "phantomExportMsg" false) (mem "qualifierLabelOrderMsg" false) (mem "headRowMsg" false) (mem "qualifierShapeMsg" false) (mem "qualifierBinderTypeMsg" false) (mem "renderKindArrow" false) (mem "requiresKindMsg" false) (mem "rowKindMismatchMsg" false) (mem "rowUnderRowMsg" false) (mem "ShownRow" true) (mem "strayRowMsg" false) (mem "typeAsAuthorityMsg" false) (mem "typeInRowSlotMsg" false) (mem "typeParamAsRowMsg" false) (mem "typeVarAsAuthorityMsg" false) (mem "unannotatedGradedParamMsg" false) (mem "unannotatedRowParamMsg" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "emptySigVars" false) (mem "mctxAtIfSome" false))))
-(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "ieRowLoc" false) (mem "ieRowTriple" false) (mem "ieRowsOwnedBy" false) (mem "kindClashes" false) (mem "openedHead" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "KindReads" true) (mem "ceParamKindsAt" false) (mem "kindEq" false) (mem "kindOfParams" false) (mem "kindParams" false) (mem "kindTypeOnly" false) (mem "headKindsIn" false) (mem "varKindsOf" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
-(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "typeErrorsArmed" false) (mem "leavingSaidErrors" false))))
-(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false) (mem "refusedTvMap" false))))
+(DUse false (UseGroup ("types" "tc_env") ((mem "aliasRow" false) (mem "appliedKinds" false) (mem "tabNameLookup" false) (mem "kindEq" false) (mem "kindParams" false) (mem "anyKRow" false) (mem "ceLookupAt" false) (mem "ceRowParamKinds" false) (mem "declEnvsOrdOf" false) (mem "domainHasPatterns" false) (mem "dtopFor" false) (mem "effTailNames" false) (mem "ifaceParamKindsOf" false) (mem "ifaceTabKey" false) (mem "kindAnnSlots" false) (mem "padAnns" false) (mem "removeAllS" false) (mem "tyTabKey" false))))
+(DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false) (mem "pushTypeErrorAt" false) (mem "pushTypeErrorOnce" false) (mem "pushTypeErrorOnceAt" false) (mem "pushTypeErrorHelpOncePerSite" false) (mem "pushTypeErrorOncePerSite" false) (mem "leavingSaidErrors" false))))
+(DUse false (UseGroup ("types" "tc_unify") ((mem "atomBindersIn" false) (mem "authSlotNamesIn" false) (mem "freshAuthBinderRanged" false) (mem "freshAuthvarRanged" false) (mem "freshEffMap" false) (mem "freshTvMap" false) (mem "freshVar" false) (mem "namedArgDomains" false))))
 (DUse false (UseGroup ("types" "tc_decls_variance") ((mem "payloadAstTypes" false) (mem "variantPayload" false))))
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" true) (mem "Authvar" true) (mem "authDomainTop" false) (mem "authJoinAll" false) (mem "authPatternClose" false) (mem "authTop" false) (mem "authvarDomain" false) (mem "authvarIsPattern" false) (mem "boundWithin" false) (mem "plainBinder" false) (mem "isPatternParam" false) (mem "linkAuthvar" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Atom" true) (mem "EffLabel" true) (mem "EffRow" true) (mem "Effvar" true) (mem "atomsNorm" false) (mem "atomWith" false) (mem "effLabelName" false) (mem "labelKey" false) (mem "pureRow" false))))
-(DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "mapTyFull" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
-(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "isTextType" false) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppConName" false) (mem "ppTy" false) (mem "ppTyAtom" false))))
-(DUse false (UseGroup ("types" "impl_orphan") ((mem "ImplOwner" true) (mem "ImplPlacement" true) (mem "implPlacementAmong" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omHasKey" false) (mem "omInsert" false))))
+(DUse false (UseGroup ("frontend" "ast") ((mem "Require" true) (mem "ConPayload" true) (mem "Constraint" true) (mem "DataVis" true) (mem "Decl" true) (mem "EffAtomTy" true) (mem "EffParamTy" true) (mem "ExternDecl" true) (mem "Field" true) (mem "IfaceMethod" true) (mem "implIfaceLoc" false) (mem "KindAnn" true) (mem "Loc" true) (mem "Super" true) (mem "TabKey" true) (mem "Ty" true) (mem "TyConOrigin" true) (mem "Variant" true) (mem "authTermNames" false) (mem "authTermsSurface" false) (mem "firstTyLoc" false) (mem "firstTyLocList" false) (mem "lookupTab" false) (mem "locateTyAt" false) (mem "orElseLoc" false) (mem "patternMark" false) (mem "qualifierSource" false) (mem "unlabelledTerm" false) (mem "tabKeyEq" false) (mem "variantName" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "noTypeNames" false) (mem "IfaceRef" true) (mem "Mono" true) (mem "isTextType" false) (mem "normalize" false) (mem "ppAuthArg" false) (mem "ppTy" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omEmpty" false) (mem "omFromPairs" false) (mem "omInsert" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" true) (mem "canonParam" false) (mem "domainKey" false) (mem "orderKey" false) (mem "extendParam" false) (mem "lookupAxis" false) (mem "subTopOf" false) (mem "writtenSetProblem" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false) (mem "preludeModuleId" false))))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "mapWithIndex" false) (mem "take" false) (mem "zipWith" false))))
-(DUse false (UseGroup ("string") ((mem "join" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "anyList" false) (mem "contains" false) (mem "dedup" false) (mem "escStr" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "lookupAssoc" false) (mem "reverseL" false) (mem "zipL" false))))
+(DUse false (UseGroup ("list") ((mem "filterMap" false) (mem "findMap" false) (mem "get" false) (mem "take" false))))
 (DUse false (UseGroup ("types" "effect_param_decode") ((mem "atomicLabelParamText" false) (mem "axisNamesArgument" false) (mem "isEPName" false) (mem "isEPProduct" false) (mem "namesNoArgument" false) (mem "qualifierDomainTop" false) (mem "shapeOf" false) (mem "unlabelledBeside" false) (mem "wrongShape" false) (mem "authorityAtomicLabelMsg" false) (mem "effectParamFault" false) (mem "effectParamMsg" false) (mem "hostNamesakeClause" false) (mem "standsForHostLabel" false) (mem "effectParamProblems" false) (mem "repeatedNames" false) (mem "writtenAxis" false) (mem "wildcardProblems" false) (mem "writtenParam" false))))
 (DUse false (UseGroup ("types" "registry") ((mem "regKeyOfTab" false))))
 (DUse true (UseGroup ("types" "tc_env") ((mem "kindsEq" false))))
@@ -4888,7 +3599,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "writtenAxisTerm" ((PVar "sv") (PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "EPName" (PVar "n"))) () (EMatch (EApp (EApp (EApp (EVar "binderAtDomain") (EVar "top")) (EVar "n")) (EVar "sv")) (arm (PCon "Some" (PVar "cell")) () (ETuple (EVar "name") (EApp (EVar "AVar") (EVar "cell")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top")))))) (arm (PCon "Some" (PVar "p")) () (EMatch (EApp (EVar "writtenAxis") (ETuple (EVar "name") (EVar "p"))) (arm (PTuple PWild (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top")))) (arm (PTuple PWild (PVar "v")) () (ETuple (EVar "name") (EApp (EVar "AConst") (EApp (EVar "canonParam") (EVar "v"))))))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "authTop") (EVar "top"))))))
 (DTypeSig true "atomsOfWritten" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom")))))
 (DFunDef false "atomsOfWritten" ((PVar "gctx") (PVar "ls")) (EApp (EApp (EApp (EVar "atomsOfWrittenIn") (EVar "gctx")) (EVar "emptySigVars")) (EVar "ls")))
-(DTypeSig true "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
+(DTypeSig false "atomsOfWrittenIn" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "atomsOfWrittenIn" ((PVar "gctx") (PVar "sv") (PVar "ls")) (EApp (EVar "atomsNorm") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "writtenAtoms") (EVar "gctx")) (EVar "sv"))) (EVar "ls"))))
 (DTypeSig false "writtenAtoms" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "SigVars") (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "writtenAtoms" ((PVar "gctx") (PVar "sv") (PVar "a")) (EIf (EApp (EVar "writesIo") (EVar "a")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value") "tcIoJoin") (EListLit (EApp (EApp (EApp (EVar "atomOfWrittenIn") (EVar "gctx")) (EVar "sv")) (EVar "a")))))
@@ -4905,28 +3616,6 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DInterface" ((rf "methods" (PVar "ms"))) false)) (EApp (EApp (EApp (EMethodRef "fold") (ELam (PWild (PVar "m")) (EMatch (EVar "m") (arm (PCon "IfaceMethod" PWild (PVar "t") PWild PWild) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectParamsTy") (EVar "mctx")) (EVar "t"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EFieldAccess (EVar "c") "constraintArgs"))) (EApp (EVar "sigConstraintsOf") (EVar "t")))))))))) (ELit LUnit)) (EVar "ms")))
 (DFunDef false "checkEffectParamsDecl" ((PVar "mctx") (PRec "DImpl" ((rf "tys" (PVar "tys")) (rf "reqs" (PVar "reqs")) (rf "implSource" (PVar "source"))) false)) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EVar "tys"))) (DoExpr (EApp (EApp (EApp (EVar "refuseImplHeadRows") (EVar "mctx")) (EApp (EVar "implIfaceLoc") (EVar "source"))) (EVar "tys"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "r")) (EMatch (EVar "r") (arm (PRec "Require" ((rf "requireArgs" (PVar "args")) (rf "requireLoc" (PVar "at"))) false) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "refuseUnplacedParams") (EVar "mctx"))) (EVar "args"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "refuseHeadRow") (EVar "mctx")) (ELit (LString "an argument of a `requires` clause"))) (EVar "at"))) (EVar "args")))))))) (EVar "reqs")))))
 (DFunDef false "checkEffectParamsDecl" ((PVar "_mctx") PWild) (ELit LUnit))
-(DTypeSig false "refuseUnplacedParams" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Unit"))))
-(DFunDef false "refuseUnplacedParams" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "n") (PVar "loc"))) (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "TAuthorityKind")) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EApp (EVar "firstTyLoc") (EVar "ty")))) (EApp (EVar "nameNotAuthorityMsg") (EVar "n"))))) (EApp (EApp (EVar "unplacedIn") (EVar "None")) (EVar "ty"))))
-(DTypeSig false "unplacedIn" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyVar" (PVar "n"))) (EApp (EApp (EVar "unplacedName") (EVar "at")) (EVar "n")))
-(DFunDef false "unplacedIn" (PWild (PRec "TyCon" () false)) (EListLit))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyApp" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PVar "here") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "a"))) (EVar "at"))) (DoExpr (EBinOp "++" (EApp (EApp (EVar "unplacedIn") (EVar "here")) (EVar "a")) (EApp (EApp (EVar "unplacedIn") (EVar "here")) (EVar "b"))))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "++" (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "a")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "b"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedIn") (EVar "at"))) (EVar "ts")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyEffect" (PVar "atoms") PWild (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedAtom") (EApp (EApp (EVar "orElseLoc") (EApp (EVar "firstTyLoc") (EVar "t"))) (EVar "at")))) (EVar "atoms")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyRow" (PVar "atoms") PWild (PVar "l"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedAtom") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "atoms")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedTerm") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "terms")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedTerm") (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EVar "at")))) (EVar "terms")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t")))
-(DFunDef false "unplacedIn" ((PVar "at") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "c")) (EMatch (EVar "c") (arm (PRec "Constraint" ((rf "constraintArgs" (PVar "args"))) false) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "unplacedIn") (EVar "at"))) (EVar "args")))))) (EVar "cs")) (EApp (EApp (EVar "unplacedIn") (EVar "at")) (EVar "t"))))
-(DTypeSig false "unplacedAtom" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedAtom" ((PVar "at") (PVar "atom")) (EApp (EApp (EVar "unplacedTerm") (EVar "at")) (EFieldAccess (EVar "atom") "eatParam")))
-(DTypeSig false "unplacedTerm" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedTerm" ((PVar "at") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "unplacedName") (EVar "at")) (EVar "n")))
-(DFunDef false "unplacedTerm" ((PVar "at") (PCon "EPProduct" (PVar "axes"))) (EApp (EApp (EDictApp "flatMap") (EBinOp ">>" (EVar "snd") (EApp (EVar "unplacedTerm") (EVar "at")))) (EVar "axes")))
-(DFunDef false "unplacedTerm" (PWild (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild))) (EListLit))
-(DTypeSig false "unplacedName" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "unplacedName" ((PVar "at") (PVar "n")) (EIf (EApp (EVar "isSome") (EApp (EVar "unplacedParamProblem") (EVar "n"))) (EListLit (ETuple (EVar "n") (EVar "at"))) (EListLit)))
 (DTypeSig true "checkDeclAuthorityUses" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
 (DFunDef false "checkDeclAuthorityUses" ((PVar "mctx") (PVar "ds")) (EApp (EApp (EDictApp "each") (EApp (EVar "checkDeclAuthorityUsesDecl") (EVar "mctx"))) (EVar "ds")))
 (DTypeSig true "checkExternAliases" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))
@@ -4955,9 +3644,7 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "zipParamKinds" ((PCons (PVar "p") (PVar "ps")) (PCons (PVar "k") (PVar "ks"))) (EBinOp "::" (ETuple (EVar "p") (EVar "k")) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks"))))
 (DFunDef false "zipParamKinds" (PWild PWild) (EListLit))
 (DTypeSig true "checkDeclaredKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit")))))
-(DFunDef false "checkDeclaredKinds" ((PVar "mctx") (PVar "sc") (PVar "prog")) (EApp (EApp (EApp (EApp (EVar "checkDeclaredKindsGo") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "prog")))
-(DTypeSig false "checkDeclaredKindsGo" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "Unit"))))))
-(DFunDef false "checkDeclaredKindsGo" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "checkDeclaredKindsDecl") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "d"))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "checkDeclaredKinds" ((PVar "mctx") (PVar "sc") (PVar "prog")) (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "checkDeclaredKindsDecl") (EVar "mctx")) (EVar "sc")) (EVar "prog"))) (EVar "prog")))
 (DTypeSig false "checkDeclaredKindsDecl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "Decl") (TyCon "Unit"))))))
 (DFunDef false "checkDeclaredKindsDecl" ((PVar "mctx") (PVar "sc") (PVar "prog") (PVar "x0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PCon "DEffect" PWild (PVar "name") (PVar "domain") (PVar "axes") PWild (PVar "loc"))) (EApp (EApp (EApp (EApp (EApp (EVar "checkDomainAxes") (EVar "mctx")) (EVar "loc")) (EVar "name")) (EVar "domain")) (EVar "axes"))) (clause ((PRec "DData" ((rf "dataVis" (PVar "vis")) (rf "dataName" (PVar "n")) (rf "dataParams" (PVar "ps")) (rf "dataParamKinds" (PVar "ks")) (rf "dataCtors" (PVar "vs")) (rf "dataCtorBinders" (PVar "bs")) (rf "dataOrigin" (PVar "o")) (rf "dataNameLoc" (PVar "nloc")) (rf "dataCtorLocs" (PVar "clocs"))) false)) (EBlock (DoLet false false (PVar "fieldTys") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "vs"))) (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EBinOp "++" (EVar "ks") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "x"))))) (EVar "b")))) (EVar "bs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EVar "fieldTys"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkPhantomAuthorityExport") (EVar "mctx")) (EVar "vis")) (EVar "n")) (EApp (EApp (EVar "authorityParamNames") (EVar "ps")) (EVar "ks"))) (EApp (EApp (EApp (EVar "ctorsAt") (EVar "nloc")) (EVar "clocs")) (EVar "vs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EVar "fieldTys")))))) (clause ((PRec "DNewtype" ((rf "newtypeName" (PVar "n")) (rf "newtypeParams" (PVar "ps")) (rf "newtypeParamKinds" (PVar "ks")) (rf "newtypeFieldTy" (PVar "fty")) (rf "newtypeCtorBinders" (PVar "bs")) (rf "newtypeOrigin" (PVar "o")) (rf "newtypeNameLoc" (PVar "nloc"))) false)) (EBlock (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EBinOp "++" (EVar "ks") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EVar "Some") (EApp (EVar "snd") (EVar "b"))))) (EVar "bs"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "fty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "fty"))))))) (clause ((PRec "DTypeAlias" ((rf "tyAliasName" (PVar "n")) (rf "tyAliasParams" (PVar "ps")) (rf "tyAliasParamKinds" (PVar "ks")) (rf "tyAliasRhs" (PVar "rhs")) (rf "tyAliasOrigin" (PVar "o")) (rf "tyAliasNameLoc" (PVar "nloc"))) false)) (EBlock (DoExpr (EApp (EApp (EVar "checkAuthorityKindLabels") (EVar "mctx")) (EVar "ks"))) (DoExpr (EApp (EApp (EApp (EVar "checkAliasPatternSlots") (EVar "mctx")) (EApp (EApp (EVar "zipParamKinds") (EVar "ps")) (EVar "ks"))) (EVar "rhs"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkHeadKinds") (EVar "mctx")) (EVar "n")) (EVar "nloc")) (EVar "ps")) (EVar "ks")) (EListLit (EVar "rhs")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "ps"))) (EVar "nloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "rhs"))))))) (clause ((PRec "DInterface" ((rf "name" None) (rf "typarams" None) (rf "typaramKinds" None) (rf "supers" None) (rf "methods" None) (rf "ifaceOrigin" (PVar "o"))) true)) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "checkIfaceHeadKinds") (EVar "mctx")) (EVar "name")) (EVar "typarams")) (EApp (EApp (EVar "padAnns") (EVar "typarams")) (EVar "typaramKinds"))) (EVar "methods"))) (DoLet false false (PVar "declared") (EApp (EApp (EVar "zipL") (EVar "typarams")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "name"))))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "checkSuperKinds") (EVar "mctx")) (EVar "sc")) (EVar "prog")) (EVar "name")) (EVar "declared")) (EVar "methods")) (EVar "supers"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PCon "IfaceMethod" PWild (PVar "mty") PWild (PVar "mloc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EVar "declared")) (EVar "mloc")) (EListLit (EVar "mty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EVar "declared")) (EVar "mloc")) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "mty")))))))) (EVar "methods"))))) (clause ((PCon "DTypeSig" PWild PWild (PVar "ty") (PVar "loc"))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))))) (clause ((PCon "DExtern" (PRec "ExternDecl" ((rf "edTy" (PVar "ty")) (rf "edLoc" (PVar "loc"))) false))) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "reportMixedVariables") (EVar "mctx")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (EVar "ty")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "reportWrittenKinds") (EVar "mctx")) (EVar "sc")) (EListLit)) (EApp (EVar "Some") (EVar "loc"))) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))))) (clause (PWild) (ELit LUnit)))) (EApp (EVar "go") (EVar "x0"))))
 (DTypeSig false "checkAliasPatternSlots" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "KindAnn")))) (TyFun (TyCon "Ty") (TyCon "Unit")))))
@@ -5232,8 +3919,6 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DTypeSig false "tailCellsOf" (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))))))
 (DFunDef false "tailCellsOf" (PWild (PList)) (EListLit))
 (DFunDef false "tailCellsOf" ((PVar "etbl") (PCons (PVar "n") (PVar "ns"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EFieldAccess (EVar "etbl") "svRows")) (arm (PCon "Some" (PVar "cell")) () (EBinOp "::" (EVar "cell") (EApp (EApp (EVar "tailCellsOf") (EVar "etbl")) (EVar "ns")))) (arm (PCon "None") () (EApp (EApp (EVar "tailCellsOf") (EVar "etbl")) (EVar "ns")))))
-(DTypeSig true "fromAstType" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono")))))
-(DFunDef false "fromAstType" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EApp (EApp (EApp (EApp (EVar "fromAstTypeE") (EVar "mctx")) (EVar "emptySigVars")) (EVar "tvs")) (EVar "ty")))
 (DTypeSig true "fromAstTypeE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
 (DFunDef false "fromAstTypeE" ((PVar "mctx") (PVar "etbl") (PVar "tvs") (PVar "written")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "refuseContextRows") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "written"))) (DoLet false false (PVar "ty") (EApp (EVar "underContext") (EVar "written"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "leadingRowE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")) (arm (PCon "Some" (PTuple (PVar "labels") (PVar "tail") (PVar "etbl2") (PVar "tvs2") (PVar "inner"))) () (EBlock (DoExpr (EApp (EApp (EVar "checkEffectAtoms") (EVar "mctx")) (EVar "labels"))) (DoLet false false (PTuple (PVar "etbl3") (PVar "tvs3") (PVar "under")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "underRowsE") (EVar "mctx")) (EVar "labels")) (EVar "tail")) (EVar "etbl2")) (EVar "tvs2")) (EVar "inner"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl3")) (EVar "tvs3")) (EVar "under"))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "fromAstPartE") (EVar "mctx")) (EVar "etbl")) (EVar "tvs")) (EVar "ty")))))))
 (DTypeSig false "fromAstPartE" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "SigVars") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyCon "Mono"))))))
@@ -5379,197 +4064,3 @@ orphanHeadText tys = join " " (map ppTyAtom tys)
 (DFunDef false "substRowVars" ((PVar "gctx") (PVar "sub")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EMatch (EApp (EVar "normalize") (EApp (EVar "snd") (EVar "b"))) (arm (PCon "TEff" (PVar "row")) () (EListLit (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "Ref") (EApp (EApp (EVar "ELink") (EApp (EApp (EVar "newEffvarId") (EVar "gctx")) (ELit LUnit))) (EVar "row")))))) (arm PWild () (EListLit))))) (EMethodRef "sub")))
 (DTypeSig false "substAuthVars" (TyFun (TyCon "GraphCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyCon "Authvar")))))))
 (DFunDef false "substAuthVars" ((PVar "gctx") (PVar "sub")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "b")) (EMatch (EApp (EVar "normalize") (EApp (EVar "snd") (EVar "b"))) (arm (PCon "TAuth" (PVar "q")) () (EListLit (ETuple (EApp (EVar "fst") (EVar "b")) (EApp (EVar "Ref") (EApp (EApp (EApp (EApp (EVar "ALink") (EApp (EApp (EVar "newEffvarId") (EVar "gctx")) (ELit LUnit))) (EApp (EVar "authDomainTop") (EVar "q"))) (EVar "q")) (EVar "None")))))) (arm PWild () (EListLit))))) (EMethodRef "sub")))
-(DTypeSig true "expandAliasHeadTy" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandAliasHeadTy" ((PVar "mctx") (PVar "ty")) (EApp (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EVar "ty")))
-(DTypeSig false "aliasParamLabels" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))))
-(DFunDef false "aliasParamLabels" ((PVar "mctx") (PVar "key") (PVar "params")) (EMatch (EApp (EApp (EVar "tabNameLookup") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (EVar "key")) (arm (PCon "Some" (PVar "kinds")) () (EApp (EApp (EDictApp "flatMap") (EVar "authorityKindLabel")) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "kinds")))) (arm (PCon "None") () (EListLit))))
-(DTypeSig false "authorityKindLabel" (TyFun (TyTuple (TyCon "String") (TyCon "Kind")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel")))))
-(DFunDef false "authorityKindLabel" ((PTuple (PVar "p") (PCon "KAuth" (PVar "l") (PCon "False")))) (EListLit (ETuple (EVar "p") (EVar "l"))))
-(DFunDef false "authorityKindLabel" (PWild) (EListLit))
-(DTypeSig true "expandAliasHeadTyWith" (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "expandAliasHeadTyWith" () (EApp (EVar "expandAliasHeadTyAt") (ELam (PWild PWild) (EListLit))))
-(DTypeSig false "expandAliasHeadTyAt" (TyFun (TyFun (TyCon "TabKey") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))))) (TyFun (TyCon "AliasTable") (TyFun (TyCon "Ty") (TyCon "Ty")))))
-(DFunDef false "expandAliasHeadTyAt" ((PVar "labelsOf") (PVar "aliases") (PVar "ty")) (ELetGroup ((lgb "go" (clause ((PAs "t" (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false))) (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (ELit (LInt 0))))) (EApp (EVar "go") (EVar "rhs"))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (PCon "TyApp" PWild PWild))) (EMatch (EApp (EVar "tyAppSpine") (EVar "t")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o"))) false) (PVar "args")) () (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (DoExpr (EMatch (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EVar "key")) (arm (PCon "Some" (PTuple (PVar "params") (PVar "rhs"))) ((GBool (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))))) (EApp (EVar "go") (EApp (EApp (EApp (EVar "substAliasArgs") (EApp (EApp (EVar "labelsOf") (EVar "key")) (EVar "params"))) (EApp (EApp (EVar "zipL") (EVar "params")) (EVar "args"))) (EVar "rhs")))) (arm PWild () (EVar "t")))))) (arm PWild () (EVar "t")))) (clause ((PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t")))) (EApp (EVar "go") (EVar "ty"))))
-(DTypeSig true "signatureSpine" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpine" ((PVar "mctx") (PVar "ty")) (EBlock (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (EIf (EApp (EVar "isEmptyL") (EFieldAccess (EVar "aliases") "atRows")) (EVar "ty") (EApp (EApp (EVar "signatureSpineWith") (EApp (EApp (EVar "expandAliasHeadTyAt") (EApp (EVar "aliasParamLabels") (EVar "mctx"))) (EVar "aliases"))) (EVar "ty"))))))
-(DTypeSig false "signatureSpineWith" (TyFun (TyFun (TyCon "Ty") (TyCon "Ty")) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EVar "a")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "b"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PCon "TyEffect" (PVar "es") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EVar "es")) (EVar "tails")) (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "t"))))
-(DFunDef false "signatureSpineWith" ((PVar "expand") (PAs "t" (POr (PRec "TyCon" () false) (PCon "TyApp" PWild PWild)))) (EMatch (EApp (EVar "expand") (EVar "t")) (arm (PAs "expanded" (POr (PCon "TyFun" PWild PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild))) () (EApp (EApp (EVar "signatureSpineWith") (EVar "expand")) (EVar "expanded"))) (arm PWild () (EVar "t"))))
-(DFunDef false "signatureSpineWith" (PWild (PAs "t" (POr (PCon "TyVar" PWild) (PCon "TyTuple" PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)))) (EVar "t"))
-(DTypeSig false "substTyVars" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyVar" (PVar "n"))) (EApp (EApp (EVar "optionOr") (EApp (EVar "TyVar") (EVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub"))))
-(DFunDef false "substTyVars" (PWild (PAs "t" (PRec "TyCon" () false))) (EVariantUpdate "TyCon" (EVar "t") ((fa "tyConLoc" (EVar "None")))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyApp" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyApp") (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "a"))) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "b"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "TyFun") (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "a"))) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "b"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "TyTuple") (EApp (EApp (EMethodRef "map") (EApp (EVar "substTyVars") (EMethodRef "sub"))) (EVar "ts"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyEffect" (PVar "es") (PVar "eff") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EVar "es")) (EVar "eff")) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "t"))))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "t"))))
-(DFunDef false "substTyVars" (PWild (PCon "TyRow" (PVar "es") (PVar "eff") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EVar "es")) (EVar "eff")) (EVar "l")))
-(DFunDef false "substTyVars" (PWild (PCon "TyAuth" (PVar "p") (PVar "l"))) (EApp (EApp (EVar "TyAuth") (EVar "p")) (EVar "l")))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyNamed" (PVar "n") (PVar "t") (PVar "d"))) (EApp (EApp (EApp (EVar "TyNamed") (EVar "n")) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "t"))) (EVar "d")))
-(DFunDef false "substTyVars" ((PVar "sub") (PCon "TyQual" (PVar "t") (PVar "ns") (PVar "l"))) (EApp (EApp (EApp (EVar "TyQual") (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EVar "t"))) (EVar "ns")) (EVar "l")))
-(DTypeSig true "substAliasArgs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty")))))
-(DFunDef false "substAliasArgs" ((PVar "labels") (PVar "sub") (PVar "rhs")) (EApp (EApp (EVar "substTyVars") (EMethodRef "sub")) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (EApp (EApp (EVar "substRowTailsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "rhs")))))
-(DTypeSig false "substRowTailsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Bool"))))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "t")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EBlock (DoLet false false (PTuple (PVar "extra") (PVar "tails2")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "tails"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyRow") (EBinOp "++" (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "atomsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "atoms")) (EVar "extra"))) (EVar "tails2")) (EVar "l")) (EVar "False")))))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EApp (EVar "qualifierTermsAt") (EVar "labels")) (EMethodRef "sub")) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" ((PVar "labels") (PVar "sub") (PCon "TyAuth" (PVar "terms") (PVar "l"))) (ETuple (EApp (EApp (EVar "TyAuth") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "terms"))) (EVar "l")) (EVar "False")))
-(DFunDef false "substRowTailsAt" (PWild PWild (PVar "t")) (ETuple (EVar "t") (EVar "False")))
-(DTypeSig true "aliasExpansion" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyTuple (TyCon "EffLabel") (TyCon "Bool")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))))
-(DFunDef false "aliasExpansion" ((PVar "alias") (PVar "auths") (PVar "sub") (PVar "rhs")) (EBlock (DoLet false false (PVar "apart") (EApp (EApp (EMethodRef "map") (EBinOp ">>" (EVar "fst") (ELam ((PVar "p")) (ETuple (EVar "p") (EApp (EApp (EVar "unplacedParam") (EVar "alias")) (EVar "p")))))) (EVar "auths"))) (DoLet false true (PVar "renamed") (ELam ((PVar "p")) (EApp (EApp (EVar "optionOr") (EVar "p")) (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "apart"))))) (DoLet false false (PVar "placeable") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "p") (PTuple (PVar "l") (PVar "pat")))) (EIf (EVar "pat") (EListLit) (EListLit (ETuple (EApp (EVar "renamed") (EVar "p")) (EVar "l")))))) (EVar "auths"))) (DoLet false false (PVar "given") (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "p") (PVar "arg"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "p")) (EVar "auths")) (arm (PCon "Some" (PTuple PWild (PCon "True"))) () (EListLit)) (arm PWild () (EListLit (ETuple (EApp (EVar "renamed") (EVar "p")) (EVar "arg"))))))) (EMethodRef "sub"))) (DoExpr (EApp (EApp (EApp (EVar "substAliasArgs") (EVar "placeable")) (EVar "given")) (EApp (EApp (EVar "renameAuthorityNames") (EVar "apart")) (EVar "rhs"))))))
-(DTypeSig true "atomUnplaced" (TyFun (TyCon "EffAtomTy") (TyCon "Bool")))
-(DFunDef false "atomUnplaced" ((PVar "atom")) (EApp (EVar "isNonEmptyL") (EApp (EApp (EVar "unplacedTerm") (EVar "None")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "renameAuthorityNames" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyCon "Ty") (TyCon "Ty"))))
-(DFunDef false "renameAuthorityNames" ((PVar "names") (PVar "ty")) (ELetGroup ((lgb "renamedAt" (clause ((PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EApp (EApp (EApp (EVar "TyEffect") (EApp (EApp (EMethodRef "map") (EVar "atom")) (EVar "atoms"))) (EVar "tails")) (EVar "t"))) (clause ((PCon "TyRow" (PVar "atoms") (PVar "tails") (PVar "l"))) (EApp (EApp (EApp (EVar "TyRow") (EApp (EApp (EMethodRef "map") (EVar "atom")) (EVar "atoms"))) (EVar "tails")) (EVar "l"))) (clause ((PCon "TyQual" (PVar "t") (PVar "terms") (PVar "l"))) (EApp (EApp (EApp (EVar "TyQual") (EVar "t")) (EApp (EApp (EMethodRef "map") (EVar "term")) (EVar "terms"))) (EVar "l"))) (clause ((PCon "TyAuth" (PVar "terms") (PVar "l"))) (EApp (EApp (EVar "TyAuth") (EApp (EApp (EMethodRef "map") (EVar "term")) (EVar "terms"))) (EVar "l"))) (clause ((PCon "TyVar" (PVar "n"))) (EApp (EVar "TyVar") (EApp (EVar "name") (EVar "n")))) (clause ((PVar "t")) (EVar "t"))) (lgb "atom" (clause ((PVar "a")) (ERecordUpdate (EVar "a") ((fa "eatParam" (EApp (EVar "term") (EFieldAccess (EVar "a") "eatParam"))))))) (lgb "term" (clause ((PCon "EPName" (PVar "n"))) (EApp (EVar "EPName") (EApp (EVar "name") (EVar "n")))) (clause ((PCon "EPProduct" (PVar "axes"))) (EApp (EVar "EPProduct") (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "axis") (PVar "t"))) (ETuple (EVar "axis") (EApp (EVar "term") (EVar "t"))))) (EVar "axes")))) (clause ((PAs "t" (POr (PCon "EPTop") (PCon "EPLit" PWild) (PCon "EPSet" PWild) (PCon "EPIn" PWild PWild PWild)))) (EVar "t"))) (lgb "name" (clause ((PVar "n")) (EApp (EApp (EVar "optionOr") (EVar "n")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "names")))))) (EApp (EVar "fst") (EApp (EApp (EVar "mapTyFull") (ELam ((PVar "t")) (ETuple (EApp (EVar "renamedAt") (EVar "t")) (EVar "False")))) (EVar "ty")))))
-(DTypeSig false "atomsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffAtomTy") (TyApp (TyCon "List") (TyCon "EffAtomTy"))))))
-(DFunDef false "atomsAt" ((PVar "labels") (PVar "sub") (PVar "atom")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "term")) (ERecordUpdate (EVar "atom") ((fa "eatParam" (EVar "term")))))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub")) (EFieldAccess (EVar "atom") "eatParam"))))
-(DTypeSig false "authorityTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "authorityTermsAt" ((PVar "labels") (PVar "sub") (PCon "EPName" (PVar "n"))) (EMatch (ETuple (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyAuth" (PVar "terms") PWild))) () (EVar "terms")) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PCon "TyVar" (PVar "v")))) () (EListLit (EApp (EVar "EPName") (EVar "v")))) (arm PWild () (EListLit (EApp (EVar "EPName") (EVar "n"))))))
-(DFunDef false "authorityTermsAt" (PWild PWild (PVar "term")) (EListLit (EVar "term")))
-(DTypeSig false "qualifierTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "EffParamTy")) (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "qualifierTermsAt" ((PVar "labels") (PVar "sub") (PVar "terms")) (EBlock (DoLet false false (PVar "placed") (EApp (EApp (EDictApp "flatMap") (EApp (EApp (EVar "labelledTermsAt") (EVar "labels")) (EMethodRef "sub"))) (EVar "terms"))) (DoExpr (EMatch (EApp (EApp (EMethodRef "filterMap") (EApp (EVar "parameterLabel") (EVar "labels"))) (EVar "terms")) (arm (PCons (PCon "EffLabel" (PVar "l") (PVar "o")) PWild) ((GBool (EApp (EApp (EVar "allList") (EVar "isLiteralTerm")) (EVar "placed")))) (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EVar "placed"))) (arm PWild () (EVar "terms"))))))
-(DTypeSig false "labelledTermsAt" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "List") (TyCon "EffParamTy"))))))
-(DFunDef false "labelledTermsAt" ((PVar "labels") (PVar "sub") (PVar "term")) (EMatch (EApp (EApp (EVar "parameterLabel") (EVar "labels")) (EVar "term")) (arm (PCon "Some" (PCon "EffLabel" (PVar "l") (PVar "o"))) () (EApp (EApp (EMethodRef "map") (EApp (EApp (EVar "labelledAt") (EVar "l")) (EVar "o"))) (EApp (EApp (EApp (EVar "authorityTermsAt") (EVar "labels")) (EMethodRef "sub")) (EVar "term")))) (arm (PCon "None") () (EListLit (EVar "term")))))
-(DTypeSig false "parameterLabel" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffLabel"))) (TyFun (TyCon "EffParamTy") (TyApp (TyCon "Option") (TyCon "EffLabel")))))
-(DFunDef false "parameterLabel" ((PVar "labels") (PCon "EPName" (PVar "n"))) (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EVar "labels")))
-(DFunDef false "parameterLabel" (PWild PWild) (EVar "None"))
-(DTypeSig false "labelledAt" (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "EffParamTy") (TyCon "EffParamTy")))))
-(DFunDef false "labelledAt" ((PVar "l") (PVar "o") (PCon "EPLit" (PVar "s"))) (EApp (EApp (EApp (EVar "EPIn") (EVar "l")) (EVar "o")) (EVar "s")))
-(DFunDef false "labelledAt" (PWild PWild (PVar "term")) (EVar "term"))
-(DTypeSig false "isLiteralTerm" (TyFun (TyCon "EffParamTy") (TyCon "Bool")))
-(DFunDef false "isLiteralTerm" ((POr (PCon "EPLit" PWild) (PCon "EPIn" PWild PWild PWild))) (EVar "True"))
-(DFunDef false "isLiteralTerm" (PWild) (EVar "False"))
-(DTypeSig false "spliceRowTails" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Ty"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyTuple (TyApp (TyCon "List") (TyCon "EffAtomTy")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "spliceRowTails" (PWild (PList)) (ETuple (EListLit) (EListLit)))
-(DFunDef false "spliceRowTails" ((PVar "sub") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "atoms") (PVar "names")) (EApp (EApp (EVar "spliceRowTails") (EMethodRef "sub")) (EVar "rest"))) (DoExpr (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "n")) (EMethodRef "sub")) (arm (PCon "Some" (PCon "TyRow" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyEffect" (PVar "written") (PVar "tails") PWild)) () (ETuple (EBinOp "++" (EVar "written") (EVar "atoms")) (EBinOp "++" (EVar "tails") (EVar "names")))) (arm (PCon "Some" (PCon "TyVar" (PVar "v"))) () (ETuple (EVar "atoms") (EBinOp "::" (EVar "v") (EVar "names")))) (arm PWild () (ETuple (EVar "atoms") (EBinOp "::" (EVar "n") (EVar "names"))))))))
-(DData Public "KindScope" () ((variant "KindScope" (ConNamed (field "ksHeads" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksIfaces" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "Kind")))))) (field "ksAlias" (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyCon "Bool"))))))) ())
-(DTypeSig false "kindReadsOf" (TyFun (TyCon "KindScope") (TyCon "KindReads")))
-(DFunDef false "kindReadsOf" ((PVar "sc")) (ERecordCreate "KindReads" ((fa "krSlots" (EFieldAccess (EVar "sc") "ksHeads")) (fa "krHeads" (EFieldAccess (EVar "sc") "ksHeads")) (fa "krIfaces" (EFieldAccess (EVar "sc") "ksIfaces")))))
-(DTypeSig true "kindScopeOf" (TyFun (TyCon "ModuleCtx") (TyCon "KindScope")))
-(DFunDef false "kindScopeOf" ((PVar "mctx")) (EBlock (DoLet false false (PVar "envs") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "declEnvsRef") "value")) (DoLet false false (PVar "heads") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "dataParamNameIndexRef") "value")) (DoLet false false (PVar "aliases") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (DoExpr (ERecordCreate "KindScope" ((fa "ksHeads" (EApp (EVar "headKindsIn") (EVar "heads"))) (fa "ksIfaces" (EApp (EApp (EVar "ceParamKindsAt") (EApp (EApp (EVar "declEnvsOrdOf") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "currentModuleRef") "value")) (EVar "envs"))) (EFieldAccess (EVar "envs") "deIfaces"))) (fa "ksAlias" (ELam ((PVar "o") (PVar "n")) (EApp (EVar "isSome") (EApp (EApp (EVar "aliasRow") (EVar "aliases")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n")))))))))))
-(DTypeSig true "reportWrittenKinds" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))) (TyCon "Unit")))))))
-(DFunDef false "reportWrittenKinds" ((PVar "mctx") (PVar "sc") (PVar "declared") (PVar "site") (PVar "items")) (EBlock (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EVar "sc")) (EVar "declared")) (EVar "items"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "it")) (EMatch (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "fst") (EVar "it"))) (EApp (EVar "snd") (EVar "it"))) (arm (PCon "Some" (PCon "KindError" (PVar "code") (PVar "loc") (PVar "msg"))) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "code")) (EApp (EApp (EVar "orElseLoc") (EVar "loc")) (EApp (EApp (EVar "writtenTypeSpan") (EVar "site")) (EApp (EVar "snd") (EVar "it"))))) (EVar "msg"))) (arm (PCon "None") () (ELit LUnit))))) (EVar "items")))))
-(DTypeSig false "writtenTypeSpan" (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc")))))
-(DFunDef false "writtenTypeSpan" ((PVar "site") (PVar "ty")) (EMatch (ETuple (EApp (EApp (EVar "orElseLoc") (EVar "site")) (EApp (EVar "firstTyLoc") (EVar "ty"))) (EApp (EVar "lastTyLoc") (EVar "ty"))) (arm (PTuple (PCon "Some" (PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec"))) (PCon "Some" (PCon "Loc" PWild PWild PWild (PVar "el2") (PVar "ec2")))) () (EIf (EBinOp "||" (EBinOp ">" (EVar "el2") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "el2") (EVar "el")) (EBinOp ">" (EVar "ec2") (EVar "ec")))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el2")) (EVar "ec2"))) (EApp (EVar "Some") (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "sl")) (EVar "sc")) (EVar "el")) (EVar "ec"))))) (arm (PTuple (PVar "start") PWild) () (EVar "start"))))
-(DTypeSig false "lastTyLoc" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "lastTyLoc" ((PRec "TyCon" ((rf "tyConLoc" (PVar "loc"))) false)) (EVar "loc"))
-(DFunDef false "lastTyLoc" ((PCon "TyApp" (PVar "f") (PVar "x"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "lastTyLoc") (EVar "x"))) (EApp (EVar "lastTyLoc") (EVar "f"))))
-(DFunDef false "lastTyLoc" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EApp (EVar "orElseLoc") (EApp (EVar "lastTyLoc") (EVar "b"))) (EApp (EVar "lastTyLoc") (EVar "a"))))
-(DFunDef false "lastTyLoc" ((PCon "TyTuple" (PVar "ts"))) (EApp (EApp (EVar "findMap") (EVar "lastTyLoc")) (EApp (EVar "reverseL") (EVar "ts"))))
-(DFunDef false "lastTyLoc" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyQual" (PVar "t") PWild (PVar "l"))) (EApp (EApp (EVar "orElseLoc") (EVar "l")) (EApp (EVar "lastTyLoc") (EVar "t"))))
-(DFunDef false "lastTyLoc" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "lastTyLoc") (EVar "t")))
-(DFunDef false "lastTyLoc" ((PCon "TyRow" PWild PWild (PVar "l"))) (EVar "l"))
-(DFunDef false "lastTyLoc" ((PCon "TyAuth" PWild (PVar "l"))) (EVar "l"))
-(DFunDef false "lastTyLoc" ((PCon "TyVar" PWild)) (EVar "None"))
-(DData Private "KindJudge" () ((variant "KindJudge" (ConNamed (field "kjScope" (TyCon "KindScope")) (field "kjVars" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind")))) (field "kjNames" (TyApp (TyCon "List") (TyCon "String")))))) ())
-(DTypeSig false "kindJudgeOf" (TyFun (TyCon "KindScope") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))) (TyCon "KindJudge")))))
-(DFunDef false "kindJudgeOf" ((PVar "sc") (PVar "declared") (PVar "items")) (ERecordCreate "KindJudge" ((fa "kjScope" (EVar "sc")) (fa "kjVars" (EApp (EApp (EApp (EVar "varKindsOf") (EApp (EVar "kindReadsOf") (EVar "sc"))) (EVar "declared")) (EVar "items"))) (fa "kjNames" (EBinOp "++" (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "declared")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "it")) (EApp (EVar "tyVarNames") (EApp (EVar "snd") (EVar "it"))))) (EVar "items")))))))
-(DData Private "KindError" () ((variant "KindError" (ConPos (TyCon "DiagCode") (TyApp (TyCon "Option") (TyCon "Loc")) (TyCon "String")))) ())
-(DTypeSig false "kindErrorIn" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "kindErrorIn" ((PVar "kj") (PCon "Some" (PVar "k")) (PVar "ty")) (EIf (EApp (EVar "kindTypeOnly") (EVar "k")) (EApp (EApp (EApp (EVar "spineKindError") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "ty")) (EVar "None")))
-(DFunDef false "kindErrorIn" ((PVar "kj") (PCon "None") (PVar "ty")) (EApp (EApp (EApp (EVar "spineKindError") (EVar "kj")) (EVar "None")) (EVar "ty")))
-(DTypeSig false "spineKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "spineKindError" ((PVar "kj") (PVar "want") (PVar "ty")) (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "headKindError") (EVar "kj")) (EVar "True")) (EVar "want")) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "n")) (EVar "params")) (EVar "args"))) (EVar "loc")) (EVar "params")) (EVar "args"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args"))))) (arm (PTuple (PCon "TyVar" (PVar "v")) (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EVar "varKindError") (EVar "kj")) (EVar "want")) (EVar "v")) (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EFieldAccess (EVar "kj") "kjVars")))) (EVar "args"))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EVar "formKindError") (EVar "kj")) (EVar "want")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EVar "formKindError") (EVar "kj")) (EVar "None")) (EVar "hd"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")))))))
-(DTypeSig false "aliasMisapplied" (TyFun (TyCon "KindJudge") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool")))))))
-(DFunDef false "aliasMisapplied" ((PVar "kj") (PVar "o") (PVar "n") (PVar "params") (PVar "args")) (EBinOp "&&" (EBinOp "/=" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksAlias") (EVar "o")) (EVar "n"))))
-(DTypeSig false "headKindError" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError")))))))))))
-(DFunDef false "headKindError" ((PVar "kj") (PVar "counts") (PVar "want") (PVar "n") (PVar "misapplied") (PVar "loc") (PVar "params") (PVar "args")) (EIf (EBinOp "&&" (EApp (EVar "not") (EVar "misapplied")) (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params")))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "counts")) (EVar "want")) (EVar "n")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args")) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EVar "params")) (EVar "args"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "counts")) (EVar "want")) (EVar "n")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "appKindError" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError")))))))))))
-(DFunDef false "appKindError" ((PVar "kj") (PVar "counts") (PVar "want") (PVar "n") (PVar "misapplied") (PVar "loc") (PVar "params") (PVar "args")) (EIf (EVar "misapplied") (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TAliasArity")) (EVar "loc")) (EApp (EApp (EApp (EVar "aliasArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "listLen") (EVar "args"))))) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EApp (EVar "listLen") (EVar "args"))) (EFieldAccess (EVar "kj") "kjNames")))) (EIf (EVar "otherwise") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "counts")) (EVar "loc")) (ELam (PWild) (EApp (EVar "ppConName") (EVar "n")))) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EApp (EVar "listLen") (EVar "args"))) (EVar "params")))) (EVar "want")) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "varKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "String") (TyFun (TyCon "Kind") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))))
-(DFunDef false "varKindError" ((PVar "kj") (PVar "want") (PVar "v") (PVar "k") (PVar "args")) (EIf (EBinOp "&&" (EApp (EVar "isEmptyL") (EApp (EVar "kindParams") (EVar "k"))) (EApp (EVar "not") (EApp (EVar "kindTypeOnly") (EVar "k")))) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")) (EIf (EBinOp ">" (EApp (EVar "listLen") (EVar "args")) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "k")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "None")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "v")) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "k")))) (EApp (EVar "listLen") (EVar "args"))) (EFieldAccess (EVar "kj") "kjNames")))) (EIf (EVar "otherwise") (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EVar "varArgKindErrors") (EVar "kj")) (EApp (EVar "kindParams") (EVar "k"))) (EVar "args"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EVar "None")) (ELam (PWild) (EVar "v"))) (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindOfParams") (EApp (EApp (EVar "drop") (EApp (EVar "listLen") (EVar "args"))) (EApp (EVar "kindParams") (EVar "k"))))) (EVar "want")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
-(DTypeSig false "varArgKindErrors" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "varArgKindErrors" (PWild (PCons (PCon "KRow") PWild) (PCons (PVar "a") PWild)) (EIf (EApp (EVar "isTypeNotRow") (EVar "a")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EApp (EVar "firstTyLoc") (EVar "a"))) (EApp (EVar "typeInRowSlotMsg") (EVar "a")))) (EApp (EVar "$fallthrough") (ELit LUnit))))
-(DFunDef false "varArgKindErrors" ((PVar "kj") (PCons (PVar "k") (PVar "ks")) (PCons (PVar "a") (PVar "as2"))) (EBlock (DoLet false false (PVar "here") (EMatch (EApp (EVar "tyAppSpine") (EVar "a")) (arm (PTuple (PRec "TyCon" ((rf "tyConName" (PVar "n")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "headKindError") (EVar "kj")) (EVar "False")) (EApp (EVar "Some") (EVar "k"))) (EVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "n")) (EVar "params")) (EVar "args"))) (EVar "loc")) (EVar "params")) (EVar "args"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))))) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))))) (DoExpr (EApp (EApp (EMethodRef "orElseWith") (EVar "here")) (ELam (PWild) (EApp (EApp (EApp (EVar "varArgKindErrors") (EVar "kj")) (EVar "ks")) (EVar "as2")))))))
-(DFunDef false "varArgKindErrors" ((PVar "kj") (PList) (PVar "args")) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "args")))
-(DFunDef false "varArgKindErrors" (PWild PWild (PList)) (EVar "None"))
-(DTypeSig false "isTypeNotRow" (TyFun (TyCon "Ty") (TyCon "Bool")))
-(DFunDef false "isTypeNotRow" ((POr (PCon "TyVar" PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild))) (EVar "False"))
-(DFunDef false "isTypeNotRow" ((POr (PRec "TyCon" ((rf "tyConName" PWild)) false) (PCon "TyApp" PWild PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild))) (EVar "True"))
-(DTypeSig false "formKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyFun" (PVar "a") (PVar "b"))) (EApp (EVar "firstKindError") (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "b"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EApp (EVar "firstTyLoc") (EVar "a"))) (ELam (PWild) (EApp (EVar "ppTy") (EApp (EApp (EVar "TyFun") (EVar "a")) (EVar "b"))))) (ELit (LInt 0))) (EVar "KType")) (EVar "want"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyTuple" (PVar "ts"))) (EApp (EVar "firstKindError") (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EApp (EApp (EMethodRef "map") (ELam (PWild) (EVar "KType"))) (EVar "ts"))) (EVar "ts"))) (ELam (PWild) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "kindAgainst") (EVar "kj")) (EVar "True")) (EApp (EVar "firstTyLocList") (EVar "ts"))) (ELam (PWild) (EApp (EVar "ppTy") (EApp (EVar "TyTuple") (EVar "ts"))))) (ELit (LInt 0))) (EVar "KType")) (EVar "want"))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PVar "clashing") (EApp (EApp (EVar "clashingVars") (EVar "kj")) (EVar "cs"))) (DoExpr (EApp (EVar "firstKindError") (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ELam (PWild) (EApp (EApp (EApp (EVar "constraintKindError") (EVar "kj")) (EVar "clashing")) (EVar "c"))))) (EVar "cs")) (EListLit (ELam (PWild) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))))))))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" ((PVar "kj") (PVar "want") (PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "want")) (EVar "t")))
-(DFunDef false "formKindError" (PWild PWild PWild) (EVar "None"))
-(DTypeSig false "constraintKindError" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Constraint") (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "constraintKindError" ((PVar "kj") (PVar "clashing") (PVar "c")) (EBlock (DoLet false false (PVar "judge") (ELam ((PTuple (PVar "k") (PVar "arg"))) (EMatch (EVar "arg") (arm (PCon "TyVar" (PVar "v")) ((GBool (EApp (EApp (EVar "contains") (EVar "v")) (EVar "clashing")))) (EVar "None")) (arm PWild () (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "k")) (EVar "arg")))))) (DoExpr (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EFieldAccess (EVar "kj") "kjScope")) (EFieldAccess (EVar "c") "constraintOrigin")) (EFieldAccess (EVar "c") "constraintHead")) (EFieldAccess (EVar "c") "constraintLoc")) (EApp (EVar "listLen") (EFieldAccess (EVar "c") "constraintArgs")))) (ELam (PWild) (EApp (EApp (EVar "findMap") (EVar "judge")) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))))))
-(DTypeSig false "ifaceArityError" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "KindError"))))))))
-(DFunDef false "ifaceArityError" ((PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EFieldAccess (EVar "sc") "ksIfaces") (EVar "o")) (EVar "n")) (arm (PCon "Some" (PVar "params")) ((GBool (EBinOp "/=" (EApp (EVar "listLen") (EVar "params")) (EVar "nArgs")))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EVar "n")) (EApp (EVar "listLen") (EVar "params"))) (EVar "nArgs")) (EListLit))))) (arm PWild () (EVar "None"))))
-(DTypeSig true "implHeadStands" (TyFun (TyCon "KindScope") (TyFun (TyCon "Decl") (TyCon "Bool"))))
-(DFunDef false "implHeadStands" ((PVar "sc") (PVar "d")) (EApp (EApp (EVar "allList") (ELam ((PTuple (PVar "iface") (PVar "tys") PWild)) (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))) (EApp (EVar "implDeclsWithReqs") (EListLit (EVar "d")))))
-(DTypeSig false "ifaceTakes" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Bool"))))))
-(DFunDef false "ifaceTakes" ((PVar "sc") (PVar "o") (PVar "n") (PVar "nArgs")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "None")) (EVar "nArgs"))))
-(DTypeSig true "reportIfaceArity" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyCon "Int") (TyCon "Bool"))))))))
-(DFunDef false "reportIfaceArity" ((PVar "mctx") (PVar "sc") (PVar "o") (PVar "n") (PVar "loc") (PVar "nArgs")) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "ifaceArityError") (EVar "sc")) (EVar "o")) (EVar "n")) (EVar "loc")) (EVar "nArgs")) (arm (PCon "Some" (PCon "KindError" (PVar "code") (PVar "at") (PVar "msg"))) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EVar "pushTypeErrorOncePerSite") (EVar "mctx")) (EVar "code")) (EVar "at")) (EVar "msg"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EVar "False"))))
-(DTypeSig false "constraintArgKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Ty"))))))
-(DFunDef false "constraintArgKinds" ((PVar "kj") (PRec "Constraint" ((rf "constraintHead" (PVar "n")) (rf "constraintOrigin" (PVar "o")) (rf "constraintArgs" (PVar "args"))) false)) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksIfaces") (EVar "o")) (EVar "n")))) (DoExpr (EApp (EApp (EVar "mapWithIndex") (ELam ((PVar "i") (PVar "arg")) (ETuple (EApp (EApp (EVar "get") (EVar "i")) (EVar "kinds")) (EVar "arg")))) (EVar "args")))))
-(DTypeSig false "clashingVars" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Constraint")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "clashingVars" ((PVar "kj") (PVar "cs")) (EBlock (DoLet false false (PVar "required") (EApp (EApp (EDictApp "flatMap") (EApp (EVar "constraintVarKinds") (EVar "kj"))) (EVar "cs"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "v")) (EBlock (DoLet false false (PVar "kinds") (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "w") (PVar "k"))) (EIf (EBinOp "==" (EVar "w") (EVar "v")) (EApp (EVar "Some") (EVar "k")) (EVar "None")))) (EVar "required"))) (DoExpr (EBinOp "&&" (EApp (EApp (EVar "anyList") (ELam ((PVar "k")) (EApp (EVar "not") (EApp (EVar "kindTypeOnly") (EVar "k"))))) (EVar "kinds")) (EApp (EApp (EVar "anyList") (ELam ((PVar "k")) (EApp (EApp (EVar "anyList") (ELam ((PVar "j")) (EApp (EVar "not") (EApp (EApp (EVar "kindEq") (EVar "j")) (EVar "k"))))) (EVar "kinds")))) (EVar "kinds"))))))) (EApp (EVar "dedup") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "required")))))))
-(DTypeSig false "constraintVarKinds" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Constraint") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))
-(DFunDef false "constraintVarKinds" ((PVar "kj") (PVar "c")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "arg")) (EMatch (EVar "arg") (arm (PTuple (PCon "Some" (PVar "k")) (PCon "TyVar" (PVar "v"))) () (EApp (EVar "Some") (ETuple (EVar "v") (EVar "k")))) (arm PWild () (EVar "None"))))) (EApp (EApp (EVar "constraintArgKinds") (EVar "kj")) (EVar "c"))))
-(DTypeSig false "argKindErrors" (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "KindError"))))))
-(DFunDef false "argKindErrors" (PWild PWild (PList)) (EVar "None"))
-(DFunDef false "argKindErrors" ((PVar "kj") (PCons (PVar "k") (PVar "ks")) (PCons (PVar "a") (PVar "as2"))) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "Some") (EVar "k"))) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EVar "ks")) (EVar "as2")))))
-(DFunDef false "argKindErrors" ((PVar "kj") (PList) (PCons (PVar "a") (PVar "as2"))) (EApp (EApp (EMethodRef "orElseWith") (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EVar "None")) (EVar "a"))) (ELam (PWild) (EApp (EApp (EApp (EVar "argKindErrors") (EVar "kj")) (EListLit)) (EVar "as2")))))
-(DTypeSig false "kindAgainst" (TyFun (TyCon "KindJudge") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "Option") (TyCon "Loc")) (TyFun (TyFun (TyCon "Unit") (TyCon "String")) (TyFun (TyCon "Int") (TyFun (TyCon "Kind") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyApp (TyCon "Option") (TyCon "KindError"))))))))))
-(DFunDef false "kindAgainst" ((PVar "kj") (PVar "counts") (PVar "loc") (PVar "written") (PVar "applied") (PVar "got") (PCon "Some" (PVar "want"))) (EIf (EApp (EApp (EVar "kindClashes") (EVar "got")) (EVar "want")) (EBlock (DoLet false false (PVar "missing") (EBinOp "-" (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "got"))) (EApp (EVar "listLen") (EApp (EVar "kindParams") (EVar "want"))))) (DoLet false false (PVar "msg") (EIf (EBinOp "&&" (EVar "counts") (EBinOp ">" (EVar "missing") (ELit (LInt 0)))) (EApp (EApp (EApp (EApp (EVar "writtenKindArityMsg") (EApp (EVar "written") (ELit LUnit))) (EBinOp "+" (EVar "applied") (EVar "missing"))) (EVar "applied")) (EFieldAccess (EVar "kj") "kjNames")) (EApp (EApp (EApp (EVar "writtenKindMismatchMsg") (EApp (EVar "written") (ELit LUnit))) (EVar "got")) (EVar "want")))) (DoExpr (EApp (EVar "Some") (EApp (EApp (EApp (EVar "KindError") (EVar "TWrittenKindMismatch")) (EVar "loc")) (EVar "msg"))))) (EVar "None")))
-(DFunDef false "kindAgainst" (PWild PWild PWild PWild PWild PWild (PCon "None")) (EVar "None"))
-(DTypeSig false "firstKindError" (TyFun (TyApp (TyCon "List") (TyFun (TyCon "Unit") (TyApp (TyCon "Option") (TyCon "KindError")))) (TyApp (TyCon "Option") (TyCon "KindError"))))
-(DFunDef false "firstKindError" ((PVar "checks")) (EApp (EApp (EVar "findMap") (ELam ((PVar "check")) (EApp (EVar "check") (ELit LUnit)))) (EVar "checks")))
-(DTypeSig false "recoveredWrittenType" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "recoveredWrittenType" ((PVar "mctx") (PVar "ty")) (EIf (EApp (EApp (EVar "typeErrorsArmed") (EFieldAccess (EVar "mctx") "mcGraph")) (ELit LUnit)) (EBlock (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (EListLit)) (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "ty"))))) (DoLet false false (PTuple (PVar "out") (PVar "n")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (ELit (LInt 0))) (EVar "ty"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "recoveredNames") (EVar "n"))))) (ETuple (EVar "ty") (EListLit))))
-(DTypeSig true "writtenTypeRecovers" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Ty") (TyCon "Bool"))))
-(DFunDef false "writtenTypeRecovers" ((PVar "mctx") (PVar "ty")) (EApp (EVar "isNonEmptyL") (EApp (EVar "snd") (EApp (EApp (EVar "recoveredWrittenType") (EVar "mctx")) (EVar "ty")))))
-(DTypeSig true "recoveredVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyTuple (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "String")))))))))
-(DFunDef false "recoveredVariants" ((PVar "mctx") (PVar "o") (PVar "name") (PVar "params") (PVar "variants")) (EBlock (DoLet false false (PVar "sc") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (DoLet false false (PVar "items") (EApp (EApp (EMethodRef "map") (ELam ((PVar "t")) (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "t")))) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "v")) (EApp (EVar "payloadAstTypes") (EApp (EVar "variantPayload") (EVar "v"))))) (EVar "variants")))) (DoLet false false (PVar "kj") (EApp (EApp (EApp (EVar "kindJudgeOf") (EVar "sc")) (EApp (EApp (EApp (EApp (EVar "headParamKinds") (EVar "sc")) (EVar "o")) (EVar "name")) (EVar "params"))) (EVar "items"))) (DoExpr (EIf (EApp (EVar "isSome") (EApp (EApp (EVar "findMap") (ELam ((PVar "it")) (EApp (EApp (EApp (EVar "kindErrorIn") (EVar "kj")) (EApp (EVar "fst") (EVar "it"))) (EApp (EVar "snd") (EVar "it"))))) (EVar "items"))) (EBlock (DoLet false false (PTuple (PVar "out") (PVar "n")) (EApp (EApp (EApp (EApp (EVar "recoverVariants") (EVar "mctx")) (EVar "kj")) (ELit (LInt 0))) (EVar "variants"))) (DoExpr (ETuple (EVar "out") (EApp (EVar "recoveredNames") (EVar "n"))))) (ETuple (EVar "variants") (EListLit))))))
-(DTypeSig false "recoverVariants" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyTuple (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Int")))))))
-(DFunDef false "recoverVariants" ((PVar "mctx") (PVar "kj") (PVar "n0") (PVar "vs0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (ETuple (EListLit) (EVar "n"))) (clause ((PVar "n") (PCons (PCon "Variant" (PVar "c") (PVar "payload")) (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "tys") (PVar "n2")) (EApp (EApp (EApp (EApp (EVar "recoverAll") (EVar "mctx")) (EVar "kj")) (EVar "n")) (EApp (EVar "payloadAstTypes") (EVar "payload")))) (DoLet false false (PTuple (PVar "rest2") (PVar "n3")) (EApp (EApp (EVar "go") (EVar "n2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EApp (EApp (EVar "Variant") (EVar "c")) (EApp (EApp (EVar "payloadWithTypes") (EVar "tys")) (EVar "payload"))) (EVar "rest2")) (EVar "n3"))))))) (EApp (EApp (EVar "go") (EVar "n0")) (EVar "vs0"))))
-(DTypeSig false "payloadWithTypes" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyFun (TyCon "ConPayload") (TyCon "ConPayload"))))
-(DFunDef false "payloadWithTypes" ((PVar "tys") (PCon "ConPos" PWild)) (EApp (EVar "ConPos") (EVar "tys")))
-(DFunDef false "payloadWithTypes" ((PVar "tys") (PCon "ConNamed" (PVar "fields") (PVar "omitted"))) (EApp (EApp (EVar "ConNamed") (EApp (EApp (EApp (EVar "zipWith") (EVar "fieldWithType")) (EVar "fields")) (EVar "tys"))) (EVar "omitted")))
-(DTypeSig false "fieldWithType" (TyFun (TyCon "Field") (TyFun (TyCon "Ty") (TyCon "Field"))))
-(DFunDef false "fieldWithType" ((PCon "Field" (PVar "name") PWild) (PVar "ty")) (EApp (EApp (EVar "Field") (EVar "name")) (EVar "ty")))
-(DTypeSig true "recoveredScope" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))))
-(DFunDef false "recoveredScope" ((PVar "mctx") (PVar "tvs") (PVar "ty")) (EMatch (EApp (EApp (EVar "recoveredWrittenType") (EVar "mctx")) (EVar "ty")) (arm (PTuple PWild (PList)) () (ETuple (EVar "ty") (EVar "tvs"))) (arm (PTuple (PVar "written") (PVar "names")) () (ETuple (EVar "written") (EBinOp "++" (EVar "tvs") (EApp (EApp (EVar "refusedTvMap") (EVar "mctx")) (EVar "names")))))))
-(DTypeSig false "recoveredName" (TyFun (TyCon "Int") (TyCon "String")))
-(DFunDef false "recoveredName" ((PVar "i")) (EBinOp "++" (EBinOp "++" (ELit (LString "$kind$")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "$"))))
-(DTypeSig false "recoveredNames" (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "recoveredNames" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EListLit) (EBinOp "++" (EApp (EVar "recoveredNames") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EListLit (EApp (EVar "recoveredName") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
-(DTypeSig false "judgedAt" (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyCon "Bool")))
-(DFunDef false "judgedAt" ((PCon "Some" (PVar "k"))) (EApp (EVar "kindTypeOnly") (EVar "k")))
-(DFunDef false "judgedAt" ((PCon "None")) (EVar "True"))
-(DTypeSig false "recoverIn" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Int"))))))))
-(DFunDef false "recoverIn" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PVar "ty")) (EIf (EApp (EVar "not") (EApp (EVar "judgedAt") (EVar "want"))) (ETuple (EVar "ty") (EVar "n")) (EIf (EVar "otherwise") (EMatch (EApp (EVar "tyAppSpine") (EVar "ty")) (arm (PTuple (PAs "hd" (PRec "TyCon" ((rf "tyConName" (PVar "c")) (rf "tyConOrigin" (PVar "o")) (rf "tyConLoc" (PVar "loc"))) false)) (PVar "args")) () (EMatch (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksHeads") (EVar "o")) (EVar "c")) (arm (PCon "Some" (PVar "params")) () (EBlock (DoLet false false (PVar "misapplied") (EApp (EApp (EApp (EApp (EApp (EVar "aliasMisapplied") (EVar "kj")) (EVar "o")) (EVar "c")) (EVar "params")) (EVar "args"))) (DoExpr (EIf (EBinOp "||" (EApp (EVar "isSome") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "appKindError") (EVar "kj")) (EVar "True")) (EVar "want")) (EVar "c")) (EVar "misapplied")) (EVar "loc")) (EVar "params")) (EVar "args"))) (EBinOp "&&" (EApp (EApp (EFieldAccess (EFieldAccess (EVar "kj") "kjScope") "ksAlias") (EVar "o")) (EVar "c")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "rejectedAlias") (EVar "mctx")) (EVar "kj")) (EVar "o")) (EVar "c")) (EVar "params")) (EVar "args")))) (ETuple (EApp (EVar "TyVar") (EApp (EVar "recoveredName") (EVar "n"))) (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EApp (EApp (EMethodRef "map") (EVar "Some")) (EVar "params"))) (EVar "n")) (EVar "args")))))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EListLit)) (EVar "n")) (EVar "args"))))) (arm (PTuple (PAs "hd" (PCon "TyVar" (PVar "v"))) (PVar "args")) () (EBlock (DoLet false false (PVar "k") (EApp (EApp (EVar "optionOr") (EVar "KType")) (EApp (EApp (EVar "lookupAssoc") (EVar "v")) (EFieldAccess (EVar "kj") "kjVars")))) (DoLet false false (PVar "kinds") (EApp (EApp (EMethodRef "map") (EVar "Some")) (EApp (EVar "kindParams") (EVar "k")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EVar "kinds")) (EVar "n")) (EVar "args"))))) (arm (PTuple (PVar "hd") (PList)) () (EApp (EApp (EApp (EApp (EApp (EVar "recoverForm") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "hd"))) (arm (PTuple (PVar "hd") (PVar "args")) () (EApp (EApp (EApp (EApp (EApp (EApp (EVar "recoverArgs") (EVar "mctx")) (EVar "kj")) (EVar "hd")) (EListLit)) (EVar "n")) (EVar "args")))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "recoverArgs" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "Kind"))) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyCon "Ty") (TyCon "Int")))))))))
-(DFunDef false "recoverArgs" ((PVar "mctx") (PVar "kj") (PVar "hd0") (PVar "kinds0") (PVar "n0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "hd") PWild (PVar "n") (PList)) (ETuple (EVar "hd") (EVar "n"))) (clause ((PVar "hd") (PVar "kinds") (PVar "n") (PCons (PVar "a") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "k") (PVar "ks")) (EMatch (EVar "kinds") (arm (PCons (PVar "k1") (PVar "more")) () (ETuple (EVar "k1") (EVar "more"))) (arm (PList) () (ETuple (EVar "None") (EListLit))))) (DoLet false false (PTuple (PVar "a2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "k")) (EVar "n")) (EVar "a"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "go") (EApp (EApp (EVar "TyApp") (EVar "hd")) (EVar "a2"))) (EVar "ks")) (EVar "n2")) (EVar "rest"))))))) (EApp (EApp (EApp (EApp (EVar "go") (EVar "hd0")) (EVar "kinds0")) (EVar "n0")) (EVar "xs0"))))
-(DTypeSig false "recoverForm" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyApp (TyCon "Option") (TyCon "Kind")) (TyFun (TyCon "Int") (TyFun (TyCon "Ty") (TyTuple (TyCon "Ty") (TyCon "Int"))))))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") PWild (PVar "n") (PCon "TyFun" (PVar "a") (PVar "b"))) (EBlock (DoLet false false (PTuple (PVar "a2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n")) (EVar "a"))) (DoLet false false (PTuple (PVar "b2") (PVar "n3")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n2")) (EVar "b"))) (DoExpr (ETuple (EApp (EApp (EVar "TyFun") (EVar "a2")) (EVar "b2")) (EVar "n3")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") PWild (PVar "n") (PCon "TyTuple" (PVar "ts"))) (EBlock (DoLet false false (PTuple (PVar "ts2") (PVar "n2")) (EApp (EApp (EApp (EApp (EVar "recoverAll") (EVar "mctx")) (EVar "kj")) (EVar "n")) (EVar "ts"))) (DoExpr (ETuple (EApp (EVar "TyTuple") (EVar "ts2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyEffect" (PVar "atoms") (PVar "tails") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyEffect") (EVar "atoms")) (EVar "tails")) (EVar "t2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyConstrained" (PVar "cs") (PVar "t"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t2")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyNamed" (PVar "name") (PVar "t") (PVar "d"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyNamed") (EVar "name")) (EVar "t2")) (EVar "d")) (EVar "n2")))))
-(DFunDef false "recoverForm" ((PVar "mctx") (PVar "kj") (PVar "want") (PVar "n") (PCon "TyQual" (PVar "t") (PVar "ps") (PVar "loc"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EVar "want")) (EVar "n")) (EVar "t"))) (DoExpr (ETuple (EApp (EApp (EApp (EVar "TyQual") (EVar "t2")) (EVar "ps")) (EVar "loc")) (EVar "n2")))))
-(DFunDef false "recoverForm" (PWild PWild PWild (PVar "n") (PVar "ty")) (ETuple (EVar "ty") (EVar "n")))
-(DTypeSig false "recoverAll" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyTuple (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Int")))))))
-(DFunDef false "recoverAll" ((PVar "mctx") (PVar "kj") (PVar "n0") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PVar "n") (PList)) (ETuple (EListLit) (EVar "n"))) (clause ((PVar "n") (PCons (PVar "t") (PVar "rest"))) (EBlock (DoLet false false (PTuple (PVar "t2") (PVar "n2")) (EApp (EApp (EApp (EApp (EApp (EVar "recoverIn") (EVar "mctx")) (EVar "kj")) (EApp (EVar "Some") (EVar "KType"))) (EVar "n")) (EVar "t"))) (DoLet false false (PTuple (PVar "rest2") (PVar "n3")) (EApp (EApp (EVar "go") (EVar "n2")) (EVar "rest"))) (DoExpr (ETuple (EBinOp "::" (EVar "t2") (EVar "rest2")) (EVar "n3"))))))) (EApp (EApp (EVar "go") (EVar "n0")) (EVar "xs0"))))
-(DTypeSig false "rejectedAlias" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "KindJudge") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Kind")) (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Bool"))))))))
-(DFunDef false "rejectedAlias" ((PVar "mctx") (PVar "kj") (PVar "o") (PVar "n") (PVar "params") (PVar "args")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "params")) (EApp (EVar "listLen") (EVar "args"))) (EMatch (EApp (EApp (EVar "aliasRow") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "aliasTableRef") "value")) (EApp (EApp (EVar "tyTabKey") (EVar "o")) (EVar "n"))) (arm (PCon "Some" (PTuple (PVar "ps") (PVar "rhs"))) () (EBlock (DoLet false false (PVar "items") (EListLit (ETuple (EApp (EVar "Some") (EVar "KType")) (EVar "rhs")))) (DoExpr (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "kindErrorIn") (EApp (EApp (EApp (EVar "kindJudgeOf") (EFieldAccess (EVar "kj") "kjScope")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EVar "params"))) (EVar "items"))) (EApp (EVar "Some") (EVar "KType"))) (EVar "rhs")))))) (arm (PCon "None") () (EVar "False")))))
-(DTypeSig false "headParamKinds" (TyFun (TyCon "KindScope") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Kind"))))))))
-(DFunDef false "headParamKinds" ((PVar "sc") (PVar "o") (PVar "n") (PVar "ps")) (EApp (EApp (EVar "zipL") (EVar "ps")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EFieldAccess (EVar "sc") "ksHeads") (EVar "o")) (EVar "n")))))
-(DTypeSig true "checkImplOrphans" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "ImplEnv") (TyFun (TyCon "Int") (TyCon "Unit"))))))
-(DFunDef false "checkImplOrphans" ((PVar "mctx") (PVar "mid") (PVar "env") (PVar "cur")) (EBlock (DoLet false false (PVar "increments") (EFieldAccess (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcGraph") "config") "value") "tcIncrements")) (DoLet false true (PVar "increment") (ELam ((PVar "other")) (EBinOp "&&" (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EVar "increments")) (EApp (EApp (EVar "omHasKey") (EVar "other")) (EVar "increments"))))) (DoLet false false (PVar "sc") (EApp (EVar "kindScopeOf") (EVar "mctx"))) (DoExpr (EApp (EApp (EDictApp "each") (EApp (EApp (EApp (EVar "orphanRowCheck") (EVar "mctx")) (EVar "increment")) (EApp (EApp (EVar "implOwnerOf") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "mid")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "ifaceTakes") (EVar "sc")) (EFieldAccess (EVar "iface") "irOrigin")) (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "listLen") (EVar "tys"))))))) (EApp (EApp (EVar "ieRowsOwnedBy") (EVar "cur")) (EVar "env")))))))
-(DTypeSig false "implOwnerOf" (TyFun (TyCon "GraphCtx") (TyFun (TyCon "String") (TyCon "ImplOwner"))))
-(DFunDef false "implOwnerOf" ((PVar "gctx") (PVar "mid")) (EBlock (DoLet false false (PVar "config") (EFieldAccess (EFieldAccess (EVar "gctx") "config") "value")) (DoLet false false (PVar "owned") (EIf (EBinOp "==" (EVar "mid") (ELit (LString "__user__"))) (EFieldAccess (EVar "config") "tcFlatEntryIsStdlib") (EBinOp "||" (EBinOp "==" (EVar "mid") (EVar "preludeModuleId")) (EApp (EApp (EVar "omHasKey") (EVar "mid")) (EFieldAccess (EVar "config") "tcStdlibOwned"))))) (DoExpr (EIf (EVar "owned") (EApp (EVar "StdlibModule") (EVar "mid")) (EApp (EVar "UserModule") (EVar "mid"))))))
-(DTypeSig false "orphanRowCheck" (TyFun (TyCon "ModuleCtx") (TyFun (TyFun (TyCon "String") (TyCon "Bool")) (TyFun (TyCon "ImplOwner") (TyFun (TyCon "ImplRow") (TyCon "Unit"))))))
-(DFunDef false "orphanRowCheck" ((PVar "mctx") (PVar "increment") (PVar "owner") (PVar "row")) (EBlock (DoLet false false (PTuple (PVar "iface") (PVar "tys") PWild) (EApp (EVar "ieRowTriple") (EVar "row"))) (DoExpr (EMatch (EApp (EApp (EApp (EApp (EVar "implPlacementAmong") (EVar "increment")) (EVar "owner")) (EVar "iface")) (EVar "tys")) (arm (PCon "Orphan" PWild) ((GBool (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "openedHead") (EVar "mctx")) (EVar "iface")) (EVar "tys"))))) (ELit LUnit)) (arm (PCon "Orphan" (PVar "homes")) () (EApp (EApp (EApp (EApp (EVar "pushTypeErrorAt") (EVar "mctx")) (EVar "TOrphanImpl")) (EApp (EVar "ieRowLoc") (EVar "row"))) (EApp (EApp (EApp (EVar "orphanImplMsg") (EFieldAccess (EVar "iface") "irName")) (EApp (EVar "orphanHeadText") (EVar "tys"))) (EVar "homes")))) (arm PWild () (ELit LUnit))))))
-(DTypeSig false "orphanHeadText" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "String")))
-(DFunDef false "orphanHeadText" ((PList (PVar "t"))) (EApp (EVar "ppTy") (EVar "t")))
-(DFunDef false "orphanHeadText" ((PVar "tys")) (EApp (EApp (EVar "join") (ELit (LString " "))) (EApp (EApp (EMethodRef "map") (EVar "ppTyAtom")) (EVar "tys"))))

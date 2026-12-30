@@ -15,6 +15,7 @@ checkImplHeadKinds : ModuleCtx -> KindScope -> ClassEnv -> Int -> IfaceRef -> Op
 checkImplHeadPrerequisites : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> MethodBodyInstance -> Ty -> List UObligation -> List (IfaceRef, List Mono, Option Loc) -> Unit
 checkImplHeadQualifiers : ModuleCtx -> Ty -> Unit
 checkImplHeadRigidity : ModuleCtx -> String -> IfaceRef -> ImplBodySite -> List (String, HeadVarRoot) -> PinWatch -> Option Loc -> Unit
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
 checkImplSuperContexts : ModuleCtx -> Map String Loc -> ClassEnv -> Int -> ImplEnv -> Decl -> Unit
 checkMethodBodyAgainst : TcEnv -> MethodBodyKind -> String -> Ty -> List (String, List Kind) -> MethodBodyInstance -> List Pat -> Expr -> MethodBodyCheck
 checkMethodRigidityCore : ModuleCtx -> String -> Ty -> List Mono -> List (String, Mono) -> PinWatch -> Option Loc -> Bool
@@ -87,6 +88,7 @@ implHeadRefused : ModuleCtx -> ClassEnv -> Int -> IfaceRef -> ImplSource -> List
 implHeadTypeVarRoots : List (String, Mono) -> List (String, Int)
 implHeadVarRoots : List (String, Mono) -> List (String, HeadVarRoot)
 implHeadVars : ImplBodySite -> List (String, Mono)
+implOwnerOf : GraphCtx -> String -> ImplOwner
 implSlotKinds : ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> List (Option Kind, Ty)
 inferDefaultBodies : TcEnv -> List Decl -> Unit
 inferDefaultClauses : TcEnv -> IfaceRef -> (List String, Ty, List (String, List Kind)) -> String -> List FunClause -> Unit
@@ -115,6 +117,8 @@ numCallObls : GraphCtx -> List UObligation -> List UObligation
 numChannelRootSet : List UObligation -> List Mono -> Map String Unit
 numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 openMethodBodyScope : ModuleCtx -> IfaceRef -> String -> MethodBodyKind -> ScopeId
+orphanHeadText : List Ty -> String
+orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
 phantomMethodMsg : String -> List String -> (String, Ty, List (String, List Kind)) -> List (Option Loc, String)
 phantomMethodMsgs : CeRow -> List (Option Loc, String)
 pinnedAt : List String -> PinWatch -> Option Loc -> Option Loc

@@ -1,39 +1,16 @@
 #!/usr/bin/env bash
-# assemble_check_main.sh — whole-program LINKAGE gate for the WasmGC backend.
+# assemble_check_main.sh — a whole compiler entry assembles on Wasm.
 #
-# The milestone: the front-end compiler entry (lex→parse→resolve→exhaust→typecheck,
-# `compiler/entries/check_main.mdk`) emits to WAT through the FULL `medaka build`
-# front end (loader → elaborateModules with the real core.mdk prelude → core_ir_lower
-# → DCE → wasm_emit) and that WAT must ASSEMBLE: every `$mdk_w_*` function referenced
-# (by a closure wrapper / ref.func) must also be DEFINED.
+# `compiler/entries/check_main.mdk` (lexer to typechecker, with the real prelude) is
+# emitted as WAT, which must parse and validate, and in which every `$mdk_w_*` function
+# that is referenced must be defined.  Small fixtures do not reach what this one does:
+#   - the demand plan decides which functions get a closure wrapper, and a form of
+#     expression it does not walk leaves a `ref.func` of a wrapper that is never written;
+#   - a constructor with fields used as a value needs a closure;
+#   - a decision tree's literal switch inside a constructor's case leaves no value on the
+#     stack, since each of its paths branches away.
 #
-# The bug this guards against: the Wasm demand plan decides which top-level fns get a
-# closure WRAPPER (`$mdk_w_<f>`). If its function-value set omits a CExpr
-# arm that `emitVarRef` descends into at emit time (CTuple/CRecord/CRecordUpdate/…),
-# a fn used as a VALUE inside such an arm gets its `ref.func $mdk_w_<f>` emitted but its
-# wrapper never DEFINED → wasm-tools parse fails with "unknown func".  15 such fns
-# (frontend_desugar/exhaust/types_typecheck) regressed the front-end entry before the
-# fix that made the scan structurally complete.
-#
-# This gate emits check_main, asserts `wasm-tools parse` + `validate`* succeed, AND
-# independently asserts ZERO referenced-but-undefined `$mdk_w_*` funcs.
-#
-# *NOTE on validate: `parse` succeeding (all funcs defined) is the LINKAGE headline.
-# The eta-expansion class (a point-free constrained fn `elem a = fold g False` whose
-# under-applied CMethod body underflowed the dispatch call) and the ctor-as-VALUE class
-# (`map PVar xs` — an arity>0 ctor passed as a function needs an eta-CLOSURE, not a
-# malformed partial struct.new) are both FIXED (wasm_emit etaSaturateFnClause +
-# emitCtorEtaClosure).  The decision-tree string-discriminated-arm class is ALSO FIXED:
-# a match that discriminates two same-tag ctors by a STRING field (`TCon "Float"` vs
-# `TCon "Int"`) lowered the nested literal switch as `if (result (ref eq))`.  When that
-# switch sits in a constructor-tower SLOT (not at the outer `$dec` position) the phantom
-# `(result (ref eq))` left a value on the stack at the untyped slot `end` → "values
-# remaining on stack at end of block" (func 1377, types_typecheck__setNumlitFloatsGo).
-# Fix: `emitLitSwitchRef` now emits a NO-RESULT `if` (every decision-tree path is already
-# `br`-terminated, so no fall-through value), matching the tail-mode `emitLitSwitchTail`.
-# With that fixed the WHOLE front-end now VALIDATES.
-# So this gate's hard assertion is PARSE + zero-missing-defs + VALIDATE (validate now
-# fatal by default; set REQUIRE_VALIDATE=0 to demote it back to a report).
+# Validation is fatal; REQUIRE_VALIDATE=0 makes it a report.
 # Under another shell (`sh <script>`), start again in bash: dash stops at bash syntax
 # with exit 2, the code of a toolchain skip.
 [ -n "${BASH_VERSION:-}" ] || exec bash "$0" "$@"

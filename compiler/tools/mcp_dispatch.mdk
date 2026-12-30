@@ -1,9 +1,11 @@
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
-import driver.diagnostics.{
-  CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
-  checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
+import driver.diagnostics.{CheckDrive(..), Diag(..), diagIsError, eachPlace}
+import driver.diag_json.{cjFileEntry}
+import driver.interface_files.{PreludeInputs(..)}
+import driver.check_json.{
+  CheckFiles(..), CheckJson(..), checkJsonFileParts, sourceCheckFiles
 }
 import frontend.ast.{Decl(..), ImplSource(..), Loc(..), bareDecl}
 import frontend.lexer.{tokenizeWithOffsetPairs}
@@ -61,12 +63,8 @@ explainSchema =
 {- | Answer one call: a text and the document it says, or what is wrong with the
    arguments. -}
 export
-explainReply : String ->
-  String ->
-  String ->
-  Json ->
-  <IO> Result String (String, Json)
-explainReply runtimeSrc coreSrc stdlibDir args = match (
+explainReply : PreludeInputs -> Json -> <IO> Result String (String, Json)
+explainReply prelude args = match (
   fieldStr "file" args,
   intField "line" args,
 )
@@ -76,8 +74,8 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
       (readFile file)
     Ok
       (dispatchTable
-        stdlibDir
-        (check runtimeSrc coreSrc stdlibDir file)
+        prelude.pnStdlibDir
+        (check prelude file)
         (indexSource src)
         file
         line)
@@ -91,7 +89,7 @@ explainReply runtimeSrc coreSrc stdlibDir args = match (
     match columnsAt index tokens line at
       [] => Ok (missing file line at (tokensOnLine index tokens line))
       columns =>
-        let checked = check runtimeSrc coreSrc stdlibDir file
+        let checked = check prelude file
         let answers = map (answerAt checked index tokens file line) columns
         Ok (match (answers, at)
           ([answer], _) => answer
@@ -202,12 +200,11 @@ data Checked = Checked {
 }
 
 -- One check of [file] from source, traced, as `medaka check` runs it.
-check : String -> String -> String -> String -> <IO> Checked
-check runtimeSrc coreSrc stdlibDir file =
+check : PreludeInputs -> String -> <IO> Checked
+check prelude file =
   let record = Ref []
   let files = { sourceCheckFiles | cfTrace = Some (dispatchTrace record) }
-  let (found, rejected, drive) =
-    checkJsonFileParts files False runtimeSrc coreSrc file stdlibDir
+  let (found, rejected, drive) = checkJsonFileParts files False prelude file
   -- The entry is the last module of a graph and the last file of its diagnostics.
   let entry = map fst (andThen drive (d => last d.cdMods))
   -- The parts name the entry by the key they carry.  A load that fails
@@ -230,7 +227,7 @@ check runtimeSrc coreSrc stdlibDir file =
   -- `medaka check` judges a program with no error by its target, and so does this.
   let refused = match drive
     Some judged if not rejected =>
-      length (entryTargetRefusal runtimeSrc coreSrc file judged.cdPaths judged)
+      length (entryTargetRefusal prelude file judged.cdPaths judged)
     _ => 0
   Checked {
     ckObserved = Observation {
@@ -238,7 +235,7 @@ check runtimeSrc coreSrc stdlibDir file =
       obErrors = if rejected then max 1 (length errors + length others) else 0,
     },
     ckFiles =
-      ("core", "\{stdlibDir}/core.mdk")
+      ("core", "\{prelude.pnStdlibDir}/core.mdk")
         :: option [] (id => [(id, file)]) entry
           ++ option [] (d => d.cdPaths) drive,
     ckErrors = errors,

@@ -120,7 +120,6 @@ rowHoleWith inner row = match holeKindsWith inner row
   k :: _ => Some (k, holeMessage row k)
 
 -- The `T-UNROUTED-DISPATCH` text for [kind] at [row].
-export
 holeMessage : EvidenceRow -> HoleKind -> String
 -- A kind a row's shape never gives takes that shape's prerequisite
 -- text.

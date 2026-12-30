@@ -11,7 +11,8 @@ import ir.core_walk.{rewriteProgram}
 import list.{take}
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{ExternProvenance(..)}
-import ir.core_ir_lower.{lowerProgramEmitWith, stampCallModes, markTailSites}
+import ir.core_ir_lower.{lowerProgramEmitWith}
+import ir.call_modes.{stampCallModes, markTailSites}
 import ir.core_ir_sexp.{cprogramToSexp}
 import ir.core_ir_sexp_parse.{parseCProgram}
 import ir.extern_uses.{collectExternUses}

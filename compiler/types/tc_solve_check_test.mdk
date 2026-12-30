@@ -23,13 +23,15 @@ import types.tc_solve_check.{
   numConstrainedIds,
   funSlotTableAfterPass,
   goalPredsOver,
-  predicateSlotTableWithoutArgs,
+  predicateSlotRowWithoutArgs,
   predicateSlotView,
   setFunConstraintEntry,
   setFunPredicateSlots,
   setModulePredicateSlots,
 }
-import types.tc_test_support.{boolM, fresh, ifaceOf, intM, sigsOf, varM}
+import types.tc_test_support_test.{
+  boolM, fresh, ifaceOf, intM, sigsOf, varM, ifaceRefBare
+}
 import types.tc_types.{
   CSlot(..), FunSlotTable, ModuleCtx(..), PredicateSlot(..),
   PredicateSlotArgs(..), PredicateSlotSeed(..), funSlotRows, funSlotTableOf,
@@ -40,9 +42,12 @@ import list.{drop, lookup}
 import string.{join}
 import support.ordmap.{omEmpty, omFromNames, omHasKey}
 import types.tc_mono.{monoTyvarIds, peelQual, tyvarId}
-import types.tc_solve.{ifaceRefBare}
 import types.tc_solve_check.{inferredPredicateSlots}
 import types.tc_state.{initialModuleCtx, probeGraphCtx}
+
+predicateSlotTableWithoutArgs : List (a, List PredicateSlot) ->
+  List (a, List PredicateSlot)
+predicateSlotTableWithoutArgs entries = map predicateSlotRowWithoutArgs entries
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
