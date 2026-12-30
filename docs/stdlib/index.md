@@ -1442,6 +1442,7 @@ TCP under the async scheduler: the `net` operations in a form that parks the tas
 - [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result IoError Unit)`
 - [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result IoError Unit)`
 - [`serve`](net_async.md#serve): `Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)`
+- [`serveIn`](net_async.md#servein): `Scope -> Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)`
 
 ## [`non_empty`](non_empty.md)
 

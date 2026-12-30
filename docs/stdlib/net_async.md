@@ -12,7 +12,8 @@ namesakes do, as `Async` tasks that park until the socket is ready.
 instead, so several operations can share one time limit and be stopped
 together. `serve` accepts
 connections in a loop, runs each one's handler as a task of its own, and
-closes the connection when the handler finishes.
+closes the connection when the handler finishes. `serveIn` is the same
+loop with the handlers as tasks of a scope the caller holds.
 
 The names are the same as in `net`, so import the module qualified, as
 `import net_async as A`, and call each one through the alias. Run the
@@ -210,5 +211,23 @@ once the handlers still running have finished, so closing the listener
 stops new connections and lets the open ones end. That holds for every
 error that ends the loop: after a failure of `accept` the server takes
 no new connection, and says so only when the last open one has ended.
-Cancelling the task that called `serve` cancels the handlers with it.
+`serveIn` says so at once. Cancelling the task that called `serve` cancels
+the handlers with it.
+
+## `serveIn`
+
+```
+serveIn : Scope -> Listener a -> (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) -> Async <Clock, Net a | e> (Result IoError Unit)
+serveIn owner lis handle
+```
+
+The accept loop of `serve`, with the handlers as tasks of `owner`, a
+scope the caller holds.
+
+It answers the error that ended the loop as soon as `accept` fails, while
+the handlers are still running. They are tasks of `owner`: the end of its
+scope waits for them, and `Scope.cancel owner` stops them. So a caller that
+hears its listener has failed decides what becomes of the open
+connections, where `serve` lets every one of them end first. Cancelling
+the task that runs the loop stops the loop and not the handlers.
 

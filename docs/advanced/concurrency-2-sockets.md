@@ -181,6 +181,13 @@ in `accept`, and a program that is a task finishes only when all its tasks have.
 A server that is meant to run until it is killed can simply end with the `serve`
 task, and the question does not arise.
 
+`serve` waits for its handlers after any error that ends the loop, so a caller
+learns that the listener has failed only when the last open connection has
+ended. `A.serveIn owner listener echo` is the same loop with the handlers as
+tasks of `owner`, a scope you hold. It answers as soon as `accept` fails, and
+you choose what becomes of the open connections: the end of the scope waits for
+them, and `Scope.cancel owner` closes them.
+
 ## The row names the peer
 
 The types in this program say more than "uses the network". The row of `client`

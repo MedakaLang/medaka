@@ -220,8 +220,12 @@ as before over 200,000 generated programs).
 handlers have finished, whatever the error was. For a listener closed on
 purpose that is the wanted shutdown. For any other failure of `accept` it means
 the caller hears of a server that takes no more connections only when the last
-open one has ended; whether such a failure should cancel the handlers instead,
-or `serve` should take the caller's `Scope`, is an open question.
+open one has ended. `net_async.serveIn` is the same loop over a `Scope` the
+caller holds: it answers as soon as `accept` fails, and the handlers, which are
+that scope's tasks, are the caller's to wait for or to cancel. Cancelling the
+handlers inside `serve` on every error but a closed listener was the
+alternative, and was not taken (2026-12-30): the library would decide which
+failures of a listener cut every open connection.
 
 **Still to come**, in this order: a `select` over waits that says which fired;
 and the `…Within` and `…Until` variants retired in favour of `timeout`. What a
