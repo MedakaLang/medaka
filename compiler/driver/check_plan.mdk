@@ -36,11 +36,10 @@ export
 planFront : PlannedCheck ->
   Bool ->
   List String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   <IO> FrontOutput CheckDump
-planFront checked allowInternal roots rsrc csrc target =
+planFront checked allowInternal roots prelude target =
   let plan = checked.pcPlan
   -- With a store the drive serves the modules the store holds as they are now
   -- and records the rest, and what it recorded is written once the raw-tree
@@ -57,8 +56,8 @@ planFront checked allowInternal roots rsrc csrc target =
     fiAllowInternal = allowInternal,
     fiTrusted = checked.pcTrusted,
     fiClasses = checked.pcClasses,
-    fiRuntimeSrc = rsrc,
-    fiCoreSrc = csrc,
+    fiRuntimeSrc = prelude.pnRuntimeSrc,
+    fiCoreSrc = prelude.pnCoreSrc,
     fiPolicy = CheckServedLibraries plan.ckServed plan.ckStored,
     fiProgram = plan.ckProgram,
   }

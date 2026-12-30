@@ -16,6 +16,7 @@
 -- it, or in a file it imports, does not resolve.
 
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
+import driver.interface_files.{PreludeInputs(..)}
 import driver.diagnostics.{
   CheckDrive(..), ProjectAnalysis(..), ProjectLoad(..), analyzeProjectResolved,
   checkQuery, diagIsError, freshLoad
@@ -53,13 +54,6 @@ import types.repr.{Mono(..), Scheme(..), normalize}
 import types.target_profile.{profileName, selectedProfile}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}
-
--- The compiler's own inputs to every check.
-public export data Toolchain = Toolchain {
-  tcStdlibDir : String,
-  tcRuntimeSrc : String,
-  tcCoreSrc : String,
-}
 
 -- [ccEntries] are the programs and tests the checks loaded, [ccJoint] of them in one
 -- load, and [ccChecked] the project's files those checks read.  [ccUnchecked] are the
@@ -580,7 +574,7 @@ jointKey joint = "joint\t\{joinWith "\n" (map (e => e.enPath) joint.jnMembers)}"
 -- overlap are such a verdict, filed under the file a load starts at, which here is
 -- the joint file; so is one C symbol bound at two signatures, filed under the module
 -- that binds it second (`graphVerdicts`).
-checkJoint : Toolchain ->
+checkJoint : PreludeInputs ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
   (String -> Option String) ->
@@ -684,7 +678,7 @@ data Side = Side {
 
 -- The delta of [edits] over the dependents of the files they change.
 export
-checkChange : Toolchain ->
+checkChange : PreludeInputs ->
   Snapshot ->
   Int ->
   (String -> Loc -> List Loc) ->
@@ -697,7 +691,7 @@ checkChange = checkChangeWith False
    to tell which errors are new.  With none, [ccCompared] is False, the diagnostics
    after the change are all in `dlKept`, and nothing is said to be new or gone. -}
 export
-checkAfterFirst : Toolchain ->
+checkAfterFirst : PreludeInputs ->
   Snapshot ->
   Int ->
   (String -> Loc -> List Loc) ->
@@ -706,7 +700,7 @@ checkAfterFirst : Toolchain ->
 checkAfterFirst = checkChangeWith True
 
 checkChangeWith : Bool ->
-  Toolchain ->
+  PreludeInputs ->
   Snapshot ->
   Int ->
   (String -> Loc -> List Loc) ->
@@ -714,7 +708,7 @@ checkChangeWith : Bool ->
   <IO> ChangeCheck
 checkChangeWith afterFirst toolchain snap limit move edits =
   let changed = map (e => e.fePath) edits
-  let graph = graphOf toolchain.tcStdlibDir snap
+  let graph = graphOf toolchain.pnStdlibDir snap
   let profile = projectProfile toolchain (snapshotRoot snap)
   let texts = hmNew ()
   each (e => hmSet e.fePath e.feAfter texts) edits
@@ -894,14 +888,14 @@ public export data ScopeCheck = ScopeCheck {
 -- A check that [files] do not need, and that the snapshot does not hold, is started only
 -- when [mayStart] says so.
 export
-checkScope : Toolchain ->
+checkScope : PreludeInputs ->
   Snapshot ->
   Int ->
   (Unit -> <IO> Bool) ->
   List String ->
   <IO> ScopeCheck
 checkScope toolchain snap limit mayStart files =
-  let graph = graphOf toolchain.tcStdlibDir snap
+  let graph = graphOf toolchain.pnStdlibDir snap
   let profile = projectProfile toolchain (snapshotRoot snap)
   let parses = Ref omEmpty
   let check = checkEntry toolchain snap parses None (sourceText snap)
@@ -980,9 +974,9 @@ isProjectFile snap =
   path => isSome (hmGet path own)
 
 -- Selects the profile every check of the project at [root] runs under.
-projectProfile : Toolchain -> String -> <IO> Option String
+projectProfile : PreludeInputs -> String -> <IO> Option String
 projectProfile toolchain root =
-  match carryManifestProfile toolchain.tcStdlibDir "\{root}/main.mdk"
+  match carryManifestProfile toolchain.pnStdlibDir "\{root}/main.mdk"
     Ok () => map profileName !selectedProfile
     -- the load reports the manifest
     Err _ => None
@@ -1062,7 +1056,7 @@ isResolveError (d@(Diag _ code _ _ _ _ _)) =
 
 -- What a check of [entry] finds in every file it reads.  [extra] is a file the snapshot
 -- does not hold, with its text.
-checkEntry : Toolchain ->
+checkEntry : PreludeInputs ->
   Snapshot ->
   Ref (OrdMap (List Decl)) ->
   Option (String, String) ->
@@ -1070,7 +1064,7 @@ checkEntry : Toolchain ->
   String ->
   <IO> Checked
 checkEntry toolchain snap parses extra textAt entry =
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   let roots = targetSearchRoots stdlibDir entry
   let read path = match extra
     Some (held, text) if held == path => Some text
@@ -1082,7 +1076,7 @@ checkEntry toolchain snap parses extra textAt entry =
       driveInputsFor !selectedProfile flat names,
       omEmpty,
     )
-  let load = { freshLoad read entry roots toolchain.tcRuntimeSrc toolchain.tcCoreSrc |
+  let load = { freshLoad read entry roots toolchain.pnRuntimeSrc toolchain.pnCoreSrc |
     plParseCache = parses,
     plFacts = Some owned,
   }
@@ -1091,12 +1085,7 @@ checkEntry toolchain snap parses extra textAt entry =
       (stdlibExportsReader roots)
       (checkQuery load stdlibDir)
   let judged =
-    withTargetRefusal
-      toolchain.tcRuntimeSrc
-      toolchain.tcCoreSrc
-      entry
-      analysis.paDrive
-      analysis.paDiags
+    withTargetRefusal toolchain entry analysis.paDrive analysis.paDiags
   let found =
     map
       ((path, diags) => (optionOr path (pathInSnapshot snap path), diags))

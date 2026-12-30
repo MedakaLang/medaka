@@ -249,8 +249,7 @@ singleFileGate prelude target =
       })
   let judged =
     withTargetRefusal
-      prelude.inputs.pnRuntimeSrc
-      prelude.inputs.pnCoreSrc
+      prelude.inputs
       target.path
       (map snd front.foDriven)
       front.foDiags
@@ -512,8 +511,7 @@ gatedDrive request scope sources mods written drive =
       }
   let judged =
     withTargetRefusal
-      inputs.pnRuntimeSrc
-      inputs.pnCoreSrc
+      inputs
       path
       (map
         (_ => checkDriveOf owned mods written front.foReport front.foOutputs)

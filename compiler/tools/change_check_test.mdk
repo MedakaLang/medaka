@@ -15,24 +15,23 @@ import test.{
 import tools.agent_symbols.{
   newSession, openSnapshot, pathInSnapshot, sourceText
 }
+import driver.interface_files.{PreludeInputs, shippedInputs}
 import tools.change_check.{
-  ChangeCheck(..), Entry(..), Joint(..), ScopeCheck(..), Toolchain(..),
-  checkAfterFirst, checkChange, checkScope, declaresMain, entriesIn, graphOf,
-  jointOf, spellingOf
+  ChangeCheck(..), Entry(..), Joint(..), ScopeCheck(..), checkAfterFirst,
+  checkChange, checkScope, declaresMain, entriesIn, graphOf, jointOf, spellingOf
 }
 import tools.diagnostic_delta.{Delta(..), Finding(..), mistakes}
 import tools.mcp_edits_test.{writeIn}
 import tools.text_edits.{editFile}
 
 export
-toolchain : Unit -> <IO> Toolchain
+toolchain : Unit -> <IO> PreludeInputs
 toolchain _ =
   let stdlibDir = canonicalOrSelf "stdlib"
-  Toolchain {
-    tcStdlibDir = stdlibDir,
-    tcRuntimeSrc = resultOr "" (readFile "\{stdlibDir}/runtime.mdk"),
-    tcCoreSrc = resultOr "" (readFile "\{stdlibDir}/core.mdk"),
-  }
+  shippedInputs
+    stdlibDir
+    (resultOr "" (readFile "\{stdlibDir}/runtime.mdk"))
+    (resultOr "" (readFile "\{stdlibDir}/core.mdk"))
 
 -- `lib` has three tests and two programs.  One test is wrong, one holds a program as a
 -- text, and what `shown` gives cannot be shown, which only a check of `shown` as a
@@ -75,7 +74,7 @@ inFiles given body =
 scopeOf : String -> Bool -> <IO> ScopeCheck
 scopeOf dir mayStart =
   let tc = toolchain ()
-  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/lib.mdk"
+  let snap = openSnapshot (newSession ()) tc.pnStdlibDir "\{dir}/lib.mdk"
   checkScope tc snap 100000 (_ => mayStart) ["\{dir}/lib.mdk"]
 
 -- `file: message` of each error found, sorted, the files by their names.
@@ -185,8 +184,8 @@ test "an entry whose files read others beside it than below the project is left 
   homes
   (dir =>
     let tc = toolchain ()
-    let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/shared.mdk"
-    let graph = graphOf tc.tcStdlibDir snap
+    let snap = openSnapshot (newSession ()) tc.pnStdlibDir "\{dir}/shared.mdk"
+    let graph = graphOf tc.pnStdlibDir snap
     let entries = entriesIn graph (_ => False) ["\{dir}/shared.mdk"]
     let members = match jointOf snap graph 100000 entries
       Some joint => sort (map (e => nameOf e.enPath) joint.jnMembers)
@@ -220,7 +219,7 @@ test "a path spells a module when each part of it is a name" =
 changed : String -> String -> String -> Int -> <IO> Option ChangeCheck
 changed dir file text limit =
   let tc = toolchain ()
-  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/\{file}"
+  let snap = openSnapshot (newSession ()) tc.pnStdlibDir "\{dir}/\{file}"
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path
@@ -273,7 +272,7 @@ test "another type breaks every file that uses the name, not the ones that do no
 changedAfterFirst : String -> String -> String -> <IO> Option ChangeCheck
 changedAfterFirst dir file text =
   let tc = toolchain ()
-  let snap = openSnapshot (newSession ()) tc.tcStdlibDir "\{dir}/\{file}"
+  let snap = openSnapshot (newSession ()) tc.pnStdlibDir "\{dir}/\{file}"
   do
     path <- pathInSnapshot snap "\{dir}/\{file}"
     source <- sourceText snap path

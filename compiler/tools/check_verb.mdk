@@ -41,9 +41,7 @@ import tools.target_gate.{checkTargetJson, checkTargetRefusal}
 import args.{
   ArgSpec, Args(..), spec, switch, value, flag, lastValue, withStrictDash
 }
-import frontend.ast.{
-  letBindName, Decl(..), ExternDecl(..), Loc(..), SiblingPair
-}
+import frontend.ast.{letBindName, Decl(..), ExternDecl(..), Loc(..)}
 import frontend.resolve.{moduleTrusted}
 import driver.loader.{
   loadProgramFilesUsing, heldSourceOverride, readTargetE, readKeptTarget,
@@ -58,6 +56,7 @@ import driver.diagnostics.{
 import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
 import driver.diag_report.{renderTripleWarnings}
 import driver.main_shape.{mainShapeWarnings}
+import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
   ppCheckJson
@@ -141,7 +140,7 @@ runCheckChangedCmd since =
   let answer = do
     prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    checkChangedText prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir since
+    checkChangedText prelude since
   match answer
     Err why => dieMsg "medaka check --changed: \{why}"
     Ok (text, hasError) =>
@@ -201,8 +200,6 @@ runCheckCmd argv =
       match readPreludeSources stdlibDir
         Err msg => dieMsg msg
         Ok prelude =>
-          let rsrc = prelude.pnRuntimeSrc
-          let csrc = prelude.pnCoreSrc
           loadCheckPrelude prelude
           let notice =
             noticeOnce (msg => reportStaleLine dieMsg None (Some msg))
@@ -235,10 +232,8 @@ runCheckCmd argv =
               perfOn
               perfT0
               allowInternal
-              rsrc
-              csrc
+              prelude
               target
-              stdlibDir
           else match readKeptTarget "check" target
             Err msg => dieMsg msg
             -- Load with parseLocated (real ELoc spans), mirroring `run`
@@ -359,7 +354,7 @@ runCheckCmd argv =
                   planned
                   (loadProgramFilesUsing headsParser held target roots)
               let frontOf checked =
-                planFront checked allowInternal roots rsrc csrc target
+                planFront checked allowInternal roots prelude target
               -- Another file is judged as a verb without this one's store judges it.
               let judge path text =
                 if path /= target then
@@ -383,12 +378,12 @@ runCheckCmd argv =
                     (_ => foreignFiles target roots stdlibDir plan.ckLoaded)
                     plan
                     (frontOf checked)
-                    checked.pcInputs
                     typesMode
-                    rsrc
-                    csrc
-                    tsrc
-                    target
+                    CheckEntry {
+                      typed = target,
+                      text = tsrc,
+                      prelude = prelude,
+                    }
                   let perfTCheck = now ()
                   emitPhase perfOn "check" (perfTCheck - perfTLoad) target
                   emitTotal perfOn (perfTCheck - perfT0)
@@ -396,12 +391,6 @@ runCheckCmd argv =
       ePutStrLn
         "usage: medaka check [--json] [--types] [--allow-internal] [--target <profile>] [<file.mdk> | <dir> ...]; --json takes one file.mdk"
       stageExit 1
-
--- Print the report, then take the exit code from the error predicate: 1 on any
--- error, so CI reads `$?`.
-
--- A load error (missing/cyclic import) is reported verbatim, like
--- build/run; exit 1.  No-fixture single-file files never error here.
 
 -- One front-end run (`frontEnd`, driven by `checkFrontDrive`), then the report
 -- by module count: a single loaded module (no non-core imports) ⇒ the
@@ -430,42 +419,33 @@ checkRoute : Bool ->
   (Unit -> <IO> OrdMap Unit) ->
   CheckPlan ->
   FrontOutput CheckDump ->
-  DriveInputs ->
   Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
+  CheckEntry ->
   <IO> Unit
-checkRoute second foreignOf plan front inputs typesMode rsrc csrc tsrc target =
+checkRoute second foreignOf plan front typesMode entry =
   endEditedFirst second
   match plan.ckProgram
     FrontFile (_, file, decls) | FrontNamedFile _ (_, file, decls) =>
-      checkFileReport typesMode rsrc csrc tsrc target file decls front
-    FrontGraph mods modPairs =>
-      checkProjectReport
-        foreignOf
-        rsrc
-        csrc
-        tsrc
-        target
-        inputs.diSibling
-        mods
-        modPairs
-        front
+      checkFileReport typesMode entry file decls front
+    FrontGraph mods _ => checkProjectReport foreignOf entry mods front
 
--- `check`'s single-file report over its front-end run.  `target` is the entry as
--- typed; `file` is the entry as the loader spells it, which a diagnostic names.
+-- The file one check is of: as it was typed, its text, and the prelude it is
+-- checked against.
+data CheckEntry = CheckEntry {
+  typed : String,
+  text : String,
+  prelude : PreludeInputs,
+}
+
+-- `check`'s single-file report over its front-end run.  `file` is the
+-- entry as the loader spells it, which a diagnostic names.
 checkFileReport : Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
+  CheckEntry ->
   String ->
   List Decl ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkFileReport typesMode rsrc csrc tsrc target file decls front =
+checkFileReport typesMode entry file decls front =
   let diags = flatMap snd front.foDiags
   let errs = filter diagIsError diags
   match errs
@@ -488,7 +468,7 @@ checkFileReport typesMode rsrc csrc tsrc target file decls front =
       -- The target check reads the drive that produced the report, so there
       -- is no later elaboration to order the report ahead of.
       let _ = match front.foDriven
-        Some d => checkTargetGate rsrc csrc tsrc target d.cdDrive
+        Some d => checkTargetGate entry d.cdDrive
         None => ()
       putStrLn (displayText report)
       -- #916: a clean single-file check gave no unambiguous success signal —
@@ -500,15 +480,17 @@ checkFileReport typesMode rsrc csrc tsrc target file decls front =
       -- scheme dump above so `--types`/`--json`/dict_semantics's exact-line
       -- scheme assertions are unaffected. `--types` keeps the historical
       -- unadorned full dump (still the byte-identical escape hatch).
-      let _ = if typesMode then () else putStrLn (checkOkLine target filtered)
+      let _ =
+        if typesMode then () else putStrLn (checkOkLine entry.typed filtered)
       -- The main-shape warning reads the raw entry decls alone, so its first
       -- three (ignored) parameters are passed empty.
       let mainWarns = mainShapeWarnings [] [] [] decls
-      emitLocatedWarnings tsrc file (warns ++ mainWarns)
+      emitLocatedWarnings entry.text file (warns ++ mainWarns)
       ()
     _ =>
       emitAbortTotal ()
-      ePutStrLn (joinNl (map (ppDiagCliLines (srcLinesArr tsrc) file) errs))
+      ePutStrLn
+        (joinNl (map (ppDiagCliLines (srcLinesArr entry.text) file) errs))
       stageExit 1
 
 -- `check`'s multi-module report over its front-end run.  RESOLVE-phase errors
@@ -518,67 +500,56 @@ checkFileReport typesMode rsrc csrc tsrc target file decls front =
 -- file, not a single `target` fallback that mislabels every imported-module
 -- error as the entry file.
 checkProjectReport : (Unit -> <IO> OrdMap Unit) ->
-  String ->
-  String ->
-  String ->
-  String ->
-  List SiblingPair ->
+  CheckEntry ->
   List (String, String, List Decl) ->
-  List (String, List Decl) ->
   FrontOutput CheckDump ->
   <IO> Unit
-checkProjectReport foreignOf rsrc csrc tsrc target _sibling mods _modPairs front =
-  match front.foDriven
-    None => dieMsg (ppDiagBuckets front.foDiags)
-    Some dump => match locatedProjectDiags foreignOf front.foDiags
-      -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
-      -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
-      -- across ALL modules — reusing the exact analyzeProject surface `--json`
-      -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
-      -- also dropped every imported-module error's location).  Clean ⇒ the schemes
-      -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
-      -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
-      (Some errText, _, _) =>
-        emitAbortTotal ()
-        ePutStrLn errText
-        stageExit 1
-      (None, projWarns, hiddenCount) =>
-        -- The schemes go to stdout and every warning to stderr, located in its
-        -- own module's file, as the single-file arm does.
-        let report = stripWarningLines (checkModulesReport front.foReport)
-        checkTargetGate rsrc csrc tsrc target dump.cdDrive
-        putStrLn (displayText report)
-        putStrLn (checkOkLine target report)
-        emitWarningLines (flatMap renderTripleWarnings projWarns)
-        -- A clean-looking report must not stand for warnings it left out.
-        emitHiddenDiagNote hiddenCount
-        -- The main-shape warning reads the entry module's raw decls alone, so its
-        -- first three (ignored) parameters are passed empty.
-        let mainWarns = match last (map dropPathTriple mods)
-          Some (_, edecls) => mainShapeWarnings [] [] [] edecls
-          None => []
-        emitLocatedWarnings tsrc target mainWarns
+checkProjectReport foreignOf entry mods front = match front.foDriven
+  None => dieMsg (ppDiagBuckets front.foDiags)
+  Some dump => match locatedProjectDiags foreignOf front.foDiags
+    -- BUGFIX (imported-module diagnostics): when there ARE type errors, render
+    -- the accumulated per-module diagnostics LOCATED (`file:L:C: msg` + caret),
+    -- across ALL modules — reusing the exact analyzeProject surface `--json`
+    -- mirrors — instead of the entry report's loc-free `TYPE ERROR: …` (which
+    -- also dropped every imported-module error's location).  Clean ⇒ the schemes
+    -- dump + main-shape warnings, unchanged.  Errors go to stderr, as the
+    -- single-file arm's do (docs/ops/CLI-CONFORMANCE.md C4).
+    (Some errText, _, _) =>
+      emitAbortTotal ()
+      ePutStrLn errText
+      stageExit 1
+    (None, projWarns, hiddenCount) =>
+      -- The schemes go to stdout and every warning to stderr, located in its
+      -- own module's file, as the single-file arm does.
+      let report = stripWarningLines (checkModulesReport front.foReport)
+      checkTargetGate entry dump.cdDrive
+      putStrLn (displayText report)
+      putStrLn (checkOkLine entry.typed report)
+      emitWarningLines (flatMap renderTripleWarnings projWarns)
+      -- A clean-looking report must not stand for warnings it left out.
+      emitHiddenDiagNote hiddenCount
+      -- The main-shape warning reads the entry module's raw decls alone, so its
+      -- first three (ignored) parameters are passed empty.
+      let mainWarns = match last (map dropPathTriple mods)
+        Some (_, edecls) => mainShapeWarnings [] [] [] edecls
+        None => []
+      emitLocatedWarnings entry.text entry.typed mainWarns
 
 -- ── main shape ──────────────────────────────────────────────────────────────
 -- `check`'s warning (`mainShapeWarnings`) and `run`/`build`'s refusal
--- (`mainEntryError`) live in `compiler/driver/diagnostics.mdk`, beside the
+-- (`mainEntryError`) live in `compiler/driver/main_shape.mdk`, beside the
 -- section comment that states which verb reports which shape.
 
 -- ── the target check ────────────────────────────────────────────────────────
 -- `check`'s refusal of a program its typecheck accepted, when a profile is
 -- selected: the refusal is the verdict, so it replaces the clean report.
-checkTargetGate : String ->
-  String ->
-  String ->
-  String ->
-  CheckDrive ->
-  <IO> Unit
-checkTargetGate rsrc csrc tsrc target drive =
-  match checkTargetRefusal rsrc csrc target drive.cdPaths drive
+checkTargetGate : CheckEntry -> CheckDrive -> <IO> Unit
+checkTargetGate entry drive =
+  match checkTargetRefusal entry.prelude entry.typed drive.cdPaths drive
     [] => ()
     ds =>
       emitAbortTotal ()
-      ePutStrLn (joinNl (map (ppTargetDiag target tsrc) ds))
+      ePutStrLn (joinNl (map (ppTargetDiag entry.typed entry.text) ds))
       stageExit 1
 
 -- ── check --json ───────────────────────────────────────────────────────────
@@ -595,27 +566,25 @@ checkTargetGate rsrc csrc tsrc target drive =
 -- attributed to that module.
 -- Output: {"files":[{"file":<path>,"diagnostics":[...]}]}
 -- Exits 1 if any error diagnostic; 0 otherwise.
--- The whole routing (parse-error / load-error / single / multi module) now lives
--- in `checkJsonFile` (driver.diagnostics), shared with the `medaka mcp`
+-- The routing (parse error, load error, one module, several) is
+-- `checkJsonFileParts` (driver/check_json.mdk), shared with the `medaka mcp`
 -- medaka_check tool.  This driver prints the JSON and gates the exit code, and
 -- on a clean program folds in the selected profile's refusal (`checkTargetJson`).
 -- `target` is `readFile`'d FIRST (mirrors the medaka_check MCP handler,
 -- `runCheckTool` in tools/mcp.mdk) so a nonexistent/unreadable path reports a
--- file-not-found diagnostic instead of falling into `checkJsonFile`'s import
+-- file-not-found diagnostic instead of falling into `checkJsonFileParts`'s import
 -- loader, which otherwise misreports it as an unknown-module R-MODULE-LOAD
--- diagnostic (`checkJsonFile` reads the path itself via `readFileSafe`, which
+-- diagnostic (`checkJsonFileParts` reads the path itself via `readFileSafe`, which
 -- swallows the error as `""`). The text read here is the text checked: the
 -- load and the rendering take it through `cfRead`, so the target is read once.
 runCheckJsonCmd : CheckFiles ->
   Bool ->
   Float ->
   Bool ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   <IO> Unit
-runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
+runCheckJsonCmd files perfOn perfT0 allowInternal prelude target =
   match readTargetE target
     Err e =>
       emitAbortTotal ()
@@ -624,12 +593,12 @@ runCheckJsonCmd files perfOn perfT0 allowInternal rsrc csrc target stdlibDir =
     Ok tsrc =>
       let held = { files | cfRead = heldSourceOverride target tsrc }
       let (cj, hasErr, drive) =
-        checkJsonFileParts held allowInternal rsrc csrc target stdlibDir
+        checkJsonFileParts held allowInternal prelude target
       let refused =
         if hasErr then
           None
         else
-          checkTargetJson checkTargetRefusal rsrc csrc target stdlibDir cj drive
+          checkTargetJson checkTargetRefusal prelude target cj drive
       -- `checkJsonFileParts` loads and checks in one call, so this arm has no
       -- load row to time: its one `check` row covers the whole JSON check, and
       -- stdout keeps the envelope alone.

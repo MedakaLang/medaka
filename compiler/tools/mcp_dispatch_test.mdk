@@ -19,6 +19,7 @@ import test_process.{boundedVerbSeconds, medakaBin, medakaRoot, withScratchDir}
 import tools.agent_explain.{
   Answer(..), Finding(..), Observation(..), Place(..), explainAt
 }
+import driver.interface_files.{shippedInputs}
 import tools.mcp_dispatch.{
   Checked(..), Declared(..), Tok(..), check, declarationsOf, explainReply,
   refusedLines, tokensOf
@@ -167,9 +168,7 @@ ask dir file line token col = do
   runtime <- mapErr debug (readFile "\{stdlib}/runtime.mdk")
   core <- mapErr debug (readFile "\{stdlib}/core.mdk")
   explainReply
-    runtime
-    core
-    stdlib
+    (shippedInputs stdlib runtime core)
     (JObject
       (arrayFromList
         ([
@@ -705,7 +704,7 @@ misplaced file = do
     readFile file,
   )
     (Ok runtime, Ok core, Ok src) =>
-      let observed = (check runtime core stdlib file).ckObserved
+      let observed = (check (shippedInputs stdlib runtime core) file).ckObserved
       let index = indexSource src
       let toks =
         fromList
@@ -1101,9 +1100,7 @@ wholeFile dir file = do
   runtime <- mapErr debug (readFile "\{stdlib}/runtime.mdk")
   core <- mapErr debug (readFile "\{stdlib}/core.mdk")
   explainReply
-    runtime
-    core
-    stdlib
+    (shippedInputs stdlib runtime core)
     (JObject (arrayFromList [("file", JString (Path.join dir file))]))
 
 test "the table of a program with errors says it has them, and not that the typechecker decided" = withScratchDir

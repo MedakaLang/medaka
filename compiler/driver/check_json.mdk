@@ -1,6 +1,7 @@
 -- compiler/driver/check_json.mdk — `check` as a JSON report, from a file or from a text, for
 -- `medaka check --json` and the MCP server.
 
+import driver.interface_files.{PreludeInputs(..)}
 import driver.stage_diags.{overrideDiag}
 import driver.diagnostics.{
   CheckDrive(..), ChainSteps(..), keyedLoad, checkDriveReport, noStoredModules,
@@ -73,26 +74,6 @@ cjSingleParts target src decls diags =
   let mainWarns = if hasErr then [] else mainShapeWarnings [] [] [] decls
   (CjParts target [(target, src, diags ++ mainWarns)], hasErr)
 
--- File check → JSON.  Reads `target`, loads its graph once, then routes exactly
--- like runCheckJsonCmd: load failure → the entry's parse error if it has one, else
--- the loader's diag (bad import → R-MODULE-LOAD with the import span +
--- available-modules hint); otherwise one `frontEnd` run over the loaded program
--- (honouring the owning-root trust signal), enveloped per module count.
--- `stdlibDir` is the <root>/stdlib dir; roots are derived from the target's
--- directory + stdlibDir.
-export
-checkJsonFile : CheckFiles ->
-  Bool ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> (String, Bool)
-checkJsonFile files allowInternal rsrc csrc target stdlibDir =
-  let (cj, hasErr, _) =
-    checkJsonFileParts files allowInternal rsrc csrc target stdlibDir
-  (ppCheckJson cj, hasErr)
-
 -- The parser receives each module's path and exact source. Only a successful
 -- load hands the graph and its stdlib ownership to the interface reader.
 -- [cfSeed] answers which modules a fresh interface file serves; [cfHeads] hands
@@ -125,28 +106,25 @@ sourceCheckFiles = CheckFiles {
 export
 checkJsonFileParts : CheckFiles ->
   Bool ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   <IO> (CheckJson, Bool, Option CheckDrive)
-checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
+checkJsonFileParts files allowInternal prelude target =
+  let stdlibDir = prelude.pnStdlibDir
   let src = match files.cfRead target
     Some held => held
     None => readFileSafe target
   let roots = targetSearchRoots stdlibDir target
   match loadProgramFilesUsing files.cfParse files.cfRead target roots
     Err le =>
-      let judge = judgeFile files allowInternal (rsrc, csrc) stdlibDir
+      let judge = judgeFile files allowInternal prelude
       (cjLoadFailure judge target src stdlibDir le, True, None)
     Ok (modsWithPath, notes) =>
       let front = checkedFront
         files
         allowInternal
-        rsrc
-        csrc
+        prelude
         target
-        stdlibDir
         modsWithPath
         (served headed => DriveUnblockedServed (chainKeyOf
           target
@@ -167,11 +145,11 @@ checkJsonFileParts files allowInternal rsrc csrc target stdlibDir =
       (cjWithOverrideNotes notes cj, hasErr, front.foDriven)
 
 -- What the check of [files] says of a text in the place of a file (`TextJudge`).  A
--- text whose names do not all resolve is not driven.  The sources are those of the
--- `runtime` and `core` modules.
+-- text whose names do not all resolve is not driven.
 export
-judgeFile : CheckFiles -> Bool -> (String, String) -> String -> TextJudge
-judgeFile files allowInternal (runtimeSrc, coreSrc) stdlibDir target text =
+judgeFile : CheckFiles -> Bool -> PreludeInputs -> TextJudge
+judgeFile files allowInternal prelude target text =
+  let stdlibDir = prelude.pnStdlibDir
   let read path = if path == target then Some text else files.cfRead path
   match (loadProgramFilesUsing
     files.cfParse
@@ -183,10 +161,8 @@ judgeFile files allowInternal (runtimeSrc, coreSrc) stdlibDir target text =
       let front = checkedFront
         files
         allowInternal
-        runtimeSrc
-        coreSrc
+        prelude
         target
-        stdlibDir
         modsWithPath
         (served _ => CheckServedLibraries served noStoredModules)
       option [] (entry => entryBucket entry front.foDiags) (last modsWithPath)
@@ -212,14 +188,13 @@ entryBucket (_, path, _) buckets = optionOr [] (lookupAssoc path buckets)
 -- as their heads.
 checkedFront : CheckFiles ->
   Bool ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   List LoadedDecls ->
   (ServedLibraries -> Bool -> FrontPolicy) ->
   <IO> FrontOutput CheckDrive
-checkedFront files allowInternal rsrc csrc target stdlibDir modsWithPath policyOf =
+checkedFront files allowInternal prelude target modsWithPath policyOf =
+  let stdlibDir = prelude.pnStdlibDir
   let roots = targetSearchRoots stdlibDir target
   let mods = map dropPathTriple modsWithPath
   -- #1362: one trust set guards every module count, as on human `check`.
@@ -242,8 +217,8 @@ checkedFront files allowInternal rsrc csrc target stdlibDir modsWithPath policyO
     fiAllowInternal = allowInternal,
     fiTrusted = trusted,
     fiClasses = classes,
-    fiRuntimeSrc = rsrc,
-    fiCoreSrc = csrc,
+    fiRuntimeSrc = prelude.pnRuntimeSrc,
+    fiCoreSrc = prelude.pnCoreSrc,
     fiPolicy = policyOf served (isSome headed),
     fiProgram = frontProgramOf loaded unmemoed,
   }
@@ -253,16 +228,17 @@ checkedFront files allowInternal rsrc csrc target stdlibDir modsWithPath policyO
 -- the working directory is unknown and no manifest is read.  The answer keeps
 -- `textEntry` as its `file`.
 export
-checkJsonText : String -> String -> String -> String -> <IO> (CheckJson, Bool)
-checkJsonText stdlibDir rsrc csrc src =
+checkJsonText : PreludeInputs -> String -> <IO> (CheckJson, Bool)
+checkJsonText prelude src =
+  let stdlibDir = prelude.pnStdlibDir
   let load =
     freshLoad
       (path => if path == textEntry then Some src else None)
       textEntry
       -- Never `[]`: a load with no root would read `./medaka.toml`.
       [stdlibDir]
-      rsrc
-      csrc
+      prelude.pnRuntimeSrc
+      prelude.pnCoreSrc
   let (loaded, analysis) =
     keyedLoad (stdlibExportsReader [stdlibDir]) (checkQuery load stdlibDir)
   match loaded.jlResult

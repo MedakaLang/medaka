@@ -29,12 +29,13 @@ import driver.diagnostics.{
 import driver.stdlib_exports.{noStdlibExports, stdlibExportsReader}
 import driver.stage_diags.{
   diagOfCarried, deriveErrToDiag, guardWarnToDiag, preludeShadowWarnToDiag,
-  diagOfTypeError, resDiagText, resErrorHelpFix, diagOfResError
+  diagOfTypeError, diagOfResError
 }
 import driver.diag_text.{ppDiagCliSrc}
 import driver.diag_json.{cjFileEntry, cjDiagnostic}
 import driver.diag_report.{projectWarnings}
 import driver.main_shape.{mainArityWarning}
+import driver.interface_files.{shippedInputs}
 import driver.pass_cache.{foldSlot, keptEntry, resolveSlot}
 import driver.check_json.{
   checkJsonFileParts, sourceCheckFiles, ppCheckJson, checkJsonText
@@ -51,10 +52,7 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
-import driver.loader.{
-  loadProgramFilesLocatedCachedSourcesE, heldSourceOverride, availableModuleIds,
-  moduleFileOf
-}
+import driver.loader.{loadProgramFilesLocatedCachedSourcesE, heldSourceOverride}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{currentModuleInterfaces}
@@ -1540,10 +1538,8 @@ siblingFixture file =
         checkJsonFileParts
           sourceCheckFiles
           False
-          rsrc
-          csrc
+          (shippedInputs "stdlib" rsrc csrc)
           "test/sibling_view_fixtures/\{file}"
-          "stdlib"
       FixtureVerdict {
         fvRejected = rejected,
         fvCodes = sort (jsonCodes (ppCheckJson cj)),
@@ -1803,7 +1799,11 @@ siblingMessages target = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
     let (cj, _, _) =
-      checkJsonFileParts sourceCheckFiles False rsrc csrc target "stdlib"
+      checkJsonFileParts
+        sourceCheckFiles
+        False
+        (shippedInputs "stdlib" rsrc csrc)
+        target
     ppCheckJson cj)
 
 test "a name private to the subject is not reported as a public ambiguity" =
@@ -1827,7 +1827,8 @@ heldMessages target held = withPreludeOr
   "the prelude pair could not be read"
   (rsrc csrc =>
     let files = { sourceCheckFiles | cfRead = heldSourceOverride target held }
-    let (cj, _, _) = checkJsonFileParts files False rsrc csrc target "stdlib"
+    let (cj, _, _) =
+      checkJsonFileParts files False (shippedInputs "stdlib" rsrc csrc) target
     ppCheckJson cj)
 
 test "a check whose caller read the target checks that text and does not read the file again" = withScratchDir
@@ -2377,7 +2378,7 @@ test "the project analysis hands back no graph a resolve rejected" =
 -- The answer `checkJsonText` gives for [src], over the stdlib at `stdlib`.
 textAnswer : String -> String -> String -> <IO> (String, Bool)
 textAnswer rsrc csrc src =
-  let (cj, hasErr) = checkJsonText "stdlib" rsrc csrc src
+  let (cj, hasErr) = checkJsonText (shippedInputs "stdlib" rsrc csrc) src
   (ppCheckJson cj, hasErr)
 
 textRows : String -> String -> <IO> Expectation

@@ -25,7 +25,8 @@ import tools.agent_symbols.{
   Coverage(..), Session, Snapshot, coverageOf, isCurrent, snapshotRoot,
   sourceText
 }
-import tools.change_check.{ChangeCheck(..), Toolchain(..)}
+import tools.change_check.{ChangeCheck(..)}
+import driver.interface_files.{PreludeInputs(..)}
 import tools.diagnostic_delta.{Delta(..), Finding(..), Unclear(..), mistakes}
 import tools.fmt.{formatSourceChecked, formattedParseFault}
 import tools.lsp_positions.{jRangeOfLoc}
@@ -435,9 +436,9 @@ limitOf args = max 1 (optionOr defaultLimit (intField "limit" args))
 -- ── medaka_rename ────────────────────────────────────────────────────────────
 
 export
-renameReply : Session -> Toolchain -> Json -> <IO> ToolReply
+renameReply : Session -> PreludeInputs -> Json -> <IO> ToolReply
 renameReply session toolchain args =
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   match (
     textField "newName" args,
     targetOfCall "medaka_rename" session stdlibDir args,

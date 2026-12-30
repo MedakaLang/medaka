@@ -56,8 +56,7 @@ import json.{
   asArray,
 }
 import driver.interface_files.{
-  PreludeInputs(..), FactReceipt, shippedInputs, stdlibModuleParser,
-  seedSessionFacts
+  PreludeInputs(..), FactReceipt, stdlibModuleParser, seedSessionFacts
 }
 import driver.diagnostics.{
   Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
@@ -106,7 +105,6 @@ import support.source_index.{
 }
 import tools.lsp_positions.{jRangeOfLoc, locToLspRange, lspPositionToOffset}
 import tools.lsp_rename.{documentEdit, renamable, renameEdits}
-import tools.change_check.{Toolchain(..)}
 import tools.text_edits.{FileEdit(..)}
 import driver.profile_select.{carryManifestProfileIn}
 import frontend.parser.{
@@ -467,11 +465,11 @@ documentSymbols src = strictDocumentSymbols src
 -- uses `parseLocatedResult`).  Prelude sources go through the S-1 memoized
 -- `parsePrelude` (the cheap unlocated entry, cached) and are parsed FIRST, so
 -- the live loc-state at typecheck time is this buffer's.
-docEnv : String -> String -> String -> List Decl -> HoverEnv
-docEnv runtimeSrc coreSrc docId userRaw =
+docEnv : PreludeInputs -> String -> List Decl -> HoverEnv
+docEnv prelude docId userRaw =
   -- Hover, completion and inlay hints report no faults, so the env is built
   -- with the internal-extern guard off whatever the buffer's file is trusted for.
-  let walk = internalFrontWalk [] runtimeSrc coreSrc
+  let walk = internalFrontWalk [] prelude.pnRuntimeSrc prelude.pnCoreSrc
   let resolved =
     resolveFile walk (fileDriveName docId) (desugarStamped docId "" userRaw)
   reportEnv
@@ -489,23 +487,19 @@ reportEnv docId report =
 -- `docEnv` answered from what the buffer's last publish kept, when that
 -- publish analyzed exactly `src`; otherwise a fresh drive over its declarations
 -- `decls`.
-docEnvFor : String ->
-  String ->
-  String ->
+docEnvFor : PreludeInputs ->
   String ->
   String ->
   List Decl ->
   Docs ->
   <IO> HoverEnv
-docEnvFor runtimeSrc coreSrc stdlibDir uri src decls docs =
-  match docsKept uri docs
-    Some (KeptOne keptSrc env) if keptSrc == src => env
-    _ =>
-      docEnv
-        runtimeSrc
-        coreSrc
-        (documentId stdlibDir (placementOf stdlibDir uri))
-        decls
+docEnvFor prelude uri src decls docs = match docsKept uri docs
+  Some (KeptOne keptSrc env) if keptSrc == src => env
+  _ =>
+    docEnv
+      prelude
+      (documentId prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri))
+      decls
 
 -- The module id of a document analysed alone: the prelude's for the prelude's own
 -- file, and none for any other.
@@ -554,15 +548,13 @@ lookupSchemeL name ((n, s) :: rest)
 -- A Markdown text: the name with its type, a top-level binding's or a local's, in a
 -- `medaka` block, and then the documentation of its declaration.  A name with no scheme,
 -- such as a type or a field, shows the source that declares it.
-hoverFor : String ->
-  String ->
-  String ->
+hoverFor : PreludeInputs ->
   String ->
   String ->
   Json ->
   Docs ->
   <IO> (Json, Docs)
-hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
+hoverFor prelude uri src params docs =
   let asked = do
     cursor <- sourceCursor src params
     writtenNameAt (placedCode src) cursor
@@ -571,7 +563,7 @@ hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
     Some name =>
       let prepared = docsPrepare uri docs
       let scopes = scopesOf (docsParsed uri src prepared)
-      let env = hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+      let env = hoverEnvFor prelude uri src docs
       let typedAs spelled = do
         known <- env
         hit <- hoverSchemeAt scopes known spelled
@@ -580,8 +572,7 @@ hoverFor runtimeSrc coreSrc stdlibDir uri src params docs =
         Some (LocalHit _, shown) =>
           (jHover "\{name.wnText} : \{shown}" "", prepared)
         typed =>
-          let about =
-            map fst (askedOf runtimeSrc coreSrc stdlibDir params prepared)
+          let about = map fst (askedOf prelude params prepared)
           let declared = andThen about (describedAt docsAbove)
           -- `name` of `import m.{name as f}` is in scope as `f` alone
           let aliased = do
@@ -625,52 +616,38 @@ jHover code doc =
 -- not in scope — the caller maps that to a clean "no symbol" result, never a
 -- crash.
 export
-typeAtPoint : String ->
-  String ->
-  String ->
+typeAtPoint : PreludeInputs ->
   String ->
   String ->
   Int ->
   Int ->
   <IO> Option String
-typeAtPoint runtimeSrc coreSrc stdlibDir filePath src line col =
-  match typeAtPoints runtimeSrc coreSrc stdlibDir filePath src line [col]
+typeAtPoint prelude filePath src line col =
+  match typeAtPoints prelude filePath src line [col]
     [answer] => answer
     _ => None
 
 -- `typeAtPoint` at each of `cols` on `line`, all answered from ONE env: the
 -- env is built once, and only when some column is on an identifier.
 export
-typeAtPoints : String ->
-  String ->
-  String ->
+typeAtPoints : PreludeInputs ->
   String ->
   String ->
   Int ->
   List Int ->
   <IO> List (Option String)
-typeAtPoints runtimeSrc coreSrc stdlibDir filePath src line cols =
-  typeAtPointsWithIndex
-    (indexSource src)
-    runtimeSrc
-    coreSrc
-    stdlibDir
-    filePath
-    src
-    line
-    cols
+typeAtPoints prelude filePath src line cols =
+  typeAtPointsWithIndex (indexSource src) prelude filePath src line cols
 
 export
 typeAtPointsWithIndex : SourceIndex ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   String ->
   Int ->
   List Int ->
   <IO> List (Option String)
-typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols =
+typeAtPointsWithIndex index prelude filePath src line cols =
   let tokens = placedCode src
   let names =
     map
@@ -686,7 +663,7 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
     -- relative one names a host.
     let key = mcpDocumentKey filePath
     let docs = docsPut key src emptyDocs
-    match hoverEnvFor runtimeSrc coreSrc stdlibDir key src docs
+    match hoverEnvFor prelude key src docs
       None => map (_ => None) cols
       Some env =>
         let scopes = scopesOf (parseWithPositionsOpt src)
@@ -705,18 +682,11 @@ typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir filePath src line cols 
 -- own schemes plus its locals and import-scoped seed), so imported names resolve.
 -- A single-file buffer keeps the fast `docEnv` path (core + runtime + this buffer
 -- only).
-hoverEnvFor : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Docs ->
-  <IO> Option HoverEnv
-hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match bufferDecls src
+hoverEnvFor : PreludeInputs -> String -> String -> Docs -> <IO> Option HoverEnv
+hoverEnvFor prelude uri src docs = match bufferDecls src
   Err _ => None
-  Ok decls if anyImport decls =>
-    projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs
-  Ok decls => Some (docEnvFor runtimeSrc coreSrc stdlibDir uri src decls docs)
+  Ok decls if anyImport decls => projectEntryEnv prelude uri src docs
+  Ok decls => Some (docEnvFor prelude uri src decls docs)
 
 -- Load the import graph rooted at this buffer (same loader, cache and disk
 -- fallback as `projectAnalysis`) and return the ENTRY module's own
@@ -724,24 +694,23 @@ hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match bufferDecls src
 -- imported names) from the drive's `PartialAnalysis`.  The analysis the
 -- buffer's last publish kept answers when that publish read `src` and the
 -- graph this load read; otherwise the load is driven.
-projectEntryEnv : String ->
-  String ->
-  String ->
+projectEntryEnv : PreludeInputs ->
   String ->
   String ->
   Docs ->
   <IO> Option HoverEnv
-projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs =
+projectEntryEnv prelude uri src docs =
   let load =
     editorProjectLoad
-      (shippedInputs stdlibDir runtimeSrc coreSrc)
-      (placementOf stdlibDir uri)
+      prelude
+      (placementOf prelude.pnStdlibDir uri)
       (openNamesOf uri docs)
       docs
   map
     (pa => hoverEnvOf (publishedEntrySchemes pa.paSchemes) [] pa)
     (projectEntryAnalysisOr
-      (stdlibExportsReader (placedRoots stdlibDir (placementOf stdlibDir uri)))
+      (stdlibExportsReader
+        (placedRoots prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)))
       (keptGraph uri src docs)
       load)
 
@@ -943,20 +912,20 @@ ppHoverScheme scope (LocalHit p) = ppPubScheme (pubSchemeIn scope p)
 ppHoverScheme scope (SeedHit p) = ppPubScheme (pubSchemeIn scope p)
 
 -- Build the Hover { contents: MarkupContent{ kind:"markdown", value } } object.
-handleHover : String -> String -> String -> Json -> Json -> Docs -> <IO> Docs
-handleHover runtimeSrc coreSrc stdlibDir idJson params docs =
+handleHover : PreludeInputs -> Json -> Json -> Docs -> <IO> Docs
+handleHover prelude idJson params docs =
   let (result, updated) = match requestUri params
     None => (JNull, docs)
     Some uri => match docsGet uri docs
       None => (JNull, docs)
       Some src =>
-        selectProfileOf (placementOf stdlibDir uri)
+        selectProfileOf (placementOf prelude.pnStdlibDir uri)
         let text = repairedSource src
         if text == src then
-          hoverFor runtimeSrc coreSrc stdlibDir uri src params docs
+          hoverFor prelude uri src params docs
         else
           let answer = readAs uri text docs (held docs2 =>
-            fst (hoverFor runtimeSrc coreSrc stdlibDir uri held params docs2))
+            fst (hoverFor prelude uri held params docs2))
           (answer, docs)
   writeMessage (responseMsg idJson result)
   updated
@@ -1037,15 +1006,8 @@ plainOffers kind = map (n => Offer n kind None)
 -- What is offered where the cursor is: the names of the kind that stands there and that
 -- the place sees.  The declarations of the buffer that do not parse are left out of
 -- what is read, so an unfinished one costs no other its names.
-completionFor : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  Docs ->
-  <IO> Json
-completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
+completionFor : PreludeInputs -> String -> String -> Json -> Docs -> <IO> Json
+completionFor prelude uri src params docs =
   match lspPositionToOffset (indexSource src) (fieldOr "position" params)
     None => JNull
     -- the second `.` of a range asks for nothing
@@ -1053,8 +1015,7 @@ completionFor runtimeSrc coreSrc stdlibDir uri src params docs =
       && stringSlice (max 0 (offset - 2)) offset src == ".." => jArray []
     Some offset =>
       let site = completionSiteAt src offset
-      let (scope, offers) =
-        offersFor runtimeSrc coreSrc stdlibDir uri src site docs
+      let (scope, offers) = offersFor prelude uri src site docs
       jArray (filterCompletions scope site.stPrefix offers)
 
 -- Whether an editor asks by itself, because [char] was typed.
@@ -1063,22 +1024,20 @@ isTyped char params =
   andThen (get "context" params) (fieldStr "triggerCharacter") == Some char
 
 -- The offers at [site] of the buffer [src], with the scope their types are shown in.
-offersFor : String ->
-  String ->
-  String ->
+offersFor : PreludeInputs ->
   String ->
   String ->
   CompletionSite ->
   Docs ->
   <IO> (TypeScope, List Offer)
-offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
-  let (document, _) = projectDocument stdlibDir uri src docs
+offersFor prelude uri src site docs =
+  let (document, _) = projectDocument prelude.pnStdlibDir uri src docs
   let session = (editorCache docs).ecSymbols
   -- the text to check when the last check did not read the source
   let checked text = signaturesBut (fst site.stAt) (repairedSource text)
   let whole = if isChecked uri src docs then src else checked site.stText
-  let envOf _ = readAs uri whole docs (text held =>
-    completionEnvFor runtimeSrc coreSrc stdlibDir uri text held)
+  let envOf _ =
+    readAs uri whole docs (text held => completionEnvFor prelude uri text held)
   let fieldsOf record =
     plainOffers kindField (recordFields session document record)
   match site.stWanted
@@ -1087,14 +1046,16 @@ offersFor runtimeSrc coreSrc stdlibDir uri src site docs =
       let offer (name, kind) = Offer name (memberKind kind) None
       -- the import may be one that nothing else makes, so it has to be read whole
       let (asked, _) =
-        projectDocument stdlibDir uri site.stText (docsPut uri site.stText docs)
+        projectDocument
+          prelude.pnStdlibDir
+          uri
+          site.stText
+          (docsPut uri site.stText docs)
       (anyScope, map offer (moduleMembers session asked spelling))
     LabelOf constructor => (anyScope, fieldsOf (Written constructor))
     FieldOf receiver =>
       let record = andThen (receiverText site receiver) (text =>
-        boundRecords runtimeSrc coreSrc stdlibDir uri docs (checked text) [
-            receivedValue 0,
-          ]
+        boundRecords prelude uri docs (checked text) [receivedValue 0]
           |> head
           |> option None snd)
       (anyScope, option [] fieldsOf record)
@@ -1177,15 +1138,12 @@ qualifiedOffers q = filterMap ((Offer name kind scheme) =>
 -- runtime and its imports.  Of core's names only the exported ones are offered; a
 -- private one's spelling is still offered where the buffer or an import binds it.  A
 -- primitive the buffer may not name is not offered.
-completionEnvFor : String ->
-  String ->
-  String ->
+completionEnvFor : PreludeInputs ->
   String ->
   String ->
   Docs ->
   <IO> Option (HoverEnv, List (String, PubScheme))
-completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match (bufferDecls
-  src)
+completionEnvFor prelude uri src docs = match bufferDecls src
   Err _ => None
   Ok decls if anyImport decls =>
     map
@@ -1193,55 +1151,46 @@ completionEnvFor runtimeSrc coreSrc stdlibDir uri src docs = match (bufferDecls
         env,
         env.heSchemes ++ offered env.heImported (env.hePrelude ++ env.heSeed),
       ))
-      (projectEntryEnv runtimeSrc coreSrc stdlibDir uri src docs)
+      (projectEntryEnv prelude uri src docs)
   Ok decls =>
-    let env = docEnvFor runtimeSrc coreSrc stdlibDir uri src decls docs
+    let env = docEnvFor prelude uri src decls docs
     Some (env, env.heSchemes ++ offered omEmpty (env.hePrelude ++ env.heSeed))
   where
-    trust = placedTrust stdlibDir (placementOf stdlibDir uri)
+    trust =
+      placedTrust prelude.pnStdlibDir (placementOf prelude.pnStdlibDir uri)
     primitives = if trust.etTrusted then [] else internalExterns
     private =
-      omFromNames primitives (corePrivateNames (desugaredPrelude coreSrc))
+      omFromNames
+        primitives
+        (corePrivateNames (desugaredPrelude prelude.pnCoreSrc))
     -- a name that starts with `$` is the compiler's, and no program can write it
     offered imported = filter ((name, _) =>
       not (startsWith "$" name)
         && (omHasKey name imported || not (omHasKey name private)))
 
-handleCompletion : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleCompletion runtimeSrc coreSrc stdlibDir idJson params docs =
+handleCompletion : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleCompletion prelude idJson params docs =
   let result = match requestUri params
     None => JNull
     Some uri => match docsGet uri docs
       None => JNull
       Some src =>
-        selectProfileOf (placementOf stdlibDir uri)
-        completionFor runtimeSrc coreSrc stdlibDir uri src params docs
+        selectProfileOf (placementOf prelude.pnStdlibDir uri)
+        completionFor prelude uri src params docs
   writeMessage (responseMsg idJson result)
 
 -- ── textDocument/signatureHelp ─────────────────────────────────────────────
 -- What the application around the cursor is of, with its type and the parameter the
 -- cursor is at; null where there is none, or its type is not known.
-handleSignatureHelp : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleSignatureHelp runtimeSrc coreSrc stdlibDir idJson params docs =
+handleSignatureHelp : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleSignatureHelp prelude idJson params docs =
   let result = do
     uri <- requestUri params
     src <- docsGet uri docs
     offset <- lspPositionToOffset (indexSource src) (fieldOr "position" params)
     call <- callSiteAt src offset
-    let _ = selectProfileOf (placementOf stdlibDir uri)
-    type' <- calledType runtimeSrc coreSrc stdlibDir uri src offset call docs
+    let _ = selectProfileOf (placementOf prelude.pnStdlibDir uri)
+    type' <- calledType prelude uri src offset call docs
     signatureHelp
       (editorCache docs).ecClient.clOffsets
       (stringSlice call.caFrom call.caTo src)
@@ -1252,16 +1201,14 @@ handleSignatureHelp runtimeSrc coreSrc stdlibDir idJson params docs =
 -- The type of what [call] applies, as hover shows it.  The text the last check read
 -- answers for a name; else the application is replaced by what it applies, bound to a
 -- name, which parses whatever is missing after it.
-calledType : String ->
-  String ->
-  String ->
+calledType : PreludeInputs ->
   String ->
   String ->
   Int ->
   CallSite ->
   Docs ->
   <IO> Option String
-calledType runtimeSrc coreSrc stdlibDir uri src offset call docs = do
+calledType prelude uri src offset call docs = do
   (line, col) <- offsetToSourcePosition (indexSource src) call.caTo
   let isName = isWrittenName (stringSlice call.caFrom call.caTo src)
   (text, moved) <- if isName && isChecked uri src docs then
@@ -1278,8 +1225,7 @@ calledType runtimeSrc coreSrc stdlibDir uri src offset call docs = do
         stringLength (boundReceiver 0 "") - 2,
       ))
       (receiverText (completionSiteAt src offset) applied)
-  env <- readAs uri text docs (held docs2 =>
-    hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2)
+  env <- readAs uri text docs (held docs2 => hoverEnvFor prelude uri held docs2)
   let scopes = scopesOfSource text
   hit <- if isName then
     andThen
@@ -1349,26 +1295,19 @@ identRunLen arr len i0 acc0 = go i0 acc0
 -- unsignatured value bindings present in the env, place one hint each.  The
 -- env is hover's (`hoverEnvFor`), so an import-bearing buffer's hints come
 -- from its project analysis, not from the buffer typechecked alone.
-inlayHints : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Docs ->
-  <IO> List Json
-inlayHints runtimeSrc coreSrc stdlibDir uri src docs =
-  match hoverEnvFor runtimeSrc coreSrc stdlibDir uri src docs
+inlayHints : PreludeInputs -> String -> String -> Docs -> <IO> List Json
+inlayHints prelude uri src docs = match hoverEnvFor prelude uri src docs
+  None => []
+  Some env => match docsParsed uri src docs
     None => []
-    Some env => match docsParsed uri src docs
-      None => []
-      Some (decls, positions) =>
-        inlayZip
-          (indexSource src)
-          (stringToChars src)
-          decls
-          (positionsDecls positions)
-          env.heTypeScope
-          (schemesByName env.heSchemes)
+    Some (decls, positions) =>
+      inlayZip
+        (indexSource src)
+        (stringToChars src)
+        decls
+        (positionsDecls positions)
+        env.heTypeScope
+        (schemesByName env.heSchemes)
 
 -- Each name's first scheme.
 schemesByName : List (String, PubScheme) -> OrdMap PubScheme
@@ -1426,22 +1365,16 @@ jInlayHint line col label = jObject [
   ("paddingLeft", JBool True),
 ]
 
-handleInlayHint : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleInlayHint runtimeSrc coreSrc stdlibDir idJson params docs =
+handleInlayHint : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleInlayHint prelude idJson params docs =
   let result = match requestUri params
     None => JNull
     Some uri => match docsGet uri docs
       None => JNull
       Some src =>
-        selectProfileOf (placementOf stdlibDir uri)
+        selectProfileOf (placementOf prelude.pnStdlibDir uri)
         readAs uri (repairedSource src) docs (text held =>
-          jArray (inlayHints runtimeSrc coreSrc stdlibDir uri text held))
+          jArray (inlayHints prelude uri text held))
   writeMessage (responseMsg idJson result)
 
 -- ── request-position helpers ────────────────────────────────────────────────
@@ -1881,31 +1814,28 @@ initializeResultFor serverVersion = jObject [
 -- the buffer and nothing was driven.  The internal-extern guard is lifted only
 -- for a document `placedTrust` trusts.  A clean buffer that declares a `main`
 -- the selected profile refuses carries the refusal.
-singleDocumentDiagnostics : String ->
-  String ->
-  String ->
+singleDocumentDiagnostics : PreludeInputs ->
   Placement ->
   List Decl ->
   <IO> (List Diag, Option TcReport)
-singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls =
-  let trust = placedTrust stdlibDir placement
+singleDocumentDiagnostics prelude placement decls =
+  let trust = placedTrust prelude.pnStdlibDir placement
   let ofStdlib = match placement
-    OnDisk file _ => stdlibHolds stdlibDir file
+    OnDisk file _ => stdlibHolds prelude.pnStdlibDir file
     NoFile _ => False
   let front =
     fileFront
-      (stdlibExportsReader (placedRoots stdlibDir placement))
-      (documentId stdlibDir placement)
+      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
+      (documentId prelude.pnStdlibDir placement)
       ofStdlib
       trust.etTrusted
       trust.etClass
-      runtimeSrc
-      coreSrc
+      prelude.pnRuntimeSrc
+      prelude.pnCoreSrc
       decls
   let judged =
     withTargetRefusal
-      runtimeSrc
-      coreSrc
+      prelude
       (placedName placement)
       front.foDriven
       front.foDiags
@@ -2039,38 +1969,26 @@ data Analysis =
 -- directory first (user modules shadow stdlib), then MEDAKA_ROOT/stdlib so an
 -- `import json` / other stdlib module resolves (without this, a buffer importing
 -- a stdlib module reports a spurious `UnknownModule`).
-projectAnalysis : String ->
-  String ->
-  String ->
+projectAnalysis : PreludeInputs ->
   Placement ->
   String ->
   String ->
   List (String, String) ->
   Docs ->
   <IO> Analysis
-projectAnalysis runtimeSrc coreSrc stdlibDir placement uri text opens docs =
+projectAnalysis prelude placement uri text opens docs =
   let rootFile = placedName placement
-  let load =
-    editorProjectLoad
-      (shippedInputs stdlibDir runtimeSrc coreSrc)
-      placement
-      opens
-      docs
+  let load = editorProjectLoad prelude placement opens docs
   -- The internal-extern guard is `check`'s without `--allow-internal`: the
   -- stdlib's modules, and the entry project's own when its manifest grants
   -- `allow-internal`, are trusted; a dependency's never.  The single-document
   -- path (`singleDocumentDiagnostics`) judges the same rule on the one file.
   let analysed =
     analyzeProjectKeyedSources
-      (stdlibExportsReader (placedRoots stdlibDir placement))
-      (checkQuery load stdlibDir)
+      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
+      (checkQuery load prelude.pnStdlibDir)
   let judged =
-    withTargetRefusal
-      runtimeSrc
-      coreSrc
-      load.plEntry
-      analysed.saDrive
-      analysed.saDiags
+    withTargetRefusal prelude load.plEntry analysed.saDrive analysed.saDiags
   let named =
     map (b => if fst b == load.plEntry then (rootFile, snd b) else b) judged
   let (project, files) = match placement
@@ -2203,20 +2121,18 @@ selectProfileOf (NoFile _) = selectedProfile := None
 
 -- Analyze a freshly-edited buffer under its project's profile and publish
 -- what changed.
-publishFor : String ->
-  String ->
-  String ->
+publishFor : PreludeInputs ->
   List (String, String) ->
   String ->
   String ->
   Docs ->
   <IO> Docs
-publishFor runtimeSrc coreSrc stdlibDir table uri text docs =
-  let placement = placementOf stdlibDir uri
+publishFor prelude table uri text docs =
+  let placement = placementOf prelude.pnStdlibDir uri
   selectProfileOf placement
   let opens = ownFirst uri table
   let (Analysis judged sources kept) =
-    analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs
+    analyzeDocument prelude placement uri text opens docs
   publishJudged (docsKeep uri kept docs) opens uri sources judged
 
 -- The statements of the package graph judgement [judged] of the project whose
@@ -2279,59 +2195,47 @@ diagsByManifest = map ((manifest, p) => (manifest, [p]))
 -- What the analysis of [text] in the place of the document at [placement] says of it
 -- (`driver.errors_beside`).  [text] is not the document's: the sources and trees the
 -- session keeps by file are read and not added to.
-judgeDocument : String ->
-  String ->
-  String ->
+judgeDocument : PreludeInputs ->
   Placement ->
   List (String, String) ->
   Docs ->
   String ->
   <IO> List Diag
-judgeDocument runtimeSrc coreSrc stdlibDir placement opens docs text =
-  match parseLocatedResult text
-    Err _ => []
-    Ok decls if anyImport decls =>
-      let load =
-        editorProjectLoad
-          (shippedInputs stdlibDir runtimeSrc coreSrc)
-          placement
-          opens
-          docs
-      let read = load.plRead
-      let entry = load.plEntry
-      judgeQuery
-        (stdlibExportsReader (placedRoots stdlibDir placement))
-        (checkQuery
-          { load |
-            plCache = Ref !load.plCache,
-            plParseCache = Ref !load.plParseCache,
-            plRead = path => if path == entry then Some text else read path,
-          }
-          stdlibDir)
-    Ok decls =>
-      fst
-        (singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls)
+judgeDocument prelude placement opens docs text = match parseLocatedResult text
+  Err _ => []
+  Ok decls if anyImport decls =>
+    let load = editorProjectLoad prelude placement opens docs
+    let read = load.plRead
+    let entry = load.plEntry
+    judgeQuery
+      (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
+      (checkQuery
+        { load |
+          plCache = Ref !load.plCache,
+          plParseCache = Ref !load.plParseCache,
+          plRead = path => if path == entry then Some text else read path,
+        }
+        prelude.pnStdlibDir)
+  Ok decls => fst (singleDocumentDiagnostics prelude placement decls)
 
 -- The single-document or project analysis of a freshly-edited buffer.  A
 -- buffer that does not parse is its errors (`errorsBeside`) and its project's
 -- package graph judgement.
-analyzeDocument : String ->
-  String ->
-  String ->
+analyzeDocument : PreludeInputs ->
   Placement ->
   String ->
   String ->
   List (String, String) ->
   Docs ->
   <IO> Analysis
-analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
+analyzeDocument prelude placement uri text opens docs =
   let own = ds => [(OwnerDoc uri, [(placedName placement, ds)])]
   match parseCachedLocated projectParseCache text
     Err e =>
-      let (project, atDoc) = graphJudgement stdlibDir placement text
+      let (project, atDoc) = graphJudgement prelude.pnStdlibDir placement text
       let judge other =
         if isEmpty atDoc then
-          judgeDocument runtimeSrc coreSrc stdlibDir placement opens docs other
+          judgeDocument prelude placement opens docs other
         else
           []
       Analysis
@@ -2340,28 +2244,19 @@ analyzeDocument runtimeSrc coreSrc stdlibDir placement uri text opens docs =
         None
     Ok decls =>
       if anyImport decls then
-        projectAnalysis
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          placement
-          uri
-          text
-          opens
-          docs
+        projectAnalysis prelude placement uri text opens docs
       else
         -- a one-module graph: the parse memo keeps this buffer's parse alone
         retainParsed projectParseCache [text]
-        let (diags, driven) =
-          singleDocumentDiagnostics runtimeSrc coreSrc stdlibDir placement decls
+        let (diags, driven) = singleDocumentDiagnostics prelude placement decls
         let kept = do
           report <- driven
-          let docId = documentId stdlibDir placement
+          let docId = documentId prelude.pnStdlibDir placement
           if report.trPartial.paModule == fileDriveName docId then
             Some (KeptOne text (reportEnv docId report))
           else
             None
-        let (project, atDoc) = graphJudgement stdlibDir placement text
+        let (project, atDoc) = graphJudgement prelude.pnStdlibDir placement text
         Analysis (project ++ own (diags ++ atDoc)) omEmpty kept
 
 -- The judgement of the package graph of the project holding a document the
@@ -2536,19 +2431,19 @@ publishJudged docs opens uri sources judged =
 -- is then analysed again as an edit analyses it, the most recently edited
 -- first, so what it states is read from the file's newest remaining open
 -- buffer, else from disk.
-handleDidClose : String -> String -> String -> String -> Docs -> <IO> Docs
-handleDidClose runtimeSrc coreSrc stdlibDir uri docs =
+handleDidClose : PreludeInputs -> String -> Docs -> <IO> Docs
+handleDidClose prelude uri docs =
   let readers = closeReaders uri docs
   let closed = closedDocs uri docs
   let (Docs xs _ _ _ _ _ _) = closed
-  analyseReaders runtimeSrc coreSrc stdlibDir (openTable xs) readers closed
+  analyseReaders prelude (openTable xs) readers closed
 
 -- What another program did to files: each open document that read one of them is
 -- analysed again, and all of them when a file came or went or a manifest changed, since
 -- what an import finds is then another matter.  A file open in the editor is read from
 -- its buffer whatever is on disk.
-handleWatchedFiles : String -> String -> String -> Json -> Docs -> <IO> Docs
-handleWatchedFiles runtimeSrc coreSrc stdlibDir params docs =
+handleWatchedFiles : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleWatchedFiles prelude params docs =
   let (Docs xs ledger _ _ _ _ _) = docs
   let table = openTable xs
   let changes =
@@ -2565,21 +2460,19 @@ handleWatchedFiles runtimeSrc coreSrc stdlibDir params docs =
       open
     else
       unique (flatMap ((uri, key, _) => readersOf uri key open ledger) changes)
-  analyseReaders runtimeSrc coreSrc stdlibDir table readers docs
+  analyseReaders prelude table readers docs
 
 -- Each of [readers] still open in [docs], analysed again as an edit analyses
 -- it, in order.
-analyseReaders : String ->
-  String ->
-  String ->
+analyseReaders : PreludeInputs ->
   List (String, String) ->
   List String ->
   Docs ->
   <IO> Docs
-analyseReaders runtimeSrc coreSrc stdlibDir table readers docs =
+analyseReaders prelude table readers docs =
   fold
     (acc reader => match docsGet reader acc
-      Some text => publishFor runtimeSrc coreSrc stdlibDir table reader text acc
+      Some text => publishFor prelude table reader text acc
       None => acc)
     docs
     readers
@@ -2629,27 +2522,25 @@ readersText uri xs =
 -- Open or change the document under [uri] to [text] and publish it; when
 -- [text] is not what the readers of its file read before, each open reader is
 -- then analysed again after it.
-publishEdit : String ->
-  String ->
-  String ->
+publishEdit : PreludeInputs ->
   String ->
   String ->
   Option Int ->
   Docs ->
   <IO> Docs
-publishEdit runtimeSrc coreSrc stdlibDir uri text version docs =
+publishEdit prelude uri text version docs =
   let docs2 = docsSetVersion uri version (docsPut uri text docs)
   let (Docs xs _ _ _ _ _ _) = docs2
   let (Docs before _ _ _ _ _ _) = docs
   let table = openTable xs
-  let docs3 = publishFor runtimeSrc coreSrc stdlibDir table uri text docs2
+  let docs3 = publishFor prelude table uri text docs2
   match readersOfFile uri docs3
     [] => docs3
     readers =>
       if readersText uri before == Some text then
         docs3
       else
-        analyseReaders runtimeSrc coreSrc stdlibDir table readers docs3
+        analyseReaders prelude table readers docs3
 
 -- [docs] without the document open under [uri], each URI the close changes
 -- published.
@@ -2728,25 +2619,25 @@ isSyntaxDiag (Diag _ code _ _ _ _ _) = diagIdIsSyntax code
 -- didOpen:   params.textDocument.{uri,text}
 -- didChange: params.textDocument.uri + params.contentChanges[last].text
 --            (Full sync: the last change replaces the whole document).
-handleDidOpen : String -> String -> String -> Json -> Docs -> <IO> Docs
-handleDidOpen runtimeSrc coreSrc stdlibDir params docs =
+handleDidOpen : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleDidOpen prelude params docs =
   match fieldStr "uri" (fieldOr "textDocument" params)
     None => docs
     Some uri => match fieldStr "text" (fieldOr "textDocument" params)
       None => docs
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        publishEdit runtimeSrc coreSrc stdlibDir uri text version docs
+        publishEdit prelude uri text version docs
 
-handleDidChange : String -> String -> String -> Json -> Docs -> <IO> Docs
-handleDidChange runtimeSrc coreSrc stdlibDir params docs =
+handleDidChange : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleDidChange prelude params docs =
   match fieldStr "uri" (fieldOr "textDocument" params)
     None => docs
     Some uri => match lastChangeText (fieldOr "contentChanges" params)
       None => docs
       Some text =>
         let version = asInt (fieldOr "version" (fieldOr "textDocument" params))
-        publishEdit runtimeSrc coreSrc stdlibDir uri text version docs
+        publishEdit prelude uri text version docs
 
 samePosition : Json -> Json -> Bool
 samePosition a b =
@@ -2957,48 +2848,38 @@ handleDocumentSymbol idJson params docs =
 -- The document [params] names, for an answer about the name under its cursor: the
 -- project it is in with the texts the editor has open.  A document that names no file
 -- is in a project of its own, over the library.
-askedOf : String ->
-  String ->
-  String ->
+askedOf : PreludeInputs ->
   Json ->
   Docs ->
   <IO> Option (Asked, List (String, String))
-askedOf runtimeSrc coreSrc stdlibDir params docs = do
+askedOf prelude params docs = do
   uri <- requestUri params
   src <- docsGet uri docs
-  let (document, names) = projectDocument stdlibDir uri src docs
-  asked <- askedIn runtimeSrc coreSrc stdlibDir uri document params docs
+  let (document, names) = projectDocument prelude.pnStdlibDir uri src docs
+  asked <- askedIn prelude uri document params docs
   Some (asked, names)
 
-askedIn : String ->
-  String ->
-  String ->
+askedIn : PreludeInputs ->
   String ->
   ProjectDocument ->
   Json ->
   Docs ->
   <IO> Option Asked
-askedIn runtimeSrc coreSrc stdlibDir uri document params docs = do
+askedIn prelude uri document params docs = do
   (line, col) <- lspCursor params
   asked <- askedAt (editorCache docs).ecSymbols document line col
-  Some (withReadType runtimeSrc coreSrc stdlibDir uri docs asked)
+  Some (withReadType prelude uri docs asked)
 
 -- [asked] with the types of the records that the field it is about is read from in the
 -- document, where the name may be several fields and the type is known.
-withReadType : String ->
-  String ->
-  String ->
-  String ->
-  Docs ->
-  Asked ->
-  <IO> Asked
-withReadType runtimeSrc coreSrc stdlibDir uri docs asked = match (
+withReadType : PreludeInputs -> String -> Docs -> Asked -> <IO> Asked
+withReadType prelude uri docs asked = match (
   undecidedReads asked,
   docsRepaired uri docs,
 )
   (reads@(_ :: _), Some text) =>
-    let env = readAs uri text docs (held docs2 =>
-      hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2)
+    let env =
+      readAs uri text docs (held docs2 => hoverEnvFor prelude uri held docs2)
     let scopes = scopesOfSource text
     let typed (loc, value) = do
       name <- value
@@ -3009,15 +2890,7 @@ withReadType runtimeSrc coreSrc stdlibDir uri docs asked = match (
       [] => []
       places =>
         let (bound, names) = withReceivers text places
-        let records =
-          boundRecords
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            uri
-            docs
-            bound
-            (map snd names)
+        let records = boundRecords prelude uri docs bound (map snd names)
         filterMap
           (((loc, _), (_, record)) => map (r => (loc, r)) record)
           (zip names records)
@@ -3026,27 +2899,21 @@ withReadType runtimeSrc coreSrc stdlibDir uri docs asked = match (
 
 -- The record type of the value each of [names] is bound to in [text], a text of the
 -- document [uri] that `withReceivers` made.
-boundRecords : String ->
-  String ->
-  String ->
+boundRecords : PreludeInputs ->
   String ->
   Docs ->
   String ->
   List String ->
   <IO> List (String, Option RecordType)
-boundRecords runtimeSrc coreSrc stdlibDir uri docs text names = readAs
-  uri
-  text
-  docs
-  (held docs2 =>
-    let env = hoverEnvFor runtimeSrc coreSrc stdlibDir uri held docs2
-    let scopes = scopesOfSource text
-    let record name = do
-      known <- env
-      binder <- head (flatMap (seen => bindersNamed seen name) (toList scopes))
-      scheme <- binderScheme binder known.heLocals
-      recordOf (LocalHit scheme)
-    map (name => (name, record name)) names)
+boundRecords prelude uri docs text names = readAs uri text docs (held docs2 =>
+  let env = hoverEnvFor prelude uri held docs2
+  let scopes = scopesOfSource text
+  let record name = do
+    known <- env
+    binder <- head (flatMap (seen => bindersNamed seen name) (toList scopes))
+    scheme <- binderScheme binder known.heLocals
+    recordOf (LocalHit scheme)
+  map (name => (name, record name)) names)
 
 -- The document [uri] with the text [src] in its project, and the uri of each file
 -- that is open.
@@ -3148,15 +3015,9 @@ sitesJson names asked sites =
     sites
 
 -- textDocument/definition → Location[] or null.
-handleDefinition : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs =
-  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
+handleDefinition : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleDefinition prelude idJson params docs =
+  let result = match askedOf prelude params docs
     None => JNull
     Some (asked, names) => match sitesJson names asked (definitionSites asked)
       [] => JNull
@@ -3165,30 +3026,18 @@ handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs =
 
 -- textDocument/references → Location[], over the whole project the document is in; the
 -- library's own files are not searched.
-handleReferences : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleReferences runtimeSrc coreSrc stdlibDir idJson params docs =
-  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
+handleReferences : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleReferences prelude idJson params docs =
+  let result = match askedOf prelude params docs
     None => []
     Some (asked, names) =>
       sitesJson names asked (referenceSites (includeDeclarationOf params) asked)
   writeMessage (responseMsg idJson (jArray result))
 
 -- textDocument/documentHighlight → DocumentHighlight[], or null off a name.
-handleHighlight : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs =
-  let result = match askedOf runtimeSrc coreSrc stdlibDir params docs
+handleHighlight : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleHighlight prelude idJson params docs =
+  let result = match askedOf prelude params docs
     None => JNull
     Some (asked, _) =>
       let index = map indexSource (askedText asked (askedPath asked))
@@ -3201,16 +3050,10 @@ handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs =
 
 -- textDocument/prepareRename → the range and the text of the name, null where there is
 -- none, or an error that says why the name cannot be changed.
-handlePrepareRename : String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Unit
-handlePrepareRename runtimeSrc coreSrc stdlibDir idJson params docs =
+handlePrepareRename : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handlePrepareRename prelude idJson params docs =
   let answer = do
-    (_, asked, _) <- renameAsked runtimeSrc coreSrc stdlibDir params docs
+    (_, asked, _) <- renameAsked prelude params docs
     name <- renamable asked
     let text = optionOr "" (askedText asked (askedPath asked))
     Ok
@@ -3225,25 +3068,15 @@ handlePrepareRename runtimeSrc coreSrc stdlibDir idJson params docs =
 
 -- textDocument/rename → a WorkspaceEdit over the project, or an error that says why the
 -- name keeps its spelling.
-handleRename : String -> String -> String -> Json -> Json -> Docs -> <IO> Unit
-handleRename runtimeSrc coreSrc stdlibDir idJson params docs =
+handleRename : PreludeInputs -> Json -> Json -> Docs -> <IO> Unit
+handleRename prelude idJson params docs =
   let profile = !selectedProfile
-  let toolchain = Toolchain {
-    tcStdlibDir = stdlibDir,
-    tcRuntimeSrc = runtimeSrc,
-    tcCoreSrc = coreSrc,
-  }
   let answer = do
     (document, asked, names) <- mapErr
       (optionOr "no name of the program is there")
-      (renameAsked runtimeSrc coreSrc stdlibDir params docs)
+      (renameAsked prelude params docs)
     let new = optionOr "" (fieldStr "newName" params)
-    edits <- renameEdits
-      toolchain
-      (editorCache docs).ecSymbols
-      document
-      asked
-      new
+    edits <- renameEdits prelude (editorCache docs).ecSymbols document asked new
     let ofFile edit =
       let uri = nameOfPath names edit.fePath
       documentEdit uri (docsVersion uri docs) edit
@@ -3258,13 +3091,11 @@ renameRefusal idJson why = errorMsg idJson (-32803) "Cannot rename: \{why}."
 
 -- The name to rename, in the project with the open texts as they are: an edit is made
 -- to the text the editor has, not to what was understood of it.
-renameAsked : String ->
-  String ->
-  String ->
+renameAsked : PreludeInputs ->
   Json ->
   Docs ->
   <IO> Result (Option String) (ProjectDocument, Asked, List (String, String))
-renameAsked runtimeSrc coreSrc stdlibDir params docs = do
+renameAsked prelude params docs = do
   uri <- okOr None (requestUri params)
   src <- okOr None (docsGet uri docs)
   _ <- mapErr
@@ -3272,10 +3103,9 @@ renameAsked runtimeSrc coreSrc stdlibDir params docs = do
       Some
         "the file does not parse as it is, so not every use of the name can be found: correct it first")
     (bufferDecls src)
-  let (document, names) = projectDocumentOf docsGet stdlibDir uri src docs
-  asked <- okOr
-    None
-    (askedIn runtimeSrc coreSrc stdlibDir uri document params docs)
+  let (document, names) =
+    projectDocumentOf docsGet prelude.pnStdlibDir uri src docs
+  asked <- okOr None (askedIn prelude uri document params docs)
   Ok (document, asked, names)
 
 -- `params.context.includeDeclaration` (LSP `ReferenceContext`). Missing
@@ -3343,25 +3173,23 @@ public export data Step = Step Docs Bool
 
 -- A message that holds an `id` key is a request and gets exactly one response;
 -- one that holds none is a notification and gets none.
-dispatch : String -> String -> String -> String -> Json -> Docs -> <IO> Step
-dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs = match (
+dispatch : PreludeInputs -> String -> Json -> Docs -> <IO> Step
+dispatch prelude serverVersion msg docs = match (
   get "id" msg,
   methodOf msg,
 )
   (Some id, _) =>
-    let next =
-      handleRequest runtimeSrc coreSrc stdlibDir serverVersion id msg docs
+    let next = handleRequest prelude serverVersion id msg docs
     -- the answer is sent, so what it indexed can be written for the next server
     flushStores (editorCache next).ecSymbols
     Step next True
   (None, Some "exit") =>
     logLine "exit (clean shutdown)"
     Step docs False
-  (None, _) =>
-    Step (handleNotification runtimeSrc coreSrc stdlibDir msg docs) True
+  (None, _) => Step (handleNotification prelude msg docs) True
 
-handleNotification : String -> String -> String -> Json -> Docs -> <IO> Docs
-handleNotification runtimeSrc coreSrc stdlibDir msg docs =
+handleNotification : PreludeInputs -> Json -> Docs -> <IO> Docs
+handleNotification prelude msg docs =
   let params = fieldOr "params" msg
   match methodOf msg
     Some "initialized" =>
@@ -3375,14 +3203,12 @@ handleNotification runtimeSrc coreSrc stdlibDir msg docs =
           ])
       docs
     Some "workspace/didChangeWatchedFiles" =>
-      handleWatchedFiles runtimeSrc coreSrc stdlibDir params docs
-    Some "textDocument/didOpen" =>
-      handleDidOpen runtimeSrc coreSrc stdlibDir params docs
-    Some "textDocument/didChange" =>
-      handleDidChange runtimeSrc coreSrc stdlibDir params docs
+      handleWatchedFiles prelude params docs
+    Some "textDocument/didOpen" => handleDidOpen prelude params docs
+    Some "textDocument/didChange" => handleDidChange prelude params docs
     Some "textDocument/didClose" =>
       let updated = match fieldStr "uri" (fieldOr "textDocument" params)
-        Some uri => handleDidClose runtimeSrc coreSrc stdlibDir uri docs
+        Some uri => handleDidClose prelude uri docs
         None => docs
       let (Docs open _ _ _ _ _ cache) = updated
       retainParsed projectParseCache (map snd open)
@@ -3399,15 +3225,8 @@ handleNotification runtimeSrc coreSrc stdlibDir msg docs =
 -- message with an `id` and no method is the client's response to a server
 -- request when it carries a `result` or an `error`, and an invalid request
 -- otherwise.
-handleRequest : String ->
-  String ->
-  String ->
-  String ->
-  Json ->
-  Json ->
-  Docs ->
-  <IO> Docs
-handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
+handleRequest : PreludeInputs -> String -> Json -> Json -> Docs -> <IO> Docs
+handleRequest prelude serverVersion idJson msg docs =
   let params = fieldOr "params" msg
   match methodOf msg
     Some "initialize" =>
@@ -3417,7 +3236,7 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
         ecClient = clientOf params,
       }
     Some "textDocument/codeAction" =>
-      handleCodeAction stdlibDir idJson params docs
+      handleCodeAction prelude.pnStdlibDir idJson params docs
     Some "textDocument/formatting" =>
       handleFormatting idJson params docs
       docs
@@ -3428,36 +3247,35 @@ handleRequest runtimeSrc coreSrc stdlibDir serverVersion idJson msg docs =
       handleFoldingRange idJson params docs
       docs
     Some "workspace/symbol" =>
-      handleWorkspaceSymbol stdlibDir idJson params docs
+      handleWorkspaceSymbol prelude.pnStdlibDir idJson params docs
       docs
     Some "textDocument/signatureHelp" =>
-      handleSignatureHelp runtimeSrc coreSrc stdlibDir idJson params docs
+      handleSignatureHelp prelude idJson params docs
       docs
     Some "textDocument/documentSymbol" =>
       handleDocumentSymbol idJson params docs
     Some "textDocument/definition" =>
-      handleDefinition runtimeSrc coreSrc stdlibDir idJson params docs
+      handleDefinition prelude idJson params docs
       docs
     Some "textDocument/documentHighlight" =>
-      handleHighlight runtimeSrc coreSrc stdlibDir idJson params docs
+      handleHighlight prelude idJson params docs
       docs
     Some "textDocument/references" =>
-      handleReferences runtimeSrc coreSrc stdlibDir idJson params docs
+      handleReferences prelude idJson params docs
       docs
     Some "textDocument/prepareRename" =>
-      handlePrepareRename runtimeSrc coreSrc stdlibDir idJson params docs
+      handlePrepareRename prelude idJson params docs
       docs
     Some "textDocument/rename" =>
-      handleRename runtimeSrc coreSrc stdlibDir idJson params docs
+      handleRename prelude idJson params docs
       docs
-    Some "textDocument/hover" =>
-      handleHover runtimeSrc coreSrc stdlibDir idJson params docs
+    Some "textDocument/hover" => handleHover prelude idJson params docs
     Some "textDocument/completion" =>
-      handleCompletion runtimeSrc coreSrc stdlibDir idJson params docs
+      handleCompletion prelude idJson params docs
       docs
     Some "textDocument/inlayHint" =>
       let prepared = preparedFor params docs
-      handleInlayHint runtimeSrc coreSrc stdlibDir idJson params prepared
+      handleInlayHint prelude idJson params prepared
       prepared
     Some "textDocument/semanticTokens/full" =>
       let prepared = preparedFor params docs
@@ -3510,27 +3328,25 @@ changedDocument (Ok msg) =
     requestUri params
 
 -- Handle one message: a body that is no JSON is answered, and the session goes on.
-handled : String ->
-  String ->
-  String ->
+handled : PreludeInputs ->
   String ->
   Docs ->
   (String, Result String Json) ->
   <IO> Step
-handled _ _ _ _ docs (body, Err why) =
+handled _ _ docs (body, Err why) =
   logLine "  parse-error: \{why}"
   writeMessage (errorMsg (requestIdIn body) (-32700) why)
   Step docs True
-handled runtimeSrc coreSrc stdlibDir serverVersion docs (_, Ok msg) =
-  let step = dispatch runtimeSrc coreSrc stdlibDir serverVersion msg docs
+handled prelude serverVersion docs (_, Ok msg) =
+  let step = dispatch prelude serverVersion msg docs
   logLine "  handled"
   step
 
 -- The session loop: serve messages until `exit` or the end of the input.  A text that
 -- the client's messages already replace is not analysed, and a request it has taken back is
 -- not worked on: under fast typing the answers would come later with each key.
-serve : String -> String -> String -> String -> Docs -> <IO> Unit
-serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0 []
+serve : PreludeInputs -> String -> Docs -> <IO> Unit
+serve prelude serverVersion docs0 = go docs0 []
   where
     go docs queued = match queued ++ waitingMessages (isEmpty queued)
       [] => ()
@@ -3548,7 +3364,7 @@ serve runtimeSrc coreSrc stdlibDir serverVersion docs0 = go docs0 []
             writeMessage (errorMsg id (-32800) "the request was cancelled"))
           (toList (requestIdOf (snd message)))
         go docs rest
-      else match handled runtimeSrc coreSrc stdlibDir serverVersion docs message
+      else match handled prelude serverVersion docs message
         Step _ False => ()
         Step after True => go after rest
 
@@ -3587,17 +3403,12 @@ cancelledId message = do
 -- Public entry point for the driver.  `serverVersion` is reported in the
 -- `initialize` response's serverInfo; see `initializeResultFor`.
 export
-runServer : String -> String -> String -> String -> <IO> Unit
-runServer runtimeSrc coreSrc stdlibDir serverVersion =
+runServer : PreludeInputs -> String -> <IO> Unit
+runServer prelude serverVersion =
   logLine "=== medaka-lsp session start ==="
   projectCache := []
   projectParseCache := omEmpty
-  serve
-    runtimeSrc
-    coreSrc
-    stdlibDir
-    serverVersion
-    (docsWithFiles (Some (Ref omEmpty)))
+  serve prelude serverVersion (docsWithFiles (Some (Ref omEmpty)))
   projectCache := []
   projectParseCache := omEmpty
   clearSessionSourceOwners ()

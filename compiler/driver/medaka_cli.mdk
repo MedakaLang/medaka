@@ -309,8 +309,7 @@ runLspServerFromEnv _ =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    Ok
-      (runServer prelude.pnRuntimeSrc prelude.pnCoreSrc stdlibDir medakaVersion)
+    Ok (runServer prelude medakaVersion)
   match r
     Err msg => dieMsg msg
     Ok v => v
@@ -351,13 +350,7 @@ runMcpServerFromEnv _ =
   let r = do
     prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
-    Ok
-      (runMcpServer
-        prelude.pnRuntimeSrc
-        prelude.pnCoreSrc
-        stdlibDir
-        buildSources
-        medakaVersion)
+    Ok (runMcpServer prelude buildSources medakaVersion)
   match r
     Err msg => dieMsg msg
     Ok v => v

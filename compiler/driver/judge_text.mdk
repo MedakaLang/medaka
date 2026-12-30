@@ -27,5 +27,5 @@ judgeText stdlibDir path text = match (
       cfHeads = servedHeadsUnlessProfile,
       cfTrace = None,
     }
-    judgeFile files True (rsrc, csrc) stdlibDir path text
+    judgeFile files True prelude path text
   _ => []

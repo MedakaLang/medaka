@@ -11,6 +11,7 @@ import driver.diagnostics.{CheckDrive(..), Diag, diagIsError, pushDiags}
 import driver.diag_text.{readFileSafe}
 import driver.diag_report.{relDiagPath}
 import driver.check_json.{CheckJson(..)}
+import driver.interface_files.{PreludeInputs(..)}
 import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}
@@ -26,15 +27,15 @@ import list.{last}
 -- The selected profile's refusals of a typechecked program: the prelude
 -- sources, the entry's file, each module's file as the report names it, and the
 -- drive.  `[]` under no profile.
-export type TargetJudge = String -> String -> String -> List (String, String) -> CheckDrive -> <IO> List Diag
+export type TargetJudge = PreludeInputs -> String -> List (String, String) -> CheckDrive -> <IO> List Diag
 
 -- `check`'s verdict.  An entry with no `main` is refused.
 export
 checkTargetRefusal : TargetJudge
-checkTargetRefusal rsrc csrc target paths drive = match !selectedProfile
+checkTargetRefusal prelude target paths drive = match !selectedProfile
   None => []
   Some profile =>
-    targetRefusal profile target paths (targetInputs rsrc csrc drive)
+    targetRefusal profile target paths (targetInputs prelude drive)
 
 -- The verdict on the entry [fn] of [target] whose row `manifest` prints and
 -- `check-policy` judges, as `check` prints it, or `None`.  The profile judges
@@ -57,18 +58,18 @@ entryRowRefusal fn target paths inputs = match !selectedProfile
 -- test file declares no `main`, so it is no program the profile could refuse.
 export
 entryTargetRefusal : TargetJudge
-entryTargetRefusal rsrc csrc target paths drive =
+entryTargetRefusal prelude target paths drive =
   if entryDeclaresMain drive.cdMods then
-    checkTargetRefusal rsrc csrc target paths drive
+    checkTargetRefusal prelude target paths drive
   else
     []
 
 -- The target verdict's inputs, off a check drive: `shouldAutoPrintMain` reads
 -- the drive's outputs for its `main` type.  The preludes are the memoized trees
 -- the drive read.
-targetInputs : String -> String -> CheckDrive -> TargetInputs
-targetInputs rsrc csrc drive =
-  let core = desugaredPrelude csrc
+targetInputs : PreludeInputs -> CheckDrive -> TargetInputs
+targetInputs prelude drive =
+  let core = desugaredPrelude prelude.pnCoreSrc
   let named = effectModules drive.cdMods
   let printed =
     if shouldAutoPrintMain drive.cdOutputs.doEntryOutcome core drive.cdMods then
@@ -83,7 +84,7 @@ targetInputs rsrc csrc drive =
     tiAutoPrintCall = printed,
     tiCore = core,
     tiModules = drive.cdMods,
-    tiRuntime = desugaredPrelude rsrc,
+    tiRuntime = desugaredPrelude prelude.pnRuntimeSrc,
     tiOutputs = namedOutputs named drive.cdMods drive.cdOutputs,
     tiEffectModules = named,
     tiStdlibOwned = drive.cdStdlibOwned,
@@ -94,40 +95,39 @@ targetInputs rsrc csrc drive =
 -- `entryTargetRefusal`'s verdict on [drive] in the file it is located in.  A
 -- check that found an error is its own verdict, and no target is judged.
 export
-withTargetRefusal : String ->
-  String ->
+withTargetRefusal : PreludeInputs ->
   String ->
   Option CheckDrive ->
   List (String, List Diag) ->
   <IO> List (String, List Diag)
-withTargetRefusal rsrc csrc target (Some drive) buckets
+withTargetRefusal prelude target (Some drive) buckets
   | not (any (b => any diagIsError (snd b)) buckets) =
     fold
       (acc d => pushDiags (targetDiagFile target d) [d] acc)
       buckets
-      (entryTargetRefusal rsrc csrc target drive.cdPaths drive)
-withTargetRefusal _ _ _ _ buckets = buckets
+      (entryTargetRefusal prelude target drive.cdPaths drive)
+withTargetRefusal _ _ _ buckets = buckets
 
 -- [judge]'s refusal folded into the entry's file of a JSON report that holds no
 -- error, or `None` when it admits the program.  A check that found no error
 -- always has a drive; a missing one is a bug here.
 export
 checkTargetJson : TargetJudge ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   CheckJson ->
   Option CheckDrive ->
   <IO> Option CheckJson
-checkTargetJson judge rsrc csrc target stdlibDir cj drive = do
+checkTargetJson judge prelude target cj drive = do
   _ <- !selectedProfile
   match drive
     None => panic "a clean check under a target profile left no drive to judge"
     Some dr =>
       let paths =
-        map ((mid, path) => (mid, reportKey stdlibDir cj path)) dr.cdPaths
-      match (judge rsrc csrc target paths dr, cj)
+        map
+          ((mid, path) => (mid, reportKey prelude.pnStdlibDir cj path))
+          dr.cdPaths
+      match (judge prelude target paths dr, cj)
         ([], _) => None
         (ds, CjParts entry triples) =>
           Some

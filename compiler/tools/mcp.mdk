@@ -67,7 +67,7 @@ import tools.mcp_dispatch.{
   errorAtLine, explainDescription, explainReply, explainSchema, isTokenOnLine,
   refusedLines, saysWhere
 }
-import tools.change_check.{Toolchain(..), declaresMain}
+import tools.change_check.{declaresMain}
 import tools.agent_rename.{wordMentions}
 import tools.mcp_edits.{
   defaultLimit, renameDescription, renameReply, renameSchema
@@ -162,7 +162,7 @@ import tools.test_report.{
 }
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
-  shippedInputs, stdlibModuleParser
+  PreludeInputs(..), stdlibModuleParser
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -438,14 +438,14 @@ toolsListResult = jObject [("tools", jArray (map toolDescriptor mcpTools))]
 --
 -- To add a tool (#249/#250/#251/#252/#255): write its handler, then add ONE
 -- `McpTool` record below.  A handler is
---   runtimeSrc -> coreSrc -> stdlibDir -> args -> <IO> ToolReply
--- (the prelude sources + stdlib dir are threaded from the driver so a handler can
+--   prelude -> args -> <IO> ToolReply
+-- (the prelude's sources and stdlib directory come from the driver, so a handler can
 -- run the compiler pipeline), and returns a `ToolReply`, which the session's
 -- `ReplyStyle` turns into the tool result.
 
 data McpTool =
-  McpTool String String Json (String -> String -> String -> Json -> <IO> ToolReply)
---        name   desc   schema  handler(runtimeSrc coreSrc stdlibDir args)
+  McpTool String String Json (PreludeInputs -> Json -> <IO> ToolReply)
+--        name   desc   schema  handler(prelude args)
 
 -- Descriptions are DIRECTIVE (gopls/Serena convention), not just descriptive:
 -- each says WHEN this tool beats grep/Bash, not only what it computes — the
@@ -515,37 +515,20 @@ navigated body (Ok json) = succeeded (body json)
 navigated _ (Err message) = toolArgError message
 
 -- A proposing tool as a table handler, over a session of its own.
-proposing : (Session -> Toolchain -> Json -> <IO> ToolReply) ->
-  String ->
-  String ->
-  String ->
+proposing : (Session -> PreludeInputs -> Json -> <IO> ToolReply) ->
+  PreludeInputs ->
   Json ->
   <IO> ToolReply
-proposing reply runtimeSrc coreSrc stdlibDir args =
-  reply
-    (newSession ())
-    Toolchain {
-      tcStdlibDir = stdlibDir,
-      tcRuntimeSrc = runtimeSrc,
-      tcCoreSrc = coreSrc,
-    }
-    args
+proposing reply prelude args = reply (newSession ()) prelude args
 
 -- Dispatch a tools/call by tool name against `mcpTools`.  `None` ⇒ no such tool
 -- (caller emits JSON-RPC -32601).
 callTool : Ref McpSyntaxState ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   Json ->
   <IO> Option ToolReply
-callTool state runtimeSrc coreSrc stdlibDir name given =
-  let toolchain = Toolchain {
-    tcStdlibDir = stdlibDir,
-    tcRuntimeSrc = runtimeSrc,
-    tcCoreSrc = coreSrc,
-  }
+callTool state prelude name given =
   let (McpSyntaxState _ _ _ session) = !state
   let args = lineFromZero given
   match lookupTool name mcpTools
@@ -553,13 +536,13 @@ callTool state runtimeSrc coreSrc stdlibDir name given =
       Some fault => toolArgError "\{name}: \{fault}"
       None =>
         if name == "medaka_find" then
-          findReply state toolchain args
+          findReply state prelude args
         else if name == "medaka_rename" then
-          renameReply session toolchain args
+          renameReply session prelude args
         else if name == "medaka_check" then
-          runCheckTool session toolchain args
+          runCheckTool session prelude args
         else
-          handler runtimeSrc coreSrc stdlibDir args)
+          handler prelude args)
     None =>
       map
         (now => toolArgError "\{name} is \{now} in this server")
@@ -579,9 +562,9 @@ lineFromZero args = match (asObject args, fieldInt "line" args)
 
 -- medaka_find: a name's declaration and uses, declarations by a part of their name,
 -- or a file's outline.
-findReply : Ref McpSyntaxState -> Toolchain -> Json -> <IO> ToolReply
+findReply : Ref McpSyntaxState -> PreludeInputs -> Json -> <IO> ToolReply
 findReply state toolchain args =
-  let stdlibDir = toolchain.tcStdlibDir
+  let stdlibDir = toolchain.pnStdlibDir
   let (McpSyntaxState _ _ _ session) = !state
   let isGiven key = match get key args
     None | Some JNull | Some (JString "") => False
@@ -617,16 +600,8 @@ findReply state toolchain args =
       toolArgError
         "medaka_find: `what` is \"uses\", \"definition\" or \"impls\", not \"\{other}\""
 
-runFindTool : String -> String -> String -> Json -> <IO> ToolReply
-runFindTool runtimeSrc coreSrc stdlibDir args =
-  findReply
-    (Ref (emptyMcpSyntaxState ()))
-    Toolchain {
-      tcStdlibDir = stdlibDir,
-      tcRuntimeSrc = runtimeSrc,
-      tcCoreSrc = coreSrc,
-    }
-    args
+runFindTool : PreludeInputs -> Json -> <IO> ToolReply
+runFindTool prelude args = findReply (Ref (emptyMcpSyntaxState ())) prelude args
 
 lookupTool : String -> List McpTool -> Option McpTool
 lookupTool _ [] = None
@@ -818,7 +793,7 @@ cannotReadFile tool path e =
 -- the error as "" — this guard only validates readability; the content it reads is
 -- discarded and checkJsonFileParts re-reads `path` for the real run, full import
 -- resolution).
-runCheckTool : Session -> Toolchain -> Json -> <IO> ToolReply
+runCheckTool : Session -> PreludeInputs -> Json -> <IO> ToolReply
 runCheckTool session toolchain args = match (
   fieldStr "file" args,
   get "paths" args,
@@ -843,7 +818,7 @@ runCheckTool session toolchain args = match (
             ++ map (path => "\{path} (gone)") change.chGone
             ++ map (path => "\{path} (a link)") change.chLinks
             ++ map (path => "\{path} (a repository of its own)") change.chRepos
-        withStyle True toolchain args change.chFiles (() =>
+        withStyle True args change.chFiles (() =>
           checkChanged
             session
             toolchain
@@ -873,12 +848,7 @@ runCheckTool session toolchain args = match (
     -- Inline source belongs to no project, and this server has analyzed other
     -- projects' files before it.
     selectedProfile := None
-    let (cj, _) =
-      checkJsonText
-        toolchain.tcStdlibDir
-        toolchain.tcRuntimeSrc
-        toolchain.tcCoreSrc
-        src
+    let (cj, _) = checkJsonText toolchain src
     succeeded (DiagnosticFiles (ppCheckJson cj))
   _ =>
     toolArgError
@@ -902,20 +872,12 @@ dependentsSeconds = 60
    files that differ from the commit [since], and whether it holds an error.
    `Err` says why no check was made. -}
 export
-checkChangedText : String ->
-  String ->
-  String ->
-  String ->
-  <IO> Result String (String, Bool)
-checkChangedText runtimeSrc coreSrc stdlibDir since =
+checkChangedText : PreludeInputs -> String -> <IO> Result String (String, Bool)
+checkChangedText prelude since =
   let reply =
     runCheckTool
       (newSession ())
-      Toolchain {
-        tcStdlibDir = stdlibDir,
-        tcRuntimeSrc = runtimeSrc,
-        tcCoreSrc = coreSrc,
-      }
+      prelude
       (jObject [("since", JString since), ("seconds", JInt wholeDay)])
   let (text, doc) = structuredParts reply.body
   let hasError =
@@ -937,7 +899,7 @@ andMore n = if n > 0 then " and \{intToString n} more" else ""
 
 -- The files the caller named: each as a program of its own, or under `dependents`
 -- with the files of its project that depend on it.
-checkAsked : Session -> Toolchain -> Json -> List String -> <IO> ToolReply
+checkAsked : Session -> PreludeInputs -> Json -> List String -> <IO> ToolReply
 checkAsked session toolchain args paths = match firstUnreadable paths
   Some (path, e) => cannotReadFile "medaka_check" path e
   None =>
@@ -946,8 +908,8 @@ checkAsked session toolchain args paths = match firstUnreadable paths
     -- of a file alone does not, so the project's is the default.
     let dependents = match get "dependents" args
       Some (JBool asked) => asked
-      _ => any (inProject toolchain.tcStdlibDir) files
-    withStyle False toolchain args files (() =>
+      _ => any (inProject toolchain.pnStdlibDir) files
+    withStyle False args files (() =>
       if dependents then
         checkChanged session toolchain args [] (changeOf files [])
       else match checkedEach toolchain paths
@@ -962,12 +924,11 @@ checkAsked session toolchain args paths = match firstUnreadable paths
 -- before they are checked, and their style findings follow the check's.  Under
 -- [says] a check that formats nothing still says which files are not formatted.
 withStyle : Bool ->
-  Toolchain ->
   Json ->
   List String ->
   (Unit -> <IO> ToolReply) ->
   <IO> ToolReply
-withStyle says toolchain args files check =
+withStyle says args files check =
   let fix = fieldBoolOr "fix" False args
   let formatting =
     if (fix || says) && not (isEmpty files) then
@@ -986,11 +947,7 @@ withStyle says toolchain args files check =
       parsed => [
         (
           "lint",
-          runLintTool
-            toolchain.tcRuntimeSrc
-            toolchain.tcCoreSrc
-            toolchain.tcStdlibDir
-            (jObject [("paths", jArray (map JString parsed))]),
+          runLintTool (jObject [("paths", jArray (map JString parsed))]),
         ),
       ]
     else
@@ -1046,7 +1003,7 @@ joined before checked after =
 -- The check of [change], with the files that depend on its files, after the
 -- lines [said] first.
 checkChanged : Session ->
-  Toolchain ->
+  PreludeInputs ->
   Json ->
   List String ->
   Change ->
@@ -1169,7 +1126,9 @@ aloneLines unread checked =
       left
 
 -- Each of [paths] checked as a program of its own.
-checkedEach : Toolchain -> List String -> <IO> Result ToolReply ProgramChecks
+checkedEach : PreludeInputs ->
+  List String ->
+  <IO> Result ToolReply ProgramChecks
 checkedEach toolchain paths =
   checkedPrograms toolchain (_ => True) paths [] (_ => True)
 
@@ -1300,14 +1259,13 @@ data Load = Load {
 -- program read from another directory with no error, the file has two answers.
 -- The program's is the one counted, and the other is told beside it
 -- ([pcApart]).
-checkedPrograms : Toolchain ->
+checkedPrograms : PreludeInputs ->
   (String -> <IO> Bool) ->
   List String ->
   List String ->
   (Unit -> <IO> Bool) ->
   <IO> Result ToolReply ProgramChecks
 checkedPrograms toolchain isProgram needed further inTime =
-  let stdlibDir = toolchain.tcStdlibDir
   let notices = Ref []
   let note = msg => notices := msg :: !notices
   let must = distinctPlaces needed
@@ -1320,8 +1278,7 @@ checkedPrograms toolchain isProgram needed further inTime =
   let inside = Ref []
   let apart = Ref []
   let checkOne starts file =
-    let (json, hasErr, paths) =
-      checkPath toolchain.tcRuntimeSrc toolchain.tcCoreSrc stdlibDir note file
+    let (json, hasErr, paths) = checkPath toolchain note file
     let read = H.new ()
     each (path => H.insertInPlace (placeOf path) () read) paths
     let load = Load {
@@ -1447,17 +1404,14 @@ distinctFiles paths =
       isFirst)
     paths
 
-checkPath : String ->
-  String ->
-  String ->
+checkPath : PreludeInputs ->
   (String -> Unit) ->
   String ->
   <IO> (String, Bool, List String)
-checkPath runtimeSrc coreSrc stdlibDir note path =
+checkPath prelude note path =
   bestEffort
     "an unreadable [target] leaves no profile selected, and the load reports the manifest"
-    (carryManifestProfile stdlibDir path)
-  let prelude = shippedInputs stdlibDir runtimeSrc coreSrc
+    (carryManifestProfile prelude.pnStdlibDir path)
   let files = CheckFiles {
     cfParse = stdlibModuleParser True note prelude,
     cfRead = _ => None,
@@ -1469,20 +1423,12 @@ checkPath runtimeSrc coreSrc stdlibDir note path =
     cfHeads = servedHeadsUnlessProfile,
     cfTrace = None,
   }
-  let (json, hasErr, drive) =
-    checkJsonFileParts files False runtimeSrc coreSrc path stdlibDir
+  let (json, hasErr, drive) = checkJsonFileParts files False prelude path
   let refused =
     if hasErr then
       None
     else
-      checkTargetJson
-        entryTargetRefusal
-        runtimeSrc
-        coreSrc
-        path
-        stdlibDir
-        json
-        drive
+      checkTargetJson entryTargetRefusal prelude path json drive
   let paths = option [] (made => map snd made.cdPaths) drive
   match refused
     Some refusal => (ppCheckJson refusal, True, paths)
@@ -1595,8 +1541,8 @@ identColDesc pair =
 -- line, so a wrong guess is self-correcting.  A missing file or bad
 -- arguments ⇒ an isError result (the arguments were malformed, not the
 -- call).
-typeAt : String -> String -> String -> Json -> <IO> TypeAt
-typeAt runtimeSrc coreSrc stdlibDir args = match (
+typeAt : PreludeInputs -> Json -> <IO> TypeAt
+typeAt prelude args = match (
   fieldStr "file" args,
   fieldInt "line" args,
 )
@@ -1614,20 +1560,12 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
           NoNameThere
             "`\{symbol}` on line \{intToString (line + 1)} of '\{path}' is not a name, so it has no type here."
         else
-          typeAtOneCol
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            path
-            src
-            line
-            (optionOr col nearest)
+          typeAtOneCol prelude path src line (optionOr col nearest)
       (None, None) =>
         TypeRefused
           (toolArgError
             "medaka_explain: missing argument — provide 'col' (integer) or 'symbol' (string)")
-      (Some col, None) =>
-        typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
+      (Some col, None) => typeAtOneCol prelude path src line col
       (None, Some symbol) =>
         let index = indexSource src
         match lineTextAtIndexed index src line
@@ -1653,18 +1591,8 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
                   "' — identifiers on this line: ",
                   describeIdentifiers (identifiersOnLine src line),
                 ])
-            [col] => typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col
-            cols =>
-              typeAtManyCols
-                index
-                runtimeSrc
-                coreSrc
-                stdlibDir
-                path
-                src
-                line
-                symbol
-                cols
+            [col] => typeAtOneCol prelude path src line col
+            cols => typeAtManyCols index prelude path src line symbol cols
   _ =>
     TypeRefused
       (toolArgError
@@ -1674,16 +1602,9 @@ typeAt runtimeSrc coreSrc stdlibDir args = match (
 -- (tools.lsp.typeAtPoint).  A miss is enriched with the identifiers actually
 -- on that line (#849) — applies to BOTH addressing modes, since a col-mode
 -- miss is exactly the ambiguity #849 reports.
-typeAtOneCol : String ->
-  String ->
-  String ->
-  String ->
-  String ->
-  Int ->
-  Int ->
-  <IO> TypeAt
-typeAtOneCol runtimeSrc coreSrc stdlibDir path src line col =
-  match typeAtPoint runtimeSrc coreSrc stdlibDir path src line col
+typeAtOneCol : PreludeInputs -> String -> String -> Int -> Int -> <IO> TypeAt
+typeAtOneCol prelude path src line col =
+  match typeAtPoint prelude path src line col
     Some ty => TypeIs ty
     None => NoNameThere (typeAtMissNote src line col)
 
@@ -1715,16 +1636,14 @@ typeAtMissNote src line col = match lineTextAt src line
 -- resolved type rather than silently picking the first (#849's "or all
 -- matches if ambiguous, returning each").
 typeAtManyCols : SourceIndex ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   String ->
   Int ->
   String ->
   List Int ->
   <IO> TypeAt
-typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
+typeAtManyCols index prelude path src line symbol cols =
   let header = stringConcat
     [
       "'",
@@ -1736,8 +1655,7 @@ typeAtManyCols index runtimeSrc coreSrc stdlibDir path src line symbol cols =
       " matches:",
     ]
   -- Every match is answered from one analysis of the file.
-  let answers =
-    typeAtPointsWithIndex index runtimeSrc coreSrc stdlibDir path src line cols
+  let answers = typeAtPointsWithIndex index prelude path src line cols
   let bodies = zipWith typeAtColLine cols answers
   TypeIs (joinWith "\n" (header :: bodies))
 
@@ -1749,19 +1667,18 @@ typeAtColLine col None = stringConcat ["  col ", intToString col, ": no symbol"]
 
 -- medaka_explain: the type of the name at a place, and the dispatch there when the
 -- typechecker recorded one.
-runExplainTool : String -> String -> String -> Json -> <IO> ToolReply
-runExplainTool runtimeSrc coreSrc stdlibDir args =
+runExplainTool : PreludeInputs -> Json -> <IO> ToolReply
+runExplainTool prelude args =
   if isSome (fieldStr "file" args)
-    && not
-      (saysWhere args) then match explainReply runtimeSrc coreSrc stdlibDir args
+    && not (saysWhere args) then match explainReply prelude args
     -- Every dispatch of a file or of a line: no one name is asked about, so no type.
 
     Ok (text, doc) => succeeded (Worded text doc)
     Err why => toolArgError why
-  else match typeAt runtimeSrc coreSrc stdlibDir args
+  else match typeAt prelude args
     TypeRefused reply => reply
     found =>
-      let explained = explainReply runtimeSrc coreSrc stdlibDir args
+      let explained = explainReply prelude args
       let dispatch = match explained
         Ok (text, doc) if saysDispatch doc => Some (text, doc)
         _ => None
@@ -2206,8 +2123,8 @@ projectMcpFindings idx disable only deny quads =
 -- file's `diagnostics` array — its synthesized-entry fallback for a
 -- duplicate's partner file lying outside `paths` is unreachable here, since
 -- `paths` is exactly the set every cross-file rule runs over.
-runLintTool : String -> String -> String -> Json -> <IO> ToolReply
-runLintTool _runtimeSrc _coreSrc _stdlibDir args = match pathsArg args
+runLintTool : Json -> <IO> ToolReply
+runLintTool args = match pathsArg args
   None =>
     toolArgError
       "medaka_check: missing or invalid argument — require 'paths' (array of strings)"
@@ -2541,8 +2458,8 @@ testReportJson path requested outcome =
 --
 -- Neither engine evaluates anything here: a compiled probe is a process of its
 -- own, and so is the interpreter's child (`tools/test_worker.mdk`).
-runTestTool : String -> String -> String -> Json -> <IO> ToolReply
-runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
+runTestTool : PreludeInputs -> Json -> <IO> ToolReply
+runTestTool prelude args = match fieldStr "file" args
   None =>
     toolArgError
       "medaka_test: missing or invalid argument — require 'file' (string)"
@@ -2552,14 +2469,7 @@ runTestTool runtimeSrc coreSrc stdlibDir args = match fieldStr "file" args
       Err e => cannotReadFile "medaka_test" path e
       Ok tsrc =>
         testReply
-          (testFileReport
-            runtimeSrc
-            coreSrc
-            stdlibDir
-            engines
-            (fieldStr "filter" args)
-            path
-            tsrc)
+          (testFileReport prelude engines (fieldStr "filter" args) path tsrc)
 
 -- A report as the tool's reply: its verdict is in the report, not in `isError`.
 testReply : Json -> ToolReply
@@ -2567,21 +2477,19 @@ testReply report = succeeded (TestReport report)
 
 -- What `medaka test <file>` runs: doctests, properties and `test "…"` declarations,
 -- those whose name holds [only] when it is given.
-testFileReport : String ->
-  String ->
-  String ->
+testFileReport : PreludeInputs ->
   List Engine ->
   Option String ->
   String ->
   String ->
   <IO> Json
-testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
+testFileReport prelude engines only path tsrc =
   let outcome = match parseResult tsrc
     Err err =>
-      let judge = judgeText stdlibDir path
+      let judge = judgeText prelude.pnStdlibDir path
       Err (TestDiagnosticError [(path, tsrc, errorsBeside judge path tsrc err)])
     Ok decls =>
-      let roots = targetSearchRoots stdlibDir path
+      let roots = targetSearchRoots prelude.pnStdlibDir path
       let moduleId = singleRootId roots path
       runTestGradedReport
         TestOptions {
@@ -2590,7 +2498,7 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
           filter = only,
           phases = PropsAndTests,
         }
-        (shippedInputs stdlibDir runtimeSrc coreSrc)
+        prelude
         TestTarget {
           path = path,
           source = tsrc,
@@ -2605,15 +2513,13 @@ testFileReport runtimeSrc coreSrc stdlibDir engines only path tsrc =
 handleToolsCall : TraceContext ->
   String ->
   McpSession ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   Json ->
   Json ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson params stalenessCheck serverVersion =
+handleToolsCall trace requestId session prelude idJson params stalenessCheck serverVersion =
   match fieldStr "name" params
     None =>
       let token = beginCall trace requestId "unknown"
@@ -2625,9 +2531,9 @@ handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson para
       let token = beginCall trace requestId safeName
       let args = fieldOr "arguments" params
       logMcpCall "tools/call" name (render args)
-      selectToolProfile stdlibDir args
+      selectToolProfile prelude.pnStdlibDir args
       if identityRequested params then listenForEmitters ()
-      match callTool session.syntaxState runtimeSrc coreSrc stdlibDir name args
+      match callTool session.syntaxState prelude name args
         None =>
           let response =
             errorMsg idJson (0 - 32601) (stringConcat ["Unknown tool: ", name])
@@ -2642,7 +2548,7 @@ handleToolsCall trace requestId session runtimeSrc coreSrc stdlibDir idJson para
                 sources
                 (stalePreludeNotice ())
                 reply
-              |> attachIdentity params serverVersion stdlibDir sources
+              |> attachIdentity params serverVersion prelude.pnStdlibDir sources
           let response = responseMsg idJson augmented
           writeMessage response
           finishCall token (traceOutcome reply) (responseWireSize response)
@@ -2682,14 +2588,12 @@ selectToolProfile stdlibDir args = match fieldStr "file" args
 dispatchMsg : TraceContext ->
   String ->
   McpSession ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   Json ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCheck serverVersion =
+dispatchMsg trace requestId session prelude msg stalenessCheck serverVersion =
   match asArray msg
     Some _ =>
       let token = beginCall trace requestId "protocol"
@@ -2726,7 +2630,7 @@ dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCh
                   attachIdentity
                     params
                     serverVersion
-                    stdlibDir
+                    prelude.pnStdlibDir
                     (stalenessCheck ())
                     result
                 else
@@ -2742,9 +2646,7 @@ dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCh
                 trace
                 requestId
                 session
-                runtimeSrc
-                coreSrc
-                stdlibDir
+                prelude
                 idJson
                 params
                 stalenessCheck
@@ -2767,14 +2669,12 @@ dispatchMsg trace requestId session runtimeSrc coreSrc stdlibDir msg stalenessCh
 handleLine : TraceContext ->
   String ->
   McpSession ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   String ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-handleLine trace requestId session runtimeSrc coreSrc stdlibDir raw stalenessCheck serverVersion =
+handleLine trace requestId session prelude raw stalenessCheck serverVersion =
   let line = stripCR raw
   if line == "" then
     unit
@@ -2790,9 +2690,7 @@ handleLine trace requestId session runtimeSrc coreSrc stdlibDir raw stalenessChe
         trace
         requestId
         session
-        runtimeSrc
-        coreSrc
-        stdlibDir
+        prelude
         msg
         stalenessCheck
         serverVersion
@@ -2800,13 +2698,11 @@ handleLine trace requestId session runtimeSrc coreSrc stdlibDir raw stalenessChe
 -- The session loop: one JSON object per line until stdin EOF (clean shutdown).
 serveLoop : TraceContext ->
   McpSession ->
-  String ->
-  String ->
-  String ->
+  PreludeInputs ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-serveLoop trace session runtimeSrc coreSrc stdlibDir staleCheck serverVer = go ()
+serveLoop trace session prelude staleCheck serverVer = go ()
   where
     go () = match readLineOpt ()
       None => unit
@@ -2814,16 +2710,7 @@ serveLoop trace session runtimeSrc coreSrc stdlibDir staleCheck serverVer = go (
         let counter = trace.traceCounter
         let requestId = intToString !counter
         counter := !counter + 1
-        handleLine
-          trace
-          requestId
-          session
-          runtimeSrc
-          coreSrc
-          stdlibDir
-          raw
-          staleCheck
-          serverVer
+        handleLine trace requestId session prelude raw staleCheck serverVer
         -- after the answer, so that no caller waits for the store
         let (McpSyntaxState _ _ _ symbols) = !session.syntaxState
         flushStores symbols
@@ -2837,13 +2724,11 @@ serveLoop trace session runtimeSrc coreSrc stdlibDir staleCheck serverVer = go (
 -- `serverVersion` is medaka_cli.mdk's bare `medakaVersion` literal (issue
 -- #74), threaded down the same way rather than restating a literal here.
 export
-runMcpServer : String ->
-  String ->
-  String ->
+runMcpServer : PreludeInputs ->
   (Unit -> <IO> BuildSources) ->
   String ->
   <IO> Unit
-runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
+runMcpServer prelude stalenessCheck serverVersion =
   logMcp "medaka mcp server start"
   emptyInputRef := True
   let path = optionOr "" (getEnv "MEDAKA_MCP_TRACE")
@@ -2867,8 +2752,6 @@ runMcpServer runtimeSrc coreSrc stdlibDir stalenessCheck serverVersion =
       syntaxState = Ref (emptyMcpSyntaxState ()),
       style = Ref JsonText,
     }
-    runtimeSrc
-    coreSrc
-    stdlibDir
+    prelude
     stalenessCheck
     serverVersion
