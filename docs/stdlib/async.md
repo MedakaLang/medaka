@@ -451,18 +451,19 @@ until trigger task
 
 Runs `task` until `trigger` is satisfied.
 
-The answer is `Some` with the task's value when the task finished first,
-together with every task it spawned. Once the trigger is satisfied first,
-the task and those it spawned are cancelled, and the answer is `None`
-after the last of them has ended.
+Once the trigger is satisfied, the task and those it spawned are
+cancelled. The answer is `None` when one of them was cut short by that,
+and comes after the last of them has ended. It is `Some` with the task's
+value when the task and every task it spawned ran to their end.
 
 A cancelled task ends where it next waits or yields: in a `sleep`, an
 `await`, a channel or socket operation, or a `yield`. The code after that
 point does not run. A task that is running when it is cancelled goes on
-to its next wait, and a wait for something that has already happened is
-passed through. What has to happen either way belongs in `bracket` or
-`finally`. Nothing in the task can observe the cancellation or go on
-after it.
+to its next wait. A wait for an event that is set lets it through, once
+for each event, so that a value or a permit handed to the task by
+setting the event is not lost; the task ends at the wait after. What has
+to happen either way belongs in `bracket` or `finally`. Nothing in the
+task can observe the cancellation or go on after it.
 
 ```medaka
 > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
@@ -501,10 +502,15 @@ Runs `use` on what `acquire` answers, and `release` on it afterwards.
 
 `release` runs once: after `use` has finished, or when the task is
 cancelled inside `use`. It is not cancelled itself, nor are the tasks it
-spawns, and it may wait. Its first step runs in the same turn as the
-cancellation, with no other task in between, so a release that only has
-to undo a registration does it in one `liftIO` step. A release that
-should not wait for long takes a `timeout` of its own.
+spawns, and it may wait. When the task is cancelled, the first step of
+`release` runs in that same turn, with no other task in between, so a
+release that only has to undo a registration does it in one `liftIO`
+step; a release around this one starts in the turn this one ends. A
+release that should not wait for long takes a `timeout` of its own.
+
+A task that `use` spawned is cancelled with it, so a `release` that
+waits for such a task reads it with `async.task.join`: `await` panics on
+a task that was cancelled.
 
 `acquire` can be cancelled like any other task, and `release` then does
 not run: an `acquire` that holds something across a wait releases it

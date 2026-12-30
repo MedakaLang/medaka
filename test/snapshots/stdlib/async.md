@@ -1,5 +1,5 @@
 # META
-source_lines=1481
+source_lines=1550
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -113,7 +113,10 @@ export data Wait (e : Effect) =
    is set, so any number of tasks can park on events while others run.
 
    `childEvent` makes an event that is also set when its parent is. -}
-export data Event = Event (Ref Bool) (Ref Watching) Lineage
+export data Event = Event (Ref Bool) (Ref Watching) Lineage (Ref Bool)
+
+-- The last field of an event says whether it has let a cancelled task through
+-- one of its waits (`letThrough`).
 
 -- What hears of an event: a parked task, with whether it is still parked and
 -- what to do when the event is set, or a child event.
@@ -141,7 +144,7 @@ export data Async (e : Effect) a =
   | Suspend (Unit -> <e> Async e a)
   | Await (List (Wait e)) (Unit -> <e> Async e a)
   | Spawn (Async e Unit) (Unit -> <e> Async e a)
-  | Then (Ctx e -> (a -> Step e) -> Step e)
+  | Then (Ctx e -> (a -> <e> Step e) -> <e> Step e)
 
 -- What a task does next, together with everything after it.  A `Next` is one
 -- step, and other tasks run between two of them.
@@ -166,21 +169,22 @@ data Ctx (e : Effect) = {
 }
 
 -- The tasks spawned inside a `timeout` or an `until`: the event that cancels
--- them, how many are still running, and the event their owner waits on for
--- that number to reach zero, made when it starts to wait.  Those spawned under
--- `shield` or by a finalizer are counted with the rest and have no event: the
--- region waits for them and does not cancel them.
-data Region = Region (Option Event) (Ref Int) (Ref (Option Event))
+-- them, how many are still running, the event their owner waits on for that
+-- number to reach zero, made when it starts to wait, and whether one of them
+-- was cancelled before it finished.  Those spawned under `shield` or by a
+-- finalizer are counted with the rest and have no event: the region waits for
+-- them and does not cancel them.
+data Region = Region (Option Event) (Ref Int) (Ref (Option Event)) (Ref Bool)
 
 -- The steps of `task`, continued by `next` on its value.  A `Then` is given its
 -- continuation instead of being wrapped in it, so a step costs the same however
--- many binds surround it.  `next` performs nothing: it answers the step that
--- will.
+-- many binds surround it.
 --
 -- Every call is made while the program runs, from `run` or from a step, never
--- where a task is built: `parkIn` and `forked` read and write the state of the
--- run they are called in.
-steps : Async e a -> Ctx e -> (a -> Step e) -> Step e
+-- where a task is built: `forked` reads and writes the state of the run it is
+-- called in, and `next` may take the first step of a finalizer, which is why
+-- it performs the task's row and does not only answer a step.
+steps : Async e a -> Ctx e -> (a -> <e> Step e) -> <e> Step e
 -- The context and the continuation are arguments and not closed over: a
 -- where-local loop builds a closure at every bind, which cost a loop of 8
 -- million binds 14% more instructions (5.05 to 5.74 billion).
@@ -202,7 +206,7 @@ calm ctx =
   Ctx { stop = None, region = map unstoppable ctx.region, abort = _ => Stop }
 
 unstoppable : Region -> Region
-unstoppable (Region _ live idle) = Region None live idle
+unstoppable (Region _ live idle cut) = Region None live idle cut
 
 isCancelled : Ctx e -> Bool
 isCancelled ctx = match ctx.stop
@@ -211,41 +215,72 @@ isCancelled ctx = match ctx.stop
 
 -- A wait, which is the one place a task is cancelled.  The task parks on the
 -- cancelling event as on any other of its waits, and decides when it wakes: a
--- task already cancelled parks all the same, and wakes with the next look.  A
--- wait on an event that is set by then is no wait, and the task goes on through
--- it, so a value handed to a task that was parked for it is never dropped.
+-- task already cancelled parks all the same, and wakes with the next look.
 parkIn : Ctx e -> List (Wait e) -> (Unit -> <e> Step e) -> Step e
 parkIn ctx ws k = match ctx.stop
   None => Park ws k
   Some stop => Park (WaitEvent stop :: ws) (u =>
     if cancelledAt stop ws then ctx.abort () else k u)
 
+-- Whether a task that wakes ends there.  A cancelled task with an event of its
+-- own set goes on: the event may be how another task handed it a value or a
+-- permit, which would be lost with it.  That holds for an event set before the
+-- task got to its wait too, since a task joins a line in one step and waits in
+-- a later one, and can be served in between.
 cancelledAt : Event -> List (Wait e) -> Bool
-cancelledAt stop ws = isEventSet stop && not (any eventIsSet ws)
+cancelledAt stop ws = isEventSet stop && not (letThrough ws)
+
+-- Whether one of the waits is an event that is set and has let no cancelled
+-- task through before.  Each event does so once, so a cancelled task that
+-- waits in a loop on an event that stays set ends at its second wait.  Every
+-- event of the list that is set is marked, not the first alone.
+letThrough : List (Wait e) -> Bool
+letThrough ws = fold (through w => passOnce w || through) False ws
+
+passOnce : Wait e -> Bool
+passOnce (WaitEvent event) =
+  let (Event _ _ _ passed) = event
+  if isEventSet event && not !passed then
+    passed := True
+    True
+  else
+    False
+passOnce _ = False
 
 -- The first steps of a spawned task.  Inside a region the task is counted, and
 -- is cancelled with the region; outside every region nothing cancels it.
-forked : Ctx e -> Async e Unit -> Step e
+forked : Ctx e -> Async e Unit -> <e> Step e
 forked ctx task = match ctx.region
   None => steps task (freeCtx ()) (_ => Stop)
   Some region =>
-    let (Region stop live _) = region
+    let (Region stop live _ _) = region
     live := !live + 1
     steps
       task
       Ctx {
         stop = stop,
         region = Some region,
-        abort = _ => left region,
+        abort = _ => cutShort region,
       }
       (_ => left region)
 
 -- A task of a region is over: its owner, if it waits for the last, wakes.
 left : Region -> Step e
-left (Region _ live idle) =
+left (Region _ live idle _) =
   live := !live - 1
   if !live == 0 then wakeIdle idle
   Stop
+
+-- A task of a region was cancelled before it finished, so the region did not
+-- do all it was asked and has no value to answer.
+cutShort : Region -> Step e
+cutShort region =
+  let (Region _ _ _ cut) = region
+  cut := True
+  left region
+
+wasCut : Region -> Bool
+wasCut (Region _ _ _ cut) = !cut
 
 wakeIdle : Ref (Option Event) -> Unit
 wakeIdle idle = match !idle
@@ -254,7 +289,7 @@ wakeIdle idle = match !idle
 
 -- How many tasks of the region are still running.
 running : Region -> Int
-running (Region _ live _) = !live
+running (Region _ live _ _) = !live
 
 -- | A handle to a task started with `spawnTask`. `await` reads its value.
 export data Task a = Task Event (Ref (Option a))
@@ -394,7 +429,7 @@ waitAnyFlag flags = WaitFlags flags
    False -}
 export
 newEvent : Unit -> Event
-newEvent _ = Event (Ref False) (Ref (Watching watchersKept [])) Root
+newEvent _ = Event (Ref False) (Ref (Watching watchersKept [])) Root (Ref False)
 
 {- | A new event that is set when `parent` is set, or on its own.
 
@@ -411,12 +446,13 @@ childEvent parent =
     (Ref False)
     (Ref (Watching watchersKept []))
     (ChildOf parent (Ref False))
+    (Ref False)
 
 {- | Whether the event has been set, as of when the call is evaluated. -}
 export
 isEventSet : Event -> Bool
-isEventSet (Event set _ Root) = !set
-isEventSet (Event set _ (ChildOf parent named)) =
+isEventSet (Event set _ Root _) = !set
+isEventSet (Event set _ (ChildOf parent named) _) =
   !set || not !named && isEventSet parent
 
 {- | Sets the event, and with it every child made from it.
@@ -431,7 +467,7 @@ setEventInPlace event = setEach [event]
 -- are a list and not a recursion, since a chain of them can be long.
 setEach : List Event -> Unit
 setEach [] = ()
-setEach ((Event set watching _) :: rest) =
+setEach ((Event set watching _ _) :: rest) =
   if !set then
     setEach rest
   else
@@ -467,12 +503,13 @@ watchersKept = 8
 -- Adds a watcher to an event that is not set, naming the event to its parent
 -- when no other watcher had.
 watch : Event -> Watcher -> Unit
-watch (Event set watching lineage) watcher =
+watch event watcher =
+  let (Event _ watching lineage _) = event
   watching := joined !watching watcher
   match lineage
     ChildOf parent named if not !named =>
       named := True
-      watch parent (WatchChild (Event set watching lineage))
+      watch parent (WatchChild event)
     _ => ()
 
 joined : Watching -> Watcher -> Watching
@@ -493,7 +530,7 @@ stillWaits (WatchChild child) = anyWaits [child]
 -- watchers, so that a list is walked once for each watcher that joined it.
 anyWaits : List Event -> Bool
 anyWaits [] = False
-anyWaits (path@((Event _ watching lineage) :: above)) = match !watching
+anyWaits (path@((Event _ watching lineage _) :: above)) = match !watching
   Watching _ [] =>
     forget lineage
     dropFirst above
@@ -513,7 +550,7 @@ forget (ChildOf _ named) = named := False
 
 dropFirst : List Event -> Unit
 dropFirst [] = ()
-dropFirst ((Event _ watching _) :: _) = match !watching
+dropFirst ((Event _ watching _ _) :: _) = match !watching
   Watching _ [] => ()
   Watching room (_ :: rest) => watching := Watching room rest
 
@@ -564,7 +601,7 @@ awaitResume (Task done cell) = match !cell
 awaitedCancelled : Async e a
 awaitedCancelled = Then (ctx _ =>
   if isCancelled ctx then
-    Next ctx.abort
+    ctx.abort ()
   else
     panic
       "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")
@@ -668,7 +705,7 @@ storeAndContinue queue cell a =
 
    Build one with `newSemaphore`. The type is abstract: a semaphore is only
    made, shared among tasks, and passed to `withPermit`. -}
-export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque Event))
+export data Semaphore = Semaphore (Ref Int) (Ref (D.Deque Event)) (Ref Int)
 
 {- | A semaphore with `n` permits, made when the program runs.
 
@@ -682,7 +719,7 @@ newSemaphore : Int -> Async e Semaphore
 newSemaphore n = Suspend (u => Done (freshSemaphore (max 1 n)))
 
 freshSemaphore : Int -> Semaphore
-freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList []))
+freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList [])) (Ref 0)
 
 {- | Runs `task` once a permit of `sem` is free, and answers its value.
 
@@ -724,14 +761,26 @@ acquirePermit sem = Suspend (u => takePermit sem)
 -- cancelled at this wait (`parkIn`): it holds the permit, and `withPermit`
 -- gives it back.
 takePermit : Semaphore -> Async e Unit
-takePermit (Semaphore free waiting) =
+takePermit sem =
+  let (Semaphore free waiting _) = sem
   if !free > 0 then
     free := !free - 1
     Done ()
   else
     let turn = newEvent ()
     waiting := D.pushBack turn !waiting
-    undoing (_ => setEventInPlace turn) (Await [waitEvent turn] (u => Done ()))
+    undoing (_ => leaveLine sem turn) (Await [waitEvent turn] (u => Done ()))
+
+-- Marks the task with `turn` as no longer waiting, and rebuilds the line once
+-- half of it has given up: a permit held for long would otherwise keep every
+-- task that stopped waiting for it.
+leaveLine : Semaphore -> Event -> Unit
+leaveLine (Semaphore _ waiting gaveUp) turn =
+  setEventInPlace turn
+  gaveUp := !gaveUp + 1
+  if !gaveUp * 2 > D.size !waiting then
+    waiting := D.fromList (filter (t => not (isEventSet t)) (toList !waiting))
+    gaveUp := 0
 
 releasePermit : Semaphore -> a -> Async e a
 releasePermit sem a =
@@ -741,14 +790,17 @@ releasePermit sem a =
 -- Passes a permit to the first queued task that still waits, or back to the
 -- count.
 givePermit : Semaphore -> Unit
-givePermit (Semaphore free waiting) = match D.popFront !waiting
-  None => free := !free + 1
-  Some (turn, rest) =>
-    waiting := rest
-    if isEventSet turn then
-      givePermit (Semaphore free waiting)
-    else
-      setEventInPlace turn
+givePermit sem =
+  let (Semaphore free waiting gaveUp) = sem
+  match D.popFront !waiting
+    None => free := !free + 1
+    Some (turn, rest) =>
+      waiting := rest
+      if isEventSet turn then
+        gaveUp := max 0 (!gaveUp - 1)
+        givePermit sem
+      else
+        setEventInPlace turn
 
 -- # Cancelling
 
@@ -766,18 +818,19 @@ undoThen undo abort =
 
 {- | Runs `task` until `trigger` is satisfied.
 
-   The answer is `Some` with the task's value when the task finished first,
-   together with every task it spawned. Once the trigger is satisfied first,
-   the task and those it spawned are cancelled, and the answer is `None`
-   after the last of them has ended.
+   Once the trigger is satisfied, the task and those it spawned are
+   cancelled. The answer is `None` when one of them was cut short by that,
+   and comes after the last of them has ended. It is `Some` with the task's
+   value when the task and every task it spawned ran to their end.
 
    A cancelled task ends where it next waits or yields: in a `sleep`, an
    `await`, a channel or socket operation, or a `yield`. The code after that
    point does not run. A task that is running when it is cancelled goes on
-   to its next wait, and a wait for something that has already happened is
-   passed through. What has to happen either way belongs in `bracket` or
-   `finally`. Nothing in the task can observe the cancellation or go on
-   after it.
+   to its next wait. A wait for an event that is set lets it through, once
+   for each event, so that a value or a permit handed to the task by
+   setting the event is not lost; the task ends at the wait after. What has
+   to happen either way belongs in `bracket` or `finally`. Nothing in the
+   task can observe the cancellation or go on after it.
 
    > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
    Some 7
@@ -809,7 +862,7 @@ data Open (e : Effect) a = {
   stop : Event,
   over : Event,
   tasks : Region,
-  next : Option a -> Step e,
+  next : Option a -> <e> Step e,
 }
 
 -- A region is a watcher and a body.  The watcher parks on the trigger and on
@@ -817,10 +870,14 @@ data Open (e : Effect) a = {
 -- scheduler wakes a task only for a wait of its own that is satisfied.  The
 -- body runs under the region's event, which is a child of the event that
 -- cancels the task around it, so cancelling that one cancels this one too.
-enterRegion : Wait e -> Async e a -> Ctx e -> (Option a -> Step e) -> Step e
+enterRegion : Wait e ->
+  Async e a ->
+  Ctx e ->
+  (Option a -> <e> Step e) ->
+  <e> Step e
 enterRegion trigger task ctx next =
   let stop = eventUnder ctx.stop
-  let tasks = Region (Some stop) (Ref 0) (Ref None)
+  let tasks = Region (Some stop) (Ref 0) (Ref None) (Ref False)
   let region = Open {
     around = ctx,
     stop = stop,
@@ -847,25 +904,25 @@ cancelUnlessOver region =
   if isEventSet region.over then () else setEventInPlace region.stop
   Stop
 
--- The body has its value.  The region answers it once the tasks spawned inside
--- have finished too; cancelled before that, it answers as a cancelled one.
+-- The body has its value.  The region answers once the tasks spawned inside
+-- have ended too: with the value when each of them finished, and as a
+-- cancelled region when one was cut short.  The wait for them is not a place
+-- where the task is cancelled: a region that is cancelled meanwhile cancels
+-- them, which ends the wait.
 endRegion : Open e a -> a -> <e> Step e
 endRegion region a =
   if running region.tasks == 0 then
     answerRegion region a
   else
-    Park
-      [WaitEvent (drained region.tasks), WaitEvent region.stop]
-      (u =>
-        if running region.tasks == 0 then
-          answerRegion region a
-        else
-          leaveRegion region)
+    Park [WaitEvent (drained region.tasks)] (u => answerRegion region a)
 
 answerRegion : Open e a -> a -> <e> Step e
 answerRegion region a =
-  setEventInPlace region.over
-  region.next (Some a)
+  if wasCut region.tasks then
+    closeRegion region
+  else
+    setEventInPlace region.over
+    region.next (Some a)
 
 -- Leaves a cancelled region: once the tasks spawned inside have ended, the
 -- region answers `None`, or the task goes on unwinding when the task around
@@ -886,7 +943,7 @@ closeRegion region =
 
 -- The event set when the last task of the region ends, made on first use.
 drained : Region -> Event
-drained (Region _ _ idle) = match !idle
+drained (Region _ _ idle _) = match !idle
   Some event => event
   None =>
     let event = newEvent ()
@@ -897,10 +954,15 @@ drained (Region _ _ idle) = match !idle
 
    `release` runs once: after `use` has finished, or when the task is
    cancelled inside `use`. It is not cancelled itself, nor are the tasks it
-   spawns, and it may wait. Its first step runs in the same turn as the
-   cancellation, with no other task in between, so a release that only has
-   to undo a registration does it in one `liftIO` step. A release that
-   should not wait for long takes a `timeout` of its own.
+   spawns, and it may wait. When the task is cancelled, the first step of
+   `release` runs in that same turn, with no other task in between, so a
+   release that only has to undo a registration does it in one `liftIO`
+   step; a release around this one starts in the turn this one ends. A
+   release that should not wait for long takes a `timeout` of its own.
+
+   A task that `use` spawned is cancelled with it, so a `release` that
+   waits for such a task reads it with `async.task.join`: `await` panics on
+   a task that was cancelled.
 
    `acquire` can be cancelled like any other task, and `release` then does
    not run: an `acquire` that holds something across a wait releases it
@@ -910,20 +972,27 @@ drained (Region _ _ idle) = match !idle
    ["close", "use", "open"] -}
 export
 bracket : Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a
-bracket acquire release use =
-  Then (ctx next => steps acquire ctx (r => held ctx next (release r) (use r)))
+bracket acquire release use = Then (ctx next => steps acquire ctx (r =>
+  held ctx next (_ => release r) (use r)))
 
-held : Ctx e -> (a -> Step e) -> Async e Unit -> Async e a -> Step e
+-- `release` is applied when it runs and not before `use` does: one that reads
+-- what `use` wrote must see it.
+held : Ctx e ->
+  (a -> <e> Step e) ->
+  (Unit -> Async e Unit) ->
+  Async e a ->
+  <e> Step e
 held ctx next release use =
   steps
     use
-    { ctx | abort = _ => unwind ctx release }
-    (a => steps release (calm ctx) (_ => next a))
+    { ctx | abort = _ => unwind ctx (release ()) }
+    (a => steps (release ()) (calm ctx) (_ => next a))
 
 -- Runs a finalizer and goes on unwinding.  Its first step is taken here, not
--- handed back to the scheduler, so it runs before any other task does.
+-- handed back to the scheduler, so it runs before any other task does, and the
+-- finalizer around it starts in the step this one ends in.
 unwind : Ctx e -> Async e Unit -> <e> Step e
-unwind ctx cleanup = stepTask (steps cleanup (calm ctx) (_ => Next ctx.abort))
+unwind ctx cleanup = stepTask (steps cleanup (calm ctx) (_ => ctx.abort ()))
 
 {- | Runs `task`, and `cleanup` after it whether the task finished or was
    cancelled.
@@ -1494,15 +1563,15 @@ endWatching sched = match !sched.poller
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlags" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))))) (variant "WaitEvent" (ConPos (TyCon "Event")))) ())
-(DData Abstract "Event" () ((variant "Event" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Watching")) (TyCon "Lineage")))) ())
+(DData Abstract "Event" () ((variant "Event" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Watching")) (TyCon "Lineage") (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
 (DData Private "Watcher" () ((variant "WatchTask" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyCon "Unit") (TyCon "Unit")))) (variant "WatchChild" (ConPos (TyCon "Event")))) ())
 (DData Private "Watching" () ((variant "Watching" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Watcher"))))) ())
 (DData Private "Lineage" () ((variant "Root" (ConPos)) (variant "ChildOf" (ConPos (TyCon "Event") (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
-(DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Then" (ConPos (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e"))))))) ())
+(DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Then" (ConPos (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
 (DData Private "Step" ("e") ((variant "Stop" (ConPos)) (variant "Next" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))) (variant "Park" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))) (variant "Fork" (ConPos (TyApp (TyCon "Step") (TyVar "e")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))) ())
 (DData Private "Ctx" ("e") ((variant "Ctx" (ConNamed (field "stop" (TyApp (TyCon "Option") (TyCon "Event"))) (field "region" (TyApp (TyCon "Option") (TyCon "Region"))) (field "abort" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
-(DData Private "Region" () ((variant "Region" (ConPos (TyApp (TyCon "Option") (TyCon "Event")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event")))))) ())
-(DTypeSig false "steps" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e"))))))
+(DData Private "Region" () ((variant "Region" (ConPos (TyApp (TyCon "Option") (TyCon "Event")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event"))) (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DTypeSig false "steps" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
 (DFunDef false "steps" ((PCon "Done" (PVar "a")) PWild (PVar "next")) (EApp (EVar "next") (EVar "a")))
 (DFunDef false "steps" ((PCon "Then" (PVar "task")) (PVar "ctx") (PVar "next")) (EApp (EApp (EVar "task") (EVar "ctx")) (EVar "next")))
 (DFunDef false "steps" ((PCon "Suspend" (PVar "t")) (PVar "ctx") (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "t") (EVar "u"))) (EVar "ctx")) (EVar "next")))))
@@ -1513,21 +1582,30 @@ endWatching sched = match !sched.poller
 (DTypeSig false "calm" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyApp (TyCon "Ctx") (TyVar "e"))))
 (DFunDef false "calm" ((PVar "ctx")) (ERecordCreate "Ctx" ((fa "stop" (EVar "None")) (fa "region" (EApp (EApp (EVar "map") (EVar "unstoppable")) (EFieldAccess (EVar "ctx") "region"))) (fa "abort" (ELam (PWild) (EVar "Stop"))))))
 (DTypeSig false "unstoppable" (TyFun (TyCon "Region") (TyCon "Region")))
-(DFunDef false "unstoppable" ((PCon "Region" PWild (PVar "live") (PVar "idle"))) (EApp (EApp (EApp (EVar "Region") (EVar "None")) (EVar "live")) (EVar "idle")))
+(DFunDef false "unstoppable" ((PCon "Region" PWild (PVar "live") (PVar "idle") (PVar "cut"))) (EApp (EApp (EApp (EApp (EVar "Region") (EVar "None")) (EVar "live")) (EVar "idle")) (EVar "cut")))
 (DTypeSig false "isCancelled" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isCancelled" ((PVar "ctx")) (EMatch (EFieldAccess (EVar "ctx") "stop") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "stop")) () (EApp (EVar "isEventSet") (EVar "stop")))))
 (DTypeSig false "parkIn" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyApp (TyCon "Step") (TyVar "e"))))))
 (DFunDef false "parkIn" ((PVar "ctx") (PVar "ws") (PVar "k")) (EMatch (EFieldAccess (EVar "ctx") "stop") (arm (PCon "None") () (EApp (EApp (EVar "Park") (EVar "ws")) (EVar "k"))) (arm (PCon "Some" (PVar "stop")) () (EApp (EApp (EVar "Park") (EBinOp "::" (EApp (EVar "WaitEvent") (EVar "stop")) (EVar "ws"))) (ELam ((PVar "u")) (EIf (EApp (EApp (EVar "cancelledAt") (EVar "stop")) (EVar "ws")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "k") (EVar "u"))))))))
 (DTypeSig false "cancelledAt" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyCon "Bool"))))
-(DFunDef false "cancelledAt" ((PVar "stop") (PVar "ws")) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "stop")) (EApp (EVar "not") (EApp (EApp (EVar "any") (EVar "eventIsSet")) (EVar "ws")))))
-(DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyCon "Step") (TyVar "e")))))
-(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "left") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
+(DFunDef false "cancelledAt" ((PVar "stop") (PVar "ws")) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "stop")) (EApp (EVar "not") (EApp (EVar "letThrough") (EVar "ws")))))
+(DTypeSig false "letThrough" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyCon "Bool")))
+(DFunDef false "letThrough" ((PVar "ws")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "through") (PVar "w")) (EBinOp "||" (EApp (EVar "passOnce") (EVar "w")) (EVar "through")))) (EVar "False")) (EVar "ws")))
+(DTypeSig false "passOnce" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "passOnce" ((PCon "WaitEvent" (PVar "event"))) (EBlock (DoLet false false (PCon "Event" PWild PWild PWild (PVar "passed")) (EVar "event")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "event")) (EApp (EVar "not") (EUnOp "!" (EVar "passed")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "passed")) (EVar "True"))) (DoExpr (EVar "True"))) (EVar "False")))))
+(DFunDef false "passOnce" (PWild) (EVar "False"))
+(DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
 (DTypeSig false "left" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
-(DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
+(DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle") PWild)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
+(DTypeSig false "cutShort" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
+(DFunDef false "cutShort" ((PVar "region")) (EBlock (DoLet false false (PCon "Region" PWild PWild PWild (PVar "cut")) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cut")) (EVar "True"))) (DoExpr (EApp (EVar "left") (EVar "region")))))
+(DTypeSig false "wasCut" (TyFun (TyCon "Region") (TyCon "Bool")))
+(DFunDef false "wasCut" ((PCon "Region" PWild PWild PWild (PVar "cut"))) (EUnOp "!" (EVar "cut")))
 (DTypeSig false "wakeIdle" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event"))) (TyCon "Unit")))
 (DFunDef false "wakeIdle" ((PVar "idle")) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "drained")) () (EApp (EVar "setEventInPlace") (EVar "drained")))))
 (DTypeSig false "running" (TyFun (TyCon "Region") (TyCon "Int")))
-(DFunDef false "running" ((PCon "Region" PWild (PVar "live") PWild)) (EUnOp "!" (EVar "live")))
+(DFunDef false "running" ((PCon "Region" PWild (PVar "live") PWild PWild)) (EUnOp "!" (EVar "live")))
 (DData Abstract "Task" ("a") ((variant "Task" (ConPos (TyCon "Event") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) ())
 (DImpl true "DeferredMappable" ((TyCon "Async")) () ((im "deferMap" ((PVar "f") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "ctx")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EVar "next") (EApp (EVar "f") (EVar "a"))))))))))))
 (DImpl true "DeferredApplicative" ((TyCon "Async")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "Done") (EVar "a"))) (im "deferAp" ((PVar "mf") (PVar "ma")) (EApp (EApp (EVar "deferThen") (EVar "mf")) (ELam ((PVar "f")) (EApp (EApp (EVar "deferMap") (EVar "f")) (EVar "ma")))))))
@@ -1561,17 +1639,17 @@ endWatching sched = match !sched.poller
 (DTypeSig true "waitAnyFlag" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))) (TyApp (TyCon "Wait") (TyVar "e"))))
 (DFunDef false "waitAnyFlag" ((PVar "flags")) (EApp (EVar "WaitFlags") (EVar "flags")))
 (DTypeSig true "newEvent" (TyFun (TyCon "Unit") (TyCon "Event")))
-(DFunDef false "newEvent" (PWild) (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EVar "Root")))
+(DFunDef false "newEvent" (PWild) (EApp (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EVar "Root")) (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "childEvent" (TyFun (TyCon "Event") (TyCon "Event")))
-(DFunDef false "childEvent" ((PVar "parent")) (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EApp (EApp (EVar "ChildOf") (EVar "parent")) (EApp (EVar "Ref") (EVar "False")))))
+(DFunDef false "childEvent" ((PVar "parent")) (EApp (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EApp (EApp (EVar "ChildOf") (EVar "parent")) (EApp (EVar "Ref") (EVar "False")))) (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "isEventSet" (TyFun (TyCon "Event") (TyCon "Bool")))
-(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "Root"))) (EUnOp "!" (EVar "set")))
-(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "ChildOf" (PVar "parent") (PVar "named")))) (EBinOp "||" (EUnOp "!" (EVar "set")) (EBinOp "&&" (EApp (EVar "not") (EUnOp "!" (EVar "named"))) (EApp (EVar "isEventSet") (EVar "parent")))))
+(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "Root") PWild)) (EUnOp "!" (EVar "set")))
+(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "ChildOf" (PVar "parent") (PVar "named")) PWild)) (EBinOp "||" (EUnOp "!" (EVar "set")) (EBinOp "&&" (EApp (EVar "not") (EUnOp "!" (EVar "named"))) (EApp (EVar "isEventSet") (EVar "parent")))))
 (DTypeSig true "setEventInPlace" (TyFun (TyCon "Event") (TyCon "Unit")))
 (DFunDef false "setEventInPlace" ((PVar "event")) (EApp (EVar "setEach") (EListLit (EVar "event"))))
 (DTypeSig false "setEach" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Unit")))
 (DFunDef false "setEach" ((PList)) (ELit LUnit))
-(DFunDef false "setEach" ((PCons (PCon "Event" (PVar "set") (PVar "watching") PWild) (PVar "rest"))) (EIf (EUnOp "!" (EVar "set")) (EApp (EVar "setEach") (EVar "rest")) (EBlock (DoLet false false (PCon "Watching" PWild (PVar "watchers")) (EUnOp "!" (EVar "watching"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "set")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (DoExpr (EApp (EVar "setEach") (EApp (EApp (EVar "tell") (EVar "rest")) (EVar "watchers")))))))
+(DFunDef false "setEach" ((PCons (PCon "Event" (PVar "set") (PVar "watching") PWild PWild) (PVar "rest"))) (EIf (EUnOp "!" (EVar "set")) (EApp (EVar "setEach") (EVar "rest")) (EBlock (DoLet false false (PCon "Watching" PWild (PVar "watchers")) (EUnOp "!" (EVar "watching"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "set")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (DoExpr (EApp (EVar "setEach") (EApp (EApp (EVar "tell") (EVar "rest")) (EVar "watchers")))))))
 (DTypeSig false "tell" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyFun (TyApp (TyCon "List") (TyCon "Watcher")) (TyApp (TyCon "List") (TyCon "Event")))))
 (DFunDef false "tell" ((PVar "events") (PList)) (EVar "events"))
 (DFunDef false "tell" ((PVar "events") (PCons (PCon "WatchTask" (PVar "live") (PVar "wake")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EUnOp "!" (EVar "live")) (EApp (EVar "wake") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "tell") (EVar "events")) (EVar "rest")))))
@@ -1581,7 +1659,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "watchersKept" (TyCon "Int"))
 (DFunDef false "watchersKept" () (ELit (LInt 8)))
 (DTypeSig false "watch" (TyFun (TyCon "Event") (TyFun (TyCon "Watcher") (TyCon "Unit"))))
-(DFunDef false "watch" ((PCon "Event" (PVar "set") (PVar "watching") (PVar "lineage")) (PVar "watcher")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "joined") (EUnOp "!" (EVar "watching"))) (EVar "watcher")))) (DoExpr (EMatch (EVar "lineage") (arm (PCon "ChildOf" (PVar "parent") (PVar "named")) ((GBool (EApp (EVar "not") (EUnOp "!" (EVar "named"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "watch") (EVar "parent")) (EApp (EVar "WatchChild") (EApp (EApp (EApp (EVar "Event") (EVar "set")) (EVar "watching")) (EVar "lineage"))))))) (arm PWild () (ELit LUnit))))))
+(DFunDef false "watch" ((PVar "event") (PVar "watcher")) (EBlock (DoLet false false (PCon "Event" PWild (PVar "watching") (PVar "lineage") PWild) (EVar "event")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "joined") (EUnOp "!" (EVar "watching"))) (EVar "watcher")))) (DoExpr (EMatch (EVar "lineage") (arm (PCon "ChildOf" (PVar "parent") (PVar "named")) ((GBool (EApp (EVar "not") (EUnOp "!" (EVar "named"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "watch") (EVar "parent")) (EApp (EVar "WatchChild") (EVar "event")))))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "joined" (TyFun (TyCon "Watching") (TyFun (TyCon "Watcher") (TyCon "Watching"))))
 (DFunDef false "joined" ((PCon "Watching" (PVar "room") (PVar "watchers")) (PVar "watcher")) (EIf (EBinOp ">" (EVar "room") (ELit (LInt 0))) (EApp (EApp (EVar "Watching") (EBinOp "-" (EVar "room") (ELit (LInt 1)))) (EBinOp "::" (EVar "watcher") (EVar "watchers"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EVar "filter") (EVar "stillWaits")) (EVar "watchers"))) (DoExpr (EApp (EApp (EVar "Watching") (EApp (EApp (EVar "max") (EVar "watchersKept")) (EApp (EVar "length") (EVar "kept")))) (EBinOp "::" (EVar "watcher") (EVar "kept")))))))
 (DTypeSig false "stillWaits" (TyFun (TyCon "Watcher") (TyCon "Bool")))
@@ -1589,13 +1667,13 @@ endWatching sched = match !sched.poller
 (DFunDef false "stillWaits" ((PCon "WatchChild" (PVar "child"))) (EApp (EVar "anyWaits") (EListLit (EVar "child"))))
 (DTypeSig false "anyWaits" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Bool")))
 (DFunDef false "anyWaits" ((PList)) (EVar "False"))
-(DFunDef false "anyWaits" ((PAs "path" (PCons (PCon "Event" PWild (PVar "watching") (PVar "lineage")) (PVar "above")))) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (EBlock (DoExpr (EApp (EVar "forget") (EVar "lineage"))) (DoExpr (EApp (EVar "dropFirst") (EVar "above"))) (DoExpr (EApp (EVar "anyWaits") (EVar "above"))))) (arm (PCon "Watching" (PVar "room") (PCons (PVar "first") (PVar "rest"))) () (EMatch (EVar "first") (arm (PCon "WatchChild" (PVar "child")) () (EApp (EVar "anyWaits") (EBinOp "::" (EVar "child") (EVar "path")))) (arm (PCon "WatchTask" (PVar "live") PWild) () (EIf (EUnOp "!" (EVar "live")) (EVar "True") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest")))) (DoExpr (EApp (EVar "anyWaits") (EVar "path"))))))))))
+(DFunDef false "anyWaits" ((PAs "path" (PCons (PCon "Event" PWild (PVar "watching") (PVar "lineage") PWild) (PVar "above")))) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (EBlock (DoExpr (EApp (EVar "forget") (EVar "lineage"))) (DoExpr (EApp (EVar "dropFirst") (EVar "above"))) (DoExpr (EApp (EVar "anyWaits") (EVar "above"))))) (arm (PCon "Watching" (PVar "room") (PCons (PVar "first") (PVar "rest"))) () (EMatch (EVar "first") (arm (PCon "WatchChild" (PVar "child")) () (EApp (EVar "anyWaits") (EBinOp "::" (EVar "child") (EVar "path")))) (arm (PCon "WatchTask" (PVar "live") PWild) () (EIf (EUnOp "!" (EVar "live")) (EVar "True") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest")))) (DoExpr (EApp (EVar "anyWaits") (EVar "path"))))))))))
 (DTypeSig false "forget" (TyFun (TyCon "Lineage") (TyCon "Unit")))
 (DFunDef false "forget" ((PCon "Root")) (ELit LUnit))
 (DFunDef false "forget" ((PCon "ChildOf" PWild (PVar "named"))) (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "False")))
 (DTypeSig false "dropFirst" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Unit")))
 (DFunDef false "dropFirst" ((PList)) (ELit LUnit))
-(DFunDef false "dropFirst" ((PCons (PCon "Event" PWild (PVar "watching") PWild) PWild)) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (ELit LUnit)) (arm (PCon "Watching" (PVar "room") (PCons PWild (PVar "rest"))) () (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest"))))))
+(DFunDef false "dropFirst" ((PCons (PCon "Event" PWild (PVar "watching") PWild PWild) PWild)) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (ELit LUnit)) (arm (PCon "Watching" (PVar "room") (PCons PWild (PVar "rest"))) () (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest"))))))
 (DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
 (DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
@@ -1609,7 +1687,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))
 (DTypeSig false "awaitedCancelled" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))
-(DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam ((PVar "ctx") PWild) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EVar "Next") (EFieldAccess (EVar "ctx") "abort")) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")))))))
+(DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam ((PVar "ctx") PWild) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")))))))
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "wasCancelled" ((PCon "Task" (PVar "done") (PVar "cell"))) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "done")) (EApp (EVar "isNone") (EUnOp "!" (EVar "cell")))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -1637,21 +1715,23 @@ endWatching sched = match !sched.poller
 (DFunDef false "workerStep" ((PVar "queue")) (EMatch (EUnOp "!" (EVar "queue")) (arm (PList) () (EApp (EVar "Done") (ELit LUnit))) (arm (PCons (PTuple (PVar "task") (PVar "cell")) (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "queue")) (EVar "rest"))) (DoExpr (EApp (EApp (EVar "deferThen") (EVar "task")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "storeAndContinue") (EVar "queue")) (EVar "cell")) (EVar "a")))))))))))
 (DTypeSig false "storeAndContinue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "storeAndContinue" ((PVar "queue") (PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "workerLoop") (EVar "queue")))))
-(DData Abstract "Semaphore" () ((variant "Semaphore" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyCon "Event")))))) ())
+(DData Abstract "Semaphore" () ((variant "Semaphore" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyCon "Event"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig true "newSemaphore" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Semaphore"))))
 (DFunDef false "newSemaphore" ((PVar "n")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "freshSemaphore") (EApp (EApp (EVar "max") (ELit (LInt 1))) (EVar "n")))))))
 (DTypeSig false "freshSemaphore" (TyFun (TyCon "Int") (TyCon "Semaphore")))
-(DFunDef false "freshSemaphore" ((PVar "n")) (EApp (EApp (EVar "Semaphore") (EApp (EVar "Ref") (EVar "n"))) (EApp (EVar "Ref") (EApp (EVar "D.fromList") (EListLit)))))
+(DFunDef false "freshSemaphore" ((PVar "n")) (EApp (EApp (EApp (EVar "Semaphore") (EApp (EVar "Ref") (EVar "n"))) (EApp (EVar "Ref") (EApp (EVar "D.fromList") (EListLit)))) (EApp (EVar "Ref") (ELit (LInt 0)))))
 (DTypeSig true "withPermit" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "withPermit" ((PVar "sem") (PVar "task")) (EApp (EApp (EVar "deferThen") (EApp (EVar "acquirePermit") (EVar "sem"))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "givePermit") (EVar "sem")))) (EVar "task"))) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "releasePermit") (EVar "sem")) (EVar "a")))))))))
 (DTypeSig false "acquirePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "acquirePermit" ((PVar "sem")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "takePermit") (EVar "sem")))))
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "takePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "turn")))) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))))
+(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn")))) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))))))
+(DTypeSig false "leaveLine" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
+(DFunDef false "leaveLine" ((PCon "Semaphore" PWild (PVar "waiting") (PVar "gaveUp")) (PVar "turn")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EBinOp "+" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EBinOp "*" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 2))) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EVar "D.fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "t"))))) (EApp (EVar "toList") (EUnOp "!" (EVar "waiting"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (ELit (LInt 0))))) (ELit LUnit)))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PVar "sem") (PVar "a")) (EBlock (DoExpr (EApp (EVar "givePermit") (EVar "sem"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))
 (DTypeSig false "givePermit" (TyFun (TyCon "Semaphore") (TyCon "Unit")))
-(DFunDef false "givePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (arm (PCon "Some" (PTuple (PVar "turn") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EApp (EVar "givePermit") (EApp (EApp (EVar "Semaphore") (EVar "free")) (EVar "waiting"))) (EApp (EVar "setEventInPlace") (EVar "turn"))))))))
+(DFunDef false "givePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") (PVar "gaveUp")) (EVar "sem")) (DoExpr (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (arm (PCon "Some" (PTuple (PVar "turn") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EApp (EApp (EVar "max") (ELit (LInt 0))) (EBinOp "-" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1)))))) (DoExpr (EApp (EVar "givePermit") (EVar "sem")))) (EApp (EVar "setEventInPlace") (EVar "turn"))))))))))
 (DTypeSig false "undoing" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "undoing" ((PVar "undo") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "undoThen") (EVar "undo")) (EFieldAccess (EVar "ctx") "abort"))))))) (EVar "next")))))
 (DTypeSig false "undoThen" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
@@ -1660,30 +1740,30 @@ endWatching sched = match !sched.poller
 (DFunDef false "until" ((PVar "trigger") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EApp (EVar "enterRegion") (EVar "trigger")) (EVar "task")) (EVar "ctx")) (EVar "next")))))
 (DTypeSig true "timeout" (TyFun (TyCon "Duration") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "timeout" ((PVar "d") (PVar "task")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "until") (EApp (EVar "waitAt") (EApp (EApp (EVar "Instant.shift") (EVar "d")) (EApp (EVar "Instant.now") (ELit LUnit))))) (EVar "task")))))
-(DData Private "Open" ("e" "a") ((variant "Open" (ConNamed (field "around" (TyApp (TyCon "Ctx") (TyVar "e"))) (field "stop" (TyCon "Event")) (field "over" (TyCon "Event")) (field "tasks" (TyCon "Region")) (field "next" (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))))))) ())
-(DTypeSig false "enterRegion" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e")))))))
-(DFunDef false "enterRegion" ((PVar "trigger") (PVar "task") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "eventUnder") (EFieldAccess (EVar "ctx") "stop"))) (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EVar "stop"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None")))) (DoLet false false (PVar "region") (ERecordCreate "Open" ((fa "around" (EVar "ctx")) (fa "stop" (EVar "stop")) (fa "over" (EApp (EVar "newEvent") (ELit LUnit))) (fa "tasks" (EVar "tasks")) (fa "next" (EVar "next"))))) (DoLet false false (PVar "inner") (ERecordCreate "Ctx" ((fa "stop" (EApp (EVar "Some") (EVar "stop"))) (fa "region" (EApp (EVar "Some") (EVar "tasks"))) (fa "abort" (ELam (PWild) (EApp (EVar "leaveRegion") (EVar "region"))))))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "Park") (EListLit (EVar "trigger") (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "over")))) (ELam ((PVar "u")) (EApp (EVar "cancelUnlessOver") (EVar "region"))))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "inner")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u2")) (EApp (EApp (EVar "endRegion") (EVar "region")) (EVar "a")))))))))))
+(DData Private "Open" ("e" "a") ((variant "Open" (ConNamed (field "around" (TyApp (TyCon "Ctx") (TyVar "e"))) (field "stop" (TyCon "Event")) (field "over" (TyCon "Event")) (field "tasks" (TyCon "Region")) (field "next" (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
+(DTypeSig false "enterRegion" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "enterRegion" ((PVar "trigger") (PVar "task") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "eventUnder") (EFieldAccess (EVar "ctx") "stop"))) (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EVar "stop"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "Ref") (EVar "False")))) (DoLet false false (PVar "region") (ERecordCreate "Open" ((fa "around" (EVar "ctx")) (fa "stop" (EVar "stop")) (fa "over" (EApp (EVar "newEvent") (ELit LUnit))) (fa "tasks" (EVar "tasks")) (fa "next" (EVar "next"))))) (DoLet false false (PVar "inner") (ERecordCreate "Ctx" ((fa "stop" (EApp (EVar "Some") (EVar "stop"))) (fa "region" (EApp (EVar "Some") (EVar "tasks"))) (fa "abort" (ELam (PWild) (EApp (EVar "leaveRegion") (EVar "region"))))))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "Park") (EListLit (EVar "trigger") (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "over")))) (ELam ((PVar "u")) (EApp (EVar "cancelUnlessOver") (EVar "region"))))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "inner")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u2")) (EApp (EApp (EVar "endRegion") (EVar "region")) (EVar "a")))))))))))
 (DTypeSig false "eventUnder" (TyFun (TyApp (TyCon "Option") (TyCon "Event")) (TyCon "Event")))
 (DFunDef false "eventUnder" ((PCon "None")) (EApp (EVar "newEvent") (ELit LUnit)))
 (DFunDef false "eventUnder" ((PCon "Some" (PVar "parent"))) (EApp (EVar "childEvent") (EVar "parent")))
 (DTypeSig false "cancelUnlessOver" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))))
 (DFunDef false "cancelUnlessOver" ((PVar "region")) (EBlock (DoExpr (EIf (EApp (EVar "isEventSet") (EFieldAccess (EVar "region") "over")) (ELit LUnit) (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "stop")))) (DoExpr (EVar "Stop"))))
 (DTypeSig false "endRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "endRegion" ((PVar "region") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))) (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "stop")))) (ELam ((PVar "u")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EVar "leaveRegion") (EVar "region")))))))
+(DFunDef false "endRegion" ((PVar "region") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))))) (ELam ((PVar "u")) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a"))))))
 (DTypeSig false "answerRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "answerRegion" ((PVar "region") (PVar "a")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EApp (EFieldAccess (EVar "region") "next") (EApp (EVar "Some") (EVar "a"))))))
+(DFunDef false "answerRegion" ((PVar "region") (PVar "a")) (EIf (EApp (EVar "wasCut") (EFieldAccess (EVar "region") "tasks")) (EApp (EVar "closeRegion") (EVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EApp (EFieldAccess (EVar "region") "next") (EApp (EVar "Some") (EVar "a")))))))
 (DTypeSig false "leaveRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "leaveRegion" ((PVar "region")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EVar "closeRegion") (EVar "region")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))))) (ELam ((PVar "u")) (EApp (EVar "closeRegion") (EVar "region"))))))
 (DTypeSig false "closeRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "closeRegion" ((PVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EIf (EApp (EVar "isCancelled") (EFieldAccess (EVar "region") "around")) (EApp (EFieldAccess (EFieldAccess (EVar "region") "around") "abort") (ELit LUnit)) (EApp (EFieldAccess (EVar "region") "next") (EVar "None"))))))
 (DTypeSig false "drained" (TyFun (TyCon "Region") (TyCon "Event")))
-(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle"))) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
 (DTypeSig true "bracket" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))
-(DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (EApp (EVar "release") (EVar "r"))) (EApp (EVar "use") (EVar "r"))))))))
-(DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e")))))))
-(DFunDef false "held" ((PVar "ctx") (PVar "next") (PVar "release") (PVar "use")) (EApp (EApp (EApp (EVar "steps") (EVar "use")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "unwind") (EVar "ctx")) (EVar "release"))))))) (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "steps") (EVar "release")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "next") (EVar "a")))))))
+(DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (ELam (PWild) (EApp (EVar "release") (EVar "r")))) (EApp (EVar "use") (EVar "r"))))))))
+(DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "held" ((PVar "ctx") (PVar "next") (PVar "release") (PVar "use")) (EApp (EApp (EApp (EVar "steps") (EVar "use")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "unwind") (EVar "ctx")) (EApp (EVar "release") (ELit LUnit)))))))) (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "release") (ELit LUnit))) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "next") (EVar "a")))))))
 (DTypeSig false "unwind" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "unwind" ((PVar "ctx") (PVar "cleanup")) (EApp (EVar "stepTask") (EApp (EApp (EApp (EVar "steps") (EVar "cleanup")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "Next") (EFieldAccess (EVar "ctx") "abort"))))))
+(DFunDef false "unwind" ((PVar "ctx") (PVar "cleanup")) (EApp (EVar "stepTask") (EApp (EApp (EApp (EVar "steps") (EVar "cleanup")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit))))))
 (DTypeSig true "finally" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "finally" ((PVar "task") (PVar "cleanup")) (EApp (EApp (EApp (EVar "bracket") (EApp (EVar "Done") (ELit LUnit))) (ELam (PWild) (EVar "cleanup"))) (ELam (PWild) (EVar "task"))))
 (DTypeSig true "onCancel" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
@@ -1814,15 +1894,15 @@ endWatching sched = match !sched.poller
 (DData Private "Timer" ("e") ((variant "Timer" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Instant"))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Private "Poller" ("e") ((variant "Poller" (ConPos (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Array") (TyCon "Int")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "Array") (TyCon "Int"))))))) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyCon "Unit")))))) ())
 (DData Abstract "Wait" ("e") ((variant "WaitRead" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitWrite" (ConPos (TyCon "Int") (TyApp (TyCon "Poller") (TyVar "e")))) (variant "WaitUntil" (ConPos (TyCon "Instant") (TyApp (TyCon "Timer") (TyVar "e")))) (variant "WaitFlags" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))))) (variant "WaitEvent" (ConPos (TyCon "Event")))) ())
-(DData Abstract "Event" () ((variant "Event" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Watching")) (TyCon "Lineage")))) ())
+(DData Abstract "Event" () ((variant "Event" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyApp (TyCon "Ref") (TyCon "Watching")) (TyCon "Lineage") (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
 (DData Private "Watcher" () ((variant "WatchTask" (ConPos (TyApp (TyCon "Ref") (TyCon "Bool")) (TyFun (TyCon "Unit") (TyCon "Unit")))) (variant "WatchChild" (ConPos (TyCon "Event")))) ())
 (DData Private "Watching" () ((variant "Watching" (ConPos (TyCon "Int") (TyApp (TyCon "List") (TyCon "Watcher"))))) ())
 (DData Private "Lineage" () ((variant "Root" (ConPos)) (variant "ChildOf" (ConPos (TyCon "Event") (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
-(DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Then" (ConPos (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e"))))))) ())
+(DData Abstract "Async" ("e" "a") ((variant "Done" (ConPos (TyVar "a"))) (variant "Suspend" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Await" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Spawn" (ConPos (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))) (variant "Then" (ConPos (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
 (DData Private "Step" ("e") ((variant "Stop" (ConPos)) (variant "Next" (ConPos (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))) (variant "Park" (ConPos (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))) (variant "Fork" (ConPos (TyApp (TyCon "Step") (TyVar "e")) (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))) ())
 (DData Private "Ctx" ("e") ((variant "Ctx" (ConNamed (field "stop" (TyApp (TyCon "Option") (TyCon "Event"))) (field "region" (TyApp (TyCon "Option") (TyCon "Region"))) (field "abort" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
-(DData Private "Region" () ((variant "Region" (ConPos (TyApp (TyCon "Option") (TyCon "Event")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event")))))) ())
-(DTypeSig false "steps" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e"))))))
+(DData Private "Region" () ((variant "Region" (ConPos (TyApp (TyCon "Option") (TyCon "Event")) (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event"))) (TyApp (TyCon "Ref") (TyCon "Bool"))))) ())
+(DTypeSig false "steps" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))
 (DFunDef false "steps" ((PCon "Done" (PVar "a")) PWild (PVar "next")) (EApp (EVar "next") (EVar "a")))
 (DFunDef false "steps" ((PCon "Then" (PVar "task")) (PVar "ctx") (PVar "next")) (EApp (EApp (EVar "task") (EVar "ctx")) (EVar "next")))
 (DFunDef false "steps" ((PCon "Suspend" (PVar "t")) (PVar "ctx") (PVar "next")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "t") (EVar "u"))) (EVar "ctx")) (EVar "next")))))
@@ -1833,21 +1913,30 @@ endWatching sched = match !sched.poller
 (DTypeSig false "calm" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyApp (TyCon "Ctx") (TyVar "e"))))
 (DFunDef false "calm" ((PVar "ctx")) (ERecordCreate "Ctx" ((fa "stop" (EVar "None")) (fa "region" (EApp (EApp (EMethodRef "map") (EVar "unstoppable")) (EFieldAccess (EVar "ctx") "region"))) (fa "abort" (ELam (PWild) (EVar "Stop"))))))
 (DTypeSig false "unstoppable" (TyFun (TyCon "Region") (TyCon "Region")))
-(DFunDef false "unstoppable" ((PCon "Region" PWild (PVar "live") (PVar "idle"))) (EApp (EApp (EApp (EVar "Region") (EVar "None")) (EVar "live")) (EVar "idle")))
+(DFunDef false "unstoppable" ((PCon "Region" PWild (PVar "live") (PVar "idle") (PVar "cut"))) (EApp (EApp (EApp (EApp (EVar "Region") (EVar "None")) (EVar "live")) (EVar "idle")) (EVar "cut")))
 (DTypeSig false "isCancelled" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyCon "Bool")))
 (DFunDef false "isCancelled" ((PVar "ctx")) (EMatch (EFieldAccess (EVar "ctx") "stop") (arm (PCon "None") () (EVar "False")) (arm (PCon "Some" (PVar "stop")) () (EApp (EVar "isEventSet") (EVar "stop")))))
 (DTypeSig false "parkIn" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyApp (TyCon "Step") (TyVar "e"))))))
 (DFunDef false "parkIn" ((PVar "ctx") (PVar "ws") (PVar "k")) (EMatch (EFieldAccess (EVar "ctx") "stop") (arm (PCon "None") () (EApp (EApp (EVar "Park") (EVar "ws")) (EVar "k"))) (arm (PCon "Some" (PVar "stop")) () (EApp (EApp (EVar "Park") (EBinOp "::" (EApp (EVar "WaitEvent") (EVar "stop")) (EVar "ws"))) (ELam ((PVar "u")) (EIf (EApp (EApp (EVar "cancelledAt") (EVar "stop")) (EVar "ws")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "k") (EVar "u"))))))))
 (DTypeSig false "cancelledAt" (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyCon "Bool"))))
-(DFunDef false "cancelledAt" ((PVar "stop") (PVar "ws")) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "stop")) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EVar "eventIsSet")) (EVar "ws")))))
-(DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyCon "Step") (TyVar "e")))))
-(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "left") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
+(DFunDef false "cancelledAt" ((PVar "stop") (PVar "ws")) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "stop")) (EApp (EVar "not") (EApp (EVar "letThrough") (EVar "ws")))))
+(DTypeSig false "letThrough" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyCon "Bool")))
+(DFunDef false "letThrough" ((PVar "ws")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "through") (PVar "w")) (EBinOp "||" (EApp (EVar "passOnce") (EVar "w")) (EVar "through")))) (EVar "False")) (EVar "ws")))
+(DTypeSig false "passOnce" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyCon "Bool")))
+(DFunDef false "passOnce" ((PCon "WaitEvent" (PVar "event"))) (EBlock (DoLet false false (PCon "Event" PWild PWild PWild (PVar "passed")) (EVar "event")) (DoExpr (EIf (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "event")) (EApp (EVar "not") (EUnOp "!" (EVar "passed")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "passed")) (EVar "True"))) (DoExpr (EVar "True"))) (EVar "False")))))
+(DFunDef false "passOnce" (PWild) (EVar "False"))
+(DTypeSig false "forked" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
+(DFunDef false "forked" ((PVar "ctx") (PVar "task")) (EMatch (EFieldAccess (EVar "ctx") "region") (arm (PCon "None") () (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop")))) (arm (PCon "Some" (PVar "region")) () (EBlock (DoLet false false (PCon "Region" (PVar "stop") (PVar "live") PWild PWild) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "+" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordCreate "Ctx" ((fa "stop" (EVar "stop")) (fa "region" (EApp (EVar "Some") (EVar "region"))) (fa "abort" (ELam (PWild) (EApp (EVar "cutShort") (EVar "region"))))))) (ELam (PWild) (EApp (EVar "left") (EVar "region")))))))))
 (DTypeSig false "left" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
-(DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle"))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
+(DFunDef false "left" ((PCon "Region" PWild (PVar "live") (PVar "idle") PWild)) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "live")) (EBinOp "-" (EUnOp "!" (EVar "live")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp "==" (EUnOp "!" (EVar "live")) (ELit (LInt 0))) (EApp (EVar "wakeIdle") (EVar "idle")) (ELit LUnit))) (DoExpr (EVar "Stop"))))
+(DTypeSig false "cutShort" (TyFun (TyCon "Region") (TyApp (TyCon "Step") (TyVar "e"))))
+(DFunDef false "cutShort" ((PVar "region")) (EBlock (DoLet false false (PCon "Region" PWild PWild PWild (PVar "cut")) (EVar "region")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cut")) (EVar "True"))) (DoExpr (EApp (EVar "left") (EVar "region")))))
+(DTypeSig false "wasCut" (TyFun (TyCon "Region") (TyCon "Bool")))
+(DFunDef false "wasCut" ((PCon "Region" PWild PWild PWild (PVar "cut"))) (EUnOp "!" (EVar "cut")))
 (DTypeSig false "wakeIdle" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Event"))) (TyCon "Unit")))
 (DFunDef false "wakeIdle" ((PVar "idle")) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "None") () (ELit LUnit)) (arm (PCon "Some" (PVar "drained")) () (EApp (EVar "setEventInPlace") (EVar "drained")))))
 (DTypeSig false "running" (TyFun (TyCon "Region") (TyCon "Int")))
-(DFunDef false "running" ((PCon "Region" PWild (PVar "live") PWild)) (EUnOp "!" (EVar "live")))
+(DFunDef false "running" ((PCon "Region" PWild (PVar "live") PWild PWild)) (EUnOp "!" (EVar "live")))
 (DData Abstract "Task" ("a") ((variant "Task" (ConPos (TyCon "Event") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) ())
 (DImpl true "DeferredMappable" ((TyCon "Async")) () ((im "deferMap" ((PVar "f") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "ctx")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u")) (EApp (EVar "next") (EApp (EVar "f") (EVar "a"))))))))))))
 (DImpl true "DeferredApplicative" ((TyCon "Async")) () ((im "deferPure" ((PVar "a")) (EApp (EVar "Done") (EVar "a"))) (im "deferAp" ((PVar "mf") (PVar "ma")) (EApp (EApp (EMethodRef "deferThen") (EVar "mf")) (ELam ((PVar "f")) (EApp (EApp (EMethodRef "deferMap") (EVar "f")) (EVar "ma")))))))
@@ -1881,17 +1970,17 @@ endWatching sched = match !sched.poller
 (DTypeSig true "waitAnyFlag" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Bool"))) (TyApp (TyCon "Wait") (TyVar "e"))))
 (DFunDef false "waitAnyFlag" ((PVar "flags")) (EApp (EVar "WaitFlags") (EVar "flags")))
 (DTypeSig true "newEvent" (TyFun (TyCon "Unit") (TyCon "Event")))
-(DFunDef false "newEvent" (PWild) (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EVar "Root")))
+(DFunDef false "newEvent" (PWild) (EApp (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EVar "Root")) (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "childEvent" (TyFun (TyCon "Event") (TyCon "Event")))
-(DFunDef false "childEvent" ((PVar "parent")) (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EApp (EApp (EVar "ChildOf") (EVar "parent")) (EApp (EVar "Ref") (EVar "False")))))
+(DFunDef false "childEvent" ((PVar "parent")) (EApp (EApp (EApp (EApp (EVar "Event") (EApp (EVar "Ref") (EVar "False"))) (EApp (EVar "Ref") (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (EApp (EApp (EVar "ChildOf") (EVar "parent")) (EApp (EVar "Ref") (EVar "False")))) (EApp (EVar "Ref") (EVar "False"))))
 (DTypeSig true "isEventSet" (TyFun (TyCon "Event") (TyCon "Bool")))
-(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "Root"))) (EUnOp "!" (EVar "set")))
-(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "ChildOf" (PVar "parent") (PVar "named")))) (EBinOp "||" (EUnOp "!" (EVar "set")) (EBinOp "&&" (EApp (EVar "not") (EUnOp "!" (EVar "named"))) (EApp (EVar "isEventSet") (EVar "parent")))))
+(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "Root") PWild)) (EUnOp "!" (EVar "set")))
+(DFunDef false "isEventSet" ((PCon "Event" (PVar "set") PWild (PCon "ChildOf" (PVar "parent") (PVar "named")) PWild)) (EBinOp "||" (EUnOp "!" (EVar "set")) (EBinOp "&&" (EApp (EVar "not") (EUnOp "!" (EVar "named"))) (EApp (EVar "isEventSet") (EVar "parent")))))
 (DTypeSig true "setEventInPlace" (TyFun (TyCon "Event") (TyCon "Unit")))
 (DFunDef false "setEventInPlace" ((PVar "event")) (EApp (EVar "setEach") (EListLit (EVar "event"))))
 (DTypeSig false "setEach" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Unit")))
 (DFunDef false "setEach" ((PList)) (ELit LUnit))
-(DFunDef false "setEach" ((PCons (PCon "Event" (PVar "set") (PVar "watching") PWild) (PVar "rest"))) (EIf (EUnOp "!" (EVar "set")) (EApp (EVar "setEach") (EVar "rest")) (EBlock (DoLet false false (PCon "Watching" PWild (PVar "watchers")) (EUnOp "!" (EVar "watching"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "set")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (DoExpr (EApp (EVar "setEach") (EApp (EApp (EVar "tell") (EVar "rest")) (EVar "watchers")))))))
+(DFunDef false "setEach" ((PCons (PCon "Event" (PVar "set") (PVar "watching") PWild PWild) (PVar "rest"))) (EIf (EUnOp "!" (EVar "set")) (EApp (EVar "setEach") (EVar "rest")) (EBlock (DoLet false false (PCon "Watching" PWild (PVar "watchers")) (EUnOp "!" (EVar "watching"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "set")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "watchersKept")) (EListLit)))) (DoExpr (EApp (EVar "setEach") (EApp (EApp (EVar "tell") (EVar "rest")) (EVar "watchers")))))))
 (DTypeSig false "tell" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyFun (TyApp (TyCon "List") (TyCon "Watcher")) (TyApp (TyCon "List") (TyCon "Event")))))
 (DFunDef false "tell" ((PVar "events") (PList)) (EVar "events"))
 (DFunDef false "tell" ((PVar "events") (PCons (PCon "WatchTask" (PVar "live") (PVar "wake")) (PVar "rest"))) (EBlock (DoLet false false PWild (EIf (EUnOp "!" (EVar "live")) (EApp (EVar "wake") (ELit LUnit)) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "tell") (EVar "events")) (EVar "rest")))))
@@ -1901,7 +1990,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "watchersKept" (TyCon "Int"))
 (DFunDef false "watchersKept" () (ELit (LInt 8)))
 (DTypeSig false "watch" (TyFun (TyCon "Event") (TyFun (TyCon "Watcher") (TyCon "Unit"))))
-(DFunDef false "watch" ((PCon "Event" (PVar "set") (PVar "watching") (PVar "lineage")) (PVar "watcher")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "joined") (EUnOp "!" (EVar "watching"))) (EVar "watcher")))) (DoExpr (EMatch (EVar "lineage") (arm (PCon "ChildOf" (PVar "parent") (PVar "named")) ((GBool (EApp (EVar "not") (EUnOp "!" (EVar "named"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "watch") (EVar "parent")) (EApp (EVar "WatchChild") (EApp (EApp (EApp (EVar "Event") (EVar "set")) (EVar "watching")) (EVar "lineage"))))))) (arm PWild () (ELit LUnit))))))
+(DFunDef false "watch" ((PVar "event") (PVar "watcher")) (EBlock (DoLet false false (PCon "Event" PWild (PVar "watching") (PVar "lineage") PWild) (EVar "event")) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "joined") (EUnOp "!" (EVar "watching"))) (EVar "watcher")))) (DoExpr (EMatch (EVar "lineage") (arm (PCon "ChildOf" (PVar "parent") (PVar "named")) ((GBool (EApp (EVar "not") (EUnOp "!" (EVar "named"))))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "True"))) (DoExpr (EApp (EApp (EVar "watch") (EVar "parent")) (EApp (EVar "WatchChild") (EVar "event")))))) (arm PWild () (ELit LUnit))))))
 (DTypeSig false "joined" (TyFun (TyCon "Watching") (TyFun (TyCon "Watcher") (TyCon "Watching"))))
 (DFunDef false "joined" ((PCon "Watching" (PVar "room") (PVar "watchers")) (PVar "watcher")) (EIf (EBinOp ">" (EVar "room") (ELit (LInt 0))) (EApp (EApp (EVar "Watching") (EBinOp "-" (EVar "room") (ELit (LInt 1)))) (EBinOp "::" (EVar "watcher") (EVar "watchers"))) (EBlock (DoLet false false (PVar "kept") (EApp (EApp (EMethodRef "filter") (EVar "stillWaits")) (EVar "watchers"))) (DoExpr (EApp (EApp (EVar "Watching") (EApp (EApp (EMethodRef "max") (EVar "watchersKept")) (EApp (EMethodRef "length") (EVar "kept")))) (EBinOp "::" (EVar "watcher") (EVar "kept")))))))
 (DTypeSig false "stillWaits" (TyFun (TyCon "Watcher") (TyCon "Bool")))
@@ -1909,13 +1998,13 @@ endWatching sched = match !sched.poller
 (DFunDef false "stillWaits" ((PCon "WatchChild" (PVar "child"))) (EApp (EVar "anyWaits") (EListLit (EVar "child"))))
 (DTypeSig false "anyWaits" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Bool")))
 (DFunDef false "anyWaits" ((PList)) (EVar "False"))
-(DFunDef false "anyWaits" ((PAs "path" (PCons (PCon "Event" PWild (PVar "watching") (PVar "lineage")) (PVar "above")))) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (EBlock (DoExpr (EApp (EVar "forget") (EVar "lineage"))) (DoExpr (EApp (EVar "dropFirst") (EVar "above"))) (DoExpr (EApp (EVar "anyWaits") (EVar "above"))))) (arm (PCon "Watching" (PVar "room") (PCons (PVar "first") (PVar "rest"))) () (EMatch (EVar "first") (arm (PCon "WatchChild" (PVar "child")) () (EApp (EVar "anyWaits") (EBinOp "::" (EVar "child") (EVar "path")))) (arm (PCon "WatchTask" (PVar "live") PWild) () (EIf (EUnOp "!" (EVar "live")) (EVar "True") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest")))) (DoExpr (EApp (EVar "anyWaits") (EVar "path"))))))))))
+(DFunDef false "anyWaits" ((PAs "path" (PCons (PCon "Event" PWild (PVar "watching") (PVar "lineage") PWild) (PVar "above")))) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (EBlock (DoExpr (EApp (EVar "forget") (EVar "lineage"))) (DoExpr (EApp (EVar "dropFirst") (EVar "above"))) (DoExpr (EApp (EVar "anyWaits") (EVar "above"))))) (arm (PCon "Watching" (PVar "room") (PCons (PVar "first") (PVar "rest"))) () (EMatch (EVar "first") (arm (PCon "WatchChild" (PVar "child")) () (EApp (EVar "anyWaits") (EBinOp "::" (EVar "child") (EVar "path")))) (arm (PCon "WatchTask" (PVar "live") PWild) () (EIf (EUnOp "!" (EVar "live")) (EVar "True") (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest")))) (DoExpr (EApp (EVar "anyWaits") (EVar "path"))))))))))
 (DTypeSig false "forget" (TyFun (TyCon "Lineage") (TyCon "Unit")))
 (DFunDef false "forget" ((PCon "Root")) (ELit LUnit))
 (DFunDef false "forget" ((PCon "ChildOf" PWild (PVar "named"))) (EApp (EApp (EVar "$setRef") (EVar "named")) (EVar "False")))
 (DTypeSig false "dropFirst" (TyFun (TyApp (TyCon "List") (TyCon "Event")) (TyCon "Unit")))
 (DFunDef false "dropFirst" ((PList)) (ELit LUnit))
-(DFunDef false "dropFirst" ((PCons (PCon "Event" PWild (PVar "watching") PWild) PWild)) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (ELit LUnit)) (arm (PCon "Watching" (PVar "room") (PCons PWild (PVar "rest"))) () (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest"))))))
+(DFunDef false "dropFirst" ((PCons (PCon "Event" PWild (PVar "watching") PWild PWild) PWild)) (EMatch (EUnOp "!" (EVar "watching")) (arm (PCon "Watching" PWild (PList)) () (ELit LUnit)) (arm (PCon "Watching" (PVar "room") (PCons PWild (PVar "rest"))) () (EApp (EApp (EVar "$setRef") (EVar "watching")) (EApp (EApp (EVar "Watching") (EVar "room")) (EVar "rest"))))))
 (DTypeSig true "waitAt" (TyFun (TyCon "Instant") (TyApp (TyCon "Wait") (TyRow ("Clock") (Some "e")))))
 (DFunDef false "waitAt" ((PVar "instant")) (EApp (EApp (EVar "WaitUntil") (EVar "instant")) (EApp (EApp (EVar "Timer") (ELam ((PVar "u")) (EApp (EVar "Instant.now") (ELit LUnit)))) (ELam ((PVar "ms")) (EApp (EVar "sleepMs") (EVar "ms"))))))
 (DTypeSig true "await" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
@@ -1929,7 +2018,7 @@ endWatching sched = match !sched.poller
 (DTypeSig false "awaitResume" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))
 (DFunDef false "awaitResume" ((PCon "Task" (PVar "done") (PVar "cell"))) (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "Some" (PVar "a")) () (EApp (EVar "Done") (EVar "a"))) (arm (PCon "None") () (EIf (EApp (EVar "isEventSet") (EVar "done")) (EVar "awaitedCancelled") (EApp (EVar "await") (EApp (EApp (EVar "Task") (EVar "done")) (EVar "cell")))))))
 (DTypeSig false "awaitedCancelled" (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))
-(DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam ((PVar "ctx") PWild) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EVar "Next") (EFieldAccess (EVar "ctx") "abort")) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")))))))
+(DFunDef false "awaitedCancelled" () (EApp (EVar "Then") (ELam ((PVar "ctx") PWild) (EIf (EApp (EVar "isCancelled") (EVar "ctx")) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit)) (EApp (EVar "panic") (ELit (LString "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")))))))
 (DTypeSig true "wasCancelled" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "wasCancelled" ((PCon "Task" (PVar "done") (PVar "cell"))) (EBinOp "&&" (EApp (EVar "isEventSet") (EVar "done")) (EApp (EVar "isNone") (EUnOp "!" (EVar "cell")))))
 (DTypeSig true "concurrent" (TyFun (TyApp (TyCon "List") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "List") (TyVar "a")))))
@@ -1957,21 +2046,23 @@ endWatching sched = match !sched.poller
 (DFunDef false "workerStep" ((PVar "queue")) (EMatch (EUnOp "!" (EVar "queue")) (arm (PList) () (EApp (EVar "Done") (ELit LUnit))) (arm (PCons (PTuple (PVar "task") (PVar "cell")) (PVar "rest")) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "queue")) (EVar "rest"))) (DoExpr (EApp (EApp (EMethodRef "deferThen") (EVar "task")) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "storeAndContinue") (EVar "queue")) (EVar "cell")) (EVar "a")))))))))))
 (DTypeSig false "storeAndContinue" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a")))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "storeAndContinue" ((PVar "queue") (PVar "cell") (PVar "a")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EVar "Some") (EVar "a")))) (DoExpr (EApp (EVar "workerLoop") (EVar "queue")))))
-(DData Abstract "Semaphore" () ((variant "Semaphore" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyCon "Event")))))) ())
+(DData Abstract "Semaphore" () ((variant "Semaphore" (ConPos (TyApp (TyCon "Ref") (TyCon "Int")) (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyCon "Event"))) (TyApp (TyCon "Ref") (TyCon "Int"))))) ())
 (DTypeSig true "newSemaphore" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Semaphore"))))
 (DFunDef false "newSemaphore" ((PVar "n")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "Done") (EApp (EVar "freshSemaphore") (EApp (EApp (EMethodRef "max") (ELit (LInt 1))) (EVar "n")))))))
 (DTypeSig false "freshSemaphore" (TyFun (TyCon "Int") (TyCon "Semaphore")))
-(DFunDef false "freshSemaphore" ((PVar "n")) (EApp (EApp (EVar "Semaphore") (EApp (EVar "Ref") (EVar "n"))) (EApp (EVar "Ref") (EApp (EVar "D.fromList") (EListLit)))))
+(DFunDef false "freshSemaphore" ((PVar "n")) (EApp (EApp (EApp (EVar "Semaphore") (EApp (EVar "Ref") (EVar "n"))) (EApp (EVar "Ref") (EApp (EVar "D.fromList") (EListLit)))) (EApp (EVar "Ref") (ELit (LInt 0)))))
 (DTypeSig true "withPermit" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "withPermit" ((PVar "sem") (PVar "task")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "acquirePermit") (EVar "sem"))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "givePermit") (EVar "sem")))) (EVar "task"))) (ELam ((PVar "a")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "releasePermit") (EVar "sem")) (EVar "a")))))))))
 (DTypeSig false "acquirePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "acquirePermit" ((PVar "sem")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EVar "takePermit") (EVar "sem")))))
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "takePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "turn")))) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))))
+(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn")))) (EApp (EApp (EVar "Await") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))) (ELam ((PVar "u")) (EApp (EVar "Done") (ELit LUnit)))))))))))
+(DTypeSig false "leaveLine" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
+(DFunDef false "leaveLine" ((PCon "Semaphore" PWild (PVar "waiting") (PVar "gaveUp")) (PVar "turn")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EBinOp "+" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EBinOp "*" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 2))) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EVar "D.fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "t"))))) (EApp (EMethodRef "toList") (EUnOp "!" (EVar "waiting"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (ELit (LInt 0))))) (ELit LUnit)))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "releasePermit" ((PVar "sem") (PVar "a")) (EBlock (DoExpr (EApp (EVar "givePermit") (EVar "sem"))) (DoExpr (EApp (EVar "Done") (EVar "a")))))
 (DTypeSig false "givePermit" (TyFun (TyCon "Semaphore") (TyCon "Unit")))
-(DFunDef false "givePermit" ((PCon "Semaphore" (PVar "free") (PVar "waiting"))) (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (arm (PCon "Some" (PTuple (PVar "turn") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EApp (EVar "givePermit") (EApp (EApp (EVar "Semaphore") (EVar "free")) (EVar "waiting"))) (EApp (EVar "setEventInPlace") (EVar "turn"))))))))
+(DFunDef false "givePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") (PVar "gaveUp")) (EVar "sem")) (DoExpr (EMatch (EApp (EVar "D.popFront") (EUnOp "!" (EVar "waiting"))) (arm (PCon "None") () (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "+" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (arm (PCon "Some" (PTuple (PVar "turn") (PVar "rest"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EVar "rest"))) (DoExpr (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EApp (EApp (EMethodRef "max") (ELit (LInt 0))) (EBinOp "-" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1)))))) (DoExpr (EApp (EVar "givePermit") (EVar "sem")))) (EApp (EVar "setEventInPlace") (EVar "turn"))))))))))
 (DTypeSig false "undoing" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "undoing" ((PVar "undo") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "undoThen") (EVar "undo")) (EFieldAccess (EVar "ctx") "abort"))))))) (EVar "next")))))
 (DTypeSig false "undoThen" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Unit"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
@@ -1980,30 +2071,30 @@ endWatching sched = match !sched.poller
 (DFunDef false "until" ((PVar "trigger") (PVar "task")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EApp (EVar "enterRegion") (EVar "trigger")) (EVar "task")) (EVar "ctx")) (EVar "next")))))
 (DTypeSig true "timeout" (TyFun (TyCon "Duration") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "Option") (TyVar "a"))))))
 (DFunDef false "timeout" ((PVar "d") (PVar "task")) (EApp (EVar "Suspend") (ELam ((PVar "u")) (EApp (EApp (EVar "until") (EApp (EVar "waitAt") (EApp (EApp (EVar "Instant.shift") (EVar "d")) (EApp (EVar "Instant.now") (ELit LUnit))))) (EVar "task")))))
-(DData Private "Open" ("e" "a") ((variant "Open" (ConNamed (field "around" (TyApp (TyCon "Ctx") (TyVar "e"))) (field "stop" (TyCon "Event")) (field "over" (TyCon "Event")) (field "tasks" (TyCon "Region")) (field "next" (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))))))) ())
-(DTypeSig false "enterRegion" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))) (TyApp (TyCon "Step") (TyVar "e")))))))
-(DFunDef false "enterRegion" ((PVar "trigger") (PVar "task") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "eventUnder") (EFieldAccess (EVar "ctx") "stop"))) (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EVar "stop"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None")))) (DoLet false false (PVar "region") (ERecordCreate "Open" ((fa "around" (EVar "ctx")) (fa "stop" (EVar "stop")) (fa "over" (EApp (EVar "newEvent") (ELit LUnit))) (fa "tasks" (EVar "tasks")) (fa "next" (EVar "next"))))) (DoLet false false (PVar "inner") (ERecordCreate "Ctx" ((fa "stop" (EApp (EVar "Some") (EVar "stop"))) (fa "region" (EApp (EVar "Some") (EVar "tasks"))) (fa "abort" (ELam (PWild) (EApp (EVar "leaveRegion") (EVar "region"))))))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "Park") (EListLit (EVar "trigger") (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "over")))) (ELam ((PVar "u")) (EApp (EVar "cancelUnlessOver") (EVar "region"))))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "inner")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u2")) (EApp (EApp (EVar "endRegion") (EVar "region")) (EVar "a")))))))))))
+(DData Private "Open" ("e" "a") ((variant "Open" (ConNamed (field "around" (TyApp (TyCon "Ctx") (TyVar "e"))) (field "stop" (TyCon "Event")) (field "over" (TyCon "Event")) (field "tasks" (TyCon "Region")) (field "next" (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))))) ())
+(DTypeSig false "enterRegion" (TyFun (TyApp (TyCon "Wait") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "enterRegion" ((PVar "trigger") (PVar "task") (PVar "ctx") (PVar "next")) (EBlock (DoLet false false (PVar "stop") (EApp (EVar "eventUnder") (EFieldAccess (EVar "ctx") "stop"))) (DoLet false false (PVar "tasks") (EApp (EApp (EApp (EApp (EVar "Region") (EApp (EVar "Some") (EVar "stop"))) (EApp (EVar "Ref") (ELit (LInt 0)))) (EApp (EVar "Ref") (EVar "None"))) (EApp (EVar "Ref") (EVar "False")))) (DoLet false false (PVar "region") (ERecordCreate "Open" ((fa "around" (EVar "ctx")) (fa "stop" (EVar "stop")) (fa "over" (EApp (EVar "newEvent") (ELit LUnit))) (fa "tasks" (EVar "tasks")) (fa "next" (EVar "next"))))) (DoLet false false (PVar "inner") (ERecordCreate "Ctx" ((fa "stop" (EApp (EVar "Some") (EVar "stop"))) (fa "region" (EApp (EVar "Some") (EVar "tasks"))) (fa "abort" (ELam (PWild) (EApp (EVar "leaveRegion") (EVar "region"))))))) (DoExpr (EApp (EApp (EVar "Fork") (EApp (EApp (EVar "Park") (EListLit (EVar "trigger") (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "over")))) (ELam ((PVar "u")) (EApp (EVar "cancelUnlessOver") (EVar "region"))))) (ELam ((PVar "u")) (EApp (EApp (EApp (EVar "steps") (EVar "task")) (EVar "inner")) (ELam ((PVar "a")) (EApp (EVar "Next") (ELam ((PVar "u2")) (EApp (EApp (EVar "endRegion") (EVar "region")) (EVar "a")))))))))))
 (DTypeSig false "eventUnder" (TyFun (TyApp (TyCon "Option") (TyCon "Event")) (TyCon "Event")))
 (DFunDef false "eventUnder" ((PCon "None")) (EApp (EVar "newEvent") (ELit LUnit)))
 (DFunDef false "eventUnder" ((PCon "Some" (PVar "parent"))) (EApp (EVar "childEvent") (EVar "parent")))
 (DTypeSig false "cancelUnlessOver" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e"))))
 (DFunDef false "cancelUnlessOver" ((PVar "region")) (EBlock (DoExpr (EIf (EApp (EVar "isEventSet") (EFieldAccess (EVar "region") "over")) (ELit LUnit) (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "stop")))) (DoExpr (EVar "Stop"))))
 (DTypeSig false "endRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "endRegion" ((PVar "region") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))) (EApp (EVar "WaitEvent") (EFieldAccess (EVar "region") "stop")))) (ELam ((PVar "u")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EVar "leaveRegion") (EVar "region")))))))
+(DFunDef false "endRegion" ((PVar "region") (PVar "a")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))))) (ELam ((PVar "u")) (EApp (EApp (EVar "answerRegion") (EVar "region")) (EVar "a"))))))
 (DTypeSig false "answerRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "answerRegion" ((PVar "region") (PVar "a")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EApp (EFieldAccess (EVar "region") "next") (EApp (EVar "Some") (EVar "a"))))))
+(DFunDef false "answerRegion" ((PVar "region") (PVar "a")) (EIf (EApp (EVar "wasCut") (EFieldAccess (EVar "region") "tasks")) (EApp (EVar "closeRegion") (EVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EApp (EFieldAccess (EVar "region") "next") (EApp (EVar "Some") (EVar "a")))))))
 (DTypeSig false "leaveRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "leaveRegion" ((PVar "region")) (EIf (EBinOp "==" (EApp (EVar "running") (EFieldAccess (EVar "region") "tasks")) (ELit (LInt 0))) (EApp (EVar "closeRegion") (EVar "region")) (EApp (EApp (EVar "Park") (EListLit (EApp (EVar "WaitEvent") (EApp (EVar "drained") (EFieldAccess (EVar "region") "tasks"))))) (ELam ((PVar "u")) (EApp (EVar "closeRegion") (EVar "region"))))))
 (DTypeSig false "closeRegion" (TyFun (TyApp (TyApp (TyCon "Open") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))))
 (DFunDef false "closeRegion" ((PVar "region")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EFieldAccess (EVar "region") "over"))) (DoExpr (EIf (EApp (EVar "isCancelled") (EFieldAccess (EVar "region") "around")) (EApp (EFieldAccess (EFieldAccess (EVar "region") "around") "abort") (ELit LUnit)) (EApp (EFieldAccess (EVar "region") "next") (EVar "None"))))))
 (DTypeSig false "drained" (TyFun (TyCon "Region") (TyCon "Event")))
-(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle"))) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
+(DFunDef false "drained" ((PCon "Region" PWild PWild (PVar "idle") PWild)) (EMatch (EUnOp "!" (EVar "idle")) (arm (PCon "Some" (PVar "event")) () (EVar "event")) (arm (PCon "None") () (EBlock (DoLet false false (PVar "event") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "idle")) (EApp (EVar "Some") (EVar "event")))) (DoExpr (EVar "event"))))))
 (DTypeSig true "bracket" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyFun (TyVar "r") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a"))))))
-(DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (EApp (EVar "release") (EVar "r"))) (EApp (EVar "use") (EVar "r"))))))))
-(DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyApp (TyCon "Step") (TyVar "e"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyApp (TyCon "Step") (TyVar "e")))))))
-(DFunDef false "held" ((PVar "ctx") (PVar "next") (PVar "release") (PVar "use")) (EApp (EApp (EApp (EVar "steps") (EVar "use")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "unwind") (EVar "ctx")) (EVar "release"))))))) (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "steps") (EVar "release")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "next") (EVar "a")))))))
+(DFunDef false "bracket" ((PVar "acquire") (PVar "release") (PVar "use")) (EApp (EVar "Then") (ELam ((PVar "ctx") (PVar "next")) (EApp (EApp (EApp (EVar "steps") (EVar "acquire")) (EVar "ctx")) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "held") (EVar "ctx")) (EVar "next")) (ELam (PWild) (EApp (EVar "release") (EVar "r")))) (EApp (EVar "use") (EVar "r"))))))))
+(DTypeSig false "held" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e")))) (TyFun (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))))
+(DFunDef false "held" ((PVar "ctx") (PVar "next") (PVar "release") (PVar "use")) (EApp (EApp (EApp (EVar "steps") (EVar "use")) (ERecordUpdate (EVar "ctx") ((fa "abort" (ELam (PWild) (EApp (EApp (EVar "unwind") (EVar "ctx")) (EApp (EVar "release") (ELit LUnit)))))))) (ELam ((PVar "a")) (EApp (EApp (EApp (EVar "steps") (EApp (EVar "release") (ELit LUnit))) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "next") (EVar "a")))))))
 (DTypeSig false "unwind" (TyFun (TyApp (TyCon "Ctx") (TyVar "e")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyEffect () (Some "e") (TyApp (TyCon "Step") (TyVar "e"))))))
-(DFunDef false "unwind" ((PVar "ctx") (PVar "cleanup")) (EApp (EVar "stepTask") (EApp (EApp (EApp (EVar "steps") (EVar "cleanup")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EVar "Next") (EFieldAccess (EVar "ctx") "abort"))))))
+(DFunDef false "unwind" ((PVar "ctx") (PVar "cleanup")) (EApp (EVar "stepTask") (EApp (EApp (EApp (EVar "steps") (EVar "cleanup")) (EApp (EVar "calm") (EVar "ctx"))) (ELam (PWild) (EApp (EFieldAccess (EVar "ctx") "abort") (ELit LUnit))))))
 (DTypeSig true "finally" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
 (DFunDef false "finally" ((PVar "task") (PVar "cleanup")) (EApp (EApp (EApp (EVar "bracket") (EApp (EVar "Done") (ELit LUnit))) (ELam (PWild) (EVar "cleanup"))) (ELam (PWild) (EVar "task"))))
 (DTypeSig true "onCancel" (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")) (TyFun (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))

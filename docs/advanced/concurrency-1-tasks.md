@@ -494,7 +494,9 @@ None
 
 `b` finished in time, and `a` and `c` were cancelled together with the
 `concurrent` that started them. Nothing that was started inside a `timeout` is
-still running when it answers.
+still running when it answers. The answer is `None` whenever something inside
+was stopped that way, even if the task `timeout` was given already had its
+value: a `Some` means that everything inside ran to its end.
 
 ## Stopping on something other than the clock
 

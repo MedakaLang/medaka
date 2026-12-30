@@ -2,7 +2,7 @@ import async.{
   Async(..),
   Poller(..),
   Scheduler(..),
-  Semaphore,
+  Semaphore(..),
   Step(..),
   Task,
   Wait(..),
@@ -14,17 +14,23 @@ import async.{
   endWatching,
   freeCtx,
   liftIO,
+  newEvent,
   newScheduler,
   newSemaphore,
   run,
+  setEventInPlace,
   sleep,
+  spawn,
   spawnTask,
   steps,
+  until,
   waitAt,
+  waitEvent,
   withPermit,
   yield,
 }
 import array.{fromList}
+import deque as D
 import async.deadline.{Deadline}
 import list.{findIndex, reverse, sort, take}
 import map as M
@@ -257,6 +263,33 @@ test "with three permits and eight tasks, three are inside at once and no more" 
 
 test "with more permits than tasks every task is inside together" =
   expectEqual 4 (peakOf (semRun 10 4))
+
+lineLength : Semaphore -> Int
+lineLength (Semaphore _ waiting _) = D.size !waiting
+
+-- A hundred tasks wait for the one permit, which another task holds, and are
+-- cancelled there: how many the semaphore still has in line afterwards.
+lineAfterCancel : Async <> Int
+lineAfterCancel = defer
+  sem <- newSemaphore 1
+  hold <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  spawn (withPermit sem (awaitAny [waitEvent hold]))
+  yield
+  until (waitEvent stop) (defer
+    fold
+      (queued _ => deferThen queued (_ => spawn (withPermit sem (Done ()))))
+      (Done ())
+      [1..=100]
+    yieldTimes 4
+    liftIO (_ => setEventInPlace stop)
+    awaitAny [waitEvent hold])
+  left <- liftIO (_ => lineLength sem)
+  liftIO (_ => setEventInPlace hold)
+  Done left
+
+test "a semaphore's line drops the tasks that were cancelled while they waited for a permit" =
+  expectEqual 0 (run lineAfterCancel)
 
 test "withPermit answers the value of its task, in input order under concurrent" =
   expectEqual [0, 1, 2, 3, 4, 5] (valuesOf (semRun 2 6))

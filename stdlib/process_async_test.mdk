@@ -1,5 +1,6 @@
 import async.{
-  Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await
+  Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await, until,
+  waitEvent, newEvent, setEventInPlace
 }
 import async as Async
 import list.{replicate}
@@ -544,6 +545,39 @@ drainShell script limit ms prepare =
       bestEffort "the child is already collected" (dispose p)
       mapErr debug drained
     _ => Err "the child did not start"
+
+-- Launches a shell that writes `marker` after 300 ms, in a task that is
+-- cancelled before it first waits for the launch, and says whether the shell
+-- got that far.  A launch that settled before the task's first wait is
+-- stopped here, and counts as one that did not.
+cancelledLaunch : String -> <Clock, Exec, FileRead> String
+cancelledLaunch marker =
+  let stop = newEvent ()
+  let deadline = run (Deadline.after (millis 5000))
+  let opts = { options |
+    arguments = ["-c", "sleep 0.3; : > \"$1\"", "sh", marker],
+  }
+  let outcome =
+    run
+      (until
+        (waitEvent stop)
+        (deferThen (liftIO (_ => setEventInPlace stop)) (_ =>
+          startUntil "/bin/sh" opts deadline CancelToken.never)))
+  let ended = match outcome
+    None => "cancelled"
+    Some (Ok (Started p)) =>
+      let stopped = run (terminateUntil p (millis 0) deadline)
+      "started, then \{debug stopped} and \{debug (dispose p)}"
+    Some (Ok _) => "stopped by its deadline or token"
+    Some (Err e) => "failed: \{display e}"
+  let _ = run (sleep (millis 700))
+  "\{ended}; the child ran on: \{debug (fileExists marker)}"
+
+test "a launch whose task is cancelled is aborted, and its child does not run on" =
+  expectEqual
+    (Ok "cancelled; the child ran on: False")
+    (withTempDir "medaka-process-async-cancel" (dir =>
+      cancelledLaunch "\{dir}/ran"))
 
 -- The directory is removed after `workDirAt` accepts it, so the launch is what
 -- finds it missing.

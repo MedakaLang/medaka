@@ -35,7 +35,7 @@ import async.{
 }
 import async.channel.{Channel}
 import async.task.{join}
-import list.{reverse}
+import list.{reverse, sort, take}
 import test.{expectAll, expectEqual, expectTrue}
 import time.duration.{hours, millis}
 
@@ -139,24 +139,63 @@ test "a task that is running when it is cancelled goes on to its next wait" =
   let answer = run (until (waitEvent stop) (goesOn log stop))
   expectEqual (None, ["a", "b"]) (answer, reverse !log)
 
+handedOver : Ref (List String) -> Event -> Async e Int
+handedOver log ready = defer
+  awaitAny [waitEvent ready]
+  note log "woke for what it waited for"
+  forever ()
+  note log "after the next wait"
+  deferPure 4
+
+-- Cancels the region and sets `ready` in one step, after `n` turns.
+bothAfter : Int -> Event -> Event -> Async e Unit
+bothAfter n stop ready =
+  spawn
+    (deferThen (idle (2 * n)) (_ => liftIO (_ =>
+      setEventInPlace stop
+      setEventInPlace ready)))
+
+test "a task handed what it waits for in the turn it is cancelled takes it, and ends at the wait after" =
+  let stop = newEvent ()
+  let ready = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    bothAfter 5 stop ready
+    until (waitEvent stop) (handedOver log ready))
+  expectEqual (None, ["woke for what it waited for"]) (answer, reverse !log)
+
 throughSetEvent : Ref (List String) -> Event -> Async e Int
 throughSetEvent log stop = defer
   ready <- liftIO (_ => newEvent ())
   liftIO (_ => setEventInPlace ready)
   liftIO (_ => setEventInPlace stop)
+  idle 6
   awaitAny [waitEvent ready]
-  note log "through the wait that was already satisfied"
-  forever ()
-  note log "after the wait"
+  note log "through the wait once"
+  awaitAny [waitEvent ready]
+  note log "through it a second time"
   deferPure 4
 
-test "a cancelled task passes through a wait for an event that is already set" =
+test "an event that is set lets a cancelled task through its wait once, and the second wait on it ends the task" =
   let stop = newEvent ()
   let log = Ref []
   let answer = run (until (waitEvent stop) (throughSetEvent log stop))
-  expectEqual
-    (None, ["through the wait that was already satisfied"])
-    (answer, reverse !log)
+  expectEqual (None, ["through the wait once"]) (answer, reverse !log)
+
+-- Waits on `quit` over and over, which is set for good once it is set.
+ticks : Event -> Int -> Async e Int
+ticks quit n =
+  if n > 1000 then
+    deferPure n
+  else
+    deferThen (awaitAny [waitEvent quit]) (_ => ticks quit (n + 1))
+
+test "a task that waits in a loop on the event that cancels it is cancelled all the same" =
+  let quit = newEvent ()
+  let answer = run (defer
+    setAfter 3 quit
+    until (waitEvent quit) (ticks quit 0))
+  expectEqual None answer
 
 spin : Unit -> Async e Int
 spin _ = deferThen yield (_ => spin ())
@@ -175,6 +214,48 @@ test "timeout answers None once the time has run out, and Some before, without w
   expectEqual (None, Some 2) (late, early)
 
 -- ── tasks spawned inside a region ──────────────────────────────────────────
+
+-- Finishes with 5 and leaves a task parked for good that has no finalizer, so
+-- that task ends in the step it is cancelled in.
+leavesBare : Ref (List String) -> Async e Int
+leavesBare log = defer
+  spawn (deferMap (_ => ()) (afterWait log))
+  deferPure 5
+
+-- The same, and the body runs on after the task it left was cancelled.
+outlivesBare : Ref (List String) -> Event -> Async e Int
+outlivesBare log stop = defer
+  spawn (deferMap (_ => ()) (afterWait log))
+  idle 3
+  liftIO (_ => setEventInPlace stop)
+  idle 20
+  deferPure 6
+
+test "a region answers None when a task spawned inside was cut short, though its own task finished" =
+  let stop = newEvent ()
+  let log = Ref []
+  let waited = run (defer
+    setAfter 6 stop
+    until (waitEvent stop) (leavesBare log))
+  let ranOn = run (until (waitEvent stop) (outlivesBare log stop))
+  let timed =
+    run
+      (timeout
+        (millis 5)
+        (deferThen (spawn (sleep (hours 1))) (_ => deferPure 7)))
+  expectEqual ((None, None, None), []) ((waited, ranOn, timed), !log)
+
+test "a region whose trigger fires answers Some when its task and those it spawned still ran to their end" =
+  let stop = newEvent ()
+  let log = Ref []
+  let answer =
+    run
+      (until (waitEvent stop) (defer
+        spawn (deferThen (idle 12) (_ => note log "the child finished"))
+        liftIO (_ => setEventInPlace stop)
+        idle 6
+        deferPure 8))
+  expectEqual (Some 8, ["the child finished"]) (answer, !log)
 
 leavesChild : Ref (List String) -> Async e Int
 leavesChild log = defer
@@ -335,6 +416,38 @@ test "a finalizer may yield and wait, and is not cancelled itself" =
     (None, ["open", "close, three yields later"])
     (answer, reverse !log)
 
+test "a release is applied when it runs, so it sees what the use wrote" =
+  let log = Ref []
+  let _ =
+    run
+      (bracket
+        (liftIO (_ => Ref 0))
+        (cell => note log "release sees \{debug !cell}")
+        (cell => liftIO (_ => cell := 5)))
+  expectEqual ["release sees 5"] !log
+
+-- Three finalizers around a wait, and a task that runs whenever it gets a turn.
+threeDeep : Ref (List String) -> Async e Unit
+threeDeep log =
+  finally
+    (onCancel (finally (forever ()) (note log "inner")) (note log "middle"))
+    (note log "outer")
+
+test "the finalizers of a cancelled task follow one another with no other task in between" =
+  let stop = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    spawn
+      (deferThen (awaitAny [waitEvent stop]) (_ => deferThen (note
+        log
+        "other 1") (_ =>
+        note log "other 2")))
+    setAfter 5 stop
+    until (waitEvent stop) (threeDeep log))
+  expectEqual
+    (None, ["inner", "middle", "outer"])
+    (answer, take 3 (reverse !log))
+
 test "a bracket cancelled while it acquires does not release" =
   let stop = newEvent ()
   let log = Ref []
@@ -468,6 +581,32 @@ test "a task cancelled while it waits for a permit is passed over when the permi
     (None, ["A holds the permit", "A gives it back", "C inside"])
     (answer, reverse !log)
 
+test "a permit that comes back passes over a task cancelled in the line, to the tasks behind it" =
+  let stop = newEvent ()
+  let release = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    sem <- newSemaphore 1
+    spawn (withPermit sem (holding log release))
+    yields 2
+    first <- spawnTask
+      (until
+        (waitEvent stop)
+        (withPermit sem (note log "B inside: must not happen")))
+    yields 2
+    third <- spawnTask (withPermit sem (note log "C inside"))
+    fourth <- spawnTask (withPermit sem (note log "D inside"))
+    yields 2
+    liftIO (_ => setEventInPlace stop)
+    answer <- await first
+    liftIO (_ => setEventInPlace release)
+    await third
+    await fourth
+    deferPure answer)
+  expectEqual
+    (None, ["A holds the permit", "A gives it back", "C inside", "D inside"])
+    (answer, reverse !log)
+
 test "a task cancelled while it holds a permit gives it back" =
   let stop = newEvent ()
   let log = Ref []
@@ -480,6 +619,93 @@ test "a task cancelled while it holds a permit gives it back" =
   expectEqual (None, ["the next holder is inside"]) (answer, reverse !log)
 
 -- ── channels ───────────────────────────────────────────────────────────────
+
+receiving : Channel Int -> Async e (List Int)
+receiving ch = deferMap optionToList (Channel.recv ch)
+
+optionToList : Option a -> List a
+optionToList (Some a) = [a]
+optionToList None = []
+
+sending : Channel Int -> Async e (List Int)
+sending ch = deferMap sentValue (Channel.send ch 7)
+
+sentValue : Result e Unit -> List Int
+sentValue (Ok _) = [7]
+sentValue (Err _) = []
+
+-- `task` inside a region that `stop` cancels, when `cut` says so.
+cuttable : Bool -> Event -> Async e (List Int) -> Async e (List Int)
+cuttable False _ task = task
+cuttable True stop task = deferMap (optionOr []) (until (waitEvent stop) task)
+
+-- Sends each value in turn.
+fill : Channel Int -> List Int -> Async e Unit
+fill ch values =
+  fold
+    (queued v => deferThen queued (_ => deferMap (_ => ()) (Channel.send ch v)))
+    (deferPure ())
+    values
+
+-- Every value left in a closed channel, after `seen`.
+drainInto : List Int -> Channel Int -> Async e (List Int)
+drainInto seen ch = deferThen (Channel.recv ch) (more seen ch)
+
+more : List Int -> Channel Int -> Option Int -> Async e (List Int)
+more seen _ None = deferPure seen
+more seen ch (Some v) = drainInto (v :: seen) ch
+
+-- A receiver and a sender on a channel of capacity `cap`, each starting after
+-- steps of its own.  The receiver, or else the sender, is inside a region that
+-- is cancelled after `cut` steps; a sender that can be cancelled finds the
+-- channel full, so it has to wait in line.  The answer is what the senders
+-- were told they sent, and what arrived: at the receiver, or left in the
+-- channel.
+exchange : Bool -> (Int, Int, Int, Int) -> (List Int, List Int)
+exchange cutReceiver (cap, startR, startS, cut) =
+  let stop = newEvent ()
+  let filled = if cutReceiver then [] else [1..=cap]
+  run (defer
+    ch <- Channel.new cap
+    fill ch filled
+    r <- spawnTask
+      (deferThen (idle startR) (_ => cuttable cutReceiver stop (receiving ch)))
+    s <- spawnTask
+      (deferThen (idle startS) (_ =>
+        cuttable (not cutReceiver) stop (sending ch)))
+    setAfter cut stop
+    first <- await (if cutReceiver then r else s)
+    Channel.close ch
+    second <- await (if cutReceiver then s else r)
+    left <- drainInto [] ch
+    deferPure (if cutReceiver then
+      (second, sort (first ++ left))
+    else
+      (sort (filled ++ first), sort (second ++ left))))
+
+-- Every capacity, start and cut up to 7 steps: the steps between a task's
+-- joining a line and its wait, and the turn it is served in, are among them.
+exchanges : List (Int, Int, Int, Int)
+exchanges =
+  flatMap
+    (cap =>
+      flatMap
+        (a => flatMap (b => map (c => (cap, a, b, c)) [0..=7]) [0..=7])
+        [0..=7])
+    [1, 2]
+
+lost : Bool -> List (Int, Int, Int, Int)
+lost cutReceiver =
+  filter
+    (at => match exchange cutReceiver at
+      (sent, arrived) => sent /= arrived)
+    exchanges
+
+test "whenever a receiver is cancelled, a value is sent exactly when it arrives" =
+  expectEqual [] (lost True)
+
+test "whenever a sender is cancelled, a value is sent exactly when it arrives" =
+  expectEqual [] (lost False)
 
 test "a receiver cancelled while it waits leaves the line, and the next value goes to the receiver after it" =
   let stop = newEvent ()

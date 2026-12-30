@@ -63,7 +63,9 @@
    A wait that answers `WaitTimedOut` or `WaitCancelled` leaves the child
    running; stop it with `terminateUntil` before `process.dispose`. -}
 
-import async.{Async, Wait, liftIO, awaitAny, waitRead, waitWrite}
+import async.{
+  Async, Wait, liftIO, awaitAny, waitRead, waitWrite, onCancel, sleep
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import bytes.{Bytes}
@@ -371,6 +373,10 @@ public export data StartResult process ticket =
    whether that finished. An `Err` is a launch that failed on its own, as
    `process.start` reports it.
 
+   A task cancelled while it waits here, by an `async.timeout` or
+   `async.until` around it, aborts the launch before it ends, so the child
+   does not run on without an owner.
+
    Any number of tasks may be starting a program at one time. The runtime
    queues a few launches at once, and a call that finds the queue full
    parks until there is room. -}
@@ -408,7 +414,22 @@ startPoll : LaunchTicket p ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result (StartError (LaunchTicket p)) (StartResult (Process p) (LaunchTicket p)))
-startPoll ticket deadline token = startPollFrom 0 ticket deadline token
+startPoll ticket deadline token =
+  onCancel (startPollFrom 0 ticket deadline token) (abandonLaunch 0 ticket)
+
+-- Ends a launch whose task was cancelled while it waited for the child.  The
+-- task holds the only ticket, so nothing else could stop the child.
+-- `abortStart` answers `LaunchPending` until the child has been collected, and
+-- never `LaunchStarted` for a launch that had not handed over its process.
+abandonLaunch : Int -> LaunchTicket p -> Async <Clock, Exec p | e> Unit
+abandonLaunch looks ticket =
+  deferThen
+    (liftIO (_ => match abortStart ticket
+      Ok LaunchPending | Err ProcessBusy => deferThen (sleep
+        (launchNap looks)) (_ =>
+        abandonLaunch (looks + 1) ticket)
+      _ => deferPure ()))
+    identity
 
 -- `startPoll` on look number `looks` at the launch.
 startPollFrom : Int ->

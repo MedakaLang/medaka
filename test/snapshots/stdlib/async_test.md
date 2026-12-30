@@ -1,12 +1,12 @@
 # META
-source_lines=503
+source_lines=536
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
   Async(..),
   Poller(..),
   Scheduler(..),
-  Semaphore,
+  Semaphore(..),
   Step(..),
   Task,
   Wait(..),
@@ -18,17 +18,23 @@ import async.{
   endWatching,
   freeCtx,
   liftIO,
+  newEvent,
   newScheduler,
   newSemaphore,
   run,
+  setEventInPlace,
   sleep,
+  spawn,
   spawnTask,
   steps,
+  until,
   waitAt,
+  waitEvent,
   withPermit,
   yield,
 }
 import array.{fromList}
+import deque as D
 import async.deadline.{Deadline}
 import list.{findIndex, reverse, sort, take}
 import map as M
@@ -261,6 +267,33 @@ test "with three permits and eight tasks, three are inside at once and no more" 
 
 test "with more permits than tasks every task is inside together" =
   expectEqual 4 (peakOf (semRun 10 4))
+
+lineLength : Semaphore -> Int
+lineLength (Semaphore _ waiting _) = D.size !waiting
+
+-- A hundred tasks wait for the one permit, which another task holds, and are
+-- cancelled there: how many the semaphore still has in line afterwards.
+lineAfterCancel : Async <> Int
+lineAfterCancel = defer
+  sem <- newSemaphore 1
+  hold <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  spawn (withPermit sem (awaitAny [waitEvent hold]))
+  yield
+  until (waitEvent stop) (defer
+    fold
+      (queued _ => deferThen queued (_ => spawn (withPermit sem (Done ()))))
+      (Done ())
+      [1..=100]
+    yieldTimes 4
+    liftIO (_ => setEventInPlace stop)
+    awaitAny [waitEvent hold])
+  left <- liftIO (_ => lineLength sem)
+  liftIO (_ => setEventInPlace hold)
+  Done left
+
+test "a semaphore's line drops the tasks that were cancelled while they waited for a permit" =
+  expectEqual 0 (run lineAfterCancel)
 
 test "withPermit answers the value of its task, in input order under concurrent" =
   expectEqual [0, 1, 2, 3, 4, 5] (valuesOf (semRun 2 6))
@@ -507,8 +540,9 @@ test "a line before the first step of a defer block runs when the task is built"
   expectEqual 1 (run task)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" true) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "setEventInPlace" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "steps" false) (mem "until" false) (mem "waitAt" false) (mem "waitEvent" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
+(DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
 (DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
@@ -583,6 +617,11 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTest false "with one permit at most one task is inside at once" (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 1))) (ELit (LInt 6))))))
 (DTest false "with three permits and eight tasks, three are inside at once and no more" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 3))) (ELit (LInt 8))))))
 (DTest false "with more permits than tasks every task is inside together" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 10))) (ELit (LInt 4))))))
+(DTypeSig false "lineLength" (TyFun (TyCon "Semaphore") (TyCon "Int")))
+(DFunDef false "lineLength" ((PCon "Semaphore" PWild (PVar "waiting") PWild)) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting"))))
+(DTypeSig false "lineAfterCancel" (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyCon "Int")))
+(DFunDef false "lineAfterCancel" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "hold")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "hold"))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "queued") PWild) (EApp (EApp (EVar "deferThen") (EVar "queued")) (ELam (PWild) (EApp (EVar "spawn") (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (ELit LUnit)))))))) (EApp (EVar "Done") (ELit LUnit))) (ERangeList (ELit (LInt 1)) (ELit (LInt 100)) true))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "yieldTimes") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "hold")))))))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "lineLength") (EVar "sem"))))) (ELam ((PVar "left")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "hold"))))) (ELam (PWild) (EApp (EVar "Done") (EVar "left")))))))))))))))))))
+(DTest false "a semaphore's line drops the tasks that were cancelled while they waited for a permit" (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "run") (EVar "lineAfterCancel"))))
 (DTest false "withPermit answers the value of its task, in input order under concurrent" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 2))) (ELit (LInt 6))))))
 (DData Private "Visits" () ((variant "Visits" (ConPos (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DTypeSig false "arriving" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))
@@ -640,8 +679,9 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTest false "a line before the first step of a defer block runs when the task is built" (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (ELit (LInt 1)))) (DoLet false false (PVar "read") (ELam ((PVar "c")) (ELet false (PVar "before") (EUnOp "!" (EVar "c")) (EApp (EVar "deferPure") (EVar "before"))))) (DoLet false false (PVar "task") (EApp (EVar "read") (EVar "cell"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "run") (EVar "task"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" true) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "setEventInPlace" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "steps" false) (mem "until" false) (mem "waitAt" false) (mem "waitEvent" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
+(DUse false (UseAlias ("deque") "D"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
 (DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("list") ((mem "findIndex" false) (mem "reverse" false) (mem "sort" false) (mem "take" false))))
@@ -716,6 +756,11 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTest false "with one permit at most one task is inside at once" (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 1))) (ELit (LInt 6))))))
 (DTest false "with three permits and eight tasks, three are inside at once and no more" (EApp (EApp (EVar "expectEqual") (ELit (LInt 3))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 3))) (ELit (LInt 8))))))
 (DTest false "with more permits than tasks every task is inside together" (EApp (EApp (EVar "expectEqual") (ELit (LInt 4))) (EApp (EVar "peakOf") (EApp (EApp (EVar "semRun") (ELit (LInt 10))) (ELit (LInt 4))))))
+(DTypeSig false "lineLength" (TyFun (TyCon "Semaphore") (TyCon "Int")))
+(DFunDef false "lineLength" ((PCon "Semaphore" PWild (PVar "waiting") PWild)) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting"))))
+(DTypeSig false "lineAfterCancel" (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyCon "Int")))
+(DFunDef false "lineAfterCancel" () (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "newSemaphore") (ELit (LInt 1)))) (ELam ((PVar "sem")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "hold")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "hold"))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "queued") PWild) (EApp (EApp (EMethodRef "deferThen") (EVar "queued")) (ELam (PWild) (EApp (EVar "spawn") (EApp (EApp (EVar "withPermit") (EVar "sem")) (EApp (EVar "Done") (ELit LUnit)))))))) (EApp (EVar "Done") (ELit LUnit))) (ERangeList (ELit (LInt 1)) (ELit (LInt 100)) true))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "yieldTimes") (ELit (LInt 4)))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "hold")))))))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "lineLength") (EVar "sem"))))) (ELam ((PVar "left")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "hold"))))) (ELam (PWild) (EApp (EVar "Done") (EVar "left")))))))))))))))))))
+(DTest false "a semaphore's line drops the tasks that were cancelled while they waited for a permit" (EApp (EApp (EVar "expectEqual") (ELit (LInt 0))) (EApp (EVar "run") (EVar "lineAfterCancel"))))
 (DTest false "withPermit answers the value of its task, in input order under concurrent" (EApp (EApp (EVar "expectEqual") (EListLit (ELit (LInt 0)) (ELit (LInt 1)) (ELit (LInt 2)) (ELit (LInt 3)) (ELit (LInt 4)) (ELit (LInt 5)))) (EApp (EVar "valuesOf") (EApp (EApp (EVar "semRun") (ELit (LInt 2))) (ELit (LInt 6))))))
 (DData Private "Visits" () ((variant "Visits" (ConPos (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))) ())
 (DTypeSig false "arriving" (TyFun (TyCon "Semaphore") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "Int"))) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))))))
