@@ -9,6 +9,7 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import list.{lookup}
 import types.tc_scheme.{
   qualConstraintDecl, clampPrefix, predicateSlotCSlots, predicateSlotArgs
 }
@@ -47,7 +48,7 @@ import types.tc_scope.{
 import types.tc_solve_givens.{lookupPredicateSlots}
 import types.tc_solve.{admittedSelection}
 import frontend.ast.{EvId(..), Loc(..), orElseLoc}
-import types.repr.{IfaceRef(..), Mono(..), lookupAssocI, ppMono}
+import types.repr.{IfaceRef(..), Mono(..), ppMono}
 import support.util.{
   allList,
   anyList,
@@ -219,7 +220,7 @@ callSlotMonos slots subst = filterMap (callSlotMono subst) slots
 -- whose variable the call does not instantiate.
 callSlotMono : List (Int, Mono) -> (CSlot, List Mono) -> Option Mono
 callSlotMono _ (CSlot { csId = 0, ... }, args) = List.head args
-callSlotMono subst (slot, _) = lookupAssocI slot.csId subst
+callSlotMono subst (slot, _) = lookup slot.csId subst
 
 export
 checkAdmittedOccObls : ModuleCtx -> Unit -> Unit

@@ -162,13 +162,7 @@ import types.registry.{
   regKeyRender,
 }
 import types.repr.{
-  IfaceRef(..),
-  Mono(..),
-  Tyvar(..),
-  lookupAssocI,
-  normalize,
-  ppGoal,
-  tupleSpine,
+  IfaceRef(..), Mono(..), Tyvar(..), normalize, ppGoal, tupleSpine
 }
 import map.{Map}
 import support.name_index.{niFromPairs}
@@ -191,7 +185,7 @@ import support.util.{
   reverseL,
   splitOnChar,
 }
-import list.{filterMap, head, indexed, mapAccum, reverse, sort, zip}
+import list.{filterMap, head, indexed, mapAccum, reverse, sort, zip, lookup}
 import types.evidence_complete.{innerNone}
 import types.scopes as Scopes
 import map as IdMap
@@ -648,7 +642,7 @@ localSlotLead mctx subst slot = match slot.psArgs
   PSArgsKnown (a :: _) => atInstantiation mctx subst a
   _ => match slot.psBoundIds
     id :: _ =>
-      optionOrElse (_ => freshVar mctx ()) (lookupAssocI id subst.misTypeSubst)
+      optionOrElse (_ => freshVar mctx ()) (lookup id subst.misTypeSubst)
     [] => freshVar mctx ()
 
 -- #1539 / DICT §8 I7 qualification 4: THE GATE.  True iff the declaration list this
@@ -1989,7 +1983,7 @@ determinePrerequisite mctx rigidIds windows ends o =
   -- PERF: [ends] walks the whole context below the goal, and each prerequisite of one
   -- deep type asks.  An instance the goal takes as it stands binds nothing to weigh.
   let settles (_, subst) =
-    let bound = filterList (i => isSome (lookupAssocI i subst)) ids
+    let bound = filterList (i => isSome (lookup i subst)) ids
     isEmptyL bound
       || siblingsStayReachable mctx held windows bound subst && ends ()
   not (posedByLocalUses mctx.mcGraph ids)
@@ -2473,7 +2467,7 @@ commitImprovement dyn sigIds pairs =
   let cellsById = map (c => (tyvarId c, c)) cells
   if cohOverlapGo scratch rigidPairs then
     each
-      (binding => match lookupAssocI (fst binding) cellsById
+      (binding => match lookup (fst binding) cellsById
         Some cell => unifyIn dyn (TVar cell) (unrigidSig sigCells (snd binding))
         None => ())
       (reverse !scratch)

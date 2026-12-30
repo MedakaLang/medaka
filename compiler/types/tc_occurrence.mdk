@@ -135,7 +135,7 @@ import frontend.ast.{
 import types.effect_authority.{Authority}
 import types.effect_rows.{Effvar}
 import types.solver_contract.{ClassPredicate(..)}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), lookupAssocI}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..)}
 import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
@@ -144,7 +144,7 @@ import support.ordmap.{omLookup}
 import support.util.{
   allList, contains, filterList, isEmptyL, isNonEmptyL, listLen, anyList
 }
-import list.{get, zip, zipWith}
+import list.{get, zip, zipWith, lookup}
 import support.char.{isUpper}
 import map as IdMap
 import types.scopes as Scopes
@@ -1247,14 +1247,14 @@ pinUnboundIds mctx ids subst =
   subst
     ++ map
       (id => (id, freshVar mctx ()))
-      (filterList (id => isNone (lookupAssocI id subst)) ids)
+      (filterList (id => isNone (lookup id subst)) ids)
 
 -- True iff at least one of [ids] (the callee's registered constraint tyvar ids) is
 -- a key of the instantiation subst — i.e. instantiateTracked actually quantified it,
 -- so this is a normal generalized call.  False ⇒ the callee is a monomorphic
 -- placeholder (self/mutual recursion); subst can't carry its constraint occurrence.
 anyIdPinned : List Int -> List (Int, Mono) -> Bool
-anyIdPinned ids subst = anyList (id => isSome (lookupAssocI id subst)) ids
+anyIdPinned ids subst = anyList (id => isSome (lookup id subst)) ids
 
 -- pair each iface with its slot-parallel instantiated constraint mono, pushing onto
 -- pendingCallObligations.  Length-zips defensively (an iface list shorter than the

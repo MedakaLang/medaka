@@ -71,13 +71,7 @@ import types.effect_rows.{
   runtimeBoundLabels,
 }
 import types.repr.{
-  AuthResidual(..),
-  Mono(..),
-  Scheme(..),
-  lookupAssocI,
-  normalize,
-  ppMonosShared,
-  IfaceRef(..),
+  AuthResidual(..), Mono(..), Scheme(..), normalize, ppMonosShared, IfaceRef(..)
 }
 import types.effect_bindings.{BindingSummary(..)}
 import frontend.ast.{
@@ -101,7 +95,7 @@ import support.util.{
   anyList, fallthroughName, filterList, isEmptyL, isNonEmptyL, listLen,
   lookupAssoc, reverseL
 }
-import list.{elemIndex, reverse}
+import list.{elemIndex, reverse, lookup}
 import types.route_key.{ifaceWordOf}
 import frontend.ast_walk.{mapChildExprs}
 import frontend.desugar.{mapExpr}
@@ -327,7 +321,7 @@ tailCells scheme rows =
   map
     ((cell, label) => (
       label,
-      EffRow [] (Some (optionOr cell (lookupAssocI (effvarId cell) rows))),
+      EffRow [] (Some (optionOr cell (lookup (effvarId cell) rows))),
     ))
     (tailGrantPairs scheme)
 
@@ -366,7 +360,7 @@ recordOccWith mctx name ev scheme subst tails trailing = match (
   ([], []) => ()
   (ids, _) => setGrantOcc mctx.mcGraph ev GrantOcc {
     goCallee = name,
-    goCells = map (i => optionOr (AJoin []) (lookupAssocI i subst)) ids,
+    goCells = map (i => optionOr (AJoin []) (lookup i subst)) ids,
     goRecIds = [],
     goTrailing = trailing,
     goChain = grantChainAt mctx.mcGraph (captureScope mctx ()),

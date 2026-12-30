@@ -270,7 +270,7 @@ import frontend.ast.{
 }
 import types.repr.{
   TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), binderBound,
-  lookupAssocI, normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
+  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{
@@ -292,7 +292,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{drop, get, indexed, partition, range, reverse, zip, take}
+import list.{drop, get, indexed, partition, range, reverse, zip, take, lookup}
 import string.{join}
 import types.effect_authority.{Authority(..), boundAuthvar}
 import types.effect_rows.{EffRow(..), effrowNorm}
@@ -2588,11 +2588,11 @@ instantiateSigVars sigVars subst = SigVars {
       (b =>
         map
           (cell => (fst b, cell))
-          (lookupAssocI (effvarIdOf b) subst.misEffectSubst))
+          (lookup (effvarIdOf b) subst.misEffectSubst))
       sigVars.svRows,
   svAuths =
     filterMap
-      (b => match lookupAssocI (authvarIdOf b) subst.misAuthSubst
+      (b => match lookup (authvarIdOf b) subst.misAuthSubst
         Some (AVar cell) => Some (fst b, cell)
         _ => None)
       sigVars.svAuths,
@@ -2889,7 +2889,7 @@ defaultSurvivorMap : List (String, Mono) ->
   List (String, Mono)
 defaultSurvivorMap entries subst =
   filterMap
-    ((name, m) => match lookupAssocI (monoTyvarId m) subst
+    ((name, m) => match lookup (monoTyvarId m) subst
       Some fm => Some (name, fm)
       None => None)
     entries

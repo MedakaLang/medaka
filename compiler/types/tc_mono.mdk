@@ -33,20 +33,9 @@ import frontend.ast.{
   sameTyConHead,
 }
 import types.repr.{
-  AuthResidual(..),
-  TypeNames,
-  noTypeNames,
-  IfaceRef(..),
-  Mono(..),
-  Scheme(..),
-  Tyvar(..),
-  lookupAssocI,
-  normalize,
-  normalizeLink,
-  ppGo,
-  standInName,
-  tupleHeadTagTc,
-  tupleSpine,
+  AuthResidual(..), TypeNames, noTypeNames, IfaceRef(..), Mono(..), Scheme(..),
+  Tyvar(..), normalize, normalizeLink, ppGo, standInName, tupleHeadTagTc,
+  tupleSpine
 }
 import types.effect_authority.{
   Authority(..),
@@ -105,7 +94,7 @@ import types.registry.{HeadKey(..), headKeyIdent, headKeyOfCon, headKeyTag}
 import types.route_key.{funHeadTag}
 import types.invocation_basis.{authorityParamSubst}
 import types.solver_contract.{Instantiation(..), Wanted(..)}
-import list.{sort, take, zip, zipWith}
+import list.{sort, take, zip, zipWith, lookup}
 
 export
 effectCells : Mono -> Map Int (Ref Effvar) -> Map Int (Ref Effvar)
@@ -140,8 +129,7 @@ idSetInsertAll ids set = fold (acc i => IdMap.insert i () acc) set ids
 
 export
 containsI : Int -> List Int -> Bool
-containsI _ [] = False
-containsI x (y :: ys) = x == y || containsI x ys
+containsI x ys = anyList (== x) ys
 
 -- true if the list has any duplicate Int
 export
@@ -394,7 +382,7 @@ substOblArg gctx ids m0 subst = go m0
   where
     row r = substRow gctx subst.misEffectSubst subst.misAuthSubst r
     go m = match normalize m
-      TVar cell => match lookupAssocI (tyvarId cell) subst.misTypeSubst
+      TVar cell => match lookup (tyvarId cell) subst.misTypeSubst
         Some m2 => Some m2
         None => if containsI (tyvarId cell) ids then None else Some (TVar cell)
       TQual a q => map (a2 => TQual a2 (substAuth subst.misAuthSubst q)) (go a)
@@ -413,7 +401,7 @@ export
 substMonos : List Int -> List (Int, Mono) -> Option (List Mono)
 substMonos [] _ = Some []
 substMonos (id :: rest) subst = do
-  mono <- lookupAssocI id subst
+  mono <- lookup id subst
   map (mono :: _) (substMonos rest subst)
 
 -- the k-th domain of a (possibly curried) function type; `nthFunDomain 0` is the
@@ -829,7 +817,7 @@ export
 substAuth : List (Int, Authority) -> Authority -> Authority
 substAuth [] q = q
 substAuth asub q = match authNorm q
-  AVar cell => optionOr (AVar cell) (lookupAssocI (authvarId cell) asub)
+  AVar cell => optionOr (AVar cell) (lookup (authvarId cell) asub)
   AJoin ms => authJoinAll (map (substAuth asub) ms)
   AProduct axes =>
     authNorm (AProduct (map (a => (fst a, substAuth asub (snd a))) axes))
@@ -837,7 +825,7 @@ substAuth asub q = match authNorm q
 
 substMember : List (Int, Ref Effvar) -> Ref Effvar -> Ref Effvar
 substMember esub m = match !m
-  EUnbound id _ => optionOr m (lookupAssocI id esub)
+  EUnbound id _ => optionOr m (lookup id esub)
   _ => m
 
 -- #1576: the structural node count of a monotype.  Its only consumer is the shrinking
@@ -1066,7 +1054,7 @@ substMono : GraphCtx ->
 substMono gctx subst esub asub t0 = go t0
   where
     go t = match normalize t
-      TVar cell => optionOr (TVar cell) (lookupAssocI (tyvarId cell) subst)
+      TVar cell => optionOr (TVar cell) (lookup (tyvarId cell) subst)
       c@(TCon _ _) => c
       TRigid n => TRigid n
       TApp a b => TApp (go a) (go b)
@@ -1505,7 +1493,7 @@ cohOverlapGo subst pairs = allList ((a, b) => cohGo subst a b) pairs
 -- resolve a mono through the wildcard subst (chasing bound vars)
 cohResolve : Ref (List (Int, Mono)) -> Mono -> Mono
 cohResolve subst m = match normalize m
-  TVar cell => match lookupAssocI (tyvarId cell) !subst
+  TVar cell => match lookup (tyvarId cell) !subst
     Some m2 => cohResolve subst m2
     None => TVar cell
   other => other

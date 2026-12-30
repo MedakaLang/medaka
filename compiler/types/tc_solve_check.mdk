@@ -247,16 +247,8 @@ import types.evidence.{
   ScopeId(..),
 }
 import types.repr.{
-  Tyvar(..),
-  IfaceRef(..),
-  Mono(..),
-  Scheme(..),
-  VecObl(..),
-  lookupAssocI,
-  normalize,
-  ppMonosShared,
-  ppPredArgsShared,
-  ppTyAtom,
+  Tyvar(..), IfaceRef(..), Mono(..), Scheme(..), VecObl(..), normalize,
+  ppMonosShared, ppPredArgsShared, ppTyAtom
 }
 import map.{Map}
 import support.ordmap.{
@@ -279,7 +271,7 @@ import support.util.{
   lenKey,
   listLen,
 }
-import list.{findMap, indexed, reverse}
+import list.{findMap, indexed, reverse, lookup}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -3017,7 +3009,7 @@ nameHeadVar : Ref (List (Int, Mono)) ->
   Ref Tyvar ->
   List (Int, Mono)
 nameHeadVar scratch named cell = match cohApply scratch (TVar cell)
-  TVar head if isNone (lookupAssocI (tyvarId head) named) =>
+  TVar head if isNone (lookup (tyvarId head) named) =>
     (tyvarId head, TVar cell) :: named
   _ => named
 
