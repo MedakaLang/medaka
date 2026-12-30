@@ -11,7 +11,7 @@ import support.util.{reverseL}
 import backend.emit_plan.{EmitPlan(..)}
 import backend.wasm_symbols.{WasmShape(..), WasmSymbol(..), defineSymbol}
 import support.symbol_origin.{SymbolOrigin(..)}
-import backend.wasm_preamble.{textWords}
+import backend.wasm_preamble_text.{textWords}
 import backend.wasm_emit_lines.{indent}
 import backend.wasm_emit_state.{WasmEmit(..)}
 import backend.wasm_emit_prog.{Prog(..)}

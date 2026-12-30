@@ -44,7 +44,7 @@ import backend.emit_support.{
   isTailCall, labelFallthrough, siteLiteralLoc
 }
 import backend.wasm_text_coverage.{isCheckedCall}
-import backend.wasm_preamble.{textWords}
+import backend.wasm_preamble_text.{textWords}
 import backend.wasm_emit_lines.{
   gname, indent, indentBy, labelName, symNameW, syntheticLocalName, userFnW,
   userGlobalW, wrapperW

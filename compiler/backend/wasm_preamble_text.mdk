@@ -1,0 +1,56 @@
+-- What the text of a runtime helper is written with: the call of another helper, and
+-- constant text.
+
+import list.{splitAt}
+import string.{chars}
+
+-- The instruction that calls the function [name], with its number of operands: a plain
+-- call, or one in tail position.
+export type WatCall = String -> Int -> String
+
+-- How many bytes of a fixed text one `$mdk_write_err_word` call writes: as many as
+-- a positive `Int` holds, since the emitter packs them in one.
+textWordBytes : Int
+textWordBytes = 7
+
+{- | The fixed text of a coded trap as the operands of `$mdk_write_err_word`, its
+   UTF-8 bytes packed low byte first.  A NUL would end its word early; no text the
+   compiler writes, and no file path, holds one. -}
+export
+textWords : List Int -> List Int
+textWords [] = []
+textWords bytes =
+  let (now, later) = splitAt textWordBytes bytes
+  foldRight (b word => word * 256 + b) 0 now :: textWords later
+
+-- one call of the word writer per word of [bytes], each line behind [indent]
+export
+writeTextLines : WatCall -> String -> List Int -> List String
+writeTextLines callW indent bytes =
+  map
+    (w =>
+      "\{indent}(\{callW "mdk_write_err_word" 1} (i64.const \{intToString w}))")
+    (textWords bytes)
+
+-- the lines that write the ASCII text [s] to standard error, inside a helper
+export
+asciiTrapBytesW : WatCall -> String -> List String
+asciiTrapBytesW callW s =
+  writeTextLines callW "        " (map charCode (chars s))
+
+-- the WAT that builds an ASCII string's bytes as a $u8arr
+export
+asciiU8arrWat : String -> String
+asciiU8arrWat s =
+  let cs = stringToChars s
+  "(array.new_fixed $u8arr \{intToString (arrayLength cs)}\{asciiConstsW cs (arrayLength cs) 0})"
+
+asciiConstsW : Array Char -> Int -> Int -> String
+asciiConstsW cs n i0 = go i0
+  where
+    go i =
+      if i >= n then
+        ""
+      else
+        " (i32.const \{intToString (charCode (arrayGetUnsafe i cs))})"
+          ++ go (i + 1)

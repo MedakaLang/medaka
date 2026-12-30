@@ -6,22 +6,15 @@
 -- block, and of the blocks (`helperOrder`), is part of the output.
 
 import backend.runtime_layout.{
-  siteFileShift, siteLineShift, siteLineBits, siteColumnBits
+  siteColumnBits, siteFileShift, siteLineBits, siteLineShift
 }
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_demand.{
-  WasmDemandPlan,
-  PlannedImport,
-  HelperManifest(..),
-  helperManifest,
-  helperOrder,
-  hasWasmHelper,
-  jsWireParam,
-  jsWireResult,
-  jsWireTy,
+  HelperManifest(..), JsImport(..), PlannedImport, WasmDemandPlan,
+  hasWasmHelper, helperManifest, helperOrder, jsWireParam, jsWireResult,
+  jsWireTy
 }
-import backend.wasm_demand.{JsImport(..)}
 import backend.wasm_closures.{
   ClosureReach(..), alwaysExact, appliesArray, ascending, closTypeName,
   closureReach, isDirectArity, partialCounts, slotTypeName
@@ -32,12 +25,9 @@ import backend.wasm_symbols.{
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{anyList, contains, filterList, joinWith, listLen}
-import list.{splitAt}
-import string.{chars}
-
--- The instruction that calls the function [name], with its number of operands: a plain
--- call, or one in tail position.
-export type WatCall = String -> Int -> String
+import backend.wasm_preamble_text.{
+  WatCall, asciiTrapBytesW, asciiU8arrWat, writeTextLines
+}
 
 export
 preambleHeadLines : List String
@@ -378,29 +368,6 @@ ioStrRuntimeLines callW = [
   "    (if (local.get $neg) (then (array.set $u8arr (local.get $buf) (i32.const 0) (i32.const 45))))",
   "    (struct.new $str (local.get $len) (local.get $buf)))",
 ]
-
--- How many bytes of a fixed text one `$mdk_write_err_word` call writes: as many as
--- a positive `Int` holds, since the emitter packs them in one.
-textWordBytes : Int
-textWordBytes = 7
-
-{- | The fixed text of a coded trap as the operands of `$mdk_write_err_word`, its
-   UTF-8 bytes packed low byte first.  A NUL would end its word early; no text the
-   compiler writes, and no file path, holds one. -}
-export
-textWords : List Int -> List Int
-textWords [] = []
-textWords bytes =
-  let (now, later) = splitAt textWordBytes bytes
-  foldRight (b word => word * 256 + b) 0 now :: textWords later
-
--- one call of the word writer per word of [bytes], each line behind [indent]
-writeTextLines : WatCall -> String -> List Int -> List String
-writeTextLines callW indent bytes =
-  map
-    (w =>
-      "\{indent}(\{callW "mdk_write_err_word" 1} (i64.const \{intToString w}))")
-    (textWords bytes)
 
 -- writes the bytes of a text word, low byte first, up to its first zero byte
 stderrWordLines : WatCall -> List String
@@ -1464,11 +1431,6 @@ valueEqRuntimeLines callW w =
       "    (ref.i31 (i32.ge_s (\{callW "mdk_value_cmp" 2} (local.get $a) (local.get $b)) (i32.const 0))))",
     ]
 
--- the lines that write the ASCII text [s] to standard error, inside a helper
-asciiTrapBytesW : WatCall -> String -> List String
-asciiTrapBytesW callW s =
-  writeTextLines callW "        " (map charCode (chars s))
-
 -- the lines medaka_rt.c's mdk_num_div and mdk_num_mod write
 valueDivZeroTrapW : WatCall -> List String
 valueDivZeroTrapW callW =
@@ -2031,22 +1993,6 @@ notUtf8PrefixWat = asciiU8arrWat "EILSEQ: "
 notUtf8SuffixWat : String
 notUtf8SuffixWat =
   asciiU8arrWat ": not valid UTF-8 (use readFileBytes for raw bytes)"
-
--- the WAT that builds an ASCII string's bytes as a $u8arr
-asciiU8arrWat : String -> String
-asciiU8arrWat s =
-  let cs = stringToChars s
-  "(array.new_fixed $u8arr \{intToString (arrayLength cs)}\{asciiConstsW cs (arrayLength cs) 0})"
-
-asciiConstsW : Array Char -> Int -> Int -> String
-asciiConstsW cs n i0 = go i0
-  where
-    go i =
-      if i >= n then
-        ""
-      else
-        " (i32.const \{intToString (charCode (arrayGetUnsafe i cs))})"
-          ++ go (i + 1)
 
 ioPushPathLines : WatCall -> List String
 ioPushPathLines callW = [
