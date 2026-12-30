@@ -2,9 +2,10 @@
 -- nothing listens on the port, so the dial goes on to the next address.  A name
 -- with no address is the dial's error, and a dial that is given up leaves the
 -- program free to go on.
-import async.{await, run}
+import async.{await, run, timeout}
 import async.scope.{Scope, scope}
 import bytes as B
+import io_error.{Kind(..), new}
 import net as N
 import net_async as A
 import string.{startsWith}
@@ -16,10 +17,11 @@ roundTrip owner lis port = defer
     match accepted
       Err e => deferPure (Err e)
       Ok peer => A.sendAll peer (B.encodeUtf8 "hello"))
-  dialed <- A.connectWithin (seconds 20) "localhost" port
+  dialed <- timeout (seconds 20) (A.connect "localhost" port)
   match dialed
-    Err e => deferPure (Err e)
-    Ok conn => defer
+    None => deferPure (Err (new TimedOut "no connection in 20 seconds"))
+    Some (Err e) => deferPure (Err e)
+    Some (Ok conn) => defer
       _ <- await server
       got <- A.recv conn 5
       _ <- A.close conn
@@ -38,5 +40,5 @@ main = match N.listen "127.0.0.1" 0
         println "no such name: EAI_ token \{startsWith "EAI_" e.code}"
         println
           "no such name subject: \{debug (map (startsWith "no-such-host.invalid:") e.subject)}"
-    let hurried = run (A.connectWithin (millis 0) "localhost" port)
-    println "no time at all: \{isErr hurried}"
+    let hurried = run (timeout (millis 0) (A.connect "localhost" port))
+    println "no time at all: \{isNone hurried}"

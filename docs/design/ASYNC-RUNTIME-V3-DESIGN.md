@@ -524,7 +524,7 @@ Yes, for the wait itself (**read**, `runtime/medaka_rt.c`):
 | Library operation | Needs a hook | What it must do |
 |---|---|---|
 | every pooled file operation (§7) | yes | the job's cancel; for a mutation, wait for it |
-| `net_async.connect`, `connectWithin`, `connectUntil` | yes | close the connection: between `netConnectStart` and the caller receiving the `Connection`, only the wrapper holds the socket (**read**) |
+| `net_async.connect` | yes | close the connection: between `netConnectStart` and the caller receiving the `Connection`, only the wrapper holds the socket (**read**) |
 | `net_async.serve`, `handleThenClose` | yes | close the accepted connection; the caller holds the listener |
 | `net_async.accept`, `recv*`, `send*` | no | the caller holds the socket. A `sendAll` cancelled part-way has sent an unknown prefix: documented, not hooked |
 | `signal.withWatch` | yes | `closeWatch`: today it runs after the body with no finalizer (**read**, `stdlib/signal.mdk`) |

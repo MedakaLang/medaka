@@ -1,14 +1,12 @@
 -- More waits than the limit on open files (the gate runs every binary under a
--- limit of 256): 400 tasks wait on one connection, each for one byte, with a
--- deadline further off than any count of milliseconds.  Meanwhile two tasks
+-- limit of 256): 400 tasks wait on one connection, each for one byte, under a
+-- time limit further off than any count of milliseconds.  Meanwhile two tasks
 -- whose sleeps are over at once, half a round apart, keep a deadline ready in
 -- every round; they stop when every byte has arrived, or after 20,000 rounds,
 -- which is what happens when a ready deadline keeps the socket from being
 -- asked about.
-import async.{Async, await, concurrent, liftIO, sleep, yield}
+import async.{Async, await, concurrent, liftIO, sleep, timeout, yield}
 import async.scope.{Scope, scope}
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
 import bytes as B
 import io_error.{IoError, toHostText}
 import list.{replicate}
@@ -19,17 +17,14 @@ import time.duration.{days, millis}
 waiters : Int
 waiters = 400
 
-receiver : Connection * ->
-  Deadline ->
-  Ref Int ->
-  Async <Clock, Net, Stdout | e> Bool
-receiver conn deadline arrived = defer
-  r <- A.recvUntil deadline CancelToken.never conn 1
+receiver : Connection * -> Ref Int -> Async <Clock, Net, Stdout | e> Bool
+receiver conn arrived = defer
+  r <- timeout (days 1000000000000) (A.recv conn 1)
   match r
-    Ok b => defer
+    Some (Ok b) => defer
       _ <- liftIO (_ => arrived := !arrived + 1)
       deferPure (B.length b == 1)
-    Err _ => deferPure False
+    _ => deferPure False
 
 ticker : Ref Int -> Int -> Async <Clock, Net, Stdout | e> Bool
 ticker _ 0 = deferPure False
@@ -45,13 +40,12 @@ session : Scope ->
   Async <Clock, Net, Stdout | e> Unit
 session owner client server = defer
   arrived <- liftIO (_ => Ref 0)
-  deadline <- Deadline.after (days 1000000000000)
   first <- Scope.spawnTask owner (ticker arrived 20000)
   _ <- yield
   second <- Scope.spawnTask owner (ticker arrived 20000)
   reading <- Scope.spawnTask
     owner
-    (concurrent (replicate waiters (receiver client deadline arrived)))
+    (concurrent (replicate waiters (receiver client arrived)))
   _ <- yield
   _ <- A.sendAll server (B.fromArrayAssumeByteDomain (arrayMake waiters 7))
   got <- await reading

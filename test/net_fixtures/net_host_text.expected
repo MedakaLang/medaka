@@ -15,7 +15,7 @@ resolve 2130706433	: InvalidInput Some "2130706433\t"
 resolve 127.1 x.invalid: InvalidInput Some "127.1 x.invalid"
 connect: InvalidInput Some "127.1:1"
 listen: InvalidInput Some "127.1:0"
-connectWithin: InvalidInput Some "127.1:1"
+async connect: InvalidInput Some "127.1:1"
 resolve 127.0.0.1: ok
 resolve ::1: ok
 resolve ::ffff:127.0.0.1: ok

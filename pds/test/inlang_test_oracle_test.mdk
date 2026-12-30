@@ -113,6 +113,7 @@ suites =
       ("ratelimit_test", (43, Eval)),
       ("websocket_test", (43, NativeSpeed)),
       ("datadir_test", (4, NativeCapability)),
+      ("limit_test", (3, NativeCapability)),
       ("event_log_test", (22, NativeCapability)),
       ("sync_event_test", (7, NativeCapability)),
       ("lexicon_corpus_test", (5, NativeCapability)),
@@ -288,6 +289,7 @@ libSuites = [
   ("lib", "scalar", 4),
   ("lib", "service_jwt_verify", 3),
   ("shell", "blobfile", 1),
+  ("shell", "limit", 2),
 ]
 
 libRosterNames : List String
@@ -661,6 +663,9 @@ test "pds/test/websocket_test.mdk executed >= 43 assertions" =
 
 test "pds/test/datadir_test.mdk executed >= 4 assertions" =
   floorExpectation "datadir_test"
+
+test "pds/test/limit_test.mdk executed >= 3 assertions" =
+  floorExpectation "limit_test"
 
 test "pds/test/event_log_test.mdk executed >= 22 assertions" =
   floorExpectation "event_log_test"

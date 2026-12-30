@@ -35,9 +35,11 @@ main = println (debug (run (scope (owner => defer
 
 This prints 6. Closing is how a sender says it is done: after `close`
 no more values go in, the values already queued still come out, and
-then `recv` answers `None`. `sendUntil` and `recvUntil` also stop at a
-`Deadline` of the `async.deadline` module or a `CancelToken` of the
-`async.cancel_token` module.
+then `recv` answers `None`.
+
+To wait no longer than a time for either, put `async.timeout` around it,
+as in `timeout (seconds 1) (Channel.recv ch)`. A `send` that is cut
+leaves nothing in the channel and a `recv` that is cut takes nothing.
 
 ## Channels
 
@@ -60,36 +62,6 @@ data ChannelClosed
 ```
 
 That the channel was closed, so the value was not sent.
-
-Instances: `Eq`, `Debug`
-
-### `SendResult`
-
-```
-data SendResult
-  = Sent
-  | SendClosed
-  | SendTimedOut
-  | SendCancelled
-```
-
-How `sendUntil` ended: `Sent` once the value is in the channel, or the
-reason it was not sent.
-
-Instances: `Eq`, `Debug`
-
-### `RecvResult`
-
-```
-data RecvResult a
-  = Received a
-  | RecvClosed
-  | RecvTimedOut
-  | RecvCancelled
-```
-
-How `recvUntil` ended: `Received` with the oldest value, or the reason
-there was none.
 
 Instances: `Eq`, `Debug`
 
@@ -126,6 +98,10 @@ before the call or while the task was parked, and the value is then not
 in the channel. Tasks parked on a full channel put their values in the
 order they began to wait.
 
+A send that is cancelled while it is parked, with its task or by an
+`async.timeout` around it, leaves nothing in the channel and does not
+hold up the tasks that wait after it.
+
 ### `recv`
 
 ```
@@ -139,46 +115,13 @@ The answer is `None` once the channel is closed and every value sent
 before the close has been received. Tasks parked on an empty channel
 receive in the order they began to wait.
 
-```medaka
-> Async.run (deferThen (new 4) (ch => deferThen (send ch 7) (_ => deferThen (close ch) (_ => deferThen (recv ch) (a => deferMap (b => (a, b)) (recv ch))))))
-(Some 7, None)
-```
-
-### `sendUntil`
-
-```
-sendUntil : Channel a -> a -> Deadline -> CancelToken -> Async <Clock | e> SendResult
-sendUntil ch x deadline token
-```
-
-Puts `x` at the back of the channel, parking while it is full, and
-gives up once `deadline` passes or `token` is cancelled.
-
-A value that can go into the channel is sent even when the deadline has
-passed or the token is cancelled. Otherwise a closed channel is reported
-first, then cancellation, then the deadline. A send that gives up leaves
-nothing in the channel and does not hold up the tasks that wait after
-it.
-
-### `recvUntil`
-
-```
-recvUntil : Channel a -> Deadline -> CancelToken -> Async <Clock | e> (RecvResult a)
-recvUntil ch deadline token
-```
-
-The oldest value in the channel, parking while it is empty, or the
-reason there was none once `deadline` passes or `token` is cancelled.
-
-A value that is in the channel is received even when the deadline has
-passed, the token is cancelled or the channel is closed. Otherwise a
-closed channel is reported first, then cancellation, then the deadline.
-A receive that gives up takes nothing, and the next value goes to the
+A receive that is cancelled while it is parked, with its task or by an
+`async.timeout` around it, takes nothing, and the next value goes to the
 task that waits after it.
 
 ```medaka
-> Async.run (deferThen (new 1) (ch => deferThen (send ch 5) (_ => recvUntil ch Deadline.never CancelToken.never)))
-Received 5
+> Async.run (deferThen (new 4) (ch => deferThen (send ch 7) (_ => deferThen (close ch) (_ => deferThen (recv ch) (a => deferMap (b => (a, b)) (recv ch))))))
+(Some 7, None)
 ```
 
 ### `close`

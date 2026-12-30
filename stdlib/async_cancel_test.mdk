@@ -34,11 +34,9 @@ import async.{
   withPermit,
   yield,
 }
-import async.cancel_token.{CancelToken}
-import async.channel.{Channel, RecvResult}
-import async.deadline.{Deadline}
+import async.channel.{Channel}
 import async.scope.{Scope, scope}
-import async.task.{awaitUntil, join}
+import async.task.{join}
 import list.{reverse, sort, take}
 import test.{expectAll, expectEqual, expectTrue}
 import time.duration.{hours, millis}
@@ -1589,23 +1587,19 @@ emptyThenClosed _ = defer
   let asked : Async e (Option Int) = Channel.recv ch
   deferPure (deferMap debug asked, Channel.close ch)
 
-emptyThenTokenCancelled : Scope ->
-  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
-emptyThenTokenCancelled _ = defer
+-- A receive under a limit of its own, which only the finalizer reaches.
+emptyThenLimitReached : Scope -> Async e (Async e String, Async e Unit)
+emptyThenLimitReached _ = defer
   ch <- Channel.new 1
-  token <- CancelToken.new ()
-  let asked : Async <Clock | e> (RecvResult Int) =
-    Channel.recvUntil ch Deadline.never token
-  deferPure (deferMap debug asked, CancelToken.cancel token)
+  limit <- liftIO (_ => newEvent ())
+  let asked : Async e (Option (Option Int)) =
+    until (waitEvent limit) (Channel.recv ch)
+  deferPure (deferMap debug asked, liftIO (_ => setEventInPlace limit))
 
-awaitedThenCancelled : Scope ->
-  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
-awaitedThenCancelled owner = defer
+joinedThenCancelled : Scope -> Async e (Async e String, Async e Unit)
+joinedThenCancelled owner = defer
   task <- Scope.spawnTask owner (spinning ())
-  deferPure (
-    deferMap debug (awaitUntil task Deadline.never CancelToken.never),
-    deferPure (),
-  )
+  deferPure (deferMap debug (join task), deferPure ())
 
 test "a send cancelled with the task that closes its channel does not answer that the channel closed" =
   expectEqual [] (answered fullThenClosed)
@@ -1613,11 +1607,11 @@ test "a send cancelled with the task that closes its channel does not answer tha
 test "a receive cancelled with the task that closes its channel does not answer the end of the stream" =
   expectEqual [] (answered emptyThenClosed)
 
-test "a receive cancelled with the task that cancels its token does not answer that it was cancelled" =
-  expectEqual [] (answered emptyThenTokenCancelled)
+test "a receive cancelled with the task whose finalizer reaches its limit does not answer that the limit was reached" =
+  expectEqual [] (answered emptyThenLimitReached)
 
-test "awaitUntil cancelled with the task it waits for does not answer that the task was cancelled" =
-  expectEqual [] (answered awaitedThenCancelled)
+test "a join cancelled with the task it waits for does not answer that the task was cancelled" =
+  expectEqual [] (answered joinedThenCancelled)
 
 -- A consumer that commits when its channel closes, which is how a stream
 -- ends, and a producer that closes the channel on every way out.
@@ -1688,27 +1682,29 @@ flagAfterWake (cut, k, m) =
             note log (debug seen)))))
   !log
 
--- The same with a receive under a token cancelled from outside after `k`
+-- The same with a receive under a limit reached from outside after `k`
 -- steps, on a channel that only a finalizer of the cancellation closes.
-closedAfterWake : (Int, Int, Int) -> <Clock> List String
+closedAfterWake : (Int, Int, Int) -> List String
 closedAfterWake (cut, k, m) =
   let log = Ref []
   let stop = newEvent ()
-  let prog : Async <Clock> (Option Unit) = scope (owner => defer
+  let limit = newEvent ()
+  let prog : Async <> (Option Unit) = scope (owner => defer
     ch <- Channel.new 1
-    token <- CancelToken.new ()
     Scope.spawn
       owner
       (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
-    Scope.spawn owner (deferThen (idle k) (_ => CancelToken.cancel token))
+    Scope.spawn
+      owner
+      (deferThen (idle k) (_ => liftIO (_ => setEventInPlace limit)))
     until
       (waitEvent stop)
       (scope (inner => defer
         Scope.spawn
           inner
           (deferThen (idle m) (_ => finally (spinning ()) (Channel.close ch)))
-        let asked : Async <Clock> (RecvResult Int) =
-          Channel.recvUntil ch Deadline.never token
+        let asked : Async <> (Option (Option Int)) =
+          until (waitEvent limit) (Channel.recv ch)
         answer <- asked
         note log (debug answer))))
   let _ = run prog
@@ -1726,8 +1722,15 @@ test "an attempt after a wake does not read what a finalizer of the task's own c
     expectTrue (any (at => flagAfterWake at == ["False"]) wakes),
   ]
 
-test "a receive woken by its token as its task is cancelled does not answer that the channel closed" = expectAll
+-- What the receive logs for a closed channel, and for its limit.
+sawClosed : List String
+sawClosed = [debug (Some (None : Option Int))]
+
+sawLimit : List String
+sawLimit = [debug (None : Option (Option Int))]
+
+test "a receive woken by its limit as its task is cancelled does not answer that the channel closed" = expectAll
   [
-    expectEqual [] (filter (at => closedAfterWake at == ["RecvClosed"]) wakes),
-    expectTrue (any (at => closedAfterWake at == ["RecvCancelled"]) wakes),
+    expectEqual [] (filter (at => closedAfterWake at == sawClosed) wakes),
+    expectTrue (any (at => closedAfterWake at == sawLimit) wakes),
   ]

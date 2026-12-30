@@ -3,7 +3,7 @@
 -- not grow with the count.  A limit that passes is `TimedOut`, the shortest one
 -- is still a limit, and both hold on a connection `net_async` has used, which
 -- is non-blocking from then on.
-import async.{run}
+import async.{run, timeout}
 import bytes as B
 import io_error.{IoError, toHostText}
 import net as N
@@ -14,6 +14,11 @@ import time.duration.{millis, nanos}
 kind : Result IoError a -> String
 kind (Ok _) = "ok"
 kind (Err e) = debug e.kind
+
+-- What an operation under a timeout came to.
+cut : Option (Result IoError a) -> String
+cut None = "cut by its timeout"
+cut (Some r) = kind r
 
 -- Sends to a peer that never reads, until a send fails.
 fill : Connection * -> <Net> String
@@ -36,7 +41,8 @@ checks client server = do
   some <- N.recv client 1000000000000
   let _ = println "huge count: \{B.length some}"
   let _ =
-    println "async receive: \{kind (run (A.recvWithin (millis 0) client 10))}"
+    println
+      "async receive: \{cut (run (timeout (millis 0) (A.recv client 10)))}"
   () <- N.setTimeout client (millis 20)
   let _ = println "limit after async: \{kind (N.recv client 10)}"
   let _ = println "stalled send after async: \{fill client}"

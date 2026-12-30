@@ -30,7 +30,7 @@ both modules, so a listener opened with `net.listen` can be served with
 ## An echo server and two clients
 
 ```medaka
-import async.{Async, await, concurrent, liftIO, sleep}
+import async.{Async, await, concurrent, liftIO, sleep, timeout}
 import async.scope.{Scope, scope}
 import bytes as B
 import bytes.{Bytes}
@@ -51,9 +51,10 @@ echo conn = deferThen (A.recv conn 64) (received => match received
     else
       deferThen (A.sendAll conn bytes) (_ => echo conn))
 
-textOf : Result IoError Bytes -> String
-textOf (Ok bytes) = optionOr "(not text)" (B.decodeUtf8 bytes)
-textOf (Err e) = "error: \{e}"
+textOf : Option (Result IoError Bytes) -> String
+textOf None = "no reply in time"
+textOf (Some (Ok bytes)) = optionOr "(not text)" (B.decodeUtf8 bytes)
+textOf (Some (Err e)) = "error: \{e}"
 
 client : String -> Int -> Int -> Async <Clock, Net "127.0.0.1", Stdout | e> Unit
 client name port pause = defer
@@ -63,7 +64,7 @@ client name port pause = defer
     Ok conn => defer
       sleep (millis pause)
       _ <- A.sendString conn "hello from \{name}"
-      reply <- A.recvWithin (millis 2000) conn 64
+      reply <- timeout (millis 2000) (A.recv conn 64)
       say "\{name} got: \{textOf reply}"
       _ <- A.close conn
       deferPure ()
@@ -110,8 +111,8 @@ the connection when the handler finishes. A handler that returns an `Err` ends
 that one connection and the loop carries on.
 
 **The clients.** Each connects, waits, sends a line, and reads the reply.
-`A.connect` is the parking form of `net.connect`, and `recvWithin` is a `recv`
-with a time limit.
+`A.connect` is the parking form of `net.connect`, and the `timeout` around
+`A.recv` gives the reply two seconds to arrive.
 
 **The top task.** `main` opens the listener, starts the server with
 `Scope.spawnTask` so that it has a handle to it, runs both clients with `concurrent`, and shuts
@@ -145,23 +146,40 @@ A peer that stops responding leaves a `recv` parked forever, and the deadlock
 check from the last chapter cannot see it, because a socket might always receive
 something later. Network waits need a limit.
 
-`net_async` has a limited form of each operation that can wait on a peer:
+No operation of `net_async` has a limit of its own. The limit is
+[`timeout`](../stdlib/async.md#timeout) from the last chapter, put around an
+operation that can wait on a peer: a `connect`, a `recv` or a `sendAll`. It
+answers `None` when the time passed first, and `Some` of the operation's own
+`Result` otherwise. The clients above read their reply with
+`timeout (millis 2000) (A.recv conn 64)`, so a server that never replied would
+cost each client two seconds and a `None`, and the program would still end.
 
-| Operation | With a limit |
-|---|---|
-| `connect` | `connectWithin` |
-| `recv` | `recvWithin` |
-| `sendAll` | `sendAllWithin` |
+A `recv` that is cut has taken nothing from the socket: bytes that arrive later
+are there for the next `recv`. A `sendAll` that is cut may have sent part of its
+bytes, so the connection is only good for closing. Either way the connection is
+still open. Close it, or the other side is left waiting in turn. A `connect`
+that is cut has closed its socket, and there is nothing to close.
 
-Each takes a `Duration` first and returns an error whose `kind` is `TimedOut` when it
-passes. The
-clients above use `recvWithin (millis 2000)`, so a server that never replied
-would cost each client two seconds and an error, and the program would still
-end.
+One `timeout` can go around a whole exchange, when the limit is on the work
+and not on each step of it:
 
-After a `recvWithin` or a `sendAllWithin` gives up, the connection is still
-open. Close it, or the other side is left waiting in turn. A `connectWithin`
-that gives up has nothing to close.
+```medaka
+import async.{Async, timeout}
+import bytes.{Bytes}
+import io_error.{IoError}
+import net.{Connection}
+import net_async as A
+import time.duration.{seconds}
+
+ask : Connection h ->
+  Bytes ->
+  Async <Clock, Net h | e> (Option (Result IoError Bytes))
+ask conn question = timeout (seconds 5) (defer
+  sent <- A.sendAll conn question
+  match sent
+    Err e => deferPure (Err e)
+    Ok () => A.recv conn 4096)
+```
 
 ## Shutting down
 

@@ -2,11 +2,13 @@
    operation gives up.
 
    Make one with `after`, or with `at` from a reading of the monotonic
-   clock, and pass it to the operations that can park a task: each takes
-   the deadline and stops waiting once it has passed. One deadline can be
-   passed to several operations in turn. It does not start over, so
-   together they stop at the same moment. `never` is the deadline that
-   does not pass.
+   clock. To bound a task by it, write `async.until (wait deadline) task`:
+   the task is cancelled once the deadline has passed, and the answer is
+   then `None`. One deadline can bound several tasks in turn. It does not
+   start over, so together they stop at the same moment. The operations of
+   `process_async` and `stdio_async` take a deadline as an argument
+   instead, and stop waiting once it has passed. `never` is the deadline
+   that does not pass.
 
    Deadlines compare by their moment, with `never` after every other, so
    `min` of two deadlines is the one that passes first: a limit for one

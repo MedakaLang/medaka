@@ -31,7 +31,7 @@
    `connect(2)` waits — so a blocking connect here would have wedged the ONE
    thread this scheduler has, and with it every unrelated request and every
    open subscription, which is the opposite of what the rest of this paragraph
-   promises. `net_async`'s `connectWithin` parks on write-readiness instead,
+   promises. `net_async`'s `connect` parks on write-readiness instead,
    and every byte after it moves through `net_async` too, which parks the task
    on would-block instead of blocking the thread. That is the whole
    requirement this module exists to satisfy: a stalled or slow-dripping
@@ -73,6 +73,7 @@ import lib.sign.{Sign}
 import shell.service_signer.{ServiceSigner, signServiceAuth}
 import net.{Connection}
 import net_async as A
+import shell.limit.{recvWithin, within}
 import shell.rows.{Wire}
 import time.duration.{Duration, seconds}
 
@@ -256,7 +257,7 @@ collectUpstream deadline mayHold conn acc = defer
   if late then
     deferPure (Err "egress: the upstream call exceeded its budget")
   else defer
-    received <- A.recvWithin upstreamSilenceTimeout conn upstreamChunkBytes
+    received <- recvWithin upstreamSilenceTimeout conn upstreamChunkBytes
     collectStep deadline mayHold conn acc received
 
 collectStep : Deadline ->
@@ -301,7 +302,7 @@ exchange : (Int -> Wire h e Bool) ->
   Wire h e (Result String UpstreamAnswer)
 exchange mayHold conn bytes = defer
   deadline <- Deadline.after upstreamCallTimeout
-  sent <- A.sendAllWithin upstreamWriteTimeout conn bytes
+  sent <- within upstreamWriteTimeout (A.sendAll conn bytes)
   match sent
     Err message =>
       deferPure (Err "egress: upstream request could not be sent: \{message}")
@@ -350,7 +351,7 @@ egressConnectHolding : (host : String) ->
   Bytes ->
   Wire host e (Result String UpstreamAnswer)
 egressConnectHolding host port mayHold bytes = defer
-  connected <- A.connectWithin upstreamConnectTimeout host port
+  connected <- within upstreamConnectTimeout (A.connect host port)
   match connected
     Err message =>
       deferPure

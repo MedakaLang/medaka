@@ -5,8 +5,7 @@
 import async.{run}
 import io_error.{IoError}
 import net.{connect, listen, resolve}
-import net_async.{connectWithin}
-import time.duration.{seconds}
+import net_async as A
 
 outcome : Result IoError a -> String
 outcome (Ok _) = "ok"
@@ -35,8 +34,7 @@ main =
   each (h => println "resolve \{h}: \{outcome (resolve h)}") refused
   println "connect: \{outcome (connect "127.1" 1)}"
   println "listen: \{outcome (listen "127.1" 0)}"
-  println
-    "connectWithin: \{outcome (run (connectWithin (seconds 1) "127.1" 1))}"
+  println "async connect: \{outcome (run (A.connect "127.1" 1))}"
   each
     (h => println "resolve \{h}: \{outcome (resolve h)}")
     [

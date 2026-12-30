@@ -1,84 +1,45 @@
-{- | Waiting for a spawned task with a limit.
+{- | Waiting for a spawned task that may have been cancelled.
 
-   `awaitUntil` waits for the value of a `Task` of the `async` module, and
-   stops waiting once a `Deadline` has passed or a `CancelToken` is
-   cancelled. It stops the wait and not the task: a task that was not
-   awaited to its end keeps running, and the program still ends only after
-   it has finished. A task that should stop early needs a token of its own
-   that it checks, or an `async.timeout` or `async.until` around it.
+   `join` waits for the value of a `Task` of the `async` module, and answers
+   `None` for a task that was cancelled, where `async.await` panics.
 
-   `join` waits for a task without a limit, and answers `None` for one that
-   was cancelled, where `async.await` panics. -}
+   To wait no longer than a time, put `async.timeout` around the `join`, as
+   in `timeout (seconds 5) (join task)`. That stops the wait and not the
+   task: a task that was not waited for to its end keeps running, and the
+   scope it belongs to still ends only after it has finished. A task that
+   should stop early is stopped with `async.scope.cancel`, or runs under
+   an `async.timeout` or `async.until` of its own.
 
-import async.{
-  Async, Task, attempt, awaitAny, checkpoint, finished, waitTask, wasCancelled
-}
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
+   A limit that is found together with the end of the task comes first:
+   the answer is `None` though the task has finished. Its value is kept. A
+   second `join` answers it, and `async.finished` reads it without
+   waiting. -}
+
+import async.{Async, Task, attempt, awaitAny, finished, waitTask, wasCancelled}
 
 {- | The value of a spawned task once it has finished, or `None` when the
    task was cancelled before it did.
 
-   It parks until one or the other has happened. `async.await` is for a
-   task that cannot have been cancelled: it answers the bare value, and
-   panics on a cancelled task.
+   It waits until one or the other has happened, and does not wait when
+   one already has: a `join` on a task that has ended answers under a
+   limit that was reached before it began. `async.await` is for a task
+   that cannot have been cancelled: it answers the bare value, and panics
+   on a cancelled task.
 
    > Async.run (Async.scope (owner => deferThen (Async.spawnTaskIn owner (deferPure 7)) join))
    Some 7 -}
 export
 join : Task a -> Async e (Option a)
-join task = checkpoint (deferThen (awaitAny [waitTask task]) (_ => joined task))
+join task = deferThen (attempt (_ => outcome task)) (waitedFor task)
 
-joined : Task a -> Async e (Option a)
-joined task = match finished task
-  Some value => deferPure (Some value)
-  None => if wasCancelled task then deferPure None else join task
+-- What is known of the task: its value, `None` for a task that was
+-- cancelled, or nothing while it runs.
+outcome : Task a -> Option (Option a)
+outcome task = match finished task
+  Some value => Some (Some value)
+  None => if wasCancelled task then Some None else None
 
-{- | How `awaitUntil` ended: `Finished` with the task's value, or the reason
-   the wait stopped early. -}
-public export data AwaitResult a =
-  | Finished a
-  | AwaitTimedOut
-  | AwaitCancelled
-  deriving (Eq, Debug)
-
-{- | The value of a spawned task, or the reason the wait stopped before the
-   task finished.
-
-   A task that has already finished answers `Finished` even when the
-   deadline has passed or the token is cancelled. Otherwise cancellation is
-   reported first, then the deadline. A task that was itself cancelled, with
-   the scope it belongs to, answers `AwaitCancelled`.
-
-   > Async.run (Async.scope (owner => deferThen (Async.spawnTaskIn owner (deferPure 7)) (task => awaitUntil task Deadline.never CancelToken.never)))
-   Finished 7 -}
-export
-awaitUntil : Task a ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock | e> (AwaitResult a)
-awaitUntil task deadline token = go ()
-  where
-    go _ = deferThen (attempt (_ =>
-      look task deadline token)) (seen => match seen
-      Some result => deferPure result
-      None => deferThen (awaitAny [
-        waitTask task,
-        Deadline.wait deadline,
-        CancelToken.wait token,
-      ]) (_ =>
-        go ()))
-
--- What the wait can answer now, or `None` while it has to park. The row is
--- open so that the loop above, which has no signature of its own, keeps the
--- open row of `awaitUntil`.
-look : Task a -> Deadline -> CancelToken -> <Clock | e> Option (AwaitResult a)
-look task deadline token = match finished task
-  Some value => Some (Finished value)
-  None =>
-    if wasCancelled task || CancelToken.isCancelledNow token then
-      Some AwaitCancelled
-    else if Deadline.expiredNow deadline then
-      Some AwaitTimedOut
-    else
-      None
+waitedFor : Task a -> Option (Option a) -> Async e (Option a)
+waitedFor _ (Some answer) = deferPure answer
+waitedFor task None =
+  deferThen (awaitAny [waitTask task]) (_ => waitedFor task (outcome task))

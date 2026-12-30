@@ -3,14 +3,22 @@
 -- Order is read through `Ref`s that tasks write as they go, not through
 -- timing: a task that yields a few more times than another reaches the
 -- channel later on every run, because the scheduler takes turns in a fixed
--- order.  Only the deadline tests sleep, and they leave wide margins.
+-- order.  Only the tests of a timeout sleep, and they leave wide margins.
 
-import async.{Async, liftIO, run, sleep, yield}
-import async.cancel_token.{CancelToken}
-import async.channel.{
-  Channel(..), ChannelClosed(..), Line(..), RecvResult(..), SendResult(..)
+import async.{
+  Async,
+  Event,
+  liftIO,
+  newEvent,
+  run,
+  setEventInPlace,
+  sleep,
+  timeout,
+  until,
+  waitEvent,
+  yield,
 }
-import async.deadline.{Deadline}
+import async.channel.{Channel(..), ChannelClosed(..), Line(..)}
 import async.scope.{Scope, scope}
 import list.{lookup, reverse, sort, sortOn}
 import time.duration.{millis}
@@ -54,14 +62,6 @@ drainOnto acc ch = deferThen (Channel.recv ch) (got => match got
   Some x => drainOnto (x :: acc) ch
   None => deferPure (reverse acc))
 
-cancelledToken : Unit -> Async e CancelToken
-cancelledToken _ = deferThen (CancelToken.new
-  ()) (token => deferThen (CancelToken.cancel token) (_ => deferPure token))
-
--- A deadline that passed a second ago.
-passed : Unit -> Async <Clock | e> Deadline
-passed _ = Deadline.after (millis (-1000))
-
 -- # Order and capacity
 
 test "values come out in the order they were sent" =
@@ -79,25 +79,35 @@ test "a channel refills as it is emptied, keeping the order" =
       (deferThen (sendAll ch [1..=20]) (_ => Channel.close ch))
     drain ch)
   expectEqual [1..=20] (run prog)
+-- Sends each value in turn, counting the sends that went in.
+sendCounting : Channel Int -> Ref Int -> List Int -> Async e Unit
+sendCounting ch sent xs = go xs
+  where
+    go [] = deferPure ()
+    go (x :: rest) = defer
+      _ <- Channel.send ch x
+      _ <- liftIO (_ => sent := !sent + 1)
+      go rest
 
--- How many values a channel of capacity `n` takes before a send would park:
--- the sends after the first that fit give up at once on a cancelled token.
-roomOf : Int -> <Clock> List SendResult
+-- How many values a channel of capacity `n` takes before a send parks.  The
+-- sender is cancelled where it parked.
+roomOf : Int -> Int
 roomOf n =
-  let prog : Async <Clock> (List SendResult) = defer
+  let sent = Ref 0
+  let prog : Async <> Int = scope (owner => defer
     ch <- Channel.new n
-    token <- cancelledToken ()
-    a <- Channel.sendUntil ch 1 Deadline.never token
-    b <- Channel.sendUntil ch 2 Deadline.never token
-    c <- Channel.sendUntil ch 3 Deadline.never token
-    deferPure [a, b, c]
+    _ <- Scope.spawn owner (sendCounting ch sent [1, 2, 3])
+    _ <- yieldTimes 20
+    let room = !sent
+    _ <- Scope.cancel owner
+    deferPure room)
   run prog
 
 test "a capacity below 1 is taken as 1" = expectAll [
-  expectEqual [Sent, SendCancelled, SendCancelled] (roomOf 1),
-  expectEqual [Sent, SendCancelled, SendCancelled] (roomOf 0),
-  expectEqual [Sent, SendCancelled, SendCancelled] (roomOf (-5)),
-  expectEqual [Sent, Sent, SendCancelled] (roomOf 2),
+  expectEqual 1 (roomOf 1),
+  expectEqual 1 (roomOf 0),
+  expectEqual 1 (roomOf (-5)),
+  expectEqual 2 (roomOf 2),
 ]
 
 test "a send on a full channel parks until a receiver takes a value" =
@@ -290,120 +300,93 @@ test "closing twice is harmless" =
     deferPure (sent, got)
   expectEqual (Err ChannelClosed, [Some 1, None]) (run prog)
 
--- # sendUntil
+-- # Under a limit
+--
+-- A send or a receive has no limit of its own: `timeout` or `until` around
+-- it cuts it where it parked.  `None` is the answer of the limit, and `Some`
+-- holds what the operation answered.
 
-test "sendUntil answers Sent when there is room" =
-  let prog : Async <Clock> (SendResult, Option Int) = defer
-    ch <- Channel.new 1
-    sent <- Channel.sendUntil ch 1 Deadline.never CancelToken.never
-    got <- Channel.recv ch
-    deferPure (sent, got)
-  expectEqual (Sent, Some 1) (run prog)
+-- Sets `stop`, the wait of every `until` a test wants cut.
+cut : Event -> Async e Unit
+cut stop = liftIO (_ => setEventInPlace stop)
 
-test "sendUntil answers SendClosed on a closed channel" =
-  let prog : Async <Clock> SendResult = defer
-    ch <- Channel.new 1
-    _ <- Channel.close ch
-    Channel.sendUntil ch 1 Deadline.never CancelToken.never
-  expectEqual SendClosed (run prog)
+-- `task` under a limit that was reached before it began.
+reached : Async e a -> Async e (Option a)
+reached task = defer
+  stop <- liftIO (_ => newEvent ())
+  cut stop
+  until (waitEvent stop) task
 
-test "sendUntil answers SendTimedOut when the channel stays full past the deadline" =
-  let prog : Async <Clock> (SendResult, List (Option Int)) = defer
-    ch <- Channel.new 1
-    _ <- Channel.send ch 1
-    deadline <- Deadline.after (millis 10)
-    sent <- Channel.sendUntil ch 2 deadline CancelToken.never
-    _ <- Channel.close ch
-    got <- recvTimes 2 ch
-    deferPure (sent, got)
-  expectEqual (SendTimedOut, [Some 1, None]) (run prog)
+test "an operation that can complete at once answers though its limit was reached before it began" =
+  let prog : Async <> (Option (Result ChannelClosed Unit), Option (Option Int), Option (Result ChannelClosed Unit), Option (Option Int)) =
+    defer
+      ch <- Channel.new 1
+      sent <- reached (Channel.send ch 1)
+      got <- reached (Channel.recv ch)
+      _ <- Channel.close ch
+      refused <- reached (Channel.send ch 2)
+      closed <- reached (Channel.recv ch)
+      deferPure (sent, got, refused, closed)
+  expectEqual
+    (Some (Ok ()), Some (Some 1), Some (Err ChannelClosed), Some None)
+    (run prog)
 
-test "sendUntil answers SendCancelled when another task cancels while it waits" =
-  let prog : Async <Clock> SendResult = scope (owner => defer
-    ch <- Channel.new 1
-    _ <- Channel.send ch 1
-    token <- CancelToken.new ()
-    _ <- Scope.spawn
-      owner
-      (deferThen (yieldTimes 10) (_ => CancelToken.cancel token))
-    Channel.sendUntil ch 2 Deadline.never token)
-  expectEqual SendCancelled (run prog)
+test "a send under a timeout answers at once when there is room, and on a closed channel" =
+  let prog : Async <Clock> (Option (Result ChannelClosed Unit), Option (Result ChannelClosed Unit), Option Int) =
+    defer
+      ch <- Channel.new 1
+      sent <- timeout (millis 5000) (Channel.send ch 1)
+      got <- Channel.recv ch
+      _ <- Channel.close ch
+      refused <- timeout (millis 5000) (Channel.send ch 2)
+      deferPure (sent, refused, got)
+  expectEqual (Some (Ok ()), Some (Err ChannelClosed), Some 1) (run prog)
 
-test "sendUntil sends a value that fits even when cancelled and past the deadline" =
-  let prog : Async <Clock> SendResult = defer
-    ch <- Channel.new 1
-    token <- cancelledToken ()
-    deadline <- passed ()
-    Channel.sendUntil ch 1 deadline token
-  expectEqual Sent (run prog)
+test "a send that waits on a full channel past its timeout answers None and leaves nothing in the channel" =
+  let prog : Async <Clock> (Option (Result ChannelClosed Unit), List (Option Int)) =
+    defer
+      ch <- Channel.new 1
+      _ <- Channel.send ch 1
+      sent <- timeout (millis 10) (Channel.send ch 2)
+      _ <- Channel.close ch
+      got <- recvTimes 2 ch
+      deferPure (sent, got)
+  expectEqual (None, [Some 1, None]) (run prog)
 
-test "sendUntil reports a closed channel before cancellation, and cancellation before the deadline" =
-  let prog : Async <Clock> (SendResult, SendResult) = defer
-    closed <- Channel.new 1
-    _ <- Channel.close closed
-    full <- Channel.new 1
-    _ <- Channel.send full 0
-    token <- cancelledToken ()
-    deadline <- passed ()
-    a <- Channel.sendUntil closed 1 deadline token
-    b <- Channel.sendUntil full 1 deadline token
-    deferPure (a, b)
-  expectEqual (SendClosed, SendCancelled) (run prog)
+test "a send that waits on a full channel is cut when another task ends its region" =
+  let prog : Async <> (Option (Result ChannelClosed Unit)) = scope
+    (owner => defer
+      ch <- Channel.new 1
+      _ <- Channel.send ch 1
+      stop <- liftIO (_ => newEvent ())
+      _ <- Scope.spawn owner (deferThen (yieldTimes 10) (_ => cut stop))
+      until (waitEvent stop) (Channel.send ch 2))
+  expectEqual None (run prog)
 
--- # recvUntil
-
-test "recvUntil answers Received with the oldest value" =
-  let prog : Async <Clock> (RecvResult Int) = defer
+test "a receive under a timeout answers the oldest value at once, and None inside Some on a closed, empty channel" =
+  let prog : Async <Clock> (Option (Option Int), Option (Option Int)) = defer
     ch <- Channel.new 2
     _ <- sendAll ch [1, 2]
-    Channel.recvUntil ch Deadline.never CancelToken.never
-  expectEqual (Received 1) (run prog)
-
-test "recvUntil answers RecvClosed on a closed, empty channel" =
-  let prog : Async <Clock> (RecvResult Int) = defer
-    ch <- Channel.new 2
+    first <- timeout (millis 5000) (Channel.recv ch)
+    _ <- Channel.recv ch
     _ <- Channel.close ch
-    Channel.recvUntil ch Deadline.never CancelToken.never
-  expectEqual RecvClosed (run prog)
+    closed <- timeout (millis 5000) (Channel.recv ch)
+    deferPure (first, closed)
+  expectEqual (Some (Some 1), Some None) (run prog)
 
-test "recvUntil answers RecvTimedOut when nothing arrives before the deadline" =
-  let prog : Async <Clock> (RecvResult Int) = defer
+test "a receive that waits on an empty channel past its timeout answers None" =
+  let prog : Async <Clock> (Option (Option Int)) = defer
     ch <- Channel.new 2
-    deadline <- Deadline.after (millis 10)
-    Channel.recvUntil ch deadline CancelToken.never
-  expectEqual RecvTimedOut (run prog)
+    timeout (millis 10) (Channel.recv ch)
+  expectEqual None (run prog)
 
-test "recvUntil answers RecvCancelled when another task cancels while it waits" =
-  let prog : Async <Clock> (RecvResult Int) = scope (owner => defer
+test "a receive that waits on an empty channel is cut when another task ends its region" =
+  let prog : Async <> (Option (Option Int)) = scope (owner => defer
     ch <- Channel.new 2
-    token <- CancelToken.new ()
-    _ <- Scope.spawn
-      owner
-      (deferThen (yieldTimes 10) (_ => CancelToken.cancel token))
-    Channel.recvUntil ch Deadline.never token)
-  expectEqual RecvCancelled (run prog)
-
-test "recvUntil takes a queued value even when closed, cancelled and past the deadline" =
-  let prog : Async <Clock> (RecvResult Int) = defer
-    ch <- Channel.new 2
-    _ <- Channel.send ch 5
-    _ <- Channel.close ch
-    token <- cancelledToken ()
-    deadline <- passed ()
-    Channel.recvUntil ch deadline token
-  expectEqual (Received 5) (run prog)
-
-test "recvUntil reports a closed channel before cancellation, and cancellation before the deadline" =
-  let prog : Async <Clock> (RecvResult Int, RecvResult Int) = defer
-    closed <- Channel.new 1
-    _ <- Channel.close closed
-    empty <- Channel.new 1
-    token <- cancelledToken ()
-    deadline <- passed ()
-    a <- Channel.recvUntil closed deadline token
-    b <- Channel.recvUntil empty deadline token
-    deferPure (a, b)
-  expectEqual (RecvClosed, RecvCancelled) (run prog)
+    stop <- liftIO (_ => newEvent ())
+    _ <- Scope.spawn owner (deferThen (yieldTimes 10) (_ => cut stop))
+    until (waitEvent stop) (Channel.recv ch))
+  expectEqual None (run prog)
 
 -- # Waiters that give up
 
@@ -411,40 +394,36 @@ test "a receiver that timed out does not take the value meant for the next one" 
   let outcomes = Ref []
   let prog : Async <Clock> Unit = scope (owner => defer
     ch <- Channel.new 1
-    deadline <- Deadline.after (millis 5)
     _ <- Scope.spawn
       owner
-      (deferThen (Channel.recvUntil
-        ch
-        deadline
-        CancelToken.never) (got => note outcomes (1, got)))
+      (deferThen (timeout (millis 5) (Channel.recv ch)) (got => note outcomes (
+        1,
+        got,
+      )))
     _ <- yieldTimes 5
     _ <- Scope.spawn
       owner
-      (deferThen (Channel.recvUntil
-        ch
-        Deadline.never
-        CancelToken.never) (got => note outcomes (2, got)))
+      (deferThen (Channel.recv ch) (got => note outcomes (2, Some got)))
     _ <- sleep (millis 30)
     _ <- Channel.send ch 42
     deferPure ())
   let _ = run prog
-  expectEqual [(1, RecvTimedOut), (2, Received 42)] (sortOn fst !outcomes)
+  expectEqual [(1, None), (2, Some (Some 42))] (sortOn fst !outcomes)
 
 test "a sender that gave up leaves no value behind and does not hold up the next one" =
   let outcome = Ref []
-  let prog : Async <Clock> (List (Option Int)) = scope (owner => defer
+  let prog : Async <> (List (Option Int)) = scope (owner => defer
     ch <- Channel.new 1
     _ <- Channel.send ch 0
-    token <- CancelToken.new ()
+    stop <- liftIO (_ => newEvent ())
     _ <- Scope.spawn
       owner
-      (deferThen (Channel.sendUntil ch 1 Deadline.never token) (sent =>
+      (deferThen (until (waitEvent stop) (Channel.send ch 1)) (sent =>
         note outcome sent))
     _ <- yieldTimes 5
     _ <- Scope.spawn owner (deferThen (Channel.send ch 2) (_ => deferPure ()))
     _ <- yieldTimes 5
-    _ <- CancelToken.cancel token
+    _ <- cut stop
     _ <- yieldTimes 5
     got <- recvTimes 2 ch
     _ <- Channel.close ch
@@ -453,61 +432,64 @@ test "a sender that gave up leaves no value behind and does not hold up the next
   let got = run prog
   expectAll [
     expectEqual [Some 0, Some 2, None] got,
-    expectEqual [SendCancelled] !outcome,
+    expectEqual [None] !outcome,
   ]
 
--- A receiver of the value of `k` that gives up when `token` is cancelled.
+-- A receiver of the value of `k` that gives up when `stop` is set.
 recvOrGiveUp : Channel Int ->
-  CancelToken ->
-  Ref (List (Int, RecvResult Int)) ->
+  Event ->
+  Ref (List (Int, Option (Option Int))) ->
   Int ->
-  Async <Clock | e> Unit
-recvOrGiveUp ch token outcomes k = deferThen (Channel.recvUntil
-  ch
-  Deadline.never
-  token) (got => note outcomes (k, got))
+  Async e Unit
+recvOrGiveUp ch stop outcomes k = deferThen (until
+  (waitEvent stop)
+  (Channel.recv ch)) (got => note outcomes (k, got))
 
 test "receivers that gave up between live ones leave the live ones their turns" =
   let outcomes = Ref []
-  let prog : Async <Clock> Unit = scope (owner => defer
+  let prog : Async <> Unit = scope (owner => defer
     ch <- Channel.new 1
-    token <- CancelToken.new ()
-    _ <- Scope.spawn owner (recvOrGiveUp ch CancelToken.never outcomes 1)
+    stop <- liftIO (_ => newEvent ())
+    never <- liftIO (_ => newEvent ())
+    _ <- Scope.spawn owner (recvOrGiveUp ch never outcomes 1)
     _ <- yieldTimes 3
-    _ <- spawnEach owner (map (k => recvOrGiveUp ch token outcomes k) [2..=6])
+    _ <- spawnEach owner (map (k => recvOrGiveUp ch stop outcomes k) [2..=6])
     _ <- yieldTimes 3
-    _ <- Scope.spawn owner (recvOrGiveUp ch CancelToken.never outcomes 7)
+    _ <- Scope.spawn owner (recvOrGiveUp ch never outcomes 7)
     _ <- yieldTimes 20
-    _ <- CancelToken.cancel token
+    _ <- cut stop
     _ <- yieldTimes 20
     sendAll ch [10, 20])
   let _ = run prog
   expectEqual
     [
-      (1, Received 10),
-      (2, RecvCancelled),
-      (3, RecvCancelled),
-      (4, RecvCancelled),
-      (5, RecvCancelled),
-      (6, RecvCancelled),
-      (7, Received 20),
+      (1, Some (Some 10)),
+      (2, None),
+      (3, None),
+      (4, None),
+      (5, None),
+      (6, None),
+      (7, Some (Some 20)),
     ]
     (sortOn fst !outcomes)
 
-test "a value handed to a parked receiver is received even when it was cancelled first" =
+-- The value is sent in the turn that sets `stop`, before the receiver has
+-- woken to either: it wakes with its limit reached and its value in hand.
+test "a value handed to a parked receiver is received though its limit was reached first" =
   let outcomes = Ref []
-  let prog : Async <Clock> Unit = scope (owner => defer
+  let prog : Async <> Unit = scope (owner => defer
     ch <- Channel.new 1
-    token <- CancelToken.new ()
-    _ <- Scope.spawn owner (recvOrGiveUp ch token outcomes 1)
+    stop <- liftIO (_ => newEvent ())
+    never <- liftIO (_ => newEvent ())
+    _ <- Scope.spawn owner (recvOrGiveUp ch stop outcomes 1)
     _ <- yieldTimes 5
-    _ <- Scope.spawn owner (recvOrGiveUp ch CancelToken.never outcomes 2)
+    _ <- Scope.spawn owner (recvOrGiveUp ch never outcomes 2)
     _ <- yieldTimes 5
-    _ <- CancelToken.cancel token
+    _ <- cut stop
     _ <- Channel.send ch 10
     Channel.close ch)
   let _ = run prog
-  expectEqual [(1, Received 10), (2, RecvClosed)] (sortOn fst !outcomes)
+  expectEqual [(1, Some (Some 10)), (2, Some None)] (sortOn fst !outcomes)
 
 -- Waits on an idle channel `n` times, giving up after a millisecond each time.
 pollIdle : Channel Int -> Int -> Async <Clock | e> Unit
@@ -515,12 +497,7 @@ pollIdle ch n =
   if n <= 0 then
     deferPure ()
   else
-    deferThen (Deadline.after
-      (millis 1)) (deadline => deferThen (Channel.recvUntil
-      ch
-      deadline
-      CancelToken.never) (_ =>
-      pollIdle ch (n - 1)))
+    deferThen (timeout (millis 1) (Channel.recv ch)) (_ => pollIdle ch (n - 1))
 
 -- The number of receivers in the line, those that gave up included.
 receiverLine : Channel a -> Int
@@ -537,11 +514,15 @@ test "receivers giving up behind a live one do not grow the line" =
   let outcomes = Ref []
   let prog : Async <Clock> Int = scope (owner => defer
     ch <- Channel.new 1
-    _ <- Scope.spawn owner (recvOrGiveUp ch CancelToken.never outcomes 1)
+    never <- liftIO (_ => newEvent ())
+    _ <- Scope.spawn owner (recvOrGiveUp ch never outcomes 1)
     _ <- yieldTimes 3
     _ <- pollIdle ch 20
     let size = receiverLine ch
     _ <- Channel.send ch 10
     deferPure size)
   let size = run prog
-  expectAll [expectAtMost 3 size, expectEqual [(1, Received 10)] !outcomes]
+  expectAll [
+    expectAtMost 3 size,
+    expectEqual [(1, Some (Some 10))] !outcomes,
+  ]

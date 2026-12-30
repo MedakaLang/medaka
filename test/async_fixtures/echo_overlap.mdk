@@ -2,10 +2,10 @@
 -- accept loop that spawns a handler per connection, and a slow client that
 -- does not stall a fast one.  Prints the order events complete in; the fast
 -- client's round trip finishes while the slow client is still asleep.
--- Also exercises the deadline form: a client that never receives a reply
--- gets a `TimedOut` error from `recvWithin` and the program still exits,
--- because closing the listener ends the `serve` loop.
-import async.{Async, liftIO, sleep, await, concurrent}
+-- Also exercises a time limit: a client that never receives a reply is cut
+-- by the `timeout` around its `recv`, and the program still exits, because
+-- closing the listener ends the `serve` loop.
+import async.{Async, liftIO, sleep, await, concurrent, timeout}
 import async.scope.{Scope, scope}
 import io_error.{IoError, toHostText}
 import net.{Listener, Connection, listen, listenPort, connect}
@@ -76,17 +76,21 @@ fastClient port = defer
       _ <- A.close c
       note "fast done"
 
--- A client whose server never answers: the deadline fires.
+-- A client whose server never answers: the time limit cuts its receive.
 silentClient : Int -> Async <Clock, Net | e> Unit
 silentClient port = defer
   conn <- liftIO (u => connect "127.0.0.1" port)
   match conn
     Err e => note ("silent: connect failed " ++ toHostText e)
     Ok c => defer
-      r <- A.recvWithin (millis 100) c 8
-      _ <- note ("silent got " ++ showBytes r)
+      r <- timeout (millis 100) (A.recv c 8)
+      _ <- note ("silent got " ++ withinLimit r)
       _ <- A.close c
       note "silent done"
+
+withinLimit : Option (Result IoError Bytes) -> String
+withinLimit None = "nothing in time"
+withinLimit (Some r) = showBytes r
 
 -- A server that accepts and holds the connection open without replying.
 hold : Connection * -> Async <Clock, Net | e> (Result IoError Unit)

@@ -1,5 +1,5 @@
 # META
-source_lines=1733
+source_lines=1736
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for cancellation in `stdlib/async.mdk`: `until`, `timeout`, `bracket`,
@@ -38,11 +38,9 @@ import async.{
   withPermit,
   yield,
 }
-import async.cancel_token.{CancelToken}
-import async.channel.{Channel, RecvResult}
-import async.deadline.{Deadline}
+import async.channel.{Channel}
 import async.scope.{Scope, scope}
-import async.task.{awaitUntil, join}
+import async.task.{join}
 import list.{reverse, sort, take}
 import test.{expectAll, expectEqual, expectTrue}
 import time.duration.{hours, millis}
@@ -1593,23 +1591,19 @@ emptyThenClosed _ = defer
   let asked : Async e (Option Int) = Channel.recv ch
   deferPure (deferMap debug asked, Channel.close ch)
 
-emptyThenTokenCancelled : Scope ->
-  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
-emptyThenTokenCancelled _ = defer
+-- A receive under a limit of its own, which only the finalizer reaches.
+emptyThenLimitReached : Scope -> Async e (Async e String, Async e Unit)
+emptyThenLimitReached _ = defer
   ch <- Channel.new 1
-  token <- CancelToken.new ()
-  let asked : Async <Clock | e> (RecvResult Int) =
-    Channel.recvUntil ch Deadline.never token
-  deferPure (deferMap debug asked, CancelToken.cancel token)
+  limit <- liftIO (_ => newEvent ())
+  let asked : Async e (Option (Option Int)) =
+    until (waitEvent limit) (Channel.recv ch)
+  deferPure (deferMap debug asked, liftIO (_ => setEventInPlace limit))
 
-awaitedThenCancelled : Scope ->
-  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
-awaitedThenCancelled owner = defer
+joinedThenCancelled : Scope -> Async e (Async e String, Async e Unit)
+joinedThenCancelled owner = defer
   task <- Scope.spawnTask owner (spinning ())
-  deferPure (
-    deferMap debug (awaitUntil task Deadline.never CancelToken.never),
-    deferPure (),
-  )
+  deferPure (deferMap debug (join task), deferPure ())
 
 test "a send cancelled with the task that closes its channel does not answer that the channel closed" =
   expectEqual [] (answered fullThenClosed)
@@ -1617,11 +1611,11 @@ test "a send cancelled with the task that closes its channel does not answer tha
 test "a receive cancelled with the task that closes its channel does not answer the end of the stream" =
   expectEqual [] (answered emptyThenClosed)
 
-test "a receive cancelled with the task that cancels its token does not answer that it was cancelled" =
-  expectEqual [] (answered emptyThenTokenCancelled)
+test "a receive cancelled with the task whose finalizer reaches its limit does not answer that the limit was reached" =
+  expectEqual [] (answered emptyThenLimitReached)
 
-test "awaitUntil cancelled with the task it waits for does not answer that the task was cancelled" =
-  expectEqual [] (answered awaitedThenCancelled)
+test "a join cancelled with the task it waits for does not answer that the task was cancelled" =
+  expectEqual [] (answered joinedThenCancelled)
 
 -- A consumer that commits when its channel closes, which is how a stream
 -- ends, and a producer that closes the channel on every way out.
@@ -1692,27 +1686,29 @@ flagAfterWake (cut, k, m) =
             note log (debug seen)))))
   !log
 
--- The same with a receive under a token cancelled from outside after `k`
+-- The same with a receive under a limit reached from outside after `k`
 -- steps, on a channel that only a finalizer of the cancellation closes.
-closedAfterWake : (Int, Int, Int) -> <Clock> List String
+closedAfterWake : (Int, Int, Int) -> List String
 closedAfterWake (cut, k, m) =
   let log = Ref []
   let stop = newEvent ()
-  let prog : Async <Clock> (Option Unit) = scope (owner => defer
+  let limit = newEvent ()
+  let prog : Async <> (Option Unit) = scope (owner => defer
     ch <- Channel.new 1
-    token <- CancelToken.new ()
     Scope.spawn
       owner
       (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
-    Scope.spawn owner (deferThen (idle k) (_ => CancelToken.cancel token))
+    Scope.spawn
+      owner
+      (deferThen (idle k) (_ => liftIO (_ => setEventInPlace limit)))
     until
       (waitEvent stop)
       (scope (inner => defer
         Scope.spawn
           inner
           (deferThen (idle m) (_ => finally (spinning ()) (Channel.close ch)))
-        let asked : Async <Clock> (RecvResult Int) =
-          Channel.recvUntil ch Deadline.never token
+        let asked : Async <> (Option (Option Int)) =
+          until (waitEvent limit) (Channel.recv ch)
         answer <- asked
         note log (debug answer))))
   let _ = run prog
@@ -1730,23 +1726,26 @@ test "an attempt after a wake does not read what a finalizer of the task's own c
     expectTrue (any (at => flagAfterWake at == ["False"]) wakes),
   ]
 
-test "a receive woken by its token as its task is cancelled does not answer that the channel closed" = expectAll
+-- What the receive logs for a closed channel, and for its limit.
+sawClosed : List String
+sawClosed = [debug (Some (None : Option Int))]
+
+sawLimit : List String
+sawLimit = [debug (None : Option (Option Int))]
+
+test "a receive woken by its limit as its task is cancelled does not answer that the channel closed" = expectAll
   [
-    expectEqual [] (filter (at => closedAfterWake at == ["RecvClosed"]) wakes),
-    expectTrue (any (at => closedAfterWake at == ["RecvCancelled"]) wakes),
+    expectEqual [] (filter (at => closedAfterWake at == sawClosed) wakes),
+    expectTrue (any (at => closedAfterWake at == sawLimit) wakes),
   ]
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Task" false) (mem "await" false) (mem "attempt" false) (mem "awaitAny" false) (mem "awaitHandOff" false) (mem "bracket" false) (mem "checkpoint" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "finally" false) (mem "finished" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newSemaphore" false) (mem "onCancel" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "sleep" false) (mem "timeout" false) (mem "until" false) (mem "waitEvent" false) (mem "wasCancelled" false) (mem "withPermit" false) (mem "yield" false))))
-(DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
-(DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
-(DUse false (UseGroup ("async" "channel") ((mem "Channel" false) (mem "RecvResult" false))))
+(DUse false (UseGroup ("async" "channel") ((mem "Channel" false))))
 (DUse false (UseAlias ("async" "channel") "Channel"))
-(DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
-(DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
 (DUse false (UseAlias ("async" "scope") "Scope"))
-(DUse false (UseGroup ("async" "task") ((mem "awaitUntil" false) (mem "join" false))))
+(DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "hours" false) (mem "millis" false))))
@@ -1989,14 +1988,14 @@ test "a receive woken by its token as its task is cancelled does not answer that
 (DFunDef false "fullThenClosed" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Channel.send") (EVar "ch")) (ELit (LInt 0)))) (ELam (PWild) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EApp (EApp (EVar "Channel.send") (EVar "ch")) (ELit (LInt 1)))) (EApp (EVar "Channel.close") (EVar "ch")))))))))
 (DTypeSig false "emptyThenClosed" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "emptyThenClosed" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (ELet false (PVar "asked") (EAnnot (EApp (EVar "Channel.recv") (EVar "ch")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "Int")))) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EVar "asked")) (EApp (EVar "Channel.close") (EVar "ch"))))))))
-(DTypeSig false "emptyThenTokenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyTuple (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
-(DFunDef false "emptyThenTokenCancelled" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EApp (EVar "Channel.recvUntil") (EVar "ch")) (EVar "Deadline.never")) (EVar "token")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "RecvResult") (TyCon "Int")))) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EVar "asked")) (EApp (EVar "CancelToken.cancel") (EVar "token"))))))))))
-(DTypeSig false "awaitedThenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyTuple (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
-(DFunDef false "awaitedThenCancelled" ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "spinning") (ELit LUnit)))) (ELam ((PVar "task")) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "CancelToken.never"))) (EApp (EVar "deferPure") (ELit LUnit)))))))
+(DTypeSig false "emptyThenLimitReached" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "emptyThenLimitReached" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "Channel.recv") (EVar "ch"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))))) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EVar "asked")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "limit"))))))))))))
+(DTypeSig false "joinedThenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "joinedThenCancelled" ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "spinning") (ELit LUnit)))) (ELam ((PVar "task")) (EApp (EVar "deferPure") (ETuple (EApp (EApp (EVar "deferMap") (EVar "debug")) (EApp (EVar "join") (EVar "task"))) (EApp (EVar "deferPure") (ELit LUnit)))))))
 (DTest false "a send cancelled with the task that closes its channel does not answer that the channel closed" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "fullThenClosed"))))
 (DTest false "a receive cancelled with the task that closes its channel does not answer the end of the stream" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenClosed"))))
-(DTest false "a receive cancelled with the task that cancels its token does not answer that it was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenTokenCancelled"))))
-(DTest false "awaitUntil cancelled with the task it waits for does not answer that the task was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "awaitedThenCancelled"))))
+(DTest false "a receive cancelled with the task whose finalizer reaches its limit does not answer that the limit was reached" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenLimitReached"))))
+(DTest false "a join cancelled with the task it waits for does not answer that the task was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "joinedThenCancelled"))))
 (DTypeSig false "commitsAtEnd" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "commitsAtEnd" ((PVar "log") (PVar "ch")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "Channel.recv") (EVar "ch"))) (ELam ((PVar "got")) (EMatch (EVar "got") (arm (PCon "Some" PWild) () (EApp (EVar "go") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "committed")))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "produces" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
@@ -2008,24 +2007,24 @@ test "a receive woken by its token as its task is cancelled does not answer that
 (DTest false "a consumer cancelled with its producer does not commit: the close of a cancelled producer is not the end of the stream" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "at")) (EApp (EVar "not") (EApp (EVar "isEmpty") (EApp (EVar "stream") (EVar "at")))))) (EVar "streams"))))
 (DTypeSig false "flagAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "flagAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "woken") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "closed") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "woken")))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "closed")) (EVar "True"))))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "woken"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "attempt") (ELam (PWild) (EUnOp "!" (EVar "closed"))))) (ELam ((PVar "seen")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EVar "debug") (EVar "seen")))))))))))))))))))) (DoExpr (EUnOp "!" (EVar "log")))))
-(DTypeSig false "closedAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "closedAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "CancelToken.cancel") (EVar "token")))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "Channel.close") (EVar "ch"))))))) (ELam (PWild) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EApp (EVar "Channel.recvUntil") (EVar "ch")) (EVar "Deadline.never")) (EVar "token")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "RecvResult") (TyCon "Int")))) (EApp (EApp (EVar "$core.deferThen") (EVar "asked")) (ELam ((PVar "answer")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EVar "debug") (EVar "answer"))))))))))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "run") (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "log")))))
+(DTypeSig false "closedAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "closedAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "limit")))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EVar "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "Channel.close") (EVar "ch"))))))) (ELam (PWild) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "Channel.recv") (EVar "ch"))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))))) (EApp (EApp (EVar "$core.deferThen") (EVar "asked")) (ELam ((PVar "answer")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EVar "debug") (EVar "answer"))))))))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "run") (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "log")))))
 (DTypeSig false "wakes" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "wakes" () (EApp (EApp (EVar "flatMap") (ELam ((PVar "cut")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "k")) (EApp (EApp (EVar "map") (ELam ((PVar "m")) (ETuple (EVar "cut") (EVar "k") (EVar "m")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 3)) true)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 16)) true)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 16)) true)))
 (DTest false "an attempt after a wake does not read what a finalizer of the task's own cancellation wrote" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "flagAfterWake") (EVar "at")) (EListLit (ELit (LString "True")))))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "flagAfterWake") (EVar "at")) (EListLit (ELit (LString "False")))))) (EVar "wakes"))))))
-(DTest false "a receive woken by its token as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EListLit (ELit (LString "RecvClosed")))))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EListLit (ELit (LString "RecvCancelled")))))) (EVar "wakes"))))))
+(DTypeSig false "sawClosed" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sawClosed" () (EListLit (EApp (EVar "debug") (EApp (EVar "Some") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DTypeSig false "sawLimit" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sawLimit" () (EListLit (EApp (EVar "debug") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DTest false "a receive woken by its limit as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EVar "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawClosed")))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EVar "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawLimit")))) (EVar "wakes"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Task" false) (mem "await" false) (mem "attempt" false) (mem "awaitAny" false) (mem "awaitHandOff" false) (mem "bracket" false) (mem "checkpoint" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "finally" false) (mem "finished" false) (mem "liftIO" false) (mem "newEvent" false) (mem "newSemaphore" false) (mem "onCancel" false) (mem "run" false) (mem "setEventInPlace" false) (mem "shield" false) (mem "sleep" false) (mem "timeout" false) (mem "until" false) (mem "waitEvent" false) (mem "wasCancelled" false) (mem "withPermit" false) (mem "yield" false))))
-(DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
-(DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
-(DUse false (UseGroup ("async" "channel") ((mem "Channel" false) (mem "RecvResult" false))))
+(DUse false (UseGroup ("async" "channel") ((mem "Channel" false))))
 (DUse false (UseAlias ("async" "channel") "Channel"))
-(DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
-(DUse false (UseAlias ("async" "deadline") "Deadline"))
 (DUse false (UseGroup ("async" "scope") ((mem "Scope" false) (mem "scope" false))))
 (DUse false (UseAlias ("async" "scope") "Scope"))
-(DUse false (UseGroup ("async" "task") ((mem "awaitUntil" false) (mem "join" false))))
+(DUse false (UseGroup ("async" "task") ((mem "join" false))))
 (DUse false (UseGroup ("list") ((mem "reverse" false) (mem "sort" false) (mem "take" false))))
 (DUse false (UseGroup ("test") ((mem "expectAll" false) (mem "expectEqual" false) (mem "expectTrue" false))))
 (DUse false (UseGroup ("time" "duration") ((mem "hours" false) (mem "millis" false))))
@@ -2268,14 +2267,14 @@ test "a receive woken by its token as its task is cancelled does not answer that
 (DFunDef false "fullThenClosed" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Channel.send") (EVar "ch")) (ELit (LInt 0)))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EApp (EApp (EVar "Channel.send") (EVar "ch")) (ELit (LInt 1)))) (EApp (EVar "Channel.close") (EVar "ch")))))))))
 (DTypeSig false "emptyThenClosed" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
 (DFunDef false "emptyThenClosed" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (ELet false (PVar "asked") (EAnnot (EApp (EVar "Channel.recv") (EVar "ch")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyCon "Int")))) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EVar "asked")) (EApp (EVar "Channel.close") (EVar "ch"))))))))
-(DTypeSig false "emptyThenTokenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyTuple (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
-(DFunDef false "emptyThenTokenCancelled" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EApp (EVar "Channel.recvUntil") (EVar "ch")) (EVar "Deadline.never")) (EVar "token")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "RecvResult") (TyCon "Int")))) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EVar "asked")) (EApp (EVar "CancelToken.cancel") (EVar "token"))))))))))
-(DTypeSig false "awaitedThenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyTuple (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit"))))))
-(DFunDef false "awaitedThenCancelled" ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "spinning") (ELit LUnit)))) (ELam ((PVar "task")) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "CancelToken.never"))) (EApp (EMethodRef "deferPure") (ELit LUnit)))))))
+(DTypeSig false "emptyThenLimitReached" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "emptyThenLimitReached" (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "limit")) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "Channel.recv") (EVar "ch"))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))))) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EVar "asked")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "limit"))))))))))))
+(DTypeSig false "joinedThenCancelled" (TyFun (TyCon "Scope") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyTuple (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))))
+(DFunDef false "joinedThenCancelled" ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EVar "spinning") (ELit LUnit)))) (ELam ((PVar "task")) (EApp (EMethodRef "deferPure") (ETuple (EApp (EApp (EMethodRef "deferMap") (EMethodRef "debug")) (EApp (EVar "join") (EVar "task"))) (EApp (EMethodRef "deferPure") (ELit LUnit)))))))
 (DTest false "a send cancelled with the task that closes its channel does not answer that the channel closed" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "fullThenClosed"))))
 (DTest false "a receive cancelled with the task that closes its channel does not answer the end of the stream" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenClosed"))))
-(DTest false "a receive cancelled with the task that cancels its token does not answer that it was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenTokenCancelled"))))
-(DTest false "awaitUntil cancelled with the task it waits for does not answer that the task was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "awaitedThenCancelled"))))
+(DTest false "a receive cancelled with the task whose finalizer reaches its limit does not answer that the limit was reached" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "emptyThenLimitReached"))))
+(DTest false "a join cancelled with the task it waits for does not answer that the task was cancelled" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EVar "answered") (EVar "joinedThenCancelled"))))
 (DTypeSig false "commitsAtEnd" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
 (DFunDef false "commitsAtEnd" ((PVar "log") (PVar "ch")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "Channel.recv") (EVar "ch"))) (ELam ((PVar "got")) (EMatch (EVar "got") (arm (PCon "Some" PWild) () (EApp (EVar "go") (ELit LUnit))) (arm (PCon "None") () (EApp (EApp (EVar "note") (EVar "log")) (ELit (LString "committed")))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "produces" (TyFun (TyApp (TyCon "Channel") (TyCon "Int")) (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit")))))
@@ -2287,9 +2286,13 @@ test "a receive woken by its token as its task is cancelled does not answer that
 (DTest false "a consumer cancelled with its producer does not commit: the close of a cancelled producer is not the end of the stream" (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "at")) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EApp (EVar "stream") (EVar "at")))))) (EVar "streams"))))
 (DTypeSig false "flagAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "flagAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "woken") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "closed") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false PWild (EApp (EVar "run") (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "woken")))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "closed")) (EVar "True"))))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "woken"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "attempt") (ELam (PWild) (EUnOp "!" (EVar "closed"))))) (ELam ((PVar "seen")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EMethodRef "debug") (EVar "seen")))))))))))))))))))) (DoExpr (EUnOp "!" (EVar "log")))))
-(DTypeSig false "closedAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyEffect ("Clock") None (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "closedAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "CancelToken.cancel") (EVar "token")))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "Channel.close") (EVar "ch"))))))) (ELam (PWild) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EApp (EVar "Channel.recvUntil") (EVar "ch")) (EVar "Deadline.never")) (EVar "token")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "RecvResult") (TyCon "Int")))) (EApp (EApp (EVar "$core.deferThen") (EVar "asked")) (ELam ((PVar "answer")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EMethodRef "debug") (EVar "answer"))))))))))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "run") (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "log")))))
+(DTypeSig false "closedAfterWake" (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "String"))))
+(DFunDef false "closedAfterWake" ((PTuple (PVar "cut") (PVar "k") (PVar "m"))) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "stop") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "limit") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Channel.new") (ELit (LInt 1)))) (ELam ((PVar "ch")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "cut"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "k"))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "limit")))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "inner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "idle") (EVar "m"))) (ELam (PWild) (EApp (EApp (EVar "finally") (EApp (EVar "spinning") (ELit LUnit))) (EApp (EVar "Channel.close") (EVar "ch"))))))) (ELam (PWild) (ELet false (PVar "asked") (EAnnot (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "limit"))) (EApp (EVar "Channel.recv") (EVar "ch"))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int"))))) (EApp (EApp (EVar "$core.deferThen") (EVar "asked")) (ELam ((PVar "answer")) (EApp (EApp (EVar "note") (EVar "log")) (EApp (EMethodRef "debug") (EVar "answer"))))))))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow () None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoLet false false PWild (EApp (EVar "run") (EVar "prog"))) (DoExpr (EUnOp "!" (EVar "log")))))
 (DTypeSig false "wakes" (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "wakes" () (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "cut")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "k")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "m")) (ETuple (EVar "cut") (EVar "k") (EVar "m")))) (ERangeList (ELit (LInt 0)) (ELit (LInt 3)) true)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 16)) true)))) (ERangeList (ELit (LInt 0)) (ELit (LInt 16)) true)))
 (DTest false "an attempt after a wake does not read what a finalizer of the task's own cancellation wrote" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "flagAfterWake") (EVar "at")) (EListLit (ELit (LString "True")))))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "flagAfterWake") (EVar "at")) (EListLit (ELit (LString "False")))))) (EVar "wakes"))))))
-(DTest false "a receive woken by its token as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EListLit (ELit (LString "RecvClosed")))))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EListLit (ELit (LString "RecvCancelled")))))) (EVar "wakes"))))))
+(DTypeSig false "sawClosed" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sawClosed" () (EListLit (EApp (EMethodRef "debug") (EApp (EVar "Some") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DTypeSig false "sawLimit" (TyApp (TyCon "List") (TyCon "String")))
+(DFunDef false "sawLimit" () (EListLit (EApp (EMethodRef "debug") (EAnnot (EVar "None") (TyApp (TyCon "Option") (TyApp (TyCon "Option") (TyCon "Int")))))))
+(DTest false "a receive woken by its limit as its task is cancelled does not answer that the channel closed" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EListLit)) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawClosed")))) (EVar "wakes"))) (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "any") (ELam ((PVar "at")) (EBinOp "==" (EApp (EVar "closedAfterWake") (EVar "at")) (EVar "sawLimit")))) (EVar "wakes"))))))
