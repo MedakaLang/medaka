@@ -13,9 +13,8 @@ import backend.wasm_demand.{
 import backend.wasm_demand as WD
 import backend.trmc_analysis.{
   SelfRef(..), clauseArityOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields,
-  ctorTailName, ctorTailSelfIdx, dispCallee, dispIsBaseLeaf, dispSaturates,
-  dropFirstN, flattenApp, freeVars, freeVarsClauses, isCtorTail, isSelfSatApp,
-  selfFree
+  ctorTailName, dispCallee, dispIsBaseLeaf, dispSaturates, dropFirstN,
+  flattenApp, freeVars, freeVarsClauses, isCtorTail, isSelfSatApp, selfFree
 }
 import ir.core_walk.{bindName, patBinders}
 import ir.let_group.{isValue}
@@ -255,85 +254,29 @@ emitFloatRawW prog env0 d e0 = go env0 e0
         ["ref.cast (ref $float)", "struct.get $float 0"]
         (emitRefExpr prog env d e)
 
--- W9: env-seeded clause emission — `baseEnv` names (a CLetGroup's sibling closures +
--- captured outer vars, bound as locals before the body) are in scope in every clause
--- body in addition to the clause's own param bindings.  The non-letgroup path passes
--- baseEnv=[] (emitClausesRef).
+-- The clauses of a function over its parameters: each in a block that a clause whose
+-- patterns miss, or whose guards all fail, leaves for the next one.  [base] is what is in
+-- scope besides the parameters: what a local function captures.
+--
+-- A single clause of plain parameters has nothing to test and needs no block, unless its
+-- guards can fall through.
 export
-emitClausesRefEnv : Prog ->
-  Env ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  List String
--- the single-clause fast path skips the clause BLOCK (plain params need no test).
--- But a guard chain in the body desugars to the fall-through sentinel, which needs a block
--- to `br` to — so when the body contains one, fall back to the chain path (its
--- block wrapper + trailing `unreachable` give the fall-through a target).
-emitClausesRefEnv prog baseEnv name params arity (clauses@[CClause pats body]) =
-  if allPlainParams pats && not (exprHasFallthrough body) then
+emitClausesW : Prog -> Env -> List WParam -> List CClause -> List String
+emitClausesW prog base params [CClause pats body]
+  | allPlainParams pats && not (exprHasFallthrough body) =
     let aliases = bindParamAliases prog pats params
-    let env = paramEnvOver pats baseEnv
-    aliases ++ emitRefTail prog env body
-  else
-    emitClauseChainRefEnv prog baseEnv name params arity clauses
-emitClausesRefEnv prog baseEnv name params arity clauses =
-  emitClauseChainRefEnv prog baseEnv name params arity clauses
-
--- the fallthrough clause chain.  Each clause: a block `$cl<i>` that tests its
--- non-PVar params (literal/ctor) against the synthetic positions, binds its PVar
--- params, and on full match TAIL-emits its body; a failed test `br $cl<i>` falls
--- through to the next clause.  The last clause's failure is `unreachable` (a
--- well-typed exhaustive fn won't reach it).
-emitClauseChainRefEnv : Prog ->
-  Env ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  List String
-emitClauseChainRefEnv prog baseEnv name params arity clauses =
-  emitClauseChainGo
-    prog
-    baseEnv
-    name
-    params
-    arity
-    clauses
-    0
-    (progFnCtx prog).site
-
-export
-emitClauseChainGo : Prog ->
-  Env ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  Int ->
-  Int ->
-  List String
--- B5: the last clause fell through (non-exhaustive function) → coded trap.
-emitClauseChainGo prog baseEnv _name params arity cls0 i0 site = go cls0 i0
+    aliases ++ emitRefTail prog (paramEnvOver pats base) body
+emitClausesW prog base params clauses = go clauses 0
   where
-    go [] _ = wasmNonexhTrap (progEmit prog) site
+    go [] _ = wasmNonexhTrap (progEmit prog) (progFnCtx prog).site
     go ((CClause pats body) :: rest) i =
-      let clLabel = labelName WN.WClause i
-      let (tests, binds, env) =
-        clausePatCodeEnv prog baseEnv pats params clLabel
-      -- A guard chain inside this clause's body desugars to the fall-through sentinel (the
-      -- "no arm matched, try the next clause" sentinel).  We REWRITE each such occurrence
-      -- in the body to the labelled sentinel (`ftPrefix` + clLabel) BEFORE emitting, so the
-      -- emitter lowers it to `br <clLabel>` as a PURE function of the var name.  (A mutable
-      -- "current label" ref does NOT work here: this emitter builds the instruction list
-      -- lazily and forces the strings at final assembly, long after any setRef/restore —
-      -- so the read would see a stale/default label.  Encoding the target in the node is
-      -- timing-independent.)  `br <clLabel>` exits this clause's block, landing on the next
-      -- clause (or the chain's trailing `unreachable` for the last clause).
-      let body2 = labelFallthrough body clLabel
-      ["block " ++ clLabel]
-        ++ indent (tests ++ binds ++ emitRefTail prog env body2)
+      let label = labelName WN.WClause i
+      let (tests, binds, env) = clausePatCodeEnv prog base pats params label
+      -- the fall-through names its block in the tree, so what it lowers to does not
+      -- depend on when it is lowered
+      let labelled = labelFallthrough body label
+      ["block " ++ label]
+        ++ indent (tests ++ binds ++ emitRefTail prog env labelled)
         ++ ["end"]
         ++ go rest (i + 1)
 
@@ -669,7 +612,7 @@ emitMethodValueRef prog env d name iface siteArity route implRoutes methRoutes =
     let names = etaValNames arity
     let ps = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
     let body = stampedAppW prog node (map (n => CVar n AGlobal) names)
-    emitClosure prog env d ps body
+    emitClosure prog env ps body
 
 -- CDict value: value arity v = the define's parameters − route count.  A nullary
 -- value arity (the constrained fn takes no value args) degenerates to the saturated
@@ -687,7 +630,7 @@ emitDictValueRef prog env d name routes =
       let ps = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
       let body =
         stampedAppW prog (CDict name routes) (map (n => CVar n AGlobal) names)
-      emitClosure prog env d ps body
+      emitClosure prog env ps body
   else
     missLP prog ("wasm E23: CDict value over unknown function '" ++ name ++ "'")
 
@@ -767,7 +710,7 @@ emitValueW prog env0 d app0 = go env0 app0
     go env (node@(CDecision scrut arms tree)) =
       refOnlyValueW prog node (() => emitDecisionRef prog env d scrut arms tree)
     go env (node@(CLam pats body)) =
-      refOnlyValueW prog node (() => emitClosure prog env d pats body)
+      refOnlyValueW prog node (() => emitClosure prog env pats body)
     go env (node@(CMethod name (MethodEvidence iface arity route implRoutes methRoutes))) = refOnlyValueW
       prog
       node
@@ -1874,13 +1817,10 @@ emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
     emitWasmTrmcCtor
       prog
       env
-      self
-      arity
       pslots
       ctorSet
       (ctorTailIsCons e)
       (ctorTailName e)
-      (ctorTailSelfIdx e)
       loopLbl
       (ctorTailLeadFields e)
       (consTailArgs e)
@@ -1907,18 +1847,15 @@ emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
 -- or stays as the cell's tail which the BASE leaf fills before exit).
 emitWasmTrmcCtor : Prog ->
   Env ->
-  SelfRef ->
-  Int ->
   List String ->
   List (String, Int) ->
   Bool ->
   String ->
-  Int ->
   String ->
   List CExpr ->
   List CExpr ->
   List String
-emitWasmTrmcCtor prog env _self _arity pslots ctorSet isBuiltinList ctorName _selfIdx loopLbl leadFields args =
+emitWasmTrmcCtor prog env pslots ctorSet isBuiltinList ctorName loopLbl leadFields args =
   let cellStruct = trmcCellStruct isBuiltinList ctorName
   -- #712/S0: a built-in `::` leaf pins the reserved Cons ordinal; a user ctor leaf
   -- keys off the table (declaration order), same split as the cell struct id above.
@@ -2241,8 +2178,8 @@ emitBlockTail prog env0 ss0 = go env0 ss0
 -- code = `ref.func $mdk_lamN`, arity = the lambda's param count, env = the captured
 -- values emitted from the current env.  Arity lives IN THE STRUCT (§11) so apply
 -- never consults a name-keyed table.
-emitClosure : Prog -> Env -> Int -> List Pat -> CExpr -> List String
-emitClosure prog env _d pats body =
+emitClosure : Prog -> Env -> List Pat -> CExpr -> List String
+emitClosure prog env pats body =
   let n = freshLamId (progEmit prog)
   let lamName = "$" ++ WN.wasmName (WN.WGenerated WN.WLambda "" n)
   -- W2/cat2: a param may be a destructuring pattern (tuple/ctor); its BOUND vars
@@ -2497,12 +2434,10 @@ emitLgLifted prog gid groupEnv m =
   -- dispatch-group context so its body doesn't leak `$__tmc_*`/`$tmcloop` references
   -- (see emitLamDefine — same hazard when lifted under a live trmc context).
   let bodyLines =
-    emitClausesRefEnv
+    emitClausesW
       memberProg
       (envRestrict (captured ++ siblings) groupEnv)
-      name
       params
-      arity
       clauses
   let boundLocals = dedup (clauseLocals clauses)
   let bodyLocals = filterList (notIn (captured ++ siblings)) boundLocals
