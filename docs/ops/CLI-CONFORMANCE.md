@@ -495,7 +495,7 @@ core texts as before and print one stderr line, `prelude decls stale: parsing st
 `build`, `build --json`, `check-policy`, `manifest`, `repl` and plain `test` (which also exits 1 on it
 under `MEDAKA_STRICT`); `doc` and `test --json` load silently. The set is the callers of
 `loadCheckPrelude`, `takeShippedPrelude`, `reportChildTrees`, `nativeTreesReport` and
-`jsonPreludeNotices` in `compiler/driver/medaka_cli.mdk` and of `holdTestPrelude True` in
+`jsonPreludeNotices` under `compiler/driver/` and `compiler/tools/`, and of `holdTestPrelude True` in
 `compiler/tools/test_cmd.mdk`; `make cli-conformance-census` lists the verbs but not which load
 the prelude's files.
 Under `--json`, `run` and `build` carry the line as the envelope's `stalePreludeDecls` field, and
@@ -808,7 +808,9 @@ less; note findings there rather than acting on them.
 
 * `test/cli_conformance_census.sh` — the derivation, and the bounds of what it can decide
 * `compiler/driver/medaka_cli.mdk` — all verb dispatch (`runCli`, `dispatchSub`, `usage`)
+* `compiler/driver/cli_args.mdk` — `requireArgs`, the flag floor every verb shares
+* `compiler/tools/*_verb.mdk` — each verb's `ArgSpec`, modes and exit codes
 * `compiler/tools/gate_cmd.mdk` — `gate`'s subcommands and help
-* `compiler/driver/build_cmd.mdk` — `build`'s argument parsing
+* `compiler/driver/build_cmd.mdk` — the build that `compiler/tools/build_verb.mdk` asks for
 * `compiler/ERROR-QUALITY.md` — the rubric for the *content* of a diagnostic (this file governs
   only the CLI's **argument-handling** messages; a type error's wording is #2302's)

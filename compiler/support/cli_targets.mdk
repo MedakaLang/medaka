@@ -25,7 +25,7 @@ import support.util.{endsWith, sortUniqS, startsWith}
 -- same "" -on-error helper `checkJsonFile` uses — so a nonexistent path parses
 -- as EMPTY SOURCE and reports a clean 0-diagnostic result at exit 0. Fail
 -- loudly up front instead (mirrors `assertSnapshotTargetsExist` in
--- `compiler/driver/medaka_cli.mdk`).
+-- `compiler/tools/snapshot_verb.mdk`).
 export
 lintTargetExists : String -> <IO> Bool
 lintTargetExists t = match listDir t

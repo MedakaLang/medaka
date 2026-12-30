@@ -7,9 +7,10 @@ import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
 import driver.diagnostics.{
   Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc,
-  joinedOrNone, projectWarnings, renderTripleErrors
+  joinedOrNone, projectWarnings, renderTripleErrors, cjAllToJson, sourceReadDiag
 }
 import support.ordmap.{OrdMap}
+import driver.loader.{sourceNotUtf8Message}
 
 export
 reportTrees : Option (String -> Unit) ->
@@ -115,3 +116,65 @@ locatedProjectDiags foreignOf results =
     None =>
       let (warns, hidden) = projectWarnings foreignOf triples
       (None, warns, hidden)
+
+-- The check family's prelude: load `<stdlibDir>/core.mdki` into the prelude
+-- cache, and report a stale file on stderr, once per process: the interface,
+-- then the declarations `readPreludeSources` took or did not.  Under
+-- MEDAKA_STRICT a stale file stops the verb, as a stale binary does.  `run`
+-- and `build` do not call this: `run --json`'s machine channel is stderr.
+export
+loadCheckPrelude : PreludeInputs -> <IO> Unit
+loadCheckPrelude prelude =
+  let verdict = loadPreludeInterface prelude
+  reportStaleLine dieMsg None (staleLine InterfaceFile verdict)
+  reportDecls None dieMsg prelude
+
+-- The same load for a verb outside the check family, which prints nothing: a
+-- stale file only means core is checked from source.
+export
+seedCheckPrelude : PreludeInputs -> <IO> Unit
+seedCheckPrelude prelude =
+  let _ = loadPreludeInterface prelude
+  ()
+
+-- A verb that stages no line.
+export
+unstaged : String -> Option (String -> Unit)
+unstaged _ = None
+
+-- The trees' verdict for a verb whose emitter children take them (`build`,
+-- `test`), read without decoding them; the children print nothing.  The
+-- declarations' verdict is this process's own.
+export
+reportChildTrees : PreludeInputs -> <IO> Unit
+reportChildTrees prelude =
+  reportTrees None dieMsg (checkPreludeElab prelude)
+  reportDecls None dieMsg prelude
+
+-- `test --json`'s exits that write no stderr envelope: flush the deferred
+-- notice as prose first, so a stale-binary verdict is never dropped.
+export
+testDie : String -> <IO> Unit
+testDie msg =
+  flushStaleNoticeProse ()
+  dieMsg msg
+
+export
+testExit : Int -> <IO> Unit
+testExit code =
+  flushStaleNoticeProse ()
+  stageExit code
+
+-- The envelope for a target the entry read refused, unlocated, whose code tells a
+-- file that does not exist from a module that does not (`R-MODULE-LOAD`).
+export
+cjSourceReadJson : String -> Option String -> String
+cjSourceReadJson target why =
+  cjAllToJson [(target, "", [sourceReadDiag target why])]
+
+-- The line `fmt` and the codemods print for a file they could not read: the
+-- encoding refusal carries its own path, any other failure is prefixed with it.
+export
+sourceReadLine : String -> Option String -> String
+sourceReadLine file None = "error: \{sourceNotUtf8Message file}"
+sourceReadLine file (Some msg) = "\{file}: \{msg}"

@@ -3,13 +3,8 @@
 -- Everything the verb does once its flags are already parsed: resolving the
 -- target set, the per-file pass (fresh or from the `--cache` shards), the
 -- project-rule tier, baseline promotion at application time, and the `--json`
--- envelope.  `medaka_cli.mdk` keeps `runLintCmd` and the flag/target
--- assertions because they call `requireArgs`/`optDefault`/`dieMsg`, which are
--- defined there and shared with the other verbs; importing them here would
--- make `driver` -> `tools` -> `driver` a cycle the loader rejects.
--- `lintArgSpec` is a spec VALUE, not a caller, so the cycle does not pin it: it
--- stays only because the two gates that police argv surfaces name
--- `medaka_cli.mdk` in their `sources`.  `lintHelpText` lives here, with the
+-- envelope.  The flags, `runLintCmd` and the flag and target
+-- assertions are `tools/lint_verb.mdk`.  `lintHelpText` lives here, with the
 -- `--list-rules`/`--explain` views of the registry.
 --
 -- Rule implementations are not here either: the `Rule`/`ProjectRule` types

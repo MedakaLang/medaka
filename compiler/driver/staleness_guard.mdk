@@ -1,0 +1,141 @@
+-- The staleness guard: whether this binary was built from the compiler and library
+-- sources it would serve, and what it says when it was not.
+
+import driver.cli_diagnostics.{dieMsg}
+import tools.run_args.{runFlagGiven}
+import driver.build_cmd.{installedRoot}
+import support.util.{envOr}
+import support.path.{joinPath}
+import driver.source_stamp.{BuildSources(..), sourceFingerprint}
+import string.{trimAscii}
+import args.{parse, flag}
+import driver.diagnostics.{pendingStaleNotice}
+import tools.test_options.{testArgSpec}
+
+-- ── staleness guard (issue #89) ─────────────────────────────────────────────
+-- A ./medaka built in tree Y but run against tree X's NEWER compiler sources
+-- silently applies OLD compiler semantics (an old binary misreads `1.5e3` as
+-- `Unbound variable: e3`), and the version string ("0.1.0-preview") never moves,
+-- so it is useless as a staleness signal.  test/build_native_medaka.sh stamps the
+-- compiler-source fingerprint into the binary (surfaced by the `buildFingerprint`
+-- extern); here we recompute the SAME fingerprint over the LIVE <root>/compiler
+-- and <root>/stdlib and warn on a mismatch.  MEDAKA_STRICT=1 promotes the warning
+-- to a hard error.  Runs on every invocation, so it is gated TIGHTLY:
+-- only when a stamp was baked AND <root>/compiler is present (a shipped binary
+-- has neither).
+--
+-- `liveSourceFingerprint` reproduces src_fingerprint_compiler() from the build
+-- script byte-for-byte: names AND contents of `find -H compiler -name '*.mdk'
+-- -not -name '*_test.mdk'` PLUS `find -H stdlib -name '*.mdk' -not -name
+-- '*_test.mdk'`, combined and `LC_ALL=C sort`ed together, hashed by the same
+-- hash_stream chain (sha256sum → shasum → cksum). stdlib/ is on this list
+-- because it is compiled INTO the CLI binary too (a compiler/*.mdk module can
+-- import stdlib/*.mdk), so a stdlib-only edit must be visible to this check
+-- exactly like a compiler/*.mdk edit (issue #2682). The per-file `while read;
+-- cat` shell loop the script uses costs ~110ms (118 forks); we stream through
+-- ONE perl process (~16ms, verified byte-identical).  perl absent → the guard
+-- exits non-zero → None → the check silently skips (never a false warning).
+--
+-- `*_test.mdk` siblings are excluded on BOTH sides: a test sibling is linked into
+-- no binary, so hashing one would make editing a test report the compiler stale.
+-- `-H` makes find walk a compiler/ or stdlib/ that is itself a symlink: without it
+-- a MEDAKA_ROOT with a symlinked compiler/ hashes zero files and reads stale. On a
+-- real directory `-H` prints the same names.
+liveSourceFingerprint : String -> <IO> Option String
+liveSourceFingerprint root =
+  let script = stringConcat [
+    "command -v perl >/dev/null 2>&1 || exit 7; cd \"", root,
+    "\" && { find -H compiler -name '*.mdk' -not -name '*_test.mdk' -print;",
+    " find -H stdlib -name '*.mdk' -not -name '*_test.mdk' -print; } | LC_ALL=C sort",
+    " | perl -ne 'chomp; print \"$_\\n\"; open F,\"<\",$_ or next; local $/; my $c=<F>; print $c if defined $c; close F' 2>/dev/null",
+    " | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; elif command -v shasum >/dev/null 2>&1; then shasum -a 256; else cksum; fi; }",
+    " | cut -d' ' -f1"
+  ]
+  match runCommand "sh" ["-c", script]
+    -- fail-open-by-design: any failure (no perl, no hash tool, spawn error)
+    -- reports None, per the comment above ("the check silently skips").
+    Ok (0, out, _) =>
+      let h = trimAscii out
+      if h == "" then None else Some h
+    _ => None
+
+-- Only a positive match lets the VM reuse the source check made at startup. The
+-- MCP server repeats the check per request.
+export
+buildSources : Unit -> <IO> BuildSources
+buildSources _ =
+  let baked = buildFingerprint ()
+  let root = installedRoot ()
+  let compilerDir = joinPath root "compiler"
+  if baked == "" || not (fileExists compilerDir) then
+    UnknownSources
+  else match sourceFingerprint root liveSourceFingerprint
+    None => UnknownSources
+    Some live =>
+      if live == baked then MatchingSources else StaleSources compilerDir
+
+-- C4 (docs/ops/CLI-CONFORMANCE.md §4): `run --json` and `test --json` are the
+-- invocations whose aborted run writes its envelope to stderr — `run`'s stdout
+-- belongs to the user program, `test --json`'s to its report — and this warning
+-- is written to stderr.  Emitting it as prose there corrupts the
+-- envelope; SILENCING it would hide a stale binary from every MCP/LSP consumer,
+-- a severity INCREASE dressed as a fix ([W-QUIETER]).  So on those paths the
+-- verdict is DEFERRED into `pendingStaleNotice` and rides INSIDE the envelope
+-- as a "staleBinary" field — the same shape `noticedResult` already uses for
+-- MCP results.  Every such arm that leaves WITHOUT an envelope flushes it back
+-- out as prose (`runAbort`, `testDie`, `testExit`), so it is relocated on every
+-- path, dropped on none.
+--
+-- MEDAKA_STRICT keeps its hard stop and keeps printing prose: it exits before
+-- any envelope can exist, so prose is the only channel there is.
+export
+checkSourceStaleness : BuildSources -> List String -> <IO> Unit
+-- The interpreter worker and the probe builders (`test --eval-worker`,
+-- `test --vm-probe`, `test --group-probe`) are children of the `medaka test` CLI, the binary their
+-- parent just checked; the parent has already warned. MEDAKA_STRICT, which a
+-- child inherits, still stops them.
+checkSourceStaleness _ ("test" :: "--eval-worker" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+checkSourceStaleness _ ("test" :: "--vm-probe" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+checkSourceStaleness _ ("test" :: "--group-probe" :: _)
+  | envOr "MEDAKA_STRICT" "" == "" = ()
+checkSourceStaleness (StaleSources compilerDir) argv =
+  let msg =
+    "warning: this ./medaka was built from compiler source that differs from "
+      ++ compilerDir
+      ++ "; rebuild with `make medaka`"
+  if envOr "MEDAKA_STRICT" "" /= "" then
+    dieMsg msg
+  else if envelopeOnStderrInvocation argv then
+    pendingStaleNotice := Some msg
+    registerEarlyNotice argv msg
+  else
+    ePutStrLn msg
+checkSourceStaleness _ _ = ()
+
+-- Is this argv one whose aborted run writes its envelope to stderr: `medaka run
+-- … --json …` or `medaka test … --json …`?  Each arm is deliberately the
+-- BYTE-IDENTICAL predicate its verb uses to compute its own `jsonMode`
+-- (`runFlagGiven "--json"` over the post-verb argv for `run`, program passthrough
+-- args included; `parse testArgSpec` for `test`, which never dies here).  If
+-- the two ever disagreed, a deferred notice would be staged for an invocation
+-- that never emits an envelope — i.e. suppression — so they are kept the same
+-- predicate on purpose, imprecision included.
+envelopeOnStderrInvocation : List String -> Bool
+envelopeOnStderrInvocation ("run" :: rest) = runFlagGiven "--json" rest
+envelopeOnStderrInvocation ("test" :: rest) = match parse testArgSpec rest
+  Ok a => flag "--json" a
+  Err _ => False
+envelopeOnStderrInvocation _ = False
+
+-- `test --json` also hands the deferred notice to the C abort emitter as a
+-- prose note, so an abort that fires before `armAbortReport` (out of memory or
+-- a stack overflow in the front end, a native-only run, which never arms) still
+-- appends it after the abort line.  `armAbortReport` replaces the slots later,
+-- so the envelope carries "staleBinary" and the prose is not printed twice.
+-- Only `test` ever stores a report, so the prose flush may clear the slot
+-- whenever it prints a notice.
+registerEarlyNotice : List String -> String -> <IO> Unit
+registerEarlyNotice ("test" :: _) msg = setAbortReport msg ""
+registerEarlyNotice _ _ = ()

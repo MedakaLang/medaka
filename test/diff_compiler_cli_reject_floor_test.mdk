@@ -509,7 +509,7 @@ commentLineRe = R.compileOrPanic "^\\s*--"
 --                  repeated warning; it parses no flags.
 exemptArms : List String
 exemptArms = [
-  "compiler/driver/medaka_cli.mdk:checkSourceStaleness",
+  "compiler/driver/staleness_guard.mdk:checkSourceStaleness",
   "compiler/driver/medaka_cli.mdk:dispatchSub",
   "compiler/driver/medaka_cli.mdk:runReplCmd",
   "compiler/driver/medaka_cli.mdk:runLspCmd",

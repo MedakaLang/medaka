@@ -1,0 +1,171 @@
+-- `medaka doc`: one file rendered to stdout, or a library written as pages, an index and
+-- an inventory.  The extraction and the rendering are `tools/doc.mdk`.
+
+import driver.cli_args.{requireArgs}
+import driver.cli_diagnostics.{dieMsg, orExit, seedCheckPrelude}
+import fs.{errCode, isDir}
+import driver.build_cmd.{installedRoot, readPreludeSources}
+import support.util.{testFileSuffix, endsWith, contains}
+import support.stage_count.{stageExit}
+import support.path.{joinPath, pathFailure}
+import support.replace_file.{placePages}
+import list.{sortOn}
+import driver.profile_select.{carryVerbProfile}
+import args.{Args(..), flagValue}
+import frontend.parser.{parseResult}
+import driver.loader.{readKeptTarget, targetSearchRoots}
+import driver.front_gate.{entryParseErrorText}
+import tools.doc.{
+  runDoc, docArgSpec, ModuleDoc, computeModuleDoc, docParseError, mdName,
+  renderModulePage, renderIndex, renderInventory, rebucketLibraryImpls
+}
+
+-- ── doc ───────────────────────────────────────────────────────────────────
+-- The `doc` arm: read the target file, parse
+-- (capturing decl positions + comments), typecheck a desugared copy through the
+-- single-file path for inferred schemes, extract PUBLIC-decl doc entries, and
+-- print Markdown to stdout.  Prelude sources (runtime.mdk/core.mdk) come from
+-- MEDAKA_ROOT for scheme inference, exactly as check/run/test do.
+--
+-- A second mode is gated on `--out DIR`: one or more module positionals become
+-- a small generated library — a page per module (`DIR/<module>.md`), an index
+-- (`DIR/index.md`), and a machine-readable inventory (`DIR/inventory.json`).
+-- Both modes read the same `docArgSpec` (of `tools/doc.mdk`), so the
+-- roster/help/rejection can never drift apart.
+export
+runDocCmd : List String -> <IO> Unit
+runDocCmd argv =
+  -- An unknown token must never pass through as the target, and
+  -- `--json`/`--types`/`--release` (§5c: "accepted and silently ignored") are
+  -- unknown to `doc` and rejected as such.
+  let a = requireArgs docArgSpec argv
+  match flagValue "--out" a
+    Some dir => runDocLibraryTargets dir a.positionals
+    None => runDocTargets a.positionals
+
+-- §5f: `medaka doc <a> <b>` would otherwise render <a> and silently ignore every
+-- later positional at exit 0.  `doc` is single-file, so a second target is a
+-- usage error — mirrors `check`'s own extra-positional arm.
+runDocTargets : List String -> <IO> Unit
+runDocTargets [] = dieMsg "usage: medaka doc <file.mdk>"
+runDocTargets (_ :: _ :: _) =
+  dieMsg "usage: medaka doc <file.mdk> (doc takes exactly one file)"
+runDocTargets (target :: _) =
+  let root = installedRoot ()
+  let stdlibDir = root ++ "/stdlib"
+  carryVerbProfile dieMsg None stdlibDir target
+  let roots = targetSearchRoots stdlibDir target
+  let r = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude prelude
+    tsrc <- readKeptTarget "doc" target
+    let _ =
+      orExit
+        (mapErr
+          (entryParseErrorText stdlibDir tsrc target roots)
+          (parseResult tsrc))
+    Ok
+      (putStr (runDoc prelude.pnRuntimeSrc prelude.pnCoreSrc tsrc target roots))
+  match r
+    Err msg => dieMsg msg
+    Ok v => v
+
+-- ── doc: library mode (S-doc-library-mode) ──────────────────────────────────
+-- `medaka doc --out DIR <file.mdk> [<file.mdk> ...]`: read + doc every target,
+-- write one page per module, one index, one inventory.
+runDocLibraryTargets : String -> List String -> <IO> Unit
+runDocLibraryTargets _ [] =
+  dieMsg "usage: medaka doc --out DIR <file.mdk> [<file.mdk> ...]"
+runDocLibraryTargets outDir targets =
+  let root = installedRoot ()
+  let stdlibDir = root ++ "/stdlib"
+  let r = do
+    prelude <- readPreludeSources stdlibDir
+    let _ = seedCheckPrelude prelude
+    _ <- mapErr (pathFailure "medaka doc: --out" outDir) (ensureOutDir outDir)
+    -- A `*_test.mdk` sibling holds a module's tests, not library surface, so
+    -- the library reference has no page for it ([P-TEST-SIBLING]).
+    mds <- collectModuleDocs
+      prelude.pnRuntimeSrc
+      prelude.pnCoreSrc
+      stdlibDir
+      (filter (t => not (endsWith testFileSuffix t)) targets)
+    -- `rebucketLibraryImpls` runs at the `List ModuleDoc` level, after
+    -- every module is computed and before ANY output is written, so the
+    -- pages, the index and the inventory all read the same (already
+    -- re-filed) entry lists — an impl cannot be on one page and indexed
+    -- under another.
+    --
+    -- `targets` arrives in whatever order the shell/CLI handed it
+    -- (`stdlib/*.mdk` glob expansion), which is locale-dependent —
+    -- collation of `.` vs `_` differs across LC_COLLATE settings, so
+    -- e.g. `net.mdk`/`net_async.mdk` can swap places between machines.
+    -- Sort by module name here so index.md/inventory.json are
+    -- byte-identical regardless of invocation order.
+    Ok (writeLibraryOutputs outDir (rebucketLibraryImpls (sortOn mdName mds)))
+  match r
+    Err msg => dieMsg msg
+    Ok v => v
+
+-- `EEXIST` is success only when the path is a directory, links followed; the host's text stands otherwise.
+ensureOutDir : String -> <FileRead, FileWrite> Result String Unit
+ensureOutDir d = match makeDir d
+  Ok _ => Ok ()
+  Err e => if errCode e == "EEXIST" && isDir d == Ok True then Ok () else Err e
+
+-- Read + doc every kept target, each under its own project's profile,
+-- short-circuiting on the first read failure.
+collectModuleDocs : String ->
+  String ->
+  String ->
+  List String ->
+  <IO> Result String (List ModuleDoc)
+collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
+  where
+    go [] = Ok []
+    go (target :: rest) = do
+      tsrc <- readKeptTarget "doc" target
+      match docParseError target tsrc
+        Some msg => Err msg
+        None =>
+          carryVerbProfile dieMsg None stdlibDir target
+          let roots = targetSearchRoots stdlibDir target
+          let md = computeModuleDoc rsrc csrc tsrc target roots
+          map (md :: _) (go rest)
+
+-- A library page is named for its module's DERIVED name (`mdName`: a stdlib
+-- module's import id, otherwise the basename minus `.mdk`), so two non-stdlib
+-- targets in different directories that share a basename claim one page, one
+-- index link and one name in `inventory.json`.  They are refused before anything
+-- is written.
+checkDistinctModuleNames : List ModuleDoc -> <IO> Unit
+checkDistinctModuleNames mds = checkDistinctGo mds []
+
+checkDistinctGo : List ModuleDoc -> List String -> <IO> Unit
+checkDistinctGo [] _ = ()
+checkDistinctGo (md :: rest) seen =
+  let n = mdName md
+  -- Bound: `seen` gets one name per `medaka doc` target path on the command line; it is as long as the number of targets typed.
+  -- lint-disable-next-line rule-list-as-set
+  if contains n seen then
+    ePutStrLn
+      "medaka doc --out: two targets share the module name `\{n}` and would write the same page `\{n}.md`; rename one"
+    stageExit 1
+  else
+    checkDistinctGo rest (n :: seen)
+
+writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
+writeLibraryOutputs outDir mds =
+  checkDistinctModuleNames mds
+  let page = md => ("\{mdName md}.md", renderModulePage md)
+  let outputs =
+    map
+      ((name, text) => (joinPath outDir name, text))
+      (map page mds
+        ++ [
+          ("index.md", renderIndex mds),
+          ("inventory.json", renderInventory mds),
+        ])
+  match placePages outputs
+    Ok _ => ()
+    Err (path, why) => dieMsg (pathFailure "medaka doc:" path why)

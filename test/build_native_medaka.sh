@@ -575,7 +575,7 @@ promote_binary() {
 #
 #   FP_COMPILER  = compiler/**.mdk + stdlib/**.mdk.  Stamped into ./medaka by the
 #                  generated provenance object (stage B) and recomputed at runtime by
-#                  `liveSourceFingerprint` in compiler/driver/medaka_cli.mdk,
+#                  `liveSourceFingerprint` in compiler/driver/staleness_guard.mdk,
 #                  which is documented as a byte-for-byte mirror hashing the
 #                  SAME find expression. The baked value MUST match that live
 #                  computation, else every ./medaka invocation warns "stale"
@@ -2899,7 +2899,7 @@ else
   # from.  It reaches the binary through the provenance object below — never the
   # emitter IR, which is produced before any clang runs — so it is fixpoint/seed-safe.
   # We stamp FP_COMPILER (compiler/**.mdk + stdlib/**.mdk), NOT FP_FULL: the driver's
-  # `liveSourceFingerprint` (compiler/driver/medaka_cli.mdk) recomputes the SAME
+  # `liveSourceFingerprint` (compiler/driver/staleness_guard.mdk) recomputes the SAME
   # file set as a hash at runtime and hard-fails a mismatch under MEDAKA_STRICT,
   # so the baked value must stay byte-for-byte identical to that live computation.
   # FP_FULL (which additionally folds in runtime/*.c for the emitter-rebuild

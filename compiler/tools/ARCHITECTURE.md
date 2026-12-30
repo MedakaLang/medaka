@@ -11,6 +11,15 @@ set of entries (#4141).
 ## Parts
 | Module | Owns | Entry points |
 |---|---|---|
+| `check_verb.mdk` | `medaka check`: its flags, the load and front-end run of its target, the text and JSON reports, and their exit codes | `runCheckCmd` |
+| `fmt_verb.mdk` | `medaka fmt`: its three modes over files and directories, and what each reports | `runFmtCmd` |
+| `codemod_verb.mdk` | `medaka codemod`: a named transform run over files, as a dry run, a rewrite or to stdout | `runCodemodCmd` |
+| `build_verb.mdk` | `medaka build`: its flags, the target profile it builds for, and its report as text or as the diagnostics envelope; the build is `driver/build_cmd.mdk` | `runBuildCmd` |
+| `test_verb.mdk` | `medaka test`: its flags read into `TestOptions`, and the forms of its target | `runTestCmd` |
+| `doc_verb.mdk` | `medaka doc`: one file to stdout, or a library written as pages, an index and an inventory | `runDocCmd` |
+| `policy_verb.mdk` | `medaka check-policy` and `medaka manifest`, over the one load and analysis both answer from | `runCheckPolicyCmd`, `runManifestCmd` |
+| `lint_verb.mdk` | `medaka lint`: its flags, the pairings it refuses, the registry views, the baseline and exemption files | `runLintCmd` |
+| `snapshot_verb.mdk` | `medaka snapshot`: its flags, the one mode a run needs, and the scope `--bless` must name | `runSnapshotCmd` |
 | `check.mdk` | The composed front-end pass parse, desugar, resolve, exhaust, typecheck | `runCheck`, `runCheckFromDecls` |
 | `check_policy.mdk` | `medaka check-policy`: does an entry's effect summary fit an allow list; the entry analysis of one elaboration, keyed or not, which `run` also reads | `analyzeProgram`, `analyzeKeyedReport`, `runCheckPolicy` |
 | `target_check.mdk` | Does an entry fit a target profile; a refusal is one located diagnostic | target-capability check |
@@ -116,6 +125,9 @@ set of entries (#4141).
 non-overlapping subset that the applicability limit allows, and writes nothing when a pass's output
 does not parse. `fixSource` in `tools/lint.mdk` runs that loop over the rules that emit edits, then
 the decl-rewrite adapter for the rest.
+
+A `<name>_verb.mdk` module reads one verb's argv, calls the tool and prints the answer with its exit code;
+the tool itself holds no argv and no exit.
 
 ## Writing a walking rule
 A rule built with `mkVisitorRule` returns its visitors once per file from the same inputs a `WholeFile` check gets, and computes any per-file state there. `OnAnyExpr f` is called on every expression node whatever its kind; the detector-based rules (`exprRuleVisitors` in `lint_shared.mdk`) use it. `OnExpr kinds f` is called on every expression node whose `frontend.ast_walk.ExprKind` is listed, in every body `declBodies` names: function clauses, `impl` methods, interface defaults, tests, props and top-level let-group clauses. `OnDecl f` is called on every top-level declaration. Each call gets a `Ctx`: the body owner's name and parameter patterns, whether the body is a test or prop, the parent node's kind, and the nearest enclosing `ELoc` span. `lintProgramFacts` runs one walk for every visitor rule of the file and emits findings rule by rule in registry order. A rule that reads no expressions, such as dead-code or the comment rules, stays a `WholeFile` check built with `mkRule`. `Ctx` and `Visitor` live in `lint_core.mdk` because rule modules may not import `lint_walk.mdk`.

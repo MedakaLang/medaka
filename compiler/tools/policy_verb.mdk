@@ -1,0 +1,452 @@
+-- `medaka check-policy` and `medaka manifest`: the verbs that read an entry's inferred
+-- effect row, over the one load and analysis both answer from.  The verdict and the
+-- manifest text are `tools/check_policy.mdk`.
+
+import support.diag_codes.{DiagCode(..)}
+import driver.cli_args.{requireArgs}
+import tools.run_cmd.{readPolicyFile, remarkJudged}
+import driver.cli_diagnostics.{takeShippedPrelude, dieMsg, orExit, unstaged}
+import types.capability_manifest.{
+  EntryKey(..), ManifestSelector(..), InvocationProtocol(..)
+}
+import driver.build_cmd.{installedRoot, readPreludeSources}
+import driver.linked_manifest.{noteLinked, withLinkedLibraries}
+import driver.interface_files.{PreludeInputs(..)}
+import support.util.{envOr, joinWith}
+import support.stage_count.{stageExit}
+import support.display_text.{displayText}
+import list.{head}
+import driver.profile_select.{carryVerbProfile}
+import types.target_profile.{selectedProfile}
+import tools.target_gate.{entryRowRefusal}
+import args.{
+  ArgSpec, Args(..), spec, switch, value, flag, lastValue, flagValues,
+  withStrictDash
+}
+import frontend.ast.{Decl(..)}
+import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
+import frontend.desugar.{desugarIn}
+import tools.target_parse.{parseTargetResult, targetExamples}
+import tools.test_manifest.{testsRefusal, testsSource}
+import driver.loader.{
+  loadProgramFilesLocatedE, heldSourceOverride, readKeptTarget,
+  targetSearchRoots, dropPathTriple, modIdToPath, heldTrust, stdlibOwnership
+}
+import driver.front_gate.{loadFailureText}
+import driver.diagnostics.{
+  frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), mainEntryError,
+  ppMainEntryError, readFileSafe, ppDiagBuckets, stdlibExportsReader,
+  siblingPairsOf, joinedOrNone, readDiagSrc, renderTripleErrors,
+  residualOrGeneric
+}
+import types.publish.{tcCode}
+import types.typecheck.{driveInputsFor}
+import types.tc_types.{DriveInputs(..)}
+import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
+import eval.eval.{currentEvalFile, modulePathMap}
+import tools.test_options.{Report(..)}
+import tools.run_policy.{absoluteIn, manifestRemarks}
+import tools.check_policy.{
+  runCheckPolicy, PolicyAsked(..), PolicyOutcome(..), Sample(..), sampleReport,
+  sampleRunEnv, samplePolicyEnv, askedPolicy, runManifest, runTestsManifest,
+  analyzeProgramReport, EntryAnalysis(..)
+}
+
+-- ── check-policy ───────────────────────────────────────────────────────────
+-- Parse `--allow L1,L2,… | --policy FILE / --fn name / <file>`, load and analyze the
+-- target as `manifest` does (`analyzeTarget`), read the named fn's inferred
+-- effect row, and accept (+ run on a sample request) or reject (+ print the
+-- call chain) per the policy.  We print the report and exit 0 (accept) / 1
+-- (reject).  Defaults are allow "Cache,Log" and fn "transform".
+
+-- `--allow`, `--policy` and `--fn` take values; only the space form would be
+-- read, so `--allow=IO` would fall through as the first positional and become
+-- the filename.  Both spellings reach the same key.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag, like `--x`.
+policyArgSpec : ArgSpec
+policyArgSpec =
+  withStrictDash
+    (spec "check-policy" [
+      value ["--allow"] "L1,L2,..." "effect labels the plugin may use",
+      value ["--policy"] "FILE" "the policy file the plugin must fit",
+      value ["--fn"] "NAME" "the function whose effect row is checked",
+      value ["--target"] "NAME" "target profile the row is read under",
+    ])
+
+export
+runCheckPolicyCmd : List String -> <IO> Unit
+runCheckPolicyCmd argv0 =
+  let a = requireArgs policyArgSpec argv0
+  -- Last wins on each value, the first positional is the file, and the
+  -- defaults are the documented ones (Cache,Log / transform).
+  let entry = entryAsked a "transform"
+  let refuse msg =
+    ePutStrLn "medaka check-policy: \{msg}"
+    stageExit 1
+  match (head a.positionals, flagValues "--allow" a, flagValues "--policy" a)
+    (None, _, _) =>
+      ePutStrLn
+        "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]"
+      stageExit 1
+    (_, _ :: _, _ :: _) =>
+      refuse "`--allow` and `--policy` each state the whole policy; give one"
+    -- One policy is judged: of two, neither is silently the one that counts.
+    (_, _, _ :: _ :: _) =>
+      refuse "`--policy` is given more than once; give one policy file"
+    (_, _ :: _ :: _, _) =>
+      refuse
+        "`--allow` is given more than once; name every label in one, with commas between them"
+    (Some target, _, [path]) =>
+      -- The sample run is this command again, and judges the text this one
+      -- read: a policy read from a pipe is not there to read twice.
+      let text =
+        if envOr sampleRunEnv "" == target then
+          envOr samplePolicyEnv ""
+        else
+          readPolicyFile path
+      checkPolicyOf
+        target
+        (["--policy", path], Some text)
+        (PolicyFile path text)
+        entry
+    (Some target, allow, _) =>
+      let labels = match allow
+        [named] => named
+        _ => "Cache,Log"
+      checkPolicyOf
+        target
+        (["--allow", labels], None)
+        (AllowLabels labels)
+        entry
+
+-- The function whose row `manifest` or `check-policy` reads, and the profile
+-- `--target` names.
+data EntryAsked = EntryAsked { enFn : String, enProfile : Option String }
+
+-- What the flags [a] ask of a verb whose `--fn` defaults to [fallback].
+entryAsked : Args -> String -> EntryAsked
+entryAsked a fallback = EntryAsked {
+  enFn = optionOr fallback (lastValue "--fn" a),
+  enProfile = lastValue "--target" a,
+}
+
+-- The flags that ask another command for the profile [entry] was asked under.
+profileFlags : EntryAsked -> List String
+profileFlags entry = match entry.enProfile
+  Some name => ["--target", name]
+  None => []
+
+-- Judges the function [entry] names in [target] against the policy [asked],
+-- which the flags of [given] state: the sample run is this command again with
+-- them, and with the text of a policy file, where one was read, in
+-- `samplePolicyEnv`.
+checkPolicyOf : String ->
+  (List String, Option String) ->
+  PolicyAsked ->
+  EntryAsked ->
+  <IO> Unit
+checkPolicyOf target (given, text) asked entry =
+  let fn = entry.enFn
+  match analyzeTarget "check-policy" target entry
+    Err diags if diags == "no '\{fn}' entry found" =>
+      dieMsg
+        "rejected. \{diags}; `--fn <name>` names the function to check, `transform` by default"
+    -- A target that does not check has no row to judge: the refusal carries
+    -- the diagnostics.  They are `check`'s but for an internal primitive the
+    -- program's own `medaka.toml` allows, which `check` accepts.
+    Err diags =>
+      ePutStrLn "rejected. compiler analysis failed before policy evaluation:"
+      dieMsg diags
+    Ok analysis =>
+      -- A policy file is read as a run reads it, so what a run would say of
+      -- its lines is said here, once: not again by the sample run.
+      match (asked, askedPolicy asked)
+        (PolicyFile _ _, Ok policy) if envOr sampleRunEnv "" /= target =>
+          remarkJudged target analysis.eaTarget.tiModules policy
+        _ => ()
+      judgedPolicy
+        target
+        (given ++ profileFlags entry)
+        text
+        fn
+        (runCheckPolicy analysis asked fn)
+
+-- Prints the verdict [outcome] and sets the exit status.  C4
+-- (docs/ops/CLI-CONFORMANCE.md §4): stdout carries the answer and stderr
+-- everything else.  The accept report is the answer; the rejection report is
+-- the reason for a nonzero exit, a diagnostic, and goes to stderr, where every
+-- sibling verb reports failure.
+judgedPolicy : String ->
+  List String ->
+  Option String ->
+  String ->
+  PolicyOutcome ->
+  <IO> Unit
+judgedPolicy _ _ _ _ (PolicyReject report) =
+  ePutStr (displayText report)
+  stageExit 1
+judgedPolicy _ _ _ _ (PolicyAccept header (NoSample why)) =
+  putStr (displayText (header ++ why))
+judgedPolicy target given text fn (PolicyAccept header (Sample run))
+  | envOr sampleRunEnv "" == target =
+    currentEvalFile := target
+    putStr (run ())
+  -- The verdict is on stdout before the sample starts, so a sample that does
+  -- not end cannot hide it.
+  | otherwise =
+    putStr (displayText header)
+    flushStdout ()
+    let policyText = match text
+      Some read => ["\{samplePolicyEnv}=\{read}"]
+      None => []
+    let ended =
+      runCommand
+        "env"
+        (["\{sampleRunEnv}=\{target}"]
+          ++ policyText
+          ++ [executablePath (), "check-policy"]
+          ++ given
+          ++ ["--fn", fn, target])
+    putStr (displayText (sampleReport target fn ended))
+
+-- `manifest` and `check-policy` load and analyze their target as `medaka check`
+-- does, but for internal primitives, which the project's `allow-internal` does
+-- not lift here (`heldTrust`): the multi-file loader (project root, sibling and stdlib
+-- imports), `check`'s resolve diagnostics, then one elaboration of the graph
+-- (`analyzeProgramReport`), refusing on any error `check` would report for it.  The
+-- two verbs therefore read the entry's row from the same analysis, and a
+-- manifest's claim is one `check-policy` can verify.
+analyzeTarget : String ->
+  String ->
+  EntryAsked ->
+  <IO> Result String EntryAnalysis
+analyzeTarget verb target entry = andThen (analyzeEntries
+  verb
+  target
+  entry.enProfile
+  [entry.enFn]
+  (src =>
+    src)) (analysis =>
+  match entryRowRefusal entry.enFn target !modulePathMap analysis.eaTarget
+    Some refusal => Err refusal
+    None => Ok analysis)
+
+-- `analyzeTarget` for the functions [fns] of the target as [rewritten] gives
+-- its text: the file as it is, or with functions written after it that the
+-- file does not hold (`tools/test_manifest.mdk`).  Every other module is read
+-- from disk.
+analyzeEntries : String ->
+  String ->
+  Option String ->
+  List String ->
+  (String -> String) ->
+  <IO> Result String EntryAnalysis
+analyzeEntries verb target profile fns rewritten =
+  let root = installedRoot ()
+  let stdlibDir = root ++ "/stdlib"
+  carryVerbProfile dieMsg profile stdlibDir target
+  let roots = targetSearchRoots stdlibDir target
+  -- An unreadable prelude or target is not an analysis result: exit here.
+  let prelude = orExit (readPreludeSources stdlibDir)
+  let tsrc = rewritten (orExit (readKeptTarget verb target))
+  match loadProgramFilesLocatedE (heldSourceOverride target tsrc) target roots
+    Err lerr => Err (loadFailureText stdlibDir tsrc target lerr)
+    Ok modsWithPath =>
+      andThen
+        (analyzeLoaded prelude target roots stdlibDir fns modsWithPath)
+        (withLinkedLibraries stdlibDir target)
+
+-- The drive's inputs for the entry `fn`.  `main` is the binding `run` and a
+-- built binary execute, so its manifest is asked for as they judge it: a `main`
+-- that is a value other than `Unit` is printed, and the print is charged.
+entryInputs : List String ->
+  List (String, List Decl) ->
+  DriveInputs ->
+  DriveInputs
+entryInputs ["main"] modsD inputs =
+  executedMainInputs
+    inputs
+    EntryKey { moduleId = "async", binding = "runMain" }
+    modsD
+entryInputs _ _ inputs = inputs
+
+-- One front-end run (`frontEnd`) whose drive is the elaboration the verb reads.
+-- A graph resolve rejects is refused with its resolve errors and not driven;
+-- past resolve, the gate is `run`'s: the per-module diagnostics of the one elaboration, rendered located
+-- against each module's own file, then anything only the graph-end drain saw.
+analyzeLoaded : PreludeInputs ->
+  String ->
+  List String ->
+  String ->
+  List String ->
+  List (String, String, List Decl) ->
+  <IO> Result String EntryAnalysis
+analyzeLoaded prelude target roots stdlibDir fns modsWithPath =
+  let rsrc = prelude.pnRuntimeSrc
+  let csrc = prelude.pnCoreSrc
+  let mods = map dropPathTriple modsWithPath
+  let pathMap = map modIdToPath modsWithPath
+  -- A sample run that fails names the file of the module it failed in.
+  modulePathMap := pathMap
+  let (trusted, classes) = heldTrust target roots stdlibDir mods
+  let (flatStdlib, ownedStdlib) = stdlibOwnership target roots stdlibDir mods
+  -- The runtime prelude is desugared (and its ordinals minted) before the core's.
+  let _ = desugaredPrelude rsrc
+  let coreD = desugaredPrelude csrc
+  let modsD = map ((mid, ds) => (mid, desugarIn mid ds)) mods
+  takeShippedPrelude unstaged prelude
+  let front =
+    frontEnd
+      (stdlibExportsReader roots)
+      (d =>
+        analyzeProgramReport
+          d.fdInputs
+          (valueMainCandidate coreD modsD)
+          None
+          d.fdResolved)
+      FrontInput {
+        fiInputs = entryInputs
+          fns
+          modsD
+          { driveInputsFor !selectedProfile flatStdlib ownedStdlib |
+            diSibling = siblingPairsOf roots modsWithPath,
+            diManifestRequests =
+              map (fn => EntryOverPrelude fn HostInvocation) fns,
+            diPreludeKey = Some (preludeGeneration rsrc csrc),
+          },
+        fiAllowInternal = False,
+        fiTrusted = trusted,
+        fiClasses = classes,
+        fiRuntimeSrc = rsrc,
+        fiCoreSrc = csrc,
+        fiPolicy = NeverDriveRejected,
+        fiProgram = FrontGraph modsWithPath modsD,
+      }
+  match front.foDriven
+    None => Err (ppDiagBuckets front.foDiags)
+    Some analysis =>
+      let residual = analysis.eaElab.erResidual
+      let errors = flatMap renderTripleErrors (map readDiagSrc front.foDiags)
+      match joinedOrNone errors
+        Some errText => Err errText
+        None =>
+          if isNone
+            front.foReport.trChecked then match front.foReport.trResidual
+            missing@(_ :: _) if all
+              (p => tcCode (snd p) == TManifestEntry)
+              missing => Err "no '\{joinWith "', '" fns}' entry found"
+            _ => Err (residualOrGeneric pathMap target residual)
+          else
+            Ok analysis
+
+-- ── manifest ─────────────────────────────────────────────────────────────────
+-- Emit a module's verified capability
+-- manifest as a TOML artifact.  Given a source file and an optional --fn name
+-- (default "main"), typechecks the file, reads the named fn's inferred effect
+-- row, and prints:
+--
+--   [package.capabilities]
+--   Net = "idp.example.com/api"
+--   Stdout = true
+--
+-- Every effect label is a host capability, so the whole verified row is emitted.
+-- Labels sorted ascending (stable output).  Prefix-param → string TOML value;
+-- ⊤/Unit param → boolean `true`.
+--
+-- The manifest is not embedded in a Wasm binary (see
+-- compiler/tools/check_policy.mdk comment + EFFECTS-SEMANTICS.md §7).
+
+-- As in check-policy, `--fn=main` would otherwise become the filename.
+-- `withStrictDash`: an undeclared `-x` would otherwise fall through as the target
+-- file; it is rejected as an unknown flag, like `--x`.
+manifestArgSpec : ArgSpec
+manifestArgSpec =
+  withStrictDash
+    (spec "manifest" [
+      value ["--fn"] "NAME" "the function whose effect row is emitted",
+      switch ["--tests"] "emit what the file's tests perform between them",
+      value ["--target"] "NAME" "target profile the row is read under",
+    ])
+
+export
+runManifestCmd : List String -> <IO> Unit
+runManifestCmd argv0 =
+  let a = requireArgs manifestArgSpec argv0
+  match (head a.positionals, flag "--tests" a, lastValue "--fn" a)
+    (None, _, _) =>
+      dieMsg
+        "usage: medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]"
+    (Some _, True, Some _) =>
+      dieMsg
+        "medaka manifest: --tests reads the file's tests and --fn one function; give one of them"
+    (Some target, True, None) =>
+      printTestsManifest target (lastValue "--target" a)
+    (Some target, False, _) => printManifest target (entryAsked a "main")
+
+-- `medaka manifest --tests`: what the tests of [target] perform between them.
+-- Each `test` block, property and doctest example is checked as a function
+-- written after the file's own text (`testsSource`) and never run, and the
+-- manifests of those functions are joined.  A file `check` refuses, or a test
+-- that does not typecheck, is refused as `manifest` refuses a target, with the
+-- test each named function stands for.
+printTestsManifest : String -> Option String -> <IO> Unit
+printTestsManifest target profile =
+  let tsrc = orExit (readKeptTarget "manifest" target)
+  match parseTargetResult tsrc
+    -- The load below reports a file that does not parse, located.
+    Err _ =>
+      printManifest target EntryAsked { enFn = "main", enProfile = profile }
+    Ok decls =>
+      let tests = testsSource tsrc decls (targetExamples tsrc)
+      let fns = map (e => e.teName) tests.tsEntries
+      let analysed = andThen (analyzeEntries "manifest" target profile fns (_ =>
+        tests.tsSource)) (analysis =>
+        runTestsManifest analysis fns)
+      match analysed
+        Ok toml =>
+          putStr toml
+          remarkManifest target toml
+        Err refusal =>
+          -- What is wrong with the file itself is reported on its own text: in
+          -- [tests] it stands a second time, below the file's last line.
+          match analyzeEntries "manifest" target profile [] (_ => tsrc)
+            Err own => dieMsg own
+            Ok _ => dieMsg (testsRefusal tests refusal)
+
+-- `medaka manifest` loads and analyzes the target exactly as `medaka check`
+-- does (`analyzeTarget`), refusing on anything `check` would refuse — an
+-- ill-typed target or import, an unresolvable import, or a missing `--fn`
+-- binding — all to STDERR at exit 1, nothing on stdout.
+printManifest : String -> EntryAsked -> <IO> Unit
+printManifest target entry =
+  let fn = entry.enFn
+  match analyzeTarget "manifest" target entry
+    Err diags => dieMsg diags
+    -- `main` is judged as `run` judges it: one it would refuse to start has no
+    -- manifest to grant.
+    Ok analysis =>
+      let refused =
+        if fn == "main" then
+          mainEntryError analysis.eaTarget.tiEntryDecls
+        else
+          None
+      match (refused, runManifest analysis fn)
+        (Some d, _) => dieMsg (ppMainEntryError (readFileSafe target) target d)
+        (None, Ok toml) =>
+          putStr toml
+          noteLinked analysis
+          remarkManifest target toml
+        (None, Err refusal) => dieMsg refusal
+
+-- Prints what `manifestRemarks` says about the manifest [toml] of the program
+-- at [target].  The manifest is the answer and stays alone on standard output;
+-- a remark is for whoever reads it, and goes to standard error.
+remarkManifest : String -> String -> <IO> Unit
+remarkManifest target toml =
+  let absolute = match currentDir ()
+    Ok cwd => absoluteIn cwd
+    Err _ => path => path
+  each
+    (remark => ePutStrLn "note: \{remark}")
+    (manifestRemarks absolute (Some target) toml)
