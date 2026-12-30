@@ -22,7 +22,7 @@ import frontend.ast.{
   tabKeyOf, tabKeyName, tabKeyEq
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
-import support.util.{lenKey4, listLen, joinWith, filterList, contains}
+import support.util.{lenKey, lenKey4, listLen, joinWith, filterList, contains}
 import types.route_key.{typeTagOf}
 import map.{Map, entries, get, insert, mapWithKey, values}
 
@@ -74,10 +74,12 @@ export
 regKeyNTab : List TabKey -> RegKey
 regKeyNTab keys = RegKey keys
 
--- Each key is exactly four fields, so tuples of different lengths differ too.
+-- The number of keys comes first.  The text is written to interface files (`encodeInterface`),
+-- so a change of it is a change of their format (`interfaceFormatVersion`).
 export
 regKeyRender : RegKey -> String
-regKeyRender (RegKey keys) = joinWith "" (map tabKeyRender keys)
+regKeyRender (RegKey keys) =
+  lenKey "\{listLen keys}" ++ joinWith "" (map tabKeyRender keys)
 
 regKeyEq : RegKey -> RegKey -> Bool
 regKeyEq (RegKey k1) (RegKey k2) = tabKeysEq k1 k2

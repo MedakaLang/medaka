@@ -2990,7 +2990,7 @@ headlessBucketKey = regKeyNTab []
 -- (`T-AMBIGUOUS-INSTANCE`), but the choice still decides which route the rejected
 -- compile stamps.  `++` would put the head's rows before the headless ones wherever
 -- the source declares them; the merge keeps declaration order, which
--- test/diff_compiler_dict_semantics_permute.sh permutes and compares.
+-- test/diff_compiler_dict_semantics_permute_test.mdk permutes and compares.
 --
 -- Both operands are `ieHeadRows` buckets, which are appended to in build order, and
 -- `instRefSeq` counts over the whole graph in that order, so they are ascending.

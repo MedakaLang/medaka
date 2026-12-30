@@ -353,7 +353,6 @@ compiler/types/route_key.mdk
 compiler/types/scopes_test.mdk
 compiler/types/tc_decls_types.mdk
 compiler/types/tc_dispatch_evidence.mdk
-compiler/types/tc_env.mdk
 compiler/types/tc_env_test.mdk
 compiler/types/tc_mono.mdk
 compiler/types/tc_solve.mdk

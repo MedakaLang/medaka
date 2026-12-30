@@ -205,7 +205,7 @@ callArgVecsV gctx slots0 subst = go slots0
 -- reports it (`pickMostSpecificEntry []` is `None`).  Regression:
 -- test/dict_fixtures/s3-nary-sig-constraint-structured-arg.mdk, graded on its
 -- value by diff_compiler_dict_semantics_test.mdk and on its order-freedom by
--- diff_compiler_dict_semantics_permute.sh (no _swapped file needed).
+-- diff_compiler_dict_semantics_permute_test.mdk.
 substArgVec : GraphCtx -> List (Int, Mono) -> Mono -> List Mono -> List Mono
 substArgVec _gctx _ m [] = [m]
 substArgVec gctx subst _ v = map (substMono gctx subst [] []) v

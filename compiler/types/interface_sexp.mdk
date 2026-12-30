@@ -910,9 +910,8 @@ rooted dec path node = map snd (dec emptyZonk path node)
 rootUnder : String -> String -> String
 rootUnder path root = if isUntracked path then path else "\{path}/\{root}"
 
--- A component's decoder of a whole value and the name of its own root node: the
--- two readers of it, from its root (`readFixed`) and as a child of a path
--- (`readFixedUnder`), are derived from this one pair.
+-- A component's decoder and the name of its own root node.  The `…Under` readers read it as
+-- a child of a path (`readFixedUnder`), and `interface_sexp_test.mdk` reads one from its root.
 data FixedRoot a = FixedRoot String (Reader a)
 
 readFixedUnder : FixedRoot a -> Reader a
@@ -921,21 +920,18 @@ readFixedUnder (FixedRoot root dec) path node = dec (rootUnder path root) node
 atomRoot : FixedRoot Atom
 atomRoot = FixedRoot "atom" (rooted decAtom)
 
--- [atomOfSExp] read as a child of the path given.
 atomUnder : Reader Atom
 atomUnder path node = readFixedUnder atomRoot path node
 
 effLabelRoot : FixedRoot EffLabel
 effLabelRoot = FixedRoot "label" decLabel
 
--- [effLabelOfSExp] read as a child of the path given.
 effLabelUnder : Reader EffLabel
 effLabelUnder path node = readFixedUnder effLabelRoot path node
 
 monoRoot : FixedRoot Mono
 monoRoot = FixedRoot "mono" (rooted decMono)
 
--- [monoOfSExp] read as a child of the path given.
 export
 monoUnder : Reader Mono
 monoUnder path node = readFixedUnder monoRoot path node
@@ -943,7 +939,6 @@ monoUnder path node = readFixedUnder monoRoot path node
 effRowRoot : FixedRoot EffRow
 effRowRoot = FixedRoot "row" (rooted decRow)
 
--- [effRowOfSExp] read as a child of the path given.
 export
 effRowUnder : Reader EffRow
 effRowUnder path node = readFixedUnder effRowRoot path node
@@ -951,7 +946,6 @@ effRowUnder path node = readFixedUnder effRowRoot path node
 authorityRoot : FixedRoot Authority
 authorityRoot = FixedRoot "authority" (rooted decAuth)
 
--- [authorityOfSExp] read as a child of the path given.
 export
 authorityUnder : Reader Authority
 authorityUnder path node = readFixedUnder authorityRoot path node
@@ -959,7 +953,6 @@ authorityUnder path node = readFixedUnder authorityRoot path node
 vecOblRoot : FixedRoot VecObl
 vecOblRoot = FixedRoot "obl" (rooted decObl)
 
--- [vecOblOfSExp] read as a child of the path given.
 export
 vecOblUnder : Reader VecObl
 vecOblUnder path node = readFixedUnder vecOblRoot path node
@@ -967,7 +960,6 @@ vecOblUnder path node = readFixedUnder vecOblRoot path node
 pubSchemeRoot : FixedRoot PubScheme
 pubSchemeRoot = FixedRoot "pub" (rooted decPub)
 
--- [pubSchemeOfSExp] read as a child of the path given.
 export
 pubSchemeUnder : Reader PubScheme
 pubSchemeUnder path node = readFixedUnder pubSchemeRoot path node
@@ -975,7 +967,6 @@ pubSchemeUnder path node = readFixedUnder pubSchemeRoot path node
 ifaceRefRoot : FixedRoot IfaceRef
 ifaceRefRoot = FixedRoot "iface" decIface
 
--- [ifaceRefOfSExp] read as a child of the path given.
 ifaceRefUnder : Reader IfaceRef
 ifaceRefUnder path node = readFixedUnder ifaceRefRoot path node
 
@@ -989,7 +980,6 @@ decBinding path node = misfit path [("binding", 2)] node
 bindingRoot : FixedRoot (String, PubScheme)
 bindingRoot = FixedRoot "binding" decBinding
 
--- [bindingOfSExp] read as a child of the path given.
 export
 bindingUnder : Reader (String, PubScheme)
 bindingUnder path node = readFixedUnder bindingRoot path node
@@ -1339,35 +1329,30 @@ spellingPopOfSExp _ path node = misfit path [("pop", 3)] node
 variantRoot : FixedRoot Variant
 variantRoot = FixedRoot "variant" decVariant
 
--- [variantOfSExp] read as a child of the path given.
 variantUnder : Reader Variant
 variantUnder path node = readFixedUnder variantRoot path node
 
 tabKeyRoot : FixedRoot TabKey
 tabKeyRoot = FixedRoot "tabkey" decTabKey
 
--- [tabKeyOfSExp] read as a child of the path given.
 tabKeyUnder : Reader TabKey
 tabKeyUnder path node = readFixedUnder tabKeyRoot path node
 
 dataVisRoot : FixedRoot DataVis
 dataVisRoot = FixedRoot "vis" decDataVis
 
--- [dataVisOfSExp] read as a child of the path given.
 dataVisUnder : Reader DataVis
 dataVisUnder path node = readFixedUnder dataVisRoot path node
 
 recordInfoRoot : FixedRoot RecordInfo
 recordInfoRoot = FixedRoot "record" (rooted decRecord)
 
--- [recordInfoOfSExp] read as a child of the path given.
 recordInfoUnder : Reader RecordInfo
 recordInfoUnder path node = readFixedUnder recordInfoRoot path node
 
 predicateSlotRoot : FixedRoot PredicateSlot
 predicateSlotRoot = FixedRoot "slot" (rooted decSlot)
 
--- [predicateSlotOfSExp] read as a child of the path given.
 export
 predicateSlotUnder : Reader PredicateSlot
 predicateSlotUnder path node = readFixedUnder predicateSlotRoot path node
@@ -1375,7 +1360,6 @@ predicateSlotUnder path node = readFixedUnder predicateSlotRoot path node
 methodPredicateSlotRoot : FixedRoot MethodPredicateSlot
 methodPredicateSlotRoot = FixedRoot "mslot" (rooted decMethodSlot)
 
--- [methodPredicateSlotOfSExp] read as a child of the path given.
 methodPredicateSlotUnder : Reader MethodPredicateSlot
 methodPredicateSlotUnder path node =
   readFixedUnder methodPredicateSlotRoot path node
@@ -1383,7 +1367,6 @@ methodPredicateSlotUnder path node =
 cDeclaredPrefixRoot : FixedRoot CDeclaredPrefix
 cDeclaredPrefixRoot = FixedRoot "prefix" decPrefix
 
--- [cDeclaredPrefixOfSExp] read as a child of the path given.
 cDeclaredPrefixUnder : Reader CDeclaredPrefix
 cDeclaredPrefixUnder path node = readFixedUnder cDeclaredPrefixRoot path node
 
