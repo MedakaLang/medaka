@@ -343,6 +343,32 @@ end
 A child process inherits the variable and appends to the same file. The gate
 that reads the log is `compiler/tools/containment_gate_test.mdk`.
 
+## The rules a program gives the kernel
+
+`MEDAKA_CONFINE_RULES=1` makes a built binary, and a run under a policy, say
+on standard error each file rule it gives the kernel before the program
+starts: what the rule lets through, and the file or directory it is on.
+
+```
+medaka: rule: read list at /usr
+medaka: rule: read at /srv/app/cfg/a.txt
+medaka: rule: list write remove make at /srv/app/out
+```
+
+- The words are `read` (a file), `list` (a directory), `write` (a file that
+  is there), `remove` and `make` (entries of a directory) and `start` (a
+  program). A rule on a directory holds for everything under it.
+- They are the rights the profile asks for. A kernel that does not know one
+  of them drops it, so the line is the same on every kernel.
+- The first lines are the system's own programs, libraries and devices,
+  which every held program is given. The rule on a held run's temporary
+  directory is not listed.
+- Nothing is said where no profile is installed (`MEDAKA_CONFINE=off`, a
+  system that cannot hold the program).
+
+`test/exec_bound_test.mdk` reads these lines to pin which directory a
+pattern is ruled on.
+
 ## The async stall report
 
 The async scheduler runs on one thread, so a task that makes a blocking call (a

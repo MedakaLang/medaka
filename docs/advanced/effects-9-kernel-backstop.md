@@ -59,6 +59,10 @@ and a run, with these differences:
   program that starts another, seventeen deep, runs the seventeenth inside
   the sixteen around it and with no profile of its own. A run under a policy
   refuses to start there.
+- `MEDAKA_CONFINE_RULES=1` in its environment makes the binary say, on
+  standard error, each file rule it gives the kernel before it starts: what
+  the rule lets through and the path it is on. It is the way to see what a
+  row came to on this machine.
 - `MEDAKA_CONFINE=off` runs the binary once without the kernel's part, and
   `medaka build --no-confine` makes a binary that never asks for it. Whoever
   starts the program chooses. The program cannot, because the profile is in

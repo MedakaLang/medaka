@@ -1,0 +1,8 @@
+-- Patterns with no stem, one for each kind of entry a pattern's own directory
+-- can be in the tree `test/exec_bound_test.mdk` lays out.  The program
+-- performs none of them: the test reads the rules the kernel is given for the
+-- row, which the program says at its start under `MEDAKA_CONFINE_RULES=1`.
+-- Each directory has a holder of its own, so that no rule stands in for
+-- another.
+main : <FileRead "a/plain/*", FileWrite "a/plain/*", FileRead "b/link/*", FileWrite "b/link/*", FileRead "c/dotted/./*", FileWrite "c/dotted/./*", FileRead "d/slashed//*", FileWrite "d/slashed//*", FileRead "e/dir/*", FileWrite "e/dir/*", FileRead "f/dirlink/*", FileWrite "f/dirlink/*", FileRead "g/absent/*", FileWrite "g/absent/*", FileRead "h/dangling/*", FileWrite "h/dangling/*", FileRead "i/plink/f.txt/*", FileWrite "i/plink/f.txt/*", FileRead "j/target.txt/*", FileWrite "j/target.txt/*", Stdout> Unit
+main = println "started"

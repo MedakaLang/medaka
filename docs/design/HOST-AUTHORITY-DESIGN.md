@@ -529,6 +529,11 @@ the unit store's key.
   another or call foreign code, and whose `FileWrite` is not whole. A program
   with neither writes no temporary file its own bounds do not judge, and a
   directory costs a second process for the life of the run.
+- *Listing the rules:* `MEDAKA_CONFINE_RULES=1` in the environment makes the
+  profile say each file rule it asks the kernel for, on standard error
+  (`mdk_confine_say`; `docs/ops/TOOLING-REFERENCE.md`). A test can then pin
+  which directory an element is ruled on without starting a program that
+  tries what the rule should refuse.
 - *Off switches:* `medaka build --no-confine`, and `MEDAKA_CONFINE=off` in
   the environment of one run. The second is read before the program's first
   step, so the program cannot set it for itself, and a program it starts
@@ -558,7 +563,8 @@ the unit store's key.
   whole and reads it back by a pattern is refused the read until the
   directory is there before the start; one whose `FileWrite` element admits
   making the directory is held by the directory above, as before.
-- *A pattern with no stem whose own directory is a regular file* is ruled as
+- *A pattern with no stem whose own directory is a file* (an entry that is
+  there and is no directory), named by the pattern itself, is ruled as
   an exact element that names the file. Its `FileWrite` rule is on the
   directory that holds the file, since making, removing or replacing a name
   is a write to its directory. Its `FileRead` rule is on the file that is
@@ -571,10 +577,20 @@ the unit store's key.
   (`test/native_fixtures/confinement/closed_root_file.mdk`). This holds for a
   written pattern as for an inferred one, so a manifest that says
   `"f.txt/*"` of a regular file gives a started program the directory that
-  holds `f.txt`, as one that says `"f.txt"` does. A directory that is a
-  link to a file is not such a name: the pattern admits no request through
-  the link, and it is ruled on the file the link leads to and on nothing
-  beside it (`mdk_form_names_file`).
+  holds `f.txt`, as one that says `"f.txt"` does.
+
+  The pattern names the file itself where the program's own check admits
+  the pattern's directory as an entry, and the rule asks that same
+  question (`mdk_form_names_file`, `mdk_text_names`): the directory as it
+  is written is its canonical path, or has the file's own name in a
+  directory that leads to the one that holds it. A directory written as a
+  link to a file is not such a name, however the link is spelled
+  (`link`, `link/`, `link/.`) and whatever the link is called: the
+  pattern admits no request through the link, and it is ruled on the file
+  the link leads to and on nothing beside it. A file reached through a
+  directory that is a link is named by the pattern, and its holder is the
+  directory the link leads to.
+  `test/exec_bound_test.mdk` reads the rules for each kind of entry.
 - *The seventeenth profile.* The kernel stacks sixteen. A built program
   started inside sixteen runs inside them with no profile of its own
   (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The

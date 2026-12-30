@@ -23,12 +23,15 @@
    `absent.mdk` and `absent_made.mdk` are about a pattern whose directory is
    not there when the run starts. `reach.mdk` is built with `--no-confine` wherever another program
    starts it, so that it shows what that program's hold lets through.
+   `roots.mdk` is about which file or directory the kernel's rule is on for a
+   pattern with no stem, by what its own directory is: its test reads the
+   rules the run says it gave, and starts nothing else.
 
    Runs under `medaka test --native`: it spawns `medaka` and what it builds. -}
 
 import list.{sort}
 import path.{basename}
-import string.{lines, replaceAll, unlines}
+import string.{contains, lines, replaceAll, stripPrefix, unlines}
 import test.{Expectation, expectEach, expectEqual, fail, pass}
 import test_process.{
   boundedVerb, boundedVerbSeconds, expectSpawnFails, makeSymlink, medakaBin,
@@ -1296,6 +1299,88 @@ test "a read pattern whose directory is not there at the start has no rule, and 
                 ])),
       ),
     ]
+    _ => pass
+
+-- The tree `roots.mdk` is started in: for each letter a directory that
+-- holds one kind of entry, and beside them the places the links lead to.
+rootsTree : String -> <FileWrite, FileLink> Result String Unit
+rootsTree dir = do
+  each
+    (d => makeDir "\{dir}/\{d}")
+    [
+      "a", "b", "c", "d", "e", "e/dir", "f", "g", "h", "i", "j", "t1", "t2",
+      "t3", "t4", "t5", "t6"
+    ]
+  each
+    (f => writeFile "\{dir}/\{f}" "kept\n")
+    [
+      "a/plain", "t1/target.txt", "t2/target.txt", "t3/target.txt", "t5/f.txt",
+      "t6/target.txt"
+    ]
+  each
+    ((target, link) => makeSymlink target "\{dir}/\{link}")
+    [
+      ("../t1/target.txt", "b/link"),
+      ("../t2/target.txt", "c/dotted"),
+      ("../t3/target.txt", "d/slashed"),
+      ("../t4", "f/dirlink"),
+      ("../nowhere", "h/dangling"),
+      ("../t5", "i/plink"),
+      ("../t6/target.txt", "j/target.txt"),
+    ]
+
+-- The rules under the tree that `roots.mdk` gives the kernel, in order.
+-- A file the pattern names itself is the directory that holds it, as an
+-- exact element is: `a`, and `t5` through the link `i/plink`.  A link to a
+-- file is the file it leads to and nothing beside it, however the link is
+-- spelled, and when it has the name of its target: `t1`, `t2`, `t3`, `t6`.
+-- A directory is itself (`e/dir`, and `t4` through a link), a name with
+-- nothing there is the directory that will hold it (`g`), and a link that
+-- leads nowhere has no rule (`h`).
+rootsRules : List String
+rootsRules = [
+  "read list at DIR/a",
+  "read list at DIR/e/dir",
+  "read list at DIR/g",
+  "read list at DIR/t4",
+  "read list at DIR/t5",
+  "read at DIR/t1/target.txt",
+  "read at DIR/t2/target.txt",
+  "read at DIR/t3/target.txt",
+  "read at DIR/t6/target.txt",
+  "list write remove make at DIR/a",
+  "list write remove make at DIR/e/dir",
+  "list write remove make at DIR/g",
+  "list write remove make at DIR/t4",
+  "list write remove make at DIR/t5",
+  "write at DIR/t1/target.txt",
+  "write at DIR/t2/target.txt",
+  "write at DIR/t3/target.txt",
+  "write at DIR/t6/target.txt",
+]
+
+-- The rules a run said it gave the kernel for a place under its tree.
+rulesUnderTree : String -> List String
+rulesUnderTree said =
+  sort
+    (filterMap
+      (stripPrefix "medaka: rule: ")
+      (filter (contains " at DIR/") (lines said)))
+
+test "a pattern whose own directory is a file is ruled on the directory that holds it only where the pattern admits the file by its name" =
+  match boundedVerb "uname" ["-s"]
+    Ok (0, "Linux\n", _) => withScratchDir (dir =>
+      let ready = do
+        rootsTree dir
+        build "roots" "\{dir}/program"
+      match ready
+        Err e => fail e
+        Ok _ =>
+          let set = ["MEDAKA_CONFINE=require", "MEDAKA_CONFINE_RULES=1"]
+          match saidIn dir "env" (set ++ ["\{dir}/program"])
+            Ok (0, said) => expectEqual (sort rootsRules) (rulesUnderTree said)
+            Ok (code, said) => fail "exit \{code}: \{said}"
+            Err e => fail e)
     _ => pass
 
 -- Starts `cat here` in the program's own directory, once by `run` and once by
