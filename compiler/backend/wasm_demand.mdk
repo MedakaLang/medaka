@@ -3061,7 +3061,7 @@ plannedJs imp =
   let params = filterList (/= "") (map jsWireParam imp.params)
   PlannedImport {
     namespace = "jsffi",
-    field = "\{imp.jsName}:\{joinWith "," imp.params}->\{imp.result}",
+    field = jsImportField imp,
     watSymbol = WN.wasmName (WN.WJSImport imp.medakaName),
     signature = joinWith "" params ++ jsWireResult imp.result,
     parameterCount = listLen params,
@@ -3074,11 +3074,21 @@ wireSignature params result =
       Some r => " (result \{r})"
       None => "")
 
+-- `<jsName>:<P1>,...,<Pn>-><R>`, each head as declared.
+export
+jsImportField : JsImport -> String
+jsImportField imp = "\{imp.jsName}:\{joinWith "," imp.params}->\{imp.result}"
+
+-- the signature the host function [key] is imported with, or `None` for no such function
 export
 hostImportSigOf : String -> Option String
 hostImportSigOf key =
   map ((params, result) => wireSignature params result) (hostImportAbiOf key)
 
+-- `mdk_exit` does not return, so its call is followed by `unreachable`.  A clock is read
+-- in seconds and a sleep given in milliseconds.  Wasm has no trigonometric, exponential
+-- or power instruction, so those Float functions are the host's `Math.*`; a last-digit
+-- difference from libm is a row of `test/engine_divergence.txt`.
 hostImportAbiOf : String -> Option (List String, Option String)
 hostImportAbiOf "mdk_write_byte" = Some (["i32"], None)
 hostImportAbiOf "mdk_write_words" =
@@ -3161,14 +3171,6 @@ hostImportAbiOf "mdk_file_bound_exit" = Some ([], None)
 hostImportAbiOf _ = None
 
 export
-unaryF64Sig : String
-unaryF64Sig = " (param f64) (result f64)"
-
-export
-binaryF64Sig : String
-binaryF64Sig = " (param f64) (param f64) (result f64)"
-
-export
 jsWireParam : String -> String
 jsWireParam "Unit" = ""
 jsWireParam head = " (param \{jsWireTy head})"
@@ -3181,6 +3183,8 @@ jsWireResult "Unit" = ""
 jsWireResult "String" = ""
 jsWireResult head = " (result \{jsWireTy head})"
 
+-- the wasm type a head crosses as
+export
 jsWireTy : String -> String
 jsWireTy "Int" = "i64"
 jsWireTy "U64" = "i64"

@@ -11,9 +11,15 @@ import backend.runtime_layout.{
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_demand.{
-  WasmDemandPlan, PlannedImport, HelperManifest(..), helperManifest,
-  helperOrder, hasWasmHelper, jsWireParam, jsWireResult, unaryF64Sig,
-  binaryF64Sig
+  WasmDemandPlan,
+  PlannedImport,
+  HelperManifest(..),
+  helperManifest,
+  helperOrder,
+  hasWasmHelper,
+  jsWireParam,
+  jsWireResult,
+  jsWireTy,
 }
 import backend.wasm_demand.{JsImport(..)}
 import backend.wasm_closures.{
@@ -1813,100 +1819,6 @@ charClassRuntimeLines = [
   "      (else (local.get $c))))"
 ]
 
--- the host key of the function that writes one byte to standard error
-export
-stderrByteKey : String
-stderrByteKey = "mdk_write_err_byte"
-
--- the signature each host binds a key with, written after the function's name,
--- or `None` for a key it does not bind
---
--- `mdk_exit` flushes and exits, so its call site is followed by `unreachable`.
--- The clock reads are seconds as f64 and the sleep milliseconds as i64 (design
--- WA-1); a host binds a non-positive sleep to a no-op.  WasmGC has no libm, so
--- the transcendentals and pow/atan2/hypot (the `unaryF64Sig` and `binaryF64Sig`
--- rows) are host imports backed by JS `Math.*`: byte-identical to C libm on the
--- values the fixtures exercise, with any printed sub-ULP divergence ledgered as
--- native:libm-vs-jsmath-ulp (test/engine_divergence.txt).  The IEEE-exact ops
--- (sqrt/floor/ceil/trunc/round) and floatRem lower to f64 opcodes, $mdk_round
--- and $mdk_float_rem, not host imports.
-export
-hostImportSigOf : String -> Option String
-hostImportSigOf "mdk_exit" = Some " (param i32)"
-hostImportSigOf "mdk_wall_time_sec" = Some " (result f64)"
-hostImportSigOf "mdk_monotonic_sec" = Some " (result f64)"
-hostImportSigOf "mdk_sleep_ms" = Some " (param i64)"
-hostImportSigOf "mdk_fetch_text" = Some " (result i32)"
-hostImportSigOf "mdk_cbrt" = Some unaryF64Sig
-hostImportSigOf "mdk_exp" = Some unaryF64Sig
-hostImportSigOf "mdk_log" = Some unaryF64Sig
-hostImportSigOf "mdk_log2" = Some unaryF64Sig
-hostImportSigOf "mdk_log10" = Some unaryF64Sig
-hostImportSigOf "mdk_sin" = Some unaryF64Sig
-hostImportSigOf "mdk_cos" = Some unaryF64Sig
-hostImportSigOf "mdk_tan" = Some unaryF64Sig
-hostImportSigOf "mdk_asin" = Some unaryF64Sig
-hostImportSigOf "mdk_acos" = Some unaryF64Sig
-hostImportSigOf "mdk_atan" = Some unaryF64Sig
-hostImportSigOf "mdk_sinh" = Some unaryF64Sig
-hostImportSigOf "mdk_cosh" = Some unaryF64Sig
-hostImportSigOf "mdk_tanh" = Some unaryF64Sig
-hostImportSigOf "mdk_pow" = Some binaryF64Sig
-hostImportSigOf "mdk_atan2" = Some binaryF64Sig
-hostImportSigOf "mdk_hypot" = Some binaryF64Sig
-hostImportSigOf "mdk_path_reset" = Some ""
-hostImportSigOf "mdk_path_push" = Some " (param i32)"
-hostImportSigOf "mdk_read_file" = Some " (result i32)"
-hostImportSigOf "mdk_file_exists" = Some " (result i32)"
-hostImportSigOf "mdk_path_entry_exists" = Some " (result i32)"
-hostImportSigOf "mdk_get_env" = Some " (result i32)"
-hostImportSigOf "mdk_read_line" = Some " (result i32)"
-hostImportSigOf "mdk_read_all" = Some ""
-hostImportSigOf "mdk_read_exactly" = Some " (param i64) (result i32)"
-hostImportSigOf "mdk_os_entropy" = Some " (param i64) (result i32)"
-hostImportSigOf "mdk_rng_seed" = Some " (result i64)"
-hostImportSigOf "mdk_executable_path" = Some " (result i32)"
-hostImportSigOf "mdk_args_count" = Some " (result i32)"
-hostImportSigOf "mdk_arg_len" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_arg_byte" = Some " (param i32) (param i32) (result i32)"
-hostImportSigOf "mdk_result_len" = Some " (result i32)"
-hostImportSigOf "mdk_result_word" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_write_file_reset" = Some ""
-hostImportSigOf "mdk_write_file_push" = Some " (param i32)"
-hostImportSigOf "mdk_write_file_commit" = Some " (result i32)"
-hostImportSigOf "mdk_float_fixed" = Some " (param i32) (param f64) (result i32)"
-hostImportSigOf "mdk_float_fixed_byte" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_float_sig" = Some " (param i32) (param f64) (result i32)"
-hostImportSigOf "mdk_float_sig_byte" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_str_to_float" = Some " (result f64)"
-hostImportSigOf "mdk_str_to_float_ok" = Some " (result i32)"
-hostImportSigOf "mdk_grant_reset" = Some ""
-hostImportSigOf "mdk_grant_push" = Some " (param i32)"
-hostImportSigOf "mdk_canonicalize_path" = Some " (result i32)"
-hostImportSigOf "mdk_write_file" = Some " (result i32)"
-hostImportSigOf "mdk_append_file" = Some " (result i32)"
-hostImportSigOf "mdk_create_private_entry" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_make_dir" = Some " (result i32)"
-hostImportSigOf "mdk_remove_file" = Some " (result i32)"
-hostImportSigOf "mdk_remove_dir" = Some " (result i32)"
-hostImportSigOf "mdk_fsync" = Some " (result i32)"
-hostImportSigOf "mdk_file_mode" = Some " (result i32)"
-hostImportSigOf "mdk_write_file_mode" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_is_symlink" = Some " (result i32)"
-hostImportSigOf "mdk_set_file_mode" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_make_temp_dir" = Some " (result i32)"
-hostImportSigOf "mdk_read_link" = Some " (result i32)"
-hostImportSigOf "mdk_create_symlink" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_set_modified_time" = Some " (param f64) (result i32)"
-hostImportSigOf "mdk_rename" = Some " (param i32) (result i32)"
-hostImportSigOf "mdk_list_dir" = Some " (result i32)"
-hostImportSigOf "mdk_stat_file" = Some " (result i32)"
-hostImportSigOf "mdk_stat_field" = Some " (param i32) (result f64)"
-hostImportSigOf "mdk_file_bound_enter" =
-  Some " (param i32) (param i32) (result i32)"
-hostImportSigOf "mdk_file_bound_exit" = Some ""
-hostImportSigOf _ = None
-
 floatStrLines : WatCall -> List String
 floatStrLines callW = [
   "  ;; stringToFloat : $str -> Option Float (ref eq).",
@@ -2266,18 +2178,6 @@ jsffiImportId name = WN.wasmName (WN.WJSImport name)
 export
 jsffiWrapperId : String -> String
 jsffiWrapperId name = WN.wasmName (WN.WJSWrapper name)
-
--- `<jsName>:<P1>,...,<Pn>-><R>`, each head as declared.
-export
-jsImportField : JsImport -> String
-jsImportField imp = "\{imp.jsName}:\{joinWith "," imp.params}->\{imp.result}"
-
-jsWireTy : String -> String
-jsWireTy "Int" = "i64"
-jsWireTy "U64" = "i64"
-jsWireTy "I64" = "i64"
-jsWireTy "Float" = "f64"
-jsWireTy _ = "i32"
 
 isChannelHead : String -> Bool
 isChannelHead head = head == "String" || head == "Array"
