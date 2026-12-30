@@ -57,6 +57,7 @@ evaluateDuplicateBody _ files = dupJoin (flatMap occsOfFile files)
 
 occsOfFile : (String, Summary) -> List (String, Int, String, String)
 occsOfFile (path, DupOccs occs) = map (withPath path) occs
+occsOfFile (_, TwinFuns _ _) = []
 
 withPath : String -> (Int, String, String) -> (String, Int, String, String)
 withPath path (line, name, key) = (path, line, name, key)

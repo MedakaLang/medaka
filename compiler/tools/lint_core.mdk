@@ -401,7 +401,31 @@ public export data RuleCheck =
 -- store; the decoder is not checked, so a missing decode arm makes every shard
 -- holding that summary a miss.  `lint_test.mdk` round-trips every kind.
 public export data Summary =
-  DupOccs (List (Int, String, String))
+  | DupOccs (List (Int, String, String))
+  | TwinFuns String (List TwinFun)
+  deriving (Eq, Debug)
+
+-- One top-level function as `tools/lint_twin.mdk` compares it: `tfShape` is its
+-- clauses with each local name replaced by a number and each function it names by a
+-- blank, `tfLocals` the local names and `tfCalls` the functions, both in the order
+-- the shape meets them.  `tfCost` counts the shape's nodes, and `tfPlain` says that
+-- every body is data or a text with names put in, which two functions may share by
+-- chance.  A `TwinFuns` summary holds them with the file's canonical path.
+public export data TwinFun = TwinFun {
+  tfName : String,
+  tfLine : Int,
+  tfShape : String,
+  tfLocals : String,
+  tfCalls : List TwinCall,
+  tfCost : Int,
+  tfPlain : Bool,
+  tfExported : Bool,
+} deriving (Eq, Debug)
+
+-- A function a body names: one of its own file, or an import's module and name.
+public export data TwinCall =
+  | CallsOwn String
+  | CallsImport String String
   deriving (Eq, Debug)
 
 -- A registered PROJECT rule: a relation between files, such as a body repeated

@@ -554,7 +554,7 @@ inlang-compiler-cli-test-support:
 ## directory and the flag combinations do. compiler/tools/lint_cli_test.mdk is
 ## outside every entry's import closure ([W-MODULE-BLIND]).
 inlang-tools-lint-parts-tests:
-	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_cli_test.mdk
+	./medaka test compiler/tools/lint_baseline_test.mdk compiler/tools/lint_scope_test.mdk compiler/tools/lint_hints_test.mdk compiler/tools/lint_pins_test.mdk compiler/tools/lint_calls_test.mdk compiler/tools/lint_recursion_test.mdk compiler/tools/lint_twin_test.mdk compiler/tools/lint_list_shape_test.mdk compiler/tools/lint_cli_test.mdk
 
 ## #2701 leg 3: compiler/tools/lint_test.mdk is outside every entry's
 ## import closure ([W-MODULE-BLIND]), so its renderer-parity property

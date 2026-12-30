@@ -58,6 +58,22 @@ ruleNameDuplicateBody : String
 ruleNameDuplicateBody = "rule-duplicate-body"
 
 export
+ruleNameRenamedTwin : String
+ruleNameRenamedTwin = "rule-renamed-twin"
+
+export
+ruleNameListRecursion : String
+ruleNameListRecursion = "rule-list-recursion"
+
+export
+ruleNameTupleResult : String
+ruleNameTupleResult = "rule-tuple-result"
+
+export
+ruleNameAdjacentBools : String
+ruleNameAdjacentBools = "rule-adjacent-bools"
+
+export
 ruleNameBindThenDestructure : String
 ruleNameBindThenDestructure = "rule-bind-then-destructure"
 
