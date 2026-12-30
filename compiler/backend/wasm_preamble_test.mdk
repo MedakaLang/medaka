@@ -20,9 +20,8 @@ import backend.wasm_demand.{
   helperManifest,
   helperOrder,
 }
-import backend.wasm_preamble.{
-  declarePlannedHelpers, plannedHelperBlock, jsffiWrapperLines
-}
+import backend.wasm_preamble.{declarePlannedHelpers, plannedHelperBlock}
+import backend.wasm_preamble_js.{jsffiWrapperLines}
 import backend.wasm_text_coverage.{namedUses}
 import backend.wasm_symbols.{
   SymbolDefect(..),

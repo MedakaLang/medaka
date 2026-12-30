@@ -14,7 +14,7 @@ import support.ordmap.{omLookup}
 import support.util.{allList, contains, listLen, lookupAssoc, setRefName}
 import backend.emit_support.{forEachU}
 import backend.wasm_symbols.{WasmShape(..), checkRef}
-import backend.wasm_preamble.{
+import backend.wasm_preamble_js.{
   jsCrossableHead, jsffiWrapperId, jsffiWrapperLines
 }
 import backend.wasm_emit_lines.{indent}
