@@ -1,0 +1,364 @@
+-- Heap cells of constructors, records and tuples: allocating one, reading and
+-- storing its fields, the cell-less `Option` words, and reading the discriminant a
+-- switch tests.
+
+import backend.llvm_emit_calls.{rtLine, i64Ops, symRef}
+import backend.llvm_emit_ctors.{cellTag}
+import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
+import backend.llvm_emit_state.{gapU, Emit}
+import backend.llvm_emit_text.{withProgramScope, freshLocal, freshReg, emit}
+import backend.llvm_emit_types.{LTy(..), DiscRep(..)}
+import backend.runtime_layout.{optionNoneWord, optionWordStep}
+import backend.trmc_analysis.{lengthS}
+
+-- load the header word (field 0, offset 0 — the closure arity) of a boxed cell.
+export
+loadHeader : Emit -> String -> String
+loadHeader e ptrWord =
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
+  let f = freshReg e
+  emit e "  \{f} = load i64, ptr \{p}"
+  f
+
+-- allocate a constructor cell {tag, field…}; the field words are already emitted.
+-- Result is the cell pointer as an i64 word, typed LTCon.  A NULLARY constructor
+-- (RUNTIME-DESIGN §8.1 / §8.4 decision 1: nullary ctors are immediate/free) does
+-- NOT allocate — it is the IMMEDIATE word `(cellTag<<1)|1`, carrying the SAME
+-- composite (typeId, ordinal) tag a boxed cell would store in its header, untaggable
+-- by `ashr 1`.  This generalises the existing Bool immediate (emitVar True→"3"/
+-- False→"1") to every nullary ctor.  The constant operand emits no instructions; a
+-- `match` recovers the tag via `loadDiscriminant` (low-bit branch), so construction
+-- and the match-head test agree on `cellTag` whether the value is immediate or boxed.
+export
+emitCtorAlloc : Emit -> String -> List String -> (String, LTy)
+emitCtorAlloc _ "None" [] = (noneWord, LTCon)
+emitCtorAlloc e "Some" [x] = (emitSomeWord e x, LTCon)
+emitCtorAlloc e name [] = (intToString (cellTag e name * 2 + 1), LTCon)
+emitCtorAlloc e name fields =
+  let arity = lengthS fields
+  let p = freshReg e
+  emit
+    e
+    (rtLine
+      e
+      p
+      "ptr"
+      "mdk_alloc_fields"
+      (i64Ops [intToString (8 * (arity + 1))]))
+  emit e "  store i64 \{intToString (cellTag e name)}, ptr \{p}"
+  storeFields e p fields 0
+  let w = freshReg e
+  emit e "  \{w} = ptrtoint ptr \{p} to i64"
+  (w, LTCon)
+
+-- An `Option` has no cell: its words are those `optionNoneWord` in
+-- backend/runtime_layout.mdk describes, which `mdk_some`/`mdk_none`
+-- (runtime/medaka_rt.c) and the VM (runtime/vm/constructor.c) build too.
+-- compiler/RUNTIME-DESIGN.md §8.8 states the rule.  A word does not say whether
+-- it is an `Option`, so every test and read below is one the scrutinee's static
+-- type has already licensed.
+noneWord : String
+noneWord = intToString optionNoneWord
+
+-- an i1 register: is `w` the `None` word or a `Some` of one?
+emitIsOptionWord : Emit -> String -> String
+emitIsOptionWord e w =
+  let t = freshReg e
+  emit e "  \{t} = and i64 \{w}, \{intToString (optionWordStep - 1)}"
+  let c = freshReg e
+  emit e "  \{c} = icmp eq i64 \{t}, \{noneWord}"
+  c
+
+emitSomeWord : Emit -> String -> String
+emitSomeWord e x = match stringToInt x
+  Some _ => staticSomeWord x
+  None => emitSomeWordOf e x
+
+emitSomeWordOf : Emit -> String -> String
+emitSomeWordOf e x =
+  let c = emitIsOptionWord e x
+  let y = freshReg e
+  emit e "  \{y} = add i64 \{x}, \{intToString optionWordStep}"
+  let r = freshReg e
+  emit e "  \{r} = select i1 \{c}, i64 \{y}, i64 \{x}"
+  r
+
+-- the payload of a word known to be a `Some`.
+emitSomePayload : Emit -> String -> String
+emitSomePayload e w =
+  let c = emitIsOptionWord e w
+  let y = freshReg e
+  emit e "  \{y} = add i64 \{w}, \{intToString (0 - optionWordStep)}"
+  let r = freshReg e
+  emit e "  \{r} = select i1 \{c}, i64 \{y}, i64 \{w}"
+  r
+
+-- `Some` of a word known when the program is compiled.
+export
+staticSomeWord : String -> String
+staticSomeWord w = match stringToInt w
+  Some n =>
+    if n % optionWordStep == optionNoneWord then
+      intToString (n + optionWordStep)
+    else
+      w
+  None => w
+
+-- the fields of a value the test just proved to be constructor `c`.
+export
+ctorFieldWords : Emit -> String -> String -> Int -> List String
+ctorFieldWords e "Some" w 1 = [emitSomePayload e w]
+ctorFieldWords e _ w a = loadFields e w a 0
+
+-- field [i] of a value of constructor [owner], "" for a tuple.  A `Some` has no
+-- cell to load from (compiler/RUNTIME-DESIGN.md §8.8).
+export
+fieldWord : Emit -> String -> String -> Int -> String
+fieldWord e "Some" w _ = emitSomePayload e w
+fieldWord e _ w i = loadField e w i
+
+-- store each field at offset 8*(i+1) (field 0 follows the one-word header).
+export
+storeFields : Emit -> String -> List String -> Int -> Unit
+storeFields e p fields0 i0 = go fields0 i0
+  where
+    go [] _ = ()
+    go (f :: rest) i =
+      let fp = freshReg e
+      emit
+        e
+        "  \{fp} = getelementptr i8, ptr \{p}, i64 \{intToString (8 * (i + 1))}"
+      emit e "  store i64 \{f}, ptr \{fp}"
+      go rest (i + 1)
+
+-- load a cell's tag (header word at offset 0) given the cell's pointer word.
+export
+loadTag : Emit -> String -> String
+loadTag e ptrWord =
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
+  let t = freshReg e
+  emit e "  \{t} = load i64, ptr \{p}"
+  t
+
+-- the DISCRIMINANT word a constructor `match` head (and arg-tag dispatch) tests.
+-- A value of an ADT type is EITHER an immediate nullary ctor (low bit 1 — its
+-- composite (typeId, ordinal) tag rides the payload, recovered by `ashr 1`) OR a
+-- boxed pointer to a cell whose header word IS that same composite tag (low bit 0 —
+-- `loadTag` it).  A type that mixes the two (e.g. Option = None immediate + Some
+-- boxed) means a single scrutinee can be either, so branch on the low bit BEFORE
+-- choosing — an immediate must NEVER be dereferenced (`loadTag` on an odd word
+-- inttoptr's to a misaligned address and segfaults).  Both arms phi to ONE tag word
+-- equal to the `cellTag` the alloc site stamps, so emitConChain/emitTagMatch compare
+-- against `cellTag` UNCHANGED: immediate and boxed reps are tag-comparable by
+-- construction (RUNTIME-DESIGN §8.1).  loadTag stays the raw boxed-cell load — used
+-- directly only where the value is known boxed (array length header).
+export
+loadDiscriminant : Emit -> String -> String
+loadDiscriminant e word =
+  let n = intToString (freshLocal e)
+  let imm = "discimm" ++ n
+  let box = "discbox" ++ n
+  let cont = "disccont" ++ n
+  let lb = freshReg e
+  emit e "  \{lb} = and i64 \{word}, 1"
+  let isImm = freshReg e
+  emit e "  \{isImm} = icmp eq i64 \{lb}, 1"
+  emit e "  br i1 \{isImm}, label %\{imm}, label %\{box}"
+  emit e (imm ++ ":")
+  let iv = freshReg e
+  emit e "  \{iv} = ashr i64 \{word}, 1"
+  emit e ("  br label %" ++ cont)
+  emit e (box ++ ":")
+  let bv = loadTag e word
+  emit e ("  br label %" ++ cont)
+  emit e (cont ++ ":")
+  let d = freshReg e
+  emit e "  \{d} = phi i64 [ \{iv}, %\{imm} ], [ \{bv}, %\{box} ]"
+  d
+
+-- the cell a guarded boxed load reads INSTEAD of a word that is not a cell
+-- pointer, so the load is total without a branch (`loadTagGuarded`).  Its one
+-- word holds -1, which no `cellTag` can return — `typeId * ctorTagShift +
+-- ordinal` and `reservedTag` are non-negative by construction, True/False are
+-- 1/0, and the three sentinel headers ("$tuple"/"$ref"/"$closure") are djb2
+-- hashes of short strings — so the loaded "tag" matches no constructor and every
+-- test on it falls through to the switch default.
+discNoneCell : String
+discNoneCell = "mdk_disc_none"
+
+-- define that cell, once per emitted module.  It goes through `emitGlobal` (a
+-- `; mdk-module`-MARKED top-level entity) rather than the preamble, because the
+-- preamble is copied into EVERY ThinLTO partition and a definition copied that
+-- way redefines itself (test/lib/pcg_partition.sh).  `program` scope is the one
+-- every whole-program entity already uses; `private` keeps it local, so the two
+-- halves of a `--emit-prelude-obj` build can each carry their own.
+export
+emitDiscNoneCell : Emit -> Unit
+emitDiscNoneCell e = withProgramScope e (_ =>
+  registerGlobal e False discNoneCell "i64"
+  emitGlobal e "@\{discNoneCell} = private unnamed_addr constant i64 -1")
+
+-- the boxed half of `loadDiscriminant`, made TOTAL without a branch: read the
+-- header of `word` when `word` really is a cell pointer (low bit 0), and of
+-- `discNoneCell` when it is not.  `select` on the POINTER (not on the loaded
+-- value) is what keeps the load from ever dereferencing an immediate, which
+-- `inttoptr`s to a misaligned address and segfaults.  Branchless on purpose: the
+-- guard must not add a value-dependent branch to code that is timing-sensitive.
+loadTagGuarded : Emit -> String -> String
+loadTagGuarded e word =
+  let lb = freshReg e
+  emit e "  \{lb} = and i64 \{word}, 1"
+  let isBox = freshReg e
+  emit e "  \{isBox} = icmp eq i64 \{lb}, 0"
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{word} to ptr"
+  let sp = freshReg e
+  let none = symRef e discNoneCell
+  emit e "  \{sp} = select i1 \{isBox}, ptr \{p}, ptr @\{none}"
+  let t = freshReg e
+  emit e "  \{t} = load i64, ptr \{sp}"
+  t
+
+-- load field `idx` (offset 8*(idx+1)) of a cell given its pointer word.
+export
+loadField : Emit -> String -> Int -> String
+loadField e ptrWord idx =
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
+  let fp = freshReg e
+  emit
+    e
+    "  \{fp} = getelementptr i8, ptr \{p}, i64 \{intToString (8 * (idx + 1))}"
+  let f = freshReg e
+  emit e "  \{f} = load i64, ptr \{fp}"
+  f
+
+-- load the first `a` fields of a cell as a list of operand words.
+loadFields : Emit -> String -> Int -> Int -> List String
+loadFields e foc a i0 = go i0
+  where
+    go i
+      | i >= a = []
+      | otherwise =
+        let f = loadField e foc i
+        f :: go (i + 1)
+
+-- HUnit is irrefutable (Unit has exactly one inhabitant): no discriminant test
+-- needed.  Drop the focus occurrence and descend into the single branch body.
+-- This closes gap #12 (the 6 Arbitrary impls in core.mdk and any user f()=…).
+
+-- gap-TOLERANT terminator (bootstrap): a switch head the spike cannot lower
+-- records the gap, then — when recording is ON — still TERMINATES the current block
+-- (store "0" placeholder, branch to the decision end) so the module stays
+-- structurally valid LLVM even though the function is dead code.  With recording
+-- OFF the `gapU` panics first, exactly as before.  The harness byte-diff catches
+-- any switch the program actually REACHES (its output would diverge).
+-- Note: HUnit is now handled before reaching here (irrefutable — no test needed).
+export
+gapSwitchHead : Emit -> String -> String -> Unit
+gapSwitchHead e slot endL =
+  gapU
+    e
+    "unsupported switch head (constructor / list / tuple / int-literal / unit heads only)"
+  emit e ("  store i64 0, ptr " ++ slot)
+  emit e ("  br label %" ++ endL)
+
+-- RepTwoSplit's discriminant: the full composite tag, materialised WITHOUT a
+-- branch.  The nullary constructor `imm` occupies exactly ONE word — its
+-- immediate encoding `cellTag * 2 + 1` — so testing for it is one compare against
+-- that constant, no shift and no load.  Everything else routes through the
+-- guarded header load, which answers the boxed constructor's own `cellTag` for a
+-- real cell of this type, some OTHER type's (globally unique) composite tag for a
+-- cell of another type, and `discNoneCell`'s non-tag for a word that is neither.
+-- So a value that is not of this type matches NEITHER constructor, and the switch
+-- falls to its default.
+twoSplitDisc : Emit -> String -> String -> String
+twoSplitDisc e imm word =
+  let isImm = freshReg e
+  let immWord = intToString (cellTag e imm * 2 + 1)
+  emit e "  \{isImm} = icmp eq i64 \{word}, \{immWord}"
+  let boxed = loadTagGuarded e word
+  let d = freshReg e
+  emit
+    e
+    "  \{d} = select i1 \{isImm}, i64 \{intToString (cellTag e imm)}, i64 \{boxed}"
+  d
+
+-- emit the discriminant `rep` licenses for scrutinee word `word`, returning the
+-- register (or, under RepAllImm, the scrutinee word itself) a test compares
+-- against `discExpected`.  EVERY rep is total: a word that is not a value of the
+-- rep's own type yields a discriminant no constructor of that type answers to, so
+-- the switch falls through to its default rather than taking an arm.  That
+-- totality is the whole point — `ctorRepOfRoster`'s proof is derived from the
+-- constructor table, and a wrong roster answer must cost a missed optimisation,
+-- never a wrong arm or a wild load (`data DiscRep`).
+export
+discReg : Emit -> DiscRep -> String -> String
+-- every ctor is nullary ⇒ every value of the type is ONE immediate word, so the
+-- word IS the discriminant: no instruction at all, and a boxed pointer (low bit
+-- 0) can equal no immediate constant (low bit 1).
+discReg _ RepAllImm word = word
+discReg e RepAllBox word = loadTagGuarded e word
+discReg e (RepTwoSplit imm) word = twoSplitDisc e imm word
+discReg e RepMixed word = loadDiscriminant e word
+discReg e RepOption word =
+  let c = freshReg e
+  emit e "  \{c} = icmp eq i64 \{word}, \{noneWord}"
+  let d = freshReg e
+  emit e "  \{d} = zext i1 \{c} to i64"
+  d
+
+-- the constant a `discReg` register is compared against to test for ctor `c` —
+-- the composite `cellTag` the alloc site stamps, except under RepAllImm where the
+-- register is the untouched scrutinee word and the constant is therefore `c`'s
+-- whole immediate encoding (the same `cellTag * 2 + 1` `emitCtorAlloc` emits).
+export
+discExpected : Emit -> DiscRep -> String -> String
+discExpected e RepAllImm c = intToString (cellTag e c * 2 + 1)
+discExpected _ RepOption c = if c == "None" then "1" else "0"
+discExpected e _ c = intToString (cellTag e c)
+
+-- The collector's write barrier (runtime/medaka_rt.c, `mdk_gc_generational`),
+-- written after a store of `word` into a cell this function did not allocate:
+-- the cell at `cell` came out of another cell or was passed in, so a collection
+-- may have marked it, and a partial collection traces a marked cell again only
+-- when told the cell changed. `setRef` and `arraySetUnsafe` are the two such
+-- stores. A function that fills a cell it allocated itself (a constructor, an
+-- array builder, a tail-construction hole, the closures of a recursive group)
+-- writes no barrier, however many allocations lie between: it holds the cell
+-- all the while, and the collector takes every cell a stack holds as changed.
+--
+-- One call and no test: the runtime's function looks at the word's tag and at
+-- the mode, and is inlined when the program is linked. A test written here
+-- would put a branch on a stored word into the IR of functions whose source
+-- has none (pds/test/constant_time_signing.sh counts them).
+export
+emitStoreBarrier : Emit -> String -> String -> Unit
+emitStoreBarrier e cell word =
+  emit e (rtLine e "" "void" "mdk_gc_wb_val" [("ptr", cell), ("i64", word)])
+
+-- the record's words by ordinal: the override when one targets it, else the base's.
+export
+buildUpdateWords : Emit ->
+  String ->
+  Int ->
+  List (Int, String) ->
+  Int ->
+  List String
+buildUpdateWords e bw n updates i0 = go i0
+  where
+    go i =
+      if i >= n then
+        []
+      else
+        let w = match lookupOrdinal i updates
+          Some newWord => newWord
+          None => loadField e bw i
+        w :: go (i + 1)
+
+lookupOrdinal : Int -> List (Int, String) -> Option String
+lookupOrdinal _ [] = None
+lookupOrdinal i ((o, w) :: rest) =
+  if o == i then Some w else lookupOrdinal i rest
