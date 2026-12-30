@@ -1158,7 +1158,7 @@ ieUniverse env = ImplUniverse env.ieScope env.ieConcrete env.ieHeadless
 -- `oblIfaceKeys`, which is TWO keys — the identity key AND the bare-spelling
 -- compatibility leg — so a bucket walk sees every row TWICE and, in the bare bucket,
 -- pairs impls of two DIFFERENT interfaces that merely share a spelling.  That
--- rebuilds #1438's false reject (the one `cohSameIface` was added to fix) inside the
+-- rebuilds #1438's false reject (the one `ieRowIfaceMatches` was added to fix) inside the
 -- new substrate, and double-reports every pair besides.  The collapse is asserted
 -- live by this block's own doctests — the bare bucket reads 2, deliberately.  Only
 -- `ieRows` is keyless, and only a keyless population can be scanned pairwise.
@@ -2883,7 +2883,7 @@ headTabOf hd = map dispHeadTab hd
 -- LOOKUP where a false HIT is silent wrongness (an impl of an unnameable declaration
 -- answering `True` — the #1664 defect) and a false MISS costs only the fall-through to
 -- the standalone.  It is the one standing comparator for IfaceRef-vs-IfaceRef identity in
--- this family (`ieIfaceHeadRows`, `cohSameIface`).
+-- this family (`ieIfaceHeadRows`, `ieRowAdmittedBy`).
 ieRowAdmittedBy : IfaceRef -> Option (List IfaceRef) -> Bool
 ieRowAdmittedBy _ None = True
 ieRowAdmittedBy ir (Some ifaces) = anyList (ieRowIfaceMatches ir) ifaces

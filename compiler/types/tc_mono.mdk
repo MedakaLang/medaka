@@ -2,7 +2,7 @@
 -- graph-run counter: head inspection, variable ids (including the live tail ids of effect variables), substitution, one-way matching and overlap, the
 -- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`,
 -- `schemeAuthIds`), and the signature-slot and obligation-argument readings of a `Mono`
--- (`unrigidSig`, `abstractSlotIds`, `declaredOblArgOk`, `oblArgKey`).
+-- (`unrigidSig`, `sigTvarIds`, `declaredOblArgOk`, `oblArgKey`).
 --
 -- Spec: HM-CORE section 2 (owed, #2555); DICT section 3 (specificity is matching).
 --
