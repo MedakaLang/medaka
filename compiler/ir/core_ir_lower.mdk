@@ -26,7 +26,7 @@ import frontend.ast.{
 -- impl's own `implOrigin`.
 import types.route_key.{
   implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, evSiteHeadIn,
-  evSiteScalarIn
+  evSiteScalarIn, MethodAnswer(..)
 }
 import ir.core_walk.{mapChildren}
 import ir.core_ir.{
@@ -73,9 +73,16 @@ composeVar = "$cf"
 
 -- ── expressions ────────────────────────────────────────────────────────────
 -- The published answer for a method occurrence, as the IR node carries it.
-cmethodOf : String -> (String, Int, Route, List Route, List Route) -> CExpr
-cmethodOf name (iface, arity, route, implRoutes, methodRoutes) =
-  CMethod name (MethodEvidence iface arity route implRoutes methodRoutes)
+cmethodOf : String -> MethodAnswer -> CExpr
+cmethodOf name m =
+  CMethod
+    name
+    (MethodEvidence
+      m.maIface
+      m.maArity
+      m.maRoute
+      m.maImplRoutes
+      m.maMethodRoutes)
 
 lower : ProgramFacts -> Expr -> CExpr
 -- A byte literal is its `U8` word: the same constant an in-range `(97 : U8)`

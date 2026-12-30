@@ -66,7 +66,8 @@ import frontend.ast.{
 -- The ONE route-word mint, shared with `types/typecheck.mdk` (the caller side of
 -- the seam) and `ir/core_ir_lower.mdk`.
 import types.route_key.{
-  implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, typeTagName
+  implRouteKeyWord, ifaceWordOf, evDictRoutesIn, evMethodRoutesIn, typeTagName,
+  MethodAnswer(..)
 }
 import types.dispatch_keys.{
   tupleHeadTag,
@@ -1753,12 +1754,9 @@ evalMethodAt : EvalEnv (Value e) ->
   List Route ->
   List Route ->
   <e> Value e
-evalMethodAtEv : EvalEnv (Value e) ->
-  String ->
-  (String, Int, Route, List Route, List Route) ->
-  <e> Value e
-evalMethodAtEv env name (iface, _, route, implRoutes, methodRoutes) =
-  evalMethodAt env name iface route implRoutes methodRoutes
+evalMethodAtEv : EvalEnv (Value e) -> String -> MethodAnswer -> <e> Value e
+evalMethodAtEv env name m =
+  evalMethodAt env name m.maIface m.maRoute m.maImplRoutes m.maMethodRoutes
 
 evalMethodAt env name iface route implRoutes methodRoutes =
   let lm = narrowToIface iface (lookupMethod env name)

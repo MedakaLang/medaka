@@ -8,19 +8,9 @@
 import frontend.route.{instanceRoute}
 import test.{expectEqual, expectAll}
 import types.route_key.{
-  evDictRoutesIn,
-  evIndexEntries,
-  evIndexOf,
-  evIndexSlotCount,
-  evMethodRoutesIn,
-  evSiteHeadIn,
-  evSiteLitIn,
-  evSiteRouteIn,
-  evSiteScalarIn,
-  evidenceLookup,
-  siteHeadResultIn,
-  siteLitResultIn,
-  siteRouteResultIn,
+  evDictRoutesIn, evIndexEntries, evIndexOf, evIndexSlotCount, evMethodRoutesIn,
+  evSiteHeadIn, evSiteLitIn, evSiteRouteIn, evSiteScalarIn, evidenceLookup,
+  siteHeadResultIn, siteLitResultIn, siteRouteResultIn, MethodAnswer(..)
 }
 import frontend.ast.{EvId(..), EvVal(..), EvEntry(..), Route(..), unminted}
 
@@ -160,7 +150,8 @@ test "an unminted record-head site answers no head" =
 
 test "a method occurrence answers the entry published under its id" =
   let idx = evIndexOf [EvEntry (EvId "m" 14) (EvMethod "Eq" 2 RNone [RNone] [])]
-  let (iface, arity, _, impls, meths) = evMethodRoutesIn idx (EvId "m" 14)
+  let MethodAnswer { maIface = iface, maArity = arity, maImplRoutes = impls, maMethodRoutes = meths } =
+    evMethodRoutesIn idx (EvId "m" 14)
   expectAll [
     expectEqual "Eq" iface,
     expectEqual 2 arity,

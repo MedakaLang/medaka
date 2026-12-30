@@ -1346,7 +1346,7 @@ extendPropParams env [] = env
 extendPropParams env ((PropParam x at _ ty) :: rest) =
   let mctx = mctxAtIfSome (Some at) env.teDyn.dcModule
   refuseBinderRow mctx ty
-  let (declared, _, _) = astTypeFreshTbl mctx ty
+  let declared = (astTypeFreshTbl mctx ty).ctMono
   recordHoverBinder env.teDyn.dcModule x (Some at) declared []
   extendPropParams (extendLocalVar env x (monoScheme declared)) rest
 

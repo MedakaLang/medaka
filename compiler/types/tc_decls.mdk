@@ -1033,8 +1033,24 @@ aliasesNamingAliases table =
 -- An annotation is a written type (EFFECTS-SEMANTICS §6.2), judged where it
 -- converts: its kind error is reported here, and what the judgement rejects
 -- converts as a variable (`recoveredScope`).
+-- A written type converted with fresh variables: the type, the variable each
+-- written name got, and its row variables and authority binders.
+public export data ConvertedTy = ConvertedTy {
+  ctMono : Mono,
+  ctVars : List (String, Mono),
+  ctSigVars : SigVars,
+}
+
+-- A signature as a scheme, with the variable each written name got and its row
+-- variables and authority binders.
+public export data SigScheme = SigScheme {
+  ssScheme : Scheme,
+  ssVars : List (String, Mono),
+  ssSigVars : SigVars,
+}
+
 export
-astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
+astTypeFreshTbl : ModuleCtx -> Ty -> ConvertedTy
 astTypeFreshTbl mctx ty =
   reportMixedVariables mctx [] None [ty]
   reportWrittenKinds mctx (kindScopeOf mctx) [] None [(Some KType, ty)]
@@ -1046,7 +1062,7 @@ astTypeFreshTbl mctx ty =
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) ->
   ModuleCtx ->
   Ty ->
-  (Mono, List (String, Mono), SigVars)
+  ConvertedTy
 freshTblWith written outer ty = atSignature
   outer
   ty
@@ -1059,7 +1075,7 @@ freshTblWith written outer ty = atSignature
     -- The type converts while its binders still carry what they write.
     let mono = fromAstTypeE mctx etbl scope converted
     each (wantBinderBound mctx) etbl.svAuths
-    (mono, tvs, etbl))
+    ConvertedTy { ctMono = mono, ctVars = tvs, ctSigVars = etbl })
 
 -- An annotation declares no variable: its binder is one inference solves, so a
 -- bound written on it is an obligation of the annotated expression, and the
@@ -1087,9 +1103,7 @@ headAnnotTy mctx ty = match tyAppSpine ty
   _ => writtenMono mctx ty
 
 writtenMono : ModuleCtx -> Ty -> Mono
-writtenMono mctx ty =
-  let (mono, _, _) = freshTblWith asWritten mctx ty
-  mono
+writtenMono mctx ty = (freshTblWith asWritten mctx ty).ctMono
 
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 asWritten _ tvs ty = (ty, tvs)
@@ -1102,9 +1116,7 @@ atSignature mctx ty body = body (mctxAtIfSome (firstTyLoc ty) mctx)
 -- a signature → a scheme quantifying its free tyvars
 export
 sigToScheme : ModuleCtx -> Ty -> Scheme
-sigToScheme mctx ty =
-  let (scheme, _, _) = sigToSchemeTvs mctx ty
-  scheme
+sigToScheme mctx ty = (sigToSchemeTvs mctx ty).ssScheme
 
 -- like sigToScheme but also returns the variables it built: the name→tyvar map,
 -- and the row variables and authority binders.  A `=>` context is part of the
@@ -1112,16 +1124,13 @@ sigToScheme mctx ty =
 -- it writes is the variable the signature's body writes.  The returned scheme
 -- carries those same ids, so a call-site instantiation's subst maps them.
 export
-sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvs : ModuleCtx -> Ty -> SigScheme
 sigToSchemeTvs mctx ty = sigToSchemeTvsIn mctx [] ty
 
 -- Interface methods contribute their enclosing declaration's kinds; qualified
 -- signatures additionally obtain kinds from their resolved predicates.
 export
-sigToSchemeTvsIn : ModuleCtx ->
-  List (String, List Kind) ->
-  Ty ->
-  (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> SigScheme
 sigToSchemeTvsIn outer scope ty = atSignature
   outer
   ty
@@ -1137,17 +1146,15 @@ sigToSchemeTvsIn outer scope ty = atSignature
     let body = fromAstTypeE mctx etbl quantified written
     let binders =
       IdMap.fromList (map (b => (authvarIdOf b, snd b)) etbl.svAuths)
-    (
+    let scheme =
       Forall
         (map (snd >> monoTyvarId) quantified)
         (map effvarIdOf etbl.svRows)
         (map authvarIdOf etbl.svAuths)
         (sourcesBeside force body binders ++ boundsOf (map snd etbl.svAuths))
         force
-        body,
-      tvs,
-      etbl,
-    ))
+        body
+    SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = etbl })
 
 -- An impl head elaborated as the declaration it is (EFFECTS-SEMANTICS §6):
 -- every name it writes is a variable of the instance, a type variable in the
@@ -2090,7 +2097,8 @@ methodSchemeRows mctx scope iface typarams xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx scope mty
+      let SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = sigVars } =
+        sigToSchemeTvsIn mctx scope mty
       let slots =
         methodPredicateSlotsOfType mctx mty tvs sigVars (schemeIds scheme)
       installMethodPredicateSlots mctx (methodSlotKey iface mname) slots
@@ -2200,8 +2208,7 @@ methodSchemesPure mctx scope xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      let (scheme, _, _) = sigToSchemeTvsIn mctx scope mty
-      (mname, scheme) :: go rest
+      (mname, (sigToSchemeTvsIn mctx scope mty).ssScheme) :: go rest
 
 -- Install the precomputed row slots through the historical first-write guard.  Empty
 -- method contexts remain absent, and the preserved Flat second row construction cannot

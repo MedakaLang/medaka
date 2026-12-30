@@ -139,13 +139,8 @@ import types.tc_decls_types.{
   reportMixedVariables, rowArgNamesIn, sigConstraintsOf
 }
 import types.tc_decls.{
-  declaredVarMonos,
-  implHeadScope,
-  methodSchemesPure,
-  sigToSchemeTvsIn,
-  signatureNames,
-  sigVarsForWith,
-  tyConNamesInTy,
+  declaredVarMonos, implHeadScope, methodSchemesPure, sigToSchemeTvsIn,
+  signatureNames, sigVarsForWith, tyConNamesInTy, SigScheme(..)
 }
 import types.tc_solve_givens.{
   givenAnswers,
@@ -2499,7 +2494,8 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
 -- from the same sigToSchemeTvs build of this method's type.
 -- The effect variables and authority binders are read off the same substitution.
 instantiateMethodBody mctx DefaultBody _ mty dscope =
-  let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
+  let SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = sigVars } =
+    sigToSchemeTvsIn mctx dscope mty
   let descriptor = instantiateMethodTracked mctx scheme
   -- The body is judged over this instance's variables as a declaration's own,
   -- so a binder's written bound is theirs to assume.

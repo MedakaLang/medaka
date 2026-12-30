@@ -122,12 +122,8 @@ import types.tc_unify.{
   wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
 }
 import types.tc_decls.{
-  astTypeFreshTbl,
-  declaredVarMonos,
-  sigVarsIn,
-  instantiateSigTracked,
-  sigToSchemeTvs,
-  headAnnotTy,
+  astTypeFreshTbl, declaredVarMonos, sigVarsIn, instantiateSigTracked,
+  sigToSchemeTvs, headAnnotTy, SigScheme(..), ConvertedTy(..)
 }
 import types.tc_solve.{
   determineKeeping,
@@ -3112,7 +3108,7 @@ inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty
   | isEmptyL (tyVarNames ty) =
     checkAnnotationRow env.teDyn.dcModule ty
-    let (annot, _, _) = astTypeFreshTbl env.teDyn.dcModule ty
+    let annot = (astTypeFreshTbl env.teDyn.dcModule ty).ctMono
     inferAscribed env e annot
     annot
   | otherwise = inferAnnotOverVars env e ty
@@ -3141,7 +3137,8 @@ inferAnnotOverVars env e ty =
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
   checkAnnotationRow mctx ty
-  let (annot, written, sigVars) = astTypeFreshTbl mctx ty
+  let ConvertedTy { ctMono = annot, ctVars = written, ctSigVars = sigVars } =
+    astTypeFreshTbl mctx ty
   let given = writtenPredicates mctx ty written sigVars
   let scope = openAnnotationScope mctx annot given
   inferAscribed env e annot
@@ -3884,7 +3881,8 @@ preunifySigsEx mctx xs0 = go xs0
 export
 contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 contractBinding mctx ty inferredForce =
-  let (declared, tvs, sigVars) = sigToSchemeTvs mctx ty
+  let SigScheme { ssScheme = declared, ssVars = tvs, ssSigVars = sigVars } =
+    sigToSchemeTvs mctx ty
   let slots = writtenPredicates mctx ty tvs sigVars
   let (Forall ids eids aids sources declaredForce declaredValue) = declared
   EnvBinding {
