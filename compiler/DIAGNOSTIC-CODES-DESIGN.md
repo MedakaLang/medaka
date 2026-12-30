@@ -679,7 +679,7 @@ A warning is a full diagnostic, so it gets a code the same way an error does:
 derived from the code's prefix (`codeKind`), so the code you author decides how
 every consumer classifies the diagnostic. A demoted error that keeps its `T-*` code
 reads as a type *error* to anything filtering the per-stage taxonomy. `diagKind`
-(`compiler/driver/diagnostics.mdk`) stops that from rendering incoherently — a
+(`compiler/driver/diagnostic_value.mdk`) stops that from rendering incoherently — a
 `SevWarning` diagnostic can never emit a per-stage kind — but it deliberately does
 **not** rewrite your code: inventing `W-FOO` from `T-FOO` would be the same
 derive-identity-from-spelling mistake in the other direction. Author a new `W-*`

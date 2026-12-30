@@ -15,7 +15,7 @@ workstream can grade ~60 fixtures reproducibly and rewrite the worst offenders.
 Scope note: this covers the **message payload and its rendering**, not the
 diagnostic *plumbing*. The envelope is already an ADT
 (`data Diag = Diag Severity String (Option Loc)` in
-`compiler/driver/diagnostics.mdk`); errors already **accumulate** rather than
+`compiler/driver/diagnostic_value.mdk`); errors already **accumulate** rather than
 raise (~110 push sites, ~21 in `compiler/types/typecheck.mdk`). What is
 stringly-typed and under-designed is the `String` message itself.
 
@@ -163,7 +163,7 @@ A complete Medaka diagnostic has five parts. Current support is marked
 
 1. **Precise location** — `file:L:C:` header, the echoed source line, and a
    caret under the offending column. **[have]** — rendered by `ppDiagCliSrc`
-   (`compiler/driver/diagnostics.mdk`); the caret and source-line echo already
+   (`compiler/driver/diag_text.mdk`); the caret and source-line echo already
    ship. *Gap:* some diagnostics still land on a **placeholder loc** (the pure
    `parse` path) or a downstream span rather than the root token — precision is
    uneven, not absent. Resolve errors with no node span render as
@@ -363,7 +363,7 @@ precedent (the `!=` → `/=` hint).
 ### Current JSON shape (verified)
 
 `medaka check --json <file>` emits (from `cjDiagnostic`/`cjAllToJson`,
-`compiler/driver/diagnostics.mdk`):
+`compiler/driver/diag_json.mdk`):
 
 ```json
 {"files":[{"file":"…/unbound.mdk","diagnostics":[
