@@ -93,17 +93,19 @@ import ir.unit_rows.{
   encodeUnitRows,
   renumberUnitRows,
 }
-import backend.llvm_emit.{
+import backend.llvm_emit_unit_facts.{
   UnitFacts,
   mergedUnitFacts,
   decodeUnitFacts,
-  emitUnit,
   encodeUnitFacts,
-  makeEmitInput,
   namedUnitFacts,
   restOfUnitFacts,
   unitFactsAmong,
   unitImplHeads,
+}
+import backend.llvm_emit.{
+  emitUnit,
+  makeEmitInput,
   withNoInlineFns,
   withProgramProfile,
   withSelfChecks,

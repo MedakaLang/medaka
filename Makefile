@@ -321,9 +321,9 @@ inlang-eval-eval-test:
 ## The LLVM runtime preamble (backend/llvm_preamble.mdk): each row renders as
 ## the declaration its parts describe, and the registry checks calls against it.
 ##
-## The unit-facts codec of llvm_emit.mdk round-trips every field.
+## The unit-facts codec of llvm_emit_unit_facts.mdk round-trips every field.
 inlang-backend-llvm-emit-tests:
-	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/trmc_emit_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk compiler/backend/llvm_emit_test.mdk
+	./medaka test compiler/backend/llvm_emit_orarm_test.mdk compiler/backend/llvm_emit_fastcc_test.mdk compiler/backend/llvm_emit_bytelit_test.mdk compiler/backend/llvm_preamble_test.mdk compiler/backend/trmc_analysis_test.mdk compiler/backend/trmc_emit_test.mdk compiler/backend/extern_catalog_test.mdk compiler/backend/impl_groups_test.mdk compiler/backend/llvm_emit_unit_facts_test.mdk compiler/backend/llvm_emit_test.mdk
 
 ## support/hooks.mdk has no importer until the first hooks consumer lands, so
 ## no entry's closure reaches it.

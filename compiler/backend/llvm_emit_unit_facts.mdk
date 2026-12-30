@@ -1,0 +1,372 @@
+-- What one unit tells the others about its definitions (`UnitFacts`), how the facts
+-- of several units merge or are cut down to the names one unit reads, and their
+-- stored form.
+
+import backend.llvm_emit_types.{LTy(..), FnSig(..), RawKind(..), RawWorker(..)}
+import backend.llvm_symbols.{CallConvention(..), LlvmParam(..), Prototype(..)}
+import ir.core_codec.{
+  Writer, Reader, encodeStream, decodeStream, refuse, wInt, wStr, wBool, wList,
+  wOpt, wEntry, rInt, rStr, rBool, rList, rOpt, rEntry
+}
+import ir.core_ir.{CImplEntry}
+import map as BM
+import support.ordmap.{
+  OrdMap, omLookup, omHasKey, omFromPairs, omMapValues, omEmpty, omKeys,
+  restrictedPairs
+}
+
+-- ── units ───────────────────────────────────────────────────────────────────
+-- A unit is one module emitted as an LLVM module of its own, as GHC compiles a
+-- module to its own object.  Its top-level defines and its globals have
+-- external linkage.  What another unit defines it reaches through that unit's
+-- facts (`UnitFacts`), which stand where the other unit's bindings would in
+-- every table a call or a read consults, and it declares each such symbol its
+-- text names (`declareForeign`).  The entry unit holds `@mdk_program_main`,
+-- which calls every unit's initialiser; every other unit is a library half.
+
+-- What a call of another unit's function reads of it: its physical arity, its
+-- parameter and result types, its raw worker, and whether it returns a
+-- closure that returns a Float.
+public export data ForeignFn = ForeignFn {
+  ffArity : Int,
+  ffSig : FnSig,
+  ffRaw : Option RawWorker,
+  ffFloatClosure : Bool,
+}
+
+-- What the units emitted so far tell the next: each function's `ForeignFn` and
+-- each value's initialiser type and stamp type by Core name, each exported
+-- symbol's prototype, each impl entry without its body, and the modules that
+-- have an initialiser, in the order they run.
+public export data UnitFacts = UnitFacts {
+  ufFunctions : OrdMap ForeignFn,
+  ufValues : OrdMap (LTy, Option LTy),
+  ufSymbols : OrdMap Prototype,
+  ufImpls : List CImplEntry,
+  ufInits : List String,
+}
+
+export
+noUnitFacts : UnitFacts
+noUnitFacts = UnitFacts {
+  ufFunctions = omEmpty,
+  ufValues = omEmpty,
+  ufSymbols = omEmpty,
+  ufImpls = [],
+  ufInits = [],
+}
+
+-- The facts of [units], which are in the order they were emitted in.  A name
+-- two of them hold takes the row of the later one.
+export
+mergedUnitFacts : List UnitFacts -> UnitFacts
+mergedUnitFacts units = UnitFacts {
+  ufFunctions = lastRows (map ((u : UnitFacts) => u.ufFunctions) units),
+  ufValues = lastRows (map ((u : UnitFacts) => u.ufValues) units),
+  ufSymbols = lastRows (map ((u : UnitFacts) => u.ufSymbols) units),
+  ufImpls = flatMap ((u : UnitFacts) => u.ufImpls) units,
+  ufInits = flatMap ((u : UnitFacts) => u.ufInits) units,
+}
+
+-- What [facts] tell of one name each, as text: each function and value whose
+-- Core name [owned] holds, by that name, and every symbol by its own.  A unit
+-- reads a function's or a value's row where its program names it, and a
+-- symbol's where its text declares it (`emitUnit`), so a unit's key holds
+-- these one by one (`tools.emit_units`); `restOfUnitFacts` is what is left.
+export
+namedUnitFacts : (String -> Bool) ->
+  UnitFacts ->
+  (List (String, String), List (String, String))
+namedUnitFacts owned facts =
+  let named =
+    filter
+      owned
+      (omKeys
+        (BM.union
+          (omMapValues (_ => ()) facts.ufFunctions)
+          (omMapValues (_ => ()) facts.ufValues)))
+  (
+    map
+      (name => (
+        name,
+        encodeUnitFacts { noUnitFacts |
+          ufFunctions = onlyRow name facts.ufFunctions,
+          ufValues = onlyRow name facts.ufValues,
+        },
+      ))
+      named,
+    map
+      ((symbol, proto) => (
+        symbol,
+        encodeUnitFacts { noUnitFacts |
+          ufSymbols = BM.fromList [(symbol, proto)],
+        },
+      ))
+      (BM.entries facts.ufSymbols),
+  )
+
+onlyRow : String -> OrdMap a -> OrdMap a
+onlyRow name rows = match omLookup name rows
+  Some row => BM.fromList [(name, row)]
+  None => omEmpty
+
+-- [facts] without what `namedUnitFacts` tells under [owned].
+export
+restOfUnitFacts : (String -> Bool) -> UnitFacts -> UnitFacts
+restOfUnitFacts owned facts = { facts |
+  ufFunctions = keptRows (name => not (owned name)) facts.ufFunctions,
+  ufValues = keptRows (name => not (owned name)) facts.ufValues,
+  ufSymbols = omEmpty,
+}
+
+-- [facts] with, of the functions and values [owned] holds, those [named]
+-- holds, and the symbols [symbols] holds: what a unit that read those names
+-- and declared those symbols read of [facts].
+export
+unitFactsAmong : (String -> Bool) ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  UnitFacts ->
+  UnitFacts
+unitFactsAmong owned named symbols facts =
+  let read = name => not (owned name) || omHasKey name named
+  { facts |
+    ufFunctions = keptRows read facts.ufFunctions,
+    ufValues = keptRows read facts.ufValues,
+    ufSymbols = keptRows (name => omHasKey name symbols) facts.ufSymbols,
+  }
+
+keptRows : (String -> Bool) -> OrdMap a -> OrdMap a
+keptRows keep rows =
+  BM.fromList (filter ((name, _) => keep name) (BM.entries rows))
+
+-- One map of the rows of [maps], the row of a later map for a name two hold.
+-- A unit sees the facts of every unit it imports from, however far, so this is
+-- one sort of their rows where an insert a row would copy a path for each.
+lastRows : List (OrdMap a) -> OrdMap a
+lastRows maps = BM.fromList (flatMap BM.entries maps)
+
+-- The rows [pick] takes of [rows], each under its name.
+export
+pickedRows : (a -> Option b) -> OrdMap a -> OrdMap b
+pickedRows pick rows =
+  BM.fromList
+    (filterMap
+      ((name, row) => map (taken => (name, taken)) (pick row))
+      (BM.entries rows))
+
+-- The impl entries [facts] describe, each with a placeholder body: a unit's
+-- program holds them beside its own so that a call or a dictionary finds them.
+export
+unitImplHeads : UnitFacts -> List CImplEntry
+unitImplHeads facts = facts.ufImpls
+
+-- The exact text of [facts], under `ir.core_codec`'s token conventions.  Each
+-- map is its (key, value) rows in key order; an impl head keeps its
+-- placeholder body.
+export
+encodeUnitFacts : UnitFacts -> String
+encodeUnitFacts facts = encodeStream "mdkfacts2" (wUnitFacts facts)
+
+-- The inverse.  `Err` names what was malformed and roughly where (token index).
+export
+decodeUnitFacts : String -> Result String UnitFacts
+decodeUnitFacts text = decodeStream "mdkfacts2" rUnitFacts text
+
+wUnitFacts : UnitFacts -> Writer -> Unit
+wUnitFacts (UnitFacts functions values symbols impls inits) w =
+  wMap wForeignFn w functions
+  wMap wValueTys w values
+  wMap wPrototype w symbols
+  wList wEntry w impls
+  wList wStr w inits
+
+rUnitFacts : Reader -> UnitFacts
+rUnitFacts r =
+  let functions = rMap rForeignFn r
+  let values = rMap rValueTys r
+  let symbols = rMap rPrototype r
+  let impls = rList rEntry r
+  let inits = rList rStr r
+  UnitFacts {
+    ufFunctions = functions,
+    ufValues = values,
+    ufSymbols = symbols,
+    ufImpls = impls,
+    ufInits = inits,
+  }
+
+wMap : (Writer -> a -> Unit) -> Writer -> OrdMap a -> Unit
+wMap f w rows = wList (wRow f) w (restrictedPairs (omKeys rows) rows)
+
+wRow : (Writer -> a -> Unit) -> Writer -> (String, a) -> Unit
+wRow f w (key, value) =
+  wStr w key
+  f w value
+
+rMap : (Reader -> a) -> Reader -> OrdMap a
+rMap f r = omFromPairs (rList (rRow f) r) omEmpty
+
+rRow : (Reader -> a) -> Reader -> (String, a)
+rRow f r =
+  let key = rStr r
+  let value = f r
+  (key, value)
+
+wForeignFn : Writer -> ForeignFn -> Unit
+wForeignFn w (ForeignFn arity sig raw floatClosure) =
+  wInt w arity
+  wFnSig w sig
+  wOpt wRawWorker w raw
+  wBool w floatClosure
+
+rForeignFn : Reader -> ForeignFn
+rForeignFn r =
+  let arity = rInt r
+  let sig = rFnSig r
+  let raw = rOpt rRawWorker r
+  let floatClosure = rBool r
+  ForeignFn {
+    ffArity = arity,
+    ffSig = sig,
+    ffRaw = raw,
+    ffFloatClosure = floatClosure,
+  }
+
+wFnSig : Writer -> FnSig -> Unit
+wFnSig w (FnSig params ret) =
+  wList wLTy w params
+  wLTy w ret
+
+rFnSig : Reader -> FnSig
+rFnSig r =
+  let params = rList rLTy r
+  let ret = rLTy r
+  FnSig params ret
+
+wRawWorker : Writer -> RawWorker -> Unit
+wRawWorker w (RawWorker arity params ret) =
+  wInt w arity
+  wList wRawKind w params
+  wRawKind w ret
+
+rRawWorker : Reader -> RawWorker
+rRawWorker r =
+  let arity = rInt r
+  let params = rList rRawKind r
+  let ret = rRawKind r
+  RawWorker arity params ret
+
+wValueTys : Writer -> (LTy, Option LTy) -> Unit
+wValueTys w (init, stamp) =
+  wLTy w init
+  wOpt wLTy w stamp
+
+rValueTys : Reader -> (LTy, Option LTy)
+rValueTys r =
+  let init = rLTy r
+  let stamp = rOpt rLTy r
+  (init, stamp)
+
+wRawKind : Writer -> RawKind -> Unit
+wRawKind w RawWord = wInt w 0
+wRawKind w RawU64 = wInt w 1
+wRawKind w RawU32 = wInt w 2
+wRawKind w RawI32 = wInt w 3
+wRawKind w RawF64 = wInt w 4
+wRawKind w RawF64B = wInt w 5
+
+rRawKind : Reader -> RawKind
+rRawKind r = match rInt r
+  0 => RawWord
+  1 => RawU64
+  2 => RawU32
+  3 => RawI32
+  4 => RawF64
+  5 => RawF64B
+  _ => refuse r "bad RawKind tag" RawWord
+
+wLTy : Writer -> LTy -> Unit
+wLTy w LTInt = wInt w 0
+wLTy w LTFloat = wInt w 1
+wLTy w LTBool = wInt w 2
+wLTy w LTCon = wInt w 3
+wLTy w LTClosure = wInt w 4
+wLTy w LTStr = wInt w 5
+wLTy w LTUnit = wInt w 6
+wLTy w LTChar = wInt w 7
+wLTy w LTUnknown = wInt w 8
+wLTy w LTNum = wInt w 9
+wLTy w LTFloatU = wInt w 10
+wLTy w LTU64 = wInt w 11
+wLTy w LTI64 = wInt w 12
+wLTy w LTU64U = wInt w 13
+wLTy w LTU32U = wInt w 14
+wLTy w LTI32U = wInt w 15
+wLTy w LTFloatS = wInt w 16
+
+rLTy : Reader -> LTy
+rLTy r = match rInt r
+  0 => LTInt
+  1 => LTFloat
+  2 => LTBool
+  3 => LTCon
+  4 => LTClosure
+  5 => LTStr
+  6 => LTUnit
+  7 => LTChar
+  8 => LTUnknown
+  9 => LTNum
+  10 => LTFloatU
+  11 => LTU64
+  12 => LTI64
+  13 => LTU64U
+  14 => LTU32U
+  15 => LTI32U
+  16 => LTFloatS
+  _ => refuse r "bad LTy tag" LTInt
+
+wPrototype : Writer -> Prototype -> Unit
+wPrototype w (FuncProto convention ret params attrs) =
+  wInt w 0
+  wConvention w convention
+  wStr w ret
+  wList wParam w params
+  wStr w attrs
+wPrototype w (DataProto ty) =
+  wInt w 1
+  wStr w ty
+
+rPrototype : Reader -> Prototype
+rPrototype r = match rInt r
+  0 =>
+    let convention = rConvention r
+    let ret = rStr r
+    let params = rList rParam r
+    let attrs = rStr r
+    FuncProto convention ret params attrs
+  1 => DataProto (rStr r)
+  _ => refuse r "bad Prototype tag" (DataProto "")
+
+wConvention : Writer -> CallConvention -> Unit
+wConvention w CCall = wInt w 0
+wConvention w TailCC = wInt w 1
+wConvention w FastCC = wInt w 2
+
+rConvention : Reader -> CallConvention
+rConvention r = match rInt r
+  0 => CCall
+  1 => TailCC
+  2 => FastCC
+  _ => refuse r "bad CallConvention tag" CCall
+
+wParam : Writer -> LlvmParam -> Unit
+wParam w (LlvmParam ty register) =
+  wStr w ty
+  wStr w register
+
+rParam : Reader -> LlvmParam
+rParam r =
+  let ty = rStr r
+  let register = rStr r
+  LlvmParam ty register
