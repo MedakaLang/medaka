@@ -1414,11 +1414,22 @@ confine_case pattern_binder . "in: Ok
 out: Err ENOTCAPABLE: data/../pwned.txt $outside [\"data/*\"]"
 # An exact path at a pattern-ranging binder is granted the pattern of what is
 # under it, which the refusals name: the directory and the paths below it, and
-# a regular file named as the root.
+# a regular file named as the root.  A root that is a link is followed.
 confine_case closed_root . "in: Ok
 out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
 link: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
-file: Ok" interp
+file: Ok
+root link: Ok" interp
+# A file named as the root is the one name, which the program may remove,
+# write again and read back, and make where it was not: the kernel is given
+# the rule of an element that names the file exactly, not one on the file
+# that is there.
+confine_case closed_root_file . "read: Ok granted
+remove: Ok
+write: Ok
+read back: Ok again
+make: Ok
+read made: Ok late" interp
 # A `..` in a path's constant part is refused before any grant exists: a `..`
 # after a named component is never within a narrower bound, so a `data/*` bound
 # does not cover a write under `data/../`, and the program does not check.

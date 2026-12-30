@@ -1238,7 +1238,7 @@ expectSaid laidOut name set printed = withScratchDir (dir =>
 -- is not there.
 absentRemark : String
 absentRemark =
-  "medaka: warning: `FileRead \"out/*\"`: there is no directory DIR/out, so the kernel has no rule for it and will refuse a read in it if it is made after the start; make the directory before the program starts\n"
+  "medaka: warning: `FileRead \"out/*\"`: there is nothing at DIR/out, so the kernel has no rule for it and will refuse a read of it or in it if it is made after the start; make it before the program starts\n"
 
 -- What `absent.mdk` prints: how making `out` went, and reading back from it.
 absentPrinted : String -> String -> String

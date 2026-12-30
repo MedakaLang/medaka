@@ -42,3 +42,19 @@ one c name = under (if c then "src" else "lib") name
 
 text : Unit -> <Store "cfg/*"> Unit
 text _ = putUnder "cfg"
+
+-- A written exact index in a pattern slot is told the least pattern that holds it.
+data Kept (d : Authority FileWrite*) = Kept (String @d)
+
+exactIndex : Kept "data/app.db" -> Int
+exactIndex _ = 1
+
+-- An index is the closure itself: a value made from an exact root is not one
+-- at the pattern its text begins.
+wide : Kept "data*" -> Int
+wide _ = 1
+
+made = Kept "data"
+
+misuse : Unit -> Int
+misuse _ = wide made

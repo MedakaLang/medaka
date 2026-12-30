@@ -1,0 +1,26 @@
+-- A regular file named as the root of a pattern-ranging binder is the one
+-- name: the program may remove it, write it again and read it back, and make
+-- a file that was not there at the start, as under an element that names the
+-- file exactly.
+put : (path : String @FileWrite*) ->
+  String ->
+  <FileWrite path> Result String Unit
+put path text = writeFile path text
+
+drop : (path : String @FileWrite*) -> <FileWrite path> Result String Unit
+drop path = removeFile path
+
+get : (path : String @FileRead*) -> <FileRead path> Result String String
+get path = readFile path
+
+said : Result String a -> (a -> String) -> String
+said (Ok x) shown = "Ok\{shown x}"
+said (Err e) _ = "Err \{e}"
+
+main =
+  println "read: \{said (get "cfg/a.txt") (" " ++ _)}"
+  println "remove: \{said (drop "cfg/a.txt") (_ => "")}"
+  println "write: \{said (put "cfg/a.txt" "again") (_ => "")}"
+  println "read back: \{said (get "cfg/a.txt") (" " ++ _)}"
+  println "make: \{said (put "cfg/late.txt" "late") (_ => "")}"
+  println "read made: \{said (get "cfg/late.txt") (" " ++ _)}"

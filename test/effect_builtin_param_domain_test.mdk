@@ -1490,6 +1490,8 @@ test "a text element is held to a path or a program bound wherever the two meet"
         "binder_exact_path_closes_reject.mdk:38:29: performs <FileRead \"src/../*\"> where only <FileRead \"src/*\", Stdout> is allowed; a `..` after a named directory is not resolved",
         "binder_exact_path_closes_reject.mdk:41:48: performs <FileRead \"lib/*\", FileRead \"src/*\"> where only <FileRead \"src/*\", Stdout> is allowed",
         "binder_exact_path_closes_reject.mdk:44:18: performs <Store \"cfg*\"> where only <Store \"cfg/*\"> is allowed",
+        "binder_exact_path_closes_reject.mdk:49:18: `\"data/app.db\"` is an exact element of `FileWrite`, but it fills an `Authority FileWrite*` slot, which takes only patterns; write the least pattern that holds it, `\"data/app.db/*\"`, or `*`",
+        "binder_exact_path_closes_reject.mdk:60:16: authority index mismatch: \"data*\" vs \"data/*\"",
       ],
     ),
     (

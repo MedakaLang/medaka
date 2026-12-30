@@ -558,6 +558,16 @@ the unit store's key.
   whole and reads it back by a pattern is refused the read until the
   directory is there before the start; one whose `FileWrite` element admits
   making the directory is held by the directory above, as before.
+- *A pattern with no stem whose own directory is a file* is ruled as an exact
+  element that names the file. Its `FileWrite` rule is on the directory that
+  holds the file, since making, removing or replacing a name is a write to
+  its directory. Its `FileRead` rule is on the file that is there, or on the
+  directory that holds it where a `FileWrite` element admits writing the
+  file. An exact path that reaches a pattern-ranging binder is closed to such
+  a pattern (EFFECTS-SEMANTICS §2.3), so a program that passes a file's path
+  there is held as one that names the file exactly. A rule on the file alone
+  refused removing it and reading back what was written in its place
+  (`test/native_fixtures/confinement/closed_root_file.mdk`).
 - *The seventeenth profile.* The kernel stacks sixteen. A built program
   started inside sixteen runs inside them with no profile of its own
   (`MEDAKA_CONFINE=require` refuses); a run under a policy refuses. The

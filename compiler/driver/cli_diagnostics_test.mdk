@@ -1294,7 +1294,7 @@ test "a path refused under the bound its own text prints says why" =
     path => [
       (
         "main.mdk",
-        "op : (p : String @FileRead*) -> <FileRead p> Bool\nop p = match readFile p\n  Ok _ => True\n  Err _ => False\n\nmain = println (op \"\{path}\")\n",
+        "op : (p : String @Exec*) -> <Exec p> Bool\nop p = match runCommand p []\n  Ok _ => True\n  Err _ => False\n\nmain = println (op \"\{path}\")\n",
       ),
     ]
   let bounded =
@@ -1330,16 +1330,6 @@ test "a path refused under the bound its own text prints says why" =
         (program "d/../"),
     ),
     (
-      "a final `.`",
-      advises
-        (program ".")
-        [
-          "error: main.mdk:6:19: `main` reaches \".\" where only \".*\" is admitted; \{dots}, so end the path with a `/`",
-        ]
-        []
-        (program "./"),
-    ),
-    (
       "a `..` under a written bound",
       checks (bounded "d/x/..") [
         "error: main.mdk:2:18: performs <FileRead \"d/x/..\"> where only <FileRead \"d/x/..*\"> is allowed; \{climbs}",
@@ -1354,6 +1344,38 @@ test "a path refused under the bound its own text prints says why" =
       checks (bounded "x/.") [
         "error: main.mdk:2:18: performs <FileRead \"x/.\"> where only <FileRead \"x/.*\"> is allowed; \{dots}",
       ],
+    ),
+  ]
+
+-- A path label closes an exact path to the pattern of everything under it,
+-- which holds the path however it ends, so none of these is the refusal a
+-- program label gives above.  What each is charged shows where a narrower row
+-- refuses it.
+test "a file path is within the pattern a pattern-ranging binder closes it to" =
+  let program =
+    row path => [
+      (
+        "main.mdk",
+        "op : (p : String @FileRead*) -> <FileRead p> Bool\nop p = match readFile p\n  Ok _ => True\n  Err _ => False\n\nmain : <\{row}Stdout> Unit\nmain = println (op \"\{path}\")\n",
+      ),
+    ]
+  let charged =
+    closed tail =>
+      "error: main.mdk:7:19: performs <FileRead \"\{closed}\"> where only <FileRead \"d\", Stdout> is allowed\{tail}"
+  let climbs =
+    "; a `..` after a named directory is not resolved, because the directory can be a symlink"
+  expectEach [
+    ("a `..` after a name", checks (program "FileRead, " "d/x/..") []),
+    ("a final `.` after a `..`", checks (program "FileRead, " "d/../.") []),
+    ("a final `.`", checks (program "FileRead, " ".") []),
+    ("a file", checks (program "FileRead, " "d/x.db") []),
+    (
+      "a `..` after a name, charged",
+      checks (program "FileRead \"d\", " "d/x/..") [charged "d/x/../*" climbs],
+    ),
+    (
+      "a file, charged",
+      checks (program "FileRead \"d\", " "d/x.db") [charged "d/x.db/*" ""],
     ),
   ]
 
