@@ -111,6 +111,9 @@ import backend.float_reads.{FloatReads, floatReads}
 import backend.global_plan.{ModuleInit, initialisedModules}
 import backend.impl_groups.{ImplClauseGroup}
 import backend.let_group_uses.{closureUses}
+import backend.llvm_emit_ops.{
+  isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
+}
 import backend.llvm_emit_types.{
   fieldNameToLTy, LTy(..), FnSig(..), isLocal, RawKind(..), RawWorker(..),
   rawKindOfHead, rawKindOfStamp, rawKindTy, isRawWord, isRawF64, isRaw32,
@@ -3840,34 +3843,6 @@ emitOperandWords e env exprs = go exprs
       let (v, _) = emitExpr e env x
       v :: go xs
 
--- LTUnknown: the left operand is itself a runtime-dispatched-append result
--- (a CHAINED `++`, e.g. `a ++ b ++ c`).  Its kind is genuinely unknown — it
--- may be a String OR a list (typecheck.mdk's `freeEffvars` builds `List Int`
--- this way).  Re-route through @mdk_append (NOT a direct @mdk_string_append,
--- which would crash on a list cell), keeping the result LTUnknown so any
--- further chaining stays runtime-dispatched.  Value-identical to the direct
--- path for the string case (mdk_append → mdk_string_append on a String
--- header), so every byte-diff gate is unaffected.
-
--- E8 (#3 census-B): operand static LTy unknown (E2c/E7 couldn't recover
--- it) — the ~328 scanTriple/splitLines string-builder residual.  Instead
--- of gapE, dispatch at RUNTIME via @mdk_append, which inspects the left
--- cell header (odd => Nil/list; even header==MDK_STR_TAG => string; else
--- => Cons/list) and calls the right append helper.  The result VALUE is
--- always correct.  Result LTy is statically unknowable here, so we tag it
--- LTUnknown (NOT LTStr): LTUnknown follows LTStr at print/`==` sites (the
--- dominant String-builder downstream) but a CHAINED `++` over it re-routes
--- through @mdk_append instead of a direct @mdk_string_append — closing the
--- segfault when the value is actually a list.  emitPrint LTCon already
--- panics on lists, and fixtures project String results through
--- stringLength (a type-forcing String read) so validation is
--- byte-identical and independent of this default.
-
--- the arithmetic operators the spike lowers to int/float instructions.  `::` and
--- `++` survive lowering as CBinPrim but are NOT arithmetic — they fall to the gap.
-isArithOp : String -> Bool
-isArithOp op = op == "+" || op == "-" || op == "*" || op == "/" || op == "%"
-
 -- ── float-expression fusion (unboxed double arithmetic) ─────────────────────
 -- Float arith/compare otherwise boxes a 16B cell at EVERY intermediate node and
 -- round-trips each result through a box even when the parent immediately
@@ -4948,9 +4923,6 @@ emitValueEq e op lv rv
     let n = freshReg e
     emit e "  \{n} = xor i64 \{r}, 2"
     (n, LTBool)
-
-isEqOp : String -> Bool
-isEqOp op = op == "==" || op == "/="
 
 -- String `==`/`/=`: pointer identity is WRONG for boxed string cells, so route
 -- content equality through @mdk_string_eq (the same helper the pattern-match
@@ -13700,62 +13672,6 @@ blockTy e env ((CSLet _ pat _) :: rest) =
   blockTy e (bindPatStamps e env pat) rest
 blockTy e env ((CSAssign _ _) :: rest) = blockTy e env rest
 blockTy _ _ _ = LTUnit
-
--- ── operator -> LLVM mnemonic tables ────────────────────────────────────────
-intOp : String -> String
-intOp "+" = "add"
-intOp "-" = "sub"
-intOp "*" = "mul"
-intOp "/" = "sdiv"  -- OCaml `/` truncates toward zero; sdiv matches
-intOp "%" = "srem"  -- OCaml `mod` sign-of-dividend; srem matches
-intOp op = panic ("llvm: unsupported int operator " ++ op)
-
-floatOp : String -> String
-floatOp "+" = "fadd"
-floatOp "-" = "fsub"
-floatOp "*" = "fmul"
-floatOp "/" = "fdiv"
-floatOp "%" = "frem"  -- OCaml Float.rem == C fmod == LLVM frem
-floatOp op = panic ("llvm: unsupported float operator " ++ op)
-
--- G3: the runtime tag-dispatched numeric helper for a POLYMORPHIC Num operand
--- (mdk_num_* branch on the low bit: Int → int op, boxed Float → float op).
-numOp : String -> String
-numOp "+" = "mdk_num_add"
-numOp "-" = "mdk_num_sub"
-numOp "*" = "mdk_num_mul"
-numOp "/" = "mdk_num_div"
-numOp "%" = "mdk_num_mod"
-numOp op = panic ("llvm: unsupported num operator " ++ op)
-
-intPred : String -> String
-intPred "==" = "eq"
-intPred "/=" = "ne"
-intPred "<" = "slt"
-intPred ">" = "sgt"
-intPred "<=" = "sle"
-intPred ">=" = "sge"
-intPred op = panic ("llvm: unsupported comparison " ++ op)
-
--- IEEE-754 comparison predicates (issue #285).  `==`/`<`/`>`/`<=`/`>=` are all
--- ORDERED (`o*`): every relational comparison against NaN is false, which is
--- correct IEEE semantics.  `/=` is the LONE exception — `a /= b` must be TRUE
--- when either operand is NaN — so it needs the UNORDERED-or-not-equal predicate
--- `une`, not the ordered `one` (which is false for NaN and would break both IEEE
--- and the identity `(a /= b) == not (a == b)`).  Matches eval and the wasm backend's
--- `f64.ne` (also une-equivalent).
-floatPred : String -> String
-floatPred "==" = "oeq"
-floatPred "/=" = "une"
-floatPred "<" = "olt"
-floatPred ">" = "ogt"
-floatPred "<=" = "ole"
-floatPred ">=" = "oge"
-floatPred op = panic ("llvm: unsupported comparison " ++ op)
-
-isCmpOp : String -> Bool
-isCmpOp op =
-  op == "==" || op == "/=" || op == "<" || op == ">" || op == "<=" || op == ">="
 
 -- ── records, tuples, and mutable refs ────────────────────────────
 
