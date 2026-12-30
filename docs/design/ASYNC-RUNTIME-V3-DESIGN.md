@@ -62,8 +62,8 @@ ticker done last worst n =
   else deferThen (sleep (millis 2)) (_ => deferThen (liftIO (_ => noteGap last worst)) (_ =>
     ticker done last worst (n + 1)))
 
-probe what arg = defer
-  ticks <- spawnTask (ticker done last worst 0)
+probe what arg = scope (owner => defer
+  ticks <- Scope.spawnTask owner (ticker done last worst 0)
   _ <- sleep (millis 50)
   said <- liftIO (_ => blocking what arg)   -- readFile, hashFile, runCommand, ...
   ...
@@ -516,7 +516,7 @@ Yes, for the wait itself (**read**, `runtime/medaka_rt.c`):
 | `net_async.serve`, `handleThenClose` | yes | close the accepted connection; the caller holds the listener |
 | `net_async.accept`, `recv*`, `send*` | no | the caller holds the socket. A `sendAll` cancelled part-way has sent an unknown prefix: documented, not hooked |
 | `signal.withWatch` | yes | `closeWatch`: today it runs after the body with no finalizer (**read**, `stdlib/signal.mdk`) |
-| `signal.withCancel` | yes | its `cancelOnArrival` task is started with a bare `spawn` (**read**); it belongs to a scope |
+| `signal.withCancel` | yes | its `cancelOnArrival` task was started with a bare `spawn` when this was read; it is a task of a scope since scopes landed |
 | `stdio_async` `open` … `release` | yes | `release`: until then standard input is `/dev/null`, standard output is standard error and both are non-blocking (**read**, `runtime/medaka_stdio.c`) |
 | `process_async.startUntil` | yes | §4.3 |
 | a `Process` in a scope | yes | `terminateUntil`, `dispose` |

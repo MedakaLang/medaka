@@ -92,41 +92,43 @@ finishedWith outcome =
     counts = noTests,
     failures = [],
   }
-  let job = Async.run (defer
-    token <- CancelToken.new ()
-    sup <- newSupervisor Config {
-      installed = None,
-      home = "/nowhere",
-      environment = [],
-      callLimit = seconds 1,
-      idleLimit = seconds 1,
-      workerLimit = 1,
-    }
-    slot <- slotFor sup about
-    deferPure Job {
-      id = "1-a",
-      slot = slot,
-      about = about,
-      files = ["/nowhere/x.mdk"],
-      filter = None,
-      engine = "native",
-      seed = 1,
-      token = token,
-      over = token,
-      phase = Ref Over,
-      current = Ref None,
-      began = Ref None,
-      ended = Ref None,
-      early = Ref None,
-      results = Ref [result],
-      omitted = Ref 0,
-      verdicts = Ref [],
-      identity = Ref None,
-      named = [],
-      reads = Ref M.empty,
-      changed = Ref [],
-      notes = Ref [],
-    })
+  let job =
+    Async.run
+      (Async.scope (owner => defer
+        token <- CancelToken.new ()
+        sup <- newSupervisor owner Config {
+          installed = None,
+          home = "/nowhere",
+          environment = [],
+          callLimit = seconds 1,
+          idleLimit = seconds 1,
+          workerLimit = 1,
+        }
+        slot <- slotFor sup about
+        deferPure Job {
+          id = "1-a",
+          slot = slot,
+          about = about,
+          files = ["/nowhere/x.mdk"],
+          filter = None,
+          engine = "native",
+          seed = 1,
+          token = token,
+          over = token,
+          phase = Ref Over,
+          current = Ref None,
+          began = Ref None,
+          ended = Ref None,
+          early = Ref None,
+          results = Ref [result],
+          omitted = Ref 0,
+          verdicts = Ref [],
+          identity = Ref None,
+          named = [],
+          reads = Ref M.empty,
+          changed = Ref [],
+          notes = Ref [],
+        }))
   describe Text None job 0
 
 test "a finished job that failed is a report, not an error" =

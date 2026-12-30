@@ -5,11 +5,10 @@
    side. A worker is replaced when the compiler on disk is, and dropped when it
    fails, goes unused, or its place is needed. No call is ever sent twice. -}
 
-import async.{
-  Async, Semaphore, awaitAny, liftIO, newSemaphore, spawn, withPermit
-}
+import async.{Async, Semaphore, awaitAny, liftIO, newSemaphore, withPermit}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope}
 import crypto.sha256_fast as Sha256
 import fs.{readFileBytes, stat}
 import hex as Hex
@@ -75,8 +74,11 @@ export data Slot = Slot {
 {- | A running supervisor.
 
    `processes` counts the compilers running, those still being stopped
-   included, and `line` holds the calls waiting for a place, first come first. -}
+   included, and `line` holds the calls waiting for a place, first come first.
+   `tasks` owns the tasks that outlast the call that starts them: the one that
+   reads a worker's answers, and the one that stops a worker. -}
 export data Supervisor = Supervisor {
+  tasks : Scope,
   config : Config,
   revision : Ref String,
   slots : Ref (Map String Slot),
@@ -87,15 +89,19 @@ export data Supervisor = Supervisor {
   closing : CancelToken,
 }
 
-{- | A supervisor with no workers yet. -}
-export
-newSupervisor : Config -> Async e Supervisor
-newSupervisor config = defer
-  closing <- CancelToken.new ()
-  deferPure (supervisorOf config closing)
+{- | A supervisor with no workers yet.
 
-supervisorOf : Config -> CancelToken -> Supervisor
-supervisorOf config closing = Supervisor {
+   Its workers' tasks are started through `owner`, which therefore ends only
+   after `close`. -}
+export
+newSupervisor : Scope -> Config -> Async e Supervisor
+newSupervisor owner config = defer
+  closing <- CancelToken.new ()
+  deferPure (supervisorOf owner config closing)
+
+supervisorOf : Scope -> Config -> CancelToken -> Supervisor
+supervisorOf owner config closing = Supervisor {
+  tasks = owner,
   config = config,
   revision = Ref "2024-11-05",
   slots = Ref M.empty,
@@ -393,7 +399,7 @@ outlivedItsSources w =
 discard : Supervisor -> Slot -> Worker -> Async <Clock, Exec, FileRead | e> Unit
 discard sup slot w = defer
   liftIO (_ => slot.worker := None)
-  spawn (leave sup w)
+  Scope.spawn sup.tasks (leave sup w)
 
 -- Stops a worker, and frees its place once it has ended.
 leave : Supervisor -> Worker -> Async <Clock, Exec, FileRead | e> Unit
@@ -520,7 +526,7 @@ replace sup slot old stamp token = defer
       liftIO (_ =>
         slot.worker := Some w
         slot.refused := None)
-      spawn (leave sup old)
+      Scope.spawn sup.tasks (leave sup old)
       deferPure (Ok (w, None))
     Err why => defer
       liftIO (_ => vacate sup)
@@ -535,7 +541,7 @@ start : Supervisor ->
   CancelToken ->
   Async <Clock, Exec, FileRead | e> (Result String Worker)
 start sup slot token = defer
-  started <- launch (launchFor sup slot []) token
+  started <- launch sup.tasks (launchFor sup slot []) token
   match started
     Ok w if not (isExpected sup slot w) => defer
       stop w

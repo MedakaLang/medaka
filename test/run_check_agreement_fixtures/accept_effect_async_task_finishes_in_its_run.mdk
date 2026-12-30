@@ -1,9 +1,10 @@
--- `run` returns once every spawned task has finished, so a child's
--- effect is performed inside the run that spawned it. Awaiting the finished
--- task in a later, pure run reads its value and performs nothing.
+-- A scope answers once every task spawned through it has finished, so a
+-- child's effect is performed inside the run that spawned it. Awaiting the
+-- finished task in a later, pure run reads its value and performs nothing.
 -- Expected value from the source: the child prints during `mkTask`, before
 -- `between`; `awaitPure` then yields the child's 5.
-import async.{Async, Task, liftIO, run, spawnTask, await, yield}
+import async.{Async, Task, liftIO, run, await, yield}
+import async.scope.{Scope, scope}
 
 child : Async <Stdout> Int
 child = defer
@@ -13,7 +14,7 @@ child = defer
   deferPure 5
 
 mkTask : Unit -> <Stdout> Task Int
-mkTask () = run (spawnTask child)
+mkTask () = run (scope (owner => Scope.spawnTask owner child))
 
 awaitPure : Task Int -> Int
 awaitPure t = run (await t)

@@ -2,13 +2,14 @@
 -- driver, `runMain`, which is the scheduler.  The scheduler names no clock
 -- and no poll extern of its own, so it runs on wasm too.  Spawned tasks and
 -- `concurrent` collect in input order, so all three must print the same lines.
-import async.{Async, liftIO, spawnTask, await, concurrent}
+import async.{Async, liftIO, await, concurrent}
+import async.scope.{Scope, scope}
 
 main : Async <Stdout> Unit
-main = defer
+main = scope (owner => defer
   _ <- liftIO (u => putStrLn "start")
   xs <- concurrent [liftIO (u => 1), liftIO (u => 2), liftIO (u => 3)]
   _ <- liftIO (u => putStrLn (display xs))
-  t <- spawnTask (liftIO (u => 40))
+  t <- Scope.spawnTask owner (liftIO (u => 40))
   v <- await t
-  liftIO (u => putStrLn (display (v + 6)))
+  liftIO (u => putStrLn (display (v + 6))))

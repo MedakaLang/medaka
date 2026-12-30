@@ -6,9 +6,10 @@
    call of the last two sorts runs as a task of its own, so a slow one holds up
    nothing but later calls to the same worker. -}
 
-import async.{Async, Semaphore, liftIO, newSemaphore, sleep, spawn, withPermit}
+import async.{Async, Semaphore, liftIO, newSemaphore, sleep, withPermit}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+import async.scope.{Scope}
 import bytes.{Bytes, encodeUtf8, decodeUtf8}
 import docs_tools.{
   Library, ResultForm, docsTools, formOf, searchDocs, showDocs, textProperty
@@ -40,6 +41,7 @@ public export data Offer = Offer {
 }
 
 data Server = Server {
+  owner : Scope,
   offer : Offer,
   sup : Supervisor,
   jobs : Jobs,
@@ -66,16 +68,18 @@ promptCallsAtOnce = 128
 {- | Serves until the client closes standard input, then stops every worker and
    every job. -}
 export
-serve : Offer ->
+serve : Scope ->
+  Offer ->
   Supervisor ->
   JobSettings ->
   Stdio ->
   Async <Clock, Exec, FileRead, FileWrite, Stderr, Stdin, Stdout> Unit
-serve offer sup settings stdio = defer
+serve owner offer sup settings stdio = defer
   writing <- newSemaphore 1
   jobs <- newJobs settings sup
   hangUp <- CancelToken.new ()
   let server = Server {
+    owner = owner,
     offer = offer,
     sup = sup,
     jobs = jobs,
@@ -84,7 +88,7 @@ serve offer sup settings stdio = defer
     running = Ref [],
     hangUp = hangUp,
   }
-  spawn (sweepIdle sup)
+  Scope.spawn owner (sweepIdle sup)
   listen server Deadline.never
   cancelAll (map snd !server.running)
   closeJobs jobs
@@ -256,10 +260,11 @@ toolCall server id name arguments =
   else defer
     token <- CancelToken.new ()
     liftIO (_ => server.running := (id, token) :: !server.running)
-    spawn
+    Scope.spawn
+      server.owner
       (defer
         outcome <- if name == "medaka_test_job" then
-          callJob server.jobs arguments token
+          callJob server.owner server.jobs arguments token
         else
           callTool server.sup name arguments token
         -- A client that cancelled a call has stopped listening for its answer.

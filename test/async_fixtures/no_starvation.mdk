@@ -6,7 +6,8 @@
 -- microseconds — order-of-magnitude margins, never tight ones.  The two
 -- observations are reported by name, not by order, because which of them
 -- lands first is timing.
-import async.{Async, liftIO, spawn, spawnTask, await, sleep, yield}
+import async.{Async, liftIO, await, sleep, yield}
+import async.scope.{Scope, scope}
 import io_error.{IoError, toHostText}
 import net_async as A
 import net.{Connection, Listener, listen, listenPort, connect}
@@ -51,7 +52,7 @@ showR (Ok bs) = fromUtf8 (toArray bs)
 showR (Err e) = "Err " ++ toHostText e
 
 main : Async <Clock, Net, Stdout> Unit
-main = defer
+main = scope (owner => defer
   lr <- liftIO (u => listen "127.0.0.1" 0)
   match lr
     Err e => liftIO (u => putStrLn ("listen failed: " ++ toHostText e))
@@ -61,11 +62,13 @@ main = defer
         Err e => liftIO (u => putStrLn ("port failed: " ++ toHostText e))
         Ok port => defer
           n <- liftIO (u => Ref 0)
-          server <- spawnTask (A.serve lis echo)
-          _ <- spawn (spinner n)
-          slept <- spawnTask (sleeper n)
+          server <- Scope.spawnTask owner (A.serve lis echo)
+          _ <- Scope.spawn owner (spinner n)
+          slept <- Scope.spawnTask owner (sleeper n)
           reply <- client port n
           early <- await slept
           _ <- A.closeListener lis
           _ <- await server
-          liftIO (u => putStrLn ("sleeper early=" ++ display early ++ "; client " ++ reply))
+          liftIO (u =>
+            putStrLn
+              ("sleeper early=" ++ display early ++ "; client " ++ reply)))

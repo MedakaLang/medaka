@@ -5,6 +5,7 @@ import async.{
   Async, finally, liftIO, newEvent, setEventInPlace, until, waitEvent, yield
 }
 import async as Async
+import async.scope.{Scope, scope}
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -66,14 +67,17 @@ cancelledWrite channel far = defer
 
 -- A write of its own tag, begun `wait` steps into a region that is cut after
 -- `cut` steps: the tag when the region answered that the write finished.
-cutWrite : Stdio ->
+cutWrite : Scope ->
+  Stdio ->
   Deadline ->
   (Int, Int) ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> (Option String)
-cutWrite channel far (cut, wait) = defer
+cutWrite owner channel far (cut, wait) = defer
   let tag = "[\{debug cut}.\{debug wait}]"
   stop <- liftIO (_ => newEvent ())
-  Async.spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  Scope.spawn
+    owner
+    (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
   answer <- until
     (waitEvent stop)
     (deferThen (idle wait) (_ =>
@@ -82,29 +86,32 @@ cutWrite channel far (cut, wait) = defer
     Some (Ok (Written _)) => Some tag
     _ => None)
 
-cutWritesFrom : Stdio ->
+cutWritesFrom : Scope ->
+  Stdio ->
   Deadline ->
   List (Int, Int) ->
   List (Option String) ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> (List (Option String))
-cutWritesFrom _ _ [] seen = deferPure seen
-cutWritesFrom channel far (at :: rest) seen = deferThen (cutWrite
+cutWritesFrom _ _ _ [] seen = deferPure seen
+cutWritesFrom owner channel far (at :: rest) seen = deferThen (cutWrite
+  owner
   channel
   far
   at) (tag =>
-  cutWritesFrom channel far rest (tag :: seen))
+  cutWritesFrom owner channel far rest (tag :: seen))
 
 -- Every cut and start up to 12 steps.  Each tag fits one chunk, so a write
 -- has either put its whole tag on standard output or nothing.  The tags of
 -- the writes that answered go to standard error, for the parent to compare
 -- with what it read: a write that was cut and still wrote, or one that wrote
 -- and was then cut, shows as a difference.
-cutWrites : Stdio ->
+cutWrites : Scope ->
+  Stdio ->
   Deadline ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-cutWrites channel far = defer
+cutWrites owner channel far = defer
   let turns = flatMap (cut => map (wait => (cut, wait)) [0..=12]) [0..=12]
-  seen <- cutWritesFrom channel far turns []
+  seen <- cutWritesFrom owner channel far turns []
   verdict "some-write-finished" (any isSome seen)
   verdict "some-write-cut" (any isNone seen)
   liftIO (_ => ePutStrLn ("answered=" ++ joinTags seen))
@@ -119,53 +126,62 @@ spinning _ = deferThen yield (_ => spinning ())
 -- steps, the write begins `wait` steps in, and the task whose finalizer
 -- cancels the token starts `start` steps in.  The answer the writing task
 -- got, when it got one.
-tokenWrite : Stdio ->
+tokenWrite : Scope ->
+  Stdio ->
   String ->
   (Int, Int, Int) ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> (Option String)
-tokenWrite channel message (cut, wait, start) = defer
+tokenWrite owner channel message (cut, wait, start) = defer
   got <- liftIO (_ => Ref None)
   stop <- liftIO (_ => newEvent ())
   token <- CancelToken.new ()
-  Async.spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
-  _ <- until (waitEvent stop) (defer
-    Async.spawn
-      (deferThen (idle start) (_ =>
-        finally (spinning ()) (CancelToken.cancel token)))
-    idle wait
-    answer <- writeUntil channel (encodeUtf8 message) Deadline.never token
-    liftIO (_ =>
-      got := Some (match answer
-        Ok result => debug result
-        Err _ => "Err")))
+  Scope.spawn
+    owner
+    (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  _ <- until
+    (waitEvent stop)
+    (scope (inner => defer
+      Scope.spawn
+        inner
+        (deferThen (idle start) (_ =>
+          finally (spinning ()) (CancelToken.cancel token)))
+      idle wait
+      answer <- writeUntil channel (encodeUtf8 message) Deadline.never token
+      liftIO (_ =>
+        got := Some (match answer
+          Ok result => debug result
+          Err _ => "Err"))))
   liftIO (_ => !got)
 
 -- `tokenWrite` at each of `turns`: each with the message it wrote, the last
 -- first.  A message is the turn's own tag, or empty when `tagged` is not set.
-tokenWritesFrom : Stdio ->
+tokenWritesFrom : Scope ->
+  Stdio ->
   Bool ->
   List (Int, Int, Int) ->
   List (String, Option String) ->
   Async <Clock, Signal, Stdin, Stdout, Stderr> (List (String, Option String))
-tokenWritesFrom _ _ [] seen = deferPure seen
-tokenWritesFrom channel tagged (at :: rest) seen =
+tokenWritesFrom _ _ _ [] seen = deferPure seen
+tokenWritesFrom owner channel tagged (at :: rest) seen =
   let message = if tagged then debug at else ""
-  deferThen (tokenWrite channel message at) (answer =>
-    tokenWritesFrom channel tagged rest ((message, answer) :: seen))
+  deferThen (tokenWrite owner channel message at) (answer =>
+    tokenWritesFrom owner channel tagged rest ((message, answer) :: seen))
 
 -- Nothing cancels a token here but the cancellation of the writing task
 -- itself, so every answer is that the whole message went out.  The messages
 -- of the writes that answered go to standard error, for the parent to
 -- compare with what it read.
-tokenWrites : Stdio -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
-tokenWrites channel = defer
+tokenWrites : Scope ->
+  Stdio ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+tokenWrites owner channel = defer
   let turns =
     flatMap
       (cut =>
         flatMap (wait => map (start => (cut, wait, start)) [0..=5]) [0..=10])
       [0..=20]
-  seen <- tokenWritesFrom channel True turns []
-  empty <- tokenWritesFrom channel False turns []
+  seen <- tokenWritesFrom owner channel True turns []
+  empty <- tokenWritesFrom owner channel False turns []
   let answers = filterMap snd (seen ++ empty)
   let sent = filter ((_, answer) => isSome answer) seen
   verdict "some-token-write-finished" (not (isEmpty sent))
@@ -190,8 +206,8 @@ main = match open ()
     Async.run (match args ()
       ["read"] => cancelledRead channel far
       ["write"] => cancelledWrite channel far
-      ["cut"] => cutWrites channel far
-      ["token"] => tokenWrites channel
+      ["cut"] => scope (owner => cutWrites owner channel far)
+      ["token"] => scope (owner => tokenWrites owner channel)
       _ => verdict "known-mode" False)
     bestEffort "the verdict is the earlier output" (release channel)
     ePutStrLn "done"

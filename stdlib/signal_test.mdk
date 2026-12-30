@@ -4,10 +4,11 @@
 -- own: `test/stdio_async_runtime_test.mdk`.
 
 import async.{
-  Async, awaitAny, liftIO, run, spawnTask, await, until, newEvent,
-  setEventInPlace, waitEvent, waitRead, timeout
+  Async, awaitAny, liftIO, run, await, until, newEvent, setEventInPlace,
+  waitEvent, waitRead, timeout
 }
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope, scope}
 import env as Env
 import io_error.{IoError, Kind(..), new}
 import list.{sort}
@@ -97,16 +98,17 @@ test "two tasks asking each get one of two signals that wait together" =
   expectEqual
     (Ok [Some User1, Some User2])
     (run
-      (withWatch
-        [User1, User2]
-        (watch => defer
-          first <- spawnTask (next watch)
-          second <- spawnTask (next watch)
-          sending "USR1"
-          sending "USR2"
-          a <- await first
-          b <- await second
-          deferPure (Ok (sort [a, b])))))
+      (scope (owner =>
+        withWatch
+          [User1, User2]
+          (watch => defer
+            first <- Scope.spawnTask owner (next watch)
+            second <- Scope.spawnTask owner (next watch)
+            sending "USR1"
+            sending "USR2"
+            a <- await first
+            b <- await second
+            deferPure (Ok (sort [a, b]))))))
 
 test "next answers None once the watch is over" =
   match run (withWatch [User1] (watch => deferPure (Ok watch)))
@@ -124,9 +126,11 @@ test "a task looping on next ends with the watch" =
   expectOkThen
     (counting => expectEqual 0 (run (await counting)))
     (run
-      (withWatch
-        [User1]
-        (watch => deferMap Ok (spawnTask (countSignals watch 0)))))
+      (scope (owner =>
+        withWatch
+          [User1]
+          (watch =>
+            deferMap Ok (Scope.spawnTask owner (countSignals watch 0))))))
 
 test "withCancel cancels its token and the children of it" =
   expectEqual

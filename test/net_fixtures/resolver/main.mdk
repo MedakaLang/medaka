@@ -3,7 +3,8 @@
 -- listens at the first.  The limit of `connectWithin` covers a lookup that
 -- takes three seconds, and another task's timer runs while it waits; a dial
 -- with no limit gives the lookup's own error.
-import async.{await, liftIO, run, sleep, spawnTask}
+import async.{await, liftIO, run, sleep}
+import async.scope.{Scope, scope}
 import net as N
 import net_async as A
 import time.duration.{millis, seconds, toMillis}
@@ -21,13 +22,15 @@ main =
   println "resolved: \{debug (N.resolve "two-addresses.invalid")}"
   dialSecondAddress ()
   let t0 = Instant.now ()
-  let (limited, tick) = run (defer
-    ticker <- spawnTask (defer
-      _ <- sleep (millis 10)
-      liftIO (u => toMillis (Instant.elapsed t0)))
-    limited <- A.connectWithin (millis 200) "slow-lookup.invalid" 80
-    tick <- await ticker
-    deferPure (limited, tick))
+  let (limited, tick) =
+    run
+      (scope (owner => defer
+        ticker <- Scope.spawnTask owner (defer
+          _ <- sleep (millis 10)
+          liftIO (u => toMillis (Instant.elapsed t0)))
+        limited <- A.connectWithin (millis 200) "slow-lookup.invalid" 80
+        tick <- await ticker
+        deferPure (limited, tick)))
   let gaveUp = toMillis (Instant.elapsed t0)
   match limited
     Ok _ => println "limited: connected"

@@ -1,5 +1,5 @@
 # META
-source_lines=85
+source_lines=84
 stages=DESUGAR,MARK
 # SOURCE
 {- | Waiting for a spawned task with a limit.
@@ -27,7 +27,7 @@ import async.deadline.{Deadline}
    task that cannot have been cancelled: it answers the bare value, and
    panics on a cancelled task.
 
-   > Async.run (deferThen (Async.spawnTask (deferPure 7)) join)
+   > Async.run (Async.scope (owner => deferThen (Async.spawnTaskIn owner (deferPure 7)) join))
    Some 7 -}
 export
 join : Task a -> Async e (Option a)
@@ -52,10 +52,9 @@ public export data AwaitResult a =
    A task that has already finished answers `Finished` even when the
    deadline has passed or the token is cancelled. Otherwise cancellation is
    reported first, then the deadline. A task that was itself cancelled, with
-   the `async.timeout` or `async.until` it was spawned inside, answers
-   `AwaitCancelled`.
+   the scope it belongs to, answers `AwaitCancelled`.
 
-   > Async.run (deferThen (Async.spawnTask (deferPure 7)) (task => awaitUntil task Deadline.never CancelToken.never))
+   > Async.run (Async.scope (owner => deferThen (Async.spawnTaskIn owner (deferPure 7)) (task => awaitUntil task Deadline.never CancelToken.never)))
    Finished 7 -}
 export
 awaitUntil : Task a ->

@@ -2,15 +2,16 @@
 -- nothing listens on the port, so the dial goes on to the next address.  A name
 -- with no address is the dial's error, and a dial that is given up leaves the
 -- program free to go on.
-import async.{await, run, spawnTask}
+import async.{await, run}
+import async.scope.{Scope, scope}
 import bytes as B
 import net as N
 import net_async as A
 import string.{startsWith}
 import time.duration.{millis, seconds}
 
-roundTrip lis port = defer
-  server <- spawnTask (defer
+roundTrip owner lis port = defer
+  server <- Scope.spawnTask owner (defer
     accepted <- A.accept lis
     match accepted
       Err e => deferPure (Err e)
@@ -28,7 +29,7 @@ main = match N.listen "127.0.0.1" 0
   Err e => println "listen: \{e.code}"
   Ok lis =>
     let port = resultOrPanic "port" (N.listenPort lis)
-    match run (roundTrip lis port)
+    match run (scope (owner => roundTrip owner lis port))
       Err e => println "dial: \{e.code}"
       Ok got => println "dial: \{debug (B.decodeUtf8 got)}"
     match run (A.connect "no-such-host.invalid" port)

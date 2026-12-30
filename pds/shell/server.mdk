@@ -42,12 +42,12 @@ import async.{
   awaitAny,
   liftIO,
   sleep,
-  spawn,
   waitFlag,
   waitRead,
   yield,
 }
 import async.cancel_token.{CancelToken}
+import async.scope.{Scope}
 import async.deadline.{Deadline}
 import lib.accesslog.{
   AccessEvent(..),
@@ -2039,19 +2039,21 @@ statsLoop dir storeRef active unframed subs interval stop = defer
 -- `statsInterval` is `pds/serve.mdk`'s `--stats-interval-ms`, or
 -- `defaultStatsInterval` when the flag is absent.
 export
-runServer : Server e ->
+runServer : Scope ->
+  Server e ->
   DataDir d ->
   Ref Store ->
   Listener h ->
   Serving ->
   Duration ->
   Serve h d e (Result String Unit)
-runServer server dir storeRef lis serving statsInterval = defer
+runServer owner server dir storeRef lis serving statsInterval = defer
   active <- liftIO (u => Ref 0)
   unframed <- liftIO (u => Ref 0)
   subscriptions <- liftIO (u => Ref 0)
   limiterRef <- liftIO (u => Ref initRateLimitState)
-  _ <- spawn
+  _ <- Scope.spawn
+    owner
     (statsLoop
       dir
       storeRef
@@ -2061,6 +2063,7 @@ runServer server dir storeRef lis serving statsInterval = defer
       statsInterval
       (servingStop serving))
   outcome <- acceptLoop
+    owner
     server
     dir
     storeRef
@@ -2141,7 +2144,8 @@ acceptOrStop lis stop = defer
         () <- awaitAny [waitRead (listenSocketFd lis), CancelToken.wait stop]
         acceptOrStop lis stop
 
-acceptLoop : Server e ->
+acceptLoop : Scope ->
+  Server e ->
   DataDir d ->
   Ref Store ->
   Listener h ->
@@ -2151,10 +2155,11 @@ acceptLoop : Server e ->
   SubscriptionCensus ->
   Serving ->
   Serve h d e (Result String Unit)
-acceptLoop server dir storeRef lis active unframed limiterRef census serving =
+acceptLoop owner server dir storeRef lis active unframed limiterRef census serving =
   defer
     accepted <- acceptOrStop lis (servingStop serving)
     acceptStep
+      owner
       server
       dir
       storeRef
@@ -2166,7 +2171,8 @@ acceptLoop server dir storeRef lis active unframed limiterRef census serving =
       serving
       accepted
 
-acceptStep : Server e ->
+acceptStep : Scope ->
+  Server e ->
   DataDir d ->
   Ref Store ->
   Listener h ->
@@ -2177,8 +2183,8 @@ acceptStep : Server e ->
   Serving ->
   Result String (Option (Connection h)) ->
   Serve h d e (Result String Unit)
-acceptStep _ _ _ _ _ _ _ _ _ (Err message) = deferPure (Err message)
-acceptStep _ _ _ lis _ _ _ _ _ (Ok None) = defer
+acceptStep _ _ _ _ _ _ _ _ _ _ (Err message) = deferPure (Err message)
+acceptStep _ _ _ _ lis _ _ _ _ _ (Ok None) = defer
   _ <- liftIO (u => netCloseListener lis)
   _ <- liftIO (u =>
     let () =
@@ -2186,7 +2192,7 @@ acceptStep _ _ _ lis _ _ _ _ _ (Ok None) = defer
         "serve: SIGTERM received; admission stopped; draining connections"
     flushStdout ())
   deferPure (Ok ())
-acceptStep server dir storeRef lis active unframed limiterRef census serving (Ok (Some conn)) =
+acceptStep owner server dir storeRef lis active unframed limiterRef census serving (Ok (Some conn)) =
   -- Both ceilings close the connection the same way, without a read:
   -- answering it would need the very socket work either ceiling exists to
   -- bound. A connection is charged to the un-framed census here, before it
@@ -2194,12 +2200,23 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving (Ok
   if !active >= maxConcurrentConnections
     || !unframed >= maxUnframedConnections then defer
     _ <- A.close conn
-    acceptLoop server dir storeRef lis active unframed limiterRef census serving
+    acceptLoop
+      owner
+      server
+      dir
+      storeRef
+      lis
+      active
+      unframed
+      limiterRef
+      census
+      serving
   else
     let () = active := !active + 1
     let () = unframed := !unframed + 1
     defer
-      _ <- spawn
+      _ <- Scope.spawn
+        owner
         (serveConnection
           server
           dir
@@ -2211,6 +2228,7 @@ acceptStep server dir storeRef lis active unframed limiterRef census serving (Ok
           active
           unframed)
       acceptLoop
+        owner
         server
         dir
         storeRef
