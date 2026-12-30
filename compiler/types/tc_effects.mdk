@@ -11,6 +11,7 @@
 -- `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`,
 -- `tc_stamp`, `tc_module`.
 
+import types.tc_decls_alias.{expandAliasHeadTy}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   PredicateSlot(..),
@@ -122,12 +123,7 @@ import types.tc_unify.{
   resolvePendingJoins,
   widenOpenedFor,
 }
-import types.tc_decls_types.{
-  atomsOfWritten,
-  expandAliasHeadTy,
-  rowArgNames,
-  rowArgNamesIn,
-}
+import types.tc_decls_types.{atomsOfWritten, rowArgNames, rowArgNamesIn}
 import types.tc_decls.{krowArgVarAtoms, paramRowAtomsOf, rowArgAtomsIn}
 import types.tc_solve_check.{
   localAbsSlots, registerLocalAbs, settleLocalBoundary, settleScopeQualifiers

@@ -1,0 +1,391 @@
+-- tc_decls_alias: the expansion of a type alias in a written type, `Ty` to `Ty`: at the head of
+-- a type (`expandAliasHeadTy`), along the arrows of a signature (`signatureSpine`) and at one
+-- applied alias (`aliasExpansion`), with the substitution of its type, effect and authority
+-- arguments, and the refusal of an authority parameter the substitution could not place
+-- (`refuseUnplacedParams`).
+--
+-- Spec: EFFECTS section 6.4 (alias expansion invents no qualifier).
+--
+-- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
+-- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
+
+import frontend.ast.{
+  Constraint(..), EffAtomTy(..), EffParamTy(..), Loc, TabKey, Ty(..),
+  TyConOrigin, firstTyLoc, mapTyFull, orElseLoc
+}
+import list.{filterMap}
+import support.diag_codes.{DiagCode(..)}
+import support.util.{allList, isEmptyL, isNonEmptyL, listLen, lookupAssoc, zipL}
+import types.effect_rows.{EffLabel(..)}
+import types.tc_diag.{pushTypeErrorOncePerSite}
+import types.tc_diag_text.{
+  nameNotAuthorityMsg, unplacedParam, unplacedParamProblem
+}
+import types.tc_env.{aliasRow, tabNameLookup, tyTabKey}
+import types.tc_mono.{tyAppSpine}
+import types.tc_types.{AliasTable(..), Kind(..), ModuleCtx}
+
+-- Make an alias-NAMED arrow structurally visible, at the `Ty` (pre-`Mono`) level.
+--
+-- `type CFn = Int -> <> Int; extern cCall : CFn` declares the extern's `Ty` as a
+-- bare `TyCon "CFn"`, so the SYNTACTIC walk over the extern's declared `Ty`
+-- (`ffiDeclaredRow` today, a stamping walk when this was first written) fell
+-- straight through its catch-all: the extern typed as a pure `Int -> Int` with no
+-- `FFI` anywhere, and any caller could reach the foreign call invisibly.  With the
+-- walk now READING rather than writing, the same blindness would silently EXEMPT
+-- the declaration from the label rule — same hole, quieter.  That is not the
+-- nullary residual below (there, no arrow exists at all); here the arrow exists
+-- and the walk just could not see through the name.
+--
+-- This is a straight `Ty`-level MIRROR of `fromAstTypeE`'s `TyCon` arm and
+-- `fromAstTypeApp` — same two `Some` branches, same `_ => unchanged` fallback —
+-- with one deliberate difference: NO arity diagnostic.  An unapplied parameterized
+-- alias or an arity mismatch falls through unchanged here, because the real
+-- `T-ALIAS-ARITY` error already fires once from the `fromAstTypeE` conversion that
+-- runs later on this same signature.  This helper's only job is to expose an arrow
+-- that is genuinely there; duplicating error reporting is not its business.
+--
+-- No cycle guard: `rejectCyclicAliases` has already removed every cyclic entry
+-- from `aliasTableRef` before `userExternSchemes` is ever reached, so the
+-- recursion terminates on the surviving table.
+export
+expandAliasHeadTy : ModuleCtx -> Ty -> Ty
+expandAliasHeadTy mctx ty =
+  expandAliasHeadTyAt
+    (aliasParamLabels mctx)
+    mctx.mcCells.aliasTableRef.value
+    ty
+
+-- The label of each `Authority` parameter of the alias [key] names, from the
+-- kinds its declaration gives [params].
+export
+aliasParamLabels : ModuleCtx -> TabKey -> List String -> List (String, EffLabel)
+aliasParamLabels mctx key params =
+  match tabNameLookup mctx.mcCells.dataParamNameIndexRef.value key
+    Some kinds => flatMap authorityKindLabel (zipL params kinds)
+    None => []
+
+authorityKindLabel : (String, Kind) -> List (String, EffLabel)
+authorityKindLabel (p, KAuth l False) = [(p, l)]
+authorityKindLabel _ = []
+
+-- The explicit-table form is the carrier seam for post-typecheck consumers.  The
+-- live declaration checks in `tc_foreign` call `expandAliasHeadTy`, whose table is the
+-- current module's `ModuleCells.mcCells.aliasTableRef`; the emitter-side FFI index calls this
+-- same function body with stage K's module-scoped alias projection.  Keeping the
+-- table as an argument here means lowering does not grow a second alias expander
+-- (or a third alias registry) merely because it runs after the per-module Ref has
+-- been reset.  It expands the head position only; an impl head's alias normal form,
+-- arguments included, is `tyAliasNormalForm`'s.  A table alone names no
+-- parameter's label, and these consumers read a type's heads and row, never a
+-- qualifier's domain.
+export
+expandAliasHeadTyWith : AliasTable -> Ty -> Ty
+expandAliasHeadTyWith = expandAliasHeadTyAt (_ _ => [])
+
+-- [labelsOf] gives the label of each `Authority` parameter of an alias, by its
+-- key and parameters (`substAliasArgs`).
+expandAliasHeadTyAt : (TabKey -> List String -> List (String, EffLabel)) ->
+  AliasTable ->
+  Ty ->
+  Ty
+expandAliasHeadTyAt labelsOf aliases ty = go ty
+  where
+    go (t@(TyCon { tyConName = n, tyConOrigin = o })) =
+      match aliasRow aliases (tyTabKey o n)
+        Some (params, rhs) if listLen params == 0 => go rhs
+        _ => t
+    go (t@(TyApp _ _)) = match tyAppSpine t
+      (TyCon { tyConName = n, tyConOrigin = o }, args) =>
+        let key = tyTabKey o n
+        match aliasRow aliases key
+          Some (params, rhs) if listLen params == listLen args =>
+            go (substAliasArgs (labelsOf key params) (zipL params args) rhs)
+          _ => t
+      _ => t
+    go (t@(TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
+      t
+
+-- A written signature with its arrow spine exposed: an alias written where the
+-- signature, or the result of one of its arrows, stands is replaced by its
+-- expansion when that is itself an arrow, so every argument the signature
+-- takes is an arrow of the type returned.  A binder is an argument's name, and
+-- an alias means its expansion wherever a type is written, so the walks that
+-- read a signature's binders read this form: `f : Reader` over `type Reader =
+-- (path : String) -> <FileRead path> String` binds `path` as the written-out
+-- signature does.  Arguments and non-arrow results stay as written; the
+-- conversion expands those in their own scope.
+export
+signatureSpine : ModuleCtx -> Ty -> Ty
+signatureSpine mctx ty =
+  let aliases = mctx.mcCells.aliasTableRef.value
+  if isEmptyL aliases.atRows then
+    ty
+  else
+    signatureSpineWith (expandAliasHeadTyAt (aliasParamLabels mctx) aliases) ty
+
+-- [expand] is the expansion of an alias at the head of a type.
+signatureSpineWith : (Ty -> Ty) -> Ty -> Ty
+signatureSpineWith expand (TyFun a b) = TyFun a (signatureSpineWith expand b)
+signatureSpineWith expand (TyConstrained cs t) =
+  TyConstrained cs (signatureSpineWith expand t)
+signatureSpineWith expand (TyEffect es tails t) =
+  TyEffect es tails (signatureSpineWith expand t)
+signatureSpineWith expand (t@(TyCon {} | TyApp _ _)) = match expand t
+  expanded@(TyFun _ _ | TyEffect _ _ _ | TyConstrained _ _) =>
+    signatureSpineWith expand expanded
+  _ => t
+signatureSpineWith _ (t@(TyVar _ | TyTuple _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _)) =
+  t
+
+-- substitute interface-typaram NAMES → impl type PATTERNS inside a declared Ty.
+--
+-- The `TyCon` arm preserves the matched node and clears only the span:
+-- rebuilding it from its name alone would silently destroy the `tyConOrigin`
+-- identity resolve already acquired, and re-stamping here is not an option
+-- because this function does not know an identity and would be guessing one.
+--
+-- The span clear is deliberate and must STAY: a substituted head is no longer
+-- at the source position the interface's declared type named it at, and the
+-- located-diagnostic paths downstream would otherwise squiggle the interface
+-- declaration for an error in the impl.  Preserving `tyConLoc` here is NOT a
+-- byte-identical change; preserving `tyConOrigin` is.
+substTyVars : List (String, Ty) -> Ty -> Ty
+substTyVars sub (TyVar n) = optionOr (TyVar n) (lookupAssoc n sub)
+substTyVars _ (t@(TyCon {})) = TyCon { t | tyConLoc = None }
+substTyVars sub (TyApp a b) = TyApp (substTyVars sub a) (substTyVars sub b)
+substTyVars sub (TyFun a b) = TyFun (substTyVars sub a) (substTyVars sub b)
+substTyVars sub (TyTuple ts) = TyTuple (map (substTyVars sub) ts)
+substTyVars sub (TyEffect es eff t) = TyEffect es eff (substTyVars sub t)
+substTyVars sub (TyConstrained cs t) = TyConstrained cs (substTyVars sub t)
+-- No wrapped type to recurse into, and (like `TyEffect`'s `eff` above,
+-- untouched by this substitution) a row's tail var is never one of `sub`'s
+-- ordinary type-var names — a bare row atom substitutes to itself.
+substTyVars _ (TyRow es eff l) = TyRow es eff l
+substTyVars _ (TyAuth p l) = TyAuth p l
+substTyVars sub (TyNamed n t d) = TyNamed n (substTyVars sub t) d
+substTyVars sub (TyQual t ns l) = TyQual (substTyVars sub t) ns l
+
+-- An alias's arguments substituted into its right-hand side.  A type parameter
+-- occurs as a `TyVar` (`substTyVars`); an `Effect` parameter also occurs as a
+-- row tail (`<Stdout | e>`), where the written argument row is spliced in: its
+-- atoms join the row's and its tails replace the parameter's name, as
+-- `fromAstTypeApp` binds it.  Tails go first, so a tail name inside an argument
+-- that `substTyVars` then inserts is the caller's, never read as a parameter.
+--
+-- An `Authority` parameter occurs as a name in an atom (`<FileRead p>`), a
+-- join (`Handle ("a/*" | p)`) or a qualifier (`String @p`).  `fromAstTypeApp`
+-- binds it to a cell of its label's domain, and what is substituted here must
+-- mean what that cell means, so only the parameters in [labels] are, each
+-- with its label, and a parameter whose place cannot say the same keeps its
+-- name, which the type's elaboration then refuses:
+--   * an argument is a name of the signature's or written terms; any other
+--     form is the kind error `authArgOf` reports, and is left to it;
+--   * an atom and a join say which label their terms are read in.  A
+--     qualifier does not: its literals are read in the domain of the cell it
+--     names, so with the parameter gone each is written at the parameter's
+--     label, the right-hand side's own included, and a qualifier that would
+--     hold a name, a set, axes or `*` keeps the parameter.
+-- A pattern parameter (`Authority L*`) is not in [labels]: its argument is
+-- held to patterns where the cell is bound, which nothing here checks.
+substAliasArgs : List (String, EffLabel) -> List (String, Ty) -> Ty -> Ty
+substAliasArgs labels sub rhs =
+  substTyVars sub (fst (mapTyFull (substRowTailsAt labels sub) rhs))
+
+export
+substRowTailsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  Ty ->
+  (Ty, Bool)
+substRowTailsAt labels sub (TyEffect atoms tails t) =
+  let (extra, tails2) = spliceRowTails sub tails
+  (TyEffect (flatMap (atomsAt labels sub) atoms ++ extra) tails2 t, False)
+substRowTailsAt labels sub (TyRow atoms tails l) =
+  let (extra, tails2) = spliceRowTails sub tails
+  (TyRow (flatMap (atomsAt labels sub) atoms ++ extra) tails2 l, False)
+substRowTailsAt labels sub (TyQual t terms l) =
+  (TyQual t (qualifierTermsAt labels sub terms) l, False)
+substRowTailsAt labels sub (TyAuth terms l) =
+  (TyAuth (flatMap (authorityTermsAt labels sub) terms) l, False)
+substRowTailsAt _ _ t = (t, False)
+
+-- The right-hand side [rhs] of the alias [alias] with its arguments [sub] in
+-- place (`substAliasArgs`).  Each `Authority` parameter ([auths], with its
+-- label and whether it is a pattern parameter) is first renamed to a name no
+-- binder can have (`unplacedParam`): one the substitution does not place is
+-- then refused where the type elaborates, and is never taken for a binder of
+-- the signature the alias is written in.  A pattern parameter is given no
+-- argument, so it is not placed anywhere, a type argument included.
+export
+aliasExpansion : String ->
+  List (String, (EffLabel, Bool)) ->
+  List (String, Ty) ->
+  Ty ->
+  Ty
+aliasExpansion alias auths sub rhs =
+  let apart = map (fst >> (p => (p, unplacedParam alias p))) auths
+  let renamed p = optionOr p (lookupAssoc p apart)
+  let placeable =
+    flatMap ((p, (l, pat)) => if pat then [] else [(renamed p, l)]) auths
+  let given =
+    flatMap
+      ((p, arg) => match lookupAssoc p auths
+        Some (_, True) => []
+        _ => [(renamed p, arg)])
+      sub
+  substAliasArgs placeable given (renameAuthorityNames apart rhs)
+
+-- Whether [atom] holds a parameter of an alias the expansion did not place.
+-- What is wrong with it is the argument, so it is reported where the alias is
+-- used and not at the alias.
+export
+atomUnplaced : EffAtomTy -> Bool
+atomUnplaced atom = isNonEmptyL (unplacedTerm None atom.eatParam)
+
+-- [ty] with each authority name of [names] renamed, wherever a parameter of
+-- an alias can be named: an atom, a qualifier, a join, an axis of any of
+-- them, and a type argument.
+renameAuthorityNames : List (String, String) -> Ty -> Ty
+renameAuthorityNames names ty = fst (mapTyFull (t => (renamedAt t, False)) ty)
+  where
+    renamedAt (TyEffect atoms tails t) = TyEffect (map atom atoms) tails t
+    renamedAt (TyRow atoms tails l) = TyRow (map atom atoms) tails l
+    renamedAt (TyQual t terms l) = TyQual t (map term terms) l
+    renamedAt (TyAuth terms l) = TyAuth (map term terms) l
+    renamedAt (TyVar n) = TyVar (name n)
+    renamedAt t = t
+    atom a = { a | eatParam = term a.eatParam }
+    term (EPName n) = EPName (name n)
+    term (EPProduct axes) = EPProduct (map ((axis, t) => (axis, term t)) axes)
+    term (t@(EPTop | EPLit _ | EPSet _ | EPIn _ _ _)) = t
+    name n = optionOr n (lookupAssoc n names)
+
+-- An atom at each term its parameter stands for: one atom, or one for each
+-- term of a joined argument, which a row reads as their join.
+atomsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffAtomTy ->
+  List EffAtomTy
+atomsAt labels sub atom =
+  map
+    (term => { atom | eatParam = term })
+    (authorityTermsAt labels sub atom.eatParam)
+
+-- The terms an authority term stands for once the alias's arguments are in
+-- place: those of the argument a parameter of [labels] was given, else itself.
+authorityTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffParamTy ->
+  List EffParamTy
+authorityTermsAt labels sub (EPName n) = match (
+  lookupAssoc n labels,
+  lookupAssoc n sub,
+)
+  (Some _, Some (TyAuth terms _)) => terms
+  (Some _, Some (TyVar v)) => [EPName v]
+  _ => [EPName n]
+authorityTermsAt _ _ term = [term]
+
+-- A qualifier's terms with its parameters' arguments in place, when every
+-- term is then a literal: each at the label of the parameter it came from,
+-- and the qualifier's own at the label of the first parameter it names.
+qualifierTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  List EffParamTy ->
+  List EffParamTy
+qualifierTermsAt labels sub terms =
+  let placed = flatMap (labelledTermsAt labels sub) terms
+  match filterMap (parameterLabel labels) terms
+    (EffLabel l o) :: _ if allList isLiteralTerm placed =>
+      map (labelledAt l o) placed
+    _ => terms
+
+labelledTermsAt : List (String, EffLabel) ->
+  List (String, Ty) ->
+  EffParamTy ->
+  List EffParamTy
+labelledTermsAt labels sub term = match parameterLabel labels term
+  Some (EffLabel l o) => map (labelledAt l o) (authorityTermsAt labels sub term)
+  None => [term]
+
+parameterLabel : List (String, EffLabel) -> EffParamTy -> Option EffLabel
+parameterLabel labels (EPName n) = lookupAssoc n labels
+parameterLabel _ _ = None
+
+labelledAt : String -> TyConOrigin -> EffParamTy -> EffParamTy
+labelledAt l o (EPLit s) = EPIn l o s
+labelledAt _ _ term = term
+
+isLiteralTerm : EffParamTy -> Bool
+isLiteralTerm (EPLit _ | EPIn _ _ _) = True
+isLiteralTerm _ = False
+
+-- A row argument is written bare (`T <Net>`), in the degenerate wrapped
+-- spelling (`T (<Net> Unit)`), or as a signature's own row name (`T e2`).
+-- Anything else is ill-kinded, diagnosed where the signature elaborates, and
+-- keeps the parameter's name.
+spliceRowTails : List (String, Ty) ->
+  List String ->
+  (List EffAtomTy, List String)
+spliceRowTails _ [] = ([], [])
+spliceRowTails sub (n :: rest) =
+  let (atoms, names) = spliceRowTails sub rest
+  match lookupAssoc n sub
+    Some (TyRow written tails _) => (written ++ atoms, tails ++ names)
+    Some (TyEffect written tails _) => (written ++ atoms, tails ++ names)
+    Some (TyVar v) => (atoms, v :: names)
+    _ => (atoms, n :: names)
+
+-- An impl's head, a `requires` and a method's own context are read with
+-- their aliases expanded, and a parameter of an alias the expansion could not
+-- place (`aliasExpansion`) is refused here, where the alias is written,
+-- wherever in the type it was left: a head is matched by its shape and a
+-- context is discharged at a use, so neither elaborates the name where it
+-- stands.  The rest of a method's type does, and refuses it there.
+export
+refuseUnplacedParams : ModuleCtx -> Ty -> Unit
+refuseUnplacedParams mctx ty =
+  each
+    ((n, loc) =>
+      pushTypeErrorOncePerSite
+        mctx
+        TAuthorityKind
+        (orElseLoc loc (firstTyLoc ty))
+        (nameNotAuthorityMsg n))
+    (unplacedIn None ty)
+
+-- Each such parameter [ty] names, with the nearest span around it: an atom
+-- keeps the alias declaration's span, so one in a row is placed at the type
+-- the row is on.
+unplacedIn : Option Loc -> Ty -> List (String, Option Loc)
+unplacedIn at (TyVar n) = unplacedName at n
+unplacedIn _ (TyCon {}) = []
+unplacedIn at (TyApp a b) =
+  let here = orElseLoc (firstTyLoc a) at
+  unplacedIn here a ++ unplacedIn here b
+unplacedIn at (TyFun a b) = unplacedIn at a ++ unplacedIn at b
+unplacedIn at (TyTuple ts) = flatMap (unplacedIn at) ts
+unplacedIn at (TyEffect atoms _ t) =
+  flatMap (unplacedAtom (orElseLoc (firstTyLoc t) at)) atoms ++ unplacedIn at t
+unplacedIn at (TyRow atoms _ l) = flatMap (unplacedAtom (orElseLoc l at)) atoms
+unplacedIn at (TyAuth terms l) = flatMap (unplacedTerm (orElseLoc l at)) terms
+unplacedIn at (TyQual t terms l) =
+  flatMap (unplacedTerm (orElseLoc l at)) terms ++ unplacedIn at t
+unplacedIn at (TyNamed _ t _) = unplacedIn at t
+unplacedIn at (TyConstrained cs t) =
+  flatMap
+      (c => match c
+        Constraint { constraintArgs = args } => flatMap (unplacedIn at) args)
+      cs
+    ++ unplacedIn at t
+
+unplacedAtom : Option Loc -> EffAtomTy -> List (String, Option Loc)
+unplacedAtom at atom = unplacedTerm at atom.eatParam
+
+unplacedTerm : Option Loc -> EffParamTy -> List (String, Option Loc)
+unplacedTerm at (EPName n) = unplacedName at n
+unplacedTerm at (EPProduct axes) = flatMap (snd >> unplacedTerm at) axes
+unplacedTerm _ (EPTop | EPLit _ | EPSet _ | EPIn _ _ _) = []
+
+unplacedName : Option Loc -> String -> List (String, Option Loc)
+unplacedName at n = if isSome (unplacedParamProblem n) then [(n, at)] else []

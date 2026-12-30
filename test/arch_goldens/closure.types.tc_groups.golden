@@ -57,6 +57,8 @@ types.superclass
 types.target_profile
 types.tc_carried
 types.tc_decls
+types.tc_decls_alias
+types.tc_decls_kinds
 types.tc_decls_types
 types.tc_decls_variance
 types.tc_diag

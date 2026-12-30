@@ -21,6 +21,10 @@
 -- `tc_effects`, `tc_occurrence`, `tc_mark`, `tc_groups`, `tc_pat`, `tc_infer_records`, `tc_infer`,
 -- `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
+import types.tc_decls_kinds.{
+  kindScopeOf, reportWrittenKinds, recoveredVariants, recoveredScope
+}
+import types.tc_decls_alias.{signatureSpine, aliasExpansion, atomUnplaced}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   ClassEnv(..), AliasTable, methodPredicateSlotsFor, OverlayHit(..),
@@ -128,38 +132,13 @@ import types.tc_decls_variance.{
   variantPayload,
 }
 import types.tc_decls_types.{
-  atomsOfWritten,
-  authArgBindersIn,
-  authorityBinderBound,
-  authorityNamesWritten,
-  binderDomainsIn,
-  writtenBinderBounds,
-  bindingForceFromAst,
-  fromAstTypeE,
-  namedArgTypes,
-  namedAtomBinders,
-  patternSlotNamesIn,
-  payloadTypesE,
-  qualifiedKindScope,
-  recFieldMono,
-  checkBinderDomains,
-  reportBinderDomains,
-  reportUnboundAuthorityNames,
-  reportUnboundAuthorityNamesIn,
-  rowArgNames,
-  sigConstraintsOf,
-  signatureSpine,
-  rowArgNamesIn,
-  sigVarsWithAuths,
-  typeHeadsOf,
-  aliasExpansion,
-  atomUnplaced,
-  writtenBindingForce,
-  kindScopeOf,
-  recoveredScope,
-  recoveredVariants,
-  reportMixedVariables,
-  reportWrittenKinds,
+  atomsOfWritten, authArgBindersIn, authorityBinderBound, authorityNamesWritten,
+  binderDomainsIn, writtenBinderBounds, bindingForceFromAst, fromAstTypeE,
+  namedArgTypes, namedAtomBinders, patternSlotNamesIn, payloadTypesE,
+  qualifiedKindScope, recFieldMono, checkBinderDomains, reportBinderDomains,
+  reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
+  sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
+  writtenBindingForce, reportMixedVariables
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,

@@ -299,7 +299,7 @@ types.symbol_origins modulePrefix "@" unspellable	1
 types.target_profile backendName "eval" spellable	1
 types.target_profile backendName "llvm" spellable	1
 types.target_profile backendName "wasmgc" spellable	1
-types.tc_decls_types recoveredName "$kind$\{intToString i}$" unspellable	1
+types.tc_decls_kinds recoveredName "$kind$\{intToString i}$" unspellable	1
 types.tc_diag_text kindDomainName "(\{kindName (KArrow d r)})" unspellable	1
 types.tc_diag_text kindName "Authority \{effLabelName l}\{patternMark pat}" unspellable	1
 types.tc_diag_text kindName "Effect" unspellable	1

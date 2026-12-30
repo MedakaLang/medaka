@@ -10,6 +10,7 @@
 -- the remaining callers of each check.  What a whole check rejects is observed
 -- through `types.typecheck` in `typecheck_test`.
 
+import types.tc_decls_kinds.{kindScopeOf}
 import support.diag_codes.{codeText}
 import test.{expectAll, expectEqual}
 import frontend.ast.{ImplSource(..), Decl(..), Loc(..), TabKey, Ty(..)}
@@ -32,7 +33,6 @@ import list.{range, take, zip}
 import support.util.{contains, joinNl, joinWith}
 import support.ordmap.{omEmpty, omFromNames, omFromPairs}
 import types.tc_env.{tabNameIndex, tyTabKey}
-import types.tc_decls_types.{kindScopeOf}
 import types.repr.{Mono, ppMono}
 import types.tc_solve.{uOblArgs}
 import types.tc_types.{

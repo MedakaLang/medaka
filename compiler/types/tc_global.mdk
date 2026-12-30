@@ -1,14 +1,19 @@
 -- tc_global: the whole-graph and declaration-level checks that need inference: the coherence scan,
--- impl head, super-context and completeness checks, impl and default method bodies (including the
+-- the orphan rule, impl head, super-context and completeness checks, impl and default method bodies (including the
 -- windowed driver over a module's own impls, `inferUserImplBodies`, with `locatedImpls`,
 -- `derivingTypeLoc` and `uOblIsDecidableNow`), survivor call obligations.
 --
--- Spec: DICT section 5.1 M1, M3, section 6 C1, C2, C4.
+-- Spec: DICT section 5.1 M1, M3, section 6 C1, C2, C4, section 8 I5.1.
 --
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_stamp`, `tc_module`.
 
+import types.impl_orphan.{ImplOwner(..), ImplPlacement(..), implPlacementAmong}
+import types.tc_decls_kinds.{
+  kindScopeOf, ifaceTakes, KindScope, reportWrittenKinds, reportIfaceArity,
+  recoveredScope
+}
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
   PinWatch(..),
@@ -81,31 +86,14 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_diag_text.{
-  backticked,
-  cohCrossModuleMsg,
-  cohIncomparableHelp,
-  cohUnrelatedMsg,
-  cohOverlapMsg,
-  cohPreludeOverlapMsg,
-  collapsesTyvarsMsg,
-  derivableIface,
-  escapedHeadVarsMsg,
-  escapedMethodVarsMsg,
-  implGoalFixesHeadMsg,
-  implHeadIndexMsg,
-  implHeadQualifierMsg,
-  implKindMismatchMsg,
-  implTupleHeadKindMsg,
-  methodBodyLaunderMsg,
-  methodBodySubject,
-  missingImplMethodMsg,
-  narrowsImplHeadMsg,
-  pinsTyvarMsg,
-  superContextNoImplMsg,
-  superContextUndeclaredMsg,
-  undecidedPredicateMsg,
-  undeclaredImplPredicateMsg,
-  undeclaredImplPrerequisiteMsg,
+  backticked, cohCrossModuleMsg, cohIncomparableHelp, cohUnrelatedMsg,
+  cohOverlapMsg, cohPreludeOverlapMsg, collapsesTyvarsMsg, derivableIface,
+  escapedHeadVarsMsg, escapedMethodVarsMsg, implGoalFixesHeadMsg,
+  implHeadIndexMsg, implHeadQualifierMsg, implKindMismatchMsg,
+  implTupleHeadKindMsg, methodBodyLaunderMsg, methodBodySubject,
+  missingImplMethodMsg, narrowsImplHeadMsg, pinsTyvarMsg, superContextNoImplMsg,
+  superContextUndeclaredMsg, undecidedPredicateMsg, undeclaredImplPredicateMsg,
+  undeclaredImplPrerequisiteMsg, orphanImplMsg
 }
 import types.tc_state.{
   callUOblsWindow,
@@ -183,18 +171,8 @@ import types.tc_unify.{
   unifyInto,
 }
 import types.tc_decls_types.{
-  KindScope,
-  bindingForceFromAst,
-  fromAstTypeE,
-  kindScopeOf,
-  kindsEq,
-  recoveredScope,
-  refuseImplHeadRows,
-  reportIfaceArity,
-  reportMixedVariables,
-  reportWrittenKinds,
-  rowArgNamesIn,
-  sigConstraintsOf,
+  bindingForceFromAst, fromAstTypeE, kindsEq, refuseImplHeadRows,
+  reportMixedVariables, rowArgNamesIn, sigConstraintsOf
 }
 import types.tc_decls.{
   declaredVarMonos,
@@ -3378,3 +3356,54 @@ numDictObls gctx (app :: rest) =
           [])
       (zip (map (i => i.irName) app.pdaIfaces) app.pdaMonos)
     ++ numDictObls gctx rest
+
+-- ── The orphan rule (DICT §8 I5.1) ──
+
+-- Reject each impl this module declares that it may not declare: it declares neither the
+-- interface nor a type constructor written in the head ([mid] is the module, [cur] its
+-- ordinal).
+export
+checkImplOrphans : ModuleCtx -> String -> ImplEnv -> Int -> Unit
+checkImplOrphans mctx mid env cur =
+  let increments = mctx.mcGraph.config.value.tcIncrements
+  let increment other = omHasKey mid increments && omHasKey other increments
+  let sc = kindScopeOf mctx
+  each
+    (orphanRowCheck mctx increment (implOwnerOf mctx.mcGraph mid))
+    (filterList
+      (row =>
+        let (iface, tys, _) = ieRowTriple row
+        ifaceTakes sc iface.irOrigin iface.irName (listLen tys))
+      (ieRowsOwnedBy cur env))
+
+-- `"__user__"` is the entry of a single-file check, whose ownership is the drive's
+-- flat-entry fact, and the prelude is the stdlib's.  Any other id is a loaded
+-- module, owned by the stdlib iff the drive lists it (`driveInputsFor`).
+implOwnerOf : GraphCtx -> String -> ImplOwner
+implOwnerOf gctx mid =
+  let config = gctx.config.value
+  let owned =
+    if mid == "__user__" then
+      config.tcFlatEntryIsStdlib
+    else
+      mid == preludeModuleId || omHasKey mid config.tcStdlibOwned
+  if owned then StdlibModule mid else UserModule mid
+
+orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
+orphanRowCheck mctx increment owner row =
+  let (iface, tys, _) = ieRowTriple row
+  match implPlacementAmong increment owner iface tys
+    -- A misapplied alias in the head has its own report, and the type it was meant
+    -- for may be one this module declares.
+    Orphan _ if isSome (openedHead mctx iface tys) => ()
+    Orphan homes =>
+      pushTypeErrorAt
+        mctx
+        TOrphanImpl
+        (ieRowLoc row)
+        (orphanImplMsg iface.irName (orphanHeadText tys) homes)
+    _ => ()
+
+orphanHeadText : List Ty -> String
+orphanHeadText [t] = ppTy t
+orphanHeadText tys = join " " (map ppTyAtom tys)
