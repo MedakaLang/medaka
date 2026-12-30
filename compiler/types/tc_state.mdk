@@ -97,7 +97,7 @@ enterStampCtx saved ctx =
   -- Deferred goals read `gGiven` through their captured scopes;
   -- the record's `currentModuleRef` is the legacy routing context.
   let s = ctx.scModuleCtx
-  moduleCtxFrom False s s saved s s
+  moduleCtxFrom s s saved s s
 
 -- Persistent per-run universe accumulators for the multi-module path. The
 -- four core accumulators grow ONE module at a time, appended in
@@ -449,15 +449,6 @@ noteHighWater gctx =
 export
 probeGraphCtx : Unit -> GraphCtx
 probeGraphCtx _ = initialGraphCtx builtinCtors (freshGraphRun ())
-
--- [g] with fresh cross-module accumulators and a fresh graph run: the record a test
--- probe's next phase runs in, keeping [g]'s other fields.
-export
-freshSubRecordsOf : GraphCtx -> GraphCtx
-freshSubRecordsOf g = GraphCtx { g |
-  crossRun = freshCrossRun builtinCtors,
-  graphRun = freshGraphRun (),
-}
 
 -- dict-passing state (the typed pipeline's `=>`-constraint layer):
 --   funConstraintsRef: constrained fn name → its constraints' quantified tyvar
@@ -1052,35 +1043,29 @@ blankModuleCtx gctx mid =
 -- whole-record operation is a call of this function.
 --   [run] — what the module's inference, its channels and its stampers accumulate, the
 --     graph record they accumulate in (`mcGraph`), and the span of the construct around
---     a check (`mcLoc`, none in every record passed here).  A carry takes a fresh
---     record's, minted in the graph it is given; a stamp context takes the
---     module's own (shared); the drain's enter takes the stamp context's.
---   [tables] — the module's declared tables and its match oracle and warnings.  A carry
---     copies the module's; a stamp context drops them.
+--     a check (`mcLoc`, none in every record passed here).  A stamp context takes the
+--     module's own; the drain's enter takes the stamp context's.
+--   [tables] — the module's declared tables and its match oracle and warnings.  A stamp
+--     context drops them.
 --   [drain] — the two tables the stampers read (`standaloneValuesRef`,
 --     `methodDispatchIdxByIdRef`).  As [tables], except that the drain's enter takes the
 --     live record's: a stamp context holds none of its own.
 --   [ident] — the module id and the invocation view.  As [tables].
 --   [entry] — what no stamper reads: a module's own check does, and a drive's caller
 --     from the record of the last module checked (`captureEntryTables`): the locals a
---     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed (`seedOut`).  A
---     carry takes a fresh record's; a stamp context drops them, since every module's
---     would otherwise stay live until the drain; the drain's enter takes the stamp
---     context's.
--- With [detach] every field of the last four classes is a fresh `Ref` over the
--- source's value, so later writes on either side do not reach the other.
+--     hover shows (`localBindRefs`, `localSchemesOut`, `ctorsOut`) and the import seed
+--     (`seedOut`).  A stamp context drops them, since every module's would otherwise
+--     stay live until the drain; the drain's enter takes the stamp context's.
 export
-moduleCtxFrom : Bool ->
-  ModuleCtx ->
+moduleCtxFrom : ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx ->
   ModuleCtx
-moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
+moduleCtxFrom run tables drain ident entry = ModuleCtx {
   mcCells =
     moduleCellsFrom
-      detach
       run.mcCells
       tables.mcCells
       drain.mcCells
@@ -1091,40 +1076,26 @@ moduleCtxFrom detach run tables drain ident entry = ModuleCtx {
   mcJudged = run.mcJudged,
 }
 
-moduleCellsFrom : Bool ->
-  ModuleCells ->
+moduleCellsFrom : ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells ->
   ModuleCells
-moduleCellsFrom detach run tables drain ident entry = { run |
-  sigNameSetRef = refFrom detach tables.sigNameSetRef,
-  sigTyMapRef = refFrom detach tables.sigTyMapRef,
-  matchOracle = refFrom detach tables.matchOracle,
-  matchWarnings = refFrom detach tables.matchWarnings,
-  standaloneValuesRef = refFrom detach drain.standaloneValuesRef,
-  methodDispatchIdxByIdRef = refFrom detach drain.methodDispatchIdxByIdRef,
-  currentModuleRef = refFrom detach ident.currentModuleRef,
-  invocationBasisRef = refFrom detach ident.invocationBasisRef,
-  localBindRefs = refFrom detach entry.localBindRefs,
-  localSchemesOut = refFrom detach entry.localSchemesOut,
-  ctorsOut = refFrom detach entry.ctorsOut,
-  seedOut = refFrom detach entry.seedOut,
+moduleCellsFrom run tables drain ident entry = { run |
+  sigNameSetRef = tables.sigNameSetRef,
+  sigTyMapRef = tables.sigTyMapRef,
+  matchOracle = tables.matchOracle,
+  matchWarnings = tables.matchWarnings,
+  standaloneValuesRef = drain.standaloneValuesRef,
+  methodDispatchIdxByIdRef = drain.methodDispatchIdxByIdRef,
+  currentModuleRef = ident.currentModuleRef,
+  invocationBasisRef = ident.invocationBasisRef,
+  localBindRefs = entry.localBindRefs,
+  localSchemesOut = entry.localSchemesOut,
+  ctorsOut = entry.ctorsOut,
+  seedOut = entry.seedOut,
 }
-
-refFrom : Bool -> Ref a -> Ref a
-refFrom detach r = if detach then Ref r.value else r
-
--- A record with fresh run cells in the graph record [gctx] and [m]'s table, drain and
--- ident cells copied by value (later writes on either side do not reach the other):
--- what a test probe runs in.  It shares nothing with [m]; `mctxAt` is what shares
--- `mcCells`.
-export
-carryModuleCtx : GraphCtx -> ModuleCtx -> ModuleCtx
-carryModuleCtx gctx m =
-  let fresh = initialModuleCtx gctx
-  moduleCtxFrom True fresh m m m fresh
 
 export
 emptySigVars : SigVars

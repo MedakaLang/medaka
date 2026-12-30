@@ -18,11 +18,10 @@
 -- `tc_global`, `tc_stamp`, `tc_module`.
 
 import types.tc_mono.{
-  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, schemeIds,
-  tyAppSpine, tyVarNames
+  argMentions, entryHeadMatches, headTyconTy, matchTyMonos, nthTy, tyAppSpine,
+  tyVarNames
 }
 import types.tc_state.{
-  builtinCtors,
   emptyClassEnv,
   emptyDataEnv,
   emptyDeclEnvSeedAcc,
@@ -36,7 +35,7 @@ import frontend.ast.{
   Require(..), Super(..), TabKey(..), Ty(..), TyConOrigin(..), UseMember(..),
   UsePath(..), Variant(..), identOriginFold, identOriginOf, lookupTab,
   mapTyFull, mkIdent, orElseLoc, sameTyConHead, tabKeyEq, tabKeyName, tabKeyOf,
-  tyConBuiltin, variantFieldTys, useMemberLocal, useMemberOrigin
+  variantFieldTys, useMemberLocal, useMemberOrigin
 }
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), normalize, tupleTagArity}
 import types.effect_param_decode.{domainTop}
@@ -551,15 +550,6 @@ declEnvRowVisible cur m
 -- True
 -- > declEnvVisibleTo 1 1 False
 -- True
-
--- the population half: `kindHeadOf` mirrors `registerData`/`registerVariants` ARM FOR
--- ARM.  `registerData` unwraps `DAttrib`, so this mirror unwraps with it.  Keeping the
--- mirror is the whole discipline here: the moment the two disagree, an attributed decl
--- means one thing where it is declared and another to an importer.  These are the
--- entries against no imported head (`declKindEntriesIn`).
-export
-declEnvKindEntries : GraphCtx -> List Decl -> List (TabKey, List Kind)
-declEnvKindEntries gctx decls = declKindEntriesIn gctx [] decls
 
 -- Reuse the largest completed direct dependency, then walk only the edges
 -- outside its closure. Unioning every dependency can repeatedly copy two
@@ -3293,53 +3283,15 @@ ieRowHeadMatches [] _ = False
 -- `keyEntryOfRow r` is a ONE-element list on this arm (the guard proved `tys`
 -- non-empty), so the `++` is a single cons.
 --
--- B-4b-i widened the query side to `IfaceRef` and changed nothing else — the
--- REPRESENTATION moved, the ANSWER did not, and the neutrality is STRUCTURAL rather
--- than measured.  The filter is now `sameTyConHead` (`frontend/ast.mdk`), the
--- ACCEPTANCE-direction rule: `n1 == n2 && not (tyConIdsConflict o1 o2)`, whose
--- `tyConIdsConflict` answers True only when BOTH origins are identities and they
--- differ.  Every caller in this tree still constructs its query with
--- `ifaceRefBare` (origin `OriginUnresolved` ⇒ `identOriginOf` = `None`), so the
--- conflict test's `(Some, Some)` arm is UNREACHABLE and the whole predicate
--- collapses to `ir.irName == iface.irName` — today's `==`, byte for byte.  That
--- also disposes of the `OriginBuiltin` asymmetry (`ifaceIdentity` maps it to
--- absence, `identOriginOf` maps it to `Some IdentBuiltin`): a row minted with
--- `OriginBuiltin` still cannot conflict with an ABSENT query, so this site does not
--- depend on the "no interface is builtin" invariant holding.
+-- The filter is `sameTyConHead` (`frontend/ast.mdk`), the acceptance-direction rule:
+-- the names agree, and the origins do not conflict, which they do only when both are
+-- identities and they differ.  A query whose interface carries no identity therefore
+-- matches by name.  It is not `ifaceIdMatches`, the lookup-direction rule, under which
+-- absence never matches and such a query would find no row.
 --
--- NOT `ifaceIdMatches`, and the choice is the whole point of the bite.  That is
--- the LOOKUP-direction rule (`a /= "" && a == b`) — absence NEVER matches — which
--- would make every flat-driver interface (single-file `check`, lsp, repl, doc: they
--- deliberately stamp nothing) a non-match and silently empty this scan.  The two
--- rules document each other at `frontend/ast.mdk`; neither may be copied to the
--- other's site.
---
--- B-4b-ii supplied real identity, so the `(Some, Some)` arm is now reachable and
--- the paragraph above is history, not A CURRENT DESCRIPTION.  Exactly ONE of the
--- family's two entry points supplies it at every call — `findMatchingImplReqsU` →
--- `iface`, read off `Require.requireOrigin` / `Predicate.iface`; see the derivation
--- there.  The other (`entailInst`'s `EKNestedTop` arm) forwards the interface its
--- caller supplies: identity-bearing on the `requires` leg
--- (`argImplReqRoutes` reads `requireOrigin`, #3534), and possibly the bare route word
--- `pushDictApp` projects into on the top-level constrained-call leg.
---
--- what that makes reachable, stated because B-4b-i's neutrality argument DEPENDED on it
--- being unreachable: a row whose interface carries `OriginBuiltin` would now conflict
--- with an origin-bearing query, since `ifaceIdentity` maps `OriginBuiltin` to absence
--- while `identOriginOf` maps it to `Some IdentBuiltin`.  DERIVED, not inherited from
--- the comments that assert it: `fillIfaceOccOrigin` asks the scope in the interface
--- namespace (`NsIface`), whose answers are declarations, each stamped `OriginModule`;
--- the builtin names (`bnTypes`, `bnLabels`) are type and label names, so that question
--- cannot return `OriginBuiltin`.  Its other arm only preserves an origin the occurrence
--- already had, and no site in the tree mints `OriginBuiltin` into an
--- interface-occurrence carrier (`tyConBuiltin` builds a `Ty`; `tconBuiltin` /
--- `tconTupleHead` / `headKeyOfCon OriginBuiltin` build type heads).  Corroborated on
--- the binary: every interface row of the origin-agreement corpus reads `mod:…`, the
--- prelude's `Eq`/`Ord`/`Debug` included, and none read builtin.
---
--- The rule is factored into `ieRowIfaceMatches` rather than inlined so the SELECTION
--- family has exactly ONE seam a supply bite has to reason about — and so it cannot be
--- confused with a deliberately spelling-only test, which is a different question.
+-- A row whose interface carried `OriginBuiltin` would conflict with every
+-- origin-bearing query.  None does: `fillIfaceOccOrigin` asks the scope in the
+-- interface namespace, whose answers are declarations stamped `OriginModule`.
 export
 ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =
@@ -3527,76 +3479,11 @@ ieRowHeadTriple (Some _) = None
 -- hedge about the impl side: it is the only thing that keeps a goal whose identity
 -- is UNRECOVERABLE from missing every impl in the program.
 --
--- MEASURED, and it is the finding that shaped this function.  With the identity
--- index ALONE, every predicate re-instantiated through a table with no identity keys
--- `TkBare` while the prelude's own impls key `TkIdent core`, so the lookup misses and
--- the obligation is reported as `No impl` — a FALSE REJECT, not a silent miss.  On
--- this tree that was: `medaka check` of a file containing nothing but
--- `main = println 1` → exit 1 with 9 rejects (`No impl of Applicative for Option`,
--- `Mappable`, `Thenable`, …, all mislocated to line 1); `check stdlib/core.mdk` → 7;
--- `stdlib/list.mdk` → 8; `stdlib/map.mdk` → 7; `check
--- compiler/driver/medaka_cli.mdk` → 37; and #1438's OWN control fixture (a legal
--- program the pin requires to keep working) rejected too.
---
--- the drain condition (#1507) — read it before deleting ANYTHING.  There were three
--- producers of a bare-spelling `IfaceRef` (`ifaceRefBare`), not two, the third being
--- `recordImplObligation`'s method-occurrence goal.  It records `iface`, the
--- identity-carrying `IfaceRef` `methodEntryHere` already held, instead of stripping it
--- via `ifaceRefBare iface.irName`, so every call site of `ifaceRefBare` is its
--- definition or a reader that holds only a spelling.
---
--- **and the leg still may not be deleted — measured, not inferred from the
--- CENSUS ABOVE.**  Zero remaining `ifaceRefBare` *goal-producer* call sites does not by
--- itself mean zero remaining *bare* goals: `methodEntryHere` itself can hold an
--- `IfaceRef` whose `irOrigin` is `OriginUnresolved` — not because a producer stripped
--- it, but because nothing upstream ever stamped one — and `recordImplObligation`
--- forwarding that value FAITHFULLY (which is the whole point of U1c) still produces a
--- bare goal in that case.  Two such sources, one closed by construction and one that
--- is NOT:
---   * The compatibility leg's OWN worked example above (`main = println 1`, …): on
---     the module-graph drivers a prelude interface occurrence carries identity
---     `core`, so goal and impl agree and no bare goal is minted.  The flat drivers
---     are unmeasured here: the prelude answer `stampTyOrigins` reads feeds only
---     `externSchemes`, the extern schemes.
---   * `medaka check stdlib/core.mdk` **directly** (the prelude checking ITSELF, not a
---     user program importing it) is a DIFFERENT shape and is NOT closed.  Checking
---     historically, checking `core.mdk` as the entry reached that checker without a prefix
---     (the "prelude is already flattened into `prog`" arm — see this file's own
---     so `core.mdk`'s own interfaces and impls were
---     stamped with a scope that does not include core.mdk's own declarations at all —
---     they never get an identity, on EITHER layer.  MEASURED, on this branch, with the
---     leg *removed* (a throwaway experiment, reverted — not landed):
---     `medaka check stdlib/core.mdk` regresses from a clean exit 0 to **exit 1 with 32
---     `No impl of <Iface> for <Ty>` false rejects** (re-derive with `grep -c 'No impl'`
---     on the check output rather than trust this number; `Ord`/`Eq`/`Foldable`/`Mappable`/…,
---     the exact cascade shape this leg's worked example predicted). With the leg
---     restored it is clean again. `compiler/driver/medaka_cli.mdk` and
---     `main = println 1` stayed clean in BOTH arms of this experiment — the residual is
---     narrower than the pre-#1227 cascade, but it is real and it is live TODAY, after
---     U1c, not a hypothetical.
---
--- So: **do not delete this leg.**  U1c closes the THIRD `ImplUniverse` goal
--- producer, which is a real and necessary step, but it is NOT the sole remaining
--- condition — a self-checking flat prelude is a fourth source of bare goals this leg
--- protects, independent of any producer, and it has no owner yet. Do not trust a census
--- of `ifaceRefBare` call sites to answer this question by itself; re-run the experiment
--- above (temporarily drop the bare key from `oblIfaceKeys`'s non-`OriginUnresolved`
--- arm, rebuild, `check stdlib/core.mdk`) before believing the leg is dead weight.
---
--- CONSEQUENCE FOR #1438.  U1b drained the PINNED INSTANCE (a signed forwarder,
--- reached through the signature `=>` slot channel U1b widened); the CLASS did not
--- drain with it — deleting one signature line reposed the same goal through the bare
--- METHOD OCCURRENCE producer this file no longer has, and it was a silent accept
--- (`check` exit 0, `build` exit 0, built binary SEGFAULTS at 139) right up to U1c. U1c
--- closes that remaining reach: the minimal pair that used to live at
--- `test/must_fail_fixtures/1507-xmod-iface-name-collision-method-occurrence/` now
--- REJECTS and the pin is retired, replaced by the positive pair
--- `test/dict_fixtures/i4-xmod-method-occurrence-{foreign-iface-rejected,
--- own-iface-control}` (alongside U1b's own
--- `i4-xmod-sig-constraint-{foreign-iface-rejected,own-iface-control}`). **#1438 itself
--- stays open** pending confirmation that no other reach of the same collision survives
--- (see #1507's own issue thread) — this comment records the obligation-channel half,
--- not the whole issue.
+-- Such a goal exists: `methodEntryHere` can hold an `IfaceRef` whose origin is
+-- `OriginUnresolved`, and `recordImplObligation` forwards it as it stands.  Without the
+-- bare key it misses the impls the prelude files under `TkIdent core`, and the program
+-- is rejected with `No impl of …`.  Before deleting the key, drop it here, rebuild, and
+-- run `medaka check stdlib/core.mdk`, which checks the prelude as an ordinary file.
 --
 -- Order within a bucket is preserved per key (`ieIndexRows`), so
 -- `findMatchingImplReqsU`'s declaration-order first-match is unchanged on either leg.
@@ -3610,35 +3497,16 @@ oblIfaceKeys ir =
     TkBare _ _ => [bare]
     ident => [ident, bare]
 
--- ✅ #1446 (T2): the obligation channel'S interface key is an identity.  `Predicate`
--- carries an `IfaceRef` (P1), so `checkOneCallObligation`'s goal side supplies the
--- same `TyConOrigin` the writer reads off `DImpl.implOrigin`, and this key is minted
--- through the ONE total mint (`tabKeyOf`) on both sides.
+-- The obligation channel's interface key: an identity when the reference carries one,
+-- minted through `tabKeyOf` on both sides.  `Predicate` carries an `IfaceRef`, so the
+-- goal side has the `TyConOrigin` the writer reads off `DImpl.implOrigin`.
 --
--- THIS BLOCK'S prediction was measured-wrong in direction, and the correction is
--- the reason the ledger says so rather than being quietly deleted.  It said keying the
--- writer while the readers stayed bare would "silently switch the whole missing-impl
--- obligation check off" — a `loud → silent` severity increase with no golden moving.
--- It is the OPPOSITE.  This is a PAYLOAD table, not a GATE: a missed lookup means "no
--- impl exists", i.e. a REJECT.  Measured twice — #1112's 2026-08-09 P1 experiment
--- (writer-only prototype: `make check-self` exit 1, 634 `No impl of …`, 61/61
--- behaviour goldens moved) and again here on this tree, where leaving just TWO goal
--- producers identity-less made `medaka check` of a file containing only
--- `main = println 1` exit 1 with 9 rejects.  The reasoning that produced the wrong
--- prediction generalised from a GATE-shaped sibling (a registered-interface gate, `Unit`-valued)
--- while describing a payload-shaped table; `.claude/workstreams/TYPECHECK.md` trap 11
--- now carries the rule.
+-- The table is a payload, not a gate: a missed lookup means "no impl exists", which is
+-- a reject.  Keying the writer without the readers therefore rejects valid programs.
 --
--- the head half still does not move, and that is not symmetry-for-its-own-sake:
--- see `dispHeadTab` for the measured derivation (the closed S0 #1277).
--- The `NsIface` tag is not decoration either: it is what stops a future table that
--- mixes namespaces from colliding a bare interface name with a bare type name of the
--- same spelling.
---
--- AN IDENTITY-less goal is still legal and still matches by spelling — see
--- `oblIfaceKeys` for the compatibility leg, the `ifaceRefBare` producers that
--- still need it (U1b/#1482 retired two of three; #1507 owns the last), and the
--- corrected condition under which it is deleted.
+-- The head half stays keyed by spelling (`dispHeadTab`).  The `NsIface` tag keeps a bare
+-- interface name apart from a bare type name of the same spelling.  A goal with no
+-- identity still matches by spelling (`oblIfaceKeys`).
 export
 oblIfaceKey : IfaceRef -> TabKey
 oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
@@ -3755,12 +3623,6 @@ legacyMethodSchemes (row :: rest) =
 export
 methodSlotKey : IfaceRef -> String -> String
 methodSlotKey iface method = regKeyRender (methodRowKey iface method)
-
--- The environment before any declaration, in the module [mctx]: the builtin
--- constructors and nothing else.
-export
-envFor : ModuleCtx -> TcEnv
-envFor mctx = withCtors mctx builtinCtors
 
 -- name-membership set, built ONCE, so `keepGroupNames` is O(log n)/ref instead of
 -- O(names)/ref (the dep-graph build was O(names²·refs)). Output-order-preserving:
@@ -4468,135 +4330,3 @@ export
 builtinIfaceRef : GraphCtx -> BuiltinClass -> IfaceRef
 builtinIfaceRef gctx c =
   IfaceRef { irName = builtinClassName c, irOrigin = builtinClassOrigin gctx c }
-
--- test-only observation: declarations whose only callers are tests and probes.
-
--- The impl env of a bare declaration list, for a probe that has no envelope to hand
--- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the
--- env keeps its default scope, which admits every row.
-export
-buildFlatImplEnv : String -> List Decl -> ImplEnv
-buildFlatImplEnv mid prog =
-  let rows = implRowsOf mid 0 0 (implDeclFacts prog)
-  ieSeatRows rows (ieIndexRows rows)
-
-export
-buildImplUniverse : String -> List Decl -> ImplUniverse
-buildImplUniverse mid prog =
-  let env = buildFlatImplEnv mid prog
-  ImplUniverse ScopeAll env.ieConcrete env.ieHeadless
-
--- Immutable observer for the method-row preparation contract.  It projects every live
--- scheme/slot cell to ids or rendered text before restoring the caller's three state
--- bundles; no row, Mono, Ref, or graph object escapes.
-export
-methodRowTestIface : String -> String -> List String -> List IfaceMethod -> Decl
-methodRowTestIface moduleId name typarams methods = DInterface {
-  pub = False,
-  def = False,
-  name = name,
-  typarams = typarams,
-  typaramKinds = map (_ => None) typarams,
-  supers = [],
-  methods = methods,
-  ifaceOrigin = OriginModule moduleId,
-  ifaceNameLoc = None,
-}
-
-export
-methodRowTestConstraint : String -> String -> List Ty -> Constraint
-methodRowTestConstraint moduleId name args = Constraint {
-  constraintHead = name,
-  constraintArgs = args,
-  constraintOrigin = OriginModule moduleId,
-  constraintLoc = None,
-}
-
-export
-methodRowTestFoldMapDecl : Decl
-methodRowTestFoldMapDecl =
-  methodRowTestIface
-    "foldable-test"
-    "Foldable"
-    ["t"]
-    [
-      IfaceMethod
-        "foldMap"
-        (TyConstrained
-          [methodRowTestConstraint "monoid-test" "Monoid" [TyVar "m"]]
-          (TyFun
-            (TyFun (TyVar "a") (TyVar "m"))
-            (TyFun (TyApp (TyVar "t") (TyVar "a")) (TyVar "m"))))
-        None
-        None,
-    ]
-
-export
-methodRowTestConstantDecl : Decl
-methodRowTestConstantDecl = methodRowTestIface "constant-test" "Constant" [] [
-  IfaceMethod "token" (tyConBuiltin "Int" None) None None,
-]
-
-export
-methodRowTestSameA : Decl
-methodRowTestSameA = methodRowTestIface "same-a" "A" [] [
-  IfaceMethod
-    "same"
-    (TyFun (tyConBuiltin "Int" None) (tyConBuiltin "Int" None))
-    None
-    None,
-  IfaceMethod "extra" (tyConBuiltin "Int" None) None None,
-]
-
-export
-methodRowTestSameB : Decl
-methodRowTestSameB =
-  methodRowTestIface
-    "same-b"
-    "B"
-    ["t"]
-    [
-      IfaceMethod
-        "same"
-        (TyConstrained
-          [methodRowTestConstraint "d-test" "D" [TyVar "a"]]
-          (TyFun (TyVar "a") (TyVar "a")))
-        None
-        None,
-    ]
-
-export
-methodRowTestNum : String -> Ty -> Decl
-methodRowTestNum moduleId fromIntTy =
-  methodRowTestIface
-    moduleId
-    "Num"
-    ["a"]
-    [IfaceMethod "fromInt" fromIntTy None None]
-
-export
-methodRowTestUserFromInt : Decl
-methodRowTestUserFromInt =
-  methodRowTestIface
-    "user-from-int"
-    "Buildable"
-    ["a"]
-    [
-      IfaceMethod
-        "fromInt"
-        (TyFun (tyConBuiltin "Bool" None) (TyVar "a"))
-        None
-        None,
-    ]
-
-export
-methodRowSameNameView : List MethodSchemeRow -> List (String, String, Int, Int)
-methodRowSameNameView rows =
-  map
-    (row => (
-      row.msrIface.irName,
-      row.msrName,
-      listLen (schemeIds row.msrScheme),
-      listLen row.msrMethodSlots,
-    ))
-    rows

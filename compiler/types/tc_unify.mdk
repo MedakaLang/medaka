@@ -3281,15 +3281,6 @@ keepIndexDiscardsMonomorphic mctx =
       ((container, _, _) => lowerToCurrent mctx container)
       mctx.mcCells.indexDiscardsHeld.value
 
-export
-unifyAll : DynCtx -> Mono -> List Mono -> Unit
-unifyAll dyn t xs0 = go xs0
-  where
-    go [] = ()
-    go (x :: xs) =
-      unifyIn dyn t x
-      go xs
-
 -- THE qual-entry resolution: a cross-module constrained callee's whole recorded
 -- constraint fact — slots, declared prefix, and argument vectors — from ONE
 -- `(definer module, exported name)` decision.  `None` ⇒ not an explicitly-imported name,

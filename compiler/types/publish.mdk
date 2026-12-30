@@ -678,42 +678,6 @@ freezeModDiags (mid, (schemes, errs, warns)) =
 
 -- ── the report of one graph drive ──────────────────────────────────────────
 
--- The report over a drive's frozen outputs.  `trChecked` is withheld on any
--- error the drive reports, any link left after freezing, any effect summary
--- still unsolved, and any evidence fault; the weak variables it allows are listed
--- in `cpWeak`.  The project typecheck pass (`typecheckPassReport` in
--- `driver/diagnostics.mdk`) also withholds it when resolve rejected any module of
--- the graph.  Every report `frontEnd` returns also withholds it on an error the
--- raw-tree passes add outside the drive (`R-CANNOT-DERIVE`); only a bare
--- `typecheckPassReport` does not.  The evidence table is built only for a drive
--- of a program resolve accepts with no error, link or open summary: any other drive has
--- no checked program to carry it.  `trEvidenceFaults` is what the table failed against the trees,
--- empty when it was not built.
--- `tables` fill the partial analysis whether or not the program is checked.
-export
-graphReport : List ModDiags ->
-  List (String, PubScheme) ->
-  List (String, TcDiag) ->
-  (Unit -> EvTable) ->
-  DispositionTable ->
-  BinderTypeTable ->
-  Option (List Decl, List (String, List Decl)) ->
-  EntryTables ->
-  TcReport
-graphReport perMod core residual evidence dispositions binders trees tables =
-  graphReportWithOutcome
-    noEntryOutcome
-    []
-    []
-    perMod
-    core
-    residual
-    evidence
-    dispositions
-    binders
-    trees
-    tables
-
 export
 graphReportWithOutcome : EntryOutcome ->
   List CapabilityManifest ->

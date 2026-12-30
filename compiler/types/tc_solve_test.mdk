@@ -24,7 +24,7 @@ import types.tc_types.{
   GoalWindow(..), GraphCtx(..), ImplRow(..), InstRef(..),
   MethodPredicateSlot(..), MethodReturnMemoView(..), MethodReturnRequest,
   MethodReturnTraceEntry(..), ModuleCtx(..), Obligation(..), PredicateSlot(..),
-  PredicateSlotArgs(..), TraceSink
+  PredicateSlotArgs(..), TraceSink, GoalPayload(..), SiteKind(..)
 }
 import types.tc_unify.{freshEffvar, freshVar, unify}
 import types.tc_mono.{monoVecSameGiven, tyvarId}
@@ -33,41 +33,20 @@ import types.tc_state.{initialModuleCtx, probeGraphCtx}
 import support.ordmap.{OrdMap, omEmpty, omInsert, omKeys}
 import support.util.{joinNl, listLen}
 import types.tc_solve.{
-  builtinClassPresent,
-  dispatchMonoAt,
-  enclosingVarIds,
-  goalKindName,
-  goalKindTag,
-  goalVarsAllHeld,
-  goalWindowOf,
-  ifaceRefBare,
-  ifaceRefNone,
-  isLocalAbsName,
-  localSourceName,
-  methodReturnArgs,
-  methodSlotArgumentIds,
-  methodSlotBoundIds,
-  methodSlotIdsAtPositions,
-  methodSlotPositions,
-  noteWalkGoalJudged,
-  noteWalkGoalFollowed,
-  numericReturnRoute,
-  refileDeterminedRows,
-  sameTraceEvId,
-  uOblArgs,
-  walkGoalFollowed,
-  occurrenceDispatchMonos,
-  outerRigidIds,
-  predicateSlotKnownArgs,
-  returnPosMethodNames,
-  walkGoalJudged,
-  walkGoalSame,
+  builtinClassPresent, dispatchMonoAt, enclosingVarIds, goalKindTag,
+  goalVarsAllHeld, goalWindowOf, isLocalAbsName, localSourceName,
+  methodReturnArgs, noteWalkGoalJudged, noteWalkGoalFollowed,
+  numericReturnRoute, refileDeterminedRows, sameTraceEvId, uOblArgs,
+  walkGoalFollowed, occurrenceDispatchMonos, outerRigidIds,
+  predicateSlotKnownArgs, returnPosMethodNames, walkGoalJudged, walkGoalSame
 }
 import types.tc_solve_entail.{reqWalkSeed}
 import list.{unique, sort}
 import types.tc_mono.{tconBuiltin, tupleMono}
 import types.tc_test_support_test.{
-  boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM
+  boolM, fresh, ifaceOf, intM, oblOver, sigsOf, varM, methodSlotArgumentIds,
+  methodSlotBoundIds, methodSlotIdsAtPositions, methodSlotPositions,
+  ifaceRefBare
 }
 import types.evidence.{ScopeId(..), SolverEvidence(..)}
 import types.scopes as Scopes
@@ -76,9 +55,13 @@ import frontend.ast.{TyConOrigin(..)}
 import types.repr.{IfaceRef(..)}
 import frontend.ast.{EvEntry(..), EvId(..), EvTable, EvVal(..), ifaceIdentity}
 import types.solver_contract.{SolverFailure(..), SolverOutcome(..)}
-import types.tc_mono.{exactReturnRequestOfGoal}
 import string.{join}
 import list.{reverse}
+
+exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
+exactReturnRequestOfGoal goal = match goal.oPayload
+  GPSite _ _ (SKExactReturn _ request) => Some request
+  _ => None
 
 -- Two arrows that differ only in their effect rows are two goals, to a given
 -- (`monoVecSameGiven`) and to the solving walks' memo alike, in either order.
@@ -99,25 +82,6 @@ allKinds = [
 
 test "every goal kind has its own tag" =
   expectEqual (length allKinds) (length (unique (map goalKindTag allKinds)))
-
-test "a goal kind's name is its constructor's spelling" = expectEach [
-  ("return", expectEqual "GKReturnSite" (goalKindName GKReturnSite)),
-  ("arg", expectEqual "GKArgStamp" (goalKindName GKArgStamp)),
-  ("binop", expectEqual "GKBinopSite" (goalKindName GKBinopSite)),
-  ("unop", expectEqual "GKUnopSite" (goalKindName GKUnopSite)),
-  ("arith", expectEqual "GKArithSite" (goalKindName GKArithSite)),
-  ("dictapp", expectEqual "GKDictApp" (goalKindName GKDictApp)),
-  ("methoddict", expectEqual "GKMethodDict" (goalKindName GKMethodDict)),
-  ("recdictapp", expectEqual "GKRecDictApp" (goalKindName GKRecDictApp)),
-]
-
--- ── interface references and the site index ───────────────────────────────
-
-test "ifaceRefBare carries the spelling it is given and ifaceRefNone carries none" = expectAll
-  [
-    expectEqual "Sz" (ifaceRefBare "Sz").irName,
-    expectEqual "" ifaceRefNone.irName,
-  ]
 
 -- ── routes and stamps ─────────────────────────────────────────────────────
 

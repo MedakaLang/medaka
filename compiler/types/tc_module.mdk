@@ -1019,7 +1019,6 @@ checkBodyInRegion gctx runSeed moduleSeed mid priorIfaces prog0 =
   -- (#4 cont) post-globalS mode setup: the method-constraint cross seed (AFTER
   -- globalS's row registration, per installMethodPredicateSlots).
   let envSeed = extendVars dataEnv seed
-  -- #259/#2157: seed both halves from the same already-minted row selection.
   mctx.mcCells.numLitFromIntAnchorRef := visibleMethodRows.mruNumLit
   -- A row's slots answer before the cross-module table, which may hold the slots an
   -- interface's own module, replayed from a store, recorded for another build of the

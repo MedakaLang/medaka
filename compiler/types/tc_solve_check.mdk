@@ -543,7 +543,6 @@ predicateSlotFromExpanded idx pair = match omLookup (cslotVecKey pair) idx
 -- One pair per predicate (`cslotVecKey`): the slot and its whole argument vector, so
 -- `(Ix a Char, Ix a Bool) => …` is two predicates over one lead variable, while
 -- `(Shw a, Shw a)` is one written twice.
-export
 dedupSlotVecs : List (CSlot, List Mono) -> List (CSlot, List Mono)
 dedupSlotVecs xs = dedupBy cslotVecKey xs
 

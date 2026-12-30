@@ -2614,6 +2614,12 @@ bucketArgsMatch rows args = anyList (rowHeadMatches args) rows
 -- reads `ImplUniverse` only.  Regression:
 -- test/typecheck_error_fixtures/overlap_specific_req_wins.mdk (concrete-vs-headless) and
 -- overlap_same_head_req_wins{,_swapped}.mdk (#326 within-bucket min⊑).
+--
+-- Both legs select by [iface]'s identity: two modules may each declare a `Same` with an
+-- impl at `Box a`, and a leg that compared spellings would discharge the other module's
+-- `requires` (`test/dict_fixtures/b4bii-*`).  The identity is the one
+-- `resolve.fillIfaceOccOrigin` stamped on the `requires` from its declaring module's
+-- scope.  An interface with none matches by name (`ieRowIfaceMatches`).
 export
 findMatchingImplReqsU : HeadUse ->
   SiteCtx ->
@@ -2623,38 +2629,6 @@ findMatchingImplReqsU : HeadUse ->
   Option (List (String, Mono), List Require)
 findMatchingImplReqsU use sx univ iface [] =
   firstReqMatch use sx iface (univHeadless univ iface) []
--- B-4b-ii supplies the identity here — B-4b-i's `ifaceRefBare iface.irName`
--- wrapper is DELETED, and this is the behaviour change that bite deferred.
---
--- Why this source is trustworthy, stated as a derivation rather than an assertion:
--- `iface` reaches this function from `reqObligationsFor` and `residualPredsOf`, whose
--- own `IfaceRef` is minted by `reqToObligation` off `Require.requireHead` +
--- `Require.requireOrigin` — a carrier `resolve.fillIfaceOccOrigin` stamps from the
--- DECLARING module's scope (`answer NsIface`), under the immunity rule (an occurrence
--- that already carries identity is never re-stamped).  It is NOT taken from
--- `methodEntryHere`, the bare-method-name-keyed table whose own S0s are open;
--- nothing on this path consults it.
---
--- The two legs of this function disagreed, and that is what this fixes.  The
--- HEADLESS fallback one line below has ALWAYS been identity-keyed — `univHeadless`
--- looks the bucket up through `oblIfaceKey`, i.e. `tabKeyOf NsIface ir.irOrigin
--- ir.irName`, which is `TkIdent` for an origin-bearing interface — while the CONCRETE
--- leg re-minted the query bare and asked a SPELLING question over the same population.
--- One function, two keyings, and the concrete leg is the one tried first.
---
--- MEASURED false reject this removes (hand-derived first, then run): two unrelated
--- modules each declaring `interface Same a`, each with `impl Same (Box a)` — one plain,
--- one `requires Eq a`.  A use of the PLAIN one's method at `Box Opaque` was rejected
--- with *"No impl of Eq for Opaque"*, because the spelling scan reached the OTHER
--- module's row and imposed ITS `requires`.  Swapping the two modules' names made the
--- same program compile: the answer depended on declaration order, which is the
--- signature of a spelling-keyed selection. See `test/dict_fixtures/b4bii-*`.
---
--- Absence is still A WILDCARD, and that is what keeps the flat drivers alive:
--- `sameTyConHead`'s `tyConIdsConflict` answers True only when BOTH origins are
--- identities and they differ, so a single-file `check`/lsp/repl/doc run — which stamps
--- nothing — is unaffected, term for term.  This is NOT `ifaceIdMatches`; see
--- `ieRowIfaceMatches`.
 findMatchingImplReqsU use sx univ iface (a0 :: rest) =
   match concreteReqMatchByIface use sx iface (a0 :: rest)
     Some r => Some r

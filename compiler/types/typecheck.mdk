@@ -2915,12 +2915,6 @@ elabDriveResult g = (
   g.gdGraph,
 )
 
--- The report of `elaborateModules`' drive, for a test that reads it.
-export
-elaborateModulesReport : DriveInputs -> ResolvedProgram -> TcReport
-elaborateModulesReport inputs resolved =
-  match elaborateModulesWithReport inputs False None resolved
-    (_, report, _) => report
 -- #2548 (ARCH M3/Q2, DICT §6.2 T4): ONE ordered resolve pass over the whole graph,
 -- at quiescence.  Every module's goals are stamped after every module has been
 -- inferred, so a goal in an early module is decided against the final solution

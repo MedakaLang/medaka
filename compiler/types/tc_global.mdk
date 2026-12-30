@@ -1715,7 +1715,6 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
 -- filtered list's head is the first user module.
 -- [reach] is `deReach`: an incomparable pair whose modules do not import each other
 -- is a hard conflict (`cohUnrelated`).
-export
 globalCoherenceConflict : ModuleCtx ->
   OrdMap (OrdMap Unit) ->
   ImplEnv ->

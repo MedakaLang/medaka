@@ -534,7 +534,6 @@ ppSchemeCon cons (Forall _ _ _ residual force t) =
 -- before #607.
 -- An interface prints as its spelling, qualified by its declaring module only when
 -- the context holds another interface of that spelling.
-export
 renderConstraintCtx : Ref TypeNames -> Ref Int -> List VecObl -> List String
 renderConstraintCtx ctx cnt xs0 = go xs0
   where

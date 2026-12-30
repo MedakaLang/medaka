@@ -47,11 +47,7 @@ import frontend.parser.{parse}
 import list.{drop, unique, range, reverse, sort, zip}
 import types.publish.{TcDiag(..), tcCode, tcLoc, tcMsg}
 import types.repr.{IfaceRef(..), Mono(..), Scheme(..), ppMono}
-import types.tc_env.{
-  builtinClassName,
-  envFor,
-  extendVar,
-}
+import types.tc_env.{builtinClassName, extendVar}
 import types.tc_infer.{
   appArgLoc,
   checkDeferredMatches,
@@ -84,25 +80,9 @@ import types.tc_unify.{
   captureScope, freshVar, closeScope, openScope, settleFieldReads
 }
 import types.tc_test_support_test.{
-  at,
-  boolM,
-  codesOf,
-  envWithData,
-  fst3,
-  intM,
-  genKinds,
-  kindLit,
-  kindName,
-  nthInt,
-  messagesOf,
-  pvar,
-  stamped,
-  scoped,
-  scopedWith,
-  varM,
-  recordShapes,
-  unitKind,
-  withFirstSig,
+  at, boolM, codesOf, envWithData, fst3, intM, genKinds, kindLit, kindName,
+  nthInt, messagesOf, pvar, stamped, scoped, scopedWith, varM, recordShapes,
+  unitKind, withFirstSig, envFor
 }
 
 import types.evidence.{ScopeId(..)}

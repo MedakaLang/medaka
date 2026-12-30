@@ -1735,8 +1735,7 @@ test "arch_boundaries: CELL-LIFETIMES rows equal the cell census" =
 
 -- The module-field partition (`moduleCtxFrom` and `moduleCellsFrom` in
 -- `types.tc_state`): each field the two name, with the class argument it is taken
--- from, read off their bodies' `field = <class>.field` and
--- `field = refFrom detach <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
+-- from, read off their bodies' `field = <class>.field` lines.  `ModuleCtx.mcCells` has no row of its
 -- own: `moduleCellsFrom` builds it, and its rows are the cells.  `moduleCellsFrom` is a
 -- record update over `run`, so it names only the fields of the other classes; every
 -- cell it does not name is `run`.
@@ -1744,11 +1743,11 @@ partitionHeaders : List (String, String)
 partitionHeaders = [
   (
     "ModuleCtx",
-    "moduleCtxFrom detach run tables drain ident entry = ModuleCtx {",
+    "moduleCtxFrom run tables drain ident entry = ModuleCtx {",
   ),
   (
     "ModuleCells",
-    "moduleCellsFrom detach run tables drain ident entry = { run |",
+    "moduleCellsFrom run tables drain ident entry = { run |",
   ),
 ]
 

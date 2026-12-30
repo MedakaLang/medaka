@@ -23,38 +23,14 @@
 
 import support.diag_codes.{DiagCode(..)}
 import types.tc_types.{
-  ClassEnv(..),
-  AliasTable,
-  methodPredicateSlotsFor,
-  OverlayHit(..),
-  PredicateSlotArgs(..),
-  AliasDecl(..),
-  BuiltinClass(..),
-  BuiltinClasses(..),
-  DataEnv(..),
-  DataTypeDecl(..),
-  DeclEnvAcc(..),
-  DeclEnvs(..),
-  DeclEnvSeedAcc(..),
-  Kind(..),
-  Polarity(..),
-  PolarityTable,
-  MethodPredicateSlot(..),
-  MethodPredicateTemplate(..),
-  MethodSchemeRow(..),
-  NumAnchorTestObservation(..),
-  PredicateSlot(..),
-  SigVars(..),
-  DeclEnvModule,
-  DriveInputs(..),
-  ExportBinding(..),
-  GraphCtx,
-  ModuleBindings(..),
-  ModuleCtx,
-  RecordInfo(..),
-  ScopeAnswers(..),
-  TcEnv,
-  driveScopeAnswers,
+  ClassEnv(..), AliasTable, methodPredicateSlotsFor, OverlayHit(..),
+  PredicateSlotArgs(..), AliasDecl(..), BuiltinClass(..), BuiltinClasses(..),
+  DataEnv(..), DataTypeDecl(..), DeclEnvAcc(..), DeclEnvs(..),
+  DeclEnvSeedAcc(..), Kind(..), Polarity(..), PolarityTable,
+  MethodPredicateSlot(..), MethodPredicateTemplate(..), MethodSchemeRow(..),
+  PredicateSlot(..), SigVars(..), DeclEnvModule, DriveInputs(..),
+  ExportBinding(..), GraphCtx, ModuleBindings(..), ModuleCtx, RecordInfo(..),
+  ScopeAnswers(..), TcEnv, driveScopeAnswers
 }
 import types.tc_mono.{
   applyParams,
@@ -66,7 +42,6 @@ import types.tc_mono.{
   foldrFun,
   isUnboundTvar,
   monoTyvarId,
-  schemeBodyOf,
   schemeIds,
   sourcesBeside,
   boundsOf,
@@ -74,14 +49,7 @@ import types.tc_mono.{
   tyAppSpine,
   tyVarNames,
 }
-import types.tc_state.{
-  carryModuleCtx,
-  emptyBuiltinClasses,
-  envAt,
-  envAtIfSome,
-  freshSubRecordsOf,
-  mctxAtIfSome,
-}
+import types.tc_state.{emptyBuiltinClasses, envAt, envAtIfSome, mctxAtIfSome}
 import types.tc_env.{
   ifaceTabKey,
   aliasRow,
@@ -238,7 +206,7 @@ import frontend.ast.{
   tabKeyName,
 }
 import types.publish.{methodContextKey}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..), ppMono, ppTy}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..), VecObl(..)}
 import support.ordmap.{
   omEmpty,
   omFromNames,
@@ -2224,19 +2192,11 @@ methodInterfacePredicateTemplate (param :: rest) tvs =
 
 -- ── #259 / DICT §8 I7 (literals): the numeric literal's anchor ──────────────────
 --
--- I7 fixes the class a numeric LITERAL demands to the PRELUDE's `Num`, and therefore
--- fixes the method it is modelled through to that interface's own `fromInt`.  Before
--- this, `inferNumLit` asked `lookupVar env "fromInt"` — a bare-name lookup in the USER's
--- TERM scope — so ANY binding spelled `fromInt` (top level, `let`, or a parameter), never
--- called, re-anchored every literal in its lexical scope to that binding's type.  #259:
--- `fromInt : Int -> Float` + `println (7 / 2)` printed `3.5` under `run` and `3` from the
--- built binary, exit 0, empty stderr, on a program `check` accepts.
---
--- The successor asks the interface question and takes the interface answer: pick the
--- scheme whose key is (an interface DECL-identical to `builtinIfaceRef BNum`, `fromInt`)
--- out of the very rows env setup already built.  A user term binding contributes no row
--- to that list at all, so no spelling can reach it — this removes the read, it does not
--- special-case the name.
+-- I7 fixes the class a numeric literal demands to the prelude's `Num`, and therefore
+-- fixes the method it is modelled through to that interface's own `fromInt`: the row
+-- whose key is (an interface decl-identical to `builtinIfaceRef BNum`, `fromInt`), out
+-- of the rows env setup built.  A user's term binding contributes no row to that list,
+-- so a binding spelled `fromInt` cannot re-anchor the literals in its scope.
 --
 -- Selected from the already-minted rows, never re-elaborated.  A second
 -- `sigToSchemeTvsIn` here would hand `recordMethodDicts` a scheme whose ids no constraint
@@ -2258,10 +2218,6 @@ methodInterfacePredicateTemplate (param :: rest) tvs =
 -- only source for the occurrence's scheme, declared type, interface identity and
 -- method-level slots: a second declaration walk could pair those fields from
 -- different duplicate declarations.
-seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
-seedNumLitFromIntAnchor mctx rows =
-  mctx.mcCells.numLitFromIntAnchorRef := numLitRowIn mctx rows
-
 export
 numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
 numLitRowIn mctx rows =
@@ -3146,37 +3102,3 @@ moduleBindingsUnder dictionaries view fns prog bindings =
       (restrictedPairs
         (valueNamesUnder view prog)
         (omFromPairs (reverseL bindings.mbSchemes) omEmpty)))
-
--- test-only observation: declarations whose only callers are tests and probes.
-
--- [saved] is the caller's current record: the observation runs in a carry of it, in
--- its graph record with fresh sub-records, and its graph record is current again on
--- return.
-export
-methodRowNumObservation : ModuleCtx ->
-  String ->
-  List Decl ->
-  List Decl ->
-  NumAnchorTestObservation
-methodRowNumObservation saved caseName builtinDecls decls =
-  let gctx = freshSubRecordsOf saved.mcGraph
-  let mctx = carryModuleCtx gctx saved
-  gctx.crossRun.builtinClassesRef := builtinClassesOf builtinDecls
-  let rows = ifaceMethodSchemeRows mctx decls
-  seedNumLitFromIntAnchor mctx rows
-  let observation = match mctx.mcCells.numLitFromIntAnchorRef.value
-    None => NumAnchorTestObservation {
-      natoCase = caseName,
-      natoHasRow = False,
-      natoIface = "",
-      natoSchemeBody = "",
-      natoDeclaredType = "",
-    }
-    Some anchor => NumAnchorTestObservation {
-      natoCase = caseName,
-      natoHasRow = True,
-      natoIface = anchor.msrIface.irName,
-      natoSchemeBody = ppMono (schemeBodyOf anchor.msrScheme),
-      natoDeclaredType = ppTy anchor.msrType,
-    }
-  observation

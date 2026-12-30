@@ -1,5 +1,6 @@
 -- Unit tests for the evidence coverage validator over hand-built trees and tables,
 -- and for `graphReport` withholding the checked program on each fault.
+import types.publish_test.{graphReport}
 import test.{expectEqual, expectEach}
 import frontend.ast.{
   OpPlace(..),
@@ -18,7 +19,7 @@ import frontend.ast.{
 }
 import list.{filter}
 import types.evidence_coverage.{EvShape(..), EvidenceFault(..), evidenceFaults}
-import types.publish.{graphReport, TcReport(..), noEntryTables}
+import types.publish.{TcReport(..), noEntryTables}
 import types.route_key.{setPreludeEvidence}
 import types.disposition.{emptyDispositionTable}
 import types.runtime_types.{emptyBinderTypes}

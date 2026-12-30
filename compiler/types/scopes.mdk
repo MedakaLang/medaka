@@ -4,7 +4,6 @@
 
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.repr.{IfaceRef}
-import support.util.{splitOnChar}
 
 public export data DefaultBodyIdentity = DefaultBodyIdentity {
   dbiIface : IfaceRef,
@@ -147,27 +146,3 @@ closeScopeCursor _ ScopeClosed = panic "scope close outside inference"
 closeScopeCursor store (ScopeOpen sid) = match (scopeFrame store sid).sfParent
   Some parent => ScopeOpen parent
   None => ScopeClosed
-
-scopeOwnerLabel : ScopeOwner -> String
-scopeOwnerLabel ModuleOwner = "module"
-scopeOwnerLabel (BindingOwner name | ImplMethodOwner _ name) =
-  "binding:" ++ name
--- A local binder's owner name is its renamed binder (`f$m$d$3$lb`); the label shows the
--- name it was written with.
-scopeOwnerLabel (LocalBindingOwner name) = match splitOnChar '$' name
-  written :: _ => "local:" ++ written
-  [] => "local:" ++ name
-scopeOwnerLabel AnnotationOwner = "annotation"
-scopeOwnerLabel (DefaultBodyOwner owner) = "default:" ++ owner.dbiMethod
-scopeOwnerLabel (PropOwner name) = "prop:" ++ name
-scopeOwnerLabel (TestOwner name) = "test:" ++ name
-
-export
-scopeTraceContext : ScopeStore -> ScopeId -> (String, String)
-scopeTraceContext store sid =
-  let frame = scopeFrame store sid
-  (frame.sfModuleId, scopeOwnerLabel frame.sfOwner)
-
-export
-scopeFrameStats : ScopeStore -> (Int, Int)
-scopeFrameStats store = (store.ssNext.value, arrayLength store.ssFrames.value)

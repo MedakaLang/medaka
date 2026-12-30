@@ -563,10 +563,6 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 # ⚠️ #1446 (P1) ADDED SIX LINES, ALL AT THE INTERFACE-OCCURRENCE LAYER AND NONE AT
 # THE `Ty` LAYER — which is the distinction this pin exists to make, so they are
 # listed rather than the grep widened.
-#   * `ifaceRefBare` — the ONE mint for an interface occurrence whose identity is not
-#     recoverable at the site (`funConstraintIfacesRef` / `schemeObligationsRef`, both
-#     inside #1425's seam). Its two callers are the residual worklist; `grep -n
-#     ifaceRefBare compiler/types/tc_solve.mdk` is the drain check.
 #   * `oblIfaceKeys`' `OriginUnresolved => [TkBare NsIface …]` arm — an ELIMINATOR,
 #     `OriginUnresolved` is on the LEFT. It constructs nothing.
 #   * `emptyBuiltinClasses`' four fields — the §8 I7 built-in-class table before any
@@ -574,15 +570,8 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 #     prelude-free program declares none of the four and implements none of them), and
 #     it is the value a `Ty`-layer sentinel would be WRONG to have: nothing stamps this
 #     table, so there is no immunity rule to make a first write permanent.
-# ⚠️ U1b (#1482) ADDED ONE LINE, `ifaceRefNone`, AND IT IS A DIFFERENT FACT FROM
-# `ifaceRefBare` — which is the whole reason it is a second name rather than a call.
-# The slot-parallel interface channels (`funConstraintIfacesRef` and the `CSlot`
-# lists derived from it) have always used the EMPTY SPELLING `""` to mean "this dict
-# slot has no recoverable interface at all"; every reader tests `irName == ""` and
-# SKIPS the slot. `ifaceRefBare` means the opposite kind of thing — a real interface
-# whose IDENTITY is not recoverable here — and its call sites are the residual
-# worklist `grep -n ifaceRefBare` drains. Routing the empty sentinel through it would
-# put a permanent non-drainable hit on that worklist and make the drain check lie.
+# `ifaceRefNone` is the empty spelling "", which means "this dict slot has no
+# recoverable interface at all"; every reader tests `irName == ""` and skips the slot.
 # It is at the interface-occurrence layer, not the `Ty` layer, so the same reasoning
 # as the six #1446 lines applies: listed here rather than the grep widened. It mints
 # no identity a `stampTyHead` immunity rule could make permanent — the value is never
@@ -632,8 +621,7 @@ check_origin_observers compiler/types/capability_manifest.mdk \
 #     `keyForSite`/`keyForSiteByIface`, which is what carries identity.
 #   * It constructs no NODE. `OriginUnresolved` here is an ARGUMENT to a word mint
 #     that renders it as "no module prefix"; nothing is stamped, so there is no
-#     immunity rule for it to make permanent — the same reasoning `ifaceRefBare`'s
-#     entry above carries, one layer further out.
+#     immunity rule for it to make permanent.
 # If `KeyEntry`'s key field ever acquires a reader, this line stops being justified
 # and the word must come from the row like the other two.
 # `cellHeadKey`'s arm eliminates the origin of a `data`/`newtype` head to a lookup
@@ -655,7 +643,6 @@ bcOrd = OriginUnresolved,
 bcSemigroup = OriginUnresolved,
 ceSuperOrigin (Super { superOrigin = OriginUnresolved, ... }) = \"<unresolved>\"
 cellHeadKey n OriginUnresolved = \"unresolved|\\{n}\"
-ifaceRefBare n = IfaceRef { irName = n, irOrigin = OriginUnresolved }
 ifaceRefNone = IfaceRef { irName = \"\", irOrigin = OriginUnresolved }
 implKeyTc iface tys = implRouteKeyWord OriginUnresolved iface tys None
 implOrigin = OriginUnresolved,
@@ -1158,7 +1145,7 @@ done || exit 1
 # drive's `MethodRowUniverse`, which `growMethodRows` extends by the interfaces no module
 # before it read; positional key/scheme zips are retired.
 method_row_required='ifaceMethodSchemeRows : ModuleCtx -> List Decl -> List MethodSchemeRow
-seedNumLitFromIntAnchor : ModuleCtx -> List MethodSchemeRow -> Unit
+numLitRowIn : ModuleCtx -> List MethodSchemeRow -> Option MethodSchemeRow
   List MethodSchemeRow ->
   let currentMethodRows = ifaceMethodSchemeRows mctx prog
     addMethodRows mctx unread (ifaceMethodSchemeRows mctx unread) read'

@@ -1,8 +1,7 @@
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
--- evidence-site minting, the syntactic-value test on expressions (`isSyntacticValue`), and the
--- method-row and method-return probes (the `methodRow*Probe` and `methodReturn*Probe` rows). The mark pass that
--- rewrites a group's method references into these occurrences, with the constrained-signature set,
--- is `tc_mark`.
+-- evidence-site minting and the syntactic-value test on expressions (`isSyntacticValue`).
+-- The mark pass that rewrites a group's method references into these occurrences, with the
+-- constrained-signature set, is `tc_mark`.
 --
 -- Spec: DICT section 4 (occurrence half), section 5, section 8 I7; SHADOW S2-DECL.
 --
@@ -11,7 +10,7 @@
 -- Closure rule: this module may not import `types.typecheck`, nor any of `tc_mark`, `tc_groups`,
 -- `tc_pat`, `tc_infer_records`, `tc_infer`, `tc_elab`, `tc_global`, `tc_stamp`, `tc_module`.
 
-import support.diag_codes.{codeText, DiagCode(..)}
+import support.diag_codes.{DiagCode(..)}
 import types.tc_diag.{pushTypeError}
 import types.tc_diag_text.{unboundVarMsg}
 import types.tc_types.{
@@ -72,26 +71,14 @@ import types.tc_mono.{
   tyVarNames,
 }
 import types.tc_state.{
-  carryModuleCtx,
   currentScopeStore,
   envAt,
-  freshGraphRun,
-  wAll,
   wPush,
 }
 import types.tc_env.{
-  bindingDeclared,
-  buildFlatImplEnv,
-  buildImplUniverse,
-  builtinIfaceRef,
-  dispatchTyparams,
-  hasImportDefiner,
-  lookupLocalFlag,
-  lookupMethodRow,
-  lookupVar,
-  methodArgs,
-  methodSlotKey,
-  originMethodName,
+  bindingDeclared, builtinIfaceRef, dispatchTyparams, hasImportDefiner,
+  lookupLocalFlag, lookupMethodRow, lookupVar, methodArgs, methodSlotKey,
+  originMethodName
 }
 import types.tc_scope.{
   standaloneValueHere,
@@ -119,24 +106,13 @@ import types.tc_unify.{
   unifyIn,
   zipSlotVecs,
 }
-import types.tc_decls.{
-  ifaceMethodSchemeRows,
-}
 import types.tc_solve_givens.{predicateSlotIds, predicateSlotIdsAt}
 import types.tc_solve_entail.{noteNumericPredicateTrace}
 import types.tc_solve.{
-  builtinClassPresent,
-  localSourceName,
-  methodPredicateTemplateHasAbsent,
-  methodReturnProbeIface,
-  methodReturnProbeOccurrence,
-  methodReturnProbeScope,
-  methodReturnProbeSpelling,
-  noteMethodReturnTrace,
-  pushDictApp,
-  pushGoal,
+  builtinClassPresent, localSourceName, methodPredicateTemplateHasAbsent,
+  noteMethodReturnTrace, pushDictApp, pushGoal
 }
-import types.tc_solve_check.{checkCallObligationsU, dispatchMonosOf}
+import types.tc_solve_check.{dispatchMonosOf}
 import types.tc_shadow.{
   callArgVecsV,
   callSlotMonos,
@@ -167,7 +143,6 @@ import frontend.ast.{
   Ty(..),
   isUnminted,
   negateLiteral,
-  tyConBuiltin,
 }
 import types.effect_authority.{Authority}
 import types.effect_rows.{Effvar}
@@ -185,11 +160,9 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
-  reverseL,
 }
 import list.{get, zip}
 import support.char.{isUpper}
-import types.publish.{tcCode}
 import map as IdMap
 import types.scopes as Scopes
 
@@ -1522,19 +1495,13 @@ recordIfaceObligation mctx c lt
       mctx.mcLoc
   | otherwise = ()
 
--- PLAN.md #11 soundness arm: model an integer literal as a `fromInt n` method
--- occurrence so its route cell [dref] gets stamped (RKey ground / RDictFwd poly) by
--- resolveSites — exactly like core.mdk's `fromInt 0` in `sum`.
--- Gated on the prelude (the PRELUDE's `Num`
--- present — `builtinClassPresent BNum` since #1539, was `ifaceRegistered "Num"` — AND
--- `fromInt` bound): with no prelude (bare-HM oracle) fall back to a plain fresh
--- Num-obligated var, leaving [dref] RNone (⇒ a static Int literal at rewrite time).
--- The gate (#1539) and the anchor (#259) both ask the PRELUDE and nothing else (§11's
--- "I7 (literals)" row): the gate is `builtinClassPresent BNum`, the method is the scheme
--- `seedNumLitFromIntAnchor` selected out of the prelude `Num` DECLARATION by identity.
--- A binding spelled `fromInt` in the user's term scope is not consulted, so it cannot
--- re-anchor the literals around it (#259: `fromInt : Int -> Float` made
--- `println (7 / 2)` print `3.5` under `run` and `3` from the built binary, exit 0).
+-- An integer literal is a `fromInt n` method occurrence, so its evidence id [ev] gets
+-- a route like any other occurrence's (`core.mdk`'s `fromInt 0` in `sum`).  With no
+-- prelude it is a plain fresh Num-obligated variable and [ev] keeps no route: a static
+-- Int literal at rewrite time.
+-- The gate (`builtinClassPresent BNum`) and the method (the row `numLitRowIn` selects out
+-- of the prelude's `Num` by identity) ask the prelude and nothing else (DICT section 8
+-- I7), so a binding spelled `fromInt` cannot re-anchor the literals around it.
 export
 inferNumLit : TcEnv -> Int -> EvId -> Mono
 inferNumLit env n ev =
@@ -1769,52 +1736,12 @@ recordImplObligation mctx x mono subst omitted
   | otherwise = match methodEntryHere mctx x
     None => mono
     Some (iface, typarams, mty, _) =>
-      -- U1c (#1507): pass `iface`, NOT `ifaceRefBare iface.irName`.  The live rule,
-      -- not merely a citation: the class a method-occurrence goal names is the interface
-      -- that DECLARES the method the occurrence resolved to, carrying that `interface`
-      -- declaration's I4 identity `(originModule, name)` (`docs/spec/DICT-SEMANTICS.md`
-      -- §8 I4 — identity is assigned once where it is declared, and every occurrence is
-      -- resolved to one such identity before entailment runs).  There is no competing
-      -- "occurrence layer": `DImpl.implOrigin` and `DInterface.ifaceOrigin` are the SAME
-      -- layer — one ASSIGNED at the `interface` decl, one RESOLVED-TO at each occurrence
-      -- — so comparing them is not a category error.  Discarding the identity here
-      -- silently accepts #1438's cross-module collision shape; carrying it REJECTS that
-      -- shape, discriminating METHOD-OCCURRENCE goals the same way the other three
-      -- goal-producer call sites always did.
-      --
-      -- #1288 is a separate fact, and points the other way: do not weld the two.
-      -- It is what carrying identity COSTS: when a re-export merge (`mid.mdk` doing
-      -- `export import p.*` + `export import g.*` over two unrelated `Same` interfaces)
-      -- gives an importer's `impl Same P` an `implOrigin` of `g` while the method it
-      -- defines belongs to `p.Same`, the identity-carrying goal `TkIdent p Same` misses
-      -- the impl's `TkIdent g Same` bucket.  That is a FALSE REJECT at exit 1 —
-      -- `No impl of Same for P` on a program whose `impl Same P` is three lines up, with
-      -- no syntax available to say which `Same` was meant.  #1438: identity turns a
-      -- silent accept into a reject (good).  #1288: identity turns a valid program into
-      -- a rejection (bad, and open).  Both are live; both belong here.
-      --
-      -- Do NOT reinstate a ban on foreign-interface method occurrences here on a bare
-      -- assertion that the two layers are "different" — and
-      -- do NOT cite "resolve already rejects the ambiguous case" as cover either: MEASURED,
-      -- resolve catches a DIRECT double import of a colliding method name but does NOT
-      -- diagnose a RE-EXPORT MERGE of the same collision, which reaches this line as
-      -- `methodScopeAt` as two admitted declarations (the guard above), with no
-      -- diagnostic either way.
-      --
-      -- This is not the only decl-layer goal site.  Four more
-      -- (`recordIfaceObligation`, `inferNumLitBare`, `numCallObls`, `numDictObls`) build
-      -- their goal from `builtinIfaceRef`; the STANDING CONDITION that keeps them safe
-      -- lives at that function's own definition, where it is about them.  And "the third
-      -- and last of the `ifaceRefBare` producers" is a claim about
-      -- `ifaceRefBare` MINTS ONLY — the `ImplUniverse` channel has at least six goal
-      -- producers in total.  Re-derive with `grep -n ifaceRefBare` rather than trust a
-      -- count, and do not read the narrow claim as the broad one.
-      --
-      -- The reason such a ban is wrong, the re-export-merge measurement,
-      -- the `builtinIfaceRef` census, and #1288's verbatim repro:
-      -- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §10.7.  Positive pair:
+      -- The goal carries [iface]'s identity, not only its name: the class a method
+      -- occurrence demands is the interface that declares the method it resolved to
+      -- (DICT section 8 I4).  Two modules may each declare a `Same`, and a goal posed
+      -- by name would accept the other one's impl.  Pair:
       -- `test/dict_fixtures/i4-xmod-method-occurrence-{foreign-iface-rejected,
-      -- own-iface-control}`.
+      -- own-iface-control}`; more in `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` §10.7.
       pushPendingObl mctx iface typarams mty mono omitted PMethodOcc mctx.mcLoc
       -- Also record each method-level `=>` constraint slot (e.g.
       -- `Ord b` on `peer : Ord b => a -> b -> b -> Bool`) as its OWN obligation, so an
@@ -2135,55 +2062,3 @@ methodOmittedVars mctx name = match (
 export
 evIdModule : EvId -> String
 evIdModule (EvId m _) = m
-
--- Observation declarations exported for readers outside this module: the method-row and
--- method-return probes that `tc_occurrence_test` and `tc_module_test` read.
-
-export
-firstMethodRow : List MethodSchemeRow -> MethodSchemeRow
-firstMethodRow (row :: _) = row
-firstMethodRow [] = panic "method-row observer expected a row"
-
-export
-methodReturnProbeRequest : ModuleCtx -> MethodSchemeRow -> MethodReturnRequest
-methodReturnProbeRequest mctx row =
-  let inst = methodReturnProbeOccurrence mctx row
-  methodReturnRequest
-    mctx
-    row
-    inst.mtiBody
-    inst.mtiSubstitution
-    (Some (freshEvId mctx ()))
-
--- Runs in a carry of [prev], the caller's record, in its graph record with a fresh
--- graph run, and returns it beside the codes: it is the record left current.
-export
-methodReturnProbeCodes : ModuleCtx ->
-  MethodSchemeRow ->
-  List Decl ->
-  (List String, ModuleCtx)
-methodReturnProbeCodes prev ownedRow impls =
-  let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
-  let mctx = carryModuleCtx gctx prev
-  let probeId = "return-owner-checker"
-  let _ = methodReturnProbeScope mctx probeId
-  let foreignRow =
-    firstMethodRow
-      (ifaceMethodSchemeRows mctx [
-        methodReturnProbeIface
-          "return-foreign"
-          "Foreign"
-          (TyFun (tyConBuiltin "Unit" None) (TyVar "a")),
-      ])
-  let request = methodReturnProbeRequest mctx ownedRow
-  methodReturnProbeSpelling mctx foreignRow
-  let _ = recordExactMethodObligation mctx request
-  let universe = buildImplUniverse probeId impls
-  mctx.mcCells.bodyImplEnvRef := buildFlatImplEnv probeId impls
-  checkCallObligationsU mctx True universe (wAll mctx.mcCells.implObls)
-  (
-    map
-      (d => codeText (tcCode d))
-      (reverseL mctx.mcCells.typeErrors.items.value),
-    mctx,
-  )

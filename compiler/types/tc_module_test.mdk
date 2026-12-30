@@ -12,6 +12,11 @@
 -- the entry.  What a whole check elaborates is
 -- observed through `types.typecheck` in `typecheck_test`.
 
+import types.tc_occurrence_test.{
+  firstMethodRow, methodReturnProbeRequest, methodReturnProbeCodes,
+  methodReturnProbeScope, methodReturnProbeSpelling, inFreshRun
+}
+import types.tc_env_test.{buildFlatImplEnv}
 import support.diag_codes.{DiagCode(..), codeText}
 import frontend.exhaust.{oracleAccEmpty}
 import frontend.resolved_check.{GlobalStanding(..)}
@@ -23,18 +28,9 @@ import frontend.ast.{
   Route(..), Ty(..), TyConOrigin(..), mkIdent, tyConBuiltin, variantName
 }
 import frontend.name_scope_test.{bareVarsOf, declRef, refsOf}
-import types.tc_state.{
-  freshGraphRun, carryModuleCtx, probeGraphCtx, initialModuleCtx
-}
-import types.tc_solve.{
-  methodReturnProbeScope, methodReturnProbeSpelling, methodReturnArgs,
-  methodReturnProbeRouteKey, methodReturnProbeIface, methodReturnProbeImpl
-}
+import types.tc_state.{probeGraphCtx, initialModuleCtx}
+import types.tc_solve.{methodReturnArgs}
 import types.tc_mark_test.{installMarkSets, stampedUnits}
-import types.tc_occurrence.{
-  methodReturnProbeRequest, firstMethodRow, methodReturnProbeCodes
-}
-import types.tc_env.{buildFlatImplEnv}
 import types.tc_mono.{stripArrows}
 import types.tc_elab.{resolveExactReturnSite}
 import types.tc_types.{qualTableOf, siteFor, MethodSchemeRow(..)}
@@ -53,7 +49,8 @@ import types.tc_env.{declEnvModule, declEnvRowVisible, emptyDeclEnvAcc}
 import types.tc_mono.{tconBuiltin}
 import types.tc_state.{checkRunResidue, plainModuleSeed}
 import types.tc_test_support_test.{
-  codesOf, declsOf, fresh, placeholderMarkSets, routeTag, sizeable
+  codesOf, declsOf, fresh, placeholderMarkSets, routeTag, sizeable,
+  methodReturnProbeIface, methodReturnProbeImpl
 }
 import types.tc_types.{
   DeclEnvs(..), DrainFinding(..), GraphCtx(..), MarkSets(..), ModuleBindings,
@@ -66,6 +63,10 @@ import types.tc_module.{
 }
 import types.tc_stamp.{drainStampQueue}
 import support.util.{joinWith, lookupAssoc, orElseOpt}
+
+methodReturnProbeRouteKey : Route -> String
+methodReturnProbeRouteKey (RKey _ key _ _) = key
+methodReturnProbeRouteKey _ = ""
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
 
@@ -844,16 +845,17 @@ test "settling a closed body with nothing recorded raises no error" =
   settleClosedBody m (tconBuiltin "Unit") 0 0 0 (_ => ())
   expectEqual [] (codesOf m)
 
--- Runs in a carry of [prev], the caller's record, in its graph record with a fresh
--- graph run.
-methodReturnProbeStamp : ModuleCtx ->
+-- The route key the stamper writes for a method-return request of [ownedRow] whose
+-- spelling names [foreignRow], and the keys of the rows of [impls] that the two
+-- interfaces select, in a fresh run of [graph].
+methodReturnProbeStamp : GraphCtx ->
   MethodSchemeRow ->
   MethodSchemeRow ->
   List Decl ->
   (String, Option String, Option String)
-methodReturnProbeStamp prev ownedRow foreignRow impls =
-  let gctx = GraphCtx { prev.mcGraph | graphRun = freshGraphRun () }
-  let mctx = carryModuleCtx gctx prev
+methodReturnProbeStamp graph ownedRow foreignRow impls =
+  let gctx = inFreshRun graph
+  let mctx = initialModuleCtx gctx
   let scope = methodReturnProbeScope mctx "return-owner-stamper"
   let request = methodReturnProbeRequest mctx ownedRow
   methodReturnProbeSpelling mctx foreignRow
@@ -900,7 +902,10 @@ data ReturnOwnership = ReturnOwnership {
 
 methodReturnOwnershipProbe : Unit -> ReturnOwnership
 methodReturnOwnershipProbe _ =
-  let ownedGraph = probeGraphCtx ()
+  let graph = probeGraphCtx ()
+  let rowOf decl =
+    firstMethodRow
+      (ifaceMethodSchemeRows (initialModuleCtx (inFreshRun graph)) [decl])
   let ownedDecl =
     methodReturnProbeIface
       "return-owner"
@@ -911,23 +916,14 @@ methodReturnOwnershipProbe _ =
       "return-foreign"
       "Foreign"
       (TyFun (tyConBuiltin "Unit" None) (TyVar "a"))
-  let ownedCtx = initialModuleCtx ownedGraph
-  let ownedRow = firstMethodRow (ifaceMethodSchemeRows ownedCtx [ownedDecl])
-  let foreignGraph = GraphCtx { ownedGraph | graphRun = freshGraphRun () }
-  let foreignCtx = carryModuleCtx foreignGraph ownedCtx
-  let foreignRow =
-    firstMethodRow (ifaceMethodSchemeRows foreignCtx [foreignDecl])
+  let ownedRow = rowOf ownedDecl
+  let foreignRow = rowOf foreignDecl
   let ownedImpl = methodReturnProbeImpl "return-owner" "Owner"
   let foreignImpl = methodReturnProbeImpl "return-foreign" "Foreign"
-  let (rejected, rejectedCtx) =
-    methodReturnProbeCodes foreignCtx ownedRow [foreignImpl]
-  let (accepted, acceptedCtx) =
-    methodReturnProbeCodes rejectedCtx ownedRow [foreignImpl, ownedImpl]
-  let (actualKey, ownedKey, foreignKey) = methodReturnProbeStamp
-    acceptedCtx
-    ownedRow
-    foreignRow
-    [foreignImpl, ownedImpl]
+  let rejected = methodReturnProbeCodes graph ownedRow [foreignImpl]
+  let accepted = methodReturnProbeCodes graph ownedRow [foreignImpl, ownedImpl]
+  let (actualKey, ownedKey, foreignKey) =
+    methodReturnProbeStamp graph ownedRow foreignRow [foreignImpl, ownedImpl]
   ReturnOwnership {
     roRejected = rejected,
     roAccepted = accepted,

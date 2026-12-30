@@ -310,12 +310,4 @@ types.tc_env builtinClassName "Eq" unspellable	1
 types.tc_env builtinClassName "Num" unspellable	1
 types.tc_env builtinClassName "Ord" unspellable	1
 types.tc_env builtinClassName "Semigroup" unspellable	1
-types.tc_solve goalKindName "GKArgStamp" unspellable	1
-types.tc_solve goalKindName "GKArithSite" unspellable	1
-types.tc_solve goalKindName "GKBinopSite" unspellable	1
-types.tc_solve goalKindName "GKDictApp" unspellable	1
-types.tc_solve goalKindName "GKMethodDict" unspellable	1
-types.tc_solve goalKindName "GKRecDictApp" unspellable	1
-types.tc_solve goalKindName "GKReturnSite" unspellable	1
-types.tc_solve goalKindName "GKUnopSite" unspellable	1
 types.tc_state dictParamName "$dict_\{fn}_\{intToString slot}" unspellable	1

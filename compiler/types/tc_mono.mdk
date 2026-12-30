@@ -1,6 +1,6 @@
 -- tc_mono: operations over `Mono`/`Scheme`, pure except for minting effect-variable ids from the
 -- graph-run counter: head inspection, variable ids (including the live tail ids of effect variables), substitution, one-way matching and overlap, the
--- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`, `schemeBodyOf`,
+-- builtin tycons, the `Scheme` projections (`schemeIds`, `schemeMono`,
 -- `schemeAuthIds`), and the signature-slot and obligation-argument readings of a `Mono`
 -- (`unrigidSig`, `abstractSlotIds`, `declaredOblArgOk`, `oblArgKey`).
 --
@@ -2474,10 +2474,6 @@ monoClosed t = match normalize t
   TAuth _ => True
   TQual a _ => monoClosed a
 
-export
-schemeBodyOf : Scheme -> Mono
-schemeBodyOf (Forall _ _ _ _ _ body) = body
-
 -- is this argument's dispatch head a real type CONSTRUCTOR?  `headTyconMono`'s
 -- `TRigid n => Some (HkRigid n)` arm is DICT-SEMANTICS §8 I6.1's known forgery — a type
 -- PARAMETER name handed out as a dispatch key, preserved deliberately for answer
@@ -2650,21 +2646,6 @@ rowKeyNaming nameOf row =
   let written = map atomText (atomsNorm atoms)
   let open = map nameOf (sort (map effvarId tails))
   lenKey "\{joinWith "," written}|\{joinWith "," open}"
-
--- test-only observation: declarations whose only callers are tests and probes.
-
-export
-exactReturnRequestOfGoal : Obligation -> Option MethodReturnRequest
-exactReturnRequestOfGoal goal = match goal.oPayload
-  GPSite _ _ (SKExactReturn _ request) => Some request
-  _ => None
-
-export
-allMethodParamsMentioned : List String -> Ty -> Bool
-allMethodParamsMentioned [] _ = True
-allMethodParamsMentioned (param :: rest) ty =
-  argMentions [param] (stripTyConstraints ty)
-    && allMethodParamsMentioned rest ty
 
 -- Impl decls paired with their `requires` (implHeadsOf drops reqs; this keeps them).
 export

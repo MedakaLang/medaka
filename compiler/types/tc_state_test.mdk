@@ -27,29 +27,10 @@ import types.tc_test_support_test.{intM}
 import frontend.ast.{Decl, Loc(..)}
 import types.tc_diag.{recordTypeError}
 import types.tc_state.{
-  blankModuleCtx,
-  carryModuleCtx,
-  dictParamName,
-  freshSubRecordsOf,
-  initialModuleCtx,
-  interners,
-  mctxAt,
-  mctxAtIfSome,
-  noteHighWater,
-  noteInterners,
-  plainModuleSeed,
-  probeGraphCtx,
-  raiseToHighWater,
-  seedCheckRunOver,
-  wAll,
-  wMark,
-  wPush,
-  wLive,
-  wPushAll,
-  wRest,
-  wRestore,
-  wSnapshot,
-  wWindow,
+  blankModuleCtx, dictParamName, initialModuleCtx, interners, mctxAt,
+  mctxAtIfSome, noteHighWater, noteInterners, plainModuleSeed, probeGraphCtx,
+  raiseToHighWater, seedCheckRunOver, wAll, wMark, wPush, wLive, wPushAll,
+  wRest, wRestore, wSnapshot, wWindow
 }
 import types.publish.{TcDiag(..), Behind(..), tcMsg}
 import types.tc_types.{
@@ -198,43 +179,6 @@ test "a blank record names its module and an initial one names none" =
     expectEqual "some.module" named.mcCells.currentModuleRef.value,
     expectEqual "core" initial.mcCells.currentModuleRef.value,
     expectEqual [] (errorMessages named),
-  ]
-
--- Precondition: the source record has recorded an error and carries a warning before the
--- carry, and gets a second warning after it.
-test "a carry takes fresh run channels and copies the tables by value" =
-  let g = probeGraphCtx ()
-  let src = blankModuleCtx g "m"
-  recordTypeError src (errorAt "before the carry")
-  src.mcCells.matchWarnings := [errorAt "warning before"]
-  let carried = carryModuleCtx g src
-  src.mcCells.matchWarnings :=
-    [errorAt "warning after", errorAt "warning before"]
-  recordTypeError carried (errorAt "only in the carry")
-  expectAll [
-    expectEqual ["before the carry"] (errorMessages src),
-    expectEqual ["only in the carry"] (errorMessages carried),
-    expectEqual
-      ["warning before"]
-      (map tcMsg carried.mcCells.matchWarnings.value),
-    expectEqual
-      ["warning after", "warning before"]
-      (map tcMsg src.mcCells.matchWarnings.value),
-    expectEqual "m" carried.mcCells.currentModuleRef.value,
-  ]
-
--- Precondition: both graph records come from `probeGraphCtx`, so every run cell starts
--- at its fresh value.
-test "a fresh sub-record shares no run cell with its source and keeps the rest" =
-  let src = probeGraphCtx ()
-  let sub = freshSubRecordsOf src
-  src.graphRun.tyvarCounter := 7
-  sub.graphRun.tyvarCounter := 9
-  sub.typeErrorsSticky := True
-  expectAll [
-    expectEqual 7 src.graphRun.tyvarCounter.value,
-    expectEqual 9 sub.graphRun.tyvarCounter.value,
-    expectTrue src.typeErrorsSticky.value,
   ]
 
 -- Precondition: the process cell is restored before the verdict is built, so no other test

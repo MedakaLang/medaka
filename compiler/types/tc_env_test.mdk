@@ -26,50 +26,17 @@ import frontend.ast.{
 }
 import types.registry.{RegKey, headKeyOfCon, regKeyOfTab}
 import types.repr.{IfaceRef(..), Mono(..), Scheme, ppScheme}
-import types.tc_test_support_test.{noCtorOrigin}
+import types.tc_test_support_test.{noCtorOrigin, envFor}
 import types.tc_env.{
-  addCtor,
-  aliasRow,
-  aliasTable,
-  aliasTableWith,
-  buildClassEnvGo,
-  buildImplEnvGo,
-  builtinClassName,
-  ceLookupAt,
-  ceLookupGraph,
-  ceRowIfaceName,
-  ceRowOrd,
-  ceRowsOwnedBy,
-  ceRowsVisibleAt,
-  classEnvFinish,
-  declEnvModule,
-  declEnvVisibleAt,
-  declEnvVisibleTo,
-  emptyDeclEnvAcc,
-  envFor,
-  extendLocalVar,
-  extendTermBindings,
-  extendVar,
-  extendVars,
-  ieDefinesReqMethodAt,
-  ieHeadRows,
-  ieIfaceHeadRows,
-  ieRowInst,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ifaceTabKey,
-  implAccFinish,
-  implScopesOf,
-  instRefMid,
-  lastComponent,
-  lookupCtor,
-  lookupLocalFlag,
-  lookupStandaloneValue,
-  lookupVar,
-  ordOfIndex,
-  removeAllS,
-  tyTabKey,
-  hasImportDefiner,
+  addCtor, aliasRow, aliasTable, aliasTableWith, buildClassEnvGo,
+  buildImplEnvGo, builtinClassName, ceLookupAt, ceLookupGraph, ceRowIfaceName,
+  ceRowOrd, ceRowsOwnedBy, ceRowsVisibleAt, classEnvFinish, declEnvModule,
+  declEnvVisibleAt, declEnvVisibleTo, emptyDeclEnvAcc, extendLocalVar,
+  extendTermBindings, extendVar, extendVars, ieDefinesReqMethodAt, ieHeadRows,
+  ieIfaceHeadRows, ieRowInst, ieRowsAll, ieRowsOwnedBy, ifaceTabKey,
+  implAccFinish, implScopesOf, instRefMid, lastComponent, lookupCtor,
+  lookupLocalFlag, lookupStandaloneValue, lookupVar, ordOfIndex, removeAllS,
+  tyTabKey, hasImportDefiner, implRowsOf, implDeclFacts, ieSeatRows, ieIndexRows
 }
 import types.tc_mono.{monoScheme, tconBuiltin}
 import types.tc_state.{blankModuleCtx, emptyClassEnv, probeGraphCtx}
@@ -90,9 +57,9 @@ import types.tc_types.{
 }
 import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
-  buildFlatImplEnv, ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds,
-  ceRowSupers, ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey,
-  oblIfaceKeys, tabNameIndex, tabNameIndexOnto, tabNameLookup
+  ceRowIface, ceRowMethodNames, ceRowMethods, ceRowParamKinds, ceRowSupers,
+  ceRowTyparams, dispHeadTab, ieUniverse, instRefSeq, oblIfaceKey, oblIfaceKeys,
+  tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
 import frontend.ast.{
   KindAnn(..), Ns(..), Require(..), Super(..), TabKey(..), lookupTab
@@ -108,6 +75,15 @@ import support.ordmap.{omLookup}
 import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
 import types.tc_types.{MethodEnv(..)}
+
+-- The impl env of a bare declaration list, for a probe that has no envelope to hand
+-- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the
+-- env keeps its default scope, which admits every row.
+export
+buildFlatImplEnv : String -> List Decl -> ImplEnv
+buildFlatImplEnv mid prog =
+  let rows = implRowsOf mid 0 0 (implDeclFacts prog)
+  ieSeatRows rows (ieIndexRows rows)
 
 blobTy : Ty
 blobTy = TyCon {
@@ -700,10 +676,7 @@ test "ungraded kind inference keeps the one applied slot" =
 -- LEG, DELIBERATELY.**  `ieFileRow` indexes every row under `oblIfaceKeys`,
 -- which is TWO keys — the identity key AND the bare-spelling compatibility leg —
 -- so `amod.Same` and `zmod.Same` below share the bare bucket, exactly as the
--- obligation channel does today.  That is inherited on purpose (see
--- `oblIfaceKeys` for the `ifaceRefBare` goal producers that require it; the
--- METHOD-OCCURRENCE producer still does), which is why the bare-key pin still
--- reproduces.
+-- obligation channel does: `oblIfaceKeys` says which goals need the bare key.
 --
 -- So do not read the assertions below as "IE has no collapse".  They assert the
 -- narrower true thing: the identity key is a SCOPE — it resolves to exactly one
