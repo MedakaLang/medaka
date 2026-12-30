@@ -32,15 +32,14 @@ import backend.wasm_symbols.{
   checkCall,
   declareSymbol,
   defineSymbol,
-  emptyRegistry,
-  unresolved,
 }
+import backend.wasm_symbols_test_support_test.{setOf, verdict}
 import list.{subsequences}
 import support.ordmap.{
   omEmpty, omFromNames, omHasKey, omKeys, omFromPairs, omLookup, omInsert
 }
 import support.symbol_origin.{SymbolOrigin(..)}
-import string.{replaceFirst, trimAscii}
+import string.{countOccurrences, replaceFirst, trimAscii}
 import support.util.{contains, joinWith, reverseL}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectFindings, labelFail
@@ -50,10 +49,7 @@ import test.{
 
 -- the offsets just past each occurrence of [needle] in [line]
 hitsAfter : String -> String -> List Int
-hitsAfter needle line = hitsFrom needle line 0
-
-hitsFrom : String -> String -> Int -> List Int
-hitsFrom needle line from0 = go from0
+hitsAfter needle line = go 0
   where
     go from =
       let rest = stringSlice from (stringLength line) line
@@ -62,9 +58,6 @@ hitsFrom needle line from0 = go from0
         Some rel =>
           let after = from + rel + stringLength needle
           after :: go after
-
-countIn : String -> String -> Int
-countIn needle line = length (hitsAfter needle line)
 
 -- the identifier that starts at [i]
 identAt : String -> Int -> String
@@ -92,8 +85,8 @@ textDefines lines =
       map
         (i => (
           identAt l i,
-          if countIn "(param " l == countIn "(param $" l then
-            countIn "(param $" l
+          if countOccurrences "(param " l == countOccurrences "(param $" l then
+            countOccurrences "(param $" l
           else
             -1,
         ))
@@ -105,9 +98,6 @@ textCalls : List String -> List String
 textCalls lines =
   setOf
     (flatMap (l => map (identAt l) (hitsAfter "call $" l)) (codeLines lines))
-
-setOf : List String -> List String
-setOf names = omKeys (omFromNames names omEmpty)
 
 showDefines : List (String, Int) -> String
 showDefines ds = joinWith " " (map ((n, k) => "\{n}/\{intToString k}") ds)
@@ -404,20 +394,6 @@ seeded helpers more =
     ([declareSymbol (WasmFunc "mdk_write_byte") (FuncImported 1) (at "module")]
       ++ declarePlannedHelpers (planOf helpers intNames True)
       ++ more)
-
-verdict : List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  List SymbolDefect
-verdict fs = match runSteps emptyRegistry fs
-  Err d => [d]
-  Ok reg => unresolved reg
-
-runSteps : SymbolRegistry ->
-  List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  Result SymbolDefect SymbolRegistry
-runSteps reg [] = Ok reg
-runSteps reg (f :: rest) = match f reg
-  Ok next => runSteps next rest
-  Err d => Err d
 
 strBlocks : List String
 strBlocks = ["ioRuntimeLines", "strLeafRuntimeLines", "strSearchRuntimeLines"]

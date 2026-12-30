@@ -35,7 +35,6 @@ import backend.wasm_emit.{
 }
 import backend.wasm_symbols.{
   SymbolDefect(..),
-  SymbolRegistry,
   WasmShape(..),
   WasmSymbol(..),
   checkCall,
@@ -45,11 +44,11 @@ import backend.wasm_symbols.{
   defectCode,
   defineSymbol,
   elemNames,
-  emptyRegistry,
   excuseSymbol,
   unresolved,
   unresolvedFunctions,
 }
+import backend.wasm_symbols_test_support_test.{steps, verdict}
 import support.symbol_origin.{SymbolOrigin(..)}
 
 -- `env` arguments for building a copied emitter.  That emitter only ever emits a
@@ -65,26 +64,6 @@ emitterBuildEnv = [
 
 at : String -> SymbolOrigin
 at b = SymbolOrigin b "" 0 0
-
--- run registry steps in order, stopping at the first defect
-steps : List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  Result SymbolDefect SymbolRegistry
-steps fs = stepsFrom emptyRegistry fs
-
-stepsFrom : SymbolRegistry ->
-  List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  Result SymbolDefect SymbolRegistry
-stepsFrom reg [] = Ok reg
-stepsFrom reg (f :: rest) = match f reg
-  Ok next => stepsFrom next rest
-  Err d => Err d
-
--- the first defect of [fs], or the defects left unresolved once they all ran
-verdict : List (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  List SymbolDefect
-verdict fs = match steps fs
-  Err d => [d]
-  Ok reg => unresolved reg
 
 test "a function defined twice is refused; two names defined once each are not" = expectAll
   [

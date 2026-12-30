@@ -13,6 +13,7 @@ import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{RuntimeExternDomain(..), WasmUse(..)}
 import backend.core_validate.{validateForEmission, coreDefectMessage}
 import backend.wasm_emit.{emitProgramGaps, makeWasmEmitInput}
+import backend.wasm_symbols_test_support_test.{setOf}
 import frontend.parser.{parse}
 import frontend.ast.{Addr(..), Lit(..)}
 import frontend.desugar.{desugar}
@@ -29,7 +30,7 @@ import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.extern_lower.{walkExternVars, externVar, implicitRuntimeFacts}
 import ir.extern_types.{ExternDeclFact(..)}
 import types.extern_source.{ExternBindingKind(..)}
-import support.ordmap.{omEmpty, omFromNames, omKeys, omFromPairs, omInsert}
+import support.ordmap.{omEmpty, omKeys, omFromPairs, omInsert}
 import support.util.{joinNl, contains, fallthroughName}
 import test.{
   Expectation, expectAll, expectEach, expectEqual, expectErrContains,
@@ -159,9 +160,6 @@ physical plan = optionOrPanic "missing test demand" plan.wasmPhysical
 
 demandOf : String -> WasmDemandPlan
 demandOf src = physical (fst (prepared src))
-
-setOf : List String -> List String
-setOf names = omKeys (omFromNames names omEmpty)
 
 expectPrerequisites : String -> List String -> List String -> Expectation
 expectPrerequisites src helpers types =
