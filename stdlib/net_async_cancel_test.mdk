@@ -9,6 +9,7 @@ import async.{
   Event,
   await,
   awaitAny,
+  concurrent,
   finally,
   liftIO,
   newEvent,
@@ -20,23 +21,23 @@ import async.{
   waitEvent,
   yield,
 }
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
 import async.scope.{Scope, scope}
 import bytes.{Bytes, concat, decodeUtf8Lossy, encodeUtf8, isEmpty as bytesEmpty}
 import bytes as B
 import list.{replicate, reverse}
 import string.{repeat}
 import io_error.{IoError, Kind(..), toHostText}
-import net.{Connection, Listener, connect, listen, listenPort}
+import net.{Connection, Listener, connect, listen, listenPort, send}
 import net_async as A
 import test.{expectEqual}
 import time.duration.{millis}
 
 -- What the client saw when it asked for bytes from a server that sends none.
-describe : Result IoError Bytes -> String
-describe (Ok bs) = if bytesEmpty bs then "closed by the server" else "bytes"
-describe (Err e) = "error: " ++ toHostText e
+describe : Option (Result IoError Bytes) -> String
+describe None = "nothing in five seconds"
+describe (Some (Ok bs)) =
+  if bytesEmpty bs then "closed by the server" else "bytes"
+describe (Some (Err e)) = "error: " ++ toHostText e
 
 -- A handler that says it has its connection, and then waits for good.
 holdOpen : Event -> Connection * -> Async <Clock, Net | e> (Result IoError Unit)
@@ -53,7 +54,7 @@ client port seen = defer
   match dialled
     Err e => liftIO (_ => seen := "connect failed: " ++ toHostText e)
     Ok conn => defer
-      got <- A.recvWithin (millis 5000) conn 8
+      got <- timeout (millis 5000) (A.recv conn 8)
       _ <- A.close conn
       liftIO (_ => seen := describe got)
 
@@ -103,6 +104,11 @@ text : Result IoError Bytes -> String
 text (Ok bs) = decodeUtf8Lossy bs
 text (Err e) = "error: " ++ toHostText e
 
+-- What a receive under a limit answered.
+heard : Option (Result IoError Bytes) -> String
+heard None = "nothing in time"
+heard (Some got) = text got
+
 -- Every operation here would finish at once if it began: bytes wait at `far`,
 -- its socket has room, a second connection waits at the listener, and the
 -- listener takes a dial.  What follows shows that none began: the bytes are
@@ -121,18 +127,10 @@ begunCancelled lis port = defer
   sentAll <- cancelledBefore (A.sendAll far (encodeUtf8 "lost"))
   sentNothing <- cancelledBefore (A.sendAll far (encodeUtf8 ""))
   accepted <- cancelledBefore (A.accept lis)
-  receivedUntil <- cancelledBefore
-    (A.recvUntil Deadline.never CancelToken.never far 8)
-  sentUntil <- cancelledBefore
-    (A.sendAllUntil Deadline.never CancelToken.never far (encodeUtf8 "lost"))
-  sentNothingUntil <- cancelledBefore
-    (A.sendAllUntil Deadline.never CancelToken.never far (encodeUtf8 ""))
   dialled <- cancelledBefore (A.connect "127.0.0.1" port)
-  dialledUntil <- cancelledBefore
-    (A.connectUntil Deadline.never CancelToken.never "127.0.0.1" port)
-  got <- A.recvWithin (millis 5000) far 8
+  got <- timeout (millis 5000) (A.recv far 8)
   _ <- A.sendAll far (encodeUtf8 "after")
-  heard <- A.recvWithin (millis 5000) near 16
+  reached <- timeout (millis 5000) (A.recv near 16)
   waiting <- timeout (millis 5000) (A.accept lis)
   other <- timeout (millis 200) (A.accept lis)
   _ <- A.close near
@@ -145,15 +143,11 @@ begunCancelled lis port = defer
       isSome sent,
       isSome sentAll,
       isSome accepted,
-      isSome receivedUntil,
-      isSome sentUntil,
       isSome dialled,
-      isSome dialledUntil,
       isSome sentNothing,
-      isSome sentNothingUntil,
     ],
-    text got,
-    text heard,
+    heard got,
+    heard reached,
     map isOk waiting == Some True,
     isNone other,
   )
@@ -163,7 +157,7 @@ test "a socket operation begun by a cancelled task does not start: nothing is re
   let port = orPanic "listenPort" (listenPort lis)
   expectEqual
     (
-      [False, False, False, False, False, False, False, False, False, False],
+      [False, False, False, False, False, False],
       "ping",
       "after",
       True,
@@ -200,6 +194,146 @@ sendCut lis port = scope (owner => defer
   _ <- A.close far
   _ <- A.closeListener lis
   deferPure (isNone sent, arrived < B.length payload))
+
+-- Sends "ping" to the other end of `far` and reaches `limit` in one step, as
+-- a program does that was busy while the bytes came and the time ran out: the
+-- reader's bytes and its limit are found together.
+pingAndReach : Connection * -> Event -> <Clock, Net> Unit
+pingAndReach far limit = match send far (encodeUtf8 "ping")
+  Ok _ =>
+    sleepMs 5
+    setEventInPlace limit
+  Err e => panic "send: \{toHostText e}"
+
+-- Starts a task that calls `act` once the others have had 12 turns, by which
+-- time the operation under test has parked.
+onceParked : Scope -> (Unit -> <Clock, Net> Unit) -> Async <Clock, Net> Unit
+onceParked owner act = Scope.spawn owner (deferThen (idle 12) (_ => liftIO act))
+
+-- `cutIn near limit` with the bytes for `near` and `limit` found together,
+-- then a receive of what the socket still holds.
+foundTogether : (Connection * -> Event -> Async <Clock, Net> Bool) ->
+  Listener * ->
+  Int ->
+  Async <Clock, Net> (Bool, String)
+foundTogether cutIn lis port = defer
+  near <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  far <- deferMap (orPanic "accept") (A.accept lis)
+  limit <- liftIO (_ => newEvent ())
+  cut <- scope (owner => defer
+    onceParked owner (_ => pingAndReach far limit)
+    cutIn near limit)
+  second <- timeout (millis 5000) (A.recv near 8)
+  _ <- A.close near
+  _ <- A.close far
+  _ <- A.closeListener lis
+  deferPure (cut, heard second)
+
+-- Whether a receive directly under the limit was cut.
+cutDirectly : Connection * -> Event -> Async <Clock, Net> Bool
+cutDirectly near limit =
+  deferMap isNone (until (waitEvent limit) (A.recv near 8))
+
+-- Whether a receive in a task started under the limit was cut.
+cutInside : Connection * -> Event -> Async <Clock, Net> Bool
+cutInside near limit =
+  deferMap isNone (until (waitEvent limit) (concurrent [A.recv near 8]))
+
+test "a receive whose bytes and whose limit are found together is cut, and the bytes are still there" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual (True, "ping") (run (foundTogether cutDirectly lis port))
+
+test "a receive in a task started under the limit is cut the same way, and the bytes are still there" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual (True, "ping") (run (foundTogether cutInside lis port))
+
+-- Bytes that are there before a receive begins under a limit already reached,
+-- then a second such receive on the emptied socket.
+alreadyReached : Listener * -> Int -> Async <Clock, Net> (String, String)
+alreadyReached lis port = defer
+  near <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  far <- deferMap (orPanic "accept") (A.accept lis)
+  _ <- A.sendAll far (encodeUtf8 "ping")
+  _ <- sleep (millis 20)
+  first <- timeout (millis 0) (A.recv near 8)
+  second <- timeout (millis 0) (A.recv near 8)
+  _ <- A.close near
+  _ <- A.close far
+  _ <- A.closeListener lis
+  deferPure (heard first, heard second)
+
+test "a receive under a limit already reached answers bytes that are there, and is cut when there are none" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual ("ping", "nothing in time") (run (alreadyReached lis port))
+
+-- Dials the listener and reaches `limit` in one step.
+dialAndReach : Int -> Ref (List (Connection *)) -> Event -> <Clock, Net> Unit
+dialAndReach port dialled limit = match connect "127.0.0.1" port
+  Ok conn =>
+    dialled := conn :: !dialled
+    sleepMs 5
+    setEventInPlace limit
+  Err e => panic "connect: \{toHostText e}"
+
+closeEach : List (Connection *) -> Async <Clock, Net> Unit
+closeEach [] = deferPure ()
+closeEach (conn :: rest) = deferThen (A.close conn) (_ => closeEach rest)
+
+came : Option (Result IoError (Connection *)) -> List (Connection *)
+came (Some (Ok conn)) = [conn]
+came _ = []
+
+-- An accept directly under a region and one in a task started inside it, each
+-- with its connection and the region's limit found together, and after each
+-- an accept of the connection that is waiting.
+acceptsTogether : Listener * -> Int -> Async <Clock, Net> (List Bool)
+acceptsTogether lis port = defer
+  dialled <- liftIO (_ => Ref [])
+  one <- liftIO (_ => newEvent ())
+  direct <- scope (owner => defer
+    onceParked owner (_ => dialAndReach port dialled one)
+    until (waitEvent one) (A.accept lis))
+  first <- timeout (millis 5000) (A.accept lis)
+  two <- liftIO (_ => newEvent ())
+  inside <- scope (owner => defer
+    onceParked owner (_ => dialAndReach port dialled two)
+    until (waitEvent two) (concurrent [A.accept lis]))
+  second <- timeout (millis 5000) (A.accept lis)
+  _ <- closeEach (came direct ++ came first ++ came second ++ !dialled)
+  _ <- A.closeListener lis
+  deferPure [
+    isEmpty (came direct),
+    isEmpty (came first),
+    isNone inside,
+    isEmpty (came second),
+  ]
+
+test "an accept whose connection and whose limit are found together is cut, directly under the limit and in a task started inside, and the connection is still to be accepted" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual [True, False, True, False] (run (acceptsTogether lis port))
+
+-- A receive cut where it waits on a quiet connection, then bytes, then a
+-- second receive.
+cutThenSent : Listener * -> Int -> Async <Clock, Net> (String, String)
+cutThenSent lis port = defer
+  near <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  far <- deferMap (orPanic "accept") (A.accept lis)
+  first <- timeout (millis 20) (A.recv near 8)
+  _ <- A.sendAll far (encodeUtf8 "ping")
+  second <- timeout (millis 5000) (A.recv near 8)
+  _ <- A.close near
+  _ <- A.close far
+  _ <- A.closeListener lis
+  deferPure (heard first, heard second)
+
+test "a receive cut while it waits has taken nothing: bytes sent afterwards reach the next receive whole" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual ("nothing in time", "ping") (run (cutThenSent lis port))
 
 test "sendAll sends no further chunk once its task is cancelled, though the socket takes every chunk at once" =
   let lis = orPanic "listen" (listen "127.0.0.1" 0)
@@ -436,30 +570,30 @@ acceptClosed at =
 test "an accept cancelled with the task that closes its listener does not answer that the listener closed" =
   expectEqual [] (filter (at => not (isEmpty (acceptClosed at))) turns)
 
--- A receive under a token that only a finalizer of the cancellation cancels,
+-- A receive under a limit that only a finalizer of the cancellation reaches,
 -- on a connection nothing is sent over.
-tokenCancelled : Connection * -> (Int, Int, Int) -> <Clock, Net> List String
-tokenCancelled far at =
+limitReached : Connection * -> (Int, Int, Int) -> <Clock, Net> List String
+limitReached far at =
   run
-    (scope (owner => deferThen (CancelToken.new ()) (token =>
+    (scope (owner => deferThen (liftIO (_ => newEvent ())) (limit =>
       askedAsClosed
         owner
-        (deferMap text (A.recvUntil Deadline.never token far 8))
-        (CancelToken.cancel token)
+        (deferMap heard (until (waitEvent limit) (A.recv far 8)))
+        (liftIO (_ => setEventInPlace limit))
         at)))
 
-test "a limited receive cancelled with the task that cancels its token does not answer that it was cancelled" =
+test "a receive cancelled with the task whose finalizer reaches its limit does not answer that the limit was reached" =
   let lis = orPanic "listen" (listen "127.0.0.1" 0)
   let port = orPanic "listenPort" (listenPort lis)
   let near = orPanic "connect" (connect "127.0.0.1" port)
   let far = orPanic "accept" (run (A.accept lis))
-  let answered = filter (at => not (isEmpty (tokenCancelled far at))) turns
+  let answered = filter (at => not (isEmpty (limitReached far at))) turns
   let _ = run (A.close near)
   let _ = run (A.close far)
   let _ = run (A.closeListener lis)
   expectEqual [] answered
 
--- A limited send on a connection with room, which only a finalizer of the
+-- A send on a connection with room, which only a finalizer of the
 -- cancellation closes.  A send that began in time has sent; none answers
 -- that the connection closed.
 sendClosed : Listener * -> Int -> (Int, Int, Int) -> <Clock, Net> List String
@@ -470,20 +604,14 @@ sendClosed lis port at =
       far <- deferMap (orPanic "accept") (A.accept lis)
       seen <- askedAsClosed
         owner
-        (deferMap
-          shown
-          (A.sendAllUntil
-            Deadline.never
-            CancelToken.never
-            near
-            (encodeUtf8 "ping")))
+        (deferMap shown (A.sendAll near (encodeUtf8 "ping")))
         (deferMap (_ => ()) (A.close near))
         at
       _ <- A.close near
       _ <- A.close far
       deferPure seen))
 
-test "a limited send cancelled with the task that closes its connection does not answer that the connection closed" =
+test "a send cancelled with the task that closes its connection does not answer that the connection closed" =
   let lis = orPanic "listen" (listen "127.0.0.1" 0)
   let port = orPanic "listenPort" (listenPort lis)
   let seen = map (sendClosed lis port) turns
@@ -497,25 +625,22 @@ test "a limited send cancelled with the task that closes its connection does not
     )
 
 -- A dial cut after `cut` steps.  One that still connected is closed here.
-dialCut : Scope -> Int -> Bool -> Int -> Async <Clock, Net> Unit
-dialCut owner port limited cut = defer
+dialCut : Scope -> Int -> Int -> Async <Clock, Net> Unit
+dialCut owner port cut = defer
   stop <- liftIO (_ => newEvent ())
   Scope.spawn
     owner
     (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
-  got <- until (waitEvent stop) (if limited then
-    A.connectUntil Deadline.never CancelToken.never "127.0.0.1" port
-  else
-    A.connect "127.0.0.1" port)
+  got <- until (waitEvent stop) (A.connect "127.0.0.1" port)
   match got
     Some (Ok conn) => deferMap (_ => ()) (A.close conn)
     _ => deferPure ()
 
-dialsCut : Scope -> Int -> Bool -> List Int -> Async <Clock, Net> Unit
-dialsCut owner port limited cuts = go cuts
+dialsCut : Scope -> Int -> List Int -> Async <Clock, Net> Unit
+dialsCut owner port cuts = go cuts
   where
     go [] = deferPure ()
-    go (cut :: rest) = deferThen (dialCut owner port limited cut) (_ => go rest)
+    go (cut :: rest) = deferThen (dialCut owner port cut) (_ => go rest)
 
 -- Accepts every connection that waits at `lis`: how many there were, and how
 -- many of them the dialling end still holds open.  A read from one that is
@@ -526,32 +651,27 @@ leftOpen lis = go 0 0
     go came open = deferThen (timeout
       (millis 200)
       (A.accept lis)) (got => match got
-      Some (Ok conn) => deferThen (A.recvWithin
+      Some (Ok conn) => deferThen (timeout
         (millis 300)
-        conn
-        8) (heard => deferThen (A.close conn) (_ => go (came + 1) (if stillOpen
-        heard then
+        (A.recv conn 8)) (read => deferThen (A.close conn) (_ => go (came
+        + 1) (if isNone read then
         open + 1
       else
         open)))
       _ => deferPure (came, open))
 
-stillOpen : Result IoError Bytes -> Bool
-stillOpen (Err e) = e.kind == TimedOut
-stillOpen (Ok _) = False
-
 -- Dials cut after every number of steps up to 24, then what the listener
 -- holds: the dials that got as far as a socket, and those left open.
-dialsLeftOpen : Bool -> <Clock, Net> (Bool, Int)
-dialsLeftOpen limited =
+dialsLeftOpen : Unit -> <Clock, Net> (Bool, Int)
+dialsLeftOpen _ =
   let lis = orPanic "listen" (listen "127.0.0.1" 0)
   let port = orPanic "listenPort" (listenPort lis)
   let (came, open) =
     run
-      (scope (owner => deferThen (dialsCut owner port limited [0..=24]) (_ =>
+      (scope (owner => deferThen (dialsCut owner port [0..=24]) (_ =>
         leftOpen lis)))
   let _ = run (A.closeListener lis)
   (came > 0, open)
 
 test "a dial cancelled at any step leaves no socket open" =
-  expectEqual [(True, 0), (True, 0)] [dialsLeftOpen False, dialsLeftOpen True]
+  expectEqual (True, 0) (dialsLeftOpen ())

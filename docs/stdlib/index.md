@@ -167,13 +167,9 @@ Channels between tasks: a `Channel` is a bounded first-in first-out queue that o
 
 - [`Channel`](async.channel.md#channel): `data Channel a  -- abstract: the constructors are not exported`
 - [`ChannelClosed`](async.channel.md#channelclosed): `data ChannelClosed = ChannelClosed`
-- [`SendResult`](async.channel.md#sendresult): `data SendResult = Sent | SendClosed | SendTimedOut | SendCancelled`
-- [`RecvResult`](async.channel.md#recvresult): `data RecvResult a = Received a | RecvClosed | RecvTimedOut | RecvCancelled`
 - [`new`](async.channel.md#new): `Int -> Async e (Channel a)`
 - [`send`](async.channel.md#send): `Channel a -> a -> Async e (Result ChannelClosed Unit)`
 - [`recv`](async.channel.md#recv): `Channel a -> Async e (Option a)`
-- [`sendUntil`](async.channel.md#senduntil): `Channel a -> a -> Deadline -> CancelToken -> Async <Clock | e> SendResult`
-- [`recvUntil`](async.channel.md#recvuntil): `Channel a -> Deadline -> CancelToken -> Async <Clock | e> (RecvResult a)`
 - [`close`](async.channel.md#close): `Channel a -> Async e Unit`
 
 ## [`async.deadline`](async.deadline.md)
@@ -202,11 +198,9 @@ Tasks that belong to the code that started them.
 
 ## [`async.task`](async.task.md)
 
-Waiting for a spawned task with a limit.
+Waiting for a spawned task that may have been cancelled.
 
 - [`join`](async.task.md#join): `Task a -> Async e (Option a)`
-- [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a = Finished a | AwaitTimedOut | AwaitCancelled`
-- [`awaitUntil`](async.task.md#awaituntil): `Task a -> Deadline -> CancelToken -> Async <Clock | e> (AwaitResult a)`
 
 ## [`base32`](base32.md)
 
@@ -1428,16 +1422,10 @@ An IP address and a port number.
 TCP under the async scheduler: the `net` operations in a form that parks the task instead of blocking, so many connections share one thread.
 
 - [`connect`](net_async.md#connect): `(host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
-- [`connectWithin`](net_async.md#connectwithin): `Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
-- [`connectUntil`](net_async.md#connectuntil): `Deadline -> CancelToken -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))`
 - [`accept`](net_async.md#accept): `Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))`
 - [`recv`](net_async.md#recv): `Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
-- [`recvWithin`](net_async.md#recvwithin): `Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
-- [`recvUntil`](net_async.md#recvuntil): `Deadline -> CancelToken -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)`
 - [`send`](net_async.md#send): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)`
 - [`sendAll`](net_async.md#sendall): `Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
-- [`sendAllWithin`](net_async.md#sendallwithin): `Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
-- [`sendAllUntil`](net_async.md#sendalluntil): `Deadline -> CancelToken -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`sendString`](net_async.md#sendstring): `Connection h -> String -> Async <Clock, Net h | e> (Result IoError Unit)`
 - [`close`](net_async.md#close): `Connection h -> Async <Net h | e> (Result IoError Unit)`
 - [`closeListener`](net_async.md#closelistener): `Listener a -> Async <Net a | e> (Result IoError Unit)`

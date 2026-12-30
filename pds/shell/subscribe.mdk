@@ -51,15 +51,17 @@ import net.{Connection}
 import net_async as A
 import shell.eventlog.{eventLogLast, eventLogRead}
 import shell.datadir.{DataDir}
+import shell.limit.{recvWithin, within}
 import shell.rows.{Streaming}
 import time.duration.{Duration, millis}
 
 {- | How long a subscriber's socket may be silent before the log is polled.
 
    It is BOTH the poll period and the read budget, which is one question asked
-   once: `recvWithin` parks until either the client says something or the
-   budget passes, so a tick that delivers no client bytes has consumed exactly
-   the interval and a tick that does delivers them immediately. A quarter of a
+   once: a `recv` under `within` parks until either the client says
+   something or the budget passes, so a tick that delivers no client bytes
+   has consumed exactly the interval and a tick that does delivers them
+   immediately. A quarter of a
    second bounds how far behind the wire a firehose event can be while leaving
    an idle subscriber at four small file reads a second. -}
 subscriptionPollInterval : Duration
@@ -140,7 +142,7 @@ runSubscription : DataDir d ->
   Bytes ->
   Streaming h d e (Result String Unit)
 runSubscription dir stop budget conn accept cursor pending = defer
-  opened <- A.sendAllWithin budget conn (handshakeResponseBytes accept)
+  opened <- within budget (A.sendAll conn (handshakeResponseBytes accept))
   match opened
     Err why => deferPure (Err (toHostText why))
     Ok () => openStream dir stop budget conn cursor pending
@@ -295,7 +297,7 @@ sendPayload : Duration ->
   Bytes ->
   Async <Clock, Net h | e> (Result IoError Unit)
 sendPayload budget conn payload =
-  A.sendAllWithin budget conn (encodeServerFrame (Frame True Binary payload))
+  within budget (A.sendAll conn (encodeServerFrame (Frame True Binary payload)))
 
 sendPayloadThenClose : Duration ->
   Connection h ->
@@ -312,7 +314,7 @@ sendClose : Duration ->
   Int ->
   Async <Clock, Net h | e> (Result String Unit)
 sendClose budget conn code = defer
-  _ <- A.sendAllWithin budget conn (encodeServerFrame (closeFrame code ""))
+  _ <- within budget (A.sendAll conn (encodeServerFrame (closeFrame code "")))
   deferPure (Ok ())
 
 {- | The steady state: wait a poll interval for the client to say something,
@@ -351,22 +353,19 @@ tailStep dir stop budget conn lastSeq pending buffered =
     ClientFailed code => sendClose budget conn code
     ClientClosed code => sendClose budget conn code
     ClientReply next reply rest => defer
-      sent <- A.sendAllWithin budget conn reply
+      sent <- within budget (A.sendAll conn reply)
       match sent
         Err why => deferPure (Err (toHostText why))
         Ok () => tailFrom dir stop budget conn lastSeq next rest
     ClientNeedMore next rest => defer
-      received <- A.recvWithin
-        subscriptionPollInterval
-        conn
-        clientReadChunkBytes
+      received <- recvWithin subscriptionPollInterval conn clientReadChunkBytes
       match received
         Ok bytes =>
           if B.isEmpty bytes then
             deferPure (Ok ())
           else
             tailFrom dir stop budget conn lastSeq next (rest ++ bytes)
-        -- `TimedOut` is `recvWithin`'s answer when the budget passed with no
+        -- `TimedOut` is `within`'s answer when the budget passed with no
         -- bytes: a poll tick, not a failure. A loop that carried on after
         -- every `Err` would never notice a dead peer and would hold a
         -- subscription slot against a socket nothing reads.

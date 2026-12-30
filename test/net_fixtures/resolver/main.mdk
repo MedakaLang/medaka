@@ -1,9 +1,9 @@
 -- Lookups through the resolver of resolver.c.  `resolve` keeps the order the
 -- resolver gives.  A dial by name goes on to the second address when nothing
--- listens at the first.  The limit of `connectWithin` covers a lookup that
+-- listens at the first.  A `timeout` around a dial covers a lookup that
 -- takes three seconds, and another task's timer runs while it waits; a dial
 -- with no limit gives the lookup's own error.
-import async.{await, liftIO, run, sleep}
+import async.{await, liftIO, run, sleep, timeout}
 import async.scope.{Scope, scope}
 import net as N
 import net_async as A
@@ -14,9 +14,10 @@ dialSecondAddress () = match N.listen "127.0.0.1" 0
   Err e => println "listen: \{e.code}"
   Ok lis =>
     let port = resultOrPanic "port" (N.listenPort lis)
-    match run (A.connectWithin (seconds 20) "two-addresses.invalid" port)
-      Err e => println "two addresses: \{e.code}"
-      Ok _ => println "two addresses: connected"
+    match run (timeout (seconds 20) (A.connect "two-addresses.invalid" port))
+      None => println "two addresses: no connection in 20 seconds"
+      Some (Err e) => println "two addresses: \{e.code}"
+      Some (Ok _) => println "two addresses: connected"
 
 main =
   println "resolved: \{debug (N.resolve "two-addresses.invalid")}"
@@ -28,13 +29,14 @@ main =
         ticker <- Scope.spawnTask owner (defer
           _ <- sleep (millis 10)
           liftIO (u => toMillis (Instant.elapsed t0)))
-        limited <- A.connectWithin (millis 200) "slow-lookup.invalid" 80
+        limited <- timeout (millis 200) (A.connect "slow-lookup.invalid" 80)
         tick <- await ticker
         deferPure (limited, tick)))
   let gaveUp = toMillis (Instant.elapsed t0)
   match limited
-    Ok _ => println "limited: connected"
-    Err e => println "limited: \{debug e.kind} about \{debug e.subject}"
+    None => println "limited: cut by its timeout"
+    Some (Ok _) => println "limited: connected"
+    Some (Err e) => println "limited: \{debug e.kind} about \{debug e.subject}"
   println "gave up at its limit: \{gaveUp >= 200 && gaveUp < 1500}"
   println "the timer ran meanwhile: \{tick < 150}"
   match run (A.connect "slow-lookup.invalid" 80)

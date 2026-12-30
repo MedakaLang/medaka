@@ -1,12 +1,12 @@
 -- G7: a task that never parks must not starve the ones that do.  A spinner
 -- yields 200,000 times; a sleeper parks for 1 ms; an echo client waits on a
--- socket with a 200 ms deadline.  Both the sleeper and the socket reply must
+-- socket under a 200 ms timeout.  Both the sleeper and the socket reply must
 -- come back while the spinner is still running.  The spinner takes tens of
 -- milliseconds at least, the sleep expires after one, and a loopback echo is
 -- microseconds — order-of-magnitude margins, never tight ones.  The two
 -- observations are reported by name, not by order, because which of them
 -- lands first is timing.
-import async.{Async, liftIO, await, sleep, yield}
+import async.{Async, liftIO, await, sleep, timeout, yield}
 import async.scope.{Scope, scope}
 import io_error.{IoError, toHostText}
 import net_async as A
@@ -43,13 +43,14 @@ client port n = defer
     Err e => deferPure ("connect failed " ++ toHostText e)
     Ok c => defer
       _ <- A.sendString c "ping"
-      rr <- A.recvWithin (millis 200) c 64
+      rr <- timeout (millis 200) (A.recv c 64)
       _ <- A.close c
       deferPure (showR rr ++ " early=" ++ display (!n < spins))
 
-showR : Result IoError Bytes -> String
-showR (Ok bs) = fromUtf8 (toArray bs)
-showR (Err e) = "Err " ++ toHostText e
+showR : Option (Result IoError Bytes) -> String
+showR None = "nothing in time"
+showR (Some (Ok bs)) = fromUtf8 (toArray bs)
+showR (Some (Err e)) = "Err " ++ toHostText e
 
 main : Async <Clock, Net, Stdout> Unit
 main = scope (owner => defer

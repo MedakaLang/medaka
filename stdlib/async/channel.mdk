@@ -33,16 +33,16 @@
 
    This prints 6. Closing is how a sender says it is done: after `close`
    no more values go in, the values already queued still come out, and
-   then `recv` answers `None`. `sendUntil` and `recvUntil` also stop at a
-   `Deadline` of the `async.deadline` module or a `CancelToken` of the
-   `async.cancel_token` module. -}
+   then `recv` answers `None`.
+
+   To wait no longer than a time for either, put `async.timeout` around it,
+   as in `timeout (seconds 1) (Channel.recv ch)`. A `send` that is cut
+   leaves nothing in the channel and a `recv` that is cut takes nothing. -}
 
 import async.{
-  Async, Event, Wait, attempt, awaitHandOff, isEventSet, liftIO, newEvent,
-  onCancel, setEventInPlace, waitEvent
+  Async, Event, attempt, awaitHandOff, isEventSet, liftIO, newEvent, onCancel,
+  setEventInPlace, waitEvent
 }
-import async.cancel_token.{CancelToken}
-import async.deadline.{Deadline}
 import deque as D
 
 -- # Channels
@@ -77,24 +77,6 @@ export data Channel a =
 {- | That the channel was closed, so the value was not sent. -}
 public export data ChannelClosed = ChannelClosed deriving (Eq, Debug)
 
-{- | How `sendUntil` ended: `Sent` once the value is in the channel, or the
-   reason it was not sent. -}
-public export data SendResult =
-  | Sent
-  | SendClosed
-  | SendTimedOut
-  | SendCancelled
-  deriving (Eq, Debug)
-
-{- | How `recvUntil` ended: `Received` with the oldest value, or the reason
-   there was none. -}
-public export data RecvResult a =
-  | Received a
-  | RecvClosed
-  | RecvTimedOut
-  | RecvCancelled
-  deriving (Eq, Debug)
-
 {- | A channel holding at most `n` values, made when the step runs.
 
    An `n` below 1 is taken as 1. One `Async` value run twice makes a new
@@ -120,14 +102,14 @@ freshLine _ = Line (Ref (D.fromList [])) (Ref 0)
    The answer is `Err ChannelClosed` when the channel is closed, whether
    before the call or while the task was parked, and the value is then not
    in the channel. Tasks parked on a full channel put their values in the
-   order they began to wait. -}
+   order they began to wait.
+
+   A send that is cancelled while it is parked, with its task or by an
+   `async.timeout` around it, leaves nothing in the channel and does not
+   hold up the tasks that wait after it. -}
 export
 send : Channel a -> a -> Async e (Result ChannelClosed Unit)
-send ch x = deferMap sentOrClosed (sendWith (_ => None) [] ch x)
-
-sentOrClosed : SendResult -> Result ChannelClosed Unit
-sentOrClosed Sent = Ok ()
-sentOrClosed _ = Err ChannelClosed
+send ch x = deferThen (attempt (_ => sendNow ch x)) identity
 
 {- | The oldest value in the channel, parking while the channel is empty.
 
@@ -135,58 +117,15 @@ sentOrClosed _ = Err ChannelClosed
    before the close has been received. Tasks parked on an empty channel
    receive in the order they began to wait.
 
+   A receive that is cancelled while it is parked, with its task or by an
+   `async.timeout` around it, takes nothing, and the next value goes to the
+   task that waits after it.
+
    > Async.run (deferThen (new 4) (ch => deferThen (send ch 7) (_ => deferThen (close ch) (_ => deferThen (recv ch) (a => deferMap (b => (a, b)) (recv ch))))))
    (Some 7, None) -}
 export
 recv : Channel a -> Async e (Option a)
-recv ch = deferMap receivedValue (recvWith (_ => None) [] ch)
-
-receivedValue : RecvResult a -> Option a
-receivedValue (Received x) = Some x
-receivedValue _ = None
-
-{- | Puts `x` at the back of the channel, parking while it is full, and
-   gives up once `deadline` passes or `token` is cancelled.
-
-   A value that can go into the channel is sent even when the deadline has
-   passed or the token is cancelled. Otherwise a closed channel is reported
-   first, then cancellation, then the deadline. A send that gives up leaves
-   nothing in the channel and does not hold up the tasks that wait after
-   it. -}
-export
-sendUntil : Channel a ->
-  a ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock | e> SendResult
-sendUntil ch x deadline token =
-  sendWith
-    (_ => giveUp SendCancelled SendTimedOut deadline token)
-    [Deadline.wait deadline, CancelToken.wait token]
-    ch
-    x
-
-{- | The oldest value in the channel, parking while it is empty, or the
-   reason there was none once `deadline` passes or `token` is cancelled.
-
-   A value that is in the channel is received even when the deadline has
-   passed, the token is cancelled or the channel is closed. Otherwise a
-   closed channel is reported first, then cancellation, then the deadline.
-   A receive that gives up takes nothing, and the next value goes to the
-   task that waits after it.
-
-   > Async.run (deferThen (new 1) (ch => deferThen (send ch 5) (_ => recvUntil ch Deadline.never CancelToken.never)))
-   Received 5 -}
-export
-recvUntil : Channel a ->
-  Deadline ->
-  CancelToken ->
-  Async <Clock | e> (RecvResult a)
-recvUntil ch deadline token =
-  recvWith
-    (_ => giveUp RecvCancelled RecvTimedOut deadline token)
-    [Deadline.wait deadline, CancelToken.wait token]
-    ch
+recv ch = deferThen (attempt (_ => recvNow ch)) identity
 
 {- | Closes the channel: no more values go in, and every parked task wakes.
 
@@ -204,142 +143,64 @@ shut (Channel _ _ closed senders receivers) =
   wakeAll senders
   wakeAll receivers
 
--- Why an operation that may give up must stop now, cancellation first.
-giveUp : r -> r -> Deadline -> CancelToken -> <Clock> Option r
-giveUp cancelled timedOut deadline token =
-  if CancelToken.isCancelledNow token then
-    Some cancelled
-  else if Deadline.expiredNow deadline then
-    Some timedOut
-  else
-    None
-
--- `send` with `stop` saying when to give up and `extra` the waits that wake
--- the task to ask it.
-sendWith : (Unit -> <e> Option SendResult) ->
-  List (Wait e) ->
-  Channel a ->
-  a ->
-  Async e SendResult
-sendWith stop extra ch x =
-  deferThen (attempt (_ => sendNow stop extra ch x)) identity
-
-sendNow : (Unit -> <e> Option SendResult) ->
-  List (Wait e) ->
-  Channel a ->
-  a ->
-  <e> Async e SendResult
-sendNow stop extra (Channel cap queue closed senders receivers) x =
+-- The first look of `send`: the value goes in at once, or the task joins the
+-- line of senders and parks.
+sendNow : Channel a -> a -> Async e (Result ChannelClosed Unit)
+sendNow (Channel cap queue closed senders receivers) x =
   if !closed then
-    deferPure SendClosed
+    deferPure (Err ChannelClosed)
   else if offer cap queue receivers x then
-    deferPure Sent
-  else match stop ()
-    Some given => deferPure given
-    None =>
-      let turn = newEvent ()
-      let slot = Ref (Some x)
-      join senders (Parked turn slot)
-      onCancel
-        (parkUntil
-          (_ => isNone !slot)
-          turn
-          extra
-          (_ =>
-            sendSettled
-              stop
-              (Channel cap queue closed senders receivers)
-              turn
-              slot))
-        (liftIO (_ => leaveUnlessWoken senders turn))
+    deferPure (Ok ())
+  else
+    let turn = newEvent ()
+    let slot = Ref (Some x)
+    join senders (Parked turn slot)
+    onCancel
+      (parkUntil (_ => isNone !slot) turn (_ => sendSettled closed slot))
+      (liftIO (_ => leaveUnlessWoken senders turn))
 
 -- What a parked sender answers once it wakes, or `None` to park again.
-sendSettled : (Unit -> <e> Option SendResult) ->
-  Channel a ->
-  Event ->
-  Ref (Option a) ->
-  <e> Option SendResult
-sendSettled stop (Channel _ _ closed senders _) turn slot = match !slot
-  None => Some Sent
-  Some _ =>
-    if !closed then
-      Some SendClosed
-    else do
-      given <- stop ()
-      let _ = leave senders turn
-      pure given
+sendSettled : Ref Bool -> Ref (Option a) -> Option (Result ChannelClosed Unit)
+sendSettled closed slot = match !slot
+  None => Some (Ok ())
+  Some _ => if !closed then Some (Err ChannelClosed) else None
 
--- `recv` with `stop` saying when to give up and `extra` the waits that wake
--- the task to ask it.
-recvWith : (Unit -> <e> Option (RecvResult a)) ->
-  List (Wait e) ->
-  Channel a ->
-  Async e (RecvResult a)
-recvWith stop extra ch =
-  deferThen (attempt (_ => recvNow stop extra ch)) identity
-
-recvNow : (Unit -> <e> Option (RecvResult a)) ->
-  List (Wait e) ->
-  Channel a ->
-  <e> Async e (RecvResult a)
-recvNow stop extra (Channel cap queue closed senders receivers) =
+-- The first look of `recv`: the oldest value at once, or the task joins the
+-- line of receivers and parks.
+recvNow : Channel a -> Async e (Option a)
+recvNow (Channel _ queue closed senders receivers) =
   match takeOldest queue senders
-    Some x => deferPure (Received x)
+    Some x => deferPure (Some x)
     None =>
       if !closed then
-        deferPure RecvClosed
-      else match stop ()
-        Some given => deferPure given
-        None =>
-          let turn = newEvent ()
-          let slot = Ref None
-          join receivers (Parked turn slot)
-          onCancel
-            (parkUntil
-              (_ => isSome !slot)
-              turn
-              extra
-              (_ =>
-                recvSettled
-                  stop
-                  (Channel cap queue closed senders receivers)
-                  turn
-                  slot))
-            (liftIO (_ => leaveUnlessWoken receivers turn))
+        deferPure None
+      else
+        let turn = newEvent ()
+        let slot = Ref None
+        join receivers (Parked turn slot)
+        onCancel
+          (parkUntil (_ => isSome !slot) turn (_ => recvSettled closed slot))
+          (liftIO (_ => leaveUnlessWoken receivers turn))
 
 -- What a parked receiver answers once it wakes, or `None` to park again.
-recvSettled : (Unit -> <e> Option (RecvResult a)) ->
-  Channel a ->
-  Event ->
-  Ref (Option a) ->
-  <e> Option (RecvResult a)
-recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
-  Some x => Some (Received x)
-  None =>
-    if !closed then
-      Some RecvClosed
-    else do
-      given <- stop ()
-      let _ = leave receivers turn
-      pure given
+-- `Some None` is a channel that closed with nothing for the task.
+recvSettled : Ref Bool -> Ref (Option a) -> Option (Option a)
+recvSettled closed slot = match !slot
+  Some x => Some (Some x)
+  None => if !closed then Some None else None
 
--- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
--- its place in its line while it parks again.  `served` says whether the
--- other side has moved the task's value: a task cancelled here ends unless it
--- has, at the wake or before `settle` looks, and its caller's hook takes it
--- out of the line.  A channel that closed under a cancelled task has not
--- served it, so the task does not go on to read the close as the end of the
--- stream.
-parkUntil : (Unit -> Bool) ->
-  Event ->
-  List (Wait e) ->
-  (Unit -> <e> Option r) ->
-  Async e r
-parkUntil served turn extra settle = go ()
+-- Parks on `turn` until `settle` has an answer.  The task keeps its place in
+-- its line while it parks again.  `served` says whether the other side has
+-- moved the task's value: a task cancelled here ends unless it has, at the
+-- wake or before `settle` looks, and its caller's hook takes it out of the
+-- line.  A channel that closed under a cancelled task has not served it, so
+-- the task does not go on to read the close as the end of the stream.
+parkUntil : (Unit -> Bool) -> Event -> (Unit -> <e> Option r) -> Async e r
+parkUntil served turn settle = go ()
   where
     go _ = deferThen (awaitHandOff
       served
-      (waitEvent turn :: extra)
+      [waitEvent turn]
       settle) (seen => match seen
       Some r => deferPure r
       None => go ())

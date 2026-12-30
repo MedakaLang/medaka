@@ -184,6 +184,7 @@ import shell.eventlog.{
   eventLogStaged,
 }
 import shell.datadir.{DataDir}
+import shell.limit.{recvWithin, within}
 import shell.rows.{Serve, Wire}
 import shell.persist.{
   persistCredential,
@@ -219,9 +220,10 @@ import random.{secureBytes}
    `maxConcurrentConnections` for the whole of that while delivering nothing.
 
    It is the body phase's per-read silence bound as well as its progress bound,
-   and those are one question asked once rather than two: `recvWithin` parks
-   until either bytes arrive or the budget passes, so a read that returns bytes
-   restarts the budget and a read that returns nothing has consumed all of it.
+   and those are one question asked once rather than two: a `recv` under
+   `within` parks until either bytes arrive or the budget passes, so a read
+   that returns bytes restarts the budget and a read that returns nothing has
+   consumed all of it.
 
    Deliberately its own constant rather than `headerTimeout`, whose value it
    coincides with: a header section is capped at `maxHeaderBytes` while a
@@ -2444,7 +2446,7 @@ readMore server dir storeRef limiterRef census serving conn slot deadlines buf s
       refuseOverBudget conn scan
     else defer
       let want = readSizeFor scan buf
-      received <- A.recvWithin (silenceBudget scan) conn want
+      received <- recvWithin (silenceBudget scan) conn want
       match received
         Err why => deferPure (Err (toHostText why))
         Ok bytes =>
@@ -2564,7 +2566,7 @@ refuseOverBudget conn scan =
     startedAt <- liftIO (u => Instant.now ())
     let bytes = serializeResponse (withAllowOrigin bufferCeilingResponse)
     let trace = RequestTrace "" "" (identityLabel directIdentity) startedAt
-    _ <- A.sendAllWithin writeTimeout conn bytes
+    _ <- within writeTimeout (A.sendAll conn bytes)
     _ <- liftIO (u => logAccessBytes trace bytes)
     _ <- drainRefused conn lingerDrainReads
     deferPure (Err "in-flight request buffer budget exceeded")
@@ -2589,7 +2591,7 @@ drainRefused conn left =
   if left <= 0 then
     deferPure ()
   else defer
-    received <- A.recvWithin lingerDrainWait conn readChunkBytes
+    received <- recvWithin lingerDrainWait conn readChunkBytes
     match received
       Err _ => deferPure ()
       Ok bytes =>
@@ -3331,7 +3333,7 @@ forwardProxied server dir storeRef limiterRef census serving conn slot rest keep
           answered <- egressCall egress (egressMayHold budget charge) admission
           let bytes = proxyAnswerBytes !charge answered
           _ <- liftIO (u => releaseProxiedCall (servingProxyCensus serving))
-          sent <- A.sendAllWithin writeTimeout conn bytes
+          sent <- within writeTimeout (A.sendAll conn bytes)
           _ <- liftIO (u => settleEgressCharge budget charge)
           continueAfterSend
             server
@@ -3549,7 +3551,7 @@ sendAndContinue : Server e ->
   Serve h d e (Result String Unit)
 sendAndContinue server dir storeRef limiterRef census serving conn slot rest keepAlive trace responseBytes =
   defer
-    sent <- A.sendAllWithin writeTimeout conn responseBytes
+    sent <- within writeTimeout (A.sendAll conn responseBytes)
     continueAfterSend
       server
       dir
@@ -3665,12 +3667,12 @@ rejectBufferAt server dir storeRef limiterRef conn buf firstRequest nowSeconds s
     Some refusal =>
       let bytes = serializeResponse (withAllowOrigin refusal)
       defer
-        sent <- A.sendAllWithin writeTimeout conn bytes
+        sent <- within writeTimeout (A.sendAll conn bytes)
         _ <- liftIO (u => logAccessBytes trace bytes)
         deferPure (mapErr toHostText sent)
     None => defer
       response <- liftIO (u =>
         applyRequest server dir storeRef limiterRef None (readBufferLive buf))
-      sent <- A.sendAllWithin writeTimeout conn response
+      sent <- within writeTimeout (A.sendAll conn response)
       _ <- liftIO (u => logAccessBytes trace response)
       deferPure (mapErr toHostText sent)

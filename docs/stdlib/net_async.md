@@ -6,14 +6,27 @@ thread.
 
 `connect`, `accept`, `recv`, `send`, and `sendAll` do what their `net`
 namesakes do, as `Async` tasks that park until the socket is ready.
-`connectWithin`, `recvWithin` and `sendAllWithin` give up after a
-`Duration` with an error of kind `io_error.TimedOut`. `connectUntil`,
-`recvUntil` and `sendAllUntil` take a `Deadline` and a `CancelToken`
-instead, so several operations can share one time limit and be stopped
-together. `serve` accepts
-connections in a loop, runs each one's handler as a task of its own, and
-closes the connection when the handler finishes. `serveIn` is the same
-loop with the handlers as tasks of a scope the caller holds.
+`serve` accepts connections in a loop, runs each one's handler as a task
+of its own, and closes the connection when the handler finishes.
+`serveIn` is the same loop with the handlers as tasks of a scope the
+caller holds.
+
+No operation here has a time limit of its own. Put `async.timeout` around
+one to bound it, as in `timeout (seconds 5) (A.recv conn 4096)`, or
+`async.until` to stop it on another wait. The answer is then `None` when
+the limit came first. A `recv` or an `accept` that is cut has taken
+nothing from its socket, a `send` that is cut has sent nothing, and a
+`connect` that is cut has closed the socket it was making. A `sendAll`
+that is cut may have sent part of its bytes.
+
+The limit also comes first when it is found together with the bytes, as
+it is when the program was busy for longer than the limit: the answer
+is `None`, and the bytes are still in the socket. An operation written
+directly under a limit tries its socket before the limit can cut it,
+also when the limit was reached before it began. So
+`timeout (millis 0) (A.recv conn 4096)` answers the bytes that are
+there without waiting, and a caller that would rather have them than
+the `None` asks once more that way.
 
 The names are the same as in `net`, so import the module qualified, as
 `import net_async as A`, and call each one through the alias. Run the
@@ -38,31 +51,6 @@ Connects to `host` on `port`, parking until the connection is made.
 Looking up `host` parks the task too, so a slow name server holds up no
 other task, and the addresses it resolves to are tried in turn. When the result is an `Err`, the socket has already
 been closed, so the caller has nothing to release.
-
-## `connectWithin`
-
-```
-connectWithin : Duration -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))
-connectWithin d host port
-```
-
-`connect` that gives up after `d`, the lookup of `host` included, with an
-error of kind `io_error.TimedOut`.
-
-## `connectUntil`
-
-```
-connectUntil : Deadline -> CancelToken -> (host : String) -> Int -> Async <Clock, Net host | e> (Result IoError (Connection host))
-connectUntil deadline token host port
-```
-
-`connect` that gives up once `deadline` has passed or `token` is
-cancelled.
-
-A passed deadline gives an error of kind `io_error.TimedOut` and a
-cancelled token one of kind `io_error.Interrupted`, with cancellation
-reported first when both hold. The socket has been closed in either
-case.
 
 ## `accept`
 
@@ -90,31 +78,6 @@ empty result means the peer has closed the connection, unless `n` is zero:
 that asks for nothing, and the answer is empty at once. A negative `n` is
 an error.
 
-## `recvWithin`
-
-```
-recvWithin : Duration -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
-recvWithin d conn n
-```
-
-`recv` that gives up after `d` with an error of kind
-`io_error.TimedOut`.
-
-## `recvUntil`
-
-```
-recvUntil : Deadline -> CancelToken -> Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
-recvUntil deadline token conn n
-```
-
-`recv` that gives up once `deadline` has passed or `token` is
-cancelled.
-
-A passed deadline gives an error of kind `io_error.TimedOut` and a
-cancelled token one of kind `io_error.Interrupted`, with cancellation
-reported first when both hold. Bytes that have already arrived are
-answered rather than given up.
-
 ## `send`
 
 ```
@@ -134,31 +97,6 @@ sendAll conn bytes
 ```
 
 Sends every byte, parking as needed.
-
-## `sendAllWithin`
-
-```
-sendAllWithin : Duration -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)
-sendAllWithin d conn bytes
-```
-
-`sendAll` that gives up after `d` with an error of kind
-`io_error.TimedOut`.
-
-## `sendAllUntil`
-
-```
-sendAllUntil : Deadline -> CancelToken -> Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Unit)
-sendAllUntil deadline token conn bytes
-```
-
-`sendAll` that gives up once `deadline` has passed or `token` is
-cancelled.
-
-A passed deadline gives an error of kind `io_error.TimedOut` and a
-cancelled token one of kind `io_error.Interrupted`, with cancellation
-reported first when both hold. Part of `bytes` may have been sent by
-then.
 
 ## `sendString`
 

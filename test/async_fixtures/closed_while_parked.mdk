@@ -1,7 +1,7 @@
 -- A task parked on a socket that another task closes wakes with an error, even
 -- though the system gives the closed descriptor's number to the connection
 -- opened next, which has bytes waiting. The same holds of a parked accept.
-import async.{Async, concurrent, liftIO, sleep}
+import async.{Async, concurrent, liftIO, sleep, timeout}
 import bytes.{Bytes, toArray}
 import io_error.{IoError}
 import net.{Connection, Listener, accept, connect, listen, listenPort}
@@ -13,9 +13,10 @@ orDie : String -> Result IoError a -> a
 orDie _ (Ok x) = x
 orDie what (Err e) = panic "\{what}: \{debug e.kind}"
 
-answer : Result IoError Bytes -> String
-answer (Ok bs) = fromUtf8 (toArray bs)
-answer (Err e) = "Err \{debug e.kind}"
+answer : Option (Result IoError Bytes) -> String
+answer None = "nothing in five seconds"
+answer (Some (Ok bs)) = fromUtf8 (toArray bs)
+answer (Some (Err e)) = "Err \{debug e.kind}"
 
 pair : Listener * -> Int -> <Net> (Connection *, Connection *)
 pair lis port =
@@ -24,7 +25,7 @@ pair lis port =
 
 parkedRecv : Connection * -> Async <Clock, Net, Stdout> Unit
 parkedRecv conn = defer
-  r <- A.recvWithin (millis 5000) conn 64
+  r <- timeout (millis 5000) (A.recv conn 64)
   liftIO (u => putStrLn "parked recv: \{answer r}")
 
 replaceConnection : Listener * ->
@@ -37,7 +38,7 @@ replaceConnection lis port conn = defer
   let (client, server) = pair lis port
   _ <- A.sendString client "for the next one"
   () <- sleep (millis 50)
-  r <- A.recvWithin (millis 5000) server 64
+  r <- timeout (millis 5000) (A.recv server 64)
   liftIO (u => putStrLn "next connection: \{answer r}")
 
 parkedAccept : Listener * -> Async <Clock, Net, Stdout> Unit

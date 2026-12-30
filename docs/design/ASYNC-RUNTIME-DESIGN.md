@@ -97,6 +97,7 @@ Tokens stay, for a task that is asked to stop and decides for itself.
 | **C4** | `timeout` and `until` answer only after every scope opened inside them has ended, which a scope does when each of its tasks has finished or has been cancelled and has unwound (S1). The answer is `None` when their task was cut short, as it is when a task of one of its scopes was (S2), and `Some` only when it ran to its end, whether or not the trigger fired meanwhile. A task cut short by a region inside this one, for that region's own trigger, is that region's: it answers `None` and this one goes on. A task that a scope inside cancelled itself, by `Scope.cancel` or as the loser of a `race`, is that scope's affair (S2) and does not make the answer `None`. The tasks of a scope that a finalizer or a shielded task opens are waited for, and are not cancelled. One it starts through a `Scope` from outside is that scope's (S3). |
 | **C5** | `await` on a cancelled task ends the awaiting task when that task is cancelled too, and otherwise panics, as a deadlock does. Code under `shield` or in a finalizer is not cancelled, so it gets the panic: it reads such a task with `async.task.join`, the total form, which answers `None`. |
 | **C6** | A program that uses none of this runs the same steps in the same order as before: the context a task is handed adds an argument to each bind and no step. The interleaving goldens of G1 did not move. |
+| **C7** | A trigger that is found together with what an operation waits for comes first: the operation is cut and has taken nothing, unless it is a channel operation that another task has served, which has happened (C2). It follows from C2 and from the order of two wakes. The tasks found ready at one look run in the order they parked, a region's watcher parks before anything its body waits for, and the watcher cancels in its wake, so a body task found ready at the same look wakes cancelled and ends there. What it waited for is still there, and the same operation begun again answers it: a `recv` under a `timeout` of no time tries its socket once and does not wait, because a socket operation written directly under the limit makes its first look before the watcher can wake. `join` and the channel operations make that look too. `await` does not, and an operation in a task started inside the limit begins too late for it. Two builds that let the operation win the tie were dropped for what they lost; they are described with the retirement of the limited operations below. |
 
 **The mechanism.** `steps` hands every task a context: the event that cancels it
 and `abort`, the step it takes in place of parking once it is cancelled. `Then` receives the context with its
@@ -161,14 +162,15 @@ A producer closed its channel there, and the consumer's `recv`, begun before
 the cancellation and looking after it, answered `None` and ran its
 end-of-stream code: 25 of 615 schedules of two such tasks. A `send` on a full
 channel, a `recvUntil` under a token the finalizer cancelled, an `awaitUntil`
-and an `accept` did the same, 25 to 48 of 2,250 schedules each. The look after
+(both since retired) and an `accept` did the same, 25 to 48 of 2,250 schedules
+each. The look after
 a wake had the same turn before it, and one more for the bind between the two.
 
 So the test belongs to the look. `attempt act` is `liftIO act` with the test of
 cancellation made in the step that calls `act`, and every look of an operation
 is written with it: the first, the one after each wake, and each of two looks
-that an operation makes before it parks, as a limited socket operation asks
-its limit and then tries the socket. `awaitHandOff` takes the look after its
+that an operation makes before it parks, as a limited socket operation asked
+its limit and then tried the socket. `awaitHandOff` takes the look after its
 wake as an argument and makes it under the same test as the wake, cancelled
 and not served. Neither adds a step or moves one, so C6 holds as before
 (200,000 generated programs, the same steps as on `main`). The other code of a
@@ -227,8 +229,52 @@ handlers inside `serve` on every error but a closed listener was the
 alternative, and was not taken (2026-12-30): the library would decide which
 failures of a listener cut every open connection.
 
-**Still to come**, in this order: a `select` over waits that says which fired;
-and the `…Within` and `…Until` variants retired in favour of `timeout`. What a
+**Retired in favour of `timeout`** (2026-12-30): the nine limited forms whose
+unlimited twins existed. They were `connectWithin`, `connectUntil`,
+`recvWithin`, `recvUntil`, `sendAllWithin` and `sendAllUntil` of `net_async`,
+`awaitUntil` of `async.task`, and `sendUntil` and `recvUntil` of
+`async.channel`, with the result types `AwaitResult`, `SendResult` and
+`RecvResult`. `timeout d op` answers `None` where a limited form answered an
+error of kind `TimedOut`, and `until wait op` stands where a `CancelToken` was
+passed. A cut `recv`, `accept`, channel `recv` or `join` has taken nothing; a
+cut channel `send` leaves nothing behind; a cut `connect` has closed its
+socket; a cut `sendAll` may have sent part of its bytes. On a loopback echo of
+200,000 round trips, `timeout` around `recv` and `sendAll` costs the CPU the
+limited forms did (4.5 to 5.4 CPU-seconds against 4.4 to 5.7; 3.0 to 3.7
+unlimited).
+
+One answer differs, and C7 is its rule. A limited form tried once more before
+it gave up, so bytes that had arrived were answered though the limit had
+passed: a `recvWithin` of 50 ms answered two bytes that came while another
+task held the thread for 120 ms. `timeout (millis 50) (recv …)` answers `None`
+there, and the bytes stay in the socket. Two ways to let the operation win
+that tie were built and reviewed, and each lost what the tie rule keeps:
+
+- The watcher cancelled a step after its wake, so every task found ready with
+  the trigger took its step. A `recv` in a task under `race` or `concurrent`
+  inside the limit took its bytes, and its parent was cut before the value
+  reached it.
+- The watcher made the look of the region's own task before it cancelled, and
+  that task went on with what the look gave. The body of a `scope` with a
+  running task took its bytes and was then ended by the scope, whose task the
+  limit had cut; `serve` under a limit accepted a connection and closed it;
+  and of two regions with one trigger, the look of the second saw what the
+  finalizers of the first had done.
+
+In both, a value passed through a wait that the same limit cut. The try
+therefore belongs to a task the limit has not cancelled, which is the caller:
+after `None` it begins the operation again under a limit of no time. The PDS
+does that for its receives (`recvWithin` of `pds/shell/limit.mdk`). `join`
+makes its first look before it waits, as the socket and channel operations
+do, so a task that has finished is answered under a limit already reached.
+That look is an `attempt`, so a `join` that has to wait parks two steps later
+than it did; no other operation's steps changed. `process_async` and `stdio_async` keep their `Deadline` and
+`CancelToken` parameters: they have no unlimited forms, and four of their
+answers carry what a cancelled task cannot give, the bytes written, the
+output collected so far and the launch's cleanup ticket. Whether those go too
+is undecided.
+
+**Still to come**: a `select` over waits that says which fired. What a
 blocking call on another thread does when its task is cancelled belongs to the
 design of that thread pool.
 

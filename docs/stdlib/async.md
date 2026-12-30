@@ -554,6 +554,13 @@ satisfied. A task that is running then may begin one more operation
 first, and so may the task of an `until` whose trigger was satisfied
 before it began.
 
+A trigger that is found together with what an operation waits for comes
+first: the operation is cut, and it has not happened. What it waited
+for is still there, the bytes in their socket or the value of the task,
+and the same operation begun again answers it. The channel operations
+that another task has served are the exception named above: they have
+happened.
+
 ```medaka
 > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
 Some 7

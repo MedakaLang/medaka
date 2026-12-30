@@ -137,7 +137,7 @@ def main():
     added = ''
     for raw, symbol, operands, _ in RAW:
         values = ', '.join(operands)
-        added += ('emitNetExtern e env "' + raw + '" args = match emitArgs e env args\n'
+        added += ('emitNetExtern e env "' + raw + '" args = match emitOperandWords e env args\n'
                   '  [' + values + '] =>\n'
                   '    let r = freshReg e\n'
                   '    emit e (rtLine e r "i64" "mdk_transport_' + symbol + '" (i64Ops [' + values + ']))\n'

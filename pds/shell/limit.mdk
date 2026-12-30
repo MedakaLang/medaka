@@ -1,0 +1,58 @@
+{- | A time limit on a socket operation, with a passed limit as an error.
+
+   `net_async` bounds nothing itself: `async.timeout` around an operation
+   cuts it and answers `None`. The socket shell reads a passed limit as one
+   more way the operation failed, in the operation's own `Result`, and that
+   is what `within` gives. `recvWithin` is `within` for a receive, which
+   asks the socket once more before it gives up. -}
+
+import async.{Async, timeout}
+import bytes.{Bytes}
+import io_error.{IoError, Kind(..), new}
+import net.{Connection}
+import net_async as A
+import time.duration.{Duration}
+
+{- | Runs `op` for at most `budget`.
+
+   An operation cut at the limit answers an error of kind `TimedOut`. A
+   receive that is cut has taken no bytes from its socket, a dial that is cut
+   has closed its socket, and a send that is cut may have sent part of its
+   bytes, so a connection whose send timed out is only good for closing.
+
+   > mapErr (e => e.kind) (Async.run (within (Duration.millis 5000) (deferPure (Ok 7))))
+   Ok 7
+   > mapErr (e => e.kind) (Async.run (within (Duration.millis 5) (deferThen (Async.sleep (Duration.hours 1)) (_ => deferPure (Ok 7)))))
+   Err TimedOut -}
+export
+within : Duration ->
+  Async <Clock | e> (Result IoError a) ->
+  Async <Clock | e> (Result IoError a)
+within budget op = deferMap orTimedOut (timeout budget op)
+
+{- | Receives up to `n` bytes from `conn` within `budget`.
+
+   A limit that is found together with the bytes cuts the receive, and the
+   bytes stay in the socket: that is what happens when the server was busy
+   for longer than `budget` while they came, and a peer that did answer
+   would be dropped for it. So a receive that was cut asks once more under
+   a limit of no time, which answers what is there and does not wait. Only
+   a socket that is still silent then answers `TimedOut`. -}
+export
+recvWithin : Duration ->
+  Connection h ->
+  Int ->
+  Async <Clock, Net h | e> (Result IoError Bytes)
+recvWithin budget conn n =
+  deferThen (timeout budget (A.recv conn n)) (orOnceMore conn n)
+
+orOnceMore : Connection h ->
+  Int ->
+  Option (Result IoError Bytes) ->
+  Async <Clock, Net h | e> (Result IoError Bytes)
+orOnceMore _ _ (Some received) = deferPure received
+orOnceMore conn n None = within (Duration.millis 0) (A.recv conn n)
+
+orTimedOut : Option (Result IoError a) -> Result IoError a
+orTimedOut None = Err (new TimedOut "timed out")
+orTimedOut (Some answer) = answer

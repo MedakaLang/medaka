@@ -1,0 +1,80 @@
+-- Tests for `pds/shell/limit.mdk`: a receive under a budget whose bytes came
+-- while the thread was held for longer than the budget.
+--
+-- The budget is 50 milliseconds against a hold of 120, and the bytes are sent
+-- in the step that begins the hold, so a loaded machine only lengthens the
+-- hold: the bytes and the passed budget are found together either way.
+
+import async.{Async, concurrent, liftIO, run, yield}
+import bytes as B
+import bytes.{Bytes}
+import io_error.{IoError, toHostText}
+import net as N
+import net.{Connection}
+import net_async as A
+import shell.limit.{recvWithin, within}
+import test.{expectEqual}
+import time.duration.{millis}
+
+told : Result IoError Bytes -> String
+told (Ok bytes) = "bytes \{B.decodeUtf8Lossy bytes}"
+told (Err e) = debug e.kind
+
+-- A connection over loopback: the end that reads, and the end that sends.
+connected : Unit -> <Net> (Connection *, Connection *)
+connected _ =
+  let lis = resultOrPanic "listen" (N.listen "127.0.0.1" 0)
+  let port = resultOrPanic "listenPort" (N.listenPort lis)
+  let near = resultOrPanic "connect" (N.connect "127.0.0.1" port)
+  let far = resultOrPanic "accept" (N.accept lis)
+  resultOrPanic "closeListener" (N.closeListener lis)
+  (near, far)
+
+-- Takes `turns` turns, by which time the reader has parked, then sends "hi"
+-- and holds the thread for 120 milliseconds in one step.
+sendThenHold : Int -> Connection * -> Async <Clock, Net> String
+sendThenHold turns far =
+  if turns <= 0 then
+    liftIO (_ => sentAndHeld far)
+  else
+    deferThen yield (_ => sendThenHold (turns - 1) far)
+
+sentAndHeld : Connection * -> <Clock, Net> String
+sentAndHeld far = match N.send far (B.encodeUtf8 "hi")
+  Ok _ =>
+    sleepMs 120
+    "held"
+  Err e => panic "send: \{toHostText e}"
+
+-- What `receive` answers beside a task that sends and holds the thread past
+-- the budget, then what a second receive of 20 milliseconds answers.
+besideAHold : (Connection * -> Async <Clock, Net> (Result IoError Bytes)) ->
+  Async <Clock, Net> (List String, String)
+besideAHold receive = defer
+  (near, far) <- liftIO connected
+  first <- concurrent [deferMap told (receive near), sendThenHold 8 far]
+  second <- recvWithin (millis 20) near 8
+  _ <- A.close near
+  _ <- A.close far
+  deferPure (first, told second)
+
+test "recvWithin answers bytes that came while the thread was held past its budget, and takes them once" =
+  expectEqual
+    (["bytes hi", "held"], "TimedOut")
+    (run (besideAHold (near => recvWithin (millis 50) near 8)))
+
+test "within alone answers TimedOut for those bytes, and they are still in the socket" =
+  expectEqual
+    (["TimedOut", "held"], "bytes hi")
+    (run (besideAHold (near => within (millis 50) (A.recv near 8))))
+
+silent : Async <Clock, Net> String
+silent = defer
+  (near, far) <- liftIO connected
+  answer <- recvWithin (millis 20) near 8
+  _ <- A.close near
+  _ <- A.close far
+  deferPure (told answer)
+
+test "recvWithin on a socket that stays silent answers TimedOut" =
+  expectEqual "TimedOut" (run silent)
