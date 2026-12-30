@@ -6,6 +6,7 @@
 -- through `emitProgram` and `emitProgramRecord`.
 
 import support.diag_codes.{codeText}
+import backend.emitter_source_test_support_test.{emitterSource}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{EmitPlan, prepareWasmPlan}
@@ -383,8 +384,8 @@ gapTexts src =
 -- slot a lookup did not find is as often the fault of what built the input, so such a
 -- text goes through `missLP` or a peer, which adds no cause.
 test "no text that claims an unwritten lowering reports a failed lookup" =
-  match readFile (underRoot "compiler/backend/wasm_emit.mdk")
-    Err e => fail "could not read wasm_emit.mdk: \{e}"
+  match emitterSource "wasm"
+    Err e => fail "could not read the Wasm emitter: \{e}"
     Ok src =>
       let texts = gapTexts src
       let lookups = [
@@ -480,11 +481,12 @@ test "Wasm census rejects an injected raw call in a compiled child" = withScratc
   ]
     Err e => fail e
     Ok (0, _, _) =>
-      let emitter = dir ++ "/compiler/backend/wasm_emit.mdk"
+      let emitter = dir ++ "/compiler/backend/wasm_emit_functions.mdk"
       let probe = dir ++ "/compiler/backend/census_guard_probe_test.mdk"
-      let hole = "  let fnDef =\n    [sig]"
+      let hole = "    ++ rawScratchW prog\n"
       let insert =
-        "  let fnDef =\n    [sig] ++ (if name == \"f\" then [\"    call $mdk_print_int\"] else [])"
+        hole
+          ++ "    ++ (if name == \"f\" then [\"    call $mdk_print_int\"] else [])\n"
       match readFile emitter
         Err e => fail e
         Ok source =>
@@ -526,16 +528,19 @@ test "wasm concatenated raw call refuses complete publication" = withScratchDir
   ]
     Err e => fail e
     Ok (0, _, _) =>
-      let emitter = dir ++ "/compiler/backend/wasm_emit.mdk"
+      let emitter = dir ++ "/compiler/backend/wasm_emit_functions.mdk"
       let entry = dir ++ "/compiler/entries/wasm_emit_modules_main.mdk"
       let controlPath = dir ++ "/control.mdk"
       let sourcePath = dir ++ "/program.mdk"
       let mutant = dir ++ "/mutant-emitter"
       let good = dir ++ "/good.wasm"
       let bad = dir ++ "/bad.wasm"
-      let hole = "      ++ indent bodyLines\n      ++ [\"  )\"]"
+      let hole = "scratchLocalDecls prog)\n"
+      -- the bytes of `publicationprobe` in hexadecimal, as a function's symbol spells them
+      let probeSymbol = "7075626c69636174696f6e70726f6265"
       let insert =
-        "      ++ (if isSome (stringIndexOf \"publicationprobe\" name) then [\"    i64.const 0\", \"    call \" ++ \"$mdk_print_int\"] else [])\n      ++ indent bodyLines\n      ++ [\"  )\"]"
+        hole
+          ++ "    ++ (if isSome (stringIndexOf \"\{probeSymbol}\" sym) then [\"    i64.const 0\", \"    call \" ++ \"$mdk_print_int\"] else [])\n"
       match (
         readFile emitter,
         writeFile
