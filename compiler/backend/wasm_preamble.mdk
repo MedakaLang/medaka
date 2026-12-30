@@ -5,9 +5,6 @@
 -- The text is assembled as it stands and compared whole, so the order of the lines of a
 -- block, and of the blocks (`helperOrder`), is part of the output.
 
-import backend.runtime_layout.{
-  siteColumnBits, siteFileShift, siteLineBits, siteLineShift
-}
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_demand.{
@@ -22,10 +19,12 @@ import backend.wasm_symbols.{
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{anyList, contains, filterList, joinWith, listLen}
-import backend.wasm_preamble_text.{
-  WatCall, asciiTrapBytesW, asciiU8arrWat, writeTextLines
-}
+import backend.wasm_preamble_text.{WatCall, asciiTrapBytesW, asciiU8arrWat}
 import backend.wasm_preamble_closures.{closApplyLines}
+import backend.wasm_preamble_traps.{
+  argCheckRuntimeLines, siteRuntimeLines, stderrWordLines,
+  strSliceAtRuntimeLines, trapIntRuntimeLines
+}
 
 export
 preambleHeadLines : List String
@@ -178,103 +177,6 @@ ioStrRuntimeLines callW = [
   "    (struct.new $str (local.get $len) (local.get $buf)))",
 ]
 
--- writes the bytes of a text word, low byte first, up to its first zero byte
-stderrWordLines : WatCall -> List String
-stderrWordLines callW = [
-  "  (func $mdk_write_err_word (param $w i64)",
-  "    (block $d (loop $l",
-  "      (br_if $d (i64.eqz (local.get $w)))",
-  "      (\{callW "mdk_write_err_byte" 1} (i32.wrap_i64 (i64.and (local.get $w) (i64.const 255))))",
-  "      (local.set $w (i64.shr_u (local.get $w) (i64.const 8))) (br $l))))",
-]
-
--- An i64 in decimal to standard error, with no newline: the number in a coded trap's
--- message.  It needs no `$str`, so a module without strings can stop with one.
-trapIntRuntimeLines : WatCall -> List String
-trapIntRuntimeLines callW = [
-  "  ;; -- #1787 numbered-trap decimal runtime (stderr, no newline) --",
-  "  ;; write the decimal digits of a NON-NEGATIVE i64 (most-significant first).",
-  "  (func $mdk_write_err_digits (param $n i64)",
-  "    (if (i64.ge_s (local.get $n) (i64.const 10))",
-  "      (then (\{callW "mdk_write_err_digits" 1} (i64.div_s (local.get $n) (i64.const 10)))))",
-  "    (\{callW "mdk_write_err_byte" 1}",
-  "      (i32.add (i32.const 48)",
-  "        (i32.wrap_i64 (i64.rem_s (local.get $n) (i64.const 10))))))",
-  "  ;; render an i64 in decimal to stderr, sign included, NO trailing newline.",
-  "  (func $mdk_write_err_int (param $n i64)",
-  "    (if (i64.lt_s (local.get $n) (i64.const 0))",
-  "      (then",
-  "        (\{callW "mdk_write_err_byte" 1} (i32.const 45))",
-  "        (\{callW "mdk_write_err_digits" 1} (i64.sub (i64.const 0) (local.get $n))))",
-  "      (else (\{callW "mdk_write_err_digits" 1} (local.get $n)))))",
-]
-
-{- | Where a coded trap happened.  A located trap writes
-   `<file>:<line>:<col>: ` before its own line, from one packed i64,
-   `(file + 1) << 44 | line << 20 | col`, the word the native backend packs;
-   0 writes nothing.  `files` holds each numbered file's path as UTF-8 bytes, in
-   number order, so a program pays for each path once and a trap for one i64.
-   `nonexh` adds the whole non-exhaustive-match trap as one helper, which is
-   what every located match miss calls.  Needs `trapIntRuntimeLines`. -}
-siteRuntimeLines : WatCall -> List (Int, List Int) -> Bool -> List String
-siteRuntimeLines callW files nonexh =
-  [
-      "  ;; -- located traps: `<file>:<line>:<col>: ` ahead of a trap line --",
-      "  (func $mdk_write_err_loc (param $s i64)",
-      "    (local $f i32)",
-      "    (if (i64.ne (local.get $s) (i64.const 0))",
-      "      (then",
-      "        (local.set $f (i32.wrap_i64 (i64.shr_u (local.get $s) (i64.const \{intToString siteFileShift}))))",
-    ]
-    ++ flatMap (siteFileArmW callW) files
-    ++ [
-      "        (\{callW "mdk_write_err_byte" 1} (i32.const 58))",
-      "        (\{callW "mdk_write_err_int" 1} (i64.and (i64.shr_u (local.get $s) (i64.const \{intToString siteLineShift})) (i64.const \{intToString (shiftLeft 1 siteLineBits - 1)})))",
-      "        (\{callW "mdk_write_err_byte" 1} (i32.const 58))",
-      "        (\{callW "mdk_write_err_int" 1} (i64.and (local.get $s) (i64.const \{intToString (shiftLeft 1 siteColumnBits - 1)})))",
-      "        (\{callW "mdk_write_err_byte" 1} (i32.const 58))",
-      "        (\{callW "mdk_write_err_byte" 1} (i32.const 32))))",
-      "  )",
-    ]
-    ++ (if nonexh then
-      [
-          "  (func $mdk_trap_nonexh (param $s i64)",
-          "    (\{callW "mdk_write_err_loc" 1} (local.get $s))",
-        ]
-        ++ asciiTrapBytesW
-          callW
-          "runtime error [\{ENonexhaustiveMatch}]: non-exhaustive match\n"
-        ++ ["    unreachable)"]
-    else
-      [])
-
-{- | `$mdk_str_slice_bytes` for a call at the packed site `$at`: a range that
-   does not bound a slice stops the program with the message
-   `mdk_string_slice_bytes_at` (runtime/medaka_rt.c) writes, behind no location
-   when `$at` is 0. -}
-strSliceAtRuntimeLines : WatCall -> List String
-strSliceAtRuntimeLines callW =
-  [
-      "  (func $mdk_str_slice_bytes_at (param $lo i32) (param $hi i32) (param $s (ref $str)) (param $at i64) (result (ref $str))",
-      "    (local $b (ref $u8arr)) (local $n i32)",
-      "    (local.set $b (struct.get $str $bytes (local.get $s)))",
-      "    (local.set $n (array.len (local.get $b)))",
-      "    (block $bad",
-      "      (br_if $bad (i32.lt_s (local.get $lo) (i32.const 0)))",
-      "      (br_if $bad (i32.gt_s (local.get $hi) (local.get $n)))",
-      "      (br_if $bad (i32.gt_s (local.get $lo) (local.get $hi)))",
-      "      (if (i32.lt_s (local.get $lo) (local.get $n))",
-      "        (then (br_if $bad (i32.eq (i32.and (array.get_u $u8arr (local.get $b) (local.get $lo)) (i32.const 192)) (i32.const 128)))))",
-      "      (if (i32.lt_s (local.get $hi) (local.get $n))",
-      "        (then (br_if $bad (i32.eq (i32.and (array.get_u $u8arr (local.get $b) (local.get $hi)) (i32.const 192)) (i32.const 128)))))",
-      "      (return (\{callW "mdk_str_slice_bytes" 3} (local.get $lo) (local.get $hi) (local.get $s))))",
-      "    (\{callW "mdk_write_err_loc" 1} (local.get $at))",
-    ]
-    ++ asciiTrapBytesW
-      callW
-      "runtime error [\{EPanic}]: stdlib/string.mdk sliceBetween: the cursors do not bound a slice of one string (offset out of range, reversed, or inside a character)\n"
-    ++ ["    unreachable)"]
-
 intI32RuntimeLines : WatCall -> List String
 intI32RuntimeLines callW = [
   "  ;; an Int as an i32, saturating: an index or bound past either end of i32 is that end,",
@@ -287,77 +189,6 @@ intI32RuntimeLines callW = [
   "    (if (i64.gt_s (local.get $n) (i64.const 2147483647)) (then (return (i32.const 2147483647))))",
   "    (i32.wrap_i64 (local.get $n)))",
 ]
-
-{- | What an extern does with an `Int` that must be a size or an offset, as
-   medaka_rt.c's allocators and `mdk_bytes_to_float64` do: the i32 when it can be
-   one, else their coded line and a trap.  An array is indexed by i32, so a size
-   past i32 is out of memory, reported with the bytes the native cell would take.
-   `overflow` holds the lines that refuse a size whose byte count passes 63 bits. -}
-argCheckRuntimeLines : WatCall -> List String
-argCheckRuntimeLines callW =
-  sizeCheckW
-      callW
-      "mdk_array_size"
-      "arrayMake: invalid array length"
-      ([
-          "    (if (i64.gt_s (local.get $n) (i64.const 1152921504606846974)) (then",
-        ]
-        ++ asciiTrapBytesW
-          callW
-          "runtime error [\{EPanic}]: arrayMake: array size overflow\n"
-        ++ ["      unreachable))"])
-      "134217724"
-      "(i64.shl (i64.add (local.get $n) (i64.const 1)) (i64.const 3))"
-    ++ sizeCheckW
-      callW
-      "mdk_bb_size"
-      "byteBlockMake: invalid buffer length"
-      []
-      "1073741799"
-      "(i64.and (i64.add (local.get $n) (i64.const 23)) (i64.const -8))"
-    ++ [
-      "  (func $mdk_float64_offset (param $v (ref eq)) (param $len i32) (result i32) (local $n i64)",
-      "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
-      "    (if (i64.le_u (local.get $n) (i64.extend_i32_s (i32.sub (local.get $len) (i32.const 8))))",
-      "      (then (if (i32.ge_s (local.get $len) (i32.const 8)) (then (return (i32.wrap_i64 (local.get $n)))))))",
-    ]
-    ++ asciiTrapBytesW
-      callW
-      "runtime error [\{EIndexOob}]: index out of bounds\n"
-    ++ ["    unreachable)"]
-
-sizeCheckW : WatCall ->
-  String ->
-  String ->
-  List String ->
-  String ->
-  String ->
-  List String
-sizeCheckW callW name negative overflow longest nativeBytes =
-  [
-      "  (func $\{name} (param $v (ref eq)) (result i32) (local $n i64)",
-      "    (local.set $n (\{callW "mdk_unbox_int" 1} (local.get $v)))",
-      "    (if (i64.lt_s (local.get $n) (i64.const 0)) (then",
-    ]
-    ++ asciiTrapBytesW callW "runtime error [\{EPanic}]: \{negative}\n"
-    ++ ["      unreachable))"]
-    ++ overflow
-    ++ ["    (if (i64.gt_s (local.get $n) (i64.const \{longest})) (then"]
-    ++ asciiTrapBytesW
-      callW
-      "runtime error [E-OUT-OF-MEMORY]: out of memory (could not allocate "
-    ++ ["      (\{callW "mdk_write_err_int" 1} \{nativeBytes})"]
-    ++ asciiTrapBytesW callW " bytes)\n"
-    ++ ["      unreachable))", "    (i32.wrap_i64 (local.get $n)))"]
-
-siteFileArmW : WatCall -> (Int, List Int) -> List String
-siteFileArmW callW (n, bytes) =
-  [
-      "        (if (i32.eq (local.get $f) (i32.const \{intToString n}))",
-      "          (then",
-    ]
-    ++ writeTextLines callW "            " bytes
-    ++ ["          ))"]
 
 {- | Checked `Int` arithmetic and `Int` shifts (#3377), one function per helper
    a program demands.  `used` names them: `add`, `sub`, `mul`, `div`, `neg` for
