@@ -1061,6 +1061,8 @@ canonFn prog n =
 gapEventsOfW : WasmEmit -> List String
 gapEventsOfW emit = reverseL !emit.gapLog
 
+-- An event of the gap log: what the census binding of [prog] could not be lowered
+-- for.
 noteGapW : Prog -> String -> Unit
 noteGapW prog reason =
   noteGapAtW (progEmit prog) (progFnCtx prog).censusBinding reason
@@ -1069,16 +1071,13 @@ noteGapAtW : WasmEmit -> String -> String -> Unit
 noteGapAtW emit binding reason =
   emit.gapLog := "\{binding}\t\{reason}" :: !emit.gapLog
 
--- typed gap-tolerant variants, one per return shape the `gap` call sites need.
--- Each records (census mode) or panics (default), returning a placeholder.
-gapLP : Prog -> String -> List String
-gapLP prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in []
-  WGapStrict => gap reason
-
-gapLTy : Prog -> String -> (List String, WTy)
-gapLTy prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in ([], WInt)
+-- A construct this emitter has no lowering for: strict mode stops; record mode logs
+-- the reason and goes on with [placeholder].
+gapOr : Prog -> String -> a -> a
+gapOr prog reason placeholder = match (progEmit prog).gapMode
+  WGapRecord =>
+    noteGapW prog reason
+    placeholder
   WGapStrict => gap reason
 
 -- What the emitter cannot verify it does not say: `gap` claims the lowering of a
@@ -1087,46 +1086,20 @@ gapLTy prog reason = match (progEmit prog).gapMode
 -- that a table does not hold, and an operand count or value representation the caller
 -- should not have passed, have their cause in what built the input as often as here (an
 -- interface method is a bare unbound name on a path that skips the typechecker), so
--- `missLP` and its peers report what was observed, without the prefix.
+-- `missOr` reports what was observed, without the prefix.
+missOr : Prog -> String -> a -> a
+missOr prog reason placeholder = match (progEmit prog).gapMode
+  WGapRecord =>
+    noteGapW prog reason
+    placeholder
+  WGapStrict => panic reason
+
+-- `gapOr` and `missOr` where instructions are wanted: none
+gapLP : Prog -> String -> List String
+gapLP prog reason = gapOr prog reason []
+
 missLP : Prog -> String -> List String
-missLP prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in []
-  WGapStrict => panic reason
-
-missLTy : Prog -> String -> (List String, WTy)
-missLTy prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in ([], WInt)
-  WGapStrict => panic reason
-
-gapSP : Prog -> String -> String
-gapSP prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in "0"
-  WGapStrict => gap reason
-
-missSP : Prog -> String -> String
-missSP prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in "0"
-  WGapStrict => panic reason
-
-gapSIntP : Prog -> String -> (String, Int)
-gapSIntP prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in ("0", 0)
-  WGapStrict => gap reason
-
-gapOptE : Prog -> String -> Option CExpr
-gapOptE prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in None
-  WGapStrict => gap reason
-
-gapL2P : Prog -> String -> (List String, Env)
-gapL2P prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in ([], envEmpty)
-  WGapStrict => gap reason
-
-gapL3P : Prog -> String -> (List String, List String, Env)
-gapL3P prog reason = match (progEmit prog).gapMode
-  WGapRecord => let _ = noteGapW prog reason in ([], [], envEmpty)
-  WGapStrict => gap reason
+missLP prog reason = missOr prog reason []
 
 -- The fallthrough for a runtime extern wasm does not lower.  The extern check
 -- (`refuseUnprovidedExternsW`) has already refused it in strict mode and
@@ -2021,18 +1994,18 @@ emitLitI32 _ (LInt n) = (["i64.const " ++ intToString n], WInt)
 emitLitI32 _ (LByte n) = (["i64.const " ++ intToString n], WInt)
 emitLitI32 _ (LBool b) = ([if b then "i64.const 1" else "i64.const 0"], WBool)
 emitLitI32 _ LUnit = (["i64.const 0"], WUnit)
-emitLitI32 prog (LFloat _) =
-  gapLTy
-    prog
-    "Float literal (boxed (struct f64)) is deferred — no scalar Float fixture"
+emitLitI32 prog (LFloat _) = gapOr
+  prog
+  "Float literal (boxed (struct f64)) is deferred — no scalar Float fixture"
+  ([], WInt)
 emitLitI32 prog (LString _) =
-  gapLTy prog "String literal (the (array i8) rep) is W6"
+  gapOr prog "String literal (the (array i8) rep) is W6" ([], WInt)
 emitLitI32 prog (LChar _) =
-  gapLTy prog "Char literal is W6 (string/unicode slice)"
+  gapOr prog "Char literal is W6 (string/unicode slice)" ([], WInt)
 emitLitI32 prog (LU64 _ _) =
-  gapLTy prog "U64 literal (a boxed $u64 cell) needs ref-mode"
+  gapOr prog "U64 literal (a boxed $u64 cell) needs ref-mode" ([], WInt)
 emitLitI32 prog (LI64 _ _) =
-  gapLTy prog "I64 literal (a boxed $i64 cell) needs ref-mode"
+  gapOr prog "I64 literal (a boxed $i64 cell) needs ref-mode" ([], WInt)
 
 rawProgramW : Prog -> Bool
 rawProgramW prog = not (emitDemandW (progEmit prog)).useRef
@@ -3386,10 +3359,10 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
       [],
       env,
     )
-    go other _occ _env =
-      gapL3P
-        prog
-        ("ref-mode: unsupported clause parameter pattern " ++ ptag other)
+    go other _occ _env = gapOr
+      prog
+      ("ref-mode: unsupported clause parameter pattern " ++ ptag other)
+      ([], [], envEmpty)
 
 -- one half of a range test: unbox `occ` to i64 and `br_if clLabel` when `cmp` against
 -- `bound` holds (i.e. when the value is OUT of range).  `occ` is re-embedded per half —
@@ -4814,12 +4787,11 @@ emitVarRef prog env d x =
         (progEmit prog)
         (optionOr "" (externRuntimeKey (progEmit prog).externFacts x))
     else
-      fst
-        (missLTy
-          prog
-          ("unbound variable '"
-            ++ externDisplayW (progEmit prog) x
-            ++ "' (scalar mode: not a local, global value, or known function)"))
+      missLP
+        prog
+        ("unbound variable '"
+          ++ externDisplayW (progEmit prog) x
+          ++ "' (scalar mode: not a local, global value, or known function)")
   else
     emitVarRefBoxed prog env d x
 
@@ -7724,7 +7696,7 @@ emitWasmTrmcLeaf prog env self arity pslots ctorSet loopLbl exitLbl e =
   else if selfFree self e then
     emitWasmTrmcBase prog env exitLbl e
   else
-    [missSP prog "a self-call is left inside the loop that replaces it"]
+    [missOr prog "a self-call is left inside the loop that replaces it" "0"]
 
 -- cons/ctor leaf: build THIS leaf's ctor cell with its NON-recursive (leading) fields
 -- + a placeholder in the recursive slot, link it into the parent's recursive slot (or
@@ -8526,7 +8498,7 @@ emitWDispBase prog env root members e =
     e then
     closeWDispDest prog env root e
   else
-    [missSP prog "a group call is left inside the loop that replaces it"]
+    [missOr prog "a group call is left inside the loop that replaces it" "0"]
 
 closeWDispDest : Prog -> Env -> String -> CExpr -> List String
 closeWDispDest prog env root e =
@@ -10287,11 +10259,11 @@ bindPatRef prog env (PAs x _ bid p) v =
   let setX = v ++ ["local.set $" ++ gname x]
   let (inner, env2) = bindPatRef prog (envBind x bid env) p v
   (setX ++ inner, env2)
-bindPatRef prog _env other _v =
-  gapL2P
-    prog
-    ("ref-mode: unsupported pattern in match arm (variable / wildcard / constructor / literal): "
-      ++ ptag other)
+bindPatRef prog _env other _v = gapOr
+  prog
+  ("ref-mode: unsupported pattern in match arm (variable / wildcard / constructor / literal): "
+    ++ ptag other)
+  ([], envEmpty)
 
 -- bind a fixed-length list pattern `[p0, p1, …]`: p0 = head of v, the rest match the
 -- tail recursively (descending Cons cells; the final empty list / Nil is irrefutable
@@ -10377,7 +10349,7 @@ findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
 findMain _ ((CBind "main" [CClause [] body] _ _) :: _) = Some body
 findMain prog ((CBind "main" _ _ _) :: _) =
-  gapOptE prog "`main` must be a nullary value (main = ...)"
+  gapOr prog "`main` must be a nullary value (main = ...)" None
 findMain prog (_ :: rest) = findMain prog rest
 
 -- the let-bound locals inside a binding's (single, nullary) clause body.
@@ -10389,11 +10361,12 @@ patName : Prog -> String -> Pat -> String
 patName _ _ (PVar x _ _) = x
 patName _ _ PWild = "_"
 patName prog binding _ =
-  gapSP
+  gapOr
     prog
     ("only PVar/PWild parameters (pattern params are inner-match material) [in "
       ++ binding
       ++ "]")
+    "0"
 
 -- ── local collection ─────────────────────────────────────────────────────────
 -- Wasm requires every local declared in the function header.  Walk the body for
@@ -10584,7 +10557,7 @@ wasmBinOp64 _ ">" = "i64.gt_s"
 wasmBinOp64 _ "<=" = "i64.le_s"
 wasmBinOp64 _ ">=" = "i64.ge_s"
 wasmBinOp64 prog op =
-  gapSP prog ("unsupported i64 binary operator '" ++ op ++ "'")
+  gapOr prog ("unsupported i64 binary operator '" ++ op ++ "'") "0"
 
 binOpTy : String -> WTy
 binOpTy op =
@@ -10681,7 +10654,7 @@ ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
       if isTupleCtorName name then
         syntheticCtorType name
       else
-        missSP prog ("ref-mode: unknown constructor '" ++ name ++ "'")
+        missOr prog ("ref-mode: unknown constructor '" ++ name ++ "'") "0"
 
 ctorOrdinal : Prog -> String -> Int
 ctorOrdinal prog name =
@@ -10724,7 +10697,7 @@ typeCtorCount prog ty = listLen (ctorsOfType prog ty)
 -- the type a switch's branches discriminate (all branches share one type — take the
 -- first ADT head's ctor's owning type).
 switchTypeName : Prog -> List CTBranch -> String
-switchTypeName prog [] = missSP prog "ref-mode: empty constructor switch"
+switchTypeName prog [] = missOr prog "ref-mode: empty constructor switch" "0"
 -- #712: the built-in list heads discriminate type "List" (root `$T_List`) — pin
 -- them off the CHead, NOT `ctorTypeName "Cons"`, which the bare-name ctor table
 -- would (mis)route to a user type "T" the moment `data T = Cons … | Nil` exists.
@@ -10774,10 +10747,10 @@ conHeadInfo _ = None
 conHeadInfoUnsafe : Prog -> CHead -> (String, Int)
 conHeadInfoUnsafe prog h = match conHeadInfo h
   Some p => p
-  None =>
-    gapSIntP
-      prog
-      "ref-mode: non-constructor head in a constructor switch (HCons/HNil/HTuple are W7)"
+  None => gapOr
+    prog
+    "ref-mode: non-constructor head in a constructor switch (HCons/HNil/HTuple are W7)"
+    ("0", 0)
 
 -- ── reserved ADTs (Option / Result / Ordering) ───────────────────────────────
 -- The lowering names Ordering's ctors `Lt`/`Eq`/`Gt` (capitalized — see
@@ -10849,9 +10822,10 @@ fstConHead : Prog -> CHead -> String
 fstConHead prog h = match conHeadInfo h
   Some (c, _) => c
   None =>
-    missSP
+    missOr
       prog
       "ref-mode: non-constructor head where a ctor struct id was needed"
+      "0"
 
 -- ── scratch locals for match scrutinee/focus stashes ─────────────────────────
 -- a CDecision/CTSwitch at nesting depth d stashes its value into `$__rf<d>`:

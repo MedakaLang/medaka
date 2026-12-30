@@ -393,9 +393,7 @@ gapTexts src =
     (rest =>
       if any
         (h => startsWith h rest)
-        [
-          "LP", "LTy", "L2P", "L3P", "SP", "SIntP", "OptE"
-        ] then match split "\"" (take 250 rest)
+        ["LP", "Or"] then match split "\"" (take 250 rest)
         _ :: text :: _ => Some text
         _ => None
       else
