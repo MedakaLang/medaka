@@ -61,9 +61,8 @@ import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
 import map as Map
 
--- B-4 producer migration: pure legacy projections at reader seams.  Mutable state
--- stores only `PredicateSlot`; ids, ifaces and the known argument-vector prefix are
--- derived on demand so they cannot drift into separate authorities again.
+-- Projections of a slot list.  State holds only `PredicateSlot`s; ids, interfaces and the
+-- known vectors are derived on demand, so they cannot disagree.
 export
 predicateSlotIds : List PredicateSlot -> List Int
 predicateSlotIds [] = []

@@ -313,12 +313,9 @@ qualDeclOf gctx src origin stored =
           src
           origin
           gctx.crossRun.crossModuleFunConstraintDeclaredQualRef.value),
-    -- S-xmod-vector-supply (#1868/#1867): the vectors of the SAME entry.  An ABSENT row
-    -- is `[]`, which `zipSlotVecs` reads as "no vector recoverable" for every slot —
-    -- byte-identically the pre-slice cross-module behaviour, so a callee registered with
-    -- ids but no args is unaffected.  S-inferred-vector-supply (#1869): an INFERRED callee
-    -- is no longer automatically in that class — `registerInferredFor` writes a real row
-    -- when it recovers one, and writes none (this arm) when it recovers nothing.
+    -- An absent row is `[]`, which `zipSlotVecs` reads as "no vector recoverable" for
+    -- every slot: a callee registered with ids and no arguments, or an inferred one for
+    -- which `registerInferredFor` recovered none.
     cdArgs = predicateSlotArgs stored,
   }
 
@@ -347,20 +344,12 @@ qualConstraintKey mctx name =
     (omLookup name mctx.mcCells.currentImportDefinersRef.value)
 
 -- first-match lookup in a `(definer module, exported name)`-keyed qual table.
---
--- B-2.2-f (#1113): ONE polymorphic function where there were two byte-identical
--- monomorphic copies (the arity and interfaces lookups).  The declared-prefix
--- sidecar's payload is a SCALAR, so a third copy could not have shared their `List X`
--- shape anyway — and three identical bodies is where `rule-duplicate-body` starts
--- collecting disables.
 export
 lookupQualPayload : String -> String -> QualTable a -> Option a
 lookupQualPayload src name t = head (qualRowsAt src name t)
 
--- B-2.2-f (#1113): a recorded prefix, clamped to the slots it indexes into; an ABSENT
--- one stays `CDPUnknown`, which every reader must treat as WITHHOLD (prefix 0).  Do not
--- "simplify" the absent arm to `CDPLen 0` — `CDPLen 0` is a recorded state a real entry
--- can hold, and collapsing the two erases the only signal that a write site is missing.
+-- A recorded count, held to the slots it counts in.  An absent one stays `CDPUnknown`,
+-- because `CDPLen 0` is a count that an entry can hold.
 export
 clampPrefix : List CSlot -> Option CDeclaredPrefix -> CDeclaredPrefix
 clampPrefix _ None = CDPUnknown
@@ -500,15 +489,8 @@ instantiateLegacyVarTracked mctx x id s =
 export
 declaredCrossModuleObls : ModuleCtx -> String -> Option (List VecObl)
 declaredCrossModuleObls mctx x = match qualConstraintDecl mctx x
-  -- S-xmod-vector-supply (#1868/#1867): lookup (1) reads the WHOLE qual entry, not just
-  -- its slots.  Reading the slots alone is what made this lookup the truncation point:
-  -- the slot lifter lifted each slot to a ONE-argument obligation, so an imported
-  -- `Ix a Bool =>` was re-checked as the unary goal `Ix Int` — which matched `impl Ix
-  -- Int Char` and ACCEPTED an unsatisfiable program (#1868), and matched two impls and
-  -- REJECTED a legal one (#1867).  The same-module branch one level up
-  -- (`schemeObligationsRef`) has carried the full vector since #1161; this is the
-  -- cross-module twin of that fact, and `substVecOblArgs` already knows how to
-  -- instantiate it.
+  -- (1) needs the entry's vectors and not its slots alone: a slot without its vector is an
+  -- obligation of one argument, and `Ix a Bool =>` would be checked as `Ix Int`.
   Some d => Some (vecOblsOfSlotVecs (zipSlotVecs d.cdSlots d.cdArgs))
   None => match qualSchemeOblsFor mctx x
     Some obs => Some obs

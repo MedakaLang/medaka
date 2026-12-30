@@ -76,14 +76,8 @@ import frontend.ast.{
 import types.registry.{
   HeadKey(..),
   headKeyTag,
-  -- A-2.13 (#1319 unit 3): the IDENTITY inside a projected head, for the one
-  -- record lookup that selects a row by the receiver rather than by a spelling.
   headKeyIdent,
-  -- The DECLARATION half of a projected head, keeping `TkIdent` and `TkBare`
-  -- apart — the mint an IDENTITY-keyed table's reader owes its writer.  Used by
-  -- `ctorOracleKeyOf` below, which keys `matchOracle.typeCtors`; NOT
-  -- `headTabOf`, whose `dispHeadTab` deliberately flattens every head to
-  -- `TkBare` for the SPELLING-keyed dispatch buckets.
+  headKeyDecl,
   headKeyDecl,
   spCandsOf,
   spRows,
@@ -1082,39 +1076,16 @@ ownerDeclMatches mctx ident owners = go owners
 -- through `headTyconMono` and the comparison is on `HeadKey`, not on the string
 -- every candidate here spells identically by construction.
 --
--- What this has, and what it measurably does not — the second and third bullets
--- below replace three claims that shipped with the original narrowing and were
--- **measured false** by the adversarial review of `S-record-pairing-identity`.
--- Keep them stated as measurements; the false versions cost a reviewer a round and
--- were the stated reason the flat path carried no test cell.
---   * Absence decides nothing.  `HeadKey` embeds `TabKey`, whose `TkIdent`/`TkBare`
---     split means a key carrying identity can never equal one that does not.  A
---     receiver whose head was never stamped at all matches ZERO candidates and
---     falls through to exactly today's answer — never "the first one".
---   * It is live on the flat/single-file driver.  The retracted claim was that
---     the retired unstamped driver, where every decl was `TkBare`, matched zero candidates.
---     FALSE: `TkBare Ns String` CARRIES the type name, so two bare keys naming the
---     same type ARE equal, and the narrowing selects there.  Measured: `flat/p.mdk`
---     (two single-ctor records sharing field `tag`, concrete receiver) goes from a
---     base-arm `Type mismatch: Beta vs Alpha` to the hand-derived correct `42`.
---     That direction is CORRECT and is kept; `test/llvm_fixtures_modules/
---     record_owner_ctor_ambiguity/` carries the flat cell so it stays graded.
---   * It can widen an accept, which is why the sibling guard exists.  The
---     retracted claim was that "anything other than exactly one surviving candidate
---     returns today's answer, so it can never widen an accept" — the premise is
---     true and the conclusion does not follow: a singleton survivor is itself a new
---     accept where the old ladder's `head` pick reached a unify mismatch.  For
---     SINGLE-constructor records that widening is the fix (`flat`, `#1216`).  For a
---     MULTI-`ConNamed`-variant type it was unsound, exactly as the `#1319 UNIT 2`
---     note above predicted for a type-keyed record index: `recordCandIsReceiverDecl`
---     compares RESULT-TYPE heads while `registerRecordInfoKeyed` registers one
---     `RecordInfo` per named-field CONSTRUCTOR, so for
---     `data T = Zed { x } | Oth { y }` every candidate of type `T` compares equal to
---     an `Oth` receiver and the filter lands on `Zed` with full confidence.
---     Measured on `ada2bd57`: `(Oth …).x` went from a base-arm `exit 1` on
---     check/run/build to `check` exit 0 and a BUILT BINARY printing `99` — a
---     loud→silent transition.  `fieldSelectionWellTyped` is the repair: the access selects the
---     receiver's own type and that check rejects the withheld field.
+-- What this answers, and what it does not:
+--   * A receiver whose head carries no identity equals no candidate that has one, and the
+--     access is then answered as if this had not asked.
+--   * Two bare keys that name one type are equal, so this selects also in a program
+--     checked without a loader (`test/llvm_fixtures_modules/record_owner_ctor_ambiguity/`).
+--   * One surviving candidate is a selection, and not proof that the receiver's
+--     constructor holds the field: a type of several record constructors has one
+--     `RecordInfo` for each, and all of them compare equal to the receiver's type.  So
+--     `(Oth …).x` of `data T = Zed { x } | Oth { y }` lands on `Zed` here, and
+--     `fieldSelectionWellTyped` refuses it.
 --
 -- Only declarations of the field are candidates, and the survivors are collapsed by
 -- declaring type (`fieldDeclTypeKey`, as in the unannotated-receiver path): the

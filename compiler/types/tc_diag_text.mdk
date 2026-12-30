@@ -1876,13 +1876,9 @@ implHeadQualifierMsg : String -> String
 implHeadQualifierMsg written =
   "impl head writes `\{written}`, but an instance is chosen by the type's shape and states no authority: it holds at the unqualified type, where a qualified value is used with its qualifier forgotten; write the type without the qualifier"
 
--- the coherence error string for one conflicting pair (OverlappingImpls).  Reached
--- ONLY by the HARD class since F-3d — two mutually-⊑ (α-equal up to renaming) heads,
--- for which "make them disjoint" really is the fix, because no third impl can rank
--- them.  The ⊑-INCOMPARABLE class takes `cohIncomparableMsg` instead, whose remedy
--- is the opposite one (declare the common instance).  #614 filed the old wording as
--- an S2 precisely because it gave the disjointness advice to the incomparable class,
--- where it is both wrong and ineffective.
+-- The message for two impls whose heads are equal up to renaming.  No third impl can rank
+-- them, so the advice is to make them disjoint.  For two incomparable heads the remedy is
+-- the opposite, to declare the common instance (`cohIncomparableMsg`).
 export
 cohOverlapMsg : String -> List Mono -> List Mono -> String
 cohOverlapMsg iface xs ys = match cohPpPair xs ys

@@ -1302,7 +1302,7 @@ routeOf sx iface encl useScope policy m =
 --   • two or more otherwise → genuinely ambiguous → `T-AMBIGUOUS-INSTANCE`, unless a
 --                    scheme quantifies the goal (no route; the boundary verdict reports it);
 --   • none         → keep RNone (existing no-impl behaviour/error).
--- #1161 (F-3a-ii): the vector-aware form.  Slot COUNT, slot ORDER and the number of
+-- #1161: the vector-aware form.  Slot COUNT, slot ORDER and the number of
 -- Routes produced are IDENTICAL to routesOfMonosTop's — the ONLY difference is the
 -- GOAL each slot is selected with.  That is what keeps the change arity-neutral:
 -- dictArityOf, dictPass and the cross-module snapshot all read

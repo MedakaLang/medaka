@@ -763,7 +763,7 @@ goalHeadCon [] = None
 -- **Only ⊑-INCOMPARABLE OVERLAP lands here** (confirmed on
 -- test/typecheck_error_fixtures/overlapping_impls.mdk, whose equal heads stay silent).
 --
--- #1155 (F-3c): returning `Some e` in silence would let DECLARATION ORDER decide the
+-- #1155: returning `Some e` in silence would let DECLARATION ORDER decide the
 -- program's meaning — swap two `impl` blocks and the answer changes, at exit 0 on every
 -- engine (#1154, #1162).  So the arm also REPORTS, under the goal-site half of §6 C1: at
 -- most one ⊑-minimal matching instance, quantified over the goals
@@ -864,34 +864,10 @@ noteSelection sx iface goals rows best = match sx.sxModule.mcGraph.trace
 --     stays.  What DID change is its extent: it can now only be reached through a
 --     table miss, never through a scoped name.
 --
--- NOT SUPPRESSED when the declaration-time coherence sweep already fired for the
--- same interface, and that was a considered call rather than an oversight.  The two
--- in-tree fixtures this arm newly reports on — check_json_fixtures/conflicting_impl_overlap
--- and dict_fixtures/s6-1c-incomparable-no-minimum-control — carry BOTH diagnostics.
--- They are two different RULES at two different SITES: the declaration-time one is
--- §6.1 condition (a) at the `impl`, and the corpus records it as an OVER-rejection
--- (its sibling s6-1c-per-goal-unique-min-rejected is a program the spec's condition
--- (c) accepts); this one is (c) at the goal.  The control fixture's own header says
--- both conditions reject it, so reporting both is the checker saying what it actually
--- did.  Suppressing would make this rule's extent depend on whether another rule
--- fired first — the implementation-relative extent §6 C1 rejects for its own
--- quantifier.  (The suppression was recommended on the premise that
--- `diff_compiler_dict_semantics_test.mdk` grades the FIRST code; it does not —
--- `contains "\"code\":\"\{c}\"" json`, presence anywhere.  Verified.)
---
--- F-3d (#614/#311) changed the OTHER half of that pairing, and the earlier wording
--- here predicted it wrongly: it said F-3d "deletes (a)", so un-suppression would be
--- forced.  (a) was DEMOTED, not deleted — the companion diagnostic on both fixtures is
--- now a `W-INCOMPARABLE-IMPLS` WARNING, not `T-CONFLICTING-IMPL`.  The
--- non-suppression argument is unchanged, and the pairing improves ON THE `--json`
--- SURFACE ONLY: the two diagnostics now differ in SEVERITY, so a machine consumer
--- sees one error plus one advisory note about the declarations rather than two
--- same-severity errors with the same primary remedy printed out of source order (the
--- ERROR-QUALITY dim X/R cost F-3c accepted knowingly).  A HUMAN `medaka check` user
--- sees NO improvement, because they never saw the second diagnostic at all: the CLI's
--- error arm prints `filter isDiagError diags` and returns, so on any file with an
--- error the warnings are dropped — a pre-existing suppression this change neither
--- causes nor repairs.  Do not restate the improvement as general.
+-- This is reported also when the sweep over the declarations already warned about the
+-- same impls (`W-INCOMPARABLE-IMPLS`).  They are two rules at two places: the warning is
+-- about the two impls, and this error is about the goal.  Suppressing it would make the
+-- extent of this rule depend on another.
 reportAmbiguousOverlap : SiteCtx -> List Mono -> List ImplRow -> Unit
 reportAmbiguousOverlap sx goals cands = match candsOneIface cands
   None => ()
@@ -2059,7 +2035,7 @@ entailFallback _sx _ _ _ (EKPredicateOp _ _) = RNone
 -- measure through the aware recursion (routeOfD → argImplRequiresRoutesForRow →
 -- argImplReqRoutes → argReqRoute → routeOfD); the goal is entered in
 -- argImplRequiresRoutesForRow, once per impl level.
--- #1154 (F-3a): [rest] carries the predicate's goal args past arg 0 (see EKNestedTop).
+-- #1154: [rest] carries the predicate's goal args past arg 0 (see EKNestedTop).
 export
 routeOfD : SiteCtx ->
   IfaceRef ->
@@ -2308,7 +2284,7 @@ argReqRoute : SiteCtx ->
   ReqWalk ->
   Route
 argReqRoute sx _ _ _ _ [] _ = noteInnerRoute sx RNone
--- #1154 (F-3a): matching `(arg::_)` would drop every argument past arg 0, so a
+-- #1154: matching `(arg::_)` would drop every argument past arg 0, so a
 -- multi-param `requires Ix a Char` would reach the selector as the singleton `[Int]` and
 -- match every `Ix Int _` impl.  Keep the whole vector; `routeOfD` threads the tail down the
 -- EKNestedTop leg.  Single-param requires bind `more == []` ⇒ unchanged.

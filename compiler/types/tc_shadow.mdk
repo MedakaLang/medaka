@@ -179,12 +179,10 @@ localDeclaredConstraintFor mctx name =
 -- Slot-parallel to `callSlotMonos`, and it must stay that way: both walk the same slot
 -- list and drop a slot by the one rule `callSlotMono` states, so slot i of the result describes
 -- slot i of [monos].
--- S-dict-arity-contract: each slot now arrives PAIRED with its own vector — the stored
+-- Each slot arrives paired with its own vector — the stored
 -- signature vector of the declared slot.  A slot whose vector is empty — an
 -- inferred/promoted fn — still yields the singleton `[m]`, the scalar
--- goal `routesOfMonosTop` already used.  A CROSS-module callee is no longer in that
--- LIST: S-xmod-vector-supply (#1868/#1867) gave it a real vector — see the `cdArgs`
--- arms of `declaredConstraintFor` (`grep -n 'cdArgs = predicateSlotArgs'`).
+-- goal `routesOfMonosTop` uses.
 export
 callArgVecsV : GraphCtx ->
   List (CSlot, List Mono) ->
@@ -203,9 +201,8 @@ callArgVecsV gctx slots0 subst = go slots0
 -- tyvar rewritten too, which is what `substMono` does and a top-level id lookup does
 -- not: leave `List b` as a stale signature var and `matchTyMonos` fails against every
 -- `impl Ix Int (List Char)`-shaped head, the candidate set comes back EMPTY, and the
--- route silently degrades to the bare head tag — i.e. first-declared-wins, the very bug
--- this closes, at a different shape.  F-3c cannot catch that class either:
--- `pickMostSpecificEntry []` returns None, not the ambiguity arm.  Regression:
+-- route degrades to the bare head tag, so the first declared impl wins and nothing
+-- reports it (`pickMostSpecificEntry []` is `None`).  Regression:
 -- test/dict_fixtures/s3-nary-sig-constraint-structured-arg.mdk, graded on its
 -- value by diff_compiler_dict_semantics_test.mdk and on its order-freedom by
 -- diff_compiler_dict_semantics_permute.sh (no _swapped file needed).

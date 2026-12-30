@@ -1087,10 +1087,7 @@ isGrantOnlyEv gctx ev =
 -- re-export / check path (mid ""): inferDictAtFound falls back to the bare funConstraintsRef
 -- + funConstraintIfacesRef path (today's behavior; same slots when no collision, since
 -- the qual entry is the same module's same ids the bare first-match returns sans collision).
--- S-xmod-vector-supply (#1868/#1867): a PROJECTION of `qualConstraintDecl`, which is the
--- ONE qual-entry resolution, which `declaredCrossModuleObls` also reads for the entry's
--- ARGUMENT VECTORS: two readers re-deriving which entry a name resolves to is the drift
--- `qualConstraintKey` exists to prevent.
+-- A projection of `qualConstraintDecl`, which alone decides the entry a name resolves to.
 qualConstraintFor : ModuleCtx -> String -> Option (List CSlot)
 qualConstraintFor mctx name =
   map (d => d.cdSlots) (qualConstraintDecl mctx name)
@@ -1139,10 +1136,7 @@ inferDictAtFound : ModuleCtx ->
 inferDictAtFound mctx name ev occurrence =
   let inst = (occurrence.mtiBody, occurrence.mtiSubstitution.misTypeSubst)
   let q = qualConstraintFor mctx name
-  -- S-xmod-vector-supply (#1868/#1867): ONE resolution, two projections.  The slots and
-  -- the argument vectors `zipSlotVecs` pairs them with below MUST come from the same
-  -- entry decision — reading the slots qual-resolved and the vectors off the bare-name
-  -- table is precisely the cross-module gap this slice closes.
+  -- The slots and the vectors that `zipSlotVecs` pairs them with come from one entry.
   let dc =
     declaredRowsAt mctx.mcGraph occurrence (declaredConstraintFor mctx name)
   -- UNTRUNCATED on purpose — `map (s => s.csId) slots` is NOT the same list when the
@@ -1306,7 +1300,7 @@ recordCallObligations mctx (s :: ss) (mono :: ms) (args :: rest)
     -- punch-list item 3), which moves emitted arity and is deliberately NOT
     -- done here.  The joint obligation for such a predicate is supplied by the
     -- declared-context path (declaredSchemeOblsFor); this path stays as-is.
-    -- #1161 (F-3a-ii) widened the ROUTING goal (pushDictApp's 4th component) but
+    -- #1161 widened the ROUTING goal (pushDictApp's 4th component) but
     -- deliberately NOT this OBLIGATION channel — measured: making this site n-ary from
     -- the same vector still ACCEPTED an unsatisfiable `Ix a Bool =>` at exit 0, because
     -- the acceptance decision is made upstream in `declaredSchemeOblsFor` →

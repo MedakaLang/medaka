@@ -562,14 +562,12 @@ cslotKey s =
   lenKey (regKeyRender (regKeyOfTab (oblIfaceKey s.csIface)))
     ++ intToString s.csId
 
--- S-slot-key-vector (#1866): THE dict-slot identity — `cslotKey` plus the predicate's
+-- THE dict-slot identity — `cslotKey` plus the predicate's
 -- argument vector.  Exactly the widening `vecOblKey` already carries on the obligation
 -- channel, for the same reason and with the same per-argument encoding (`oblArgKey`),
--- which since S-nonlead-arg-identity (#1904) renders each position STRUCTURALLY and keys
--- each tyvar on its IDENTITY.  That widening was load-bearing HERE and not on the
--- obligation channel: `cslotKey` carries only `csId`, the LEAD position's id, so before
--- it this key had no per-position id at all and `(Ix a b c, Ix a c b)` — one interface,
--- one lead id, two distinct vectors — collapsed to ONE slot.  `|` cannot appear in the
+-- which renders each position structurally and keys each tyvar on its identity.
+-- `cslotKey` alone carries only the lead position's id, so `(Ix a b c, Ix a c b)`, two
+-- vectors of one interface with one lead id, would be one slot.  `|` cannot appear in the
 -- prefix (a `lenKey` netstring followed by decimal digits), so the encoding is injective
 -- over the two components.
 -- An EMPTY vector contributes a constant empty suffix, so a caller that carries no
@@ -3682,7 +3680,7 @@ oblPredOf gctx o = match o.oblProj
     [] => []
     ds => [(o.pred.iface, ds, o.loc)]
 
--- S-inferred-vector-supply: the reduction itself, factored out of `residualVecObls` so
+-- The reduction itself, factored out of `residualVecObls` so
 -- the DICT-ABSTRACTION channel can read the residual predicate's ARGUMENT MONOS and not
 -- only the ids `VecObl` keeps.  ONE run per group: `registerInferredFor`'s vectors and
 -- its slot ids are both projections of this one call (see `maybeInferConstraint`), so the

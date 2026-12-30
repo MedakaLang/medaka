@@ -241,10 +241,6 @@ import support.util.{
   preludeModuleId,
   sortUniqS,
 }
--- Stage A-2 unit A-2.2 (#1111): the head-tycon projections below return a key
--- that CAN carry identity.  `HeadKey`'s declaration half is A-2.3's `TabKey`
--- itself; why it has a second inhabitant anyway, and why the `Option` around
--- it stays, are derived at the type in that file.
 import types.registry.{
   HeadKey(..),
   identKey,
@@ -2095,7 +2091,7 @@ driveGraphK sel (DriveArgs inputs valueMain executes preludeKey keyed runtimeDec
   -- surfaces it too.  User modules only (prelude excluded).
   -- #414: no span — see globalCoherenceConflict (the entry module it attaches to is
   -- not the module the span would name, and the renderer keys the file by group).
-  -- F-3d: the ⊑-incomparable half rides the WARNING list of the same module.
+  -- The ⊑-incomparable half rides the WARNING list of the same module.
   -- The whole-graph `IE` the preamble built above; `cohRowsOf` is
   -- what excludes the prelude, replacing "walk the user `modules` list".
   -- It reads `deImpls` only, which nothing between here and the tree arm's return
@@ -2549,7 +2545,7 @@ checkModulesEntryHasErrors inputs resolved =
   let (_, errs, _) = checkModulesEntryFull inputs resolved
   isNonEmptyL errs
 
--- ── ONE-MODULE Module-arm wrapper (S-check-one-wrapper, E-1 #1115) ─────────
+-- ── ONE-MODULE Module-arm wrapper ─────────
 -- The scheme/diagnostic-tree analogue of `elaborateOneFacts` (above): runs a SINGLE
 -- program through the `Module` arm as a degenerate one-entry module list, the
 -- same way `elaborateOneFacts` runs it through `elaborateModules`.  `checkModulesEntryFull`
@@ -2575,7 +2571,7 @@ checkOneScheme inputs resolved =
   let (schemes, _, _) = checkModulesEntryFull inputs resolved
   pubSchemes schemes
 
--- FULL-ENVIRONMENT sibling of `checkOneScheme` (S-full-env-scheme-entry, #1116),
+-- FULL-ENVIRONMENT sibling of `checkOneScheme`,
 -- `checkOneSchemeFullK`:
 -- `(preludeSchemes, ownSchemes)` for a ONE-MODULE program, the Module-arm
 -- replacement for the retired single-program environment that the

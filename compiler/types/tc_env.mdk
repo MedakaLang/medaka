@@ -140,7 +140,7 @@ import types.registry.{
 }
 import types.solver_contract.{GoalOrigin(..)}
 
--- ── A-3.2b residual (#1512): the alias universe, sourced from stage K ──────
+-- ── the alias universe ────────────────────────────────────────────────────
 --
 -- A row is read at two conditions, the ordinal one through the one predicate
 -- (`declEnvVisibleAt`) and the own-row exclusion.  A reader's own aliases, public and
@@ -290,10 +290,8 @@ tyTabKey o n = tabKeyOf NsType o n
 -- scope's interface namespace (`name_scope.namespaceBinding`), which maps an
 -- interface NAME to the module that DECLARED it (own rung, import rung).
 -- So both sides name the DECLARING module and the two meet — that agreement,
--- not the miss policy, is what makes this key work.  It is the same
--- per-population stamping-agreement argument A-2.3 wrote onto `tyTabKey`,
--- one namespace over; both layers are produced by `stampOneModule`
--- (`resolve.mdk`), in one function, so they cannot drift apart.
+-- not the miss policy, is what makes this key work.  One function, `stampOneModule`
+-- (`resolve.mdk`), produces both layers.
 -- ── MISS POLICY: a miss ABSTAINS.  Derivation ─────────────────────────────
 -- Both readers already abstain on a miss and this unit does not change that:
 --   * `implCompletenessMsgsOfMap`'s `None` arm is `[]` with the pre-existing
@@ -335,22 +333,10 @@ emptyDeclEnvAcc = DeclEnvAcc {
   daOwnerModules = omEmpty,
 }
 
--- the only way to build A ROW.  A-3.2b (#1512) added `demPubDecls`, which is a
--- MEMO of `demDecls` and must never disagree with it; a record literal at a second
--- site is exactly how the two would come to.  Every construction — the graph builder
--- above and the `CE`/`IE` doctest probes below — goes through here.
---
--- `demPubDecls` is the publicity conjunct of `declEnvVisibleTo`, evaluated ONCE per
--- module rather than per decl at every read.  It is a MEMO, not a filtered
--- population: `demDecls` still holds the row's decls unfiltered, which is what the
--- ruling's "K is the whole graph, visibility is a predicate at the READ" requires —
--- the two projections sit side by side and `declEnvRowVisible` picks between them.
---
--- `demKindEntries` is the SAME discipline for the THIRD projection A-3.2b slice 2
--- needed (see `kindPublicDataDecl`): a memo of the row's kind-public entries, not a
--- filtered population.  It is entries rather than decls because the read side wants
--- `(TabKey, List Kind)` pairs and the kind inference is pure — computing it here runs
--- it once per decl for the whole run instead of once per (decl, reading module).
+-- The only way to build a row, so that what it computes in advance agrees with
+-- `demDecls`, which holds every declaration of the module: `demPubDecls` is the public
+-- ones, and `demKindEntries` the kinds that a reader may see (`kindPublicDataDecl`), each
+-- worked out once for the run.  `declEnvRowVisible` picks which one a reader gets.
 -- They are the entries against no imported head: a reader that sees an imported
 -- head with a constructor parameter recomputes them (`declEnvRowKindEntries`).
 export
@@ -441,35 +427,16 @@ ordOfIndex mid index = match omLookup mid index
 -- Do NOT re-add: the live shape is a predicate applied at the READ
 -- (`declEnvVisibleTo` / `declEnvRowVisible` below), not a pre-filtered row list.
 
--- the second visibility predicate — A-3.2b (#1512), the interim rule RATIFIED by
--- the repo owner on that issue for K's declaration environments.  `DataEnv` keeps its
--- unfiltered whole-graph population (K is the whole graph, that is the point) and
--- visibility is applied HERE, at the READ, never open-coded at a read site — exactly
--- the discipline `declEnvVisibleAt` already imposes for the ordinal axis.
+-- The second visibility predicate.  `DataEnv` holds the whole graph, and what a reader may
+-- see is decided here, at the read.
 --
--- the two conjuncts must stay separable, and that is the whole reason this is one
--- function taking `entryIsPublic` rather than a widened `declEnvVisibleAt`:
---   * the ORDINAL conjunct reads `declEnvVisibleAt`, so it is LIVE: the name axis
---     keeps its ordinal body while instance candidacy is the env's scope.  The
---     MEASURED paragraph two down is why — this reader's own narrowing keeps the
---     two axes apart.  A unit that widens the name axis owns that delta with its
---     own fixtures.
---   * the PUBLICITY conjunct is NOT transitional either — it is the language's
---     export semantics, and under the target it MIGRATES TO R (§3 row L7), it does
---     not vanish.
--- The factoring is still what keeps the two answerable separately, and that is now
--- a permanent property rather than a deletion-safety measure: the two
--- `declEnvRowVisible` arms below read "own row ⇒ every decl, any other row ⇒ its
--- public projection", which is what R inherits, and neither conjunct can be widened
--- by editing the other.
+-- It is one function of [entryIsPublic] and the ordinals, so that its two conditions can
+-- be told apart: the ordinal one is `declEnvVisibleAt`'s, and publicity is the language's
+-- export semantics.
 --
--- WHY A predicate is needed at all (MEASURED on this tree, not argued): an unfiltered
--- whole-graph population used as the field-owner source turns a program that compiles
--- into `T-AMBIGUOUS-FIELD`, because a PRIVATE record in an unrelated module starts
--- voting in `resolveFieldByOwners`' ambiguity test.  That is a silent acceptance
--- NARROWING — false rejects on legal programs — and §5 R2's two enumerated exceptions
--- are both WIDENINGS carried by a could-not-pass-before fixture.  A narrowing cannot
--- meet that bar.
+-- Without it, a private record of an unrelated module would take part in
+-- `resolveFieldByOwners`' ambiguity test and refuse a valid program with
+-- T-AMBIGUOUS-FIELD.
 export
 declEnvVisibleTo : Int -> Int -> Bool -> Bool
 declEnvVisibleTo cur entryOrd entryIsPublic =
@@ -558,20 +525,9 @@ moduleReaches reach from to = match omLookup from reach
 declEnvDirectImports : OrdMap (List String) -> String -> List String
 declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 
--- the blank line above is load-BEARING — do not close the gap.  A doctest's
--- EXPECTED OUTPUT runs to the end of the contiguous comment run, so without it
--- this banner is absorbed into A-3.2a's last doctest's expected value and that
--- doctest FAILS with `expected: True / actual: True` plus this text spliced in.
--- MEASURED when A-3.2a and A-3.4 first met in one tree: 13/14, and neither PR
--- could have seen it alone — no conflict marker, two adjacent comment blocks,
--- each correct in isolation.
 -- ═══ THE `IE` REGISTRY — IE-BLOCK-BEGIN ════════════════════════════
--- the two banner lines bounding this block are read by A GATE.  Check 4
--- of `test/registry_keying_ratchet.sh` (which runs inside
--- `test/typecheck_compiler_source.sh`, inside the required soundness job)
--- extracts exactly the text between them and FAILS if the extraction is EMPTY —
--- so renaming or deleting either banner is loud, never a green that examined
--- nothing.  Do not reword them without editing that check.
+-- `test/registry_keying_ratchet.sh` reads the text between the two banner lines of this
+-- block and fails when there is none, so they keep their wording.
 --
 -- what this is.  Stage K's `IE`: one registry answering "what impls exist".  It
 -- is built once, for the whole graph, inside `buildDeclEnvs`, and read through a
@@ -579,13 +535,9 @@ declEnvDirectImports edges mid = optionOr [] (omLookup mid edges)
 -- transitive imports (DICT-SEMANTICS §8 I5; `ieScopedFor`, `scopeRows`).  The
 -- name tables keep the ordinal prefix of `declEnvVisibleAt`; no `IE` read uses it.
 --
--- THE CONSTRAINT (§9.3), mechanically enforced by check 4 ABOVE.  `IE` is
--- keyed by IMPL IDENTITY.  An interface's default-method arm is a property of the
--- INTERFACE declaration (`CE`, A-3a) and the emit-side method/default *word*
--- namespace belongs to B-2 (#1113).  NO `IE` key component may be A METHOD NAME:
--- a `(method, tag)`-keyed default registry here would rebuild #1265 in the new
--- substrate, since that pair is exactly the key #1265 is the first-match over.
--- A method name enters an `IE` row only as PAYLOAD (the row's method list).
+-- The rows are keyed by the identity of the impl, and no key component may be a method
+-- name: that ratchet refuses one.  Two interfaces may share a method name, so a table
+-- keyed by it would answer with the first match.  A method name is payload only.
 --
 -- The obligation universe — the table `checkCallObligationsU` asks
 -- "does an impl exist for this goal", i.e. the table behind every `No impl of X
@@ -617,8 +569,8 @@ export
 ieRowIface : ImplRow -> IfaceRef
 ieRowIface (ImplRow _ _ ir _ _ _ _) = ir
 
--- The impl's own explicit/synthesized method table (§1112 A-3's disposition
--- producer reads this to decide `Supplied` vs `InheritedDefault` per slot).
+-- The impl's methods, written and synthesized: they decide `Supplied` against
+-- `InheritedDefault` for each slot.
 export
 ieRowMethodNames : ImplRow -> List String
 ieRowMethodNames (ImplRow _ _ _ _ _ ms _) = ms
@@ -769,18 +721,10 @@ ieIndexRows rows = go (reverseL rows) emptyImplEnv
     go [] env = env
     go (r :: rest) env = go rest (ieFileRow r env)
 
--- ── ARCH B-2.1-a3 (Stage B sprint): the one once-PER-row filing seam ──────────
--- EVERY PER-row index goes here, and the reason is A CORRECTNESS CONSTRAINT,
--- NOT TIDINESS.  `ieInsertRowAt` below is entered ONCE PER `oblIfaceKeys`
--- ELEMENT — i.e. TWICE for every row whose interface carries an origin, which is
--- every row but an `OriginUnresolved` one (`oblIfaceKeys`: identity key + bare
--- compatibility leg).  An index keyed by anything OTHER than the interface, filed
--- there, DOUBLE-FILES: the bucket inflates, and every count, `min⊑` and
--- declaration-order merge taken over it is silently wrong.  That is why
--- `ieByHead` — keyed by HEAD, ACROSS interfaces — is filed here and not there.
--- The doctests at `ieHeadProbeEnv` assert exactly-once and are fail-capable in
--- that direction (a filing moved into `ieInsertRowAt` doubles their expected
--- lists).
+-- ── filing one row ────────────────────────────────────────────────────────
+-- Every index that takes a row once is filed here.  `ieInsertRowAt` runs once for each
+-- key of `oblIfaceKeys`, which is twice for a row whose interface has an origin, so an
+-- index filed there that is not keyed by the interface would hold such a row twice.
 --
 -- An index added here must also be named in `ieAddRows`, which merges each index.
 ieFileRow : ImplRow -> ImplEnv -> ImplEnv
@@ -1230,9 +1174,7 @@ ieRowsRequiring env = scopeRows env.ieScope env.ieRequiring
 
 -- `ieRowOrd r == cur`, NOT `declEnvVisibleAt cur (ieRowOrd r)`.  The latter is the
 -- ordinal PREFIX — every earlier module too — which is a different set and the wrong
--- one for a per-module sweep; it would also hand `declEnvVisibleAt` another reader,
--- which A-3.6 (#1558) is counting.  `ceRowsOwnedBy` writes `== cur` for the identical
--- reason; keep the two spellings the same.
+-- one for a per-module sweep.
 export
 ieRowsOwnedBy : Int -> ImplEnv -> List ImplRow
 ieRowsOwnedBy cur env = optionOr [] (ScopeMap.get cur env.ieOwned)
@@ -1512,13 +1454,8 @@ ceSlotKindsAt key cur i env = do
 -- ordinal — the one source of required-method names for impl completeness; no
 -- registry lookup or bare first-match scan stands beside it.
 --
--- it must go through `ceLookupAt`, NOT `regLookupK … env.ceByKey`.  A second
--- open-coded path to `ceByKey` would bypass `declEnvVisibleAt` and silently widen
--- the `CE` axis.  This said "perform A-3.6's widening early, and A-3.6 depends on
--- there being exactly ONE ordinal predicate to split".  A-3.6 (#1558) has landed and
--- split the predicate; `CE` was NOT the axis it flipped, so the hazard is now an
--- unlicensed widening with no unit behind it at all.  `ceLookupAt`'s own header
--- states the rule.
+-- It goes through `ceLookupAt`: a read of `ceByKey` of its own would skip
+-- `declEnvVisibleAt` and see interfaces of later modules.
 --
 -- MISS POLICY, and it is the unit's primary hazard: `None` means "no interface of
 -- that IDENTITY is visible here", and `implCompletenessMsgsOfMap`'s `None` arm is `[]`
@@ -3373,8 +3310,8 @@ namesToSet names m = omFromNames names m
 
 -- does ANY impl of [iface] head at [hk], or head at nothing at all?  The existence twin
 -- of `ieCandidatesForIface`, and it reads the same two buckets in the same order for the
--- same reason: a fully-general `impl C a` matches every goal but heads at none (#1128
--- F-3b), so the headless bucket is part of candidacy at every head.
+-- same reason: a fully-general `impl C a` matches every goal but heads at none, so the
+-- headless bucket is part of candidacy at every head.
 export
 ieHeadCandidateExists : ImplEnv -> IfaceRef -> HeadKey -> Bool
 ieHeadCandidateExists env iface hk =

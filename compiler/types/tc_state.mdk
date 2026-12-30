@@ -225,7 +225,7 @@ plainModuleSeed schemes = ModuleSeed {
   msSuppliers = None,
 }
 
--- ── A-3.2a (#1112): the `DataEnv` slice ─────────────────────────────────────
+-- ── the empty declaration environments ────────────────────────────────────
 -- This index is deliberately syntactic: an identity-keyed table over the raw
 -- `Variant`/`Field`/`Ty` declaration nodes, carrying no elaborated
 -- `Scheme`/`RecordInfo`/`Mono`. Elaborating (`registerAllData`,
@@ -283,12 +283,6 @@ export
 emptyClassEnv : ClassEnv
 emptyClassEnv = ClassEnv { ceRows = [], ceByKey = regEmpty, ceAcyclic = False }
 
--- the blank line above is load-BEARING — do not close the gap.  Same trap
--- A-3.2a's own banner documents: a doctest's expected output runs to the end
--- of the contiguous comment run, so without this blank line the CE-BLOCK-END
--- banner is absorbed into the ungraded-kind doctest's expected value and it
--- FAILS with `expected == actual` plus the banner spliced in.  MEASURED on
--- this branch while writing this unit — not a borrowed warning.
 -- ── CE-BLOCK-END ─────────────────────────────────────────────────
 
 export
@@ -667,7 +661,7 @@ wPushAll w (x :: rest) =
 -- impl → a concrete RKey to it; ≥2 → an AmbiguousImpl error.  Recorded from the same
 -- expanded (iface, id) pairing inferDictAtFound already builds for recordCallObligations.
 
--- #1161 (F-3a-ii): the FOURTH field is the slot-parallel GOAL VECTOR list — for each
+-- #1161: the FOURTH field is the slot-parallel GOAL VECTOR list — for each
 -- slot, the whole predicate's instantiated argument vector (`Ix a Char` at `a = Int`
 -- ⇒ `[Int, Char]`).  Slots 2/3 are unchanged and remain the authority on slot COUNT
 -- and ORDER; this field only widens the GOAL each slot's route is selected with, so

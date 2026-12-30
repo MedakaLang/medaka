@@ -999,22 +999,9 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
 
 -- The HARD pair [e1], [e2]: each one's heads are an instance of the other's.
 --
--- Why the hard arm cannot simply move to the goal site, stated because "then fix
--- it there" is the obvious review question and the answer is not "we didn't try".
--- The root is one level up from `entryCovers`: `entryCoversAllOthers` /
--- `findMostSpecificEntry` test for a ⊑-MINIMUM, where §6 C1 requires **at most one
--- ⊑-MINIMAL element**.  In a preorder that is not antisymmetric those two coincide
--- everywhere EXCEPT at α-equal heads — precisely this arm's class.  (`entryCovers`
--- itself is fine: with `S = tySubsumesV`, `tyHeadEqV a b || S b a` is exactly ⊑;
--- it does not conflate ⊒ with =.)  Tightening `entryCoversAllOthers` to demand
--- STRICT specificity was built and measured: it finds 6 true positives and then
--- breaks `stdlib/core.mdk`, which stops typechecking with "the goal `Num Int`
--- matches `impl Num Int` and `impl Num Int`" — checking core as a user program
--- registers the same instance twice, and deduping needs INSTANCE IDENTITY this tree
--- does not have (the bucket numbering restarts at 0 per module, so
--- two distinct impls in different modules share an index).  That is L2 / A-3 / B-2
--- work.  Until it exists, the declaration site is the only place this class is
--- caught at all.
+-- This is reported where the impls are declared because a goal cannot show it: of two
+-- impls with α-equal heads `findMostSpecificEntry` finds each as specific as the other
+-- and answers the first, so nothing at the goal says that there were two.
 --
 -- A program impl α-equal to a PRELUDE impl is this arm's class too: the per-module
 -- sweep pairs each program impl with the prelude's impls (DICT-SEMANTICS §6.1), so a
@@ -1070,10 +1057,8 @@ cohClassify sweep ranked (e1@(CohImpl _ xs mid1 _)) (e2@(CohImpl _ ys mid2 _)) (
 -- unique contribution is the pair that SPANS two modules, which no per-module sweep
 -- can see; that is the only soft pair it should claim.
 --
--- Scoped to the SOFT class deliberately.  The HARD class double-reports the same
--- way, and that is PRE-EXISTING — it did so as a `T-CONFLICTING-IMPL` error before
--- F-3d, on these same two paths — so narrowing it here would be an unrelated
--- behaviour change riding this one, and one that moves error goldens.
+-- Only the soft pair is held to one sweep.  A hard pair inside one module is still
+-- reported by both.
 -- The answer depends on the sweep, not on the shape of the module ids: the
 -- per-module sweep's intra-module pair arrives as `(m, m)`, and a test of the ids
 -- would drop it.
@@ -1648,14 +1633,14 @@ phantomMethodMsg ifaceName typarams (mname, mty, _) =
 -- structural (iface, head-tys) overlap already distinguishes distinct definitions —
 -- no occurrence-dedup needed.  A conflict between two distinct modules is reported
 -- naming BOTH (cohCrossModuleMsg via cohHardMsg's cross-module branch, or the
--- `(defined in …)` suffix `cohWhereSuffix` adds to the F-3d soft warning).
+-- `(defined in …)` suffix `cohWhereSuffix` adds to the soft warning).
 -- The joint impl set is `cohRowsOf` over the whole-graph `IE`, which leaves out the
 -- prelude's rows, and the one-entry-per-definition property is `ieRows`' by
 -- construction (imports copy no rows either).
 --
 -- the first cross-module coherence conflict of EACH CLASS (if any) as bare messages
 -- — `(hard, soft)`, the same split `checkCoherence` reports, so the cross-module path
--- demotes the ⊑-incomparable class exactly as the per-module one does (F-3d).
+-- demotes the ⊑-incomparable class exactly as the per-module one does.
 -- Callers that thread errs as a VALUE (`checkModulesEntryFromDiags`) prepend these
 -- themselves,
 -- rather than relying on the typeErrors ref (cleared per-module by `freshModuleCtx`).
@@ -3325,7 +3310,7 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 -- of those readers destructures the 5th element as `_`.  Nothing renders it today;
 -- the point is that the tuple stops carrying a span it knows to be wrong.
 numDictObls _gctx [] = []
--- B-4b-iii: SPELLING consumer of the widened route carrier — the `"Num"` test is a
+-- A spelling consumer of the widened route carrier — the `"Num"` test is a
 -- name test against the prelude spelling, unchanged, so `.irName` is projected here.
 numDictObls gctx (app :: rest) =
   flatMap

@@ -387,9 +387,7 @@ decideIfaceCycles env =
 
 -- The kind entries of row [m] that a reader at ordinal [cur] may see — the exact
 -- peer of `declEnvRowVisible` one projection over, and composed from the same two
--- predicates rather than from an open-coded `<=` (see `declEnvVisibleTo`'s
--- note: an open-coded comparison here would be invisible to any future re-scoping
--- of the name axis, exactly as it would have been to A-3.6's had it landed here).
+-- predicates.
 -- The own-row arm is unfiltered because a module's own kinds are: `registerData`'s
 -- `DData` arm calls `recordParamKinds` regardless of `dataVis`.
 -- [known] is every earlier row's visible entries, which an own head can pass a
@@ -615,9 +613,7 @@ declEnvVariantOwnerModules mid ((Variant cn (ConNamed _ _)) :: rest) acc =
 declEnvVariantOwnerModules mid (_ :: rest) acc =
   declEnvVariantOwnerModules mid rest acc
 
--- The ONE call site of the two seeds, so a future third table cannot be added on
--- one side only — the same "one body per direction" property `loadDataUniverse`
--- was factored for, which is what these two lines LEFT.
+-- The one call site of the two seeds, so that a third table goes on both sides.
 --
 -- Keyed by the loader MODULE ID, the same string `buildDeclEnvs` stamped the chain
 -- under, so no ordinal arithmetic happens at the read.  The prelude is a row like
@@ -625,27 +621,16 @@ declEnvVariantOwnerModules mid (_ :: rest) acc =
 -- agree.
 --
 -- A miss yields the empty seed, and the two halves then fail in opposite
--- DIRECTIONS.  Do not read this as one fail-CLOSED story — an earlier version of
--- this comment did, and it contradicted this same PR's own analysis two functions
--- up:
+-- directions:
 --   * OWNERS — fail-CLOSED, loud.  Zero owners makes `resolveFieldByOwners` take its
 --     `[]` arm, `undeclaredFieldMsg`, exit 1.  A reader with an unknown id LOSES
 --     cross-module owners and REJECTS; it cannot silently accept.
 --   * KINDS — fail-SILENT.  A missing param-kind entry makes `fromAstTypeApp` fall
 --     to `appFallback` instead of `foldAppKinds`, so a written row in a `KRow` slot
---     elaborates as an ordinary TYPE and the effect is erased at exit 0.  That is
---     #1069, the silent face of #804/#1028, and the opaque-export row-kind import fixture's
---     own header calls it out.
+--     elaborates as an ordinary type and the effect is erased at exit 0.
 --
--- The silent direction is new here, and saying so is the point of this note.
--- Before A-3.2b, `loadDataUniverse` copied the kind universe with no key at all, so
--- an unknown `mid` could not lose kinds — there was nothing to miss.  This unit
--- converted a key-free copy into a keyed lookup whose miss is `[]`.  The
--- REACHABILITY of an unknown `mid` is SUSPECTED-UNPROVEN in both directions
--- (nobody has constructed one, and the identical `declEnvsOrdOf` → `-1` dependency
--- already gates #1553's shipped ctor overlay, so the exposure is shared rather than
--- created here) — but the exposure's SEVERITY on the kind half is not the same as
--- the owner half's, and a future reader must not infer "loud" from this site.
+-- No program is known to give an unknown [mid].  If one did, the owner half would report
+-- it and the kind half would not.
 --
 -- The last two lines are #1597's half and they are not A THIRD SEED.  They do not
 -- change WHAT is in `fieldOwnersRef`; they hand `fieldOwnerNames` the two facts it
@@ -1662,11 +1647,8 @@ registerVariants o env name params anns written binders =
     variants
     (padCtorBinders variants binders)
 
--- The sole place that adds an entry to `dataParamKindsRef`.  (It is not the ref's only
--- writer: `declEnvSeedDataUniverse` replaces the whole list with stage K's projection at
--- the reading module's ordinal — it was `loadDataUniverse` copying a `GraphCtx.crossRun`
--- accumulator until A-3.2b — and `freshModuleCtx` re-inits it to `[]`.  Those set
--- the TABLE; this is the only thing that registers a TYPE.)  Prepends, so a later
+-- The sole place that registers a type in `dataParamKindsRef`; `declEnvSeedDataUniverse`
+-- and `freshModuleCtx` replace the whole table.  Prepends, so a later
 -- registration shadows an earlier one
 -- under `lookupAssoc`'s first-match — the module's own decls are registered as a FRONT
 -- overlay over the data universe and therefore win, which is the ordering every reader
@@ -2747,17 +2729,9 @@ declEnvReachGo edges (m :: rest) acc =
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --
--- no reset point is needed, and that is deliberate (RUN-XMOD-066 (iii)).  The obvious
--- shape for a memo here is a `GraphCtx` ref filled lazily — and `GraphCtx` has no
--- reset point at all, which is precisely what makes a graph-lived memo of this kind an anti-pattern
--- (RUN-XMOD-040): it is written once, on the emit path, and nothing invalidates it when
--- the thing it was derived FROM is replaced, so a second graph in one process reads the
--- first graph's answers.  This table is instead a FIELD of the value it is a function of.
--- `deDefiners` is derived from `mods` and from nothing else, in the same constructor, so
--- it cannot outlive its input: every write of `declEnvsRef` (the one Module-mode driver
--- entry, `graphPreamble`, writes it unconditionally, on both output selections)
--- replaces the whole envelope, table included, and a driver that never calls
--- `buildDeclEnvs` reads `emptyDeclEnvs`' empty one.  There is no state to forget to clear.
+-- This is a field of the value it is a function of, and not a memo cell of `GraphCtx`,
+-- which has no reset point: a cell filled for one graph would answer for the next one in
+-- the same process.
 --
 -- one forward fold, dependency-first.  [acc] holds the finished rows of every module of a
 -- LOWER ordinal, and a re-export target is a DEPENDENCY, so it is always already in [acc]
@@ -2833,7 +2807,7 @@ settledPairs mid pairs = match filterList (p => fst p == mid) pairs
 --
 -- Grouped through an `OrdMap` rather than a per-name rescan: the grouped rows are the
 -- UNCOLLAPSED list, which for a wildcard re-export is the whole of its dependency's
--- export table, and RUN-XMOD-066 records what a quadratic over that costs on
+-- export table, and a rescan is quadratic in it, which shows on
 -- `diff_compiler_perf_scaling.sh`'s 400-module `modules` chain.
 ambiguousExportRows : String ->
   OrdMap (List (String, String)) ->
