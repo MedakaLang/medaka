@@ -1423,7 +1423,8 @@ root link: Ok" interp
 # A file named as the root is the one name, which the program may remove,
 # write again and read back, and make where it was not: the kernel is given
 # the rule of an element that names the file exactly, not one on the file
-# that is there.
+# that is there.  The late file is made in `data`, so that no other element
+# of the profile rules `cfg`.
 confine_case closed_root_file . "read: Ok granted
 remove: Ok
 write: Ok

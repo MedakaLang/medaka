@@ -1,7 +1,9 @@
 -- A regular file named as the root of a pattern-ranging binder is the one
 -- name: the program may remove it, write it again and read it back, and make
 -- a file that was not there at the start, as under an element that names the
--- file exactly.
+-- file exactly.  The file made late is in another directory: an element for a
+-- file that is not there yet is ruled on its directory, and that rule would
+-- cover the first file too.
 put : (path : String @FileWrite*) ->
   String ->
   <FileWrite path> Result String Unit
@@ -22,5 +24,5 @@ main =
   println "remove: \{said (drop "cfg/a.txt") (_ => "")}"
   println "write: \{said (put "cfg/a.txt" "again") (_ => "")}"
   println "read back: \{said (get "cfg/a.txt") (" " ++ _)}"
-  println "make: \{said (put "cfg/late.txt" "late") (_ => "")}"
-  println "read made: \{said (get "cfg/late.txt") (" " ++ _)}"
+  println "make: \{said (put "data/late.txt" "late") (_ => "")}"
+  println "read made: \{said (get "data/late.txt") (" " ++ _)}"

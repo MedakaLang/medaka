@@ -6762,11 +6762,23 @@ static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
   return mdk_confine_rule(path, rights);
 }
 
+/* Whether a pattern with no stem names a file: its directory, as it is
+ * written, is an entry that is there, is no directory and is no link.  Such a
+ * pattern is that one name, which it admits removing or replacing.  A link to
+ * a file is not such a name: the pattern admits no request through it, so it
+ * stands for the file the link leads to and for nothing beside that file. */
+static int mdk_form_names_file(const struct mdk_element_form *form) {
+  char entry[PATH_MAX];
+  struct stat st;
+  return form->kind == 1 && form->has_named && mdk_canon_path(form->text, 1, entry) &&
+         !strcmp(entry, form->named) && lstat(entry, &st) == 0 && !S_ISDIR(st.st_mode);
+}
+
 /* Whether some FileWrite element of the profile admits writing the entry
  * `canon`, a canonical path: a file or directory the element admits, or the
  * directory of a pattern that has no stem, which such a pattern admits as an
  * entry: with `made`, where nothing is there and the pattern admits making
- * it, and where a file is there and no directory, which the pattern admits
+ * it, and where it names a file (`mdk_form_names_file`), which the pattern admits
  * removing or replacing as an element that names the file exactly does.  A
  * FileWrite that is whole, the element that is every path, and a pattern on
  * `/` name no place: they answer no, or every element read under them would
@@ -6785,8 +6797,7 @@ static int mdk_confine_writes(const char *canon, int made) {
         mdk_confine_holder(held);
         placed = strcmp(held, "/") != 0;
         if (placed && form.has_named && !strcmp(held, canon)) {
-          struct stat st;
-          if (made || (stat(canon, &st) == 0 && !S_ISDIR(st.st_mode))) return 1;
+          if (made || mdk_form_names_file(&form)) return 1;
         }
       }
       if (placed && mdk_form_admits(form.kind, form.followed, 0, canon, 0)) return 1;
@@ -6906,9 +6917,9 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       if (lstat(dir, &st) != 0) {
         mdk_confine_holder(dir);
         if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
-      } else if (!stem[0] && !S_ISDIR(st.st_mode)) {
+      } else if (mdk_form_names_file(&form)) {
         /* A pattern with no stem admits its own directory as an entry.  Where
-         * a file is there and no directory, the pattern is that one name, and
+         * that is a file and no directory, the pattern is that one name, and
          * writing it is what writing an element that names it exactly is:
          * making, removing or replacing the name. */
         return mdk_confine_entry(dir, rights);

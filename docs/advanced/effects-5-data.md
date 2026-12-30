@@ -156,8 +156,8 @@ range over patterns only, so an extension of the root on the right stays within
 it ([chapter 4](effects-4-authority.md#pattern-ranging-binders)). `Store`
 compares text. Under `FileRead` or `FileWrite` a child is written
 `root ++ "/blocks/" ++ cid`, and the root is the directory as it is named:
-`DataDir "data"` is a `DataDir "data/*"`, the pattern of everything under the
-directory:
+with `d : Authority FileWrite*`, `DataDir "data"` is a `DataDir "data/*"`,
+the pattern of everything under the directory. The example uses `Store`:
 
 ```medaka
 effect Store Prefix

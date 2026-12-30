@@ -1758,9 +1758,10 @@ writes a `-journal` beside a database does, declares a pattern that holds
 them, `"data/app.db*"`, which holds the closure too. The closure is the
 index a value takes, and an index is invariant: a `DataDir` made from
 `"data"` is a `DataDir "data/*"` and not a `DataDir "data*"`. The path is
-the directory of the pattern, so at run time it is followed where it is a
-link, as the directory of a written pattern is (§2.3), and a link below it
-that leads out is refused. An
+the directory of the pattern, so at run time a path that is a link to a
+directory is followed, as the directory of a written pattern is (§2.3). A
+path that is a link to a file is not admitted by the pattern, and a link
+below the path that leads out is refused. An
 index equality that would equate a pattern-ranging index with an exact
 element, or with a rigid binder over the whole domain, is refused
 (`T-AUTHORITY-PATTERN`). Instantiation keeps the range, and only an
