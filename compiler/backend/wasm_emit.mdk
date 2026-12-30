@@ -8,25 +8,17 @@
 -- flat list of instructions that leaves its result on the stack.
 
 import backend.package_identity.{IdentityPlan(..)}
-import backend.wasm_symbol_names as WN
-import backend.wasm_repr.{physicalType, valueLines, valueRepr}
+import backend.wasm_repr.{valueLines, valueRepr}
 import backend.wasm_demand.{
-  Env, ctorFloatFieldIndex, envEmpty, exprHasFallthrough, hasWasmHelper,
-  isValBind
+  ctorFloatFieldIndex, envEmpty, hasWasmHelper, isValBind
 }
 import backend.wasm_demand as WD
 import backend.wasm_closures as WC
-import backend.trmc_analysis.{
-  DispGroup(..), SelfRef(..), clauseArityOf, dispEntriesOf, dispGroupOf,
-  dispMembersOf, dispRootOf, isTrmcFn, isTrmcImpl, methodSelf
-}
 import backend.global_plan.{ModuleInit(..), initialisedModules}
 import ir.core_walk.{bindName}
 import backend.extern_requirements.{requirementFacts}
 import backend.emit_target.{Backend(..)}
-import frontend.ast.{Pat(..)}
 import ir.core_ir.{CBind(..), CClause(..), CExpr(..), CProgram(..)}
-import list.{range}
 import types.runtime_types.{RuntimeType(..)}
 import backend.extern_catalog.{RuntimeExternDomain}
 import backend.core_validate.{
@@ -34,10 +26,7 @@ import backend.core_validate.{
   validateForEmission
 }
 import support.ordmap.{OrdMap}
-import support.util.{
-  contains, dedup, filterList, isEmptyL, joinNl, joinWith, listLen, reverseL,
-  startsWith
-}
+import support.util.{dedup, filterList, isEmptyL, joinNl, joinWith, reverseL}
 import backend.emit_plan.{
   EmitPlan(..), planEntryMainIsFloat, planEntryMainIsUnit
 }
@@ -52,56 +41,39 @@ import backend.wasm_preamble.{
   plannedHelperLines, plannedImportLines, preambleHeadLines, rngStateGlobalLines
 }
 import types.capability_manifest.{ManifestRequirement}
-import backend.wasm_emit_lines.{
-  indent, labelName, moduleInitW, symNameW, userFnW, userGlobalW
-}
+import backend.wasm_emit_lines.{indent, moduleInitW, symNameW, userGlobalW}
 import backend.wasm_emit_impl_entries.{ImplG(..)}
-import backend.wasm_emit_params.{
-  WParam(..), allPlainParams, sourceParams, synthWParams, wParamDecl, wParamId
-}
 import backend.wasm_emit_state.{
   WGapMode(..), WasmEmit(..), freshWasmEmit, gapEventsOfW, physicalPlanW,
   seedPhysicalW
 }
 import backend.wasm_emit_prog.{
-  FnCtx(..), Prog(..), WDispCtx(..), WTrmcCtx(..), collectValNames,
-  fnParamCountW, makeProg, progEmit, progFnCtx, progForBinding, progImplGroups,
-  progInFn, progTrmcW, progUseClos, progWithCensus, progWithDisp, progWithFnCtx,
-  progWithOrigin, progWithSelfLoop, progWithTrmc, rawProgramW, userFnBinds
+  Prog(..), collectValNames, makeProg, progEmit, progFnCtx, progImplGroups,
+  progInFn, progUseClos, progWithCensus, progWithFnCtx, progWithOrigin,
+  rawProgramW, userFnBinds
 }
 import backend.wasm_emit_gaps.{gapLP, gapOr, missLP, noteGapAtW}
 import backend.wasm_emit_registry.{
   declareClosuresW, defineFnW, globalW, seedSymbolsW, symbolDefectsW
 }
-import backend.wasm_emit_calls.{CallEndW(..), callFnAtW, callFnW, selfLoopBodyW}
+import backend.wasm_emit_calls.{CallEndW(..), callFnAtW, callFnW}
 import backend.wasm_emit_constants.{wConstClosGlobalLines}
-import backend.wasm_emit_lifted.{emitFnClosWrapper, needsClosWrapper}
 import backend.wasm_emit_types.{emitTypeSection}
 import backend.wasm_emit_locals.{
-  clauseLocals, clauseParamNames, collectBindLocals, collectExprLocals,
-  installRawParamsW, localDeclRef, notIn, numericDeclsW, rawScratchW,
-  w7LocalDecls
+  collectBindLocals, collectExprLocals, localDeclRef, numericDeclsW,
+  rawScratchW, w7LocalDecls
 }
 import backend.wasm_emit_literals.{
   emitDataSegs, strBytesW, stringGlobalLines, stringInitLines
 }
-import backend.wasm_emit_traps.{
-  identityW, sitePackedW, trapMsgRuntimeOf, trapOriginW
-}
-import backend.wasm_emit_pattern.{bindParamAliases}
-import backend.wasm_emit_tmc.{
-  clauseToPair, wDispGlobalLines, wDispGlobalNames, wDispIsRoot, wDispLoopName,
-  wDispResetWrapper, wTmcMarker, wTrmcBuildsBuiltinList, wTrmcCtorSet,
-  wTrmcDctorL, wTrmcDestL, wTrmcFirstL, wTrmcHeadL, wTrmcTempL
-}
-import backend.wasm_emit_expr.{
-  emitClauseChainGo, emitClausesRefEnv, emitRefExpr, emitRefTail, emitValueW,
-  programReprW, rngSeededW, rngStateW
-}
+import backend.wasm_emit_traps.{identityW, trapMsgRuntimeOf, trapOriginW}
+import backend.wasm_emit_tmc.{wDispGlobalLines, wDispGlobalNames}
+import backend.wasm_emit_expr.{emitRefExpr, emitValueW, rngSeededW, rngStateW}
 import backend.wasm_emit_main_value.{
   WTy(..), cafBodies, mainBodyIsUnit, mainPrintStamp, mainStamp, printFor,
   rawPrintKindW, refPrintFor, stampPrintKind
 }
+import backend.wasm_emit_functions.{emitImplFns, emitImplGroup, emitRefFnBind}
 
 -- Declaration-derived facts are indexed once for each emission.
 
@@ -566,471 +538,9 @@ emitBoxedMainW prog plan groups body instrs =
     WUnit => indent instrs ++ ["    drop"]
     _ => indent instrs ++ refPrintFor prog k
 
--- ── ref-mode top-level function defs ─────────────────────────────────────────
--- Every param/local/result is `(ref eq)`.  Three shapes:
---   * single clause, all-PVar params → the fast path: bind params, TAIL-emit the
---     body (self-recursion + general tail calls become return_call/return_call_ref).
---   * single clause with a non-PVar (literal/ctor) param, OR multiple clauses →
---     coalesce into a synthetic-parameter dispatch: each clause becomes a guarded
---     block testing its non-PVar params, binding its PVar params, then tail-emitting
---     its body; clauses fall through in order (W4 clause-dispatch coalescing,
---     peer to llvm_emit's emitClauseTree).
--- After the body, if `name` is used anywhere as a VALUE (passed/returned/partially
--- applied), also emit a closure wrapper `$name__clos` (a $clos with arity = param
--- count, code = a thunk that unpacks the args array + calls $name).
-emitRefFnBind : Prog -> CBind -> List String
-emitRefFnBind outer (CBind name clauses bindLoc _) =
-  let prog =
-    progForBinding name bindLoc (sitePackedW (progEmit outer) bindLoc) outer
-  let arity = clauseArityOf clauses
-  let params =
-    if rawProgramW prog then match clauses
-      [CClause pats _] => map (p => WSource (patName prog name p)) pats
-      _ => synthWParams arity
-    else
-      clauseParamNames clauses arity
-  -- Stage-2/3 (b′): a member of a detected dispatch-TMC group emits via the dest-passing
-  -- reset-wrapper (root) / inner-loop or redirected-leaf member path.  The group takes
-  -- PRECEDENCE over Stage-1: a group root like the lexer's layout is Stage-1-eligible
-  -- for its SELF-cons arm, but only the group transform linearizes the cross-member
-  -- edges (`layout ↔ flushCloseGo ↔ …`) — and a Stage-1-emitted member inside a group
-  -- would return its own locally-built spine instead of closing the group's shared dest
-  -- globals (a miscompile).  Detection keeps a Stage-1-claimable SINGLETON out of any
-  -- group (wDispValidate v5), so plain self-TMC fns still take the Stage-1 loop below.
-  if rawProgramW prog then
-    emitOrdinaryFnW prog name params arity clauses
-  else match dispGroupOf (progEmit prog).wDispGroups.value name
-    Some grp =>
-      let gd =
-        if wDispIsRoot grp name || contains name (dispEntriesOf grp) then
-          emitWDispWrapped prog grp name arity clauses
-        else
-          emitWDispMemberFn prog grp name name arity clauses
-      gd
-        ++ (if needsClosWrapper prog name then
-          emitFnClosWrapper prog name arity
-        else
-          [])
-    None => match wasmTrmcTry prog name arity clauses
-      -- Stage 1 (WASMGC-TRMC-DESIGN §7): a top-level self-recursive define (uniform
-      -- leading-dict count; dicts ride along as loop slots) whose
-      -- clauses are `trmcEligible` for the self-only cons/ctor-tail shape (a) is emitted as
-      -- a destination-passing LOOP (emitWasmTrmcBind) instead of the stack-growing recursive
-      -- call (emitRefTail's generic ctor arm evaluates the self-call as a struct.new ARG, so
-      -- the frame stays live → deep lists overflow).  Ineligible fns fall to the normal path.
-
-      Some tmcDef =>
-        tmcDef
-          ++ (if needsClosWrapper prog name then
-            emitFnClosWrapper prog name arity
-          else
-            [])
-      None => emitOrdinaryFnW prog name params arity clauses
-
-emitOrdinaryFnW : Prog ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  List String
-emitOrdinaryFnW outer name params arity clauses =
-  let prog =
-    if rawProgramW outer then
-      outer
-    else
-      progWithSelfLoop (userFnW name) params False outer
-  let bodyLines =
-    if rawProgramW prog then match clauses
-      [CClause pats body] =>
-        if allPlainParams pats then
-          installRawParamsW prog 0 pats
-          emitRefTail prog (paramEnv pats) arity body
-        else
-          gapLP
-            prog
-            ("scalar-mode top-level function '"
-              ++ name
-              ++ "' is multi-clause or pattern-matching (decision-tree match needs ADT mode)")
-      _ =>
-        gapLP
-          prog
-          ("scalar-mode top-level function '"
-            ++ name
-            ++ "' is multi-clause or pattern-matching (decision-tree match needs ADT mode)")
-    else
-      selfLoopBodyW prog (emitClausesRef prog name params arity clauses)
-  let extraLocals =
-    if rawProgramW prog then
-      []
-    else
-      filterList (notIn (sourceParams params)) (dedup (clauseLocals clauses))
-  let paramDecls =
-    if rawProgramW prog then
-      map (_ => " (param i64)") params
-    else
-      map wParamDecl params
-  defineFnW prog (userFnW name) (FuncParams (listLen params))
-  let sig =
-    "  (func $\{userFnW name}\{joinWith "" paramDecls} (result \{physicalType (programReprW prog)})"
-  let localDecls = map localDeclRef extraLocals
-  let w7Decls = w7LocalDecls prog
-  let fnDef =
-    [sig]
-      ++ numericDeclsW prog
-      ++ rawScratchW prog
-      ++ map ("  " ++ _) (localDecls ++ w7Decls)
-      ++ indent bodyLines
-      ++ ["  )"]
-  fnDef
-    ++ (if needsClosWrapper prog name then
-      emitFnClosWrapper prog name arity
-    else
-      [])
-
--- emit the clause chain.  Single all-PVar clause: rename its params to the synthetic
--- positions (so the body env binds them) and tail-emit.  Otherwise: a fallthrough
--- chain of guarded blocks.
-emitClausesRef : Prog ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  List String
-emitClausesRef prog name params arity clauses =
-  emitClausesRefEnv prog envEmpty name params arity clauses
-
--- ── §W5 impl-function emission ───────────────────────────────────────────────
--- Coalesce the CImplEntry list (one entry per clause) by (method, symTag) into
--- per-impl clause groups, then emit each as a wasm function $mdk_impl_<tag>_<m>
--- via the SAME clause machinery top-level fns use (emitClausesRef).  Multi-clause
--- impls (`eq Red Red = …; eq _ _ = …`) coalesce into a fall-through chain.
-emitImplFns : Prog -> List String
-emitImplFns prog = flatMap (emitImplGroup prog) (progImplGroups prog)
-
-emitImplGroup : Prog -> ImplG -> List String
-emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
-  -- an impl method has no first-clause site of its own
-  let params = synthWParams arity
-  let prog =
-    progInFn outer
-      |> progWithOrigin "impl \{method} for \{key}"
-      |> progWithSelfLoop fnName params False
-  -- Phase 2 B-dispatch (TRMC-DESIGN §"Phase 2"): a DISPATCHED self-recursive cons/ctor-tail
-  -- impl (the `List map`: self-call is a `CMethod method (RKey tag)`) is emitted as a
-  -- destination-passing loop — the WasmGC peer of llvm_emit's trmcImplTry.  Eligibility +
-  -- the safety-critical `mentionsSelfMethod` disqualification are in wTrmcImplTry; an
-  -- ineligible impl (non-tail self, dict-passed, no cons-tail) returns None → ordinary body.
-  match wTrmcImplTry prog method key fnName arity clauses
-    Some tmcDef => tmcDef
-    None =>
-      let bodyLines =
-        selfLoopBodyW prog (emitClausesImpl prog fnName params arity clauses)
-      let allLocals = clauseLocals clauses
-      let extraLocals =
-        filterList (notIn (sourceParams params)) (dedup allLocals)
-      defineFnW prog fnName (FuncParams arity)
-      let sig =
-        "  (func $\{fnName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
-      let localDecls = map localDeclRef extraLocals
-      let w7Decls = w7LocalDecls prog
-      [sig]
-        ++ map ("  " ++ _) (localDecls ++ w7Decls)
-        ++ indent bodyLines
-        ++ ["  )"]
-
--- impl bodies use the SAME clause emission as top-level fns; the synthetic fn
--- "name" (used only for the internal clause-block labels) is the impl symbol.
-emitClausesImpl : Prog ->
-  String ->
-  List WParam ->
-  Int ->
-  List CClause ->
-  List String
-emitClausesImpl prog fnName params arity clauses =
-  emitClausesRef prog fnName params arity clauses
-
--- the env of a function's plain parameters
-paramEnv : List Pat -> Env
-paramEnv = WD.paramEnv
-
--- ── the Stage-1 driver: decide eligibility + emit the destination-passing loop ──
--- Returns `Some fnDef` when the plan's verdict (`EmitPlan.trmc`) holds `name`: a
--- top-level self-recursive define that is `trmcEligible` for the self-only
--- cons/ctor-tail shape (a).  Dict-carrying defines (every unannotated polymorphic
--- builder — F2(b) shape (a)) are admitted when the leading-dict count is uniform
--- across clauses; the
--- emit is arity-keyed and types every param `(ref eq)`, so the dict is just another
--- loop slot.
--- Otherwise `None` → the caller falls back to the ordinary (stack-growing)
--- codegen (no regression).  MIXED leaf ctors are supported (P3, TMC-parity arc):
--- the emit dispatches link sites on the parent cell's ctor; the old uniform-ctor
--- gate (a wasm-only restriction the LLVM backend never had) is retired.
-wasmTrmcTry : Prog -> String -> Int -> List CClause -> Option (List String)
-wasmTrmcTry prog name arity clauses =
-  let self = SelfByVar name
-  let pairs = map clauseToPair clauses
-  -- Stage-1b: a multi-clause fn whose params carry list/ctor PATTERNS (the
-  -- `stripComments` {cons-tail + plain-tail-drop + base} shape) is NOW admitted —
-  -- emitWasmTrmcFn routes it through the clause-dispatch chain (emitClauseChainGo)
-  -- with the TMC context live, so each clause's tail leaf is TMC-aware (cons-into-dest,
-  -- plain-tail-drop+loop, base+exit) instead of the stack-growing recursive call the
-  -- ordinary emitClausesRef path emits.  All-PVar single/multi-clause stays the fast
-  -- direct-body path.  (Mirrors llvm_emit's trmcTryFn forceSingle=False / emitClauseTree
-  -- reuse.)
-  if isTrmcFn (progTrmcW prog) name then
-    Some
-      (emitWasmTrmcFn
-        prog
-        name
-        arity
-        clauses
-        (wTrmcCtorSet prog self arity pairs))
-  else
-    None
-
--- Phase 2 B-dispatch (mirror of llvm_emit.trmcImplTry): a DISPATCHED self-recursive
--- cons/ctor-tail IMPL method (the `List` Functor `map`: `map f (x::xs) = f x :: map f xs`,
--- recursing via a `CMethod method (RKey tag)` node) is emitted as an O(1)-stack
--- destination-passing loop, just like a top-level builder.  Without this the ordinary
--- impl-body emit lowers the self-call as a `call $mdk_impl_<tag>_<method>` inside the
--- cons args (the frame stays live → deep lists overflow V8's stack).
---
--- The self-ref is `SelfByMethod method tag` (the self-call head is `CMethod method
--- (RKey tag)`, NOT a `CVar`).  SAFETY-CRITICAL: `freeVars (CMethod …)` is BLIND to the
--- method NAME — the analysis (`trmcEligible`/`isCtorTail`/`selfFree`) routes the
--- `SelfByMethod` disqualification through `mentionsSelfMethod`, so a body that
--- self-recurses via `CMethod` in a NON-tail position is rejected (stays ordinary) rather
--- than wrongly transformed (dropped recursion → silent miscompile).
---
--- Scope = F2(a) + F2(b) shape (a): NON-eta impls, dicts admitted when the leading-dict
--- count is uniform across clauses.  Returns Some def when eligible (the whole
--- `(func …)` define via emitWasmTrmcCore with the impl symbol + SelfByMethod), else None
--- so emitImplGroup falls back to the ordinary emitClausesImpl body.
--- [key] drives the SelfByMethod self-call recognition: the in-body self route
--- carries the instance's canonical key.
-wTrmcImplTry : Prog ->
-  String ->
-  String ->
-  String ->
-  Int ->
-  List CClause ->
-  Option (List String)
-wTrmcImplTry prog method key fnName arity clauses =
-  let pairs = map clauseToPair clauses
-  let self = methodSelf method key (match pairs
-    (ps, _) :: _ => ps
-    [] => [])
-  if isTrmcImpl (progTrmcW prog) method key then
-    Some
-      (emitWasmTrmcCore
-        prog
-        fnName
-        self
-        fnName
-        arity
-        clauses
-        (wTrmcCtorSet prog self arity pairs))
-  else
-    None
-
--- emit the eligible function as a destination-passing loop.  Scaffold:
---   (func $name (param $a0 …) (result (ref eq))
---     <tmc locals> <clause locals> <scratch> <w7 locals>
---     i32.const 1  local.set $s.tmcfirst.0
---     block $tmcexit  loop $tmcloop  <body via emitRefTail under WTrmcOn>  end  end
---     local.get $s.tmchead.0)
--- Every cons/ctor leaf `br $tmcloop` (no recursive call); the base leaf `br $tmcexit`.
-emitWasmTrmcFn : Prog ->
-  String ->
-  Int ->
-  List CClause ->
-  List (String, Int) ->
-  List String
-emitWasmTrmcFn prog name arity clauses ctorSet =
-  -- top-level define: the func symbol is `gname name`, the self-ref is `SelfByVar name`,
-  -- and `name` doubles as the clause-block label root.
-  emitWasmTrmcCore
-    prog
-    (userFnW name)
-    (SelfByVar name)
-    name
-    arity
-    clauses
-    ctorSet
-
--- the shared destination-passing-loop emitter for BOTH the top-level path (SelfByVar) and
--- the Phase-2 B-dispatch impl path (SelfByMethod).  `funcSym` is the rendered func symbol
--- (no leading `$`; `gname name` for a top-level fn, the group's symbol for an impl);
--- `self` is the SelfRef the TMC analysis + leaf-emit thread (CVar vs CMethod recognition);
--- `lblRoot` is the clause-block label root (unique per emitted define).
-emitWasmTrmcCore : Prog ->
-  String ->
-  SelfRef ->
-  String ->
-  Int ->
-  List CClause ->
-  List (String, Int) ->
-  List String
-emitWasmTrmcCore prog funcSym self lblRoot arity clauses ctorSet =
-  let params = clauseParamNames clauses arity
-  let pslots = map wParamId params
-  let loopLbl = labelName WN.WTmcLoop 0
-  let exitLbl = labelName WN.WTmcExit 0
-  let isBuiltinList = wTrmcBuildsBuiltinList prog self arity clauses
-  let tprog =
-    progWithTrmc
-      (WTrmcOn self arity pslots ctorSet isBuiltinList loopLbl exitLbl)
-      prog
-  -- Single all-PVar clause (no fallthrough): the fast path — alias params to the
-  -- synthetic positions and TMC-emit the body directly.  Otherwise (multi-clause OR
-  -- a clause carries a list/ctor pattern, e.g. `stripComments`/the `map` impl): route
-  -- through the clause-dispatch chain (emitClauseChainGo) with the TMC context LIVE, so
-  -- each clause's tail leaf is TMC-aware (cons-into-dest / plain-tail-drop+loop / base+exit).
-  let bodyLines = match clauses
-    [CClause ps b] =>
-      if allPlainParams ps && not (exprHasFallthrough b) then
-        bindParamAliases prog ps params
-          ++ emitRefTail tprog (paramEnv ps) arity b
-      else
-        emitClauseChainGo
-          tprog
-          envEmpty
-          lblRoot
-          params
-          arity
-          clauses
-          0
-          (progFnCtx prog).site
-    _ =>
-      emitClauseChainGo
-        tprog
-        envEmpty
-        lblRoot
-        params
-        arity
-        clauses
-        0
-        (progFnCtx prog).site
-  let loopShell =
-    ["i32.const 1", "local.set " ++ wTrmcFirstL]
-      ++ ["block " ++ exitLbl, "loop " ++ loopLbl]
-      ++ indent bodyLines
-      ++ ["end", "end"]
-      ++ ["local.get " ++ wTrmcHeadL, "ref.as_non_null"]
-  -- locals: the tmc bookkeeping + temps (t0..t_arity), then the ordinary clause/scratch.
-  -- a MIXED leaf-ctor set additionally tracks the dest cell's ctor set-index.
-  let dctorLocal = match ctorSet
-    [_] => []
-    _ => ["(local " ++ wTrmcDctorL ++ " i32)"]
-  let tmcLocals =
-    [
-        "(local " ++ wTrmcHeadL ++ " (ref null eq))",
-        "(local " ++ wTrmcDestL ++ " (ref null eq))",
-        "(local " ++ wTrmcFirstL ++ " i32)",
-      ]
-      ++ dctorLocal
-      ++ map
-        (k => "(local " ++ wTrmcTempL k ++ " (ref null eq))")
-        (range 0 (arity + 1))
-  let allLocals = clauseLocals clauses
-  let extraLocals = filterList (notIn (sourceParams params)) (dedup allLocals)
-  let localDecls = map localDeclRef extraLocals
-  let w7Decls = w7LocalDecls prog
-  defineFnW prog funcSym (FuncParams (listLen params))
-  let sig =
-    "  (func $\{funcSym}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
-  wTmcMarker
-      (if startsWith "f.impl." funcSym || startsWith "f.default." funcSym then
-        funcSym
-      else
-        lblRoot)
-      "trmc"
-    :: [sig]
-      ++ map ("  " ++ _) (tmcLocals ++ localDecls ++ w7Decls)
-      ++ indent loopShell
-      ++ ["  )"]
-
--- emit a group ROOT or ENTRY member `name`: the reset wrapper `$name` (save and zero
--- the group's dest globals, call the inner loop, restore them) + the inner
--- `$name__disploop` (the real body, leaves redirected).
-emitWDispWrapped : Prog ->
-  DispGroup ->
-  String ->
-  Int ->
-  List CClause ->
-  List String
-emitWDispWrapped prog grp name arity clauses =
-  let root = dispRootOf grp
-  let params = synthWParams arity
-  let loopName = wDispLoopName name
-  defineFnW prog (userFnW name) (FuncParams arity)
-  let resetWrapper = wDispResetWrapper prog root name loopName params arity
-  let inner = emitWDispMemberFn prog grp loopName name arity clauses
-  let mode = if name == root then "group-root" else "group:" ++ root
-  wTmcMarker name mode :: resetWrapper ++ inner
-
--- emit a non-root group MEMBER (or the root's inner loop): the ordinary clause machinery,
--- but with the dispatch context LIVE so spine cons leaves + the root's base redirect.
--- `emitName` is the wasm fn name to emit under (the inner loop for the root; the fn's own
--- name for a non-root member).
-emitWDispMemberFn : Prog ->
-  DispGroup ->
-  String ->
-  String ->
-  Int ->
-  List CClause ->
-  List String
-emitWDispMemberFn prog grp emitName origName arity clauses =
-  let root = dispRootOf grp
-  let params = synthWParams arity
-  let loopName = wDispLoopName root
-  -- the dispatch context carries the ROOT's arity (for the bare-root-call redirect
-  -- check), NOT this member's arity — a member like scanAt is arity-6 but the bare
-  -- call it makes to `scan` is arity-5.  It also carries the MEMBER SET so spine
-  -- cons leaves targeting a non-root member return_call that member directly.
-  let rootArity = fnParamCountW prog root
-  let dprog =
-    progWithDisp
-      (WDispOn root loopName rootArity (dispMembersOf grp) (dispEntriesOf grp))
-      prog
-  let bodyLines = emitClausesRef dprog origName params arity clauses
-  let allLocals = clauseLocals clauses
-  let extraLocals = filterList (notIn (sourceParams params)) (dedup allLocals)
-  let physicalName = if emitName == origName then userFnW origName else emitName
-  defineFnW prog physicalName (FuncParams arity)
-  let sig =
-    "  (func $\{physicalName}\{joinWith "" (map wParamDecl params)} (result (ref eq))"
-  -- census marker for an unwrapped member (a root's or entry's marker is emitted by
-  -- emitWDispWrapped; its inner __disploop is its own body, not another member).
-  let marker =
-    if emitName == origName then
-      [wTmcMarker origName ("group:" ++ root)]
-    else
-      []
-  -- the member needs the tmc temp local ($s.tmctemp.0 = the fresh cell stash).
-  let tmcLocal = ["(local " ++ wTrmcTempL 0 ++ " (ref null eq))"]
-  let localDecls = map localDeclRef extraLocals
-  let w7Decls = w7LocalDecls prog
-  marker
-    ++ [sig]
-    ++ map ("  " ++ _) (tmcLocal ++ localDecls ++ w7Decls)
-    ++ indent bodyLines
-    ++ ["  )"]
-
 findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
 findMain _ ((CBind "main" [CClause [] body] _ _) :: _) = Some body
 findMain prog ((CBind "main" _ _ _) :: _) =
   gapOr prog "`main` must be a nullary value (main = ...)" None
 findMain prog (_ :: rest) = findMain prog rest
-
-patName : Prog -> String -> Pat -> String
-patName _ _ (PVar x _ _) = x
-patName _ _ PWild = "_"
-patName prog binding _ =
-  gapOr
-    prog
-    ("only PVar/PWild parameters (pattern params are inner-match material) [in "
-      ++ binding
-      ++ "]")
-    "0"
