@@ -174,10 +174,11 @@ jobs:
       # runs reports as "drained"). Consumed ONLY by `compiler-soundness`.
       soundness_corpora: ${{ steps.classify.outputs.soundness_corpora }}
       # The `formal` job's OWN list: the Lean development under formal/, the script
-      # that builds it, and this workflow. Unlike the four above it is also scoped
-      # on `merge_group`: the Lean build reads nothing outside formal/, so a queue
-      # entry that touches none of these cannot change its result. `true` wherever
-      # the diff was not read. Consumed ONLY by `formal`.
+      # that builds it, the index of the hole corpus that script reads, and this
+      # workflow. Unlike the four above it is also scoped on `merge_group`: the
+      # script reads nothing else, so a queue entry that touches none of these
+      # cannot change its result. `true` wherever the diff was not read. Consumed
+      # ONLY by `formal`.
       formal_touched: ${{ steps.classify.outputs.formal_touched }}
       narrow: ${{ steps.gateset.outputs.narrow }}
       gates: ${{ steps.gateset.outputs.gates }}
@@ -329,13 +330,18 @@ jobs:
           # The `formal` job's list, ahead of the merge_group exit below because it
           # is scoped on that event too (see the job `outputs:` block). The workflow
           # and the setup action are in it for the reason `compiler_touched` gives.
-          formal_touched=false
-          while IFS= read -r f; do
-            case "$f" in
-              formal/*|test/formal_effect_core.sh) formal_touched=true ;;
-              .github/workflows/*|.github/actions/*) formal_touched=true ;;
-            esac
-          done < "$RUNNER_TEMP/changed.txt"
+          # It reads a diff of its own, without rename detection: a file renamed out
+          # of formal/ is listed above under its new name only. If that diff cannot
+          # be read the output stays `true`.
+          if git diff --no-renames --name-only "$base" "$head" > "$RUNNER_TEMP/formal-changed.txt"; then
+            formal_touched=false
+            while IFS= read -r f; do
+              case "$f" in
+                formal/*|test/formal_effect_core.sh|test/effect_hole_fixtures/INDEX.tsv) formal_touched=true ;;
+                .github/workflows/*|.github/actions/*) formal_touched=true ;;
+              esac
+            done < "$RUNNER_TEMP/formal-changed.txt"
+          fi
 
           # #2179. STOP HERE on merge_group. `changed.txt` is the only thing that
           # arm wants; the classifier below exists solely to compute docs_only and
@@ -450,7 +456,7 @@ jobs:
             # native tests the Makefile's test: target names for them, are not under
             # compiler_touched, so they are listed here too.
             case "$f" in
-              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*|formal/effect-core/EffectCore/Corpus.lean)
+              test/lint_internal_fixtures/*|docs/guide/11-writing-scripts.md|docs/ops/LINT-RULES.md|test/guide_scripts/*|test/guide_scripts_test.mdk|test/exec_bound_test.mdk|test/exec_bound_fixtures/*|test/net_bound_test.mdk|test/net_bound_fixtures/*|test/backend_retirement_fixtures/*|test/case_fixtures/*|test/grapheme_fixtures/*|test/loader_sibling_fixtures/*|test/loader_test_import_fixtures/*|test/run_opcount_test.mdk|test/lint_expiry_census.mdk|test/lint_expiry_census_test.mdk|test/effect_hole_corpus_test.mdk|test/effect_hole_fixtures/*)
                 inlang_corpora=true ;;
             esac
 
@@ -2554,7 +2560,7 @@ jobs:
   # too, or a red in it never reaches the issue.
   daily-main:
     name: daily full run of main
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, verified-tree]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal, verified-tree]
     if: ${{ always() && github.event_name == 'schedule' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -2601,7 +2607,7 @@ jobs:
   # of what a record vouches for.
   verified-tree:
     name: record a fully verified tree
-    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget]
+    needs: [detect, build, oracles, gates, gates-early, soundness, compiler-soundness, seed-health, inlang-shard, inlang, wasm, ci-gen-drift, gate-budget, formal]
     if: ${{ !cancelled() && needs.detect.outputs.wide == 'true' && needs.detect.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

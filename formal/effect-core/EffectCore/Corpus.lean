@@ -1,13 +1,14 @@
 /-
   Effect Core.  The hole corpus, core side.
 
-  Each entry is a program the compiler once accepted and should not have, written as
+  Each entry stands for a program the compiler once accepted and should not have, as
   a core program the checker must refuse, with a control beside it that differs in
   one place and must be accepted.  The Medaka side of each entry is the pair of
   programs under `test/effect_hole_fixtures/`; `test/effect_hole_fixtures/INDEX.tsv`
   lists every historical hole and says which have a core side.
-  `test/effect_hole_corpus_test.mdk` reads the line `issue := N` of each entry here
-  to check that list.
+  `test/formal_effect_core.sh` holds that list to `entries` below, so an entry that
+  is not in `entries` does not count, and the check at the end of this file holds
+  every entry of `entries` to its two verdicts.
 -/
 import EffectCore.Examples
 namespace EffectCore.Corpus
@@ -36,9 +37,6 @@ def readCfg (q : ATm) : FunDef :=
 def h3496 : Entry :=
   { issue := 3496, hole := [readCfg (exact "cfg/")], control := [readCfg (pat "cfg/")] }
 
-#guard !checkProg h3496.hole
-#guard checkProg h3496.control
-
 /- MedakaLang/medaka#3501.  `p ++ x` kept the authority of a signature's variable.
 
      readUnder : (p : String) -> String -> <FileRead p> Result String String
@@ -60,9 +58,6 @@ def h3501 : Entry :=
   { issue := 3501, hole := [readUnder (.cat (.var 1) (.var 0)), onlyApp],
     control := [readUnder (.var 1), onlyApp] }
 
-#guard !checkProg h3501.hole
-#guard checkProg h3501.control
-
 /- MedakaLang/medaka#1103, and #1118 which adopted it.  A label written before a row
    variable was dropped when both rows named the same variable.
 
@@ -77,26 +72,21 @@ def launderArrow (resOut : Bool) : FunDef :=
 def h1103 : Entry :=
   { issue := 1103, hole := [launderArrow false], control := [launderArrow true] }
 
-#guard !checkProg h1103.hole
-#guard checkProg h1103.control
-
 /- MedakaLang/medaka#3382.  A hole in a written row was filled from the caller's first
    argument and the body was never held to it.
 
      sneaky : String -> <FileRead "_"> Result String String
      sneaky p = readFile "/etc/shadow"
 
-   The core side writes the hole as what it meant, a row that names the argument:
-   `sneaky : (p : String) -> <FileRead p> ...`.  The control reads `p`. -/
+   The parser now refuses the `"_"` hole, so both sides write the row as what the hole
+   meant, one that names the argument: `sneaky : (p : String) -> <FileRead p> ...`.
+   The control reads `p`. -/
 def sneakyAt (path : Tm) : FunDef :=
   { bounds := [Auth.top], param := .str (.var 0), row := fr (.var 0), res := strT,
     body := .read path }
 
 def h3382 : Entry :=
   { issue := 3382, hole := [sneakyAt (.lit (s "/etc/shadow"))], control := [sneakyAt (.var 0)] }
-
-#guard !checkProg h3382.hole
-#guard checkProg h3382.control
 
 /- MedakaLang/medaka#2111.  A body's label outside the written ones was accepted when
    the row ended in a variable.
@@ -116,9 +106,16 @@ def promptThenRead (q : ATm) : FunDef :=
 def h2111 : Entry :=
   { issue := 2111, hole := [promptThenRead ATm.bot], control := [promptThenRead (exact "in")] }
 
-#guard !checkProg h2111.hole
-#guard checkProg h2111.control
-
 def entries : List Entry := [h3496, h3501, h1103, h3382, h2111]
+
+/-- What is wrong with an entry's verdicts, if anything. -/
+def wrong (e : Entry) : Option String :=
+  if checkProg e.hole then some s!"#{e.issue}: the checker accepts the hole"
+  else if !checkProg e.control then some s!"#{e.issue}: the checker refuses the control"
+  else none
+
+#eval show IO Unit from do
+  let bad := entries.filterMap wrong
+  unless bad.isEmpty do throw (IO.userError ("; ".intercalate bad))
 
 end EffectCore.Corpus

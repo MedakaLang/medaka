@@ -1,9 +1,8 @@
--- The control of MedakaLang/medaka#3382: the row names the argument and the body
--- reads it.
-honest : (p : String) -> <FileRead p> Result String String
-honest p = readFile p
+-- The control of MedakaLang/medaka#3382: the body reads the argument the row names.
+sneaky : (p : String) -> <FileRead p> Result String String
+sneaky p = readFile p
 
 cfg : Unit -> <FileRead "config/*"> Result String String
-cfg _ = honest "config/app.toml"
+cfg _ = sneaky "config/app.toml"
 
 main = println 1

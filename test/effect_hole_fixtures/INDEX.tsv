@@ -16,11 +16,11 @@
 1118	misapplied	as:1103	-	-	the task that adopted 1103
 1121	wrong-rule	awaits:data	-	-	a row under a contravariant type parameter widened
 2107	wrong-rule	awaits:data	-	-	a field under a higher-kinded head was taken as covariant
-2111	misapplied	yes	h2111	T-EFFECT-LAUNDER	a label outside the written ones was accepted when the row ended in a variable
+2111	misapplied	yes	h2111	T-EFFECT-LAUNDER	a label outside the written ones was accepted when the row ended in a variable (callers saw the inferred row)
 2122	misapplied	awaits:data	-	-	the table of guaranteed row labels ignored polarity and reachability
 2557	misapplied	awaits:polymorphism	-	-	two closed rows that differ were unified through a generic function
 3328	misapplied	awaits:lazy-values	-	-	a top-level value dropped the row of its right-hand side
-3382	wrong-rule	yes	h3382	P-PARSE	a hole in a written row was trusted and the body never held to it
+3382	wrong-rule	yes	h3382	T-AUTHORITY	a row filled from the first argument at each call was trusted and the body never held to it
 3496	wrong-rule	yes	h3496	T-EFFECT-LEAK	an append kept the authority of an exact left operand
 3501	wrong-rule	yes	h3501	T-AUTHORITY	an append kept the authority of a signature's variable
 3502	misapplied	awaits:data	-	-	an unbound authority variable was solved to an exact element after an append

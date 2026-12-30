@@ -298,7 +298,7 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
 ## 6. Cost and stages
 
 1. **Stage 1 (done).** The spike is in the tree as `formal/effect-core/`, built by the
-   `formal` job of CI wherever a change reaches it. The build fails on a proof left
+   `formal` job of CI wherever a change reaches it. Its check fails on a proof left
    unfinished, on an axiom outside Lean's standard three, and on a corpus entry whose
    verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
    already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.

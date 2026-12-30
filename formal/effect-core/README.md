@@ -12,15 +12,19 @@ elan toolchain install "$(cat lean-toolchain)"   # once; about 3 GB unpacked
 lake build                                       # about 5 seconds
 ```
 
-From the repository root, `sh test/formal_effect_core.sh` runs the same build and is what the
-`formal` job of CI runs. The build is the whole check. It fails when:
+From the repository root, `sh test/formal_effect_core.sh` is what the `formal` job of CI
+runs. It builds with a warning counted as a failure (`lake build --wfail`), so it fails
+when:
 
-- a proof does not go through;
+- a proof does not go through, or is left unfinished anywhere (Lean warns of one);
 - a theorem named in `EffectCore/Audit.lean` rests on an axiom other than `propext`,
-  `Classical.choice` and `Quot.sound` (an unfinished proof is the axiom `sorryAx`);
-- the checker accepts a hole of `EffectCore/Corpus.lean` or refuses its control.
+  `Classical.choice` and `Quot.sound`;
+- the checker accepts the hole of an entry of `EffectCore/Corpus.lean` or refuses its
+  control.
 
-It also prints the verdicts of the example programs.
+It then holds the index of the hole corpus to the entries Lean lists (below).
+
+`lake build` also prints the verdicts of the example programs.
 
 ## Layout
 
@@ -38,13 +42,16 @@ It also prints the verdicts of the example programs.
 | `EffectCore/Frames/Examples.lean` | Runs with the frames in force at each request |
 | `EffectCore/Corpus.lean` | The hole corpus, core side: each historical hole refused, its control accepted |
 | `EffectCore/Audit.lean` | The axioms each headline theorem may rest on |
+| `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
 ## The hole corpus
 
 `test/effect_hole_fixtures/INDEX.tsv` lists the 39 historical holes in the effect rules. A
-hole with both sides has an entry in `EffectCore/Corpus.lean` and a pair of Medaka programs
-beside the index, which `test/effect_hole_corpus_test.mdk` gives to the compiler. The others
-name the feature of the model they wait for. Adding that feature adds their entries.
+hole with both sides has an entry in the list `entries` of `EffectCore/Corpus.lean` and a
+pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unless the
+rows that claim a core side are exactly those entries;
+`test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
+rows name the feature of the model they wait for. Adding that feature adds their entries.
 
 ## History
 

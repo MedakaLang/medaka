@@ -675,13 +675,12 @@ test/net_bound_test.mdk        what a `Net` bound admits when the program runs, 
                                same Makefile target and `inlang_corpora` arm.
 test/effect_hole_corpus_test.mdk  the hole corpus of the effects formalization: the compiler refuses each
                                historical hole of test/effect_hole_fixtures/ with its code and accepts
-                               its control, and the index agrees with the Lean corpus. Not a
+                               its control. Not a
                                test/gates.toml `run` target, for the reason given for
                                test/exec_bound_test.mdk above. Its behavior IS asserted: the
                                Makefile `test:` target names it (inlang-effect-hole-corpus-test),
                                and the `inlang_corpora` arm of .github/workflows/ci.yml's
-                               classifier runs `inlang` for a PR that touches it, its programs or
-                               formal/effect-core/EffectCore/Corpus.lean.
+                               classifier runs `inlang` for a PR that touches it or its programs.
 test/run_opcount_test.mdk      `MEDAKA_PERF=1 medaka run`'s eval-row op count on a regex-census program: it repeats,
                                stays under a ceiling and above a floor. Deliberately not a test/gates.toml
                                `run` target, for the same reason as test/guide_scripts_test.mdk above: a

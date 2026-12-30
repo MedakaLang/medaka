@@ -5,27 +5,28 @@
    effect rules. A row with a Medaka side names a pair of programs: the hole,
    which the compiler must refuse with the row's diagnostic code, and a
    control that differs in one place and must check clean. A row with a core
-   side has an entry in `formal/effect-core/EffectCore/Corpus.lean`, which the
-   Lean build holds to the same two verdicts.
+   side has an entry in `formal/effect-core/EffectCore/Corpus.lean`;
+   `test/formal_effect_core.sh` holds those rows to the entries Lean lists.
 
    Runs under `medaka test --native`: it spawns `medaka`. -}
 
-import char.{isDigit}
 import fs.{listDir}
-import list.{sort}
-import string.{contains, lines, split, startsWith, stripPrefix, takeWhile}
+import list.{sort, unique}
+import string.{contains, lines, split, startsWith, stripPrefix}
 import test.{Expectation, expectAtLeast, expectEach, expectEqual, fail, pass}
 import test_process.{boundedVerb, medakaBin, underRoot}
 
 dirRel : String
 dirRel = "test/effect_hole_fixtures"
 
-corpusRel : String
-corpusRel = "formal/effect-core/EffectCore/Corpus.lean"
-
 -- The holes of the first two rows of section 2.2 of the design.
 historicalHoles : Int
 historicalHoles = 39
+
+-- The rows with a Medaka side when this floor was last raised. With none,
+-- the two sweeps below would pass having run nothing.
+medakaFloor : Int
+medakaFloor = 5
 
 data Hole = Hole { issue : String, core : String, stem : String, code : String }
 
@@ -86,19 +87,6 @@ accepted h = match checked "\{h.stem}_control"
   Ok (code, out, err) =>
     fail "the control is refused (exit \{code}): \{out}\{err}"
 
--- The issue number of a line of the Lean corpus that opens an entry.
-coreIssue : String -> Option String
-coreIssue line = match split "issue := " line
-  [_, rest] => match takeWhile isDigit rest
-    "" => None
-    digits => Some digits
-  _ => None
-
-coreIssues : Unit -> <FileRead, Env "MEDAKA_ROOT"> Result String (List String)
-coreIssues _ = match readFile (underRoot corpusRel)
-  Err e => Err "cannot read \{corpusRel}: \{e}"
-  Ok text => Ok (sort (filterMap coreIssue (lines text)))
-
 test "the index lists every historical hole" =
   withIndex (holes => expectAtLeast historicalHoles (length holes))
 
@@ -120,14 +108,6 @@ test "the directory holds the programs the index names and no other" = withIndex
               (filter hasMedaka holes)))
         (sort names))
 
-test "the Lean corpus has an entry for each row with a core side, and no other" = withIndex
-  (holes => match coreIssues ()
-    Err e => fail e
-    Ok entries =>
-      expectEqual
-        (sort (map (h => h.issue) (filter (h => h.core == "yes") holes)))
-        entries)
-
 test "a row that stands for another names a row with a core side" = withIndex
   (holes =>
     expectEqual
@@ -139,3 +119,18 @@ test "a row that stands for another names a row with a core side" = withIndex
               not (any (o => o.issue == other && o.core == "yes") holes))
           holes
         |> map (h => h.issue)))
+
+test "enough rows have a Medaka side for the sweeps to mean something" =
+  withIndex (holes => expectAtLeast medakaFloor (count hasMedaka holes))
+
+test "no hole is refused by the parser alone" = withIndex (holes =>
+  expectEqual
+    []
+    (map
+      (h => h.issue)
+      (filter (h => hasMedaka h && startsWith "P-" h.code) holes)))
+
+test "each issue has one row" = withIndex (holes =>
+  expectEqual
+    (unique (sort (map (h => h.issue) holes)))
+    (sort (map (h => h.issue) holes)))

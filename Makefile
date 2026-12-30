@@ -371,8 +371,8 @@ inlang-exec-bound-test:
 	./medaka test --native test/exec_bound_test.mdk test/net_bound_test.mdk
 
 ## The hole corpus of the effects formalization: the compiler refuses each
-## historical hole of test/effect_hole_fixtures/ and accepts its control, and
-## the index agrees with the Lean corpus. Native: it spawns `medaka`.
+## historical hole of test/effect_hole_fixtures/ and accepts its control.
+## Native: it spawns `medaka`.
 inlang-effect-hole-corpus-test:
 	./medaka test --native test/effect_hole_corpus_test.mdk
 
