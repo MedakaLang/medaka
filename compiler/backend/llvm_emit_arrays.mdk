@@ -1,0 +1,128 @@
+-- Array cells and list chains built from words already computed, and the indexed
+-- load and store of a cell.
+
+import backend.llvm_emit_calls.{rtLine, i64Ops}
+import backend.llvm_emit_cells.{emitCtorAlloc, storeFields, emitStoreBarrier}
+import backend.llvm_emit_ctors.{cellTag}
+import backend.llvm_emit_literals.{emitConstDataCell}
+import backend.llvm_emit_state.{Emit}
+import backend.llvm_emit_text.{freshReg, emit}
+import backend.llvm_emit_types.{LTy(..)}
+import list.{head}
+import support.util.{reverseL}
+
+-- ── arrays + ranges ────────────────────────────────────────────────
+-- VALUE REPRESENTATION (RUNTIME-DESIGN.md §8 — see also §2.4a-5 in STAGE2-DESIGN.md):
+-- an array is a BOXED heap cell with the same layout as an ADT cell but with the
+-- header word = the raw element count (not a constructor hash):
+--   [ 0: i64 raw_len | 8: elem0 | 16: elem1 … ]
+-- `loadTag` thus reads the raw element count; `loadField e w i` reads element i
+-- (at offset 8*(i+1)), exactly the ADT field convention.  Allocation reuses
+-- @mdk_alloc; element words are uniform i64 (tagged Ints for range elements).
+-- BOUNDS CHECKS: an OOB index calls @mdk_oob(), an OOB slice @mdk_slice_oob(lo, hi)
+-- (both noreturn; print + exit, matching eval's panic).  The array slice must keep its
+-- check: without it an over-range slice is an out-of-bounds HEAP READ rather than a
+-- diagnostic; see emitArraySlice.
+-- LOOPS: CRangeArray and the array slice use an alloca-counter loop (the first non-recursion
+-- loop in the spike — avoids phi instructions and matches the alloca/store/load
+-- pattern the rest of the emitter uses for multi-path merges).
+-- SCOPE: CList and CRangeList are covered by slice 9 ("lists" section below).
+-- list MATCH (HCons/HNil) works from slice 5b.
+-- SPIKE-REP NOTES (extending (a)–(p)):
+--   (q) ARRAY CELL — header word = raw_len (not hashName), so `loadTag` gives the
+--       count directly.  Element i is at offset 8*(i+1), consistent with `loadField`.
+--   (r) BOUNDS CHECK — two icmps (idx < 0 || idx >= len) OR'd, br to an @mdk_oob
+--       block (call + unreachable); the ok path continues inline.
+--   (s) RANGE LOOP — alloca i64 counter + load/store inside the loop; each element
+--       = `tagInt(lo_raw + i)`.  CFG: br to cond block → load/icmp/br → body
+--       (compute+store+increment) → back to cond; done block receives the br on
+--       exit.  No phi nodes (consistent with the rest of the emitter).
+--   (t) SLICE LOOP — same alloca-counter pattern; each iteration loads element
+--       (lo_raw+i) from the source array via `loadFieldDyn` and stores it to dest
+--       field i.
+
+-- allocate an array cell with a STATICALLY known element list; header = raw count.
+export
+emitArrayAlloc : Emit -> Int -> List String -> (String, LTy)
+emitArrayAlloc e n fields =
+  let p = freshReg e
+  emit
+    e
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
+  emit e "  store i64 \{intToString n}, ptr \{p}"
+  storeFields e p fields 0
+  let w = freshReg e
+  emit e "  \{w} = ptrtoint ptr \{p} to i64"
+  (w, LTCon)
+
+-- allocate an array cell with a DYNAMIC element count (for ranges and slices);
+-- returns the raw ptr register (caller fills element fields).
+export
+emitArrayDynAlloc : Emit -> String -> String
+emitArrayDynAlloc e len_raw =
+  let p = freshReg e
+  emit e (rtLine e p "ptr" "mdk_array_alloc" (i64Ops [len_raw]))
+  p
+
+-- load a cell field at a DYNAMIC index (offset = (idxRaw+1)*8).  Used for array index
+-- and the array slice copy loop.
+export
+loadFieldDyn : Emit -> String -> String -> String
+loadFieldDyn e ptrWord idxRaw =
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
+  let off1 = freshReg e
+  emit e "  \{off1} = add i64 \{idxRaw}, 1"
+  let off = freshReg e
+  emit e "  \{off} = mul i64 \{off1}, 8"
+  let fp = freshReg e
+  emit e "  \{fp} = getelementptr i8, ptr \{p}, i64 \{off}"
+  let f = freshReg e
+  emit e "  \{f} = load i64, ptr \{fp}"
+  f
+
+-- store `val` (an i64 word) to element at dynamic index `idxRaw` of a boxed array.
+-- mirrors loadFieldDyn verbatim, but ends with a store instead of a load.
+export
+storeFieldDyn : Emit -> String -> String -> String -> Unit
+storeFieldDyn e ptrWord idxRaw val =
+  let p = freshReg e
+  emit e "  \{p} = inttoptr i64 \{ptrWord} to ptr"
+  let off1 = freshReg e
+  emit e "  \{off1} = add i64 \{idxRaw}, 1"
+  let off = freshReg e
+  emit e "  \{off} = mul i64 \{off1}, 8"
+  let fp = freshReg e
+  emit e "  \{fp} = getelementptr i8, ptr \{p}, i64 \{off}"
+  emit e "  store i64 \{val}, ptr \{fp}"
+  emitStoreBarrier e p val
+  ()
+
+-- runtime cons chain from already-emitted element words (back-to-front), IR-identical
+-- to the original recursive emitList for the non-constant case.
+export
+emitRtList : Emit -> List String -> (String, LTy)
+emitRtList e [] = emitCtorAlloc e "Nil" []
+emitRtList e (w :: rest) =
+  let (tw, _) = emitRtList e rest
+  emitCtorAlloc e "Cons" [w, tw]
+
+-- a list literal whose elements are ALL compile-time constants: build the cons spine
+-- as a chain of `internal constant` module globals (one cell per element, tail = the
+-- next cell's pointer-constant; the base is the Nil immediate) instead of allocating
+-- N cons cells at every evaluation. `==` on lists is structural, so sharing/dedup is
+-- value-safe. Deduped via the same constant-cell cache as dict witnesses.
+export
+emitConstList : Emit -> List String -> (String, LTy)
+emitConstList e words =
+  let nilImm = intToString (cellTag e "Nil" * 2 + 1)
+  let head = emitConstListGo e (cellTag e "Cons") (reverseL words) nilImm
+  (head, LTCon)
+
+emitConstListGo : Emit -> Int -> List String -> String -> String
+emitConstListGo e consTag xs0 tl0 = go xs0 tl0
+  where
+    go [] tl = tl
+    go (w :: rest) tl =
+      let cell = emitConstDataCell e consTag [w, tl]
+      go rest cell
