@@ -87,8 +87,7 @@
 
 import backend.core_validate.{
   ExternFinding, findingBinding, isUnprovidedOn, renderExternFinding,
-  renderExternRefusal, unrefusedExternMessage, validateForEmission,
-  coreDefectMessage, externFindingsOf
+  renderExternRefusal, validateForEmission, coreDefectMessage, externFindingsOf
 }
 import backend.emit_plan.{
   EmitPlan, MethodSlot(..), MethodTables, SlotCallee, interfaceSlots,
@@ -100,7 +99,7 @@ import backend.emit_support.{
   implEntryDeclaredArity, nthArm, bindingOrigin
 }
 import backend.emit_target.{Backend(..)}
-import backend.extern_catalog.{LlvmFamily(..), llvmFamily, isLlvmExternFamily}
+import backend.extern_catalog.{LlvmFamily(..), llvmFamily}
 import backend.extern_requirements.{
   ExternRequirements, RequirementBinding(..), requirementFacts
 }
@@ -132,6 +131,11 @@ import backend.llvm_emit_ctors.{
   ctorFieldTypeNamesOf, isCtor, ctorTypeOf, ctorsOfType, ctorArity, cellTag,
   isOptionCtor, requireOptionNames, conHeadInfo, switchIsExhaustive,
   coveredCtorNames, discRepOfHead, switchDiscRep, ctag
+}
+import backend.llvm_emit_externs.{
+  unprovidedExtern, plannedArgument, isAnyExtern, isRefCellName, isConstantName,
+  notAnExternFamily, ffiSigOf, ffiSymOf, isFfiExtern, ffiExternArity,
+  externArity
 }
 import backend.llvm_emit_globals.{
   globalsRegRef, markGlobalInit, emitGlobal, initGlobalsReg,
@@ -260,7 +264,6 @@ import support.util.{
   preludeModuleId, reverseL, joinNl, lookupAssoc, listLen, contains, filterList,
   allList, anyList, startsWith, dedupBy, lenKey, isNonEmptyL, isEmptyL, joinWith
 }
-import types.extern_source.{ExternBindingKind(..)}
 import types.runtime_types.{BinderRow, RuntimeType(..), binderOrdinal}
 
 -- the plan's (b′) groups (`EmitPlan.dispGroups`) and the fn binds they were detected
@@ -643,23 +646,6 @@ lookupVarG e env x = match omLookup x env
           e
           ("unbound variable '" ++ x ++ "' (not a local, ctor, or known fn)")
 
--- A global its module's initialiser has not yet stored is still loaded from its
--- cell, because the `load` runs when the instruction does.  Only a lambda body
--- emitted inside an initialiser reaches here (a parser combinator's continuation
--- that names a later value): the closure runs after startup, so the load sees the
--- stored value.  A direct read of a later value is refused before emission by the
--- module-order validator (`global_plan.validateGlobalInit`).  The word's type is
--- unknown until the initialiser runs, so the read is typed `LTInt`.
-
--- The fallthrough for a runtime extern llvm does not lower.  The extern check
--- (`unprovidedExterns`) has already refused it in strict mode and
--- recorded it in record mode, so record mode adds no second event, and strict
--- mode reaching here means the two disagree about which references are free.
-unprovidedExtern : Emit -> String -> (String, LTy)
-unprovidedExtern e name = match e.gapMode
-  Record => ("0", LTInt)
-  Strict => panic (unrefusedExternMessage LlvmBackend name)
-
 -- the string-returning leaf externs the spike lowers to direct C-ABI calls
 -- (RUNTIME-DESIGN.md §5 LEAF).  `intToString` is the first: it proves the §2a
 -- contract that an extern returning a Medaka value allocates it in the GC heap
@@ -738,15 +724,6 @@ emitNumExtern e env "floatToInt" [a] =
 emitNumExtern _ _ "floatToInt" _ =
   panic "llvm: floatToInt takes exactly one argument"
 emitNumExtern e env name args = emitPlannedNative e env name args
-
-plannedArgument : Emit -> (NativeArgument, String) -> (String, String)
-plannedArgument _ (PassWord | StringList | CharArray | IntArray, value) =
-  ("i64", value)
-plannedArgument e (UntagInt | UntagChar | UntagBool, value) =
-  ("i64", untagInt e value)
-plannedArgument e (UnboxFloat, value) = ("double", unboxFloat e value)
-plannedArgument _ (IgnoreSite, _) =
-  panic "llvm: site tokens require abort lowering"
 
 -- Each argument of a planned call as its C operand, evaluated left to right.
 plannedOperands : Emit ->
@@ -1780,24 +1757,6 @@ externEmitter _ (LlvmIo | LlvmArrLeaf | LlvmByteBlock | LlvmStrChar | LlvmUnicod
   Some emitPlannedNative
 externEmitter _ (LlvmRefCell | LlvmConstant | LlvmFallthrough) = None
 
--- Is `name` a runtime extern lowered through `externEmitter`?  Drives both the
--- saturated CApp head path (emitExternApplied) and the value-position eta-wrap
--- (emitVar → emitExternEtaClosure).
-isAnyExtern : Emit -> String -> Bool
-isAnyExtern e name = match llvmFamily (runtimeName e name)
-  Some f => isLlvmExternFamily f
-  None => False
-
-isRefCellName : Emit -> String -> Bool
-isRefCellName e name = match llvmFamily (runtimeName e name)
-  Some LlvmRefCell => True
-  _ => False
-
-isConstantName : Emit -> String -> Bool
-isConstantName e name = match llvmFamily (runtimeName e name)
-  Some LlvmConstant => True
-  _ => False
-
 -- SATURATED extern application: route a known extern + its (non-empty) argument
 -- list to the right family emitter.  Factored out of emitApp's CVar-head ladder
 -- so that the VALUE-position eta-wrap (emitExternEtaClosure) can REPLAY the exact
@@ -1826,50 +1785,6 @@ emitExternApplied loc e env symbol args =
       Some fn => fn e env fname args
       None => panic (notAnExternFamily fname)
     None => panic (notAnExternFamily fname)
-
-notAnExternFamily : String -> String
-notAnExternFamily fname =
-  "internal error: emitExternApplied reached '\{fname}', which has no llvm extern family (callers guard isAnyExtern)"
-
--- ── #2074: user-declared FFI externs — the C-ABI lowering ────────────────────
---
--- A USER `extern` is a different kind of thing from the `stdlib/runtime.mdk`
--- builtins above (one row each in `backend.extern_catalog`).  A builtin is an INTERNAL name whose codegen this file owns
--- (`externEmitter`), often an intrinsic with no C symbol at all.  A user extern
--- names a FOREIGN symbol this compiler has never seen: the declared name is the
--- C symbol VERBATIM (`call @<name>`, NOT `@mdk_<name>`), and the only contract
--- available is its declared Medaka signature, marshalled per `compiler/FFI-ABI.md`
--- §2.  So it gets its own arm in `emitApp`'s CVar-head ladder rather than a
--- fourth row in the catalog.
---
--- Selected `externFacts` say which of the two an extern is (`bindingKind`) and
--- carry the checked call shape and host symbol for a user extern, so one spelled
--- like a builtin is still foreign.
-
--- the declared (param type-head names, return type-head name) of a USER extern,
--- or None when `name` is not one.
-ffiSigOf : Emit -> String -> Option (List String, String)
-ffiSigOf e name = match omLookup name e.externFacts
-  Some fact if fact.bindingKind == ForeignBinding
-    && isSome (hostSymbol "c" fact.hostBindings) =>
-    map (shape => (shape.parameterHeads, shape.resultHead)) fact.callableShape
-  _ => None
-
--- the C symbol a user extern links to: its `bind c` symbol, else its own name.
-ffiSymOf : Emit -> String -> String
-ffiSymOf e name = match omLookup name e.externFacts
-  Some fact => optionOr name (hostSymbol "c" fact.hostBindings)
-  None => name
-
-isFfiExtern : Emit -> String -> Bool
-isFfiExtern e name = isSome (ffiSigOf e name)
-
--- declared arity = the arrow count of the declared signature (`Unit` params
--- included: they are real Medaka arguments, they just marshal to nothing).
-ffiExternArity : Emit -> String -> Int
-ffiExternArity e name = match ffiSigOf e name
-  Some (ptys, _) => lengthS ptys
-  None => 0
 
 -- The FFI-ABI.md §1 heads, by NAME.  `Array` means `Array Int` and only that:
 -- `tyHeadName` erases the element type, which is unambiguous here BECAUSE
@@ -7046,14 +6961,6 @@ emitMethodEtaDefine e lamName name arity =
   lamsRef e := lamLines ++ (lamsRef e).value
   endDefine e scope
   bufRef e := saved
-
--- Grant parameters are already present in Core; eta wrappers forward them once.
-externArity : Emit -> String -> Int
-externArity e name = match omLookup name e.externFacts
-  Some fact => match fact.callableShape
-    Some shape => shape.loweredCoreArity
-    None => panic ("internal error: missing-extern-abi: " ++ name)
-  None => panic ("internal error: missing-extern-requirement: " ++ name)
 
 -- emit the captureless extern-eta forwarder `@mdk_etaN(i64 %clos, %arg…) {
 -- <inline applied-extern body over %arg0..%arg(N-1)>; ret }` into the side buffer
