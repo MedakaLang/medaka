@@ -1,14 +1,6 @@
--- Parse a root .mdk file's transitive imports and return
--- them in dependency-first (topological) order.
---
--- Simplifications vs the reference (sufficient for the flat, single-root compiler
--- tree; noted so they're not mistaken for completeness):
---   * Nested module paths ARE supported: a dotted module ID `a.b` maps to the
---     nested file `<root>/a/b.mdk`, and a file path's module ID replaces `/`→`.`
---     (mirrors loader.ml file_of_module_id / module_id_of_path).  Flat bare names
---     (no `.` / no nested `/`) round-trip unchanged.
---   * No LSP buffer-override `read`, no multi-root AmbiguousModule check.
---   * Cycles ARE detected (an in-progress stack) and reported as an Err.
+-- The program an entry file reaches through its imports, its modules in dependency
+-- order with the entry last.  A dotted module id `a.b` is the file `a/b.mdk` below
+-- a search root.  An import cycle is an error.
 
 import support.stage_count.{stageBump}
 import support.region.{RegionSite(..), withRegion}
@@ -2365,56 +2357,24 @@ joinArrow [] = ""
 joinArrow [x] = x
 joinArrow (x :: xs) = stringConcat [x, " → ", joinArrow xs]
 
--- ── internal-extern trust signal ──
+-- ── which modules may name an internal extern ───────────────────────────────
 --
--- The modIds among `mods` that are TRUSTED to reference internal-only externs
--- (arrayGetUnsafe, …).  `stdlibRoot` (where core.mdk/runtime.mdk live) is ALWAYS
--- trusted.  Additionally, when the entry belongs to a REAL PROJECT — i.e.
--- `findProjectRoot` from the entry's file (`entryFileOf`) returns `Some`,
--- distinct from `None` ("no medaka.toml found, gave up") — AND that project's
--- manifest carries the `allow-internal = true` opt-in, every module owned by one
--- of the entry's OWN search `roots` (the entry dir + that project root, per
--- `entrySearchRoots`) is trusted: it is part of an entry project that asked for
--- the privilege.  A DECLARED DEPENDENCY resolves to its own root, outside
--- `roots` (`driver/package_graph.mdk`), so it stays UNTRUSTED whatever its own
--- manifest says.
+-- The ids of the [mods] trusted to refer to internal externs (arrayGetUnsafe, …),
+-- and the class of each of the others, by which its error names the remedy
+-- (`TrustClass`).
 --
--- The boundary is therefore DECLARED, not inferred: the stdlib, plus a project
--- that wrote down that it wants unsafe array kernels.  A third-party dep may
--- not, and a LOOSE single file with no `medaka.toml` may not.  The error a
--- module outside the boundary gets names the remedy of where it stands
--- (`TrustClass`): the manifest key, a dependency's never-allowed, a manifest to
--- write.  `--allow-internal` lifts the guard on the verbs that take it.
+-- The stdlib is always trusted.  The modules under the entry's own search `roots`
+-- are too when its project's manifest says `allow-internal = true`.  The key is what
+-- counts and not that there is a manifest, which every project has: the privilege
+-- has to be asked for.  A dependency has a root of its own and is never trusted,
+-- whatever its manifest says, nor is a file outside a project.  The compiler's
+-- manifest has the key, since its sources use the array kernels.
+-- `--allow-internal` lifts the guard on the verbs that take it.
 --
--- [#42] Trusting ONLY `stdlibRoot` is not available: checking or building a
--- compiler-project file would flag its own sibling modules' legitimate kernel
--- calls as errors unless the flag was passed every time.  `compiler/` alone has
--- ~176 real internal-extern references across 25 files, `compiler/support/util.mdk`
--- 11 of them.  Hence the opt-in rather than a removal — `compiler/medaka.toml`
--- carries `allow-internal = true`, and cell 5 of #1713's probe (a bare
--- `medaka check compiler/support/util.mdk`) stays green.
---
--- [#1713] Trusting the entry project UNCONDITIONALLY — i.e. keying on manifest
--- PRESENCE — is also not available: it fails OPEN.  Every real user project has
--- a `medaka.toml`, so the guard evaporated exactly when a scratch file graduated
--- into a project, and `--allow-internal` was a documented no-op on that entire
--- path (the flag had nothing left to override).  Requiring the manifest to SAY
--- so keeps the privilege explicit, auditable, and reviewable in a checked-in
--- file, and restores the flag's meaning.  Note this is a declaration, not a
--- security boundary: a user who wants the kernels can write the key, exactly as
--- they can pass the flag.  The point is that they must do so on purpose.
---
--- Judges the file each module was read from and the root of its home, as the
--- load recorded them (`moduleHomeOf`), against the trusted set — never the
--- name: a user `array.mdk` and the stdlib's `array` are different files, and a
--- dependency inside the project tree is the dependency's whichever spelling
--- imported it.  Realpath-canonicalize BOTH sides (a `roots` entry may be
--- RELATIVE while the physical dir is absolute) so the comparison is
--- spelling-independent.
---
--- Also the class of each module that is not trusted, from the same judgement of
--- its home root: a module of the entry's own roots is the entry's class, a
--- module of any other root is a dependency's.
+-- What is judged is the file a module was read from and the root of its home, as
+-- the load recorded them (`moduleHomeOf`), and never its name: a user's `array.mdk`
+-- is not the stdlib's `array`.  Both sides are compared by real path, since a root
+-- may be relative.
 export
 projectTrust : String ->
   List String ->
@@ -3697,27 +3657,16 @@ loadProgramFilesUsing parseModule read entry roots =
   stageBump "load.located"
   finishLoad (walkFromEntry parseModule read entry roots)
 
--- ── LSP latency: source-keyed parse memoization (per-keystroke dep reuse) ────
+-- ── the parse memo ──────────────────────────────────────────────────────────
 --
--- The LSP runs this whole loader on EVERY didChange.  Profiling showed the
--- `parseLocated` of the import graph is ~80% of an import-bearing keystroke's
--- cost: a buffer that `import json` re-parses json + list + array + string
--- (~2.3k lines) every keystroke even though ONLY the edited entry buffer
--- changed.  `parseCachedLocated` memoizes `parseLocated` by SOURCE STRING in a
--- session-lived Ref: identical dep source across keystrokes hits the cache, so
--- only the (changed) entry buffer actually re-parses.
---
--- Keying on source content (not path) is correct AND robust: `parseLocated` is a
--- pure function of its input, so equal source ⇒ equal located decls (same ELoc
--- line/col).  An edited buffer has new source ⇒ a miss ⇒ a fresh parse.  A load
--- that returns narrows the memo to that graph's sources (`retainParsed`), so it
--- is bounded by the graph and never evicts a module mid-load.
+-- The language server loads the whole graph at every edit, and most of that is the
+-- parse of modules that did not change.  A memo the session keeps gives the
+-- declarations of a source text it has parsed.  Equal texts have equal located
+-- declarations, so the text is the key.  A load that returns narrows the memo to
+-- its graph's sources (`retainParsed`), so it does not grow with the session.
 
--- memoizing parseLocated: consult the cache by source, else parse + insert.
--- Only SUCCESSES are cached: a failure is cheap (the parse stopped early) and
--- caching it would widen the session-lived cache's type to a Result, which every
--- LSP caller's `Ref (OrdMap (List Decl))` signature would have to follow for
--- no gain.
+-- The declarations of a source, from the memo when it has them.  A failure is not
+-- kept.
 export
 parseCachedLocated : Ref (OrdMap (List Decl)) ->
   String ->
@@ -3751,10 +3700,6 @@ retainedEntries old (src :: rest) = match omLookup src old
   Some decls => (src, decls) :: retainedEntries old rest
   None => retainedEntries old rest
 
--- Like loadProgramFilesLocatedE but parses each module through the source-keyed
--- memo `parseCacheRef`.  Behaviourally identical (same located decls per module);
--- only the cost differs (unchanged deps skip re-parsing).  The LSP threads a
--- session-lived cache so reuse spans didChange events.
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
 finishCachedLoad : Ref (OrdMap (List Decl)) ->

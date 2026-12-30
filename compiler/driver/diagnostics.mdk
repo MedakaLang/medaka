@@ -84,39 +84,17 @@ export import driver.diagnostic_value.{
   eachPlace, messageText, repeatOf, shownDiag
 }
 
--- compiler/driver/diagnostics.mdk — structured error pipeline (Phase A.4)
---
--- Runs all pipeline stages accumulating diagnostics
--- WITHOUT exit-on-first-error, returning a structured List Diag.
---
--- B.10.2b: the compiler AST carries expr-level spans via the transparent
--- `ELoc` wrapper, and typecheck pairs each error with the span of the innermost
--- enclosing construct at the push site (each error is a `(msg, Option Loc)` pair).  So
--- `Diag` carries an `Option Loc` — `Some` for type errors (expr-level span),
--- `None` for resolve / guard / match-exhaustiveness diagnostics, which the
--- compiler pipeline does not yet attribute to a span (they fall back to the
--- whole-document range in the LSP).
---
--- Output format for the diff gate (diagdump --analyze):
---   "error: <message>"   or   "warning: <message>"
--- one per line, sorted by the harness.
+-- compiler/driver/diagnostics.mdk — runs the front end over a file or a loaded
+-- program and collects the diagnostics of every stage: an error in one does not
+-- stop the next.
 
--- ── types ──────────────────────────────────────────────────────────────────
-
--- The edit for a did-you-mean at [loc].  A PrivateNameAccess carries the
--- statement's span when the dotted import form (`import m.name`) has no member
 export
 ppResolveErrorsByFile : List (String, List ResError) -> <IO> String
 ppResolveErrorsByFile pairs = ppDiagBuckets (map resolveBucket pairs)
 
--- ── single-file analysis ───────────────────────────────────────────────────
---
--- `analyze`: runs parse → desugar → resolve →
--- guard-exhaustiveness → typecheck, accumulating all stages' diagnostics.
--- Does NOT stop on the first error (errors accumulate).
---
--- Arguments: runtimeSrc (runtime.mdk source), coreSrc (core.mdk source),
--- progSrc (target source).
+-- ── single-file analysis ────────────────────────────────────────────────────
+-- The diagnostics of parse, desugar, resolve, guard exhaustiveness and typecheck
+-- over one file, given the sources of `runtime.mdk`, `core.mdk` and the file.
 
 export
 analyze : String -> String -> String -> List Diag
