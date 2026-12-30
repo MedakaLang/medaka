@@ -2,7 +2,7 @@
 -- load and store of a cell.
 
 import backend.llvm_emit_calls.{rtLine, i64Ops}
-import backend.llvm_emit_cells.{emitCtorAlloc, storeFields, emitStoreBarrier}
+import backend.llvm_emit_cells.{allocCellOf, emitCtorAlloc, emitStoreBarrier}
 import backend.llvm_emit_ctors.{cellTag}
 import backend.llvm_emit_literals.{emitConstDataCell}
 import backend.llvm_emit_state.{Emit}
@@ -13,16 +13,7 @@ import support.util.{reverseL}
 -- allocate an array cell with a STATICALLY known element list; header = raw count.
 export
 emitArrayAlloc : Emit -> Int -> List String -> (String, LTy)
-emitArrayAlloc e n fields =
-  let p = freshReg e
-  emit
-    e
-    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
-  emit e "  store i64 \{intToString n}, ptr \{p}"
-  storeFields e p fields 0
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  (w, LTCon)
+emitArrayAlloc e n fields = (snd (allocCellOf e n n fields), LTCon)
 
 -- allocate an array cell with a DYNAMIC element count (for ranges and slices);
 -- returns the raw ptr register (caller fills element fields).

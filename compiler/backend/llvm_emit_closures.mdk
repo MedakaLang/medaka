@@ -2,17 +2,17 @@
 -- nothing, its vector entry, and the define that wraps a function as a value.
 
 import backend.llvm_emit_calls.{
-  wordProto, directCallWith, rtLine, i64Ops, symRef, nativeIndirectCall
+  wordProto, directCallWith, i64Ops, symRef, nativeIndirectCall
 }
-import backend.llvm_emit_cells.{storeFields, loadField}
+import backend.llvm_emit_cells.{allocCell, storeFields, loadField}
 import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
 import backend.llvm_emit_literals.{constCellKey, noteStaticCell}
 import backend.llvm_emit_params.{implParamDecls, closParam, paramDecls}
 import backend.llvm_emit_sigs.{definedArity}
-import backend.llvm_emit_state.{PackageCallbacks, Emit, bufRef, lamsRef}
+import backend.llvm_emit_state.{PackageCallbacks, Emit}
 import backend.llvm_emit_text.{
-  generatedName, withProgramScope, freshReg, beginDefine, endDefine, emit,
-  DefineSite(..), defineHeader, defineHeaderAs, closeDefine
+  generatedName, withProgramScope, freshReg, liftDefine, emit, DefineSite(..),
+  defineHeader, defineHeaderAs
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_emit_vars.{capTypeOf, capWords}
@@ -22,7 +22,6 @@ import backend.llvm_symbols.{
 }
 import backend.llvm_text_coverage.{CallModifier(..)}
 import backend.runtime_layout.{closureCodeSlot, closureCaptureStart}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Pat, Addr(..)}
 import ir.core_ir.{CExpr(..)}
 import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
@@ -57,24 +56,15 @@ knotPatch e env xs0 = go xs0
 export
 emitClosureAllocPatch : Emit -> String -> Int -> Int -> (String, String)
 emitClosureAllocPatch e lamName callArity nCap =
+  emitClosureCell e lamName callArity (zeroWords nCap)
+
+-- Allocate a closure cell: the header is the call arity, and the fields are the code
+-- pointer, the pointer a vector call enters by, and the captured words.
+emitClosureCell : Emit -> String -> Int -> List String -> (String, String)
+emitClosureCell e lamName arity captureWords =
   let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
-  let vectorPtr = vectorCallPtr e callArity
-  let fields = codePtr :: vectorPtr :: zeroWords nCap
-  let nFields = lengthS fields
-  let p = freshReg e
-  emit
-    e
-    (rtLine
-      e
-      p
-      "ptr"
-      "mdk_alloc_fields"
-      (i64Ops [intToString (8 * (nFields + 1))]))
-  emit e "  store i64 \{intToString callArity}, ptr \{p}"
-  storeFields e p fields 0
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  (p, w)
+  let vectorPtr = vectorCallPtr e arity
+  allocCell e arity (codePtr :: vectorPtr :: captureWords)
 
 zeroWords : Int -> List String
 zeroWords n = if n <= 0 then [] else "0" :: zeroWords (n - 1)
@@ -116,10 +106,7 @@ emitVectorCallHelper : Emit ->
   CallConvention ->
   CallModifier ->
   Unit
-emitVectorCallHelper e sym arity convention modifier =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitVectorCallHelper e sym arity convention modifier = liftDefine e (_ =>
   defineHeaderAs
     e
     "define internal"
@@ -137,12 +124,7 @@ emitVectorCallHelper e sym arity convention modifier =
   let call =
     nativeIndirectCall e modifier "%callee" "i64" (i64Ops ("%clos" :: args))
   emit e ("  %result = " ++ call)
-  emit e "  ret i64 %result"
-  closeDefine e
-  emit e ""
-  lamsRef e := (bufRef e).value ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e "  ret i64 %result")
 
 vectorCallArgs : Emit -> Int -> Int -> List String
 vectorCallArgs e arity start = go start
@@ -172,25 +154,7 @@ wordNames pre n i0 = go i0
 export
 emitClosureAlloc : Emit -> String -> Int -> List String -> (String, LTy)
 emitClosureAlloc e lamName arity captureWords =
-  let codePtr = "ptrtoint (ptr @" ++ symRef e lamName ++ " to i64)"
-  let vectorPtr = vectorCallPtr e arity
-  let (w, _) = emitClosureCell e arity (codePtr :: vectorPtr :: captureWords)
-  (w, LTClosure)
-
--- allocate a boxed cell whose header word is the raw integer `hdr` (the closure
--- arity) rather than a hashed ctor tag; fields stored at offset 8*(i+1) as usual.
-emitClosureCell : Emit -> Int -> List String -> (String, LTy)
-emitClosureCell e hdr fields =
-  let n = lengthS fields
-  let p = freshReg e
-  emit
-    e
-    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
-  emit e "  store i64 \{intToString hdr}, ptr \{p}"
-  storeFields e p fields 0
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  (w, LTClosure)
+  (snd (emitClosureCell e lamName arity captureWords), LTClosure)
 
 -- The cell of a closure that captures nothing: every word is known when the program
 -- is compiled, so it is one `internal constant` global, laid out as
@@ -242,10 +206,7 @@ emitEtaClosure e fname =
 -- emit the captureless eta-forwarder `@mdk_etaN(i64 %clos, %arg…) { ret = call
 -- @mdk_fname(%arg…); ret }` into the side buffer (same swap discipline).
 emitEtaDefine : Emit -> String -> String -> Int -> Unit
-emitEtaDefine e lamName fname arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitEtaDefine e lamName fname arity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
   emit e "entry:"
   let r = freshReg e
@@ -255,15 +216,9 @@ emitEtaDefine e lamName fname arity =
       MustTailCall
       (Generated (LN.llvmName (LN.LUserFunction fname)))
       "i64"
-      (i64Ops (argNames arity 0))
+      (i64Ops (argNames arity))
   emit e "  \{r} = \{call}"
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- env binding `$eta_argK -> (%argK, LTInt)` for K in [i, arity) — so the
 -- replayed applied-form emitter resolves each synthetic arg to its `%argK` reg.
@@ -291,9 +246,8 @@ etaArgName i = "$eta_arg" ++ intToString i
 -- strings), for an eta body that consumes operands directly (emitMethodArgDispatch)
 -- rather than re-emitting CVars through an env.
 export
-etaArgOps : Int -> Int -> List String
-etaArgOps n i =
-  if i >= n then [] else "%arg" ++ intToString i :: etaArgOps n (i + 1)
+argNames : Int -> List String
+argNames n = wordNames "%arg" n 0
 
 export
 closureParamDecls : List Pat -> List LlvmParam
@@ -305,10 +259,6 @@ etaParamDecls : Int -> List LlvmParam
 etaParamDecls n = closParam :: implParamDecls n 0
 
 -- the `%argK` operand names 0..n-1 (the eta-forwarder's call arguments).
-export
-argNames : Int -> Int -> List String
-argNames n i =
-  if i >= n then [] else "%arg" ++ intToString i :: argNames n (i + 1)
 
 -- bind each captured variable by loading `%clos` field i+1 (field 0 is code_ptr).
 export

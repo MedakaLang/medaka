@@ -8,7 +8,7 @@ import backend.llvm_emit_calls.{
   wordProto, directCallWith, rtLine, i64Ops, symRef
 }
 import backend.llvm_emit_cells.{loadField}
-import backend.llvm_emit_closures.{vectorCallPtr, wordNames}
+import backend.llvm_emit_closures.{vectorCallPtr, argNames, wordNames}
 import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
 import backend.llvm_emit_impls.{
   implPats, groupFnName, groupInherits, groupMethodOf, groupKey, groupClauses,
@@ -17,12 +17,10 @@ import backend.llvm_emit_impls.{
 import backend.llvm_emit_literals.{noteStaticCell}
 import backend.llvm_emit_params.{closParam}
 import backend.llvm_emit_shapes.{maxInt, firstClausePats}
-import backend.llvm_emit_state.{
-  gapStr, Emit, bufRef, lamsRef, emitHalfPrelude, ImplGroup
-}
+import backend.llvm_emit_state.{gapStr, Emit, emitHalfPrelude, ImplGroup}
 import backend.llvm_emit_text.{
-  withProgramScope, freshLocal, freshReg, beginDefine, endDefine, emit,
-  DefineSite(..), defineHeaderAs, closeDefine
+  withProgramScope, freshLocal, freshReg, liftDefine, emit, DefineSite(..),
+  defineHeaderAs
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
@@ -196,24 +194,16 @@ emitSlotWrapper e key iface slot callee closName = withProgramScope e (_ =>
   let values = maxInt 0 (groupArity g - slot.contextDicts - cells)
   let arity = 1 + slot.contextDicts + values
   let fname = LN.llvmName (LN.LSlotFunction key slot.method)
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  defineHeaderAs
-    e
-    "define internal"
-    LiftedDefine
-    fname
-    (wordProto (closParam :: slotParamDecls slot.contextDicts values))
-  emit e "entry:"
-  let (r, _) = emitSlotBody e iface slot callee g values
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  liftDefine e (_ =>
+    defineHeaderAs
+      e
+      "define internal"
+      LiftedDefine
+      fname
+      (wordProto (closParam :: slotParamDecls slot.contextDicts values))
+    emit e "entry:"
+    let (r, _) = emitSlotBody e iface slot callee g values
+    emit e ("  ret i64 " ++ r))
   let vectorPtr = vectorCallPtr e arity
   registerGlobal e False closName "[3 x i64]"
   noteStaticCell e closName 3
@@ -236,7 +226,7 @@ slotParamDecls dicts values =
 export
 slotParamNames : Int -> Int -> List String
 slotParamNames dicts values =
-  "%dict" :: wordNames "%mw" dicts 0 ++ wordNames "%arg" values 0
+  "%dict" :: wordNames "%mw" dicts 0 ++ argNames values
 
 -- The wrapper's body: call group [g]'s define with the method-level dictionaries,
 -- the instance's `requires` (stored after the supers and slots) or, for an
@@ -280,7 +270,7 @@ slotGroupArguments e iface slot callee g values =
       ["%dict"]
     else
       loadReqDicts e "%dict" (base + slotReqCount slot g) base
-  wordNames "%mw" slot.contextDicts 0 ++ cellDicts ++ wordNames "%arg" values 0
+  wordNames "%mw" slot.contextDicts 0 ++ cellDicts ++ argNames values
 
 -- the count of leading element-dict params a matched impl's lifted fn expects:
 -- `leadingDictParams` applied to THIS entry's own clause — a DIRECT count of the

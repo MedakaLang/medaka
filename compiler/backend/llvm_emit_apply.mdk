@@ -7,16 +7,21 @@ import backend.llvm_emit_calls.{
 }
 import backend.llvm_emit_cells.{loadHeader, loadField}
 import backend.llvm_emit_closures.{
-  loadPapCaptures, wordNames, emitClosureAlloc, etaParamDecls, argNames
+  loadPapCaptures, emitClosureAlloc, etaParamDecls, argNames
 }
 import backend.llvm_emit_params.{tagToLTy}
-import backend.llvm_emit_state.{
-  isCurSelfFnParam, Emit, bufRef, lamsRef, packageMode
-}
+import backend.llvm_emit_state.{isCurSelfFnParam, Emit, packageMode}
 import backend.llvm_emit_text.{
-  generatedName, withProgramScope, freshLocal, freshReg, beginDefine, endDefine,
-  emit, DefineSite(..), defineHeader, defineHeaderAs, emitEntryAlloca,
-  closeDefine
+  generatedName,
+  withProgramScope,
+  freshLocal,
+  freshReg,
+  liftDefine,
+  emit,
+  DefineSite(..),
+  defineHeader,
+  defineHeaderAs,
+  emitEntryAlloca,
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
@@ -223,11 +228,8 @@ emitApplyAnyRet e site cw argOps =
 -- The slow arm owns its argument slots until C returns a value or an adapter
 -- and a heap argument vector. Each outgoing native call retires this frame.
 emitTailApplyHelper : Emit -> String -> Int -> Unit
-emitTailApplyHelper e sym arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  let args = wordNames "%arg" arity 0
+emitTailApplyHelper e sym arity = liftDefine e (_ =>
+  let args = argNames arity
   let located = packageMode e.input
   let names = if located then "%site" :: "%clos" :: args else "%clos" :: args
   let params = map (name => LlvmParam "i64" name) names
@@ -269,12 +271,7 @@ emitTailApplyHelper e sym arity =
     ("ptr", "%args"),
   ]
   emit e "  %result = \{call}"
-  emit e "  ret i64 %result"
-  closeDefine e
-  emit e ""
-  lamsRef e := (bufRef e).value ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e "  ret i64 %result")
 
 -- PAP headers never match an argument count, and a zero native entry selects
 -- the vector ABI without interpreting the PAP's saved closure as code.
@@ -344,25 +341,16 @@ emitPapClosure e fname argOps arity =
 -- `remaining` fresh %argK params follow; the body calls @fname with the captured
 -- words first, then the fresh params, in original order, and returns the result.
 emitPapDefine : Emit -> String -> String -> Int -> Int -> Unit
-emitPapDefine e papName fname supplied remaining =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitPapDefine e papName fname supplied remaining = liftDefine e (_ =>
   defineHeader e LiftedDefine papName (wordProto (etaParamDecls remaining))
   emit e "entry:"
   let capOps = loadPapCaptures e supplied 0
-  let allArgs = capOps ++ argNames remaining 0
+  let allArgs = capOps ++ argNames remaining
   let r = freshReg e
   let call =
     directCallWith e MustTailCall (Generated fname) "i64" (i64Ops allArgs)
   emit e "  \{r} = \{call}"
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- UNDER-APPLICATION of an INDIRECT closure VALUE `cw` of arity `arity`, given
 -- `argOps` supplied (1..arity-1).  Unlike emitPapClosure (which closes over a known
@@ -384,19 +372,10 @@ emitPapClosureIndirect e cw argOps arity =
 -- `remaining` fresh %argK params.  Body: load the inner closure's code_ptr (its
 -- field 0) and `call` it with (innerClosure, supplied.., remaining..).
 emitPapDefineIndirect : Emit -> String -> Int -> Int -> Unit
-emitPapDefineIndirect e papName supplied remaining =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitPapDefineIndirect e papName supplied remaining = liftDefine e (_ =>
   defineHeader e LiftedDefine papName (wordProto (etaParamDecls remaining))
   emit e "entry:"
   let innerCw = loadField e "%clos" (closureCaptureStart - 1)
   let capOps = loadPapCaptures e (supplied + 1) 1
-  let allArgs = capOps ++ argNames remaining 0
-  emitApplyAnyRet e "0" innerCw allArgs
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  let allArgs = capOps ++ argNames remaining
+  emitApplyAnyRet e "0" innerCw allArgs)

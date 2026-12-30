@@ -4,8 +4,8 @@
 import backend.emit_support.{bindingOrigin}
 import backend.llvm_emit_input.{EmitInput}
 import backend.llvm_emit_state.{
-  TrmcCtx(..), GDispCtx(..), ClauseReturn(..), Emit, bufRef, emitHalfWhole,
-  packageMode, toldOrigin, unitMode
+  TrmcCtx(..), GDispCtx(..), ClauseReturn(..), Emit, bufRef, lamsRef,
+  emitHalfWhole, packageMode, toldOrigin, unitMode
 }
 import backend.llvm_emit_types.{LTy}
 import backend.llvm_symbol_names as LN
@@ -208,6 +208,21 @@ endDefine e (DefScope n al rt df trmc gd st modifier caller) =
   e.gDispCtx := gd
   e.clauseReturn := st
   e.nativeCallModifier := modifier
+
+-- Write a define that nests inside another's emission: [act] writes its header and its
+-- body, which go to the lifted defines, and the enclosing define continues after.
+export
+liftDefine : Emit -> (Unit -> Unit) -> Unit
+liftDefine e act =
+  let saved = !(bufRef e)
+  bufRef e := []
+  let scope = beginDefine e
+  act ()
+  closeDefine e
+  emit e ""
+  lamsRef e := !(bufRef e) ++ !(lamsRef e)
+  endDefine e scope
+  bufRef e := saved
 
 export
 emit : Emit -> String -> Unit

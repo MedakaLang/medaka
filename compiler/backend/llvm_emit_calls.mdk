@@ -3,10 +3,10 @@
 -- convention to a function of another module.
 
 import backend.emit_support.{isTailCall}
-import backend.llvm_emit_state.{TailDefine, Emit, bufRef, lamsRef}
+import backend.llvm_emit_state.{TailDefine, Emit}
 import backend.llvm_emit_text.{
-  withProgramScope, freshReg, beginDefine, endDefine, emit, registerL,
-  DefineSite(..), defineHeaderAs, closeDefine
+  withProgramScope, freshReg, liftDefine, emit, registerL, DefineSite(..),
+  defineHeaderAs
 }
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
@@ -181,10 +181,7 @@ nativeBridgeCall e pointer ret ops =
     (("ptr", pointer) :: ops)
 
 emitNativeCallBridge : Emit -> String -> String -> List String -> Unit
-emitNativeCallBridge e sym ret types =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitNativeCallBridge e sym ret types = liftDefine e (_ =>
   let ops =
     map
       ((ty, i) => (ty, "%arg" ++ intToString i))
@@ -203,12 +200,7 @@ emitNativeCallBridge e sym ret types =
     emit e "  ret void"
   else
     emit e ("  %result = " ++ call)
-    emit e "  ret \{ret} %result"
-  closeDefine e
-  emit e ""
-  lamsRef e := (bufRef e).value ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+    emit e "  ret \{ret} %result")
 
 -- Native word definitions share tailcc, which permits differing parameter
 -- counts at a musttail call. The registry checks the callee's full prototype.

@@ -2,12 +2,10 @@
 -- cells, their raw forms, and the box a raw double keeps beside its register.
 
 import backend.llvm_emit_calls.{directCallWith, rtLine, i64Ops}
-import backend.llvm_emit_state.{
-  TailDefine, Emit, bufRef, lamsRef, tailDefineRet
-}
+import backend.llvm_emit_state.{TailDefine, Emit, tailDefineRet}
 import backend.llvm_emit_text.{
-  withProgramScope, freshReg, beginDefine, endDefine, emit, DefineSite(..),
-  defineHeaderAs, emitEntryAlloca, closeDefine
+  withProgramScope, freshReg, liftDefine, emit, DefineSite(..), defineHeaderAs,
+  emitEntryAlloca
 }
 import backend.llvm_emit_types.{LTy(..), RawKind(..), rawKindTy, isRawWord}
 import backend.llvm_symbol_names as LN
@@ -67,16 +65,7 @@ ensureFloatDot s =
 -- retention from float bit patterns).
 export
 boxFloat : Emit -> String -> String
-boxFloat e d =
-  let p = freshReg e
-  emit e (rtLine e p "ptr" "mdk_alloc_atomic" (i64Ops ["16"]))
-  emit e ("  store i64 2, ptr " ++ p)
-  let dp = freshReg e
-  emit e "  \{dp} = getelementptr i8, ptr \{p}, i64 8"
-  emit e "  store double \{d}, ptr \{dp}"
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  w
+boxFloat e d = boxScalar e 2 "double" d
 
 -- The header of a boxed `U64` cell, `{ i64 header, i64 payload }` in Float's cell
 -- shape: reserved type-id 5 (`reservedTypeBase` below), which no constructor tag
@@ -114,13 +103,17 @@ w64LTy : Bool -> LTy
 w64LTy signed = if signed then LTI64 else LTU64
 
 boxCell64 : Emit -> Int -> String -> String
-boxCell64 e tag x =
+boxCell64 e tag x = boxScalar e tag "i64" x
+
+-- Allocate the cell of a scalar of LLVM type [ty]: a header word and the 8 bytes.
+boxScalar : Emit -> Int -> String -> String -> String
+boxScalar e header ty x =
   let p = freshReg e
   emit e (rtLine e p "ptr" "mdk_alloc_atomic" (i64Ops ["16"]))
-  emit e "  store i64 \{intToString tag}, ptr \{p}"
+  emit e "  store i64 \{intToString header}, ptr \{p}"
   let xp = freshReg e
   emit e "  \{xp} = getelementptr i8, ptr \{p}, i64 8"
-  emit e "  store i64 \{x}, ptr \{xp}"
+  emit e "  store \{ty} \{x}, ptr \{xp}"
   let w = freshReg e
   emit e "  \{w} = ptrtoint ptr \{p} to i64"
   w
@@ -286,10 +279,7 @@ floatBox e d w =
   r
 
 emitFloatBoxHelper : Emit -> String -> Unit
-emitFloatBoxHelper e sym =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitFloatBoxHelper e sym = liftDefine e (_ =>
   defineHeaderAs
     e
     "define internal"
@@ -307,12 +297,7 @@ emitFloatBoxHelper e sym =
   emit e "  ret i64 %box"
   emit e "make:"
   let w = boxFloat e "%d"
-  emit e "  ret i64 \{w}"
-  closeDefine e
-  emit e ""
-  lamsRef e := (bufRef e).value ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e "  ret i64 \{w}")
 
 -- the `{ double, i64 }` a Float result travels as (RawF64B), taken apart and put
 -- together.

@@ -4,15 +4,21 @@ import backend.llvm_emit_apply.{emitApplyAny}
 import backend.llvm_emit_calls.{wordProto}
 import backend.llvm_emit_cells.{emitCtorAlloc}
 import backend.llvm_emit_closures.{
-  loadPapCaptures, emitClosureAlloc, emitConstClosure, etaArgOps, etaParamDecls,
-  argNames
+  loadPapCaptures,
+  emitClosureAlloc,
+  emitConstClosure,
+  argNames,
+  etaParamDecls,
 }
 import backend.llvm_emit_ctors.{ctorArity}
 import list.{drop, take}
-import backend.llvm_emit_state.{Emit, bufRef, lamsRef}
+import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{
-  generatedName, beginDefine, endDefine, emit, DefineSite(..), defineHeader,
-  closeDefine
+  generatedName,
+  liftDefine,
+  emit,
+  DefineSite(..),
+  defineHeader,
 }
 import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
@@ -62,22 +68,13 @@ emitCtorPap e name argOps arity =
 -- the ctor cell from (supplied ++ fresh).  Side-buffer swap discipline is
 -- emitCtorEtaDefine's, verbatim.
 emitCtorPapDefine : Emit -> String -> String -> Int -> Int -> Unit
-emitCtorPapDefine e lamName name arity supplied =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitCtorPapDefine e lamName name arity supplied = liftDefine e (_ =>
   let remaining = arity - supplied
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls remaining))
   emit e "entry:"
   let suppliedOps = loadPapCaptures e supplied 0
-  let (w, _) = emitCtorAlloc e name (suppliedOps ++ etaArgOps remaining 0)
-  emit e ("  ret i64 " ++ w)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  let (w, _) = emitCtorAlloc e name (suppliedOps ++ argNames remaining)
+  emit e ("  ret i64 " ++ w))
 
 -- a CONSTRUCTOR with arity>0 referenced as a FIRST-CLASS value (`map PVar vars`):
 -- emitApp only builds the cell when the ctor is SATURATED (via emitCtorAlloc — see
@@ -99,17 +96,8 @@ emitCtorEtaClosure e name =
 -- cell from %arg0..%argN-1>; ret }` into the side buffer (same swap discipline as
 -- emitEtaDefine).
 emitCtorEtaDefine : Emit -> String -> String -> Int -> Unit
-emitCtorEtaDefine e lamName name arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitCtorEtaDefine e lamName name arity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
   emit e "entry:"
-  let (w, _) = emitCtorAlloc e name (argNames arity 0)
-  emit e ("  ret i64 " ++ w)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  let (w, _) = emitCtorAlloc e name (argNames arity)
+  emit e ("  ret i64 " ++ w))

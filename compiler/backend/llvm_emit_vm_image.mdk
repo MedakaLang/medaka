@@ -2,7 +2,7 @@
 -- ids, and a bridge for each function bytecode may call.
 
 import backend.llvm_emit_calls.{rtLine, symRef}
-import backend.llvm_emit_closures.{wordNames, liftedAdapterType}
+import backend.llvm_emit_closures.{argNames, liftedAdapterType}
 import backend.llvm_emit_expr.{emitClauseResult}
 import backend.llvm_emit_globals.{emitGlobal, registerGlobal}
 import backend.llvm_emit_params.{closParam, implParamEnvTyped}
@@ -177,7 +177,7 @@ emitVmBridge e bridge =
       [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
       "")
   emit e "entry:"
-  emitVmBridgeArguments e (wordNames "%arg" bridge.arity 0)
+  emitVmBridgeArguments e (argNames bridge.arity)
   e.clauseReturn := VmTransfer
   let word =
     emitClauseResult

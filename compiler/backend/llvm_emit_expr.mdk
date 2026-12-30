@@ -37,12 +37,11 @@ import backend.llvm_emit_calls.{
   sourceCallModifier, emitDirectTailCall
 }
 import backend.llvm_emit_cells.{
-  emitCtorAlloc, staticSomeWord, ctorFieldWords, storeFields, loadTag,
-  loadField, gapSwitchHead, discReg, discExpected, emitStoreBarrier,
-  buildUpdateWords
+  emitCtorAlloc, staticSomeWord, ctorFieldWords, loadTag, loadField,
+  gapSwitchHead, discReg, discExpected, emitStoreBarrier, buildUpdateWords
 }
 import backend.llvm_emit_closures.{
-  sibPlaceholderEnv, KnotCell(..), knotPatch, emitClosureAllocPatch, wordNames,
+  sibPlaceholderEnv, KnotCell(..), knotPatch, emitClosureAllocPatch, argNames,
   emitClosureAlloc, emitConstClosure, removeStr, emitEtaClosure, etaArgEnv,
   etaArgVars, closureParamDecls, etaParamDecls, loadCaptures, liftedAdapterType,
   exportClosure
@@ -53,7 +52,8 @@ import backend.llvm_emit_ctors.{
   switchDiscRep, ctag
 }
 import backend.llvm_emit_dest.{
-  gDispIsFn, gDispFnArity, trmcStoreParamSlots, gDispLabel, gDispSpine
+  emitDestCell, gDispIsFn, gDispFnArity, trmcStoreParamSlots, gDispLabel,
+  gDispSpine
 }
 import backend.llvm_emit_dicts.{
   emitIntNumTest, emitDictApp, dictWordsOf, dictWordOfRoute
@@ -114,7 +114,7 @@ import backend.llvm_emit_static_types.{
   recordClosureResult, recordFloatClosureResult, patLTy, typeOf
 }
 import backend.llvm_emit_text.{
-  generatedName, freshLocal, freshReg, beginDefine, endDefine, emit,
+  generatedName, freshLocal, freshReg, beginDefine, endDefine, liftDefine, emit,
   DefineSite(..), defineHeader, defineHeaderAs, closeDefine, runtimeName
 }
 import backend.llvm_emit_types.{
@@ -1875,30 +1875,25 @@ emitGroupBindDefine : Emit ->
   List String ->
   Loc ->
   Unit
-emitGroupBindDefine e env lamName name arity clauses captured site =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  defineHeader
-    e
-    LiftedDefine
-    lamName
-    (wordProto (closParam :: implParamDecls arity 0))
-  emit e "entry:"
-  let cenv = loadCaptures e env captured 0
-  emitTailClauseTree
-    e
-    (envMergeL (omInsert name ("%clos", LTClosure) cenv) (implParamEnv arity 0))
-    (TailDefine lamName arity True RawWord)
-    arity
-    (clausePairs clauses)
-    site
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+emitGroupBindDefine e env lamName name arity clauses captured site = liftDefine
+  e
+  (_ =>
+    defineHeader
+      e
+      LiftedDefine
+      lamName
+      (wordProto (closParam :: implParamDecls arity 0))
+    emit e "entry:"
+    let cenv = loadCaptures e env captured 0
+    emitTailClauseTree
+      e
+      (envMergeL
+        (omInsert name ("%clos", LTClosure) cenv)
+        (implParamEnv arity 0))
+      (TailDefine lamName arity True RawWord)
+      arity
+      (clausePairs clauses)
+      site)
 
 -- Bind a run of local functions that refer to each other, in two passes: allocate
 -- every closure cell with zero capture words (`emitClosureAllocPatch`), which gives
@@ -2408,10 +2403,7 @@ emitRecLamDefine : Emit ->
   List String ->
   CExpr ->
   Unit
-emitRecLamDefine e env lamName f pats captured body =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitRecLamDefine e env lamName f pats captured body = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (closureParamDecls pats))
   emit e "entry:"
   let cenv = loadCaptures e env captured 0
@@ -2420,13 +2412,7 @@ emitRecLamDefine e env lamName f pats captured body =
     e
     (envMergeL (omInsert f ("%clos", LTClosure) cenv) penv)
     (TailDefine lamName (listLen pats) True RawWord)
-    body
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+    body)
 
 -- Emit a lifted lambda with a parameter that is not a variable.  Captures load from
 -- the closure word; the parameters are the synthetic scrutinee words
@@ -2440,10 +2426,7 @@ emitPatLamDefine : Emit ->
   List String ->
   CExpr ->
   Unit
-emitPatLamDefine e env lamName extra pats captured body =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitPatLamDefine e env lamName extra pats captured body = liftDefine e (_ =>
   let arity = listLen pats
   defineHeader
     e
@@ -2458,13 +2441,7 @@ emitPatLamDefine e env lamName extra pats captured body =
     (TailDefine lamName arity True RawWord)
     arity
     [(pats, body)]
-    noDeclLoc
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+    noDeclLoc)
 
 emitLiftedTransfer : Emit ->
   PackageCallbacks ->
@@ -2478,7 +2455,7 @@ emitLiftedTransfer e callbacks env lamName pats captured body =
   let raw = LN.llvmName (LN.LVmBridge lamName)
   let worker = generatedName e LN.GenLambda "package"
   let arity = lengthS pats
-  let args = wordNames "%arg" arity 0
+  let args = argNames arity
   let parameters = closureParamDecls pats
   let self = TailDefine lamName arity True RawWord
   let saved = (bufRef e).value
@@ -2559,10 +2536,7 @@ emitLamDefine : Emit ->
   List String ->
   CExpr ->
   Unit
-emitLamDefine e env lamName pats captured body =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitLamDefine e env lamName pats captured body = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (closureParamDecls pats))
   emit e "entry:"
   let cenv = loadCaptures e env captured 0
@@ -2571,13 +2545,7 @@ emitLamDefine e env lamName pats captured body =
     e
     (envMergeL cenv penv)
     (TailDefine lamName (listLen pats) True RawWord)
-    body
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+    body)
 
 -- gap-2 (GENERAL): a known extern of ANY family (str/num/io/char/file/hash/…)
 -- referenced as a FIRST-CLASS value (point-free alias `f = stringLength`, or
@@ -2603,22 +2571,13 @@ emitExternEtaClosure e name =
 -- regs — reuses the EXACT applied-form codegen, guaranteeing value/applied
 -- consistency across all families.
 emitExternEtaDefine : Emit -> String -> String -> Int -> Unit
-emitExternEtaDefine e lamName name arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitExternEtaDefine e lamName name arity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
   emit e "entry:"
   let argEnv = etaArgEnv arity 0
   let synArgs = etaArgVars arity 0
   let (r, _) = emitExternApplied noDeclLoc e argEnv name synArgs
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- #2074, VALUE position: a user-declared extern referenced as a first-class value
 -- (`f = myCFn`, or passed to a HOF).  Exactly the shape `emitExternEtaClosure`
@@ -2636,22 +2595,13 @@ emitFfiEtaClosure e name =
   emitConstClosure e lamName (ffiExternArity e name)
 
 emitFfiEtaDefine : Emit -> String -> String -> Int -> Unit
-emitFfiEtaDefine e lamName name arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitFfiEtaDefine e lamName name arity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
   emit e "entry:"
   let argEnv = etaArgEnv arity 0
   let synArgs = etaArgVars arity 0
   let (r, _) = emitFfiCall e argEnv name synArgs
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- a `match` lowered to a decision tree (CDecision).  Mirrors core_ir_eval's
 -- cevalDecision exactly, but emits an LLVM CFG instead of walking values: the
@@ -3329,30 +3279,7 @@ emitTrmcCtor : Emit ->
 emitTrmcCtor e _ "Some" _ _ _ _ _ _ =
   gapU e "a tail call under `Some`, which has no cell for it to fill"
 emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
-  let arity = lengthS leadFields + 1
-  let leadVals = emitArgs e env leadFields
-  let cell = freshReg e
-  emit
-    e
-    (rtLine
-      e
-      cell
-      "ptr"
-      "mdk_alloc_fields"
-      (i64Ops [intToString (8 * (arity + 1))]))
-  emit e "  store i64 \{intToString (cellTag e ctor)}, ptr \{cell}"
-  storeFields e cell leadVals 0
-  let cellw = freshReg e
-  emit e "  \{cellw} = ptrtoint ptr \{cell} to i64"
-  let d = freshReg e
-  emit e "  \{d} = load ptr, ptr \{destSlot}"
-  emit e "  store i64 \{cellw}, ptr \{d}"
-  let newdest = freshReg e
-  emit
-    e
-    "  \{newdest} = getelementptr i8, ptr \{cell}, i64 \{intToString (8 * (selfIdx + 1))}"
-  emit e "  store i64 0, ptr \{newdest}"
-  emit e "  store ptr \{newdest}, ptr \{destSlot}"
+  emitDestCell e destSlot (cellTag e ctor) (emitArgs e env leadFields) selfIdx
   let argOps = emitArgs e env args
   -- dict-carrying self-call: skip the loop-invariant leading dict slots (see
   -- emitTrmcTailCall); non-dict is |argOps| == |pslots| ⇒ drop 0.
@@ -3465,29 +3392,14 @@ emitGDispBase e env members ex destSlot exitL =
     gapU e "a group call is left inside the loop that replaces it"
   emitTrmcBase e env ex destSlot exitL
 
--- link one Cons cell per peeled head into the destination, in source order:
--- head value → alloc 24 → tag Cons → store head at +8 → link the cell word into
--- *dest → advance dest to THIS cell's tail slot (+16).  The tail word is stored
--- 0 until the next cell/base fills it — the Stage-1 GC-safety argument verbatim.
+-- Link a Cons cell for each peeled head into the destination, in source order.
 emitGDispCells : Emit -> OrdMap (String, LTy) -> List CExpr -> String -> Unit
 emitGDispCells e env xs0 destSlot = go xs0
   where
     go [] = ()
     go (h :: rest) =
       let hv = emitArgs e env [h]
-      let cell = freshReg e
-      emit e (rtLine e cell "ptr" "mdk_alloc_fields" (i64Ops ["24"]))
-      emit e "  store i64 \{intToString (cellTag e "Cons")}, ptr \{cell}"
-      storeFields e cell hv 0
-      let cellw = freshReg e
-      emit e "  \{cellw} = ptrtoint ptr \{cell} to i64"
-      let d = freshReg e
-      emit e "  \{d} = load ptr, ptr \{destSlot}"
-      emit e "  store i64 \{cellw}, ptr \{d}"
-      let newdest = freshReg e
-      emit e "  \{newdest} = getelementptr i8, ptr \{cell}, i64 16"
-      emit e "  store i64 0, ptr \{newdest}"
-      emit e "  store ptr \{newdest}, ptr \{destSlot}"
+      emitDestCell e destSlot (cellTag e "Cons") hv 1
       go rest
 
 -- a sanctioned tail edge: recompute the callee's dictionary words and args into

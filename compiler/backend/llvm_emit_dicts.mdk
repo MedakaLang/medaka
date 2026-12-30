@@ -2,8 +2,8 @@
 -- path from a dictionary to a super's.
 
 import backend.llvm_emit_apply.{emitIndirectMode, emitCallMode}
-import backend.llvm_emit_calls.{directCall, rtLine, i64Ops}
-import backend.llvm_emit_cells.{storeFields, loadTag, loadField}
+import backend.llvm_emit_calls.{directCall, i64Ops}
+import backend.llvm_emit_cells.{allocCell, loadTag, loadField}
 import backend.llvm_emit_literals.{allConstWords, emitConstCell}
 import backend.llvm_emit_sigs.{isKnownFn, fnRetTy}
 import backend.llvm_emit_slots.{dictNullTrap, slotWords}
@@ -13,7 +13,6 @@ import backend.llvm_emit_types.{LTy(..), isLocal}
 import backend.llvm_emit_vars.{lookupVarG}
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{LlvmSymbol(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Addr(..), Route(..)}
 import frontend.route.{routeMemo, RouteMemo, routeOnce}
 import ir.core_ir.{CExpr(..), CallMode(..), intNumKey}
@@ -171,23 +170,9 @@ loadSuperPath : Emit -> String -> List Int -> String
 loadSuperPath _ w [] = w
 loadSuperPath e w (i :: rest) = loadSuperPath e (loadField e w i) rest
 
--- allocate a boxed dict-witness cell `[ i64 headTag | i64 req_0 | … | i64 req_(n-1) ]`
--- via @mdk_alloc and return its pointer word (ptrtoint).  Mirrors emitCtorAlloc's
--- header+fields layout (header at offset 0, field i at 8*(i+1)) so loadField /
--- loadTag read it back without type info.  A one-word cell (no reqs) is the
--- uniform one-level dict.
+-- Allocate a dictionary cell: the instance's tag, then its words.
 emitDictCell : Emit -> Int -> List String -> String
-emitDictCell e headTag reqWords =
-  let n = lengthS reqWords
-  let p = freshReg e
-  emit
-    e
-    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
-  emit e "  store i64 \{intToString headTag}, ptr \{p}"
-  storeFields e p reqWords 0
-  let w = freshReg e
-  emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  w
+emitDictCell e headTag words = snd (allocCell e headTag words)
 
 -- emit (or reuse) a module-global constant dict cell; return its pointer-as-i64
 -- constant-expr. Layout byte-identical to emitDictCell's heap cell, so every

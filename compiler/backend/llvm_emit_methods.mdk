@@ -9,8 +9,8 @@ import backend.llvm_emit_calls.{
   wordProto, directCallWith, wordCall, rtLine, i64Ops
 }
 import backend.llvm_emit_closures.{
-  loadPapCaptures, wordNames, emitClosureAlloc, emitConstClosure, etaArgOps,
-  etaParamDecls, loadCaptures
+  loadPapCaptures, argNames, emitClosureAlloc, emitConstClosure, etaParamDecls,
+  loadCaptures
 }
 import backend.llvm_emit_dicts.{
   emitDictApp, emitLocalDictApp, dictWordsOf, dictWordOfRoute, dictOperand
@@ -23,10 +23,10 @@ import backend.llvm_emit_params.{tagToLTy}
 import backend.llvm_emit_shapes.{maxInt}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn}
 import backend.llvm_emit_slots.{slotFieldWord, slotOf, implRoutesForDefine}
-import backend.llvm_emit_state.{methodReturnsSelf, gapE, Emit, bufRef, lamsRef}
+import backend.llvm_emit_state.{methodReturnsSelf, gapE, Emit}
 import backend.llvm_emit_text.{
-  generatedName, withProgramScope, freshReg, beginDefine, endDefine, emit,
-  DefineSite(..), defineHeader, defineHeaderAs, closeDefine
+  generatedName, withProgramScope, freshReg, liftDefine, emit, DefineSite(..),
+  defineHeader, defineHeaderAs
 }
 import backend.llvm_emit_types.{LTy(..), isLocal, dedupS}
 import backend.llvm_symbol_names as LN
@@ -220,41 +220,34 @@ emitMethodValDefine : Emit ->
   Int ->
   List String ->
   Unit
-emitMethodValDefine e env lamName name iface siteArity route implRoutes methRoutes arity capNames =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
-  emit e "entry:"
-  let cenv = loadCaptures e env capNames 0
-  let synArgs = etaArgOps arity 0
-  let mode =
-    callModeFor
-      (definedArity
+emitMethodValDefine e env lamName name iface siteArity route implRoutes methRoutes arity capNames = liftDefine
+  e
+  (_ =>
+    defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
+    emit e "entry:"
+    let cenv = loadCaptures e env capNames 0
+    let synArgs = argNames arity
+    let mode =
+      callModeFor
+        (definedArity
+          e
+          (CMethod
+            name
+            (MethodEvidence iface siteArity route implRoutes methRoutes)))
+        arity
+    let (r, _) =
+      emitMethod
         e
-        (CMethod
-          name
-          (MethodEvidence iface siteArity route implRoutes methRoutes)))
-      arity
-  let (r, _) =
-    emitMethod
-      e
-      cenv
-      name
-      iface
-      siteArity
-      route
-      implRoutes
-      methRoutes
-      synArgs
-      mode
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+        cenv
+        name
+        iface
+        siteArity
+        route
+        implRoutes
+        methRoutes
+        synArgs
+        mode
+    emit e ("  ret i64 " ++ r))
 
 -- A constrained function used as a value (`filter myParity xs`): a closure that
 -- captures the dictionary words built here and whose body passes them, then its own
@@ -288,14 +281,11 @@ emitDictValue e env name routes =
 -- is the define's own parameter count less its dictionaries, so a wrapper is neither
 -- overcalled nor advertised at a larger signature arity.
 emitDictValDefine : Emit -> String -> String -> Int -> Int -> Unit
-emitDictValDefine e lamName name nDicts valArity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitDictValDefine e lamName name nDicts valArity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls valArity))
   emit e "entry:"
   let dictOps = loadPapCaptures e nDicts 0
-  let synArgs = dictOps ++ etaArgOps valArity 0
+  let synArgs = dictOps ++ argNames valArity
   let r = freshReg e
   let call =
     directCallWith
@@ -305,13 +295,7 @@ emitDictValDefine e lamName name nDicts valArity =
       "i64"
       (i64Ops synArgs)
   emit e "  \{r} = \{call}"
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- The leading dictionaries a static call to [ent] passes after its method-level
 -- ones.  A supplied method takes the instance's `requires` (#1648: no more than its
@@ -412,11 +396,8 @@ slotCallHelper e arity =
     sym
 
 emitSlotCallHelper : Emit -> String -> Int -> Unit
-emitSlotCallHelper e sym arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
-  let args = wordNames "%arg" (arity - 1) 0
+emitSlotCallHelper e sym arity = liftDefine e (_ =>
+  let args = argNames (arity - 1)
   defineHeaderAs
     e
     "define internal"
@@ -436,13 +417,7 @@ emitSlotCallHelper e sym arity =
   emit e "slotok:"
   let clos = loadFieldDyn e "%dict" "%field"
   let r = emitApplyAny e clos ("%dict" :: args)
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))
 
 -- Gap #50 (value position) — an interface METHOD name reaching emitVar as a bare
 -- first-class value (passed to a HOF, e.g. `apply2 max 3 8`).  At a value site the
@@ -463,18 +438,9 @@ emitMethodEtaClosure e name =
 -- the captureless method-eta forwarder `@mdk_etaN(i64 %clos, %arg…) { <inline
 -- arg-tag dispatch over %arg0..%arg(N-1)>; ret }` (mirror of emitExternEtaDefine).
 emitMethodEtaDefine : Emit -> String -> String -> Int -> Unit
-emitMethodEtaDefine e lamName name arity =
-  let saved = (bufRef e).value
-  bufRef e := []
-  let scope = beginDefine e
+emitMethodEtaDefine e lamName name arity = liftDefine e (_ =>
   defineHeader e LiftedDefine lamName (wordProto (etaParamDecls arity))
   emit e "entry:"
-  let synArgs = etaArgOps arity 0
+  let synArgs = argNames arity
   let (r, _) = emitMethodArgDispatch e name "" arity synArgs
-  emit e ("  ret i64 " ++ r)
-  closeDefine e
-  emit e ""
-  let lamLines = (bufRef e).value
-  lamsRef e := lamLines ++ (lamsRef e).value
-  endDefine e scope
-  bufRef e := saved
+  emit e ("  ret i64 " ++ r))

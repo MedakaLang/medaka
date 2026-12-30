@@ -50,22 +50,28 @@ emitCtorAlloc : Emit -> String -> List String -> (String, LTy)
 emitCtorAlloc _ "None" [] = (noneWord, LTCon)
 emitCtorAlloc e "Some" [x] = (emitSomeWord e x, LTCon)
 emitCtorAlloc e name [] = (intToString (cellTag e name * 2 + 1), LTCon)
-emitCtorAlloc e name fields =
-  let arity = lengthS fields
+emitCtorAlloc e name fields = (snd (allocCell e (cellTag e name) fields), LTCon)
+
+-- Allocate a cell: its header word, then its field words, which are already emitted.
+-- Returns the raw pointer, for a later store, and the word.
+export
+allocCell : Emit -> Int -> List String -> (String, String)
+allocCell e header fields = allocCellOf e header (lengthS fields) fields
+
+-- `allocCell` of a cell of [n] fields of which only the first are given.  The caller
+-- stores the rest: `@mdk_alloc_fields` leaves them unspecified.
+export
+allocCellOf : Emit -> Int -> Int -> List String -> (String, String)
+allocCellOf e header n fields =
   let p = freshReg e
   emit
     e
-    (rtLine
-      e
-      p
-      "ptr"
-      "mdk_alloc_fields"
-      (i64Ops [intToString (8 * (arity + 1))]))
-  emit e "  store i64 \{intToString (cellTag e name)}, ptr \{p}"
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
+  emit e "  store i64 \{intToString header}, ptr \{p}"
   storeFields e p fields 0
   let w = freshReg e
   emit e "  \{w} = ptrtoint ptr \{p} to i64"
-  (w, LTCon)
+  (p, w)
 
 -- An `Option` has no cell: its words are those `optionNoneWord` in
 -- backend/runtime_layout.mdk describes, which `mdk_some`/`mdk_none`

@@ -1,10 +1,11 @@
 -- The pieces of a destination-passing loop that both its header and its leaves name:
 -- parameter slots, block labels, and the spine of a grouped tail call.
 
+import backend.llvm_emit_cells.{allocCellOf}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
 import backend.llvm_emit_state.{Emit}
-import backend.llvm_emit_text.{emit}
-import backend.trmc_analysis.{dispSpineParts}
+import backend.llvm_emit_text.{freshReg, emit}
+import backend.trmc_analysis.{dispSpineParts, lengthS}
 import frontend.ast.{Addr(..), Route}
 import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
@@ -24,6 +25,24 @@ gDispFnArity e n =
     optionOr (0 - 1) (definedArity e (CVar n AGlobal))
   else
     0 - 1
+
+-- Write one cell of the list or constructor chain a loop builds: allocate it with its
+-- header [tag] and the fields before the self-call's, store it where the destination
+-- points, and make its own self-call field [selfIdx] the next destination.  That
+-- field is 0 until then, a word the collector does not follow.
+export
+emitDestCell : Emit -> String -> Int -> List String -> Int -> Unit
+emitDestCell e destSlot tag leadVals selfIdx =
+  let (cell, word) = allocCellOf e tag (lengthS leadVals + 1) leadVals
+  let d = freshReg e
+  emit e "  \{d} = load ptr, ptr \{destSlot}"
+  emit e "  store i64 \{word}, ptr \{d}"
+  let next = freshReg e
+  emit
+    e
+    "  \{next} = getelementptr i8, ptr \{cell}, i64 \{intToString (8 * (selfIdx + 1))}"
+  emit e "  store i64 0, ptr \{next}"
+  emit e "  store ptr \{next}, ptr \{destSlot}"
 
 -- store the recomputed arg operands back into the loop's mutable param slots.
 export
