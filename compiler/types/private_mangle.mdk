@@ -706,11 +706,6 @@ multiMapOf : List (String, a) -> OrdMap (List a)
 multiMapOf pairs =
   fold (m (k, v) => insertWith (++) k [v] m) omEmpty (reverseL pairs)
 
-lookupDefiner : String -> List (String, String) -> Option String
-lookupDefiner _ [] = None
-lookupDefiner k ((n, d) :: rest) =
-  if k == n then Some d else lookupDefiner k rest
-
 -- ── per-unit CONSTRUCTOR exports ──────────────────────────────────────────────
 -- (mid, [(typeName, definerMid, [ctorName])]) for the constructors the unit's
 -- surface offers an importer, its own and whatever its `export import`s carry.
@@ -873,7 +868,7 @@ ctorImportEntries _ ctorExportsPerUnit decls =
 coreCtorImportEntries : List (String, List (String, String, List String)) ->
   List (String, String)
 coreCtorImportEntries ctorExportsPerUnit =
-  match lookupCtorExports "core" ctorExportsPerUnit
+  match lookupAssoc "core" ctorExportsPerUnit
     Some entries => flatMap typeCtorEntries entries
     None => []
 
@@ -898,7 +893,7 @@ useCtorPathEntries ctorExportsPerUnit path =
   let mid = useModId path
   if mid == "core" then
     []
-  else match lookupCtorExports mid ctorExportsPerUnit
+  else match lookupAssoc mid ctorExportsPerUnit
     None => []
     Some typeEntries => match path
       UseGroup _ members => flatMap (ctorMemberEntry typeEntries) members
@@ -978,13 +973,6 @@ identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]
-
-lookupCtorExports : String ->
-  List (String, List (String, String, List String)) ->
-  Option (List (String, String, List String))
-lookupCtorExports _ [] = None
-lookupCtorExports k ((m, es) :: rest) =
-  if k == m then Some es else lookupCtorExports k rest
 
 -- Locals and imported functions and externs precede the implicit prelude.
 -- Imported constructors are fallbacks. The entry keeps its bare
@@ -1158,7 +1146,7 @@ withImplicitNames implicit entries =
 -- core's bindings as implicit-prelude entries (`name → core__name`).
 coreImportEntries : List (String, List (String, String)) ->
   List (String, String)
-coreImportEntries exportsPerUnit = match lookupExports "core" exportsPerUnit
+coreImportEntries exportsPerUnit = match lookupAssoc "core" exportsPerUnit
   Some names => flatMap coreEntry names
   None => []
 
@@ -1195,7 +1183,7 @@ usePathEntries exportsPerUnit path =
   let mid = useModId path
   if mid == "core" then
     corePathEntries exportsPerUnit path
-  else match lookupExports mid exportsPerUnit
+  else match lookupAssoc mid exportsPerUnit
     None => []
     Some exports => match path
       UseGroup _ members => flatMap (memberEntry exports) members
@@ -1215,7 +1203,7 @@ usePathEntries exportsPerUnit path =
 corePathEntries : List (String, List (String, String)) ->
   UsePath ->
   List (String, String)
-corePathEntries exportsPerUnit path = match lookupExports "core" exportsPerUnit
+corePathEntries exportsPerUnit path = match lookupAssoc "core" exportsPerUnit
   None => []
   Some exports => match path
     UseAlias _ a => flatMap (aliasEntryPair a) exports
@@ -1241,7 +1229,7 @@ originEntryAs : List (String, String) ->
   String ->
   String ->
   List (String, String)
-originEntryAs exports origin local = match lookupDefiner origin exports
+originEntryAs exports origin local = match lookupAssoc origin exports
   Some definer => [(local, mangledName definer origin)]
   None => []
 
@@ -1261,13 +1249,6 @@ lastOfPM : List String -> String
 lastOfPM [] = ""
 lastOfPM [x] = x
 lastOfPM (_ :: rest) = lastOfPM rest
-
-lookupExports : String ->
-  List (String, List (String, String)) ->
-  Option (List (String, String))
-lookupExports _ [] = None
-lookupExports k ((m, ns) :: rest) =
-  if k == m then Some ns else lookupExports k rest
 
 -- ── collision-name detection (RETAINED — kept available, no longer the trigger) ──
 -- all top-level FUNCTION names defined in a unit (DFunDef + DLetGroup binders),
@@ -1516,16 +1497,8 @@ propParamNamesPM ps = map propParamNamePM ps
 propParamNamePM : PropParam -> String
 propParamNamePM (PropParam n _ _ _) = n
 
--- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
--- scanned by `contains` — see typecheck.mdk's `boundInsert`/`boundOfList`, which
--- this mirrors exactly (a private copy, per this file's own PM-suffix naming
--- convention for its scope helpers).
-boundInsertPM : List String -> OrdMap Unit -> OrdMap Unit
-boundInsertPM [] b = b
-boundInsertPM (n :: rest) b = boundInsertPM rest (omInsert n () b)
-
 boundOfListPM : List String -> OrdMap Unit
-boundOfListPM ns = boundInsertPM ns omEmpty
+boundOfListPM ns = omFromNames ns omEmpty
 
 -- ── the scope-threaded reference rewrite ──────────────────────────────────────
 -- `bound` holds source names. Bound occurrences follow the local rename;
@@ -1564,13 +1537,13 @@ renameScoped rm bound (EVarAt n addr)
 renameScoped rm bound (ELam ps body) =
   ELam
     (renamePatsPM rm ps)
-    (renameScoped rm (boundInsertPM (patVarsListPM ps) bound) body)
+    (renameScoped rm (omFromNames (patVarsListPM ps) bound) body)
 renameScoped rm bound (ELet m r p e1 e2) =
-  let after = boundInsertPM (patBoundNames p) bound
+  let after = omFromNames (patBoundNames p) bound
   let b1 = if r then after else bound
   ELet m r (renamePat rm p) (renameScoped rm b1 e1) (renameScoped rm after e2)
 renameScoped rm bound (ELetGroup binds e2) =
-  let bnd = boundInsertPM (letBindNamesPM binds) bound
+  let bnd = omFromNames (letBindNamesPM binds) bound
   ELetGroup (map (renameLetBind rm bnd) binds) (renameScoped rm bnd e2)
 renameScoped rm bound (EMatch e0 arms) =
   EMatch (renameScoped rm bound e0) (map (renameArm rm bound) arms)
@@ -1694,11 +1667,11 @@ renameFunClause : RenamePlan -> OrdMap Unit -> FunClause -> FunClause
 renameFunClause rm bound (FunClause ps body) =
   FunClause
     (renamePatsPM rm ps)
-    (renameScoped rm (boundInsertPM (patVarsListPM ps) bound) body)
+    (renameScoped rm (omFromNames (patVarsListPM ps) bound) body)
 
 renameArm : RenamePlan -> OrdMap Unit -> Arm -> Arm
 renameArm rm bound (Arm p gs body) =
-  let b0 = boundInsertPM (patBoundNames p) bound
+  let b0 = omFromNames (patBoundNames p) bound
   let (gs2, bnd) = renameGuards rm b0 gs
   Arm (renamePat rm p) gs2 (renameScoped rm bnd body)
 
@@ -1718,8 +1691,7 @@ renameGuards rm bound ((GBool e) :: rest) =
   (GBool e2 :: rest2, bnd)
 renameGuards rm bound ((GBind p e) :: rest) =
   let e2 = renameScoped rm bound e
-  let (rest2, bnd) =
-    renameGuards rm (boundInsertPM (patBoundNames p) bound) rest
+  let (rest2, bnd) = renameGuards rm (omFromNames (patBoundNames p) bound) rest
   (GBind (renamePat rm p) e2 :: rest2, bnd)
 
 renameStmts : RenamePlan -> OrdMap Unit -> List DoStmt -> List DoStmt
@@ -1728,9 +1700,9 @@ renameStmts rm bound ((DoExpr e) :: rest) =
   DoExpr (renameScoped rm bound e) :: renameStmts rm bound rest
 renameStmts rm bound ((DoBind p e) :: rest) =
   DoBind (renamePat rm p) (renameScoped rm bound e)
-    :: renameStmts rm (boundInsertPM (patBoundNames p) bound) rest
+    :: renameStmts rm (omFromNames (patBoundNames p) bound) rest
 renameStmts rm bound ((DoLet m r p e site) :: rest) =
-  let after = boundInsertPM (patBoundNames p) bound
+  let after = omFromNames (patBoundNames p) bound
   let b1 = if r then after else bound
   DoLet m r (renamePat rm p) (renameScoped rm b1 e) site
     :: renameStmts rm after rest

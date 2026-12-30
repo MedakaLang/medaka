@@ -248,10 +248,12 @@ openHead ops pol applied h args (Walk atoms open done) =
       (Walk atoms open (M.insert key () done))
 
 authorityArgs : List Mono -> List String
-authorityArgs [] = []
-authorityArgs (a :: rest) = match normalize a
-  TAuth q => ppMono (TAuth q) :: authorityArgs rest
-  _ => authorityArgs rest
+authorityArgs args =
+  filterMap
+    (a => match normalize a
+      TAuth q => Some (ppMono (TAuth q))
+      _ => None)
+    args
 
 varianceAt : List Variance -> Int -> Variance
 varianceAt [] _ = VInv

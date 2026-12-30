@@ -96,7 +96,7 @@ import support.ordmap.{
   omInsert,
   omLookup,
 }
-import support.util.{anyList, filterList, isEmptyL, listLen, reverseL}
+import support.util.{anyList, filterList, isEmptyL, listLen, reverseL, allList}
 import list.{
   reverse,
 }
@@ -179,10 +179,8 @@ methodReturnProbeRequest mctx row =
     (Some (freshEvId mctx ()))
 
 allMethodParamsMentioned : List String -> Ty -> Bool
-allMethodParamsMentioned [] _ = True
-allMethodParamsMentioned (param :: rest) ty =
-  argMentions [param] (stripTyConstraints ty)
-    && allMethodParamsMentioned rest ty
+allMethodParamsMentioned params ty =
+  allList (param => argMentions [param] (stripTyConstraints ty)) params
 
 methodReturnSelectedIdentity : MethodReturnResolution -> Int
 methodReturnSelectedIdentity resolution = match resolution.mrrOutcome

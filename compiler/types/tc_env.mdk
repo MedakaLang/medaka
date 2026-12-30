@@ -166,11 +166,14 @@ export
 aliasUniverseAt : Int ->
   List (TabKey, AliasDecl) ->
   List (TabKey, (List String, Ty))
-aliasUniverseAt _ [] = []
-aliasUniverseAt cur ((key, ad) :: rest)
-  | aliasVisibleTo cur ad =
-    (key, (ad.adParams, ad.adRhs)) :: aliasUniverseAt cur rest
-  | otherwise = aliasUniverseAt cur rest
+aliasUniverseAt cur entries =
+  filterMap
+    ((key, ad) =>
+      if aliasVisibleTo cur ad then
+        Some (key, (ad.adParams, ad.adRhs))
+      else
+        None)
+    entries
 
 aliasVisibleTo : Int -> AliasDecl -> Bool
 aliasVisibleTo cur ad = declEnvVisibleAt cur ad.adOrd && ad.adOrd /= cur
@@ -181,10 +184,11 @@ aliasVisibleTo cur ad = declEnvVisibleAt cur ad.adOrd && ad.adOrd /= cur
 -- second registry.
 export
 aliasOwnAt : Int -> List (TabKey, AliasDecl) -> List (TabKey, (List String, Ty))
-aliasOwnAt _ [] = []
-aliasOwnAt cur ((key, ad) :: rest)
-  | ad.adOrd == cur = (key, (ad.adParams, ad.adRhs)) :: aliasOwnAt cur rest
-  | otherwise = aliasOwnAt cur rest
+aliasOwnAt cur entries =
+  filterMap
+    ((key, ad) =>
+      if ad.adOrd == cur then Some (key, (ad.adParams, ad.adRhs)) else None)
+    entries
 
 -- The graph's interface-row index (`meIfaceExports`); `omEmpty` before a driver
 -- built `DeclEnvs`, which `nameableIfaceMethodSet` and its peers read as "no index".
@@ -363,8 +367,7 @@ declEnvSiblingSees cur m =
 -- equality is what makes replacing their inline concats byte-identical.
 export
 declEnvDeclsOf : List DeclEnvModule -> List Decl
-declEnvDeclsOf [] = []
-declEnvDeclsOf (m :: rest) = m.demDecls ++ declEnvDeclsOf rest
+declEnvDeclsOf modules = flatMap (m => m.demDecls) modules
 
 -- the ordinal filter for the **NAME/DECLARATION** axis: the alias table, the ctor
 -- overlay pool, the field-owner multimap and the data param-kind table (plus
@@ -504,12 +507,7 @@ declEnvReachFrom _ [] seen = seen
 declEnvReachFrom edges (mid :: rest) seen =
   let fresh =
     filterList (d => not (omHasKey d seen)) (declEnvDirectImports edges mid)
-  declEnvReachFrom edges (fresh ++ rest) (declEnvMarkReached fresh seen)
-
-declEnvMarkReached : List String -> OrdMap Unit -> OrdMap Unit
-declEnvMarkReached [] seen = seen
-declEnvMarkReached (d :: rest) seen =
-  declEnvMarkReached rest (omInsert d () seen)
+  declEnvReachFrom edges (fresh ++ rest) (omFromNames fresh seen)
 
 -- Whether module [from] reaches module [to] in [reach], the `deReach` table: itself,
 -- the prelude or a transitive import.  A module with no row reaches nothing.
@@ -1121,9 +1119,7 @@ ieScopedFor : String -> DeclEnvs -> ImplEnv -> ImplEnv
 ieScopedFor mid envs env = ImplEnv { env | ieScope = ieScopeFor mid envs }
 
 ieInsertRowKeys : List TabKey -> ImplRow -> ImplEnv -> ImplEnv
-ieInsertRowKeys [] _ env = env
-ieInsertRowKeys (ifk :: rest) r env =
-  ieInsertRowKeys rest r (ieInsertRowAt ifk r env)
+ieInsertRowKeys keys r env = fold (acc ifk => ieInsertRowAt ifk r acc) env keys
 
 ieInsertRowAt : TabKey -> ImplRow -> ImplEnv -> ImplEnv
 ieInsertRowAt ifk (r@(ImplRow _ _ _ tys _ _ _)) env = match univReceiverTag tys
@@ -1390,8 +1386,7 @@ ceMethodOf : List (String, List Kind) ->
 ceMethodOf scope (IfaceMethod n ty _ _) = (n, ty, scope)
 
 ceAddRows : List CeRow -> ClassEnv -> ClassEnv
-ceAddRows [] env = env
-ceAddRows (r :: rest) env = ceAddRows rest (ceInsertRow r env)
+ceAddRows rows env = fold (acc r => ceInsertRow r acc) env rows
 
 ceInsertRow : CeRow -> ClassEnv -> ClassEnv
 ceInsertRow r env = ClassEnv { env |
@@ -1661,10 +1656,7 @@ methodRowsOfIface ord iface key typarams scope xs0 acc0 = go xs0 acc0
 
 export
 methodRowById : Ident -> List MethodRow -> Option MethodRow
-methodRowById _ [] = None
-methodRowById ident (r :: rest)
-  | r.mrIdent == ident = Some r
-  | otherwise = methodRowById ident rest
+methodRowById ident rows = find (r => r.mrIdent == ident) rows
 
 -- The witness predicates (`anyUsePathBinds` and below) take a declaration as an
 -- `(Ident, MethodEntry)` pair.
@@ -1818,10 +1810,9 @@ bindingWithStandalone binding source = EnvBinding {
 
 export
 extendTermBindings : TcEnv -> List (String, Scheme) -> TcEnv
-extendTermBindings env [] = env
-extendTermBindings env ((name, scheme) :: rest) =
-  extendTermBindings
-    (extendBindings env [
+extendTermBindings env bindings =
+  fold
+    (acc (name, scheme) => extendBindings acc [
       (
         name,
         bindingWithStandalone
@@ -1829,7 +1820,8 @@ extendTermBindings env ((name, scheme) :: rest) =
           (ordinaryValueScheme scheme),
       ),
     ])
-    rest
+    env
+    bindings
 
 -- #837 incr2: like extendVar/extendVars, but FLAG the introduced names local.
 -- Route every genuine body-local binder (let/where/lambda/pattern/prop/do
@@ -1856,9 +1848,7 @@ extendLocalLet env n s rhs = extendLocalAs (ALet rhs) env n s
 
 export
 extendLocalVars : TcEnv -> List (String, Scheme) -> TcEnv
-extendLocalVars env [] = env
-extendLocalVars env ((n, s) :: rest) =
-  extendLocalVars (extendLocalVar env n s) rest
+extendLocalVars env vars = fold (acc (n, s) => extendLocalVar acc n s) env vars
 
 -- [n], bound in [env] by the as-pattern binder of [built], holds a value the
 -- constructor of [built] built.
@@ -2820,9 +2810,7 @@ methodArgs _ = []
 
 export
 anyArgMentions : List String -> List Ty -> Bool
-anyArgMentions _ [] = False
-anyArgMentions typarams (ty :: rest) =
-  argMentions typarams ty || anyArgMentions typarams rest
+anyArgMentions typarams tys = anyList (ty => argMentions typarams ty) tys
 
 -- the dispatch var of a method-level slot: its first tyvar that is not an
 -- interface param, else its first tyvar.  Empty for a constraint over no tyvar.
@@ -3291,9 +3279,7 @@ sameIfaceDecl a b = tabKeyEq (oblIfaceKey a) (oblIfaceKey b)
 -- Compatibility projection for the existing term environment and scheme output.
 export
 legacyMethodSchemes : List MethodSchemeRow -> List (String, Scheme)
-legacyMethodSchemes [] = []
-legacyMethodSchemes (row :: rest) =
-  (row.msrName, row.msrScheme) :: legacyMethodSchemes rest
+legacyMethodSchemes rows = map (row => (row.msrName, row.msrScheme)) rows
 
 -- The method-context table's key: the declaring interface's identity and the
 -- method's declared name, rendered through the method-row registry's own key.

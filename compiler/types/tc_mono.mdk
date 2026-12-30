@@ -131,9 +131,12 @@ cellIdSet : List (Ref Effvar) -> Map Int Unit
 cellIdSet cells = cellIdSetGo cells Map.empty
 
 cellIdSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
-cellIdSetGo [] ids = ids
-cellIdSetGo (cell :: cells) ids =
-  cellIdSetGo cells (IdMap.insert (effvarId cell) () ids)
+cellIdSetGo cells ids =
+  fold (acc cell => IdMap.insert (effvarId cell) () acc) ids cells
+
+export
+idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
+idSetInsertAll ids set = fold (acc i => IdMap.insert i () acc) set ids
 
 export
 containsI : Int -> List Int -> Bool
@@ -149,8 +152,7 @@ hasDupI (x :: xs) = containsI x xs || hasDupI xs
 -- any member of [xs] present in [ys] (tiny per-method var lists)
 export
 anyContainsI : List Int -> List Int -> Bool
-anyContainsI [] _ = False
-anyContainsI (x :: xs) ys = containsI x ys || anyContainsI xs ys
+anyContainsI xs ys = anyList (x => containsI x ys) xs
 
 -- resolve an absorbing tail CELL to its live effvar id (post-unify the cell has ELinked
 -- into a shared tail); -1 for a cell that resolved to a CLOSED row (no live tail).  Same
@@ -498,8 +500,7 @@ recordAuthCells _ result fields =
 
 export
 applyParams : Mono -> List Mono -> Mono
-applyParams head [] = head
-applyParams head (p :: ps) = applyParams (TApp head p) ps
+applyParams head params = fold (acc p => TApp acc p) head params
 
 -- The constructors at the heads of the two spines are different ones:
 -- `Option (List Int)` against `List Int`, a pair against a triple (a tuple's
@@ -647,10 +648,12 @@ atomAtTop (atom@(Atom label auth)) = match authVars auth
 -- (concrete-grounded entries are skipped — only same-TVar collapses are an error)
 export
 sigTvarIds : List Mono -> List Int
-sigTvarIds [] = []
-sigTvarIds (m :: rest) = match normalize m
-  TVar cell => tyvarId cell :: sigTvarIds rest
-  _ => sigTvarIds rest
+sigTvarIds monos =
+  filterMap
+    (m => match normalize m
+      TVar cell => Some (tyvarId cell)
+      _ => None)
+    monos
 
 -- the scheme-quantified ids an argument defers on: the id itself for a BARE tyvar, and
 -- since #1937 every scheme-bound tyvar LEAF of a STRUCTURED one (`Wrap a` ⇒ `a`), in
@@ -837,16 +840,6 @@ substMember esub m = match !m
   EUnbound id _ => optionOr m (lookupAssocI id esub)
   _ => m
 
--- `support/util`'s `anyList` takes a PURE predicate, so it cannot carry the
--- path-compressing (hence effectful) mono predicates below — `numUnimplementableHead`,
--- `headTyconMono`, … all normalize.  Same short-circuiting `||` fold, one
--- effect row wider.  (Medaka has no effect-polymorphic HOFs, so this must be a
--- second definition rather than a reuse of `anyList`.)
-export
-anyListM : (a -> Bool) -> List a -> Bool
-anyListM _ [] = False
-anyListM p (x :: xs) = p x || anyListM p xs
-
 -- #1576: the structural node count of a monotype.  Its only consumer is the shrinking
 -- test of the `requires` walk measure (`reqWalkEnter`) — it is a termination signal, not
 -- a semantic one, so nothing here needs to agree with any other notion of type size.
@@ -870,8 +863,7 @@ monoSize m = match normalize m
 -- the shrinking test compares is the vector's, not arg 0's.
 export
 monoSizes : List Mono -> Int
-monoSizes [] = 0
-monoSizes (m :: rest) = monoSize m + monoSizes rest
+monoSizes monos = fold (n m => n + monoSize m) 0 monos
 
 -- Where the counters that number variables stand now.
 export
@@ -1508,10 +1500,7 @@ cohCommonInstance xs ys =
 
 export
 cohOverlapGo : Ref (List (Int, Mono)) -> List (Mono, Mono) -> Bool
-cohOverlapGo _ [] = True
-cohOverlapGo subst ((a, b) :: rest)
-  | cohGo subst a b = cohOverlapGo subst rest
-  | otherwise = False
+cohOverlapGo subst pairs = allList ((a, b) => cohGo subst a b) pairs
 
 -- resolve a mono through the wildcard subst (chasing bound vars)
 cohResolve : Ref (List (Int, Mono)) -> Mono -> Mono
@@ -1952,9 +1941,8 @@ export
 mergeSubstPreferConcrete : List (String, Mono) ->
   List (String, Mono) ->
   List (String, Mono)
-mergeSubstPreferConcrete acc [] = acc
-mergeSubstPreferConcrete acc ((k, v) :: rest) =
-  mergeSubstPreferConcrete (mergeOne acc k v) rest
+mergeSubstPreferConcrete acc entries =
+  fold (merged (k, v) => mergeOne merged k v) acc entries
 
 mergeOne : List (String, Mono) -> String -> Mono -> List (String, Mono)
 mergeOne xs0 k v = go xs0
@@ -2152,11 +2140,7 @@ headTyconNameMono t = match headMonoNode t
 -- `Mono.TTuple` constructor is needed.  (Surface `Ty.TyTuple` is unchanged.)
 export
 tupleMono : List Mono -> Mono
-tupleMono ts = tupleSpineOf (tconTupleHead (listLen ts)) ts
-
-tupleSpineOf : Mono -> List Mono -> Mono
-tupleSpineOf acc [] = acc
-tupleSpineOf acc (t :: rest) = tupleSpineOf (TApp acc t) rest
+tupleMono ts = applyParams (tconTupleHead (listLen ts)) ts
 
 -- [m] with every variable the scratch substitution binds replaced, deeply.
 export
@@ -2240,8 +2224,7 @@ stripTyConstraints t = t
 -- the selected impl's `requires` are walked by `checkNestedReqs`.
 export
 allConcreteHeads : List Mono -> Bool
-allConcreteHeads [] = True
-allConcreteHeads (m :: rest) = hasHeadTycon m && allConcreteHeads rest
+allConcreteHeads monos = allList hasHeadTycon monos
 
 -- every row cell's id reachable in a head type — `impl I (Async e)` carries
 -- its `e` as a `TEff` argument of the head application.
@@ -2411,7 +2394,7 @@ monoHeadIsDecl m = match headTyconMono m
 -- (`goalAnsweredBy`), not by this.
 export
 anyConcreteHead : List Mono -> Bool
-anyConcreteHead args = anyListM hasHeadTycon args
+anyConcreteHead args = anyList hasHeadTycon args
 
 export
 schemeIds : Scheme -> List Int
@@ -2435,17 +2418,6 @@ unrigidSig sigCells t = match normalize t
   TFun a eff b => TFun (unrigidSig sigCells a) eff (unrigidSig sigCells b)
   TQual a q => TQual (unrigidSig sigCells a) q
   other@(TVar _ | TCon _ _ | TEff _ | TAuth _) => other
-
--- the ids of [monos] that are still ABSTRACT type variables, in order.  The filter
--- `declaredPredicateSlots` keeps a slot by, factored so that the slot's existence and
--- its argument vector are decided by one test (a disagreement desynchronizes a
--- slot's `psBoundIds` from its `psArgs` in `funPredicateSlotsRef`).
-export
-abstractSlotIds : List Mono -> List Int
-abstractSlotIds [] = []
-abstractSlotIds (mono :: rest) = match normalize mono
-  TVar cell => tyvarId cell :: abstractSlotIds rest
-  _ => abstractSlotIds rest
 
 -- #1937: a STRUCTURED argument whose free ids are ALL scheme-bound now carries too.
 -- The clause this replaces required a structured argument to be GROUND, because

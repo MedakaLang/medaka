@@ -584,9 +584,11 @@ fieldNameOf (Field fn _) = fn
 declEnvOwnerModules : List DeclEnvModule ->
   OrdMap (List String) ->
   OrdMap (List String)
-declEnvOwnerModules [] acc = acc
-declEnvOwnerModules (m :: rest) acc =
-  declEnvOwnerModules rest (declEnvDeclOwnerModules m.demId m.demDecls acc)
+declEnvOwnerModules modules acc =
+  fold
+    (owners m => declEnvDeclOwnerModules m.demId m.demDecls owners)
+    acc
+    modules
 
 declEnvDeclOwnerModules : String ->
   List Decl ->
@@ -685,15 +687,13 @@ dataEnvFinish env = DataEnv { env |
 }
 
 dataEnvFromRowsGo : List DeclEnvModule -> DataEnv -> DataEnv
-dataEnvFromRowsGo [] acc = acc
-dataEnvFromRowsGo (m :: rest) acc =
-  dataEnvFromRowsGo rest (dataEnvFromDeclsGo m.demOrd m.demDecls acc)
+dataEnvFromRowsGo modules acc =
+  fold (env m => dataEnvFromDeclsGo m.demOrd m.demDecls env) acc modules
 
 export
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
-dataEnvFromDeclsGo _ [] acc = acc
-dataEnvFromDeclsGo ord (d :: rest) acc =
-  dataEnvFromDeclsGo ord rest (dataEnvAddDecl ord d acc)
+dataEnvFromDeclsGo ord decls acc =
+  fold (env d => dataEnvAddDecl ord d env) acc decls
 
 -- One decl into the index, an attributed one as the declaration it wraps.
 dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
@@ -1573,9 +1573,11 @@ addFieldOwners : String ->
   List String ->
   OrdMap (List String) ->
   OrdMap (List String)
-addFieldOwners _ [] m = m
-addFieldOwners key (fn :: rest) m =
-  addFieldOwners key rest (omInsert fn (key :: optionOr [] (omLookup fn m)) m)
+addFieldOwners key fields m =
+  fold
+    (owners fn => omInsert fn (key :: optionOr [] (omLookup fn owners)) owners)
+    m
+    fields
 
 -- DECLARATION MINT (#1110).  This head Mono becomes every constructor's scheme
 -- RETURN type, so it is the head `headTyconMono` reads at every dispatch goal —
@@ -2147,9 +2149,8 @@ vecOblAt iface args = VecObl {
 methodInterfacePredicateTemplate : List String ->
   List (String, Mono) ->
   List (Option Mono)
-methodInterfacePredicateTemplate [] _ = []
-methodInterfacePredicateTemplate (param :: rest) tvs =
-  lookupAssoc param tvs :: methodInterfacePredicateTemplate rest tvs
+methodInterfacePredicateTemplate params tvs =
+  map (param => lookupAssoc param tvs) params
 
 -- ── #259 / DICT §8 I7 (literals): the numeric literal's anchor ──────────────────
 --
@@ -2468,10 +2469,7 @@ instantiateSigTracked outer ty = atSignature outer ty (mctx =>
 
 export
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
-constraintNameMonos [] _ = []
-constraintNameMonos (n :: rest) tvMap = match lookupAssoc n tvMap
-  Some mono => mono :: constraintNameMonos rest tvMap
-  None => constraintNameMonos rest tvMap
+constraintNameMonos names tvMap = filterMap (n => lookupAssoc n tvMap) names
 
 -- #154 PR-A: grow the persistent DATA-universe by [pubDecls] (THIS module's public data).
 -- `registerData` / `registerVariants` hardcode the working table refs, so grow by
@@ -2642,9 +2640,8 @@ withSiblingOrd siblings rows =
     rows
 
 declEnvOrdIndex : OrdMap Int -> List DeclEnvModule -> OrdMap Int
-declEnvOrdIndex acc [] = acc
-declEnvOrdIndex acc (m :: rest) =
-  declEnvOrdIndex (omInsert m.demId m.demOrd acc) rest
+declEnvOrdIndex acc modules =
+  fold (index m => omInsert m.demId m.demOrd index) acc modules
 
 -- The visibility rows share a dependency’s transitive import set wherever
 -- possible. Each row also includes its reader and the implicit prelude.
@@ -2713,19 +2710,19 @@ declEnvReachGo : OrdMap (List String) ->
   List DeclEnvModule ->
   OrdMap (OrdMap Unit) ->
   OrdMap (OrdMap Unit)
-declEnvReachGo _ [] acc = acc
-declEnvReachGo edges (m :: rest) acc =
-  declEnvReachGo
-    edges
-    rest
-    (omInsert
-      m.demId
-      (declEnvImportClosure
-        edges
-        acc
+declEnvReachGo edges modules acc =
+  fold
+    (reach m =>
+      omInsert
         m.demId
-        (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
-      acc)
+        (declEnvImportClosure
+          edges
+          reach
+          m.demId
+          (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
+        reach)
+    acc
+    modules
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --

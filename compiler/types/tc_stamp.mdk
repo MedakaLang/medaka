@@ -132,10 +132,7 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
 -- overwrite a route another pass already set (a comparison op has a different
 -- node/ref; an arithmetic route starts RNone).
 resolveArithSites : List (Ref Route, Mono) -> Unit
-resolveArithSites [] = ()
-resolveArithSites ((dref, m) :: rest) =
-  resolveArithSite dref m
-  resolveArithSites rest
+resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 
 -- EBinOp and EUnOp share ONE dict-route resolution family
 -- (resolveOpSites/resolveOpSite/stampOpRouteVal), selected by an `isBinop`
@@ -180,15 +177,15 @@ resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc
 --     RNone (route never filled, e.g. unreachable position) falls to Int below.
 -- Reads numlitRefs (populated by inferNumLit during THIS run/module's inference).
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
-setNumlitFloatsGo [] = ()
-setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
-  match normalize var
-    TCon "Float" _ =>
-      fref := Some (intToFloat n)
-      dref := RNone
-    TCon "Int" _ => dref := RNone
-    _ => ()
-  setNumlitFloatsGo rest
+setNumlitFloatsGo literals =
+  each
+    ((var, fref, n, dref) => match normalize var
+      TCon "Float" _ =>
+        fref := Some (intToFloat n)
+        dref := RNone
+      TCon "Int" _ => dref := RNone
+      _ => ())
+    literals
 
 -- The verdict on the goals boundaries held for live roots, at the drain: every module has
 -- closed, so nothing is left to ground them, and each is judged as its boundary would have

@@ -102,7 +102,7 @@ import types.tc_mono.{
   dedupI, groupArgUnboundIds, monoScheme, monoUnboundIds, monoVarCells,
   schemeMono, tconBuiltin, testExpectation, tyvarId, unquantifiedAuthIds,
   unquantifiedRowIds, effectCells, substMono, schemeIds, effectRoots, authIdsIn,
-  loneAuthIds
+  loneAuthIds, idSetInsertAll
 }
 import support.util.{
   allList,
@@ -170,10 +170,10 @@ import types.tc_solve_check.{
   callOblsWindow, checkCallObligationsU, checkWrittenContext,
   defaultLiveNumRoots, gateRefutesSigned, declaredPredicateSlots,
   withKnownSupers, finalizeNumBoundary, numGoalsByVar, funSlotTableAfterPass,
-  idSetOf, numConstrainedIds, registerConstraintRegs,
-  registerInferredConstraints, rejectUndeterminedVectors, rejectUnsuppliedCalls,
-  rejectWithheldAmbiguity, setModulePredicateSlots, settleWrittenGoals,
-  tiedSurvivors, undeterminedVectorVerdict
+  numConstrainedIds, registerConstraintRegs, registerInferredConstraints,
+  rejectUndeterminedVectors, rejectUnsuppliedCalls, rejectWithheldAmbiguity,
+  setModulePredicateSlots, settleWrittenGoals, tiedSurvivors,
+  undeterminedVectorVerdict
 }
 import types.tc_global.{
   calleeNumObls, checkCoherence, checkGradedImplHeads, checkImplCompletenessMap,
@@ -1376,7 +1376,7 @@ settleLiveGoals mctx _ =
 -- The variables the types of the module's closed members leave open (`liveVarIdsOf`).
 liveIdSet : ModuleCtx -> Map Int Unit
 liveIdSet mctx =
-  idSetOf
+  idSetInsertAll
     (flatMap (liveVarIdsOf mctx) mctx.mcCells.liveMembersRef.value.lmMonos)
     Map.empty
 
@@ -1435,7 +1435,7 @@ liveNumsOf mctx liveIds =
   let byVar = numGoalsByVar goals
   LiveNums {
     lnRoots = filterMap (i => map fst (IdMap.get i byVar)) ids,
-    lnIds = idSetOf ids Map.empty,
+    lnIds = idSetInsertAll ids Map.empty,
     lnGoals = goals,
   }
 
@@ -1452,7 +1452,7 @@ recordLiveRoots mctx heldWritten =
   let members = mctx.mcCells.liveMembersRef.value.lmMonos
   let liveIds = dedupI (flatMap (liveVarIdsOf mctx) members)
   if isNonEmptyL liveIds then
-    let nums = liveNumsOf mctx (idSetOf liveIds Map.empty)
+    let nums = liveNumsOf mctx (idSetInsertAll liveIds Map.empty)
     let memberVars =
       IdMap.fromList
         (map (c => (tyvarId c, TVar c)) (flatMap monoVarCells members))
@@ -1649,17 +1649,13 @@ sigsOf ((DTypeSig _ n ty _) :: rest) = (n, ty) :: sigsOf rest
 sigsOf ((DAttrib _ d) :: rest) = sigsOf (d :: rest)
 sigsOf (_ :: rest) = sigsOf rest
 
-sigNamesToSet : List (String, Ty) -> OrdMap Unit -> OrdMap Unit
-sigNamesToSet [] m = m
-sigNamesToSet ((n, _) :: rest) m = sigNamesToSet rest (omInsert n () m)
-
 processTopGroups : TcEnv ->
   List (String, Ty) ->
   List (String, (List Pat, Expr)) ->
   List String ->
   (List (String, Scheme), OrdMap (List (List Pat, Expr)))
 processTopGroups env sigs defs names =
-  env.teDyn.dcModule.mcCells.sigNameSetRef := sigNamesToSet sigs omEmpty
+  env.teDyn.dcModule.mcCells.sigNameSetRef := omFromNames (map fst sigs) omEmpty
   env.teDyn.dcModule.mcCells.sigTyMapRef := omFromPairs (reverseL sigs) omEmpty
   let grouped = groupClauses defs
   let deps = depGraphMap names grouped
@@ -1829,7 +1825,7 @@ closeExports mctx exported grouped schemes
       let judged = omDelete "main" exported
       let (types, rows) = refuseOpen mctx judged grouped bindings
       let refused = RefusedParts {
-        rpTypes = idSetOf types Map.empty,
+        rpTypes = idSetInsertAll types Map.empty,
         rpRows = rows,
         rpAuthorities = authorities,
       }
@@ -1865,7 +1861,7 @@ openBindingOf : Map Int Unit ->
   OpenBinding
 openBindingOf liveIds fixedRows contexts (name, scheme) =
   let context = optionOr [] (omLookup name contexts)
-  let quantified = idSetOf (schemeIds scheme) Map.empty
+  let quantified = idSetInsertAll (schemeIds scheme) Map.empty
   let cells =
     flatMap monoVarCells (schemeMono scheme :: flatMap (o => o.voArgs) context)
   let isOpen cell =
@@ -1935,7 +1931,7 @@ closeCovariantRows mctx exported contexts schemes =
             (name, scheme))
         schemes
   each (row => bindRow mctx row.orCell pureRow) free
-  (published, idSetOf (map (row => effvarId row.orCell) fixed) Map.empty)
+  (published, idSetInsertAll (map (row => effvarId row.orCell) fixed) Map.empty)
 
 quantifyingCopies : ModuleCtx -> Map Int (Ref Effvar) -> Scheme -> Scheme
 quantifyingCopies mctx copies scheme =
@@ -2030,7 +2026,7 @@ refuseOpen mctx exported grouped bindings =
     else
       if IdMap.isEmpty (heldAuthIds b.obScheme b.obContext) then
         reportOpenExport mctx grouped (optionOr b owner) b
-      (flatMap (closeRefused mctx) cells ++ types, idSetOf ids rows)
+      (flatMap (closeRefused mctx) cells ++ types, idSetInsertAll ids rows)
   fold judge ([], IdMap.empty) bindings
 
 isFunctionBinding : OrdMap (List (List Pat, Expr)) -> String -> Bool
@@ -2198,7 +2194,7 @@ settleAwaited dyn marks types =
   let mctx = dyn.dcModule
   let members = filterList (t => isNonEmptyL (liveVarIdsOf mctx t)) types
   if isNonEmptyL members then
-    let liveIds = idSetOf (flatMap (liveVarIdsOf mctx) members) Map.empty
+    let liveIds = idSetInsertAll (flatMap (liveVarIdsOf mctx) members) Map.empty
     let addedObls = wWindow mctx.mcCells.implObls marks.gmObls
     let goals = addedObls ++ callUOblsWindow mctx marks.gmCalls
     let numObls = addedObls ++ calleeNumObls mctx marks.gmCalls marks.gmGoals

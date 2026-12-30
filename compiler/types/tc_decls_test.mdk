@@ -1406,9 +1406,7 @@ deRecordOrderEnv gctx = buildDataEnv [
 ]
 
 deRecordIdentTyNames : List (Ident, String, List Field) -> List String
-deRecordIdentTyNames [] = []
-deRecordIdentTyNames ((_, tyName, _) :: rest) =
-  tyName :: deRecordIdentTyNames rest
+deRecordIdentTyNames rows = map ((_, tyName, _) => tyName) rows
 
 -- ── the definer table across re-export hops ───────────────────────────────
 

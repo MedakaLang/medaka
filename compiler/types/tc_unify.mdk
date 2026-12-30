@@ -2726,13 +2726,11 @@ lowerAuthLevels mctx level q =
 
 export
 freshTvMap : ModuleCtx -> List String -> List (String, Mono)
-freshTvMap _mctx [] = []
-freshTvMap mctx (n :: rest) = (n, freshVar mctx ()) :: freshTvMap mctx rest
+freshTvMap mctx names = map (n => (n, freshVar mctx ())) names
 
 export
 freshEffMap : ModuleCtx -> List String -> List (String, Ref Effvar)
-freshEffMap _mctx [] = []
-freshEffMap mctx (n :: rest) = (n, freshEffvar mctx ()) :: freshEffMap mctx rest
+freshEffMap mctx names = map (n => (n, freshEffvar mctx ())) names
 
 export
 freshAuthBinderRanged : ModuleCtx ->

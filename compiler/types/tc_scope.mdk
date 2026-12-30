@@ -129,8 +129,8 @@ sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefs xs = sortIfaceRefsGo xs []
 
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
-sortIfaceRefsGo [] acc = acc
-sortIfaceRefsGo (x :: xs) acc = sortIfaceRefsGo xs (sortInsertIfaceRef x acc)
+sortIfaceRefsGo refs acc =
+  fold (sorted x => sortInsertIfaceRef x sorted) acc refs
 
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef x [] = [x]

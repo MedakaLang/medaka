@@ -6397,9 +6397,8 @@ returnMemoErrorCount view = returnMemoErrorCountRows view.rmrvModules
 
 returnMemoErrorCountRows : List (String, List (String, String), List (String, String)) ->
   Int
-returnMemoErrorCountRows [] = 0
-returnMemoErrorCountRows ((_, _, diagnostics) :: rest) =
-  listLen diagnostics + returnMemoErrorCountRows rest
+returnMemoErrorCountRows rows =
+  fold (n (_, _, diagnostics) => n + listLen diagnostics) 0 rows
 
 returnMemoMethod : String ->
   ReturnMemoRequestView ->

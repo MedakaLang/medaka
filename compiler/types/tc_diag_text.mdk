@@ -2639,10 +2639,11 @@ export
 findTupleCand : String ->
   List (Mono, String, Option (Loc, String)) ->
   Option (String, Option (Loc, String))
-findTupleCand _ [] = None
-findTupleCand key ((res, help, fix) :: rest)
-  | ppMono (normalize res) == key = Some (help, fix)
-  | otherwise = findTupleCand key rest
+findTupleCand key cands =
+  findMap
+    ((res, help, fix) =>
+      if ppMono (normalize res) == key then Some (help, fix) else None)
+    cands
 
 -- prepend an optional bare-message diagnostic (code, severity, help) to a TcDiag list.
 prependDiagOpt : DiagCode ->

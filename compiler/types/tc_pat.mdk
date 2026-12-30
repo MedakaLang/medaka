@@ -495,10 +495,10 @@ inferPatRec env at name org fields =
 -- bind a record pattern's fields against fresh types, NO unknown-field check
 -- (the record itself is already-reported unknown; see inferPatRec error path)
 bindRecPatFieldsFresh : TcEnv -> List RecPatField -> List (String, Scheme)
-bindRecPatFieldsFresh _env [] = []
-bindRecPatFieldsFresh env (field :: rest) =
-  inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) field
-    ++ bindRecPatFieldsFresh env rest
+bindRecPatFieldsFresh env fields =
+  flatMap
+    (field => inferRecPatFieldWith env (freshVar env.teDyn.dcModule ()) field)
+    fields
 
 inferPatRecWith : TcEnv ->
   String ->

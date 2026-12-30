@@ -938,10 +938,8 @@ finishEffectContract dyn contract =
 -- registration — would leave the table empty and spuriously reject `Async e a`.
 export
 checkUndeterminedRetEffVars : ModuleCtx -> List Decl -> Unit
-checkUndeterminedRetEffVars _mctx [] = ()
-checkUndeterminedRetEffVars mctx (d :: rest) =
-  checkUndeterminedRetEffVarsDecl mctx d
-  checkUndeterminedRetEffVars mctx rest
+checkUndeterminedRetEffVars mctx decls =
+  each (d => checkUndeterminedRetEffVarsDecl mctx d) decls
 
 checkUndeterminedRetEffVarsDecl : ModuleCtx -> Decl -> Unit
 checkUndeterminedRetEffVarsDecl mctx (DInterface { name, typarams, typaramKinds, methods, ... }) =
@@ -1686,12 +1684,10 @@ launderOpenActualArrow _gctx (EffRow _ None) _ = []
 -- the concrete atoms the window recorded as absorbed into the live tail [tid]
 -- (resolving each event's stored cell live, per risk 2).
 atomsAbsorbedInto : Int -> List AbsorptionEvent -> List Atom
-atomsAbsorbedInto _ [] = []
-atomsAbsorbedInto tid (ev :: rest) =
-  if liveTailId ev.cell == tid then
-    ev.atom :: atomsAbsorbedInto tid rest
-  else
-    atomsAbsorbedInto tid rest
+atomsAbsorbedInto tid events =
+  filterMap
+    (ev => if liveTailId ev.cell == tid then Some ev.atom else None)
+    events
 
 -- The effect axis of W3 rigidity, one call shape for both kinds of method body:
 -- every [effVars] effect var's row carries no concrete atom beyond what the

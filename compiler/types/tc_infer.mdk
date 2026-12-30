@@ -369,7 +369,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
-import list.{findMap, last, partition, somes}
+import list.{findMap, last, partition, somes, zipWith}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -1536,36 +1536,36 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
 -- own location (no message dedup: two `300`s are two errors).
 export
 checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
-checkFixedWidthLiterals _mctx [] = ()
-checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
-  match normalize m
-    TCon tag _ => match taggedFixedRange tag
-      Some (lo, hi) =>
-        if n < lo || n > hi then
-          recordTypeError
-            mctx
-            (TcDiag
-              LIntOverflow
-              1
-              (orElseLoc loc mctx.mcLoc)
-              "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
-              None
-              None
-              TcAlone)
-      None =>
-        if isU64Head tag && n < 0 then
-          recordTypeError
-            mctx
-            (TcDiag
-              LIntOverflow
-              1
-              (orElseLoc loc mctx.mcLoc)
-              "integer literal \{n} does not fit U64 (\{u64RangeText})"
-              None
-              None
-              TcAlone)
-    _ => ()
-  checkFixedWidthLiterals mctx rest
+checkFixedWidthLiterals mctx literals =
+  each
+    ((m, n, loc) => match normalize m
+      TCon tag _ => match taggedFixedRange tag
+        Some (lo, hi) =>
+          if n < lo || n > hi then
+            recordTypeError
+              mctx
+              (TcDiag
+                LIntOverflow
+                1
+                (orElseLoc loc mctx.mcLoc)
+                "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
+                None
+                None
+                TcAlone)
+        None =>
+          if isU64Head tag && n < 0 then
+            recordTypeError
+              mctx
+              (TcDiag
+                LIntOverflow
+                1
+                (orElseLoc loc mctx.mcLoc)
+                "integer literal \{n} does not fit U64 (\{u64RangeText})"
+                None
+                None
+                TcAlone)
+      _ => ())
+    literals
 
 -- Stage-1 Eq dispatch (EQ-DISPATCH-DESIGN.md §2.1): `==`/`/=` carry an `Eq`
 -- obligation on their (unified) operand type — a verbatim mirror of
@@ -1986,9 +1986,8 @@ inferTupleAt env es slots =
   tupleMono (map snd members)
 
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
-checkedEach env (e :: es) (slot :: slots) =
-  (exprLoc e, inferPart env e slot) :: checkedEach env es slots
-checkedEach _env _ _ = []
+checkedEach env es slots =
+  zipWith (e slot => (exprLoc e, inferPart env e slot)) es slots
 
 -- A part of a new value at its slot.  Only a part that builds a value itself is
 -- read against the slot, which gives its own parts theirs; any other part is
@@ -3397,10 +3396,10 @@ armsOf (BinderPat pat) = [Arm pat [] (ELit LUnit)]
 
 export
 checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
-checkDeferredMatches _mctx [] = ()
-checkDeferredMatches mctx ((scrutTy, arms, loc) :: rest) =
-  checkMatchChecks (mctxAt loc mctx) scrutTy arms
-  checkDeferredMatches mctx rest
+checkDeferredMatches mctx matches =
+  each
+    ((scrutTy, arms, loc) => checkMatchChecks (mctxAt loc mctx) scrutTy arms)
+    matches
 
 -- Warn if an all-wildcard query is still useful against the matrix of the
 -- non-guarded arms — i.e. some scrutinee value escapes every arm.  Guarded arms

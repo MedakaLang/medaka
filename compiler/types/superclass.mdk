@@ -120,15 +120,9 @@ closureLayers look step key layers0 seen0 frontier0 = go layers0 seen0 frontier0
   where
     go layers _ [] = flatMap (layer => layer) (reverse layers)
     go layers seen frontier =
-      let candidates = flatMapNodes (directSupers look step) frontier
+      let candidates = flatMap (directSupers look step) frontier
       let (fresh, seen2) = keepFresh key candidates seen
       go (fresh :: layers) seen2 fresh
-
-flatMapNodes : (SuperNode p -> List (SuperNode p)) ->
-  List (SuperNode p) ->
-  List (SuperNode p)
-flatMapNodes _ [] = []
-flatMapNodes f (n :: rest) = f n ++ flatMapNodes f rest
 
 keepFresh : (IfaceRef -> p -> String) ->
   List (SuperNode p) ->

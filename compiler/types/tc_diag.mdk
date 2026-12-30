@@ -519,10 +519,7 @@ export
 firstTupleCallHint : ModuleCtx ->
   List Mono ->
   Option (String, Option (Loc, String))
-firstTupleCallHint _mctx [] = None
-firstTupleCallHint mctx (m :: rest) = match tupleCallHintFor mctx m
-  Some hf => Some hf
-  None => firstTupleCallHint mctx rest
+firstTupleCallHint mctx monos = findMap (tupleCallHintFor mctx) monos
 
 -- [i] is neither held rigid nor quantified by a registered scheme.
 export

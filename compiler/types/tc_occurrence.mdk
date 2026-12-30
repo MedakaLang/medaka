@@ -142,14 +142,9 @@ import types.evidence.{
 }
 import support.ordmap.{omLookup}
 import support.util.{
-  allList,
-  contains,
-  filterList,
-  isEmptyL,
-  isNonEmptyL,
-  listLen,
+  allList, contains, filterList, isEmptyL, isNonEmptyL, listLen, anyList
 }
-import list.{get, zip}
+import list.{get, zip, zipWith}
 import support.char.{isUpper}
 import map as IdMap
 import types.scopes as Scopes
@@ -938,14 +933,11 @@ methodSlotSubst ids positions subst =
     None
 
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)
-zipMethodSlotSubst [] _ _ = []
-zipMethodSlotSubst _ [] _ = []
-zipMethodSlotSubst (id :: ids) (pos :: positions) vals =
-  (id, nthMethodMono pos vals) :: zipMethodSlotSubst ids positions vals
+zipMethodSlotSubst ids positions vals =
+  zipWith (id pos => (id, nthMethodMono pos vals)) ids positions
 
 allInRange : List Int -> Int -> Bool
-allInRange [] _ = True
-allInRange (p :: rest) n = p >= 0 && p < n && allInRange rest n
+allInRange positions n = allList (p => p >= 0 && p < n) positions
 
 nthMethodMono : Int -> List Mono -> Mono
 nthMethodMono _ [] = tconUnresolved "__missing_method_slot__"
@@ -1262,10 +1254,7 @@ pinUnboundIds mctx ids subst =
 -- so this is a normal generalized call.  False ⇒ the callee is a monomorphic
 -- placeholder (self/mutual recursion); subst can't carry its constraint occurrence.
 anyIdPinned : List Int -> List (Int, Mono) -> Bool
-anyIdPinned [] _ = False
-anyIdPinned (id :: rest) subst = match lookupAssocI id subst
-  Some _ => True
-  None => anyIdPinned rest subst
+anyIdPinned ids subst = anyList (id => isSome (lookupAssocI id subst)) ids
 
 -- pair each iface with its slot-parallel instantiated constraint mono, pushing onto
 -- pendingCallObligations.  Length-zips defensively (an iface list shorter than the

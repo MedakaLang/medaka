@@ -61,41 +61,14 @@ import types.tc_types.{
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
-  anyListM,
-  authCellsIn,
-  cohEqMono,
-  cohOverlapGo,
-  containsI,
-  dedupI,
-  effectCells,
-  effvarIdOf,
-  headsUnifier,
-  headTyconMono,
-  headTySpineNode,
-  isBareTyvarMono,
-  matchEqMono,
-  matchTyMono,
-  matchTyMonos,
-  mergeSubstPreferConcrete,
-  monoHasAuthority,
-  mintMarks,
-  monoHasQualifier,
-  monoSizes,
-  monoUnboundIds,
-  monoVecSameGiven,
-  monoVectorClosed,
-  peelQual,
-  qualifierDebtHolds,
-  qualifierDebtsOf,
-  qualifierDebtsThrough,
-  rigidSigPairs,
-  rowOfMembers,
-  tyHeadEqV,
-  tyStrictlyMoreSpecificV,
-  tySubsumesV,
-  tyvarId,
-  walkMonosRenamed,
-  walkMonosSame,
+  authCellsIn, cohEqMono, cohOverlapGo, containsI, dedupI, effectCells,
+  effvarIdOf, headsUnifier, headTyconMono, headTySpineNode, isBareTyvarMono,
+  matchEqMono, matchTyMono, matchTyMonos, mergeSubstPreferConcrete,
+  monoHasAuthority, mintMarks, monoHasQualifier, monoSizes, monoUnboundIds,
+  monoVecSameGiven, monoVectorClosed, peelQual, qualifierDebtHolds,
+  qualifierDebtsOf, qualifierDebtsThrough, rigidSigPairs, rowOfMembers,
+  tyHeadEqV, tyStrictlyMoreSpecificV, tySubsumesV, tyvarId, walkMonosRenamed,
+  walkMonosSame
 }
 import types.tc_diag_text.{
   ambiguousOverlapMsg,
@@ -259,7 +232,7 @@ reqWalkEnter (ReqWalk path fuel memo) iface args =
   match path
     [] => ReqOn (ReqWalk [(iface, args, size)] fuel memo)
     (parentIface, parentArgs, parentSize) :: _ =>
-      if anyListM (sameWalkGoal iface args size) path then
+      if anyList (sameWalkGoal iface args size) path then
         ReqCycle parentIface parentArgs iface args
       else if size < parentSize then
         ReqOn (ReqWalk ((iface, args, size) :: path) fuel memo)
@@ -927,10 +900,7 @@ candsOneIface (r :: rest) =
     None
 
 findMostSpecificEntry : List ImplRow -> List ImplRow -> Option ImplRow
-findMostSpecificEntry [] _ = None
-findMostSpecificEntry (c :: cs) all
-  | entryCoversAllOthers c all = Some c
-  | otherwise = findMostSpecificEntry cs all
+findMostSpecificEntry cands all = find (c => entryCoversAllOthers c all) cands
 
 -- is [cand]'s head pattern more specific than (or structurally equal to) every
 -- entry in [all]?  Equal-head entries are covered trivially; a genuinely more-
@@ -1350,7 +1320,7 @@ firstMeeting (GoalsMet table) depth iface args =
       && entry.gmOpen == open
       && sameIfaceDecl entry.gmIface iface
       && walkMonosSame entry.gmArgs args
-  let isNew = not (anyListM covers entries)
+  let isNew = not (anyList covers entries)
   if isNew then
     let entry = GoalMet {
       gmIface = iface,

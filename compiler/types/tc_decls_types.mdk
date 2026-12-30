@@ -191,30 +191,14 @@ import types.repr.{
 }
 import support.ordmap.{omEmpty, omFromPairs, omInsert}
 import types.effect_domain.{
-  Param(..),
-  canonParam,
-  domainKey,
-  orderKey,
-  extendParam,
-  lookupAxis,
-  subTopOf,
-  writtenSetProblem,
+  Param(..), canonParam, domainKey, orderKey, extendParam, subTopOf,
+  writtenSetProblem
 }
 import support.util.{
-  allList,
-  anyList,
-  contains,
-  dedup,
-  escStr,
-  filterList,
-  isEmptyL,
-  isNonEmptyL,
-  listLen,
-  lookupAssoc,
-  reverseL,
-  zipL,
+  allList, anyList, contains, dedup, escStr, filterList, isEmptyL, isNonEmptyL,
+  listLen, lookupAssoc, reverseL, zipL
 }
-import list.{filterMap, findMap, get, take}
+import list.{filterMap, findMap, get, take, zip}
 import types.effect_param_decode.{
   atomicLabelParamText,
   axisNamesArgument,
@@ -361,10 +345,7 @@ populateEffectDomainsGraph gctx coreDecls modules =
   populateUnitsGo gctx modules
 
 populateUnitsGo : GraphCtx -> List (String, List Decl) -> Unit
-populateUnitsGo _gctx [] = ()
-populateUnitsGo gctx ((_, prog) :: rest) =
-  populateGo gctx prog
-  populateUnitsGo gctx rest
+populateUnitsGo gctx units = each ((_, prog) => populateGo gctx prog) units
 
 populateGo : GraphCtx -> List Decl -> Unit
 populateGo _gctx [] = ()
@@ -440,10 +421,7 @@ writtenAtoms gctx sv a =
 -- pushTypeError) — the OCaml side does this inline in atom_of_written.
 export
 checkEffectParams : ModuleCtx -> List Decl -> Unit
-checkEffectParams _mctx [] = ()
-checkEffectParams mctx (d :: rest) =
-  checkEffectParamsDecl mctx d
-  checkEffectParams mctx rest
+checkEffectParams mctx decls = each (d => checkEffectParamsDecl mctx d) decls
 
 checkEffectParamsDecl : ModuleCtx -> Decl -> Unit
 checkEffectParamsDecl mctx (DTypeSig _ _ t _) = checkEffectParamsTy mctx t
@@ -509,7 +487,7 @@ checkDeclAuthorityUsesDecl : ModuleCtx -> Decl -> Unit
 checkDeclAuthorityUsesDecl mctx (DAttrib _ d) =
   checkDeclAuthorityUsesDecl mctx d
 checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, dataCtors = ctors, dataCtorBinders = bss }) =
-  let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
+  let heads = flatMap (declaredAuthority mctx.mcGraph) (zip ps ks)
   fold
     (_ cb => match cb
       (Variant _ payload, bs) =>
@@ -519,7 +497,7 @@ checkDeclAuthorityUsesDecl mctx (DData { dataParams = ps, dataParamKinds = ks, d
 -- An alias's right-hand side elaborates only where the alias is used, so its
 -- qualifiers are judged here too, as a signature's are.
 checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs }) =
-  let heads = flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks)
+  let heads = flatMap (declaredAuthority mctx.mcGraph) (zip ps ks)
   checkDeclAuthorityDomains mctx heads [] [rhs]
   let named = namedArgTypes rhs
   let slots = map fst (authArgBindersIn mctx [] rhs)
@@ -541,7 +519,7 @@ checkDeclAuthorityUsesDecl mctx (DTypeAlias { tyAliasParams = ps, tyAliasParamKi
     (writtenQualifiers rhs)
 checkDeclAuthorityUsesDecl mctx (DNewtype { newtypeParams = ps, newtypeParamKinds = ks, newtypeCtorBinders = bs, newtypeFieldTy = t }) = checkDeclAuthorityDomains
   mctx
-  (flatMap (declaredAuthority mctx.mcGraph) (zipParamKinds ps ks))
+  (flatMap (declaredAuthority mctx.mcGraph) (zip ps ks))
   bs
   [t]
 -- No other declaration declares an `Authority` parameter: a signature's
@@ -582,12 +560,6 @@ zipCtorBinders : List Variant ->
 zipCtorBinders [] _ = []
 zipCtorBinders (v :: vs) (b :: bs) = (v, b) :: zipCtorBinders vs bs
 zipCtorBinders (v :: vs) [] = (v, []) :: zipCtorBinders vs []
-
-zipParamKinds : List String ->
-  List (Option KindAnn) ->
-  List (String, Option KindAnn)
-zipParamKinds (p :: ps) (k :: ks) = (p, k) :: zipParamKinds ps ks
-zipParamKinds _ _ = []
 
 -- ── Declared-kind consistency (EFFECTS-SEMANTICS §6.4, §6.5) ──────────────
 -- Declaring a kind creates an obligation between the head and the body.  Runs
@@ -652,7 +624,7 @@ checkDeclaredKindsDecl mctx sc prog x0 = go x0
       ]
     go (DTypeAlias { tyAliasName = n, tyAliasParams = ps, tyAliasParamKinds = ks, tyAliasRhs = rhs, tyAliasOrigin = o, tyAliasNameLoc = nloc }) =
       checkAuthorityKindLabels mctx ks
-      checkAliasPatternSlots mctx (zipParamKinds ps ks) rhs
+      checkAliasPatternSlots mctx (zip ps ks) rhs
       checkHeadKinds mctx n nloc ps ks [rhs]
       reportWrittenKinds mctx sc (headParamKinds sc o n ps) nloc [
         (Some KType, rhs),
@@ -1190,10 +1162,7 @@ writtenAtomsOf (TyQual t _ _) = writtenAtomsOf t
 writtenAtomsOf (TyAuth _ _ | TyCon {} | TyVar _) = []
 
 checkEffectParamsTys : ModuleCtx -> List Ty -> Unit
-checkEffectParamsTys _mctx [] = ()
-checkEffectParamsTys mctx (t :: ts) =
-  checkEffectParamsTy mctx t
-  checkEffectParamsTys mctx ts
+checkEffectParamsTys mctx tys = each (t => checkEffectParamsTy mctx t) tys
 
 checkEffectAtoms : ModuleCtx -> List EffAtomTy -> Unit
 checkEffectAtoms mctx atoms =
@@ -1218,18 +1187,18 @@ writtenRowE mctx etbl labels tail =
     (tailCell mctx.mcGraph etbl tail)
 
 checkEachEffectAtom : ModuleCtx -> List EffAtomTy -> Unit
-checkEachEffectAtom _mctx [] = ()
-checkEachEffectAtom mctx (a :: rest) =
-  match a.eatParam
-    EPTop => ()
-    p =>
-      let l = EffLabel a.eatLabel a.eatOrigin
-      checkOneEffectParam
-        (mctxAtIfSome a.eatLoc mctx)
-        l
-        (dtopFor mctx.mcGraph l)
-        p
-  checkEachEffectAtom mctx rest
+checkEachEffectAtom mctx atoms =
+  each
+    (a => match a.eatParam
+      EPTop => ()
+      p =>
+        let l = EffLabel a.eatLabel a.eatOrigin
+        checkOneEffectParam
+          (mctxAtIfSome a.eatLoc mctx)
+          l
+          (dtopFor mctx.mcGraph l)
+          p)
+    atoms
 
 -- A row keeps the elements it writes for one label as a set, at most
 -- `setCardCap` of them once covered ones are dropped, with no merged Set past
@@ -1711,7 +1680,7 @@ axisAtomBinders gctx a = match (
 )
   (EPProduct axes, PProduct schema) =>
     flatMap
-      (ax => match (snd ax, lookupAxis (fst ax) schema)
+      (ax => match (snd ax, lookupAssoc (fst ax) schema)
         (EPName n, Some top) => [(n, subTopOf top)]
         _ => [])
       axes
@@ -1987,10 +1956,7 @@ tailCell gctx etbl ns = match tailCellsOf etbl ns
   cells => Some (joinCellOf gctx cells)
 
 tailCellsOf : SigVars -> List String -> List (Ref Effvar)
-tailCellsOf _ [] = []
-tailCellsOf etbl (n :: ns) = match lookupAssoc n etbl.svRows
-  Some cell => cell :: tailCellsOf etbl ns
-  None => tailCellsOf etbl ns
+tailCellsOf etbl names = filterMap (n => lookupAssoc n etbl.svRows) names
 
 -- The type [ty] writes, read from its head: a row it leads with is the
 -- caller's to keep (`writtenBindingForce`) and is not part of the type, and a

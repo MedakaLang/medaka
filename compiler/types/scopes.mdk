@@ -2,6 +2,7 @@
 -- request-local: every lookup and ancestry query therefore receives the store
 -- that minted the id.
 
+import support.util.{anyList}
 import types.evidence.{EvidenceBinderId(..), ScopeId(..)}
 import types.repr.{IfaceRef}
 
@@ -110,8 +111,7 @@ visibleOnChain chain binderScope =
   ordinalOnChain (scopeOrdinal binderScope) chain
 
 ordinalOnChain : Int -> List Int -> Bool
-ordinalOnChain _ [] = False
-ordinalOnChain i (s :: rest) = i == s || ordinalOnChain i rest
+ordinalOnChain i chain = anyList (== i) chain
 
 export
 enclosingDefaultBody : ScopeStore -> ScopeId -> Option DefaultBodyIdentity

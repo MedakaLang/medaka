@@ -58,7 +58,7 @@ countTyvars (TyVar _) = 1
 countTyvars (TyCon { tyConName = _ }) = 0
 countTyvars (TyApp a b) = countTyvars a + countTyvars b
 countTyvars (TyFun a b) = countTyvars a + countTyvars b
-countTyvars (TyTuple ts) = sumInts (map countTyvars ts)
+countTyvars (TyTuple ts) = sum (map countTyvars ts)
 countTyvars (TyEffect _ _ t) = countTyvars t
 countTyvars (TyConstrained _ t) = countTyvars t
 countTyvars (TyRow _ _ _) = 0
@@ -66,13 +66,9 @@ countTyvars (TyAuth _ _) = 0
 countTyvars (TyNamed _ t _) = countTyvars t
 countTyvars (TyQual t _ _) = countTyvars t
 
-sumInts : List Int -> Int
-sumInts [] = 0
-sumInts (x :: xs) = x + sumInts xs
-
 export
 tyvarsInArgs : List Ty -> Int
-tyvarsInArgs ts = sumInts (map countTyvars ts)
+tyvarsInArgs ts = sum (map countTyvars ts)
 
 -- ── dispatch positions ──────────────────────────────────────────────────────
 -- Arg positions of a method type that mention an interface type parameter.

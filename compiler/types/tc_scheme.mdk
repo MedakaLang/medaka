@@ -11,7 +11,7 @@
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
-import list.{head}
+import list.{head, findMap}
 import map as IdMap
 import map.{Map}
 import support.ordmap.{omHasKey, omLookup}
@@ -531,10 +531,10 @@ qualSchemeOblsFor mctx name =
 -- (`voArgs = []` ⇒ the historical ids-only path), so a slot past the args prefix — a
 -- module with no args row — is byte-identically unchanged.
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
-vecOblsOfSlotVecs [] = []
-vecOblsOfSlotVecs ((s, v) :: rest)
-  | s.csIface.irName == "" = vecOblsOfSlotVecs rest
-  | otherwise = xmodVecObl s v :: vecOblsOfSlotVecs rest
+vecOblsOfSlotVecs slotVecs =
+  filterMap
+    ((s, v) => if s.csIface.irName == "" then None else Some (xmodVecObl s v))
+    slotVecs
 
 -- ONE cross-module slot's obligation.  The admission rule is `declaredOblMixed`'S,
 -- Deliberately and argument-FOR-ARGUMENT — this is the same fact for an IMPORTED callee
@@ -631,7 +631,5 @@ lookupSchemeObls x id table0 = go table0
 lookupSchemeOblsByName : String ->
   List ((String, Int), List VecObl) ->
   Option (List VecObl)
-lookupSchemeOblsByName _ [] = None
-lookupSchemeOblsByName x (((n2, _), v) :: rest)
-  | n2 == x = Some v
-  | otherwise = lookupSchemeOblsByName x rest
+lookupSchemeOblsByName x rows =
+  findMap (((n2, _), v) => if n2 == x then Some v else None) rows
