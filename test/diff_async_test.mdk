@@ -10,7 +10,7 @@
    readiness call with "unbound identifier".
 
    The Net fixtures (`accept_out_of_files`, `closed_while_parked`, `echo_overlap`, `many_waits`,
-   `no_starvation`) are therefore native-only, and the absence of their other
+   `no_starvation`, `stall_report`) are therefore native-only, and the absence of their other
    arms is a declared, checked property of this file (the last test below),
    not a call this file quietly never makes. `overlap_sleeps` uses only the clock, which the WasmGC
    backend binds, so it has a native arm and a wasm arm sharing one
@@ -55,6 +55,8 @@
                       every round, under a deadline centuries off.
      async_deadlock   every task waiting on a flag nothing sets is reported
                       as a deadlock (exit 1, coded stderr line), not a hang.
+     stall_report     MEDAKA_ASYNC_STALL_MS names the blocking extern that
+                      held up a parked accept, and says nothing when unset.
 
    No I/O completion order is pinned beyond what the fixtures make
    deterministic by construction (G2): every ordering claim in an `.expected`
@@ -79,9 +81,12 @@ import string.{
 import float
 import test.{
   Expectation,
+  expectAll,
   expectEach,
   expectEqual,
+  expectLineContainsAll,
   fail,
+  labelFail,
   pass,
 }
 import test_process.{
@@ -100,13 +105,13 @@ corpus () = "\{medakaRoot ()}/test/async_fixtures"
 -- | The size of the corpus, written down so that a corpus which silently
 -- shrank is red. Growing it is expected: add the row and raise this.
 declaredFixtureCount : Int
-declaredFixtureCount = 9
+declaredFixtureCount = 10
 
 -- | Fixtures that use `Net`, which no wasm host binds: native arm only.
 nativeOnlyRoster : List String
 nativeOnlyRoster = [
   "accept_out_of_files", "closed_while_parked", "echo_overlap", "many_waits",
-  "no_starvation"
+  "no_starvation", "stall_report"
 ]
 
 -- | Fixtures with both a native and a wasm arm. A `Net` fixture added here
@@ -133,7 +138,7 @@ exitZeroRoster = nativeOnlyRoster ++ wasmRoster
 roster : List String
 roster = exitZeroRoster ++ [deadlockFixture] ++ ioPollTrapRoster
 
-test "diff_async: exactly 9 fixtures on disk, matching the roster" =
+test "diff_async: exactly 10 fixtures on disk, matching the roster" =
   match fixtureStems (corpus ())
     Err e => fail "\{corpus ()}: \{e}"
     Ok found => match expectUnitCount declaredFixtureCount found
@@ -293,6 +298,50 @@ test "diff_async: build+exec matches the committed stdout for every native fixtu
 
 test "diff_async: wasm build+run matches the same committed stdout for every wasm fixture" =
   gradeAll "wasm" gradeWasmFixture wasmRoster
+
+-- # The stall report
+--
+-- `stall_report` sleeps 100 ms under `liftIO` while another task is parked in
+-- an accept.  The times in the line are not pinned.
+
+-- Runs the built fixture `bin` with the stall threshold set to 20 ms.
+expectStallReport : String -> <Exec, IO> Expectation
+expectStallReport bin =
+  match boundedVerbSeconds 30 "env" ["MEDAKA_ASYNC_STALL_MS=20", bin]
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "accepted: True" (chompNewlines out),
+      expectLineContainsAll
+        ["medaka: async stall: ", "began at the extern `sleepMs`"]
+        err,
+    ]
+
+-- Runs the built fixture `bin` with the variable unset.
+expectNoStallReport : String -> <Exec, IO> Expectation
+expectNoStallReport bin =
+  match boundedVerbSeconds 30 "env" ["-u", "MEDAKA_ASYNC_STALL_MS", bin]
+    Err e => fail e
+    Ok (code, out, err) => expectAll [
+      expectEqual 0 code,
+      expectEqual "accepted: True" (chompNewlines out),
+      expectEqual "" err,
+    ]
+
+test "diff_async: MEDAKA_ASYNC_STALL_MS names the blocking extern, and unset reports nothing" =
+  match freshDir ()
+    Err e => fail "could not make a scratch directory: \{e}"
+    Ok scratch =>
+      let verdict = match buildAndRun scratch "stall_report"
+        Err e => fail e
+        Ok _ =>
+          let bin = "\{scratch}/stall_report"
+          expectAll [
+            labelFail "set" (expectStallReport bin),
+            labelFail "unset" (expectNoStallReport bin),
+          ]
+      let _ = boundedVerbSeconds 10 "rm" ["-rf", scratch]
+      verdict
 
 -- # The JSPI arm
 --
