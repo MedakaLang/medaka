@@ -80,7 +80,8 @@ def h1103 : Entry :=
 
    The parser now refuses the `"_"` hole, so both sides write the row as what the hole
    meant, one that names the argument: `sneaky : (p : String) -> <FileRead p> ...`.
-   The control reads `p`. -/
+   The control reads `p`.  The named form came with the fix, so this entry guards
+   the rule that replaced the hole: the fill itself can no longer be written. -/
 def sneakyAt (path : Tm) : FunDef :=
   { bounds := [Auth.top], param := .str (.var 0), row := fr (.var 0), res := strT,
     body := .read path }
@@ -110,7 +111,8 @@ def entries : List Entry := [h3496, h3501, h1103, h3382, h2111]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
-  if checkProg e.hole then some s!"#{e.issue}: the checker accepts the hole"
+  if e.hole.isEmpty || e.control.isEmpty then some s!"#{e.issue}: an entry needs a program on each side"
+  else if checkProg e.hole then some s!"#{e.issue}: the checker accepts the hole"
   else if !checkProg e.control then some s!"#{e.issue}: the checker refuses the control"
   else none
 

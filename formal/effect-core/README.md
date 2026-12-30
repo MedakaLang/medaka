@@ -9,7 +9,7 @@ run-time file bound, and nothing else yet.
 
 ```sh
 elan toolchain install "$(cat lean-toolchain)"   # once; about 3 GB unpacked
-lake build                                       # about 5 seconds
+lake build                                       # the library and `effectgen`; about 10 seconds
 ```
 
 From the repository root, `sh test/formal_effect_core.sh` is what the `formal` job of CI
@@ -30,7 +30,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 
 | File | Holds |
 |---|---|
-| `EffectCore/Basic.lean` | Texts, patterns, authorities, authority terms, their order, the rule for `++` |
+| `EffectCore/Basic.lean` | Texts, patterns, authorities, authority terms, their order under bounds, the rule for `++` |
 | `EffectCore/Syntax.lean` | Rows, types, explicit terms, top-level functions, the run with its trace |
 | `EffectCore/Typing.lean` | The typing rules, the checker `infer`, and `infer_sound` |
 | `EffectCore/Sem.lean` | What a type means; lemmas on rows, subtyping and substitution |
@@ -42,6 +42,9 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Frames/Examples.lean` | Runs with the frames in force at each request |
 | `EffectCore/Corpus.lean` | The hole corpus, core side: each historical hole refused, its control accepted |
 | `EffectCore/Audit.lean` | The axioms each headline theorem may rest on |
+| `EffectCore/Surface.lean` | A core program written as Medaka source |
+| `EffectCore/Gen.lean` | Generated programs, one signature of some narrowed; drivers that run each function; the model's verdict |
+| `Main.lean` | `effectgen`: writes cases and the table of the model's verdicts |
 | `scripts/CorpusIssues.lean` | Prints the issue number of each corpus entry, for the check of the index |
 
 ## The hole corpus
@@ -52,6 +55,36 @@ pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unl
 rows that claim a core side are exactly those entries;
 `test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
 rows name the feature of the model they wait for. Adding that feature adds their entries.
+
+## Measuring the compiler
+
+`sh test/formal_agreement.sh` sets the compiler beside the model on generated programs. It
+needs `lake` and a built `./medaka`, and is run each night by the `formal-agreement` job of
+`.github/workflows/nightly.yml` on 20,000 cases.
+
+A case is a program of two to five functions in the fragment the model covers, built from a
+seed (`EffectCore/Gen.lean`). Each body is generated to fit simple types, and its signature
+is the one the model infers for it, so the program is honest. In one case in two, one
+signature is then narrowed: a label, a pattern, the binder or the row variable is dropped, a
+result is given a qualifier, or the rows of two arrows change places. Each function also
+gets two drivers, which apply it to arguments that keep what its signature says, and the
+model runs them. `EffectCore/Surface.lean` writes the program as Medaka source, with the
+model's file label as a user label of the `Prefix` domain, where a pattern compares text
+as it does in the model.
+
+The script fails when the compiler accepts a case whose run asks for something outside the
+row its signature declares, and when it accepts a case the model refuses. The first is a
+hole, with the run as evidence. The second is read by hand: a hole on a path no run took,
+or a place where the model is coarser than the compiler, which is then a change to the
+model. It reports the cases the model accepts and the compiler refuses without failing:
+the compiler's rules are coarser than the model's in places its spec names.
+
+Neither `Surface.lean` nor `Gen.lean` is proved, and no theorem depends on them. The
+surface writes no annotation on a lambda's parameter, so the model's verdict on a function
+is whether it checks under some annotation (`accepts`).
+
+To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
+FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.
 
 ## History
 

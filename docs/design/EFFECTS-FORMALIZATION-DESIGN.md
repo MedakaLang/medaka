@@ -3,7 +3,9 @@
 **Status:** scope chosen by Val on 2026-12-30: the model, its proofs, the hole corpus and
 the measurements (option A of section 7). Re-checking every compile is decided later, with
 a measured cost. Stage 1 of section 6 is in the tree: `formal/effect-core/`, built by the
-`formal` job of CI, and the hole corpus. This document answers the
+`formal` job of CI, and the hole corpus. The first slice of stage 3 is in the tree too: the
+compiler is set beside the model on generated programs each night
+(`test/formal_agreement.sh`). This document answers the
 request of 2026-12-29 for a formalized and verified algorithm for effects that the
 implementation can be checked and measured against.
 
@@ -232,12 +234,17 @@ Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
 
 ### 4.2 Measuring the compiler and the runtime against it
 
-- **Generated programs.** The model generates well-typed core programs and variants of them
-  with one thing broken: a label dropped from a signature, a bound narrowed, an instantiation
-  swapped. Each is printed as Medaka source and given to the compiler.
-  - Soundness: when the compiler accepts a program, the model's run of it must stay inside
-    the declared row. An accepted program whose run leaves its row is a hole. There are no
-    false alarms, because the run is the evidence.
+- **Generated programs.** The model's generator builds honest programs in the fragment it
+  covers, and for one program in two narrows one signature: a label, a pattern, the binder
+  or the row variable dropped, a result qualified, the rows of two arrows exchanged. Each
+  function gets two drivers that apply it to arguments which keep what its signature says.
+  The program is printed as Medaka source and given to the compiler.
+  - Soundness: a driver whose run asks for something outside its declared row is evidence
+    that a signature in the program lies. The compiler accepting such a program is a hole.
+    There are no false alarms, because the run is the evidence.
+  - The compiler accepting a program the model refuses, with no run leaving its row, is read
+    by hand: a hole on a path no run took, or a place where the model is coarser than the
+    compiler. The second is a change to the model.
   - Precision: a program the model accepts and the compiler refuses is an honest program
     refused.
 - **A check of what a run asked for.** A runtime mode writes each request with the frames in
@@ -307,8 +314,31 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    proved again and its corpus entries. My estimate for the whole model is 8,000 to 15,000
    lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a fifth of the
    features, and the ones left are heavier.
-3. **Stage 3.** The generators, the two checks of 4.2 and the runtime's request list, run
-   nightly.
+3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
+   nightly on 20,000 programs from seeds no earlier night used.
+   - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,112,
+     both refuse 12,518. 5,726 of the programs have a run that leaves its declared row,
+     and the compiler accepts none of them. It accepts none that the model refuses.
+   - The same generator against the compiler of 2026-09-28 (`911695cf65`, the commit before
+     the fix of #3501): of 3,000 programs written without the December syntax, 874 have a run
+     that leaves its row, and that compiler accepts 3 of them. All three read `x0 ++ ...`
+     under a row that names `x0`, which is #3501. Today's compiler refuses all 874.
+   - The first runs changed the model, not the compiler. The compiler accepted 15 programs
+     the model refused, and none was a hole. In most the model was coarser: its rule for
+     `++` gave the whole domain for a bounded variable on the left, where the bound's
+     patterns opened are enough, and for a join of patterns. `ATm.cat` now takes the
+     bounds, and `ATm.cat_sound` is proved for it. The rest were the generator's: the
+     surface writes no annotation on a lambda's parameter, and the search for one the model
+     accepts did not try the binder's own authority or work out an instantiation again.
+   - The compiler refuses 370 of the programs the model accepts (4.4% of them). The
+     causes read so far are in the spec or beside it: a qualifier is not carried through the
+     result of a lambda or of an application; `"a" ++ x` is `"a*"` whatever is known of `x`;
+     and a literal with a `..` is refused at a qualifier of a label that compares text, while
+     a row of the same label admits it.
+   - One program of the 21,000 is refused for a reason outside the effect rules: a lambda
+     that is never applied uses `++` on its parameter, which Medaka reads at any
+     `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
+   - Not yet built: the check of what a run asked for, and the same comparison on each engine.
 4. **Stage 4, a decision point.** Measure re-checking on one module and bring the number.
 
 At every stage, where a rule of the spec cannot be proved, that is a finding: a spec fix when
@@ -322,6 +352,10 @@ the answer is clear, a decision for Val when it is a design question.
   it here.
 - **In this repository, under `formal/`.** The multi-repo split is on hold.
 - **Soundness is proved; precision is measured.**
+- **A first slice of stage 3 before stage 2.** The comparison with the compiler was built
+  on the spike's fragment before the model grows, so that each feature added to the model
+  arrives with its generated programs, and a disagreement is found while the feature is
+  small. The first runs bore this out: they changed the model's rule for `++` (section 6).
 
 **The scope: Val chose A on 2026-12-30.**
 

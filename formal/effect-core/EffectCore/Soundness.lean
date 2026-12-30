@@ -131,7 +131,7 @@ theorem fundamental {P S : List FunDef} (hS : SigOK P S) {B : List Auth} {Γ : L
           obtain ⟨y, rfl, hy⟩ := hvb vb rfl
           refine ⟨htb', fun w hw => ?_⟩
           cases hw
-          exact ⟨_, rfl, ATm.cat_sound hx hy⟩
+          exact ⟨_, rfl, ATm.cat_sound hδ hx hy⟩
   | @lam Γ t0 b tb rb _ ih =>
     intro δ η hδ env henv n
     cases n with

@@ -1115,6 +1115,51 @@ jobs:
           job-name: "regions soak (merge gates with the compiler's passes in regions and the exit checked)"
           gate-label: "regions soak"
 
+  # Charter clause: N2 (docs/ops/CI-ARCHITECTURE.md §3.6 — breadth beyond queue needs — no pull request runs this gate; ci.yml's `formal` builds the model and its proofs, and this job is the one that sets the compiler beside it) + N1 (cost above threshold).
+  # Effect Core (formal/effect-core) is a model of the effect rules with a
+  # proved checker. Its generator writes programs in the fragment the model
+  # covers, each with the model's verdict and with a run that says whether a
+  # request leaves the declared row; `medaka check` answers for the same file.
+  # The job is red when the compiler accepts a program whose run leaves its row,
+  # or one the model refuses. The second may be the model being coarser than the
+  # compiler: read the case the log prints before calling it a hole.
+  #
+  # The seeds differ each night (the run number leads them), and the log names
+  # them; `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1 sh
+  # test/formal_agreement.sh` judges one again.
+  formal-agreement:
+    name: "formal agreement (generated programs: the compiler against Effect Core)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+      actions: read
+    env:
+      MEDAKA_ROOT: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup medaka (toolchain + build)
+        uses: ./.github/actions/setup-medaka
+        with:
+          binary: build
+
+      - name: Install elan and the pinned Lean toolchain
+        uses: ./.github/actions/setup-lean
+
+      - name: The compiler against the model on generated programs
+        env:
+          FORMAL_AGREEMENT_NIGHTLY: "1"
+        run: sh test/formal_agreement.sh
+
+      - name: File or update the known-red issue on failure
+        if: failure() || cancelled()
+        uses: ./.github/actions/file-nightly-red
+        with:
+          job-name: "formal agreement (generated programs: the compiler against Effect Core)"
+          gate-label: "formal agreement"
+
   # Charter clause: N4 (docs/ops/CI-ARCHITECTURE.md §3.6 — advisory / non-blocking by construction — files a finding rather than gating the diff).
   must-fail-census:
     if: github.ref == 'refs/heads/main'

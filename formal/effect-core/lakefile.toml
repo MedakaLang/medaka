@@ -1,6 +1,11 @@
 name = "EffectCore"
 version = "0.1.0"
-defaultTargets = ["EffectCore"]
+defaultTargets = ["EffectCore", "effectgen"]
 
 [[lean_lib]]
 name = "EffectCore"
+
+# Writes generated programs and the model's verdict on each (Main.lean).
+[[lean_exe]]
+name = "effectgen"
+root = "Main"

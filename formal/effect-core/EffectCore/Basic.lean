@@ -172,22 +172,51 @@ theorem ATm.le_sound {B : List Auth} {a b : ATm} (h : ATm.le B a b = true)
         simp only [hB] at hb
         exact Or.inl (Auth.le_sound hb t (hδ k bd hB t hkd))
 
-/-- The authority of `e₁ ++ e₂` from those of its parts.  A variable on the left
-    gives the whole domain: nothing says what it stands for is a pattern. -/
-def ATm.cat : ATm → ATm → ATm
-  | .lit a, .lit b => .lit (Auth.cat a b)
-  | .lit a, _ => .lit a.open
-  | _, _ => ATm.top
+/-- Patterns every text within `a` is within: its own, and for each variable the
+    bound it was declared with (the whole domain where it has none). -/
+def ATm.hull (B : List Auth) (a : ATm) : Auth :=
+  a.lits ++ a.vars.flatMap (fun k => (B[k]?).getD Auth.top)
 
-theorem ATm.cat_sound {a b : ATm} {δ : Nat → Auth} {x y : Str}
-    (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) : ((a.cat b).eval δ).den (x ++ y) := by
-  cases a with
-  | lit a =>
-    cases b with
-    | lit b => exact Auth.cat_sound hx hy
-    | var k => exact Auth.open_sound hx y
-    | join b c => exact Auth.open_sound hx y
-  | var k => exact Auth.top_den _
-  | join a c => exact Auth.top_den _
+theorem ATm.hull_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a : ATm} {x : Str}
+    (hx : (a.eval δ).den x) : (ATm.hull B a).den x := by
+  rw [ATm.eval_den] at hx
+  rw [ATm.hull, Auth.den_append]
+  rcases hx with h | ⟨k, hk, hkd⟩
+  · exact Or.inl h
+  · right
+    have hin : ((B[k]?).getD Auth.top).den x := by
+      cases hB : B[k]? with
+      | none => simpa using Auth.top_den x
+      | some bd => simpa using hδ k bd hB x hkd
+    obtain ⟨p, hp, hpd⟩ := hin
+    exact ⟨p, List.mem_flatMap.mpr ⟨k, hk, hp⟩, hpd⟩
+
+/-- A term with no variable stands for its patterns. -/
+theorem ATm.lits_den {a : ATm} (h : a.vars = []) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : a.lits.den x := by
+  rw [ATm.eval_den] at hx
+  rcases hx with h' | ⟨k, hk, _⟩
+  · exact h'
+  · rw [h] at hk; cases hk
+
+/-- The authority of `e₁ ++ e₂` from those of its parts.  With no variable on either
+    side, each pattern of the left is extended by each of the right.  Otherwise the
+    left side's patterns, and the bounds of its variables, are opened: a variable is
+    not kept, since nothing says what it stands for is a pattern. -/
+def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
+  if a.vars.isEmpty && b.vars.isEmpty then .lit (Auth.cat a.lits b.lits)
+  else .lit (ATm.hull B a).open
+
+theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
+    (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
+    ((ATm.cat B a b).eval δ).den (x ++ y) := by
+  unfold ATm.cat
+  split
+  · rename_i h
+    simp only [Bool.and_eq_true, List.isEmpty_iff] at h
+    simp only [ATm.eval]
+    exact Auth.cat_sound (ATm.lits_den h.1 hx) (ATm.lits_den h.2 hy)
+  · simp only [ATm.eval]
+    exact Auth.open_sound (ATm.hull_sound hδ hx) y
 
 end EffectCore
