@@ -1,8 +1,9 @@
 # Concurrency I: Tasks
 
 Medaka's concurrency is cooperative. A program can have many *tasks* in progress
-at once, and they take turns on a single thread: a task runs until it has to wait
-for something, and another task runs in the meantime. This is the model for a
+at once, and they take turns on a single thread, a step at a time: another task
+may run between any two steps of a task, and a task that has to wait for
+something takes no turn until it can go on. This is the model for a
 server with many connections, a supervisor with several child processes, or a
 script that makes a dozen slow requests and does not want to make them one after
 another.

@@ -119,11 +119,14 @@ begunCancelled lis port = defer
   received <- cancelledBefore (A.recv far 8)
   sent <- cancelledBefore (A.send far (encodeUtf8 "lost"))
   sentAll <- cancelledBefore (A.sendAll far (encodeUtf8 "lost"))
+  sentNothing <- cancelledBefore (A.sendAll far (encodeUtf8 ""))
   accepted <- cancelledBefore (A.accept lis)
   receivedUntil <- cancelledBefore
     (A.recvUntil Deadline.never CancelToken.never far 8)
   sentUntil <- cancelledBefore
     (A.sendAllUntil Deadline.never CancelToken.never far (encodeUtf8 "lost"))
+  sentNothingUntil <- cancelledBefore
+    (A.sendAllUntil Deadline.never CancelToken.never far (encodeUtf8 ""))
   dialled <- cancelledBefore (A.connect "127.0.0.1" port)
   dialledUntil <- cancelledBefore
     (A.connectUntil Deadline.never CancelToken.never "127.0.0.1" port)
@@ -146,6 +149,8 @@ begunCancelled lis port = defer
       isSome sentUntil,
       isSome dialled,
       isSome dialledUntil,
+      isSome sentNothing,
+      isSome sentNothingUntil,
     ],
     text got,
     text heard,
@@ -158,7 +163,7 @@ test "a socket operation begun by a cancelled task does not start: nothing is re
   let port = orPanic "listenPort" (listenPort lis)
   expectEqual
     (
-      [False, False, False, False, False, False, False, False],
+      [False, False, False, False, False, False, False, False, False, False],
       "ping",
       "after",
       True,

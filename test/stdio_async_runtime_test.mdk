@@ -591,7 +591,8 @@ test "a write begun by a cancelled task puts nothing on standard output" = withS
   (dir => expectAll [
     buildChild dir "cancelled",
     expectCancelled "\{dir}/cancelled" "write" "" "kept" [
-      "cancelled-write-did-not-start", "later-write-sent"
+      "cancelled-write-did-not-start", "cancelled-empty-write-did-not-start",
+      "later-write-sent"
     ],
   ])
 
@@ -603,6 +604,26 @@ test "a write cut at any turn has reached standard output exactly when it answer
       Ok ((out, err), status) => expectAll [
         expectEqual 1 (countLines "some-write-finished=ok" err),
         expectEqual 1 (countLines "some-write-cut=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual
+          (Some (decodeUtf8Lossy out))
+          (flatMap
+            (stripPrefix "answered=")
+            (find (startsWith "answered=") (lines err))),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
+test "a write to standard output cancelled with the task that cancels its token does not answer that it was cancelled" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "cancelled",
+    match withChild "\{dir}/cancelled" ["token"] (feedAndClose "")
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual 1 (countLines "some-token-write-finished=ok" err),
+        expectEqual 1 (countLines "some-token-write-cut=ok" err),
+        expectEqual 1 (countLines "every-answer-is-written=ok" err),
         expectFalse (contains "=FAIL" err),
         expectEqual
           (Some (decodeUtf8Lossy out))

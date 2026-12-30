@@ -1,10 +1,10 @@
 import async.{
   Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await, until,
-  timeout, waitEvent, newEvent, setEventInPlace, awaitAny
+  timeout, waitEvent, newEvent, setEventInPlace, awaitAny, finally
 }
 import async as Async
 import int as Int
-import list.{replicate}
+import list.{replicate, take}
 import process.{
   SpawnOptions(..), PipeChoice(..), GroupChoice(..), ExitStatus(..),
   OutputStream(..), ProcessError(..), closeStdin, dispose, submit, abortStart,
@@ -20,7 +20,7 @@ import process_async.{
 }
 import bytes.{encodeUtf8, decodeUtf8}
 import bytes as B
-import string.{repeat, trim}
+import string.{repeat, startsWith, trim}
 import fs.{withTempDir}
 import time.instant.{Instant}
 import time.duration.{millis, toMillis}
@@ -644,6 +644,7 @@ stopWhileCancelled _ =
 test "a stop goes on to the kill though the task that asked for it is cancelled meanwhile" =
   expectEqual (Ok "killed") (stopWhileCancelled ())
 
+-- The directory is removed after `workDirAt` accepts it, so the launch is what
 -- finds it missing.
 test "a launch into a missing directory names it" =
   let deadline = run (Deadline.after (millis 5000))
@@ -804,6 +805,10 @@ test "a write begun by a cancelled task sends nothing though the pipe has room" 
         run
           (cancelledBefore
             (writeUntil p (encodeUtf8 "lost") deadline CancelToken.never))
+      let cutEmpty =
+        run
+          (cancelledBefore
+            (writeUntil p (encodeUtf8 "") deadline CancelToken.never))
       let sent =
         run (writeUntil p (encodeUtf8 "kept") deadline CancelToken.never)
       let closed = closeStdin p
@@ -813,14 +818,14 @@ test "a write begun by a cancelled task sends nothing though the pipe has room" 
       bestEffort "the child is already collected" (dispose p)
       expectEqual
         (
-          None,
+          (None, None),
           "Ok (Written 4)",
           "Ok ()",
           Ok "Drained kept",
           "Ok (ChildExited (Exited 0))",
         )
         (
-          map debug cut,
+          (map debug cut, map debug cutEmpty),
           debug sent,
           debug closed,
           drainedText (mapErr debug echoed),
@@ -919,6 +924,99 @@ pacer done = go 200
           deferPure ()
         else
           go (left - 1))) : Int -> Async <Clock | e> Unit
+
+-- Yields in turn `rounds` times: a task that is running, and ends at the
+-- yield its cancellation finds it in.  The count is far past the cut of any
+-- region here, and is a count at all because of the control that runs this
+-- file under a scheduler that never changes task at a yield, where a loop
+-- without one would not end.
+spinning : Int -> Async e Unit
+spinning rounds =
+  if rounds <= 0 then
+    deferPure ()
+  else
+    deferThen yield (_ => spinning (rounds - 1))
+
+-- A write of `message` under a token that nothing cancels but a finalizer of
+-- the cancellation that ends the writing task.  The region is cut after `cut`
+-- steps, the write begins `wait` steps in, and the task whose finalizer
+-- cancels the token starts `start` steps in: over the three, the finalizer
+-- falls in every turn there is between two looks of the write.  The answer
+-- the writing task got, when it got one.
+tokenWrite : Process p ->
+  String ->
+  (Int, Int, Int) ->
+  Async <Clock, Exec p | e> (Option String)
+tokenWrite p message (cut, wait, start) = defer
+  got <- liftIO (_ => Ref None)
+  stop <- liftIO (_ => newEvent ())
+  token <- CancelToken.new ()
+  spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  _ <- until (waitEvent stop) (defer
+    spawn
+      (deferThen (idle start) (_ =>
+        finally (spinning 400) (CancelToken.cancel token)))
+    idle wait
+    answer <- writeUntil p (encodeUtf8 message) Deadline.never token
+    liftIO (_ => got := Some (debug answer)))
+  liftIO (_ => !got)
+
+-- `tokenWrite` at each of `turns`: each with the message it wrote, the last
+-- first.  A message is the turn's own tag, or empty when `tagged` is not set.
+tokenWrites : Process p ->
+  Bool ->
+  List (Int, Int, Int) ->
+  Async <Clock, Exec p | e> (List (String, Option String))
+tokenWrites p tagged turns = go turns []
+  where
+    go [] seen = deferPure seen
+    go (at :: rest) seen =
+      let message = if tagged then debug at else ""
+      deferThen (tokenWrite p message at) (answer =>
+        go rest ((message, answer) :: seen))
+
+-- A write under a token is told that the token was cancelled only by a task
+-- that goes on.  Here nothing cancels the token but the cancellation of the
+-- writing task itself, so every answer is that the whole message went out,
+-- and what the child echoes is the messages of the writes that answered.
+test "a pipe write cancelled with the task that cancels its token does not answer that it was cancelled" =
+  let deadline = run (Deadline.after (millis 5000))
+  let started =
+    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
+  match started
+    Ok (Started p) =>
+      let turns =
+        flatMap
+          (cut =>
+            flatMap
+              (wait => map (start => (cut, wait, start)) [0..=5])
+              [0..=10])
+          [0..=20]
+      let seen = run (tokenWrites p True turns)
+      let empty = run (tokenWrites p False turns)
+      let closed = closeStdin p
+      let echoed =
+        run (drainUntil p ChildStdout None deadline CancelToken.never)
+      let exited = run (waitUntil p deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      let answers = filterMap snd (seen ++ empty)
+      let sent = filter ((_, answer) => isSome answer) seen
+      expectEqual
+        (
+          [],
+          Ok ("Drained " ++ fold (acc (message, _) => message ++ acc) "" sent),
+          (True, True),
+          "Ok ()",
+          "Ok (ChildExited (Exited 0))",
+        )
+        (
+          take 3 (filter (a => not (startsWith "Ok (Written " a)) answers),
+          drainedText (mapErr debug echoed),
+          (not (isEmpty sent), length sent < length seen),
+          debug closed,
+          debug exited,
+        )
+    _ => fail "the child did not start"
 
 -- A megabyte written to the end, which a child that was not yet reading
 -- would not allow, and then a write of 4 MiB, 64 chunks, in a region that is

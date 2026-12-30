@@ -153,7 +153,9 @@ the pipe is full.
 
 A write that stops early reports how many bytes it had written, and so
 does a failed one, in the second half of its `Err`. To resume, write the
-rest of `bytes`, from that count on.
+rest of `bytes`, from that count on. A write that has put every byte out
+answers `Written`, whatever has become of its deadline and its token by
+then.
 
 ### `drainUntil`
 

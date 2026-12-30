@@ -1128,6 +1128,34 @@ test "a permit passed to a task as it is cancelled is not lost, whichever step e
       (at => not (permitIsFree at))
       (flatMap (hold => map (cut => (hold, cut)) [0..=14]) [0..=14]))
 
+-- A holds the only permit and waits for good, and B waits for the permit,
+-- both in a region cut after `cut` steps: nothing but A's own cancellation
+-- gives the permit back.  C asks for it afterwards, and gives up after 60
+-- steps without it.  Who was inside, in order.
+insideAfterCut : (Int, Int) -> List String
+insideAfterCut (cut, wait) =
+  let stop = newEvent ()
+  let giveUp = newEvent ()
+  let log = Ref []
+  run (defer
+    sem <- newSemaphore 1
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    _ <- until (waitEvent stop) (defer
+      spawn (withPermit sem (deferThen (note log "A") (_ => forever ())))
+      idle wait
+      withPermit sem (note log "B"))
+    setAfter 30 giveUp
+    _ <- until (waitEvent giveUp) (withPermit sem (note log "C"))
+    deferPure ())
+  reverse !log
+
+test "a task waiting for a permit is not let in by the cancellation that takes the permit from its holder, and the permit goes on" =
+  expectEqual
+    []
+    (filter
+      (at => insideAfterCut at /= ["A", "C"])
+      (flatMap (cut => map (wait => (cut, wait)) [2..=12]) [20..=40]))
+
 -- ── channels ───────────────────────────────────────────────────────────────
 
 receiving : Channel Int -> Async e (List Int)
@@ -1175,33 +1203,39 @@ exchange : Bool -> (Int, Int, Int, Int) -> (List Int, List Int)
 exchange cutReceiver (cap, startR, startS, cut) =
   let stop = newEvent ()
   let filled = if cutReceiver then [] else [1..=cap]
-  run (defer
-    ch <- Channel.new cap
-    fill ch filled
-    r <- spawnTask
-      (deferThen (idle startR) (_ => cuttable cutReceiver stop (receiving ch)))
-    s <- spawnTask
-      (deferThen (idle startS) (_ =>
-        cuttable (not cutReceiver) stop (sending ch)))
-    setAfter cut stop
-    first <- await (if cutReceiver then r else s)
-    Channel.close ch
-    second <- await (if cutReceiver then s else r)
-    left <- drainInto [] ch
-    deferPure (if cutReceiver then
-      (second, sort (first ++ left))
-    else
-      (sort (filled ++ first), sort (second ++ left))))
+  run
+    (defer
+      ch <- Channel.new cap
+      fill ch filled
+      r <- spawnTask
+        (deferThen (idle startR) (_ =>
+          cuttable cutReceiver stop (receiving ch)))
+      s <- spawnTask
+        (deferThen (idle startS) (_ =>
+          cuttable (not cutReceiver) stop (sending ch)))
+      setAfter cut stop
+      first <- await (if cutReceiver then r else s)
+      -- time for the other task to meet what the cancelled one left in its line
+      idle 16
+      Channel.close ch
+      second <- await (if cutReceiver then s else r)
+      left <- drainInto [] ch
+      deferPure (if cutReceiver then
+        (second, sort (first ++ left))
+      else
+        (sort (filled ++ first), sort (second ++ left))))
 
 -- Every capacity, start and cut up to 7 steps: the steps between a task's
 -- joining a line and its wait, and the turn it is served in, are among them.
+-- The receiver starts up to 15 steps in, which is after a sender that was
+-- cut has gone: what the sender left in its line would reach the receiver.
 exchanges : List (Int, Int, Int, Int)
 exchanges =
   flatMap
     (cap =>
       flatMap
         (a => flatMap (b => map (c => (cap, a, b, c)) [0..=7]) [0..=7])
-        [0..=7])
+        [0..=15])
     [1, 2]
 
 lost : Bool -> List (Int, Int, Int, Int)

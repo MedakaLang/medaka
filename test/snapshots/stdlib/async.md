@@ -1,5 +1,5 @@
 # META
-source_lines=1650
+source_lines=1663
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cooperative concurrency: tasks that take turns on one thread.
@@ -49,7 +49,7 @@ stages=DESUGAR,MARK
 --
 -- ASYNC-DESIGN.md (archive/design) locked the type and the contract:
 -- `Async e a` is a value-level description of deferred work; tasks interleave
--- only at yield boundaries, on one OS thread, with no observable parallelism.
+-- between their steps, on one OS thread, with no observable parallelism.
 -- Errors ride `Result` inside `Async`; there is no rejected-promise channel and
 -- `panic` still aborts the process.  docs/design/ASYNC-RUNTIME-DESIGN.md adds
 -- the runtime behind that contract: a single-threaded scheduler with a run
@@ -380,7 +380,8 @@ awaitAny waits = Await waits (u => Done ())
 
 {- | Parks the task until any one of `waits` is satisfied and then calls
    `settle`, for an operation that another task completes by handing it
-   something: a value put in its slot, a permit passed to it.
+   something that is lost unless the task goes on, such as a value put in
+   its slot.
 
    `served` says whether that has happened, and `settle` gives what the
    operation knows once it has woken. A cancelled task that has not been
@@ -393,6 +394,9 @@ awaitAny waits = Await waits (u => Done ())
 
    Make the first look of the operation with `attempt`, so that a cancelled
    task does not join the line at all, and leave the line with `onCancel`.
+   What the task can give back, as a permit can be passed to the next task
+   that waits, needs no such wait: wait with `awaitAny` and give it back in
+   `onCancel`.
 
    > let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (awaitHandOff (_ => isSome !slot) [waitEvent turn] (_ => !slot))
    Some 7 -}
@@ -762,6 +766,9 @@ freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList [])) (Ref 0)
    began to wait, and a permit given back while tasks wait goes to the first
    of them, so a task arriving at that moment does not overtake it.
 
+   A task cancelled while it waits takes no permit: one passed to it as
+   it is cancelled goes on to the next task that waits.
+
    A task that is waiting for another task cannot hold a permit while it
    waits: take the permit only around the work, after the awaits. Using
    `withPermit` on a semaphore of one permit inside a `withPermit` on the
@@ -789,10 +796,8 @@ acquirePermit sem = unlessCancelled (u => takePermit sem)
 -- queued task and does not bump the count, so the permit passes to that task
 -- and a newcomer finds the count still at zero.
 --
--- A task cancelled while it is queued sets its own event, which is how
--- `givePermit` knows to pass it over.  One whose event a giver has set holds
--- the permit, and is not cancelled at this wait: `withPermit` gives the
--- permit back.
+-- A task cancelled while it is queued ends at its wake, and `giveUpTurn`
+-- settles its place in the line.
 takePermit : Semaphore -> Async e Unit
 takePermit sem =
   let (Semaphore free waiting _) = sem
@@ -802,9 +807,17 @@ takePermit sem =
   else
     let turn = newEvent ()
     waiting := D.pushBack turn !waiting
-    undoing
-      (_ => leaveLine sem turn)
-      (handOffWake (_ => isEventSet turn) [waitEvent turn])
+    undoing (_ => giveUpTurn sem turn) (awaitAny [waitEvent turn])
+
+-- The task queued with `turn` was cancelled.  If no giver has set its event
+-- the task sets it, which is how `givePermit` knows to pass it over.  If one
+-- has, the permit is the task's, and goes on to the next in the line: a
+-- permit is not lost by that, as a value handed to a receiver would be, and
+-- a task let through with it would begin the work the permit guards after it
+-- was cancelled.
+giveUpTurn : Semaphore -> Event -> Unit
+giveUpTurn sem turn =
+  if isEventSet turn then givePermit sem else leaveLine sem turn
 
 -- Marks the task with `turn` as no longer waiting, and rebuilds the line once
 -- half of it has given up: a permit held for long would otherwise keep every
@@ -903,12 +916,12 @@ undoThen undo abort =
    does not run. A task that is running when it is cancelled goes on until
    then. A task cancelled while it waits inside such an operation ends when
    it wakes, and the operation has not happened. There is one exception. A
-   send on a channel whose value a receiver took, a receive that a sender
-   handed a value and a `withPermit` that was passed its permit have
-   happened, though the task has not woken yet: such an operation
-   completes, and the task ends at the next one. So a value or a permit
-   that another task hands over is not lost, and a send that is cut short
-   has not sent.
+   send on a channel whose value a receiver took and a receive that a
+   sender handed a value have happened, though the task has not woken yet:
+   such an operation completes, and the task ends at the next one. So a
+   value that another task hands over is not lost, and a send that is cut
+   short has not sent. A permit passed to a task that was cancelled while
+   it waited for one is not kept: it goes on to the next task that waits.
    Nothing else lets a cancelled task past a wait: not a channel that
    closed, nor a task it awaits that ended. What has to happen either way
    belongs in `bracket` or `finally`. Nothing in the task can observe the
@@ -1826,7 +1839,9 @@ endWatching sched = match !sched.poller
 (DTypeSig false "acquirePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "acquirePermit" ((PVar "sem")) (EApp (EVar "unlessCancelled") (ELam ((PVar "u")) (EApp (EVar "takePermit") (EVar "sem")))))
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn")))) (EApp (EApp (EVar "handOffWake") (ELam (PWild) (EApp (EVar "isEventSet") (EVar "turn")))) (EListLit (EApp (EVar "waitEvent") (EVar "turn")))))))))))
+(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "giveUpTurn") (EVar "sem")) (EVar "turn")))) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))))))))))
+(DTypeSig false "giveUpTurn" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
+(DFunDef false "giveUpTurn" ((PVar "sem") (PVar "turn")) (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EApp (EVar "givePermit") (EVar "sem")) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn"))))
 (DTypeSig false "leaveLine" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
 (DFunDef false "leaveLine" ((PCon "Semaphore" PWild (PVar "waiting") (PVar "gaveUp")) (PVar "turn")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EBinOp "+" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EBinOp "*" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 2))) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EVar "D.fromList") (EApp (EApp (EVar "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "t"))))) (EApp (EVar "toList") (EUnOp "!" (EVar "waiting"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (ELit (LInt 0))))) (ELit LUnit)))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))
@@ -2161,7 +2176,9 @@ endWatching sched = match !sched.poller
 (DTypeSig false "acquirePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "acquirePermit" ((PVar "sem")) (EApp (EVar "unlessCancelled") (ELam ((PVar "u")) (EApp (EVar "takePermit") (EVar "sem")))))
 (DTypeSig false "takePermit" (TyFun (TyCon "Semaphore") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
-(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn")))) (EApp (EApp (EVar "handOffWake") (ELam (PWild) (EApp (EVar "isEventSet") (EVar "turn")))) (EListLit (EApp (EVar "waitEvent") (EVar "turn")))))))))))
+(DFunDef false "takePermit" ((PVar "sem")) (EBlock (DoLet false false (PCon "Semaphore" (PVar "free") (PVar "waiting") PWild) (EVar "sem")) (DoExpr (EIf (EBinOp ">" (EUnOp "!" (EVar "free")) (ELit (LInt 0))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "free")) (EBinOp "-" (EUnOp "!" (EVar "free")) (ELit (LInt 1))))) (DoExpr (EApp (EVar "Done") (ELit LUnit)))) (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EApp (EVar "D.pushBack") (EVar "turn")) (EUnOp "!" (EVar "waiting"))))) (DoExpr (EApp (EApp (EVar "undoing") (ELam (PWild) (EApp (EApp (EVar "giveUpTurn") (EVar "sem")) (EVar "turn")))) (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "turn")))))))))))
+(DTypeSig false "giveUpTurn" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
+(DFunDef false "giveUpTurn" ((PVar "sem") (PVar "turn")) (EIf (EApp (EVar "isEventSet") (EVar "turn")) (EApp (EVar "givePermit") (EVar "sem")) (EApp (EApp (EVar "leaveLine") (EVar "sem")) (EVar "turn"))))
 (DTypeSig false "leaveLine" (TyFun (TyCon "Semaphore") (TyFun (TyCon "Event") (TyCon "Unit"))))
 (DFunDef false "leaveLine" ((PCon "Semaphore" PWild (PVar "waiting") (PVar "gaveUp")) (PVar "turn")) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (EBinOp "+" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 1))))) (DoExpr (EIf (EBinOp ">" (EBinOp "*" (EUnOp "!" (EVar "gaveUp")) (ELit (LInt 2))) (EApp (EVar "D.size") (EUnOp "!" (EVar "waiting")))) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "waiting")) (EApp (EVar "D.fromList") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "t")) (EApp (EVar "not") (EApp (EVar "isEventSet") (EVar "t"))))) (EApp (EMethodRef "toList") (EUnOp "!" (EVar "waiting"))))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "gaveUp")) (ELit (LInt 0))))) (ELit LUnit)))))
 (DTypeSig false "releasePermit" (TyFun (TyCon "Semaphore") (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "a")))))

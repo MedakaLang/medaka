@@ -183,7 +183,8 @@ awaitHandOff served waits settle
 
 Parks the task until any one of `waits` is satisfied and then calls
 `settle`, for an operation that another task completes by handing it
-something: a value put in its slot, a permit passed to it.
+something that is lost unless the task goes on, such as a value put in
+its slot.
 
 `served` says whether that has happened, and `settle` gives what the
 operation knows once it has woken. A cancelled task that has not been
@@ -196,6 +197,9 @@ cancelled task go on.
 
 Make the first look of the operation with `attempt`, so that a cancelled
 task does not join the line at all, and leave the line with `onCancel`.
+What the task can give back, as a permit can be passed to the next task
+that waits, needs no such wait: wait with `awaitAny` and give it back in
+`onCancel`.
 
 ```medaka
 > let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (awaitHandOff (_ => isSome !slot) [waitEvent turn] (_ => !slot))
@@ -457,6 +461,9 @@ back when `task` finishes. Tasks that wait are served in the order they
 began to wait, and a permit given back while tasks wait goes to the first
 of them, so a task arriving at that moment does not overtake it.
 
+A task cancelled while it waits takes no permit: one passed to it as
+it is cancelled goes on to the next task that waits.
+
 A task that is waiting for another task cannot hold a permit while it
 waits: take the permit only around the work, after the awaits. Using
 `withPermit` on a semaphore of one permit inside a `withPermit` on the
@@ -547,12 +554,12 @@ not the operation has to wait this time, and the code after that point
 does not run. A task that is running when it is cancelled goes on until
 then. A task cancelled while it waits inside such an operation ends when
 it wakes, and the operation has not happened. There is one exception. A
-send on a channel whose value a receiver took, a receive that a sender
-handed a value and a `withPermit` that was passed its permit have
-happened, though the task has not woken yet: such an operation
-completes, and the task ends at the next one. So a value or a permit
-that another task hands over is not lost, and a send that is cut short
-has not sent.
+send on a channel whose value a receiver took and a receive that a
+sender handed a value have happened, though the task has not woken yet:
+such an operation completes, and the task ends at the next one. So a
+value that another task hands over is not lost, and a send that is cut
+short has not sent. A permit passed to a task that was cancelled while
+it waited for one is not kept: it goes on to the next task that waits.
 Nothing else lets a cancelled task past a wait: not a channel that
 closed, nor a task it awaits that ended. What has to happen either way
 belongs in `bracket` or `finally`. Nothing in the task can observe the
