@@ -167,140 +167,131 @@ runTestUnderProfile options report runtimeP path roots =
               holdTestPrelude True inputs
               -- The prelude halves go through the content-keyed `desugaredPrelude`
               -- memo; only the user source is parsed and desugared fresh here.
-              driveAll options report (testPrelude inputs) target pins
+              driveAll report TestRun {
+                options = options,
+                prelude = testPrelude inputs,
+                target = target,
+                pins = pins,
+              }
 
-driveAll : TestOptions ->
-  Report ->
-  TestPrelude ->
-  TestTarget ->
-  TargetPins ->
-  <IO> Bool
-driveAll options report prelude target pins
-  | hasUseDecls target.decls = driveMulti options report prelude target pins
-  | otherwise = match singleFileGate prelude target
+-- One run of a file: what was asked of it, the prelude and the file it reads, and the
+-- failures the file is pinned to have.
+data TestRun = TestRun {
+  options : TestOptions,
+  prelude : TestPrelude,
+  target : TestTarget,
+  pins : TargetPins,
+}
+
+driveAll : Report -> TestRun -> <IO> Bool
+driveAll report run
+  | hasUseDecls run.target.decls = driveMulti report run
+  | otherwise = match singleFileGate run.prelude run.target
     Err err =>
-      ePutStrLn (gateRefusal target err)
+      ePutStrLn (gateRefusal run.target err)
       False
-    Ok held => driveSingle options report prelude target held pins
+    Ok held => driveSingle report run held
 
-driveMulti : TestOptions ->
-  Report ->
-  TestPrelude ->
-  TestTarget ->
-  TargetPins ->
-  <IO> Bool
-driveMulti options report prelude target pins =
-  currentEvalFile := target.path
+driveMulti : Report -> TestRun -> <IO> Bool
+driveMulti report run =
+  currentEvalFile := run.target.path
   let examples =
-    filterExamplesByName options.filter (targetExamples target.source)
-  let held = heldByGroup options target
+    filterExamplesByName run.options.filter (targetExamples run.target.source)
+  let held = heldByGroup run.options run.target
   let gated = prepareMulti MultiRequest {
-    prelude = prelude,
-    target = target,
-    treeUse = treeUseOf options.engines target,
+    prelude = run.prelude,
+    target = run.target,
+    treeUse = treeUseOf run.options.engines run.target,
     examples = examples,
     stdlibTrees = FromShippedFiles,
     held = held,
   }
   match gated
     Err err =>
-      ePutStrLn (gateRefusal target err)
+      ePutStrLn (gateRefusal run.target err)
       False
     Ok (prepared, judged) =>
-      if filterMatchedNothing options.filter target then
-        filterMatchedNothingNotice target.path
+      if filterMatchedNothing run.options.filter run.target then
+        filterMatchedNothingNotice run.target.path
         False
       else
-        let trees = phaseTrees options.engines target prepared
-        let merged = multiNativeRuns options target pins trees judged
-        armAbortReport options.engines
-        let interpreted = interpretedDoctests options prelude target
+        let trees = phaseTrees run.options.engines run.target prepared
+        let merged = multiNativeRuns run trees judged
+        armAbortReport run.options.engines
+        let interpreted = interpretedDoctests run.options run.prelude run.target
         let (doctestsOk, doctests) =
-          runDoctests options report target interpreted merged judged
-        let (laterOk, later) =
-          runLaterPhases options report prelude target pins trees merged
-        closeReport options target (doctestsOk && laterOk) (doctests :: later)
+          runDoctests report run interpreted merged judged
+        let (laterOk, later) = runLaterPhases report run trees merged
+        closeReport run (doctestsOk && laterOk) (doctests :: later)
 
 -- The prelude-only arm.  Its prop and `test "…"` phases share one elaboration,
 -- which does not happen for a module that declares nothing for it to run.
-driveSingle : TestOptions ->
-  Report ->
-  TestPrelude ->
-  TestTarget ->
-  Option ProgramTrees ->
-  TargetPins ->
-  <IO> Bool
-driveSingle options report prelude target held pins =
-  currentEvalFile := target.path
+driveSingle : Report -> TestRun -> Option ProgramTrees -> <IO> Bool
+driveSingle report run held =
+  currentEvalFile := run.target.path
   let examples =
-    filterExamplesByName options.filter (targetExamples target.source)
-  if filterMatchedNothing options.filter target then
-    filterMatchedNothingNotice target.path
+    filterExamplesByName run.options.filter (targetExamples run.target.source)
+  if filterMatchedNothing run.options.filter run.target then
+    filterMatchedNothingNotice run.target.path
     False
   else
-    let (batch, _) = singleExamplesResolved prelude target examples
-    let elaborate = _ => singlePhaseTrees options.engines prelude target held
-    let (early, merged) = singleNativeRuns options target pins elaborate batch
-    armAbortReport options.engines
-    let interpreted = interpretedDoctests options prelude target
-    let (doctestsOk, doctests) =
-      runDoctests options report target interpreted merged batch
+    let (batch, _) = singleExamplesResolved run.prelude run.target examples
+    let elaborate =
+      _ => singlePhaseTrees run.options.engines run.prelude run.target held
+    let (early, merged) = singleNativeRuns run elaborate batch
+    armAbortReport run.options.engines
+    let interpreted = interpretedDoctests run.options run.prelude run.target
+    let (doctestsOk, doctests) = runDoctests report run interpreted merged batch
     let (laterOk, later) =
-      if runsLaterPhases options target then
+      if runsLaterPhases run.options run.target then
         let trees = match early
           Some elaborated => elaborated
           None => elaborate ()
-        runLaterPhases options report prelude target pins trees merged
+        runLaterPhases report run trees merged
       else
         (True, [])
-    closeReport options target (doctestsOk && laterOk) (doctests :: later)
+    closeReport run (doctestsOk && laterOk) (doctests :: later)
 
 -- The phases after the doctests, in order: the interpreter worker, which
 -- answers for both, then the properties, then the `test "…"` decls.  The
 -- tallies are one per phase.
-runLaterPhases : TestOptions ->
-  Report ->
-  TestPrelude ->
-  TestTarget ->
-  TargetPins ->
+runLaterPhases : Report ->
+  TestRun ->
   Result String ProgramTrees ->
   Option NativeArmResults ->
   <IO> (Bool, List Tally)
-runLaterPhases options report prelude target pins trees merged =
-  let worker = evalWorkerFor options prelude target pins trees
+runLaterPhases report run trees merged =
+  let worker = evalWorkerFor run.options run.prelude run.target run.pins trees
   let rows = EngineRows { merged, worker }
-  let (propsOk, props) = runPropsPinned options report target pins trees rows
-  let (testsOk, tests) = runTestDeclsPinned options report target pins rows
+  let (propsOk, props) = runPropsPinned report run trees rows
+  let (testsOk, tests) = runTestDeclsPinned report run rows
   (propsOk && testsOk, [props, tests])
 
 -- `runLaterPhases` with the graded rows returned and nothing printed.
-laterPhaseRows : TestOptions ->
-  TestPrelude ->
-  TestTarget ->
-  TargetPins ->
+laterPhaseRows : TestRun ->
   Result String ProgramTrees ->
   Option NativeArmResults ->
   <IO> (List GradedProp, List GradedTest)
-laterPhaseRows options prelude target pins trees merged =
-  let worker = evalWorkerFor options prelude target pins trees
+laterPhaseRows run trees merged =
+  let worker = evalWorkerFor run.options run.prelude run.target run.pins trees
   let rows = EngineRows { merged, worker }
-  let props = propsReportPinned options target pins trees rows
-  let tests = testDeclsReportPinned options target pins rows
-  (gradeProps pins props, gradeTests pins (testRowsForPins tests))
+  let props = propsReportPinned run.options run.target run.pins trees rows
+  let tests = testDeclsReportPinned run.options run.target run.pins rows
+  (gradeProps run.pins props, gradeTests run.pins (testRowsForPins tests))
 
 -- Ends a printed report: the total over its phases, the seed line when a test
 -- failed, then how many lines read as an example and were not run.  Such a
 -- line compared its result with nothing, so the file did not pass whatever
 -- its tests did, and that is the report's last line.  Returns whether the
 -- file passed.
-closeReport : TestOptions -> TestTarget -> Bool -> List Tally -> <IO> Bool
-closeReport options target ok tallies =
-  printTotalLine options.engines target.path tallies
+closeReport : TestRun -> Bool -> List Tally -> <IO> Bool
+closeReport run ok tallies =
+  printTotalLine run.options.engines run.target.path tallies
   let tested = seedHintUnless ok
-  match notRunLines options.filter target
+  match notRunLines run.options.filter run.target
     [] => tested
     missed =>
-      putStrLn (notRunClosing target.path (listLen missed))
+      putStrLn (notRunClosing run.target.path (listLen missed))
       False
 
 -- The compiled arms share one merged probe when one compiled engine runs alone,
@@ -313,71 +304,51 @@ closeReport options target ok tallies =
 -- for such a file.  Under a second engine the property plan would be made before the
 -- interpreter's doctest elaboration, between it and the later reads of the
 -- pair, so those runs keep one probe per arm.
-mergingEngine : TestOptions ->
-  TestTarget ->
-  TargetPins ->
-  DoctestBatch ->
-  Option Engine
-mergingEngine options target pins batch = match options.engines
+mergingEngine : TestRun -> DoctestBatch -> Option Engine
+mergingEngine run batch = match run.options.engines
   [engine] if isSome (probeBackendOf engine)
-    && target.moduleId /= preludeModuleId
+    && run.target.moduleId /= preludeModuleId
     && not (anyList (e => isNone (exampleExpected e)) batch.examples)
-    && nativeProbeCount options target pins engine batch >= 2 => Some engine
+    && nativeProbeCount run engine batch >= 2 => Some engine
   _ => None
 
 -- The probes the compiled arms build one per arm: the doctests, the batch of
 -- ordinary tests, each test pinned as an expected error of [engine], and the
 -- properties.
-nativeProbeCount : TestOptions ->
-  TestTarget ->
-  TargetPins ->
-  Engine ->
-  DoctestBatch ->
-  Int
-nativeProbeCount options target pins engine batch =
+nativeProbeCount : TestRun -> Engine -> DoctestBatch -> Int
+nativeProbeCount run engine batch =
   let doctests = if isNonEmptyL batch.examples then 1 else 0
-  let tests = match nativeTestArmsOf options target pins engine
+  let tests = match nativeTestArmsOf run.options run.target run.pins engine
     Some (_, pinned) => 1 + listLen pinned
     None => 0
-  let props = if hasProps target.decls then 1 else 0
+  let props = if hasProps run.target.decls then 1 else 0
   doctests + tests + props
 
 -- `nativeRunsFor` on the import-bearing arm, whose pair is already prepared.
-multiNativeRuns : TestOptions ->
-  TestTarget ->
-  TargetPins ->
+multiNativeRuns : TestRun ->
   Result String ProgramTrees ->
   DoctestBatch ->
   <IO> Option NativeArmResults
-multiNativeRuns options target pins trees batch =
-  nativeRunsFor
-    (mergingEngine options target pins batch)
-    options
-    target
-    pins
-    trees
-    batch
+multiNativeRuns run trees batch =
+  nativeRunsFor (mergingEngine run batch) run trees batch
 
 -- `nativeRunsFor` on the prelude-only arm, with the pair it prepares early when
 -- the merged probe needs it: a merged probe plans the properties before the
 -- doctest phase, and the native doctest arm reads no tree, so nothing that
 -- phase evaluates is elaborated in between.  The first component is that early
 -- pair, None when each arm runs on a probe of its own; [trees] builds it.
-singleNativeRuns : TestOptions ->
-  TestTarget ->
-  TargetPins ->
+singleNativeRuns : TestRun ->
   (Unit -> <IO> Result String ProgramTrees) ->
   DoctestBatch ->
   <IO> (Option (Result String ProgramTrees), Option NativeArmResults)
-singleNativeRuns options target pins trees batch =
-  let merging = mergingEngine options target pins batch
+singleNativeRuns run trees batch =
+  let merging = mergingEngine run batch
   let early =
-    if isSome merging && runsLaterPhases options target then
+    if isSome merging && runsLaterPhases run.options run.target then
       Some (trees ())
     else
       None
-  let merged =
-    nativeRunsFor merging options target pins (optionOr unreadTrees early) batch
+  let merged = nativeRunsFor merging run (optionOr unreadTrees early) batch
   (early, merged)
 
 -- The compiled arms' results from one merged probe (`tools/native_probe.mdk`)
@@ -385,44 +356,41 @@ singleNativeRuns options target pins trees batch =
 -- [merging] is the engine whose arms merge (`mergingEngine`); [trees] what the
 -- property phase reads.
 nativeRunsFor : Option Engine ->
-  TestOptions ->
-  TestTarget ->
-  TargetPins ->
+  TestRun ->
   Result String ProgramTrees ->
   DoctestBatch ->
   <IO> Option NativeArmResults
-nativeRunsFor merging options target pins trees batch = do
+nativeRunsFor merging run trees batch = do
   engine <- merging
   backend <- probeBackendOf engine
   Some
     (runMergedNativeArms
       backend
-      target.path
-      target.source
+      run.target.path
+      run.target.source
       (if isNonEmptyL batch.examples then Some batch else None)
-      (nativeTestArmsOf options target pins engine)
-      (nativePropPhase options target pins engine trees))
+      (nativeTestArmsOf run.options run.target run.pins engine)
+      (nativePropPhase run.options run.target run.pins engine trees))
 
-runDoctests : TestOptions ->
-  Report ->
-  TestTarget ->
+runDoctests : Report ->
+  TestRun ->
   (DoctestBatch -> <IO> RunResult) ->
   Option NativeArmResults ->
   DoctestBatch ->
   <IO> (Bool, Tally)
-runDoctests options report target interpreted merged batch =
+runDoctests report run interpreted merged batch =
   match report
-    EveryRow => putStrLn ("running doctests in " ++ target.path)
+    EveryRow => putStrLn ("running doctests in " ++ run.target.path)
     OmitPlainPasses => ()
-  printNotRun target.path (notRunLines options.filter target)
+  printNotRun run.target.path (notRunLines run.options.filter run.target)
   match batch.examples
     [] =>
       match report
         EveryRow => putStrLn "  (no doctests found)"
         OmitPlainPasses => ()
       (True, noTally)
-    _ => runEngines options.engines report target.path (engine =>
-      runChosenOn engine target interpreted merged batch)
+    _ => runEngines run.options.engines report run.target.path (engine =>
+      runChosenOn engine run.target interpreted merged batch)
 
 -- Run the doctests under each requested engine in turn, AND-ing pass/fail
 -- across engines. With exactly one engine (the default `[EngNative]`, or
@@ -459,24 +427,24 @@ runEnginesTagged engines report path run = go engines
 -- `fromList`/`wellFormed`) get their leading dict argument — raw bodies would
 -- under-apply the now-dict-passed call and `force` a partial closure, so every
 -- prop would "fail".
-runPropsPinned : TestOptions ->
-  Report ->
-  TestTarget ->
-  TargetPins ->
+runPropsPinned : Report ->
+  TestRun ->
   Result String ProgramTrees ->
   EngineRows ->
   <IO> (Bool, Tally)
-runPropsPinned options report target pins trees rows
-  | not (hasProps target.decls) = (True, noTally)
+runPropsPinned report run trees rows
+  | not (hasProps run.target.decls) = (True, noTally)
   | otherwise = match trees
     Err err =>
       ePutStrLn err
       (False, noTally)
     Ok _ =>
       let graded =
-        gradeProps pins (propsReportPinned options target pins trees rows)
+        gradeProps
+          run.pins
+          (propsReportPinned run.options run.target run.pins trees rows)
       let ok = printGradedPropRows None (quietPropRows report graded)
-      printPropSummary target.path graded
+      printPropSummary run.target.path graded
       (
         ok,
         Tally {
@@ -499,20 +467,17 @@ runPropsPinned options report target pins trees rows
 
 -- `engines` selects the execution engine(s) the same way the doctest phase's
 -- does, and each engine's block is labelled when there is more than one.
-runTestDeclsPinned : TestOptions ->
-  Report ->
-  TestTarget ->
-  TargetPins ->
-  EngineRows ->
-  <IO> (Bool, Tally)
-runTestDeclsPinned options report target pins rows
-  | not (runsTests options target) = (True, noTally)
+runTestDeclsPinned : Report -> TestRun -> EngineRows -> <IO> (Bool, Tally)
+runTestDeclsPinned report run rows
+  | not (runsTests run.options run.target) = (True, noTally)
   | otherwise =
     let graded =
       gradeTests
-        pins
-        (testRowsForPins (testDeclsReportPinned options target pins rows))
-    let ok = printGradedTestRows options.engines report target.path graded
+        run.pins
+        (testRowsForPins
+          (testDeclsReportPinned run.options run.target run.pins rows))
+    let ok =
+      printGradedTestRows run.options.engines report run.target.path graded
     (
       ok,
       Tally {
@@ -553,95 +518,89 @@ reportPinned : TestOptions ->
   TargetPins ->
   <IO> Result TestReportError GradedReport
 reportPinned options inputs target pins =
-  let prelude = testPrelude inputs
+  let run = TestRun {
+    options = options,
+    prelude = testPrelude inputs,
+    target = target,
+    pins = pins,
+  }
   -- A panic during a graded run names the target, as `driveSingle`/`driveMulti`
   -- do for the printing arm.
   currentEvalFile := target.path
   if hasUseDecls target.decls then
-    reportMulti options prelude target pins
+    reportMulti run
   else
-    map
-      (held => reportSingle options prelude target held pins)
-      (singleFileGate prelude target)
+    map (held => reportSingle run held) (singleFileGate run.prelude target)
 
 -- The import-bearing arm of `runTestGradedReport`: the SAME one load + one
 -- elaboration + one gate `medaka test`'s printing arm uses (`driveMulti`), so
 -- MCP and the CLI can never disagree about a module.
-reportMulti : TestOptions ->
-  TestPrelude ->
-  TestTarget ->
-  TargetPins ->
-  <IO> Result TestReportError GradedReport
-reportMulti options prelude target pins =
+reportMulti : TestRun -> <IO> Result TestReportError GradedReport
+reportMulti run =
   let examples =
-    filterExamplesByName options.filter (targetExamples target.source)
+    filterExamplesByName run.options.filter (targetExamples run.target.source)
   let gated = prepareMulti MultiRequest {
-    prelude = prelude,
-    target = target,
-    treeUse = treeUseOf options.engines target,
+    prelude = run.prelude,
+    target = run.target,
+    treeUse = treeUseOf run.options.engines run.target,
     examples = examples,
     stdlibTrees = FromSource,
     held = False,
   }
   map
     ((prepared, judged) =>
-      let trees = phaseTrees options.engines target prepared
-      let merged = multiNativeRuns options target pins trees judged
-      armAbortReport options.engines
+      let trees = phaseTrees run.options.engines run.target prepared
+      let merged = multiNativeRuns run trees judged
+      armAbortReport run.options.engines
       let doctests =
         doctestReport
-          options
-          target
-          (interpretedDoctests options prelude target)
+          run.options
+          run.target
+          (interpretedDoctests run.options run.prelude run.target)
           merged
           judged
-      let (props, tests) =
-        laterPhaseRows options prelude target pins trees merged
+      let (props, tests) = laterPhaseRows run trees merged
       GradedReport {
         doctests = doctests,
         props = props,
-        propLines = reportedPropLines target props,
+        propLines = reportedPropLines run.target props,
         tests = tests,
-        notRun = notRunLines options.filter target,
+        notRun = notRunLines run.options.filter run.target,
       })
     gated
 
 -- The prelude-only arm: the prop and `test "…"` phases share one elaboration,
 -- which is not built for a module that declares nothing for it to run.
-reportSingle : TestOptions ->
-  TestPrelude ->
-  TestTarget ->
-  Option ProgramTrees ->
-  TargetPins ->
-  <IO> GradedReport
-reportSingle options prelude target held pins =
+reportSingle : TestRun -> Option ProgramTrees -> <IO> GradedReport
+reportSingle run held =
   let examples =
-    filterExamplesByName options.filter (targetExamples target.source)
-  let (batch, _) = singleExamplesResolved prelude target examples
-  let elaborate = _ => singlePhaseTrees options.engines prelude target held
-  let (early, merged) = singleNativeRuns options target pins elaborate batch
-  armAbortReport options.engines
+    filterExamplesByName run.options.filter (targetExamples run.target.source)
+  let (batch, _) = singleExamplesResolved run.prelude run.target examples
+  let elaborate =
+    _ => singlePhaseTrees run.options.engines run.prelude run.target held
+  let (early, merged) = singleNativeRuns run elaborate batch
+  armAbortReport run.options.engines
   let doctests =
     doctestReport
-      options
-      target
-      (interpretedDoctests options prelude target)
+      run.options
+      run.target
+      (interpretedDoctests run.options run.prelude run.target)
       merged
       batch
   let (props, tests) =
-    if runsLaterPhases options target then
+    if runsLaterPhases run.options run.target then
       let trees = match early
         Some elaborated => elaborated
         None => elaborate ()
-      laterPhaseRows options prelude target pins trees merged
+      laterPhaseRows run trees merged
     else
       ([], [])
   GradedReport {
     doctests = doctests,
     props = props,
-    propLines = reportedPropLines target props,
+    propLines = reportedPropLines run.target props,
     tests = tests,
-    notRun = notRunLines options.filter target,
+    notRun = notRunLines run.options.filter run.target,
   }
 
 -- The lines a report's property rows need: none when it has no such row.
