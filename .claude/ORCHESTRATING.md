@@ -1508,7 +1508,7 @@ because both engines agree on the wrong value.
 - ⚠️ **A proposed LAW may be covering for an unenforced one.** An analysis proposed a sixth
   design law (L6, "elaboration output is total"). Adversarial review killed it: the
   flagship bug was an **L1 violation** — `ImplUniverse` is complete (unions `univHeadless`),
-  `KeyBuckets` is not — with a working reference implementation 1200 lines away. The plan
+  the route table beside it is not — with a working reference implementation 1200 lines away. The plan
   already prohibited it; what was missing was that the stage blast lists never named the
   incomplete copy. **Before adding a law, check whether an existing one is being violated
   unnoticed.** Its own completeness argument was circular (the bucket is exhaustive
