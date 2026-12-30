@@ -1,0 +1,208 @@
+-- Dictionary words: the dictionary of a route, a cell built from others, and the
+-- path from a dictionary to a super's.
+
+import backend.llvm_emit_apply.{emitIndirectMode, emitCallMode}
+import backend.llvm_emit_calls.{directCall, rtLine, i64Ops}
+import backend.llvm_emit_cells.{storeFields, loadTag, loadField}
+import backend.llvm_emit_literals.{allConstWords, emitConstCell}
+import backend.llvm_emit_sigs.{isKnownFn, fnRetTy}
+import backend.llvm_emit_slots.{dictNullTrap, slotWords}
+import backend.llvm_emit_state.{gapE, gapStr, Emit}
+import backend.llvm_emit_text.{freshReg, emit}
+import backend.llvm_emit_types.{LTy(..), isLocal}
+import backend.llvm_emit_vars.{lookupVarG}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{LlvmSymbol(..)}
+import backend.trmc_analysis.{lengthS}
+import frontend.ast.{Addr(..), Route(..)}
+import frontend.route.{routeMemo, RouteMemo, routeOnce}
+import ir.core_ir.{CExpr(..), CallMode(..), intNumKey}
+import support.ordmap.{OrdMap, omLookup}
+import support.symbol_encoding.{hashName}
+
+-- Whether the dictionary of the method occurrence in [args] is `Num Int`'s: its
+-- header is the hash of that instance's key.
+export
+emitIntNumTest : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
+emitIntNumTest e env [CMethod name ev] =
+  let dict = dictWordOfRoute e env ev.meDispatch
+  dictNullTrap e ev.meIface name dict
+  let same = freshReg e
+  emit
+    e
+    "  \{same} = icmp eq i64 \{loadTag e dict}, \{intToString (hashName intNumKey)}"
+  let word = freshReg e
+  emit e "  \{word} = select i1 \{same}, i64 3, i64 1"
+  (word, LTBool)
+emitIntNumTest e _ _ = gapE e "a Num Int test takes one method occurrence"
+
+-- a constrained-function occurrence (CDict): `name` is a `=>`-constrained function
+-- that dict_pass gave leading dict PARAMETERS; the routes give the dict values for
+-- this call site.  Lower to a direct call passing the dict words FOLLOWED by the
+-- real argument words — the same order applyDicts prepends them at run time and
+-- the order emitFn bound `name`'s leading dict params.
+export
+emitDictApp : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List Route ->
+  List String ->
+  CallMode ->
+  (String, LTy)
+emitDictApp e env name routes argOps mode =
+  if isLocal env name then
+    emitLocalDictApp e env name routes argOps mode
+  else if isKnownFn e name then
+    let dictWords = dictWordsOf e env routes
+    let allWords = dictWords ++ argOps
+    -- A short call needs a residual PAP; a surplus must apply to the returned
+    -- closure instead of being silently ignored by the fixed-arity LLVM define.  The
+    -- dictionary words count on both sides of the mode.
+    match mode
+      CallDynamic => emitDictAppDirect e name allWords
+      _ =>
+        emitCallMode
+          e
+          (LN.llvmName (LN.LUserFunction name))
+          allWords
+          mode
+          (fnRetTy e name)
+  else
+    gapE e ("CDict head '" ++ name ++ "' is not a known top-level function")
+
+-- A dictionary-abstracted LOCAL binding is a closure whose leading parameters are
+-- its dictionaries: apply it to the dict words, then the argument words.
+export
+emitLocalDictApp : Emit ->
+  OrdMap (String, LTy) ->
+  String ->
+  List Route ->
+  List String ->
+  CallMode ->
+  (String, LTy)
+emitLocalDictApp e env name routes argOps mode =
+  let (cw, _) = lookupVarG e env name
+  let dictWords = dictWordsOf e env routes
+  emitIndirectMode e cw (dictWords ++ argOps) (CVar name AGlobal) mode "0"
+
+-- the plain direct constrained-fn call: dict words followed by the real arg words,
+-- in the order dict_pass bound `name`'s leading dict params (the historical lowering).
+emitDictAppDirect : Emit -> String -> List String -> (String, LTy)
+emitDictAppDirect e name allWords =
+  let r = freshReg e
+  let call =
+    directCall
+      e
+      (Generated (LN.llvmName (LN.LUserFunction name)))
+      "i64"
+      (i64Ops allWords)
+  emit e "  \{r} = \{call}"
+  (r, fnRetTy e name)
+
+-- the dict witness words for a constrained-function call's routes (note (j)).
+export
+dictWordsOf : Emit -> OrdMap (String, LTy) -> List Route -> List String
+dictWordsOf e env rs = dictWordsIn e env (routeMemo ()) rs
+
+-- One site builds each dictionary once: [built] holds the words of those it has.
+-- Every word is computed where the site is, so a word built for one part is
+-- available to the next.
+dictWordsIn : Emit ->
+  OrdMap (String, LTy) ->
+  RouteMemo String ->
+  List Route ->
+  List String
+dictWordsIn e env built rs = map (dictWordIn e env built) rs
+
+-- one route -> its dict witness word (GAP 1, Option A — BOXED dict witness).
+-- A dict witness is a POINTER to a heap cell
+-- `[ i64 head_tag | i64 super_0 | … | i64 reqdict_0 | … ]` allocated via @mdk_alloc
+-- (the same boxed-cell shape emitCtorAlloc uses): field 0 is
+-- `hashName(impl-head-tag)`, then one RECURSIVELY-built witness word per direct
+-- superinterface of the dictionary's interface (declaration order), then one per
+-- impl's per-instance `requires` dict, in `reqs` order (matching the interpreter's
+-- structured `VDict key reqs supers` and the leading dict-param order dict_pass
+-- binds — methRoutes then implRoutes, here the impl's own requires).  Supers come
+-- first so that a projection indexes the same field whichever instance the
+-- dictionary is; a slot load skips them by its interface's super count.  This makes the rep UNIFORM: a one-level dict (`RKey k []`) is a
+-- pointer to a 1-word cell `[ hashName k ]`; a two-level dict nests another cell
+-- pointer in field 1.  Consumption (a slot load / the RKey direct-call path): a slot load indexes
+-- the cell's supers and slots.  RDict/RDictFwd forward the enclosing dict parameter's word
+-- (already a boxed-cell pointer); RNone is the 0 dict (no cell).
+export
+dictWordOfRoute : Emit -> OrdMap (String, LTy) -> Route -> String
+dictWordOfRoute e env route = dictWordIn e env (routeMemo ()) route
+
+dictWordIn : Emit -> OrdMap (String, LTy) -> RouteMemo String -> Route -> String
+dictWordIn e env built = routeOnce built go
+  where
+    go (RKey _ key reqs sups) =
+      let supWords = dictWordsIn e env built sups
+      let slots = slotWords e key
+      let fieldWords = supWords ++ slots ++ dictWordsIn e env built reqs
+      if allConstWords fieldWords then
+        emitConstDictCell e (hashName key) fieldWords
+      else
+        emitDictCell e (hashName key) fieldWords
+    go (RDict d) = dictOperand e env d
+    go (RDictFwd d) = dictOperand e env d
+    go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
+    go RNone = "0"
+    -- an operator's operand type, which selects no dictionary
+    go (RScalar _) = "0"
+
+-- A projection's path.  Its first index reads a `requires` dictionary when it is
+-- past the supers of an inherited default's receiver (`core_ir_lower.
+-- receiverFields`); the table stores those after its slots.
+receiverPath : Emit -> Route -> List Int -> List Int
+receiverPath e (RDict d) (i :: rest) = receiverIndex e d i :: rest
+receiverPath e (RDictFwd d) (i :: rest) = receiverIndex e d i :: rest
+receiverPath _ _ path = path
+
+receiverIndex : Emit -> String -> Int -> Int
+receiverIndex e d i = match !e.defaultReceiver
+  Some (recv, supers, slots) =>
+    if d == recv && i >= supers then i + slots else i
+  None => i
+
+-- the super dictionary at [path] below the dictionary word [w]: a super index i is
+-- cell field i
+loadSuperPath : Emit -> String -> List Int -> String
+loadSuperPath _ w [] = w
+loadSuperPath e w (i :: rest) = loadSuperPath e (loadField e w i) rest
+
+-- allocate a boxed dict-witness cell `[ i64 headTag | i64 req_0 | … | i64 req_(n-1) ]`
+-- via @mdk_alloc and return its pointer word (ptrtoint).  Mirrors emitCtorAlloc's
+-- header+fields layout (header at offset 0, field i at 8*(i+1)) so loadField /
+-- loadTag read it back without type info.  A one-word cell (no reqs) is the
+-- uniform one-level dict.
+emitDictCell : Emit -> Int -> List String -> String
+emitDictCell e headTag reqWords =
+  let n = lengthS reqWords
+  let p = freshReg e
+  emit
+    e
+    (rtLine e p "ptr" "mdk_alloc_fields" (i64Ops [intToString (8 * (n + 1))]))
+  emit e "  store i64 \{intToString headTag}, ptr \{p}"
+  storeFields e p reqWords 0
+  let w = freshReg e
+  emit e "  \{w} = ptrtoint ptr \{p} to i64"
+  w
+
+-- emit (or reuse) a module-global constant dict cell; return its pointer-as-i64
+-- constant-expr. Layout byte-identical to emitDictCell's heap cell, so every
+-- consumer (RKey dispatch loadField, nested-dict store, call arg) reads it the same.
+emitConstDictCell : Emit -> Int -> List String -> String
+emitConstDictCell e = emitConstCell e LN.GenDictCell
+
+-- the operand word a dict parameter name is bound to in the emit env.
+export
+dictOperand : Emit -> OrdMap (String, LTy) -> String -> String
+dictOperand e env d = match omLookup d env
+  Some (op, _) => op
+  None =>
+    gapStr
+      e
+      ("unbound dict witness '"
+        ++ d
+        ++ "' in emit env (dict not threaded to this site)")
