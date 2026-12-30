@@ -155,9 +155,9 @@ itself, so the extension is the whole domain. A `*` on the kind makes the index
 range over patterns only, so an extension of the root on the right stays within
 it ([chapter 4](effects-4-authority.md#pattern-ranging-binders)). `Store`
 compares text. Under `FileRead` or `FileWrite` a child is written
-`root ++ "/blocks/" ++ cid`, and a root spelled with no `/` at its end states
-its bound, `DataDir ("data" : String @FileWrite "data/*")`, since the literal
-`"data"` alone is closed to `"data*"`:
+`root ++ "/blocks/" ++ cid`, and the root is the directory as it is named:
+with `d : Authority FileWrite*`, `DataDir "data"` is a `DataDir "data/*"`,
+the pattern of everything under the directory. The example uses `Store`:
 
 ```medaka
 effect Store Prefix
@@ -189,7 +189,8 @@ main =
 `readBlock` is charged `Store d`, whatever directory it was given, and `sub`
 returns a directory at the same authority. `DataDir "data/"` is a `DataDir
 "data/*"`: a root built from an exact string is closed to the pattern it
-begins, since the directory will be extended. So `check` prints `main :
+begins, since the directory will be extended (under a path label, to the
+pattern of everything under it). So `check` prints `main :
 <Stdout, Store "data/*"> Unit`, and the program's manifest grants `"data/*"`.
 A test can pass a scratch directory instead, and only the instantiation
 reaches the row.

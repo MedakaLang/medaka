@@ -364,7 +364,9 @@ declare the binder pattern-ranging with a `*` on its label.
 A binder written `(dir : String @Store*)`, or a parameter of kind
 `Authority Store*`, ranges over the domain's patterns only, so an extension
 on the right stays within it.  A caller's exact element closes to the pattern
-it begins (`"cfg/"` is charged `"cfg/*"`).  The label must be a `Prefix`
+it begins (`"cfg/"` is charged `"cfg/*"`), and an exact path, under
+`FileRead` or `FileWrite`, to the pattern of everything under it (`"cfg"` is
+charged `"cfg/*"`).  The label must be a `Prefix`
 domain or a `Product` whose first axis is `Prefix`.  A bare index variable
 (`d` in `Dir d`) takes its slot's range; a written binder without the `*`
 cannot fill a pattern slot, and neither can an exact literal

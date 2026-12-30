@@ -719,6 +719,14 @@ not its text, such as a parameter declared `(dir : String @FileRead "cfg/*")`:
 `Exec` a pattern may be a program's name or a directory, so a value read
 through a pattern-ranging binder there is passed on as it is.
 
+A caller that passes an exact path is charged the pattern of everything under
+it, the least pattern that holds the path, and not the pattern its text
+begins: with `under : (dir : String @FileRead*) -> String -> <FileRead dir> …`,
+`under "cfg" name` is charged `FileRead "cfg/*"`, which holds `cfg` and the
+paths below it and no sibling such as `cfg2`. A file is closed the same way:
+`under "data/app.db"` is charged `"data/app.db/*"`, the file and nothing
+beside it.
+
 A data parameter takes the same `*` in its kind, `(d : Authority Store*)`
 ([chapter 5](effects-5-data.md) builds a data directory this way), and a bare
 index variable in a signature (`Dir d`) takes the range of the slot it fills.

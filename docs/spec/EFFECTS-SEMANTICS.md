@@ -853,8 +853,20 @@ pattern `d/*` admits `d` itself, which a value may spell with no `/` at its
 end, so only an extension that begins with `/` stays within every pattern;
 in the program order a pattern may be a name's or a directory's, and no
 extension stays within both (§4). In a `Set` domain every element is exact,
-so the only pattern is `⊤`. A binder may range over the patterns of a label
-(§4.1, `Authority L*` and `@L*`).
+so the only pattern is `⊤`.
+
+A binder may range over the patterns of a label (§4.1, `Authority L*` and
+`@L*`), and what reaches it is closed to the least pattern that holds it,
+`ρ`: `ρ(x) = x` for a pattern and for `⊤`, pointwise on an antichain and, in
+a `Product`, on the primary axis only. In the text and the program order the
+least pattern above an exact element is the one it begins, `ρ(e) = π(e) =
+e*`. In the path order `d/*` holds `d`, so the least pattern above an exact
+path is the one of everything under it, `ρ(e) = e/*`: `"src"` closes to
+`"src/*"`, which holds `src` and `src/a` and lies within `"src*"`, and
+holds no sibling whose name begins as the path's does (`src2/a`). The pattern
+is spelled from the path as written, a `..` included, so the order reads the
+two alike (`"a/.."` closes to `"a/../*"`). `ρ` is extensive, monotone and
+idempotent, and its fixed points are the patterns.
 
 ### 2.4 Sub-effecting (row order)
 
@@ -1505,7 +1517,7 @@ under an annotation, and as a branch of an `if`, an arm of a `match` or the last
 expression of a block or `let` that is itself written against that type. A flexible `κ` accumulates lower bounds by
 symbolic join, subject to its upper bounds; the scope that owns it takes the
 least solution, variables bounded by each other collapsing to one representative
-first. A pattern-ranging `κ` takes the least solution among patterns, `π` of
+first. A pattern-ranging `κ` takes the least solution among patterns, `ρ` of
 the join (§2.3), and one pattern-ranging member makes the whole class
 pattern-ranging. A variable the owning scope decides that nothing bounds below (no
 value ever reaches it: an unused partial application, a callback over an
@@ -1733,10 +1745,23 @@ existential wrapping one, is refused (`T-AUTHORITY-PATTERN`, naming
 pattern is an element. A written term in a pattern slot must be a pattern: a
 `*`-ending literal, `*`, a pattern-ranging binder or a join of these;
 `DataDir "data/app.db"` is refused (`T-AUTHORITY-PATTERN`). An exact element
-that reaches a pattern-ranging binder as a value is closed to the pattern it
-begins: `DataDir "data/"` is a `DataDir "data/*"`, and `writeUnder
-"data/app.db"` with `writeUnder : (p : String @FileWrite*) -> …` is charged
-`"data/app.db*"`, so a caller bounded by the exact element is refused. An
+that reaches a pattern-ranging binder as a value is closed to the least
+pattern that holds it (`ρ`, §2.3). At a label that compares text that is the
+pattern it begins: `under "cfg/app"` with `under : (k : String @Store*) -> …`
+is charged `"cfg/app*"`. At a path label it is the pattern of everything
+under the path: `DataDir "data"` is a `DataDir "data/*"`, as `DataDir
+"data/"` is, and `writeUnder "data/app.db"` with `writeUnder : (p : String
+@FileWrite*) -> …` is charged `"data/app.db/*"`, the file itself and nothing
+beside it. So a caller bounded by the exact element is refused, and a
+program that needs the siblings of a path, as one whose foreign library
+writes a `-journal` beside a database does, declares a pattern that holds
+them, `"data/app.db*"`, which holds the closure too. The closure is the
+index a value takes, and an index is invariant: a `DataDir` made from
+`"data"` is a `DataDir "data/*"` and not a `DataDir "data*"`. The path is
+the directory of the pattern, so at run time a path that is a link to a
+directory is followed, as the directory of a written pattern is (§2.3). A
+path that is a link to a file is not admitted by the pattern, and a link
+below the path that leads out is refused. An
 index equality that would equate a pattern-ranging index with an exact
 element, or with a rigid binder over the whole domain, is refused
 (`T-AUTHORITY-PATTERN`). Instantiation keeps the range, and only an

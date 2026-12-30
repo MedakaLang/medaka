@@ -1477,6 +1477,24 @@ test "a text element is held to a path or a program bound wherever the two meet"
       expectCheckAccept (fixture "order_append_bound_accept.mdk"),
     ),
     (
+      "an exact path at a pattern-ranging binder closes to the pattern of everything under it",
+      expectCheckAccept (fixture "binder_exact_path_closes_accept.mdk"),
+    ),
+    (
+      "which holds neither the exact path as a bound, a sibling, nor a text label",
+      expectCheckReject (fixture "binder_exact_path_closes_reject.mdk") [
+        "binder_exact_path_closes_reject.mdk:26:25: performs <FileRead \"src/*\"> where only <FileRead \"src\", Stdout> is allowed",
+        "binder_exact_path_closes_reject.mdk:29:25: performs <FileRead \"src/*\"> where only <FileRead \"srcs/*\", Stdout> is allowed",
+        "binder_exact_path_closes_reject.mdk:32:15: performs <FileRead \"data/app.db-journal\"> where only <FileRead \"data/app.db/*\", Stdout> is allowed",
+        "binder_exact_path_closes_reject.mdk:35:14: performs <FileRead> where only <FileRead \"src/*\", Stdout> is allowed",
+        "binder_exact_path_closes_reject.mdk:38:29: performs <FileRead \"src/../*\"> where only <FileRead \"src/*\", Stdout> is allowed; a `..` after a named directory is not resolved",
+        "binder_exact_path_closes_reject.mdk:41:48: performs <FileRead \"lib/*\", FileRead \"src/*\"> where only <FileRead \"src/*\", Stdout> is allowed",
+        "binder_exact_path_closes_reject.mdk:44:18: performs <Store \"cfg*\"> where only <Store \"cfg/*\"> is allowed",
+        "binder_exact_path_closes_reject.mdk:49:18: `\"data/app.db\"` is an exact element of `FileWrite`, but it fills an `Authority FileWrite*` slot, which takes only patterns; write the least pattern that holds it, `\"data/app.db/*\"`, or `*`",
+        "binder_exact_path_closes_reject.mdk:60:16: authority index mismatch: \"data*\" vs \"data/*\"",
+      ],
+    ),
+    (
       "a text that stops on a lone `.` before a part that may end it or begin with a `/`",
       expectCheckReject (fixture "order_append_dot_reject.mdk") [
         "order_append_dot_reject.mdk:12:14: performs <FileRead \"cfg/*\"> where only <FileRead \"cfg/.*\", Stdout> is allowed",

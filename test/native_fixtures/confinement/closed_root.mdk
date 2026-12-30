@@ -1,0 +1,23 @@
+-- An exact path that reaches a pattern-ranging binder is granted the pattern of
+-- everything under it: the directory, the paths below it, and a regular file
+-- named as the root.  A root that is itself a link is followed, as the directory
+-- of a written pattern is.  A name that climbs out of the root, and a link under it
+-- that leads out, are refused at runtime.
+readUnder : (dir : String @FileRead*) ->
+  String ->
+  <FileRead dir> Result String String
+readUnder dir name = readFile (dir ++ "/" ++ name)
+
+itself : (path : String @FileRead*) -> <FileRead path> Result String String
+itself path = readFile path
+
+said : Result String a -> String
+said (Ok _) = "Ok"
+said (Err e) = "Err \{e}"
+
+main =
+  println "in: \{said (readUnder "cfg" "a.txt")}"
+  println "out: \{said (readUnder "cfg" "../secret.txt")}"
+  println "link: \{said (readUnder "cfg" "out")}"
+  println "file: \{said (itself "cfg/a.txt")}"
+  println "root link: \{said (readUnder "link" "a.txt")}"

@@ -106,6 +106,29 @@ extendParam p = match canonParam p
   PProduct ((name, v) :: rest) => productNorm ((name, extendParam v) :: rest)
   q => subTopOf q
 
+-- The least pattern above [p], which a pattern-ranging variable stands for
+-- once [p] reaches it (the closure π of EFFECTS-SEMANTICS §2.3).  In the text
+-- and the program order that is the pattern an exact element begins
+-- (`extendParam`).  In the path order the pattern of a directory holds the
+-- directory itself, so an exact path closes to the pattern of everything
+-- under it: `"src"` to `"src/*"`, which lies within `"src*"` and holds no
+-- sibling whose name begins as the directory's does.  The pattern is spelled
+-- from the path as written, so the order reads both the same way, a `..`
+-- included.
+export
+patternCloseParam : Param -> Param
+patternCloseParam p = match canonParam p
+  PPath (Some s) =>
+    if isPrefixPattern s then
+      PPath (Some s)
+    else if endsWith "/" s then
+      PPath (Some (s ++ "*"))
+    else
+      PPath (Some (s ++ "/*"))
+  PProduct ((name, v) :: rest) =>
+    productNorm ((name, patternCloseParam v) :: rest)
+  q => extendParam q
+
 -- `extendParam` for a suffix that may be empty or begin with a `/`.  An exact
 -- text that stops on a `..` component is then closed, and climbs out of any
 -- pattern it begins, so it is the whole domain.  An exact

@@ -6024,6 +6024,24 @@ static int mdk_element_admits(const char *elem, long long elem_len, const char *
                          form.has_named ? form.named : 0, canon, entry);
 }
 
+/* Whether the path `written`, its links followed, is the file `st` describes. */
+static int mdk_leads_to(const char *written, const struct stat *st) {
+  struct stat named;
+  return stat(written, &named) == 0 && named.st_dev == st->st_dev && named.st_ino == st->st_ino;
+}
+
+/* Whether the absolute path `text` names the entry `name` of the directory
+ * `holder` describes: the same last name, in a directory that leads there.  A
+ * text whose last name is a link to the entry names the link. */
+static int mdk_text_names(const char *text, const char *name, const struct stat *holder) {
+  const char *slash = strrchr(text, '/');
+  char above[PATH_MAX];
+  size_t al = slash == text ? 1 : (size_t)(slash - text);
+  memcpy(above, text, al);
+  above[al] = '\0';
+  return strcmp(slash + 1, name) == 0 && mdk_leads_to(above, holder);
+}
+
 /* The performed log.  When MEDAKA_PERFORMED_LOG names a file, an engine
  * appends one line for each extern call a program makes, and this file one
  * `refused` line for each call it did not make (one it refused by its
@@ -6675,13 +6693,48 @@ static const char *mdk_confine_failed(const char *what) {
   return mdk_confine_failure;
 }
 
+static int mdk_confine_rule_held(int fd, uint64_t rights);
+
+/* With MEDAKA_CONFINE_RULES=1 in the environment, one line on standard error
+ * for each rule the profile asks the kernel for by a path: what it lets
+ * through and the path it is on.  The rule on a held run's temporary
+ * directory is asked for by its descriptor and is not said.  The words are
+ * the rights asked for, before the kernel drops the ones its version does not
+ * know, so a test reads the same line on every kernel.  A rule on a file
+ * holds only what a file can be given.  The lines are said as the rules are
+ * made, which is before the kernel takes the profile. */
+static void mdk_confine_say(const char *path, int fd, uint64_t rights) {
+  static int asked = -1;
+  static const struct { uint64_t bits; const char *word; } words[] = {
+      {MDK_LL_READ_FILE, "read"},
+      {MDK_LL_READ_DIR, "list"},
+      {MDK_LL_WRITE_FILE, "write"},
+      {MDK_LL_REMOVE_FILE | MDK_LL_REMOVE_DIR, "remove"},
+      {MDK_LL_MAKE_REG | MDK_LL_MAKE_DIR | MDK_LL_MAKE_SYM | MDK_LL_MAKE_FIFO | MDK_LL_MAKE_SOCK |
+           MDK_LL_MAKE_CHAR | MDK_LL_MAKE_BLOCK,
+       "make"},
+      {MDK_LL_EXECUTE, "start"},
+  };
+  if (asked < 0) {
+    const char *set = getenv("MEDAKA_CONFINE_RULES");
+    asked = set && !strcmp(set, "1");
+  }
+  if (!asked) return;
+  struct stat st;
+  if (fstat(fd, &st) == 0 && !S_ISDIR(st.st_mode)) rights &= MDK_LL_ON_A_FILE;
+  fputs("medaka: rule:", stderr);
+  for (size_t i = 0; i < sizeof words / sizeof words[0]; i++)
+    if (rights & words[i].bits) fprintf(stderr, " %s", words[i].word);
+  fprintf(stderr, " at %s\n", path);
+}
+
 /* A rule giving `rights` at `path`: the file there, or everything under the
  * directory there.  0 when the kernel refused the rule; a path that leads
  * nowhere gets no rule. */
-static int mdk_confine_rule_held(int fd, uint64_t rights);
 static int mdk_confine_rule(const char *path, uint64_t rights) {
   int fd = open(path, O_PATH | O_CLOEXEC);
   if (fd < 0) return 1;
+  mdk_confine_say(path, fd, rights);
   int added = mdk_confine_rule_held(fd, rights);
   int failure = errno;
   close(fd);
@@ -6762,12 +6815,41 @@ static int mdk_confine_directory(const char *path, uint64_t rights, int write) {
   return mdk_confine_rule(path, rights);
 }
 
+/* Whether a pattern with no stem names a file: its own directory is there and
+ * is no directory, and the pattern admits it as an entry.  That is the
+ * question the program's own check asks of a path that is the pattern's
+ * directory (`mdk_pattern_place_from`), asked the same way: the directory as
+ * it is written, read as the checker reads a path, is its canonical path or
+ * names that entry (`mdk_text_names`).  Such a pattern is that one name, which
+ * it admits removing or replacing.
+ *
+ * A directory written as a link to a file is not such a name, however the
+ * link is spelled (`link`, `link/`, `link/.`): the pattern admits no request
+ * through the link, so it stands for the file the link leads to and for
+ * nothing beside that file. */
+static int mdk_form_names_file(const struct mdk_element_form *form) {
+  char cwd[PATH_MAX], written[PATH_MAX], holder[PATH_MAX];
+  struct stat st;
+  if (form->kind != 1 || !form->has_named || form->text[0] == '\0') return 0;
+  if (lstat(form->named, &st) != 0 || S_ISDIR(st.st_mode)) return 0;
+  const char *from = getcwd(cwd, sizeof cwd) ? cwd : 0;
+  if (!(from || form->text[0] == '/') || !mdk_path_text(from ? from : "", form->text, written))
+    return 0;
+  if (!strcmp(written, form->named)) return 1;
+  memcpy(holder, form->named, strlen(form->named) + 1);
+  mdk_confine_holder(holder);
+  return stat(holder, &st) == 0 && mdk_text_names(written, strrchr(form->named, '/') + 1, &st);
+}
+
 /* Whether some FileWrite element of the profile admits writing the entry
- * `canon`, a canonical path: a file or directory the element admits, or with
- * `made` the directory of a pattern that has no stem, which such a pattern
- * admits making.  A FileWrite that is whole, the element that is every path,
- * and a pattern on `/` name no place: they answer no, or every element read
- * under them would stand for its directory. */
+ * `canon`, a canonical path: a file or directory the element admits, or the
+ * directory of a pattern that has no stem, which such a pattern admits as an
+ * entry: with `made`, where nothing is there and the pattern admits making
+ * it, and where it names a file (`mdk_form_names_file`), which the pattern admits
+ * removing or replacing as an element that names the file exactly does.  A
+ * FileWrite that is whole, the element that is every path, and a pattern on
+ * `/` name no place: they answer no, or every element read under them would
+ * stand for its directory. */
 static int mdk_confine_writes(const char *canon, int made) {
   for (const char *line = mdk_confine_profile; line && *line;) {
     const char *end = strchr(line, '\n');
@@ -6781,7 +6863,9 @@ static int mdk_confine_writes(const char *canon, int made) {
         memcpy(held, form.followed, strlen(form.followed) + 1);
         mdk_confine_holder(held);
         placed = strcmp(held, "/") != 0;
-        if (placed && made && form.has_named && !strcmp(held, canon)) return 1;
+        if (placed && form.has_named && !strcmp(held, canon)) {
+          if (made || mdk_form_names_file(&form)) return 1;
+        }
       }
       if (placed && mdk_form_admits(form.kind, form.followed, 0, canon, 0)) return 1;
     }
@@ -6836,20 +6920,21 @@ static int mdk_confine_entry(const char *path, uint64_t rights) {
 }
 
 /* Says that the read or start pattern `elem` gets no rule, when its directory
- * `dir` is not there: a rule names a directory that exists when the profile
- * is made, and a rule on the one above would let a started program read all
- * of that one.  The program's own check still admits the pattern, so without
- * this line the kernel's refusal of a file in a directory made after the
- * start names no cause. */
+ * `dir` is not there: a rule names a file or a directory that exists when the
+ * profile is made, and a rule on the one above would let a started program
+ * read all of that one.  The program's own check still admits the pattern, so
+ * without this line the kernel's refusal of what is made there after the
+ * start names no cause.  A pattern's own directory is an entry it admits and
+ * may be a file, so the line does not say which is missing. */
 static void mdk_confine_absent(const char *elem, const char *dir, char label) {
   struct stat st;
   if (stat(dir, &st) == 0 || errno != ENOENT) return;
   fprintf(stderr,
-          "medaka: warning: `%s \"%s\"`: there is no directory %s, so the kernel has no rule "
-          "for it and will refuse %s in it if it is made after the start; make the directory "
-          "before the program starts\n",
+          "medaka: warning: `%s \"%s\"`: there is nothing at %s, so the kernel has no rule "
+          "for it and will refuse %s if it is made after the start; make it before the "
+          "program starts\n",
           label == 'x' ? "Exec" : "FileRead", elem, dir,
-          label == 'x' ? "to start a program" : "a read");
+          label == 'x' ? "to start a program in it" : "a read of it or in it");
 }
 
 /* The rule for one file element of the label `label` ('r', 'w' or 'x'),
@@ -6899,6 +6984,12 @@ static int mdk_confine_element(const char *elem, uint64_t rights, char label) {
       if (lstat(dir, &st) != 0) {
         mdk_confine_holder(dir);
         if (!strcmp(dir, "/") || !strcmp(dir, "/dev")) return 1;
+      } else if (mdk_form_names_file(&form)) {
+        /* A pattern with no stem admits its own directory as an entry.  Where
+         * that is a file and no directory, the pattern is that one name, and
+         * writing it is what writing an element that names it exactly is:
+         * making, removing or replacing the name. */
+        return mdk_confine_entry(dir, rights);
       }
     } else if (!mdk_confine_standing(dir)) {
       memcpy(dir, form.followed, strlen(form.followed) + 1);
@@ -7846,24 +7937,10 @@ done:
   return result;
 }
 
-/* Whether the path `written`, its links followed, is the file `st` describes. */
-static int mdk_leads_to(const char *written, const struct stat *st) {
-  struct stat named;
-  return stat(written, &named) == 0 && named.st_dev == st->st_dev && named.st_ino == st->st_ino;
-}
-
-/* Whether the path `text` names the entry `place` is: the same last name, in
- * a directory that leads to the one the place holds.  A text whose last name
- * is a link to the entry names the link. */
+/* Whether the path `text` names the entry `place` is (`mdk_text_names`). */
 static int mdk_same_entry(const char *text, const struct mdk_place *place) {
-  const char *slash = strrchr(text, '/');
-  char above[PATH_MAX];
-  size_t al = slash == text ? 1 : (size_t)(slash - text);
   struct stat held;
-  memcpy(above, text, al);
-  above[al] = '\0';
-  return strcmp(slash + 1, place->name) == 0 && fstat(place->dir, &held) == 0
-         && mdk_leads_to(above, &held);
+  return fstat(place->dir, &held) == 0 && mdk_text_names(text, place->name, &held);
 }
 
 /* The place `name` in the directory the absolute path `canon` names, by

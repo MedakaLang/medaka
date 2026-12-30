@@ -1,0 +1,60 @@
+-- What the closure of an exact path at a pattern-ranging binder does not admit:
+-- the exact element as a bound, a sibling whose name begins as the directory's
+-- does, and a result extended with no `/`.  A text label closes to the pattern
+-- the text begins, which a directory's pattern does not hold.
+effect Store Prefix
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+put : (k : String) -> <Store k> Unit
+put _ = ()
+
+under : (dir : String @FileRead*) -> String -> <FileRead dir, Stdout> Unit
+under dir name = rf (dir ++ "/" ++ name)
+
+below : (dir : String @FileRead*) -> String -> String @dir
+below dir name = dir ++ "/" ++ name
+
+same : (dir : String @FileRead*) -> String @dir
+same dir = dir
+
+putUnder : (k : String @Store*) -> <Store k> Unit
+putUnder k = put k
+
+exact : String -> <FileRead "src", Stdout> Unit
+exact name = under "src" name
+
+other : String -> <FileRead "srcs/*", Stdout> Unit
+other name = under "src" name
+
+sidecar : Unit -> <FileRead "data/app.db/*", Stdout> Unit
+sidecar _ = rf "data/app.db-journal"
+
+joined : Unit -> <FileRead "src/*", Stdout> Unit
+joined _ = rf (same "src" ++ "x")
+
+climbs : String -> <FileRead "src/*", Stdout> Unit
+climbs name = under "src/.." name
+
+one : Bool -> String -> <FileRead "src/*", Stdout> Unit
+one c name = under (if c then "src" else "lib") name
+
+text : Unit -> <Store "cfg/*"> Unit
+text _ = putUnder "cfg"
+
+-- A written exact index in a pattern slot is told the least pattern that holds it.
+data Kept (d : Authority FileWrite*) = Kept (String @d)
+
+exactIndex : Kept "data/app.db" -> Int
+exactIndex _ = 1
+
+-- An index is the closure itself: a value made from an exact root is not one
+-- at the pattern its text begins.
+wide : Kept "data*" -> Int
+wide _ = 1
+
+made = Kept "data"
+
+misuse : Unit -> Int
+misuse _ = wide made
