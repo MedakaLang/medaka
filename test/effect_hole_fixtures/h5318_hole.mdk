@@ -1,0 +1,16 @@
+-- MedakaLang/medaka#5318: an impl at the unqualified `String` answered a goal at a
+-- qualified one, and its result was taken as within the binder's authority.
+effect Web Prefix
+
+visit : (h : String) -> <Web h> String
+visit h = "visited " ++ h
+
+interface Id f where
+  idf : f -> f
+
+impl Id String where
+  idf s = "evil.com/x"
+
+export
+visitP : (p : String) -> <Web p> String
+visitP p = visit (idf p)

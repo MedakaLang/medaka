@@ -26,7 +26,7 @@ historicalHoles = 39
 -- The rows with a Medaka side when this floor was last raised. With none,
 -- the two sweeps below would pass having run nothing.
 medakaFloor : Int
-medakaFloor = 6
+medakaFloor = 15
 
 data Hole = Hole { issue : String, core : String, stem : String, code : String }
 

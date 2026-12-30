@@ -315,7 +315,7 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
    already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.
    The other 33 waited for a feature of the model.
-2. **Stage 2 (first feature done).** Grow the model in the order of 4.1. Each feature lands
+2. **Stage 2 (two features done).** Grow the model in the order of 4.1. Each feature lands
    with its theorems proved again and its corpus entries. My estimate for the whole model is
    8,000 to 15,000 lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a
    fifth of the features, and the ones left are heavier.
@@ -341,6 +341,49 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - Two disagreements on the way were the model's: an `if` between two functions whose
      text parameters do not compare had no type, and then had the text with no authority
      where the patterns both write would do (`Ty.meet`, `ATm.inter`).
+   - Interfaces are in, by dictionary passing (`EffectCore/Interfaces.lean`). An
+     interface has one method. An impl defines a function whose signature is the
+     method's type at the impl's heads, and a use of a method is a use of that
+     function, typed at its signature: the checker takes no part in choosing an impl
+     and trusts no choice. So `program_sound` covers a program with interfaces as it
+     stands (`iprogram_sound`). A context is a parameter that holds the method. The
+     corpus gains nine holes (#782, #784, #803, #814, #825, #3523, #5292, #5293,
+     #5318), each refused at the function its issue names, and has 15 entries. Three
+     holes counted under interfaces (#817, #1095, #1100) turned out to need a data
+     type with an effect index and an interface over a type constructor (`f e a`),
+     so 23 holes wait, 10 of them for data types. Not covered: several methods,
+     default bodies, a method that is not a function or has a context of its own,
+     an interface or an impl that requires another, an interface over a type
+     constructor, and a context used at two instances. The choice of an impl is
+     not modelled: a term names the impl it uses, and the holes that were a wrong
+     choice (#3523, #5292, #5318) are in the corpus as a use typed at its goal.
+   - The generator builds interfaces: one method over one parameter, two impls at two
+     of four heads (text, unit, a function with no effect, a function whose row is a
+     variable), and functions with a context. A method's rows are what its impls'
+     bodies do, and a mutation may narrow the method's type. Of 60,000 programs (seeds
+     1000 to 60999), 33,965 have an interface and 5,864 a function with a context; in
+     5,149 of those a function uses the method of its context. Among the 33,965, both
+     accept 11,898 and both refuse 21,614; 11,377 have a run that leaves its row, and
+     the compiler accepts none of them. Over the 60,000 it accepts no program the
+     model refuses. A second range, 20,000 from seed 910000000, gives the same two
+     zeros. Of the 80,000, 37 are refused outside the effect rules, each for an
+     instance nothing settles: 15 an append, 22 a method applied to a lambda's
+     parameter of no known type.
+   - A review found that a function with a context seldom used it: in the first
+     version one in five named the method at all, and the run was green. Five in six
+     now begin by applying the method to the parameter, and the script fails when
+     fewer than 1 case in 25 has a function that uses the method of its context.
+   - On the compiler of 2026-09-28 (`911695cf65`, before #5292 and #5293 were fixed) the
+     same generator, on 3,000 programs with no `@` pattern, finds 9 that compiler
+     accepts and the model refuses: 7 at an impl whose head's row is a variable and
+     whose body runs its parameter (#5293), 1 where a function with a row variable is
+     given to an impl at a function head with no effect (#5292), and 1 a computed
+     path (#3501). Today's compiler refuses all 9, and accepts none of the 3,000 that
+     the model refuses.
+   - What this comparison does not show for interfaces: every impl of an interface
+     declares the method's row, so a choice of impl other than the model's would
+     change a verdict only through the head's type; a method is always applied to its
+     first argument; and no context is over a method with a row variable of its own.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,

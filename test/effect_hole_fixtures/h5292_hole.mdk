@@ -1,0 +1,19 @@
+-- MedakaLang/medaka#5292: an impl was chosen without comparing the arrow rows of its
+-- head, so the impl for pure functions ran one that prints.
+interface Runner f where
+  runIt : f -> Int
+
+impl Runner (Unit -> Int) where
+  runIt f = f ()
+
+noisy : Unit -> <Stdout> Int
+noisy u =
+  let _ = putStr "LEAK\n"
+  1
+
+quiet : Unit -> Int
+quiet u = 1
+
+export
+pureCaller : Unit -> Int
+pureCaller u = runIt noisy

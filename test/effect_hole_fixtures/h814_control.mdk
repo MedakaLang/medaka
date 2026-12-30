@@ -1,0 +1,14 @@
+-- The control of MedakaLang/medaka#814: the method declares the function its impl gives.
+interface Mk a where
+  mk : a -> (Unit -> <Stdout> String)
+
+data Dog = Dog
+
+impl Mk Dog where
+  mk d = u =>
+    let _ = putStr "[minimal] "
+    "woof"
+
+export
+use : Mk a => a -> (Unit -> <Stdout> String)
+use x = mk x

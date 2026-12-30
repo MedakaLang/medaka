@@ -1,0 +1,15 @@
+-- MedakaLang/medaka#784: an impl performed an effect under an effect variable that only
+-- the method's result names, which a caller may take as pure.
+interface Speak a where
+  speak : a -> <e> String
+
+data Dog = Dog
+
+impl Speak Dog where
+  speak d =
+    let _ = putStr "[call] "
+    "woof"
+
+export
+use : Speak a => a -> <Stdout> String
+use x = speak x

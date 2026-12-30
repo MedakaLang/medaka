@@ -1,0 +1,14 @@
+-- The control of MedakaLang/medaka#803: the method body runs the callback and nothing else.
+interface Speak a where
+  speak : a -> (Unit -> <e> Unit) -> <e> String
+
+data Dog = Dog
+
+impl Speak Dog where
+  speak d cb =
+    let _ = cb ()
+    "woof"
+
+export
+pureUse : Speak a => a -> (Unit -> Unit) -> String
+pureUse x cb = speak x cb

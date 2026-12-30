@@ -26,7 +26,9 @@
 #     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
 #     cases the model accepts, fewer than 1 case in 10 has a run that leaves
 #     its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4
-#     has a narrowed signature, or in more than 1 case in 100 the model
+#     has a narrowed signature, fewer than 1 in 4 has an interface, fewer
+#     than 1 in 20 a function under a context or fewer than 1 in 25 one that
+#     uses the method of its context, or in more than 1 case in 100 the model
 #     accepts every function and refuses a driver (a driver that does not
 #     keep what the signatures say looks like that). (These are judged from
 #     200 cases up.)
@@ -224,10 +226,22 @@ long="$(count '$7 == "long"')"
 odd="$(count '$8 != "accept" && $8 != "refuse"')"
 syntax="$(count '$9 ~ /(^|,)[PL]-/')"
 driver_first="$(count '$2 == "refuse" && $3 ~ /^d/')"
+# What each case is made of, from the generator's own table of this run: a count
+# of the sources would also read the files an earlier run left in a kept directory.
+i=0
+while [ "$i" -lt "$k" ]; do
+  cat "$WORK/s$i/units.tsv"
+  i=$((i + 1))
+done > "$WORK/units.tsv"
+ucount() { awk -F '\t' "$1 { n++ } END { print n + 0 }" "$WORK/units.tsv"; }
+with_iface="$(ucount '$2 > 0')"
+with_context="$(ucount '$3 > 0')"
+context_used="$(ucount '$4 > 0')"
+impl_first="$(count '$2 == "refuse" && $3 ~ /^i/')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $cut with a text of a run cut short, $long with a run stopped at a limit"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $with_iface with an interface, $with_context with a function under a context ($context_used where one uses the method of its context); $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
-echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $driver_first the model refuses a driver and no function)"
+echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row; in $impl_first the model refuses an impl first; in $driver_first it refuses a driver and no function)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure)"
 if [ "$coarse" -gt 0 ]; then
   awk -F '\t' '$2 == "accept" && $8 == "refuse" && $10 == "own" { print $9 }' "$WORK/joined.tsv" | sort | uniq -c | sort -rn | sed 's/^/      /'
@@ -281,6 +295,10 @@ if [ "$COUNT" -ge 200 ]; then
   fi
   if [ $((narrowed * 4)) -lt "$COUNT" ]; then
     echo "formal_agreement: FAIL: $narrowed of $COUNT cases have a narrowed signature, fewer than 1 in 4: the generator no longer makes signatures lie."
+    fail=1
+  fi
+  if [ $((with_iface * 4)) -lt "$COUNT" ] || [ $((with_context * 20)) -lt "$COUNT" ] || [ $((context_used * 25)) -lt "$COUNT" ]; then
+    echo "formal_agreement: FAIL: of $COUNT cases, $with_iface have an interface (fewer than 1 in 4 fails), $with_context a function under a context (fewer than 1 in 20 fails) and in $context_used such a function uses the method of its context (fewer than 1 in 25 fails): the generator no longer makes them, so the run says nothing of the rules for interfaces."
     fail=1
   fi
 fi
