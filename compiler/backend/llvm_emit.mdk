@@ -105,9 +105,7 @@ import backend.llvm_emit_boxes.{
 }
 import backend.llvm_emit_calls.{directCall, rtLine, i64Ops, symRef}
 import backend.llvm_emit_cells.{emitDiscNoneCell}
-import backend.llvm_emit_closures.{
-  wordNames, emitEtaClosure, liftedAdapterType, exportClosure
-}
+import backend.llvm_emit_closures.{wordNames, emitEtaClosure, exportClosure}
 import backend.llvm_emit_ctors.{requireOptionNames}
 import backend.llvm_emit_expr.{emitExpr, emitClauseResult}
 import backend.llvm_emit_ffi.{emitFfiDeclares}
@@ -128,14 +126,12 @@ export import backend.llvm_emit_input.{
 import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_literals.{strBytes, escBytes, emitCString}
 import backend.llvm_emit_params.{
-  selfFnParamNames, closParam, clauseParamPrefix, patPosTys, implParamEnvTyped
+  selfFnParamNames, closParam, clauseParamPrefix, patPosTys
 }
 import backend.llvm_emit_raw_plan.{
   collectFloatClosureFns, collectRawWorkers, collectFloatWorkers
 }
-import backend.llvm_emit_shapes.{
-  clausePairs, isFnBind, collectFns, fnBinds, valBinds
-}
+import backend.llvm_emit_shapes.{isFnBind, collectFns, fnBinds, valBinds}
 import backend.llvm_emit_sigs.{installKnownFnMap, installSigMap, sigLookup}
 import backend.llvm_emit_sites.{siteTableLines, siteTrapDeclares, siteFileTable}
 import backend.llvm_emit_slots.{
@@ -152,22 +148,22 @@ import backend.llvm_emit_static_types.{
   binderRowsOf, programSigs, globalStampTys
 }
 import backend.llvm_emit_text.{
-  generatedName, scopeProgram, scopeImage, setScope, withScope, setScopeOfBind,
-  unitLinkage, freshReg, beginDefine, endDefine, emit, registerL,
-  DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin, setSymOrigin,
-  symbolDefectsL, closeDefine, declareForeign, packageLinkage, emitAsDeclares,
-  emitLines
+  generatedName, scopeProgram, setScope, setScopeOfBind, unitLinkage, freshReg,
+  beginDefine, endDefine, emit, registerL, DefineSite(..), defineHeader,
+  defineHeaderAs, moduleOrigin, setSymOrigin, symbolDefectsL, closeDefine,
+  declareForeign, packageLinkage, emitAsDeclares, emitLines
 }
 import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
 import backend.llvm_emit_unit_facts.{
   ForeignFn(..), UnitFacts, noUnitFacts, pickedRows
 }
+import backend.llvm_emit_vm_image.{emitVmBridges, emitImageRegistration}
 import backend.llvm_emit_vm_transfer.{
   emitVmBridgeDecls, emitVmBridgeArguments, emitVmBridgeValue
 }
 import backend.llvm_preamble.{
-  RuntimeDecl(..), callsBack, declareLine, declareRuntime, preambleLines,
-  runtimeDecls, sideEffectDecl
+  callsBack, declareLine, declareRuntime, preambleLines, runtimeDecls,
+  sideEffectDecl
 }
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
@@ -182,7 +178,7 @@ import backend.llvm_text_coverage.{
 import backend.llvm_vm_bridge.{
   VmBridge, planVmBridges, packageVmBridges, clauseReturnsCallback
 }
-import backend.package_identity.{packageRangeRows, IdentityPlan, IdentityDefect}
+import backend.package_identity.{IdentityPlan, IdentityDefect}
 import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackageInstance, PackagePlan(..),
   planPackage, exportRowsFor, instanceRowsFor
@@ -471,168 +467,6 @@ programEmitConfig gapMode input plan groups = EmitStateConfig {
   implGroups = plan.implGroups,
   methodTables = plan.methodTables,
 }
-
-emitVmBridges : Emit -> List VmBridge -> Unit
-emitVmBridges _ [] = ()
-emitVmBridges e bridges =
-  emitVmBridgeDecls e
-  each (emitVmBridge e) bridges
-
-emitImageRegistration : Emit -> Unit
-emitImageRegistration e =
-  let cells = match e.staticCells
-    Some rows => reverseL !rows
-    None => []
-  let vectors = map (tailVectorRow e) (reverseL !e.vectorArities)
-  let ranges = match e.packageSites
-    Some sites => map packageRangeRow (packageRangeRows !sites)
-    None => []
-  withScope e scopeImage (_ =>
-    if isSome e.staticCells || libraryHalf e.input then
-      if not (isEmptyL cells && isEmptyL vectors && isEmptyL ranges) then
-        emitRegistrationThunk e cells vectors ranges
-    else match vectors
-      [] => ()
-      _ =>
-        let rows = emitImageRows e "{ ptr, ptr, i64 }" vectors
-        let count = intToString (lengthS vectors)
-        registerGlobal e False "mdk_program_tail_vectors" "{ ptr, ptr, i64 }"
-        emitGlobal
-          e
-          "@mdk_program_tail_vectors = constant { ptr, ptr, i64 } { ptr null, ptr @\{rows}, i64 \{count} }")
-
-packageRangeRow : (Int, Int, Int) -> String
-packageRangeRow (start, el, ec) =
-  "{ i64, i32, i32 } { i64 \{display start}, i32 \{display el}, i32 \{display ec} }"
-
-tailVectorRow : Emit -> Int -> String
-tailVectorRow e n =
-  let ordinary = symRef e (LN.llvmName (LN.LVectorCall n))
-  let tail = symRef e (LN.llvmName (LN.LVectorTail n))
-  "{ ptr, ptr, i64 } { ptr @\{ordinary}, ptr @\{tail}, i64 \{intToString n} }"
-
-emitImageRows : Emit -> String -> List String -> String
-emitImageRows e rowTy entries =
-  let table = generatedName e LN.GenDictCell ""
-  let ty = "[\{intToString (lengthS entries)} x \{rowTy}]"
-  registerGlobal e False table ty
-  emitGlobal e "@\{table} = internal constant \{ty} [\{joinWith ", " entries}]"
-  symRef e table
-
-emitRegistrationRows : Emit ->
-  String ->
-  List (String, String) ->
-  String ->
-  List String ->
-  Unit
-emitRegistrationRows _ _ _ _ [] = ()
-emitRegistrationRows e register prefix rowTy entries =
-  let table = emitImageRows e rowTy entries
-  emit
-    e
-    (rtLine
-      e
-      ""
-      "void"
-      register
-      (prefix
-        ++ [("ptr", "@" ++ table), ("i64", intToString (lengthS entries))]))
-
-declarePackageRegistration : Emit -> String -> List String -> Unit
-declarePackageRegistration _ _ [] = ()
-declarePackageRegistration e name _ =
-  let decl = RuntimeDecl "" "void" name ["ptr", "ptr", "i64"] ""
-  registerL e (declareRuntime moduleOrigin [decl])
-  emit e (declareLine decl)
-
-emitRegistrationThunk : Emit ->
-  List (String, Int) ->
-  List String ->
-  List String ->
-  Unit
-emitRegistrationThunk e cells vectors ranges =
-  let lifted = match e.packageCallbacks
-    Some callbacks => reverseL !callbacks.lifted
-    None => []
-  declarePackageRegistration e "mdk_register_closure_adapters" lifted
-  declarePackageRegistration e "mdk_register_package_sites" ranges
-  let thunk = generatedName e LN.GenDictCell ""
-  let entries =
-    map
-      ((name, words) =>
-        "{ ptr, i64 } { ptr @\{symRef e name}, i64 \{intToString words} }")
-      cells
-  let scope = beginDefine e
-  defineHeaderAs
-    e
-    "define internal"
-    TopLevelDefine
-    thunk
-    (FuncProto CCall "void" [] "")
-  emit e "entry:"
-  emitRegistrationRows e "mdk_register_static_cells" [] "{ ptr, i64 }" entries
-  emitRegistrationRows
-    e
-    "mdk_register_tail_vectors"
-    []
-    "{ ptr, ptr, i64 }"
-    vectors
-  let owner = [("ptr", "@mdk_vm_export_table")]
-  emitRegistrationRows
-    e
-    "mdk_register_closure_adapters"
-    owner
-    liftedAdapterType
-    lifted
-  emitRegistrationRows
-    e
-    "mdk_register_package_sites"
-    owner
-    "{ i64, i32, i32 }"
-    ranges
-  emit e "  ret void"
-  closeDefine e
-  endDefine e scope
-  let ctorTy = "[1 x { i32, ptr, ptr }]"
-  registerGlobal e False "llvm.global_ctors" ctorTy
-  emitGlobal
-    e
-    "@llvm.global_ctors = appending global \{ctorTy} [{ i32, ptr, ptr } { i32 65535, ptr @\{symRef e thunk}, ptr null }]"
-
-emitVmBridge : Emit -> VmBridge -> Unit
-emitVmBridge e bridge =
-  setScopeOfBind e bridge.name
-  setSymOrigin e bridge.name bridge.site
-  let types = match sigLookup e bridge.name
-    Some (FnSig parameters _) => parameters
-    None => []
-  let env = implParamEnvTyped bridge.arity types 0
-  let scope = beginDefine e
-  defineHeaderAs
-    e
-    (if packageMode e.input then "define internal" else "define")
-    TopLevelDefine
-    (LN.llvmName (LN.LVmBridge bridge.name))
-    (FuncProto
-      CCall
-      "void"
-      [closParam, LlvmParam "ptr" "%argv", LlvmParam "ptr" "%out"]
-      "")
-  emit e "entry:"
-  emitVmBridgeArguments e (wordNames "%arg" bridge.arity 0)
-  e.clauseReturn := VmTransfer
-  let word =
-    emitClauseResult
-      e
-      env
-      bridge.arity
-      (clausePairs bridge.clauses)
-      ""
-      bridge.site
-  emitVmBridgeValue e word
-  closeDefine e
-  emit e ""
-  endDefine e scope
 
 -- The Strict-mode emission body, factored out of `emitProgramMode` so
 -- `emitProgramWithStats` can share the exact emit-step sequence without
