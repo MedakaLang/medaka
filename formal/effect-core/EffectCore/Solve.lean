@@ -5,15 +5,18 @@
   whose signature has variables; the checker (`infer`) reads both from the term.
   `solve` finds them.  Each becomes a type whose authorities and rows are unknown,
   the comparisons the checker would make become lower bounds on the unknowns, and
-  the least solution is written into the term.  A local `let` of a function is first
-  written once for each of its uses (`dup`), so each use has its own type.
+  the least solution is written into the term.  A local `let` of a lambda, of a
+  function's name or of a variable is first written once for each of its uses
+  (`dup`, within the limits it states), so each use has its own type.
 
   Nothing here is proved and nothing proved depends on it.  The term `solve` returns
   goes to the checker, which alone says whether the function is accepted: a solution
-  larger than it had to be can only lose an acceptance.  That term is the function's
-  body up to the copies `dup` makes, which are of values and so change no run;
-  `test/formal_agreement.sh` fails on a function accepted this way whose run leaves
-  its row.
+  larger than it had to be, or a `let` past `dup`'s limits, can only lose an
+  acceptance.  That term is the function's body up to the copies `dup` makes, which
+  are of values and so change no run.  `Gen.judge` runs each driver on these terms
+  as well as on the bodies printed, and `test/formal_agreement.sh` fails on a
+  difference, and on a driver whose run leaves its row though the model accepts it
+  and every function it can reach.
 -/
 import EffectCore.Typing
 namespace EffectCore.Solve
@@ -82,20 +85,35 @@ def spread (n : Nat) : Nat → Tm → StateM Nat Tm
   | d, .print a => return .print (← spread n d a)
   | _, t => pure t
 
-/-- A `let` of a lambda or of a function's name that is used more than once becomes
-    one `let` for each use.  The checker gives a variable one type; Medaka gives a
-    local function a type at each use, and is met this way.  The value is one that
-    runs nothing, so the copies ask for nothing and the term's runs are the same. -/
+/-- The size of a term. -/
+def nodes : Tm → Nat
+  | .lam _ b => nodes b + 1
+  | .app f a => nodes f + nodes a + 1
+  | .letE a b => nodes a + nodes b + 1
+  | .cat a b => nodes a + nodes b + 1
+  | .ite c a b => nodes c + nodes a + nodes b + 1
+  | .read a => nodes a + 1
+  | .print a => nodes a + 1
+  | _ => 1
+
+/-- A `let` of a lambda, of a function's name or of a variable that is used more than
+    once becomes one `let` for each use.  The checker gives a variable one type;
+    Medaka gives a local function a type at each use, and is met this way.  The value
+    is one that runs nothing, so the copies ask for nothing and the term's runs are
+    the same.  A `let` used more than 64 times, or whose copies would come to more
+    than 5,000 nodes, is left as it is: the checker then gives it one type, and may
+    refuse what Medaka accepts. -/
 def dup : Tm → Tm
   | .letE a b =>
     let a' := dup a
     let b' := dup b
     let n := uses 0 b'
-    let isFn := match a' with
+    let isValue := match a' with
       | .lam .. => true
       | .fn .. => true
+      | .var _ => true
       | _ => false
-    if isFn && n ≥ 2 && n ≤ 8 then
+    if isValue && n ≥ 2 && n ≤ 64 && n * nodes a' ≤ 5000 then
       (List.range n).foldr (fun j acc => .letE (shift j 0 a') acc) ((spread n 0 b').run 0).1
     else .letE a' b'
   | .lam t b => .lam t (dup b)

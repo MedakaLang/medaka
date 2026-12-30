@@ -235,9 +235,10 @@ Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
 ### 4.2 Measuring the compiler and the runtime against it
 
 - **Generated programs.** The model's generator builds programs in the fragment it covers.
-  A function declares what the model infers for its body with every comparison taken as
-  passed, and one time in two it writes the whole domain where the inferred result has a
-  qualifier. So a signature can already lie where a body passes a value its callee does
+  A function declares the row the model infers for its body with every comparison taken as
+  passed. Its result keeps the inferred qualifier one time in two where that is one pattern
+  with no variable, and is otherwise declared at the whole domain. So a signature can
+  already lie where a body passes a value its callee does
   not take. For nearly one program in two (45% of those measured), one signature is also
   narrowed: a label, a pattern, the binder or the row variable dropped, a pattern narrowed
   or replaced by the binder, a result qualified, the rows of two arrows exchanged.
@@ -323,8 +324,8 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,
      both refuse 12,513. 5,727 of the programs have a run that leaves its declared row,
      and the compiler accepts none of them. It accepts none that the model refuses. The
-     same holds of 140,000 more from three other ranges of seeds: both accept 53,783, both
-     refuse 83,569, 37,961 with such a run.
+     same holds of 180,000 more from four other ranges of seeds: both accept 69,159, both
+     refuse 107,445, 48,852 with such a run.
    - Of the 21,000, 9,428 have a narrowed signature. The model refuses 9,040 of those,
      and 5,531 have a run that leaves its row. Of the 11,572 left alone it refuses
      3,473, and 196 have such a run: a signature inferred with every comparison taken
@@ -337,12 +338,14 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    - Every disagreement so far changed the model or its judge, not the compiler: 15
      programs from the first runs, one from the first run on a CI runner, one from a run
      of 60,000 and two from a second run on a runner, each accepted by the compiler and
-     refused by the model. Three rules of the model changed, each under the theorem it
+     refused by the model. Two rules of the model changed, each under the theorem it
      had:
      - `++`. The model gave the whole domain for a bounded variable. Now each pattern of
        the left side is extended by each of the right, a variable standing for its bound;
        a side that is exactly `""` leaves the other side as it is, which is the spec's
-       rule; and a side that admits no text gives none (`ATm.cat`, `ATm.cat_sound`).
+       rule; a side that admits no text gives none; and where that would write more than
+       1,024 patterns, the left side's patterns are opened instead (`ATm.cat`,
+       `ATm.cat_sound`).
      - `if`. Its two branches may be functions whose parameter types differ, one within
        the other. `Ty.lub` takes the narrower (`Ty.meet`); the model had no type for it.
      - The rest were the judge's. The surface writes no type on a lambda's parameter and
@@ -350,18 +353,31 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
        at each use. The judge searched a short list of written types and missed some. It
        now infers them (`EffectCore/Solve.lean`): each unwritten authority and row is an
        unknown, the checker's comparisons are lower bounds on the unknowns, the least
-       solution is written into the term, a local function is written once for each
-       use, and the checker alone decides. On 126,000 programs the inference accepted
-       every function the search did. It is not proved; the gate fails on a function
-       accepted this way whose run leaves its row, and on a run that differs once the
-       local functions are copied.
+       solution is written into the term, and the checker alone decides. A local `let`
+       of a lambda, of a function's name or of a variable is first written once for each
+       use, up to 64 uses and 5,000 nodes of copies; past that it keeps one type, and
+       the model may refuse what the compiler accepts. On 126,000 programs the inference
+       accepted every function the search did. It is not proved; the gate fails on a
+       driver whose run leaves its row though the model accepts the driver and every
+       function it can reach, and on a driver that runs otherwise on the terms the
+       checker was given than on the bodies printed.
+   - The generator itself failed on about one seed in 360,000: a review ran it alone on
+     3,277,000 seeds, and 9 of the batches of 1,000 were killed at 6 GB. A text doubled
+     at each call of a function, and the `++` rule multiplied its lists of patterns with
+     no limit (one type came to 63 million patterns). The drivers now run with every text
+     kept to its first 4,096 characters, for at most 1,000,000 steps and until their
+     requests have asked for 1,000,000 characters, held to the model's own run wherever
+     no limit was met, and `++` has the limit above. On 3,300,000 seeds from the same
+     start no batch of 1,000 took more than 30 MB or 5 seconds; a text was cut in 290
+     of them and 3 met a limit. A generator that fails or runs past its time limit now
+     fails the gate with the seed named and the case printed.
    - The compiler refuses 394 of the 8,487 programs the model accepts (4.6%). The
      causes read so far are in the spec or beside it: a qualifier is not carried through the
      result of a lambda or of an application; an append to a variable is the whole
      domain, or the left side opened (`"a" ++ x` is `"a*"`), where the model takes the
      variable's bound; and a literal with a `..` is refused at a qualifier of a label that
      compares text, while a row of the same label admits it.
-   - One of the 21,000 and 13 of the 140,000 are refused for a reason outside the
+   - One of the 21,000 and 17 of the 180,000 are refused for a reason outside the
      effect rules: a lambda that is never applied uses `++` on its parameter, which Medaka
      reads at any `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
    - Not yet built: the check of what a run asked for, and the same comparison on each engine.

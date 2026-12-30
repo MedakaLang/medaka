@@ -11,12 +11,14 @@ def main (args : List String) : IO UInt32 := do
   | first :: count :: dir :: rest =>
     let first := first.toNat!
     IO.FS.createDirAll dir
-    let mut lines : Array String := #[]
+    let table ← IO.FS.Handle.mk (System.FilePath.mk dir / "cases.tsv") .write
     for i in [0:count.toNat!] do
-      let (src, line) := Gen.caseOf (first + i) (rest != ["plain"])
+      let (c, src) := Gen.build (first + i) (rest != ["plain"])
+      -- The source before the case is judged, and a line as soon as it is, so a
+      -- run that is stopped shows which case it was on and leaves it to read.
       IO.FS.writeFile (System.FilePath.mk dir / s!"p{first + i}.mdk") src
-      lines := lines.push line
-    IO.FS.writeFile (System.FilePath.mk dir / "cases.tsv") ("\n".intercalate lines.toList ++ "\n")
+      table.putStrLn (Gen.lineOf (first + i) c)
+      table.flush
     return 0
   | _ =>
     IO.eprintln "usage: effectgen <first seed> <count> <directory> [plain]"

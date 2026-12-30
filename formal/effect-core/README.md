@@ -89,15 +89,30 @@ neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a
 a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
 its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
 signature, more than 1 in 200 is refused for a reason outside the effect rules, or the
-compiler accepts fewer than half of what the model accepts.
+compiler accepts fewer than half of what the model accepts. A generator that fails or runs
+past its time limit fails the script too, and the message names the seed it stopped on;
+the source of that case, which is written before the case is judged, is printed after it.
 
 None of `Surface.lean`, `Gen.lean` and `Solve.lean` is proved, and no theorem depends on
 them. The surface writes no type on a lambda's parameter and none at a use of a function,
 and Medaka gives a local function a type at each use. So the model's verdict on a
 function (`accepts`) is whether the checker accepts its body with the types inference
-finds for it (`Solve.solve`), a local function written once for each use. A function
-accepted this way whose run leaves its row fails the script, and so does a driver that
-runs otherwise on the bodies with those copies than on the bodies printed.
+finds for it (`Solve.solve`). Before that, a local `let` of a lambda, of a function's name
+or of a variable is written once for each use (`Solve.dup`), up to 64 uses and 5,000 nodes
+of copies; past those limits the `let` keeps one type, and the model may refuse what the
+compiler accepts. The script fails on a driver whose run leaves its row though the model
+accepts the driver and every function it can reach, and on a driver that runs otherwise on
+the terms the checker was given than on the bodies printed.
+
+The drivers run with every text kept to its first 4,096 characters, for at most 1,000,000
+steps, and until their requests have asked for 1,000,000 characters (`Gen.run`): a text can
+double at each call and a call can make three more, and a few functions applied to each
+other give a text no machine holds, a run no machine finishes or more requests than it can
+keep. A request is inside a row by the beginning of its text, and no exact pattern admits
+a text that may have been cut, so a cut hides no request that leaves a row; a run stopped
+at a limit has made the requests the whole run makes first. Where no text was cut and the
+run was not stopped, the run must be the model's own (`eval`), and the script fails where
+it is not. The summary line counts the cases of each kind.
 
 To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
 FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.

@@ -58,6 +58,16 @@ theorem Auth.le_sound {a b : Auth} (h : a.le b = true) (t : Str) (ha : a.den t) 
   obtain ⟨q, hq, hc⟩ := List.any_eq_true.mp this
   exact ⟨q, hq, Pat.covers_sound hc t hd⟩
 
+/-- What a text within `p`, followed by a text nothing is known of, is within. -/
+def Pat.open : Pat → Pat
+  | .exact s => .pre s
+  | .pre s => .pre s
+
+theorem Pat.open_sound {p : Pat} {x : Str} (h : p.den x) (y : Str) : p.open.den (x ++ y) := by
+  cases p <;> simp [Pat.den, Pat.open] at h ⊢
+  · subst h; exact List.prefix_append _ _
+  · exact List.IsPrefix.trans h (List.prefix_append _ _)
+
 /-- A text within `p` followed by a text within `q`. -/
 def Pat.cat : Pat → Pat → Pat
   | .exact s, .exact t => .exact (s ++ t)
@@ -81,6 +91,12 @@ theorem Auth.cat_sound {a b : Auth} {x y : Str} (hx : a.den x) (hy : b.den y) :
   refine ⟨p.cat q, ?_, Pat.cat_sound hpx hqy⟩
   simp only [Auth.cat, List.mem_flatMap, List.mem_map]
   exact ⟨p, hp, q, hq, rfl⟩
+
+def Auth.open (a : Auth) : Auth := a.map Pat.open
+
+theorem Auth.open_sound {a : Auth} {x : Str} (hx : a.den x) (y : Str) : a.open.den (x ++ y) := by
+  obtain ⟨p, hp, hpx⟩ := hx
+  exact ⟨p.open, List.mem_map.mpr ⟨p, hp, rfl⟩, Pat.open_sound hpx y⟩
 
 /-- An authority as a type writes it: literals, variables (a binder's, by index) and joins. -/
 inductive ATm where
@@ -205,17 +221,23 @@ theorem ATm.none_den {a : ATm} (h : a.none = true) {δ : Nat → Auth} {x : Str}
   rw [h.2] at hp
   cases hp
 
+/-- The most patterns `ATm.cat` writes out one by one. -/
+def ATm.catMax : Nat := 1024
+
 /-- The authority of `e₁ ++ e₂` from those of its parts.  A side that admits no text
     gives none.  A side that is only the empty text leaves the other side as it is.
-    Otherwise each pattern of the left is extended by each of the right, a variable
-    standing for its bound: a variable is not kept, since nothing says what it
-    stands for is a pattern.  The answer does not depend on how a side is written:
-    two terms that admit the same texts under the bounds give the same texts. -/
+    Otherwise a variable stands for its bound (it is not kept, since nothing says
+    what it stands for is a pattern), and each pattern of the left is extended by
+    each of the right; where that would be more than `catMax` patterns, the left
+    side's patterns are opened instead, which is every text that begins as one of
+    them does.  The limit counts a pattern once for each time it is written. -/
 def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
   if a.none || b.none then .lit []
   else if a.onlyEmpty then b
   else if b.onlyEmpty then a
-  else .lit (Auth.cat (ATm.hull B a) (ATm.hull B b))
+  else if (ATm.hull B a).length * (ATm.hull B b).length ≤ ATm.catMax then
+    .lit (Auth.cat (ATm.hull B a) (ATm.hull B b))
+  else .lit (ATm.hull B a).open
 
 theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
     (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
@@ -235,7 +257,10 @@ theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {
   · rename_i h
     rw [ATm.onlyEmpty_den h hy, List.append_nil]
     exact hx
+  split
   · simp only [ATm.eval]
     exact Auth.cat_sound (ATm.hull_sound hδ hx) (ATm.hull_sound hδ hy)
+  · simp only [ATm.eval]
+    exact Auth.open_sound (ATm.hull_sound hδ hx) y
 
 end EffectCore

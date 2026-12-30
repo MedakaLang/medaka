@@ -13,11 +13,14 @@
 #   * the compiler accepts a case whose run leaves its declared row (a hole);
 #   * the compiler accepts a case the model refuses (either a hole on a path no
 #     run took, or the model is coarser than the compiler there: read the case);
-#   * a case went wrong in the tool itself: the model's run got stuck, or was
-#     another run on the bodies the model judges than on the ones printed; the
-#     compiler found a lexical or a syntax error in a generated file, it
-#     exited with neither 0 nor 1, or it exited 1 and named no diagnostic (a
-#     crash looks like that);
+#   * a case went wrong in the tool itself: a run of the model got stuck, a
+#     driver ran otherwise on the terms the checker was given than on the
+#     bodies printed, the run that cuts long texts and stops at a limit
+#     was not the model's own run where it did neither, or a driver's run left
+#     its row though the model accepts the driver and every function it can
+#     reach; the compiler found a lexical or a syntax error in a generated
+#     file, it exited with neither 0 nor 1, or it exited 1 and named no
+#     diagnostic (a crash looks like that);
 #   * the run could not have found a hole: more than 1 case in 200 is refused
 #     with a diagnostic outside the effect rules (a code other than
 #     T-AUTHORITY and T-EFFECT-*), the compiler accepts fewer than half of the
@@ -112,7 +115,13 @@ stream() {
   rm -rf "$d"
   # The generator makes thousands of cases a second; one it does not come back
   # from is a fault of the judge, and the stream is reported as unfinished.
-  run_t $((60 + n / 20)) "$GEN" "$first" "$n" "$d" || return 1
+  if ! run_t $((60 + n / 20)) "$GEN" "$first" "$n" "$d"; then
+    mkdir -p "$d"
+    judged=0
+    [ -f "$d/cases.tsv" ] && judged="$(grep -c . "$d/cases.tsv" || true)"
+    echo "$((first + judged))" > "$d/stopped-at"
+    return 1
+  fi
   : > "$d/joined.tsv"
   while IFS= read -r line; do
     name="${line%%"$TAB"*}"
@@ -147,7 +156,16 @@ wait
 i=0
 while [ "$i" -lt "$k" ]; do
   if [ ! -f "$WORK/s$i/done" ]; then
-    echo "formal_agreement: FAIL: stream $i of $k did not finish: the generator failed or ran past its limit, or the stream was stopped."
+    if [ -f "$WORK/s$i/stopped-at" ]; then
+      at="$(cat "$WORK/s$i/stopped-at")"
+      echo "formal_agreement: FAIL: stream $i of $k did not finish: the generator failed or ran past its limit on seed $at. To judge that case alone: FORMAL_AGREEMENT_FIRST=$at FORMAL_AGREEMENT_COUNT=1 sh test/formal_agreement.sh"
+      if [ -f "$WORK/s$i/p$at.mdk" ]; then
+        echo "---- p$at.mdk"
+        cat "$WORK/s$i/p$at.mdk"
+      fi
+    else
+      echo "formal_agreement: FAIL: stream $i of $k did not finish: it was stopped."
+    fi
     exit 1
   fi
   i=$((i + 1))
@@ -171,7 +189,8 @@ if [ "$total" -ne "$COUNT" ]; then
 fi
 
 # Columns: case, model, first refused, mutation, run, first escaping driver
-# with the kinds of request that escape, stuck, compiler, codes, own|other.
+# with the kinds of request that escape, the state of the run (ran, cut, long,
+# or what went wrong), compiler, codes, own|other.
 count() { awk -F '\t' "$1 { n++ } END { print n + 0 }" "$WORK/joined.tsv"; }
 show() {
   awk -F '\t' "$1 { print \$1 }" "$WORK/joined.tsv" | head -n 3 | while IFS= read -r name; do
@@ -195,12 +214,14 @@ suspects="$(count '$2 == "refuse" && $5 == "inside" && $8 == "accept"')"
 coarse="$(count '$2 == "accept" && $8 == "refuse" && $10 == "own"')"
 other="$(count '$10 == "other"')"
 model_accepts="$(count '$2 == "accept"')"
-unsound_model="$(count '$2 == "accept" && $5 == "escapes"')"
-stuck="$(count '$7 != "ran"')"
+unsound_model="$(count '($2 == "accept" && $5 == "escapes") || $7 == "accepted-escape"')"
+stuck="$(count '$7 != "ran" && $7 != "cut" && $7 != "long" && $7 != "accepted-escape"')"
+cut="$(count '$7 == "cut"')"
+long="$(count '$7 == "long"')"
 odd="$(count '$8 != "accept" && $8 != "refuse"')"
 syntax="$(count '$9 ~ /(^|,)[PL]-/')"
 
-echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature"
+echo "formal_agreement: $COUNT cases, seeds $FIRST to $((FIRST + COUNT - 1)); $narrowed with a narrowed signature; $cut with a text of a run cut short, $long with a run stopped at a limit"
 echo "  both accept                          $both_accept"
 echo "  both refuse                          $both_refuse  ($escaping cases have a run that leaves its row)"
 echo "  model accepts, compiler refuses      $coarse  (reported, not a failure)"
@@ -226,13 +247,13 @@ if [ "$suspects" -gt 0 ]; then
   fail=1
 fi
 if [ "$unsound_model" -gt 0 ]; then
-  echo "formal_agreement: FAIL: the model accepts $unsound_model case(s) whose run leaves the row, which its soundness theorem rules out: the generator or the run is wrong."
-  show '$2 == "accept" && $5 == "escapes"'
+  echo "formal_agreement: FAIL: in $unsound_model case(s) the model accepts a driver and every function it can reach, and the driver's run leaves its row, which the soundness theorem rules out: the generator, the judge or the run is wrong."
+  show '(($2 == "accept" && $5 == "escapes") || $7 == "accepted-escape")'
   fail=1
 fi
 if [ "$stuck" -gt 0 ] || [ "$odd" -gt 0 ] || [ "$syntax" -gt 0 ]; then
-  echo "formal_agreement: FAIL: the tool went wrong: $stuck run(s) of the model that got stuck or were not the run of the judged bodies, $odd compiler exit(s) other than 0 and 1 or with no diagnostic named, $syntax generated file(s) with a lexical or a syntax error."
-  show '($7 != "ran" || ($8 != "accept" && $8 != "refuse") || $9 ~ /(^|,)[PL]-/)'
+  echo "formal_agreement: FAIL: the tool went wrong: $stuck case(s) whose run of the model got stuck, differs on the terms the checker was given, or is not the model's own run, $odd compiler exit(s) other than 0 and 1 or with no diagnostic named, $syntax generated file(s) with a lexical or a syntax error."
+  show '(($7 != "ran" && $7 != "cut" && $7 != "long" && $7 != "accepted-escape") || ($8 != "accept" && $8 != "refuse") || $9 ~ /(^|,)[PL]-/)'
   fail=1
 fi
 if [ "$COUNT" -ge 200 ]; then

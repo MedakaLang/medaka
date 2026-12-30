@@ -11,18 +11,19 @@
 #      axiom other than the three of Lean's standard library;
 #    * EffectCore/Corpus.lean fails the build when the checker accepts the hole
 #      of one of its entries or refuses the control.
-#    The build checks only what the library's root imports, so the script first
-#    reads the root for the imports of those two files.
 # 2. The index: the rows of test/effect_hole_fixtures/INDEX.tsv that claim a
 #    core side are exactly the entries Lean lists, each once, and there are at
 #    least CORE_FLOOR of them.
+# 3. The root: the build checks only what the library's root imports, so the
+#    script asks Lean for the root's imports and fails unless those two files
+#    are among them.
 #
 # Needs `lake`, from the toolchain formal/effect-core/lean-toolchain names
 # (formal/effect-core/README.md says how to install it). With no `lake` this
 # gate fails: a proof nobody checked is not a pass.
 #
 # Usage:  sh test/formal_effect_core.sh
-# Exit:   0 both steps passed; 1 otherwise, or there is no `lake`.
+# Exit:   0 every step passed; 1 otherwise, or there is no `lake`.
 
 set -u
 
@@ -45,7 +46,6 @@ if [ -z "$LAKE" ]; then
   echo "  Install elan, then: (cd formal/effect-core && elan toolchain install \"\$(cat lean-toolchain)\")"
   exit 1
 fi
-
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/formal_effect_core.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

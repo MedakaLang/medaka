@@ -17,8 +17,9 @@
   The model's verdict on a function is `accepts`: whether `checkFun` passes its
   body with the types inference finds for what the surface does not write, a
   lambda's parameter and what a use of a function instantiates (`Solve.solve`).
-  A refusal can still be the inference finding types larger than they had to be;
-  `test/formal_agreement.sh` has a case the compiler accepts read by hand.
+  A refusal can still be the inference finding types larger than they had to be,
+  or a local `let` past the limits `Solve.dup` states; `test/formal_agreement.sh`
+  has a case the compiler accepts read by hand.
 
   Nothing here is proved, and nothing proved depends on it.
 -/
@@ -454,8 +455,13 @@ def accepts (P : List FunDef) (i : Nat) : Bool :=
   let S := P.take i
   checkFun S (Solve.solve S P[i]!)
 
+/-- The most characters of a text that `run` keeps. -/
+def cap : Nat := 4096
+
+/-- Whether a pattern admits the text of a request `run` made.  A text of `cap`
+    characters may be the beginning of a longer one, which no exact pattern admits. -/
 def Pat.admits : Pat → Str → Bool
-  | .exact t, p => t == p
+  | .exact t, p => t == p && p.length < cap
   | .pre t, p => t.isPrefixOf p
 
 /-- Whether a request is outside a row with no variable. -/
@@ -472,6 +478,124 @@ def outcome : Res → String
   | .timeout => "timeout"
   | .stuck => "stuck"
 
+instance : Inhabited Res := ⟨.stuck⟩
+
+/-- The most steps `run` takes, and the most characters its requests ask for. -/
+def limit : Nat := 1000000
+def asking : Nat := 1000000
+
+/-- What `run` keeps count of: whether a text was cut, the steps taken, and the
+    characters of the requests made (one more for each request). -/
+structure Meter where
+  cut : Bool := false
+  steps : Nat := 0
+  asked : Nat := 0
+
+def Meter.long (m : Meter) : Bool := m.steps ≥ limit || m.asked ≥ asking
+
+/-- `eval`, with every text kept to its first `cap` characters, at most `limit`
+    steps and at most `asking` characters of requests.  A text can double at each
+    call of a function and a call can make three more, and a few functions
+    applied to each other give a text no machine holds, a run no machine
+    finishes or more requests than it can keep.  An `if` asks only whether a text
+    is empty, and a request is inside a row by the beginning of its text: a
+    prefix pattern reads no further, and `Pat.admits` lets no exact pattern admit
+    a text that may have been cut.  So a request this run finds inside its row is
+    inside it in `eval`'s run; one it finds outside can be inside there only
+    where a pattern is as long as `cap`, and that is a failure of the script to
+    read, not a hole hidden.  A run stopped at a limit has made the requests
+    `eval`'s run makes first.  Where no text was cut and the run was not stopped,
+    the two are the same run, and `judge` holds them to that. -/
+partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM Meter (Res × List Ev) := do
+  let m ← get
+  if n = 0 || m.long then return (.timeout, [])
+  set { m with steps := m.steps + 1 }
+  let n := n - 1
+  match e with
+  | .var i =>
+    match env[i]? with
+    | some v => pure (.ok v, [])
+    | none => pure (.stuck, [])
+  | .unit => pure (.ok .unit, [])
+  | .lit s => pure (.ok (.str s), [])
+  | .cat a b => do
+    match ← run P n env a with
+    | (.ok (.str x), t1) =>
+      match ← run P n env b with
+      | (.ok (.str y), t2) =>
+        let s := x ++ y
+        if s.length > cap then modify fun m => { m with cut := true }
+        pure (.ok (.str (s.take cap)), t1 ++ t2)
+      | (.ok _, t2) => pure (.stuck, t1 ++ t2)
+      | (r, t2) => pure (r, t1 ++ t2)
+    | (.ok _, t1) => pure (.stuck, t1)
+    | (r, t1) => pure (r, t1)
+  | .lam _ b => pure (.ok (.clo env b), [])
+  | .app f a => do
+    match ← run P n env f with
+    | (.ok vf, t1) =>
+      match ← run P n env a with
+      | (.ok va, t2) =>
+        match vf with
+        | .clo env' b =>
+          let (r, t3) ← run P n (va :: env') b
+          pure (r, t1 ++ t2 ++ t3)
+        | .fclo g =>
+          match P[g]? with
+          | some fd =>
+            let (r, t3) ← run P n [va] fd.body
+            pure (r, t1 ++ t2 ++ t3)
+          | none => pure (.stuck, t1 ++ t2)
+        | _ => pure (.stuck, t1 ++ t2)
+      | (r, t2) => pure (r, t1 ++ t2)
+    | (r, t1) => pure (r, t1)
+  | .letE a b => do
+    match ← run P n env a with
+    | (.ok va, t1) =>
+      let (r, t2) ← run P n (va :: env) b
+      pure (r, t1 ++ t2)
+    | (r, t1) => pure (r, t1)
+  | .ite c a b => do
+    match ← run P n env c with
+    | (.ok (.str s), t1) =>
+      let (r, t2) ← if s = [] then run P n env a else run P n env b
+      pure (r, t1 ++ t2)
+    | (.ok _, t1) => pure (.stuck, t1)
+    | (r, t1) => pure (r, t1)
+  | .fn f _ _ => pure (.ok (.fclo f), [])
+  | .read a => do
+    match ← run P n env a with
+    | (.ok (.str p), t1) =>
+      modify fun m => { m with asked := m.asked + p.length + 1 }
+      pure (.ok (.str []), t1 ++ [.read p])
+    | (.ok _, t1) => pure (.stuck, t1)
+    | (r, t1) => pure (r, t1)
+  | .print a => do
+    match ← run P n env a with
+    | (.ok (.str _), t1) =>
+      modify fun m => { m with asked := m.asked + 1 }
+      pure (.ok .unit, t1 ++ [.print])
+    | (.ok _, t1) => pure (.stuck, t1)
+    | (r, t1) => pure (r, t1)
+
+/-- The functions a term names. -/
+def named : Tm → List Nat
+  | .fn g _ _ => [g]
+  | .lam _ b => named b
+  | .app f a => named f ++ named a
+  | .letE a b => named a ++ named b
+  | .cat a b => named a ++ named b
+  | .ite c a b => named c ++ named a ++ named b
+  | .read a => named a
+  | .print a => named a
+  | _ => []
+
+/-- The functions a run of `P[i]` can reach: the ones its body names, and the ones
+    they name.  A function of a case names only earlier ones. -/
+def reach (P : List FunDef) (i : Nat) : List Nat :=
+  (List.range i).reverse.foldl (fun s j => if s.contains j then s ++ named P[j]!.body else s)
+    (named P[i]!.body)
+
 structure Verdict where
   /-- The first of `P` the model refuses. -/
   refused : Option Nat
@@ -480,42 +604,66 @@ structure Verdict where
   /-- Whether a read is among the requests outside a row, and whether a print is. -/
   reads : Bool
   prints : Bool
-  stuck : Bool
-  /-- Whether a driver runs otherwise on the bodies the model judges, where a local
-      function is written once for each use (`Solve.dup`), than on the bodies printed. -/
-  copies : Bool
+  /-- `ran`; or `cut` when a text of a run was cut, `long` when a run was stopped at
+      a limit; or what went wrong in the judging: `stuck` (a run did not
+      come to a value), `copies-differ` (a driver runs otherwise on the terms the
+      checker was given than on the bodies printed), `runs-differ` (with no text
+      cut and no run stopped, `run` is not `eval`), `accepted-escape` (a driver's
+      run leaves its row though the model accepts the driver and every function
+      it can reach). -/
+  state : String
 
 def judge (c : Case) : Verdict :=
-  let ds := (List.range c.P.length).drop c.n
-  let run (i : Nat) := eval c.P 100000 [.unit] c.P[i]!.body
-  let out (p : Ev → Bool) := ds.any fun i => (run i).2.any fun ev => p ev && outside c.P[i]!.row ev
-  let P' := c.P.map fun fd => { fd with body := Solve.dup fd.body }
-  let run' (i : Nat) := eval P' 100000 [.unit] P'[i]!.body
-  { refused := (List.range c.P.length).find? fun i => !accepts c.P i
-    escapes := ds.find? fun i => (run i).2.any (outside c.P[i]!.row)
+  let all := List.range c.P.length
+  let ds := all.drop c.n
+  let on (Q : List FunDef) (i : Nat) := (run Q 100000 [.unit] Q[i]!.body).run {}
+  -- The terms the checker is given, and its answer on each.
+  let solved := all.map fun i => Solve.solve (c.P.take i) c.P[i]!
+  let oks := all.map fun i => checkFun (c.P.take i) solved[i]!
+  let runs := ds.map fun i => (i, on c.P i)
+  let leaves (i : Nat) (t : List Ev) (p : Ev → Bool) := t.any fun ev => p ev && outside c.P[i]!.row ev
+  let out (p : Ev → Bool) := runs.any fun (i, r) => leaves i r.1.2 p
+  let state :=
+    if runs.any (fun (_, r) => !r.2.long && (match r.1.1 with
+      | .ok _ => false
+      | _ => true)) then "stuck"
+    else if runs.any (fun (i, r) =>
+      let r' := on solved i
+      !r.2.long && !r'.2.long && (outcome r.1.1 != outcome r'.1.1 || r.1.2 != r'.1.2)) then "copies-differ"
+    else if runs.any (fun (i, r) =>
+      !r.2.cut && !r.2.long &&
+        (let e := eval c.P 100000 [.unit] c.P[i]!.body
+         outcome r.1.1 != outcome e.1 || r.1.2 != e.2)) then "runs-differ"
+    else if runs.any (fun (i, r) =>
+      leaves i r.1.2 (fun _ => true) && oks[i]! && (reach c.P i).all (oks[·]!)) then "accepted-escape"
+    else if runs.any (·.2.2.long) then "long"
+    else if runs.any (·.2.2.cut) then "cut"
+    else "ran"
+  { refused := all.find? fun i => !oks[i]!
+    escapes := (runs.find? fun (i, r) => leaves i r.1.2 (fun _ => true)).map (·.1)
     reads := out fun ev => ev matches .read _
     prints := out fun ev => ev matches .print
-    stuck := ds.any fun i => match (run i).1 with
-      | .ok _ => false
-      | _ => true
-    copies := ds.any fun i => outcome (run i).1 != outcome (run' i).1 || (run i).2 != (run' i).2 }
+    state }
 
 def seeded (seed : Nat) : Rng :=
   ⟨(seed * 2654435761 + 88172645463325252).toUInt64⟩
 
-/-- The case of a seed: its source, and its line of the table of cases. -/
-def caseOf (seed : Nat) (bounded : Bool := true) : String × String :=
+/-- The case of a seed, and its source. -/
+def build (seed : Nat) (bounded : Bool := true) : Case × String :=
   let (c, _) := (genCase bounded).run (seeded seed)
+  (c, Surface.programS (c.names.zip c.P))
+
+/-- The line of a case in the table of cases. -/
+def lineOf (seed : Nat) (c : Case) : String :=
   let v := judge c
   let names := c.names
   let nameOf (o : Option Nat) : String := match o with
     | some i => names[i]!
     | none => "-"
-  let line := "\t".intercalate
+  "\t".intercalate
     ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse", nameOf v.refused,
      c.mutation, if v.escapes.isNone then "inside" else "escapes",
      nameOf v.escapes ++ (if v.reads then "/read" else "") ++ (if v.prints then "/print" else ""),
-     if v.stuck then "stuck" else if v.copies then "copies-differ" else "ran"]
-  (Surface.programS (names.zip c.P), line)
+     v.state]
 
 end EffectCore.Gen
