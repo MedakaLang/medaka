@@ -311,7 +311,7 @@ runStaged on targetPath rsrc csrc tsrc =
   if isEmpty (resolvedErrors resolved) then
     let facts =
       withSymbolOrigins origins (factsWithEvidence evTable externFacts)
-    backendStages on targetPath declsOp rDecls outputs facts input live
+    backendStages on targetPath declsOp rDecls facts input live
   -- fmt: the whole comment-preserving format pass (collectComments +
   -- parseWithPositions + formatParsed).  Profiled because it was NOT before, and
   -- an unprofiled pass is where a quadratic hides: the comment side-channel's
@@ -365,12 +365,11 @@ backendStages : Bool ->
   String ->
   String ->
   List Decl ->
-  DriveOutputs ->
   ProgramFacts ->
   EmitInput ->
   List Decl ->
   <IO> Unit
-backendStages on targetPath declsOp rDecls outputs facts input live =
+backendStages on targetPath declsOp rDecls facts input live =
   let tLw0 = now ()
   let aLw0 = allocSnap ()
   let oLw0 = opSnap ()

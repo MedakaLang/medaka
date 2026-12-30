@@ -91,7 +91,6 @@ executedMainRequirement : List (String, List Decl) -> ManifestRequirement
 executedMainRequirement modules =
   CheckedEntry (mainEntryKey modules) ExecutedMain
 
--- The loader hands modules dependency-first, so the ENTRY module is last.
 -- Find the top-level `main`'s param list among a module's decls (skipping @attr
 -- wrappers), so the caller can require an EMPTY param list (a value main — a
 -- function-shaped `main () =`/`main x =` is diagnosed instead, see

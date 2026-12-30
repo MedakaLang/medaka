@@ -10,7 +10,7 @@
 -- (`incomplete`), so an array is never a partial result.
 
 import frontend.ast.{Loc(..)}
-import json.{Json(..), asInt, get, jArray, jObject}
+import json.{Json(..), get, jArray, jObject}
 import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{

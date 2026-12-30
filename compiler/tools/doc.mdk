@@ -147,7 +147,6 @@ type CommentRow = (Int, String, Int)
 dlen : String -> Int
 dlen s = stringLength s
 
--- stringSlice a b = chars [a, b)
 -- ── pre-desugar type rendering ──────────────────────────────────────────
 -- NOTE: types/typecheck.ppTy drops `TyEffect` rows, but interface method
 -- types carry effect rows that doc output needs to show.  So this module

@@ -3037,7 +3037,6 @@ pathFromManifest dir l = match l.dlSource
     else
       relativeBetween (canonicalOrSelf dir) (canonicalOrSelf l.dlRoot)
 
--- [names] without repeats, each at its first place.
 -- The directory of the package that holds the file [path]: that of the nearest
 -- `medaka.toml` above it, else its own directory.
 packageDirOf : String -> <IO> String

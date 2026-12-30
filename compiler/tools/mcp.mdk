@@ -100,7 +100,7 @@ import support.source_index.{
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
 import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
-import driver.diag_json.{cjAllToJson, cjFileEntry, cjTriple}
+import driver.diag_json.{cjAllToJson, cjTriple}
 import driver.check_json.{
   checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
@@ -233,8 +233,6 @@ negotiateVersion msg =
 
 -- ── field accessors (fieldOr, fieldStr, methodOf, responseMsg, errorMsg: lsp.mdk)
 
--- Integer field accessor (for tool args like `line`/`col`).  None when absent or
--- not a JInt — the caller reports the missing/invalid argument as an isError result.
 -- ── stdio transport ──────────────────────────────────────────────────────────
 
 -- Write one JSON-RPC message as a single newline-terminated line to stdout, then
@@ -1892,9 +1890,6 @@ outlineFile state args = match fieldStr "file" args
 
 -- ── medaka_check tool: `fix` ───────────────────────────────────────────────────────────
 
--- Boolean field accessor with a default: absent key or a non-boolean JSON
--- value both fall back to `dflt` (an argument-shape error, not a crash — the
--- caller reports it, same policy as fieldStr/fieldInt).
 -- The formatted text, or why there is none: the source does not parse.
 fmtOutcome : String -> Result String String
 fmtOutcome src = match tokenizeWithOffsetPairs src
