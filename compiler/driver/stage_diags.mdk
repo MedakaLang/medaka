@@ -1,0 +1,289 @@
+-- compiler/driver/stage_diags.mdk — each front-end stage's own finding as the `Diag` every
+-- report carries: a resolve error, a type error or warning, a derive or guard finding, a
+-- replaced package requirement.
+
+import driver.diagnostic_value.{
+  Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag
+}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{Decl(..), Loc(..)}
+import frontend.resolve.{
+  ResError(..), ppResError, resErrorLoc, resErrorCode, resErrorDidYouMean,
+  resErrorAroundName, otherPlaces, repeatsOf, resErrorHelp, resErrorText,
+  resErrorIsPrivateName, spellImports
+}
+import types.publish.{Behind(..)}
+import types.typecheck.{TcDiag(..)}
+import driver.loader.{OverrideNote(..), moduleNameOf}
+import backend.llvm_symbols as LlvmSymbols
+
+-- location, and an edit anchored there would overwrite the wrong text; it gets
+-- a fix only when its span is exactly the misspelled name.  An error placed on
+-- the construct around its name (`resErrorAroundName`) gets none.
+didYouMeanFix : ResError -> String -> String -> Loc -> Option Fix
+didYouMeanFix e bad sug (Loc f sl sc el ec) =
+  if resErrorAroundName e
+    || resErrorIsPrivateName e
+      && not (el == sl && ec == sc + stringLength bad) then
+    None
+  else
+    Some (Fix (Loc f sl sc sl (sc + stringLength bad)) sug)
+
+-- Build the (help, fix) pair for a resolve error's structured suggestion.  Only
+-- did-you-mean yields both; an import suggestion is help alone.  `help` is prose
+-- (`resErrorHelp`, the one place the suggestion is written); `fix` replaces the misspelled identifier's OWN
+-- span (its loc start, end = start + name length) with the suggested name — an
+-- exact, single-span, agent-applicable edit.
+export
+resErrorHelpFix : ResError -> (Option String, Option Fix)
+resErrorHelpFix e = match resErrorDidYouMean e
+  Some (bad, sug) =>
+    let fix = do
+      l <- resErrorLoc e
+      didYouMeanFix e bad sug l
+    (resErrorHelp e, fix)
+  None => (resErrorHelp e, None)
+
+-- A resolve error as one text for a verb that prints no caret block: the
+-- message, then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+resDiagText : ResError -> String
+resDiagText e = resErrorText (spellImports moduleNameOf e)
+
+-- Convert a resolve error to a Diag, attaching structured help/fix (did-you-mean).
+export
+diagOfResError : ResError -> Diag
+diagOfResError err =
+  let e = spellImports moduleNameOf err
+  let (help, fix) = resErrorHelpFix e
+  let (reported, places) = match e
+    Repeated first others => (
+      first,
+      AlsoAt (otherPlaces e) (map diagOfRepeat (repeatsOf e)),
+    )
+    _ => (e, Alone)
+  Diag
+    SevError
+    (Coded (resErrorCode e))
+    (ppResError reported)
+    (resErrorLoc e)
+    help
+    fix
+    places
+
+-- [e] at a place that repeats a mistake, with the help of the report.
+diagOfRepeat : (ResError, Option String) -> Diag
+diagOfRepeat (e, help) =
+  let (_, fix) = resErrorHelpFix e
+  Diag
+    SevError
+    (Coded (resErrorCode e))
+    (ppResError e)
+    (resErrorLoc e)
+    help
+    fix
+    Alone
+
+-- Convert a typecheck error `TcDiag` to a Diag.  #159: the code, span, and any
+-- structured help/fix (e.g. the record-field did-you-mean that
+-- `pushTypeErrorHelpFixAt` attaches) now ride INSIDE the TcDiag — no message-keyed
+-- side-channel lookup.
+--
+-- ⚠️ `SevError` is HARDCODED here ON PURPOSE, and the TcDiag's own `severity` field
+-- is deliberately NOT consulted — do not "fix" this to read that field.  The
+-- `typeErrors` channel this converts is not a pure report: every push funnels
+-- through `recordTypeError` (`compiler/types/typecheck.mdk`), which also arms
+-- `typeErrorsSticky` — the gate `hadTypeErrors` uses to ABORT `build`/`run` — and
+-- bumps `errorsDetected`, the occurrence counter `erredDuring` polls to decide
+-- whether gated `unify` calls run (issue 1146).  `recordTypeError` does both
+-- UNCONDITIONALLY, without reading severity at all — so a severity-2 `TcDiag`
+-- pushed here still ABORTS the build and still STEERS inference.  The side effects
+-- are the reason this hardcode stands; the rendering is not.
+--
+-- ⚠️ Be precise about the rendering, because the imprecise version invites the wrong
+-- fix.  Such a diagnostic does NOT print as severity 2 today — this arm binds the
+-- severity field to `_`, so it prints severity 1, i.e. it does not even LOOK like the
+-- warning its author intended.  And removing the hardcode would not rescue the idea:
+-- it would only trade one wrong answer for another, printing severity 2 while
+-- continuing to abort the build and steer inference.  Neither variant is a warning.
+--
+-- A typecheck-stage diagnostic that really is a WARNING belongs on the
+-- `matchWarnings` channel instead — see `diagOfTypeWarning` below, which is
+-- control-flow-free and carries the author's own `W-*` code end to end.
+export
+diagOfTypeError : TcDiag -> Diag
+diagOfTypeError (TcDiag code _ loc msg help fix behind) =
+  Diag
+    SevError
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
+    (placesOf diagOfTypeError behind)
+
+placesOf : (TcDiag -> Diag) -> Behind -> Places
+placesOf toDiag (TcAlsoAt clause others) = AlsoAt clause (map toDiag others)
+placesOf _ (TcClash _) = Alone
+placesOf _ TcAlone = Alone
+
+fixOfLocRepl : (Loc, String) -> Fix
+fixOfLocRepl (l, r) = Fix l r
+
+-- THE typecheck-stage WARNING channel.  Converts a `TcDiag` off `matchWarnings`
+-- (whose `msg` is the full "Warning: …" string, carrying its captured loc and any
+-- actionable-fix hint as `help`) to a `SevWarning` Diag.  #159: the hint rides in
+-- the TcDiag's `help` field — no separate help lookup.  The `W-*` code is the
+-- one the TcDiag ALREADY CARRIES, authored at the push site.  Only the "Warning: "
+-- prefix strip is computed from the message — that is presentation, not identity.
+-- No machine `fix`: the hint has no single mechanical edit.
+--
+-- Never re-derive the code from the message text here.  Binding the code field to
+-- `_` and recomputing one via a `startsWith` prefix match on the rendered message,
+-- with an `otherwise` arm returning "W-NONEXHAUSTIVE", is diagnostic IDENTITY
+-- keyed on SPELLING — design law L2 (`compiler/TYPECHECK-TARGET-ARCHITECTURE.md`
+-- §1: identity is resolved, never re-derived from spelling).  It is correct only
+-- by coincidence while the channel carries two warnings whose messages differ in
+-- their first 30 characters; a THIRD warning falls into the `otherwise` arm and is
+-- silently relabelled a non-exhaustive-match warning: the "a new constructor is
+-- swallowed by a `_` arm" shape, in the diagnostics layer.  The right design is
+-- the one `DIAGNOSTIC-CODES-DESIGN.md` prescribes ("The two `setRef matchWarnings`
+-- sites similarly gain `W-NONEXHAUSTIVE`.  *No chokepoint can infer these*").
+--
+-- This channel is also the ONLY correct home for a new typecheck warning: unlike
+-- `typeErrors` (see `diagOfTypeError` above) `matchWarnings` has no sticky
+-- build-abort gate and no occurrence counter behind it, so pushing to it reports
+-- without steering `build`/`run` exit status or inference control flow.
+--
+-- ⚠️ "No control coupling" is NOT "no consumer" — `matchWarnings` has one, and a new
+-- warning inherits it.  `hadMatchWarnings` (`compiler/types/typecheck.mdk`) reports
+-- whether the last pass pushed ANY warning, and `compiler/tools/snapshot.mdk` reads
+-- it to decide whether a rendered `# TYPES` section is `--bless`-able.  So adding a
+-- warning that fires on existing corpus code can make snapshots that bless today
+-- stop blessing.
+--
+-- ⚠️ THE FIRST DEMOTION HAS LANDED: F-3d (#614/#311) pushes `W-INCOMPARABLE-IMPLS`
+-- here, so the sentence that stood here — "Nothing here pushes a new warning, so
+-- nothing changes now" — is retired.  Measured over all 2395 in-tree `.mdk`: it
+-- fires on 5 fixture files, none of them in a snapshot corpus, and every compiler
+-- module already had `hadMatchWarnings` True, so no snapshot's blessability moved.
+-- ⚠️ AND THE SECOND HALF OF THE HAZARD IS NOT THE SNAPSHOT ONE.  A warning here is
+-- rendered by whatever surface each CLI verb happens to have, and they were NOT
+-- equal: `medaka run` passed only its own main-shape warnings to
+-- `emitLocatedWarnings` and `medaka build` had no warning surface at all, so a
+-- diagnostic demoted onto this channel became INVISIBLE on both — turning a
+-- loud reject into a silent accept on exactly the two verbs that execute
+-- code. The checked warnings reach compiler/tools/run_finish.mdk through the
+-- typecheck result. A future demotion must preserve reporting in all three verbs.
+export
+diagOfTypeWarning : TcDiag -> Diag
+diagOfTypeWarning (TcDiag code _ loc w help _ _) =
+  Diag SevWarning (Coded code) (stripWarnPrefix w) loc help None Alone
+
+-- Strip the leading "Warning: " prefix that exhaust/typecheck include in their
+-- warning strings, so ppDiag emits "warning: <msg>" not "warning: Warning: <msg>".
+-- Convert an exhaustiveness warning (message + optional per-group loc) to a Diag,
+-- keying the stable code off the message shape: a constructor-coverage warning on
+-- a multi-clause function is `W-NONEXHAUSTIVE-CLAUSES`; a guard gap stays
+-- `W-GUARD-INEXHAUSTIVE`.
+-- #421: an unknown `deriving (…)` name.  An ERROR, not a warning: the clause
+-- silently generated NOTHING, so the program is already broken — it just fails
+-- later and elsewhere ("No impl of Banana for X" at the first use site), or never,
+-- if that impl is only needed on a rare path.  Naming it where it is written is
+-- the whole point.
+export
+deriveErrToDiag : (String, Option Loc) -> Diag
+deriveErrToDiag (msg, loc) = mkDiag SevError RCannotDerive msg loc
+
+export
+guardWarnToDiag : (DiagCode, String, Option Loc) -> Diag
+guardWarnToDiag (code, msg, loc) =
+  mkDiag SevWarning code (stripWarnPrefix msg) loc
+
+-- #1375 clause (b) / #1499.  An interface method whose name equals a PRELUDE
+-- standalone shadows it: under the adopted clause (a) the bare name denotes the
+-- INTERFACE METHOD, so the prelude function is no longer reachable by its bare
+-- name anywhere in this module.  Located on the method NAME's own span
+-- (`IfaceMethod`'s 4th field, ast.mdk).
+--
+-- NO machine-applicable `fix`, deliberately: a `Fix` is a SINGLE-SPAN
+-- replacement, and the repair (renaming the method) is a multi-site edit — a
+-- one-span fix would rewrite the declaration and leave every call site broken.
+--
+-- The help text names the shim recovery only.  `import core as C` and
+-- `import core.{n as pn}` are measured BROKEN today, so naming them would bake a
+-- fact that rots the moment prelude aliasing lands; the negative list lives in
+-- docs/spec/SHADOW-SEMANTICS.md.
+export
+preludeShadowWarnToDiag : String -> (String, String, Option Loc) -> Diag
+preludeShadowWarnToDiag modName (_, mname, loc) =
+  Diag
+    SevWarning
+    (Coded WPreludeMethodShadow)
+    (stringConcat [
+      "interface method `",
+      mname,
+      "` shadows the prelude function `",
+      mname,
+      "`, which is no longer reachable by its bare name in ",
+      moduleScopeText modName,
+    ])
+    loc
+    (Some (stringConcat ["rename the interface method `", mname, "`"]))
+    None
+    Alone
+
+-- "module 'main'" when the caller knows the module id; "this module" when it
+-- does not (an inline source, the LSP live buffer) — never "module ''".
+moduleScopeText : String -> String
+moduleScopeText "" = "this module"
+moduleScopeText m = stringConcat ["module `", m, "`"]
+
+stripWarnPrefix : String -> String
+stripWarnPrefix s =
+  if stringSlice 0 9 s == "Warning: " then
+    stringSlice 9 (stringLength s) s
+  else
+    s
+
+-- A requirement the root manifest replaced, as the warning of the manifest that
+-- holds it, at the line of the requirement.
+export
+overrideDiag : OverrideNote -> Diag
+overrideDiag n =
+  mkDiag
+    SevWarning
+    WPackageOverride
+    n.onText
+    (Some (Loc n.onFile n.onLine 0 n.onLine 0))
+
+-- A stored row of a module's raw-tree findings carries its severity as `TcDiag` spells
+-- it: 1 for an error, 2 for a warning.
+export
+carriedSeverity : Severity -> Int
+carriedSeverity SevError = 1
+carriedSeverity SevWarning = 2
+
+-- The inverse of `carriedSeverity`: `TcDiag`'s encoding, 1 for an error.
+severityOfCarried : Int -> Severity
+severityOfCarried 1 = SevError
+severityOfCarried _ = SevWarning
+
+export
+carriedFix : Option Fix -> Option (Loc, String)
+carriedFix (Some (Fix l r)) = Some (l, r)
+carriedFix _ = None
+
+-- The `Diag` a carried row stands for.  Unlike `diagOfTypeError`, which always
+-- gives an error, it keeps the row's severity.
+export
+diagOfCarried : TcDiag -> Diag
+diagOfCarried (TcDiag code severity loc msg help fix behind) =
+  Diag
+    (severityOfCarried severity)
+    (Coded code)
+    msg
+    loc
+    help
+    (map fixOfLocRepl fix)
+    (placesOf diagOfCarried behind)

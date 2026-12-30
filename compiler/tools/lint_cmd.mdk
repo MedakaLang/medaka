@@ -38,15 +38,9 @@ import driver.loader.{
   readKeptTarget,
   readVerbTarget,
 }
-import driver.diagnostics.{
-  Diag,
-  cjAllToJson,
-  ppSeverity,
-  diagIsError,
-  ppDiagCliLines,
-  ppDiagCliSrc,
-  srcLinesArr,
-}
+import driver.diagnostics.{Diag, diagIsError}
+import driver.diag_text.{ppSeverity, ppDiagCliLines, ppDiagCliSrc, srcLinesArr}
+import driver.diag_json.{cjAllToJson}
 import support.cli_targets.{collectMdkFiles, expandLintTarget}
 import support.stage_count.{stageExit}
 import tools.lint.{

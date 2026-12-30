@@ -2,9 +2,9 @@
 
 import tools.test_seed.{abortEnvelopeTemplate}
 import eval.eval.{currentEvalFile}
-import driver.diagnostics.{
-  cjAllToJsonWith, abortEnvelopeFields, mkDiag, Severity(..)
-}
+import driver.diagnostic_value.{mkDiag, Severity(..)}
+import driver.diag_json.{cjAllToJsonWith}
+import driver.run_envelope.{abortEnvelopeFields}
 import support.diag_codes.{DiagCode(..)}
 import io.{runVerb}
 import string.{replaceAll}

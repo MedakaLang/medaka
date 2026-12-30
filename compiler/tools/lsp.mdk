@@ -60,29 +60,14 @@ import driver.interface_files.{
   seedSessionFacts
 }
 import driver.diagnostics.{
-  Diag(..),
-  DiagId(..),
-  diagIdIsSyntax,
-  eachPlace,
-  Severity(..),
-  mkDiag,
-  fileFront,
-  FrontOutput(..),
-  analyzeProjectKeyedSources,
-  SourcesAnalysis(..),
-  loadErrorDiag,
-  judgeQuery,
-  withOverrideNotes,
-  projectEntryAnalysisOr,
-  ProjectLoad(..),
-  rootsOwnership,
-  checkQuery,
-  GraphId,
-  graphIdSame,
-  stdlibExportsReader,
-  clearProjectPassEntries,
-  internalFrontWalk,
+  Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
+  fileFront, FrontOutput(..), analyzeProjectKeyedSources, SourcesAnalysis(..),
+  loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr, ProjectLoad(..),
+  rootsOwnership, checkQuery, GraphId, graphIdSame, internalFrontWalk
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.pass_cache.{clearProjectPassEntries}
+import driver.check_json.{judgeQuery}
 import driver.loader.{
   LoadError(..), isPreludeFile, stdlibHolds, entryFileFrom, parseCachedLocated,
   retainParsed, clearLoadedSourceRecords, GraphJudged, judgeGraphFrom,

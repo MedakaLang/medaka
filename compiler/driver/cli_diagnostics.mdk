@@ -5,9 +5,11 @@ import driver.interface_files.{
 import support.util.{joinNl}
 import support.stage_count.{stageExit}
 import support.timer.{emitAbortTotal, flushPerfSinkProse}
-import driver.diagnostics.{
-  Diag(..), pendingStaleNotice, pendingPreludeNotices, readDiagSrc,
-  joinedOrNone, projectWarnings, renderTripleErrors, cjAllToJson, sourceReadDiag
+import driver.diagnostics.{Diag(..), sourceReadDiag}
+import driver.diag_json.{cjAllToJson}
+import driver.run_envelope.{pendingStaleNotice, pendingPreludeNotices}
+import driver.diag_report.{
+  readDiagSrc, joinedOrNone, projectWarnings, renderTripleErrors
 }
 import support.ordmap.{OrdMap}
 import driver.loader.{sourceNotUtf8Message}

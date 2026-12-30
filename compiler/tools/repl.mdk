@@ -41,10 +41,10 @@ import types.repr.{Mono(..), Scheme(..), normalize}
 import types.typecheck.{driveInputsFor, elaborateModulesWithSchemes}
 import types.publish.{PubScheme(..), ppPubScheme}
 import driver.interface_files.{withHeldPrelude}
-import driver.diagnostics.{
-  desugaredModPairs, hintResErrors, loadErrorText, resDiagText,
-  stdlibExportsReader, tcDiagText
-}
+import driver.diagnostics.{desugaredModPairs, loadErrorText}
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
+import driver.diag_text.{tcDiagText}
 import driver.loader.{
   EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
   loadProgramFilesLocatedCachedSourcesNotesE, packageFaultsOf, projectTrust,

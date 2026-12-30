@@ -97,16 +97,10 @@ import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position,
   clampSourcePositionToOffset, sourceEndUtf16Position
 }
-import driver.diagnostics.{
-  checkJsonText,
-  checkJsonFileParts,
-  CheckFiles(..),
-  ppCheckJson,
-  messageText,
-  cjAllToJson,
-  cjFileEntry,
-  diagIsError,
-  Diag(..),
+import driver.diagnostic_value.{messageText, diagIsError, Diag(..)}
+import driver.diag_json.{cjAllToJson, cjFileEntry}
+import driver.check_json.{
+  checkJsonText, checkJsonFileParts, CheckFiles(..), ppCheckJson
 }
 import tools.target_gate.{checkTargetJson, entryTargetRefusal}
 import tools.lsp.{

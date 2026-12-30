@@ -1,9 +1,10 @@
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
 -- schema, the check it observes, and its answer as JSON and as text.  What a position
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
-import driver.diagnostics.{
-  CheckDrive(..), CheckFiles(..), CheckJson(..), Diag(..), cjFileEntry,
-  checkJsonFileParts, diagIsError, eachPlace, sourceCheckFiles
+import driver.diagnostics.{CheckDrive(..), Diag(..), diagIsError, eachPlace}
+import driver.diag_json.{cjFileEntry}
+import driver.check_json.{
+  CheckFiles(..), CheckJson(..), checkJsonFileParts, sourceCheckFiles
 }
 import frontend.ast.{Decl(..), ImplSource(..), Loc(..), bareDecl}
 import frontend.lexer.{tokenizeWithOffsetPairs}

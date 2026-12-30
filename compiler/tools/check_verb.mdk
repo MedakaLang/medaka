@@ -52,11 +52,15 @@ import driver.loader.{
 }
 import driver.front_gate.{loadFailureText, loadFailureTextBy}
 import driver.diagnostics.{
-  CheckFiles(..), CheckDrive(..), CheckDump(..), entryBucket, loadJudgement,
-  FrontProgram(..), FrontOutput(..), ppDiagCliLines, ppDiagBuckets, srcLinesArr,
-  Diag(..), checkJsonFileParts, emitOverrideNotes, siblingPairsOf,
-  CheckJson(..), ppCheckJson, diagIsError, diagIsWarn, renderTripleWarnings,
-  mainShapeWarnings
+  CheckDrive(..), CheckDump(..), FrontProgram(..), FrontOutput(..), Diag(..),
+  emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn
+}
+import driver.diag_text.{ppDiagCliLines, ppDiagBuckets, srcLinesArr}
+import driver.diag_report.{renderTripleWarnings}
+import driver.main_shape.{mainShapeWarnings}
+import driver.check_json.{
+  CheckFiles(..), entryBucket, loadJudgement, checkJsonFileParts, CheckJson(..),
+  ppCheckJson
 }
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}

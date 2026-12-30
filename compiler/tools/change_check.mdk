@@ -18,8 +18,10 @@
 import driver.diagnostic_value.{Diag(..), diagIdKind, diagIdText, eachPlace}
 import driver.diagnostics.{
   CheckDrive(..), ProjectAnalysis(..), ProjectLoad(..), analyzeProjectResolved,
-  checkQuery, diagIsError, freshLoad, mainShapeWarnings, stdlibExportsReader
+  checkQuery, diagIsError, freshLoad
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.main_shape.{mainShapeWarnings}
 import driver.loader.{
   dropPathTriple, readDeps, stdlibOwnership, targetSearchRoots
 }

@@ -9,9 +9,8 @@
    selects no profile, and the analysis reports it as the manifest's fault. -}
 
 import driver.build_cmd.{makeTempDir, cleanupTempDir}
-import driver.diagnostics.{
-  analyzeProject, stdlibExportsReader, Diag(..), freshLoad, openQuery
-}
+import driver.diagnostics.{analyzeProject, Diag(..), freshLoad, openQuery}
+import driver.stdlib_exports.{stdlibExportsReader}
 import driver.loader.{LoadError, loadErrorMessage, deriveProject}
 import driver.profile_select.{
   carryManifestProfileIn, carryProjectProfile, manifestProfileOf,

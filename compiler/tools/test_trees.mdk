@@ -60,11 +60,13 @@ import tools.prop_runner.{hasProps}
 import tools.eval_props.{EvalWorkerRows}
 import support.ordmap.{OrdMap, omEmpty, omHasKey, omInsert, omKeys}
 import driver.diagnostics.{
-  frontEnd, resDiagText, FrontInput(..), FrontDriveIn, FrontPolicy(..),
-  FrontProgram(..), FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf,
-  graphIdOf, savedTreeKeys, desugaredModPairs, diagIsError, hintResErrors,
-  stdlibExportsReader, guardedFrontWalk, checkDriveOf, judgedInputs
+  frontEnd, FrontInput(..), FrontDriveIn, FrontPolicy(..), FrontProgram(..),
+  FrontNaming(..), ChainSteps(..), siblingPairsOf, chainKeyOf, graphIdOf,
+  savedTreeKeys, desugaredModPairs, diagIsError, guardedFrontWalk, checkDriveOf,
+  judgedInputs
 }
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
 import support.util.{isNonEmptyL, preludeModuleId, reverseL}
 import list.{last}
 import support.stage_count.{failWith}

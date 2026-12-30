@@ -9,10 +9,10 @@ import frontend.parser.{
 }
 import frontend.resolve.{ResolveWalk(..), ResError, keyedWalk, ownClasses}
 import backend.package_identity.{PackageIdentity}
-import driver.diagnostics.{
-  hintResErrors, preludeDriveInputs, resDiagText, stdlibExportsReader,
-  tcDiagText
-}
+import driver.diagnostics.{preludeDriveInputs}
+import driver.stdlib_exports.{hintResErrors, stdlibExportsReader}
+import driver.stage_diags.{resDiagText}
+import driver.diag_text.{tcDiagText}
 import driver.interface_files.{PreludeInputs(..), packageSourceDigests}
 import driver.loader.{EntryTrust(..)}
 import support.ordmap.{OrdMap, omEmpty, omLookup}

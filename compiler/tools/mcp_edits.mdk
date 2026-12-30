@@ -7,7 +7,8 @@
 -- project that changed while the call ran gets a refusal, not an answer about sources
 -- that are gone.
 
-import driver.diagnostics.{cjFileEntry, diagIsError}
+import driver.diagnostic_value.{diagIsError}
+import driver.diag_json.{cjFileEntry}
 import frontend.lexer.{tokenizeWithOffsetPairs}
 import json.{Json(..), asArray, asString, get, jArray, jObject}
 import list.{groupBy, take}

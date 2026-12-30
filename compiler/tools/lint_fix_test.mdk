@@ -35,7 +35,8 @@ import tools.lint_fix.{
   Binding(..), FixError, FixRun(..), applyFixes, demoteOverComments,
   fixErrorText, fixPassLimit, parenIfNeeded, removeListItem, runParts
 }
-import driver.diagnostics.{Severity(..), cjDiagnostic}
+import driver.diagnostics.{Severity(..)}
+import driver.diag_json.{cjDiagnostic}
 
 -- A probe rewrite: replace every occurrence of the needle with the text, at the
 -- applicability.

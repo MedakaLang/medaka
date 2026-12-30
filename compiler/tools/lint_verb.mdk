@@ -9,10 +9,9 @@ import support.path.{canonicalOrSelf, hostTextAt}
 import args.{
   ArgSpec, Args(..), spec, switch, value, flag, flagValue, withStrictDash
 }
-import driver.diagnostics.{
-  ppDiagOrBare, ppDiagCliSrc, Diag(..), diagIdIsSyntax, Severity(..),
-  cjAllToJson
-}
+import driver.diagnostic_value.{Diag(..), diagIdIsSyntax, Severity(..)}
+import driver.diag_text.{ppDiagOrBare, ppDiagCliSrc}
+import driver.diag_json.{cjAllToJson}
 import tools.lint.{
   StdlibIndex, StdlibIndexError(..), indexForRun, allRuleNames, splitLintNames
 }

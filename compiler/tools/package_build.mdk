@@ -20,8 +20,9 @@ import driver.loader.{
   stdlibOwnership, modIdToPath, dropPathTriple, loadedSourceOf
 }
 import driver.diagnostics.{
-  siblingPairsOf, preludeDriveInputs, reportErrorMessages, internalFrontWalk
+  siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
+import driver.diag_text.{reportErrorMessages}
 import types.private_mangle.{mangleUnitsEvFor}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlanWithIdentity}

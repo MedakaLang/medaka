@@ -1,4 +1,4 @@
-import driver.diagnostics.{fixEditsJson}
+import driver.diag_json.{fixEditsJson}
 import driver.diagnostic_value.{
   Diag(..), Places(..), Fix(..), DiagId(..), diagIdText, Severity(..), shownDiag
 }

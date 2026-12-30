@@ -1,0 +1,211 @@
+-- compiler/driver/pass_cache.mdk — the per-module results an analysis under a keyed prelude
+-- serves to the next one: resolve verdicts and raw-tree diagnostics.
+
+import driver.diagnostic_value.{Diag(..)}
+import frontend.ast.{Decl(..)}
+import frontend.resolve.{ResolvedModule}
+import frontend.visibility.{ModuleExports, useModuleIds}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omKeys, omRestrict}
+import types.tc_types.{DriveOutputs(..)}
+import driver.loader.{loadedSourceOf}
+import support.util.{joinNl, anyList, allList, filterList, lenKey}
+import backend.llvm_symbols as LlvmSymbols
+
+-- ── the per-module pass caches ──────────────────────────────────────────────
+-- An analyze under a keyed prelude serves a module's resolve verdict from the
+-- analyze that last computed it, and records on a miss, whichever verb drives it
+-- (the LSP, the playground, `check --json`, `build --json`, `medaka test`, MCP).
+-- The raw-tree diagnostics' entries are served and recorded only by a drive that
+-- records steps (`RecordSteps`: the LSP and the playground).  Each entry carries
+-- the exports the modules after it read, and is served when nothing it read has
+-- changed: the module's own
+-- decls (its path and the exact source the loader parsed), its imports' exports
+-- and constructor declarations through re-export chains, and what the pass reads of
+-- the whole graph (the key's graph part: `resolvePass`, `foldGraphPart`).  A key's
+-- imports are the identities of the modules its decls import, and a module's
+-- identity is new whenever its pass computes it afresh, so a change anywhere in the
+-- import closure reaches the module.  Each pass keeps one entry per module id, the
+-- newest, for the modules of the graph last resolved: a keyed resolve drops the
+-- entries of every other module.  A fold entry holds strings, string lists and maps
+-- of them (`ModuleExports`, `Diag`).  A resolve entry holds the module's
+-- `ResolvedModule`, whose decls are the tree its verdict was given for, desugared
+-- (`desugarModule`) from the key's path and source, so a served module is driven
+-- from the tree resolve read.  Neither is a module interface, so neither is under
+-- the admissibility rule of `types/module_interface.mdk`.
+data PassKey = PassKey {
+  pkGraph : String,
+  pkPath : String,
+  pkSource : String,
+  pkImports : List (Option Int),
+} deriving (Eq)
+
+-- [peValue] is what the pass hands the modules after it: the resolved module, or
+-- the fold's exports.
+public export data PassEntry a = PassEntry {
+  peKey : PassKey,
+  peIdentity : Int,
+  peDiags : List Diag,
+  peValue : a,
+}
+
+-- [pcSerial] is the last identity handed out.
+data PassCaches = PassCaches {
+  pcResolve : OrdMap (PassEntry ResolvedModule),
+  pcFold : OrdMap (PassEntry ModuleExports),
+  pcSerial : Int,
+}
+
+passCacheRef : Ref PassCaches
+passCacheRef = Ref (emptyPassCaches ())
+
+emptyPassCaches : Unit -> PassCaches
+emptyPassCaches _ =
+  PassCaches { pcResolve = omEmpty, pcFold = omEmpty, pcSerial = 0 }
+
+-- One pass's entries in the caches: how to read them, and how to keep one.
+public export data PassSlot a = PassSlot {
+  slotEntries : PassCaches -> OrdMap (PassEntry a),
+  slotKeep : String -> PassEntry a -> PassCaches -> PassCaches,
+}
+
+export
+resolveSlot : PassSlot ResolvedModule
+resolveSlot = PassSlot {
+  slotEntries = c => c.pcResolve,
+  slotKeep = mid entry c => { c | pcResolve = omInsert mid entry c.pcResolve },
+}
+
+export
+foldSlot : PassSlot ModuleExports
+foldSlot = PassSlot {
+  slotEntries = c => c.pcFold,
+  slotKeep = mid entry c => { c | pcFold = omInsert mid entry c.pcFold },
+}
+
+export
+retainPassEntries : List String -> Unit
+retainPassEntries mids =
+  let c = passCacheRef.value
+  passCacheRef := { c |
+    pcResolve = omRestrict mids c.pcResolve,
+    pcFold = omRestrict mids c.pcFold,
+  }
+
+export
+clearProjectPassEntries : Unit -> Unit
+clearProjectPassEntries () = retainPassEntries []
+
+keepPassEntry : PassSlot a -> String -> PassEntry a -> Unit
+keepPassEntry slot mid entry =
+  passCacheRef := slot.slotKeep mid entry passCacheRef.value
+
+-- What [slot]'s pass keeps of the module [mid].
+export
+keptEntry : PassSlot a -> String -> Option (PassEntry a)
+keptEntry slot mid = omLookup mid (slot.slotEntries passCacheRef.value)
+
+-- An identity no earlier call returned.
+freshPassIdentity : Unit -> Int
+freshPassIdentity _ =
+  let c = passCacheRef.value
+  let next = c.pcSerial + 1
+  passCacheRef := { c | pcSerial = next }
+  next
+
+-- [compute] of one module with its identity in [slot]'s pass: served when [graph]
+-- is `Some` and the module's entry was recorded under the same graph part, path,
+-- source and import identities; otherwise computed, and under `Some` recorded with
+-- a fresh identity.
+export
+servedPass : PassSlot a ->
+  Option String ->
+  OrdMap Int ->
+  (String, String, List Decl) ->
+  (Unit -> <e> (List Diag, a)) ->
+  <e> (List Diag, a, Option Int)
+servedPass _ None _ _ compute =
+  let (diags, value) = compute ()
+  (diags, value, None)
+servedPass slot (Some g) ids (mid, path, prog) compute =
+  match loadedSourceOf path
+    None =>
+      let (diags, value) = compute ()
+      (diags, value, Some (freshPassIdentity ()))
+    Some src =>
+      let key = PassKey {
+        pkGraph = g,
+        pkPath = path,
+        pkSource = src,
+        pkImports = map (i => omLookup i ids) (useModuleIds prog),
+      }
+      let hit = do
+        e <- keptEntry slot mid
+        if e.peKey == key then Some e else None
+      match hit
+        Some e => (e.peDiags, e.peValue, Some e.peIdentity)
+        None =>
+          let (diags, value) = compute ()
+          let ident = freshPassIdentity ()
+          keepPassEntry slot mid PassEntry {
+            peKey = key,
+            peIdentity = ident,
+            peDiags = diags,
+            peValue = value,
+          }
+          (diags, value, Some ident)
+
+-- What every module's raw-tree diagnostics read of the whole graph, beside the
+-- chain key [chainFull] (the prelude generation, the entry and the roots the
+-- loader rewrote each module's imports under): the module count (the import-shadow
+-- detector's bound on a re-export chain), the drive's interface-row index, and
+-- the path and source of every module that declares an interface, since the
+-- import-shadow detector takes an interface's method signature from the first
+-- loaded module declaring an interface of that bare name, imported or not.  `None`
+-- when a module declaring an interface has no source record: nothing is served.
+-- [count] is the number of modules and [pool] their desugared decls by id.
+export
+foldGraphPart : String ->
+  DriveOutputs ->
+  List (String, String, List Decl) ->
+  Int ->
+  OrdMap (List Decl) ->
+  Option String
+foldGraphPart chainFull outputs mods count pool =
+  let declarers =
+    filterList
+      ((mid, _, _) =>
+        anyList declaresInterface (optionOr [] (omLookup mid pool)))
+      mods
+  let rows =
+    map
+      ((_, path, _) =>
+        map (src => "\{lenKey path}\{lenKey src}") (loadedSourceOf path))
+      declarers
+  if allList isSome rows then
+    Some
+      (joinNl
+        ([
+            lenKey chainFull,
+            lenKey (intToString count),
+            lenKey (ifaceIndexText outputs.doIfaceExports),
+          ]
+          ++ map (optionOr "") rows))
+  else
+    None
+
+declaresInterface : Decl -> Bool
+declaresInterface (DInterface {}) = True
+declaresInterface (DAttrib _ d) = declaresInterface d
+declaresInterface _ = False
+
+ifaceIndexText : OrdMap (List (String, List String)) -> String
+ifaceIndexText idx =
+  joinNl (map (mid => ifaceRowsText mid (omLookup mid idx)) (omKeys idx))
+
+ifaceRowsText : String -> Option (List (String, List String)) -> String
+ifaceRowsText mid rows =
+  stringConcat
+    (lenKey mid
+      :: map
+        (row => "\{lenKey (fst row)}\{lenKey (joinNl (snd row))}")
+        (optionOr [] rows))

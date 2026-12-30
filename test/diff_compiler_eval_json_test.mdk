@@ -3,7 +3,7 @@
    `test/error_quality_fixtures/eval/*.mdk`.
 
    Each fixture must emit a JSON diagnostic envelope through the SAME
-   `driver.diagnostics.cjAllToJson` serializer `medaka check --json` uses —
+   `driver.diag_json.cjAllToJson` serializer `medaka check --json` uses —
    `{"files":[{"file":...,"diagnostics":[{code,kind,message,range,severity,
    source}]}]}` — byte-identical in shape, just carrying the runtime E-*
    code. `panic` (the noreturn C-abort `runtimePanic` hands the JSON string

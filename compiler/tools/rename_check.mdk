@@ -2,7 +2,7 @@
 -- and the compiler checks, for `medaka mcp` and for the language server, so that an
 -- agent and an editor are given the same edits and the same refusals.
 
-import driver.diagnostics.{diagIsError}
+import driver.diagnostic_value.{diagIsError}
 import frontend.ast.{Loc}
 import list.{lookup}
 import tools.agent_rename.{

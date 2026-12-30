@@ -114,26 +114,15 @@ import driver.loader.{
   loadErrorMessage,
 }
 import driver.diagnostics.{
-  analyzeProjectResolved,
-  ProjectAnalysis(..),
-  ProjectLoad(..),
-  ProjectQuery(..),
-  QueryTrust(..),
-  freshLoad,
-  fileFront,
-  FrontOutput(..),
-  exportsAmong,
-  sourcesMentioning,
-  Diag(..),
-  Places(..),
-  DiagId(..),
-  Severity(..),
-  cjAllToJson,
-  readDiagSrc,
-  missingMainDiag,
-  renderSymbolDefects,
-  internalFrontWalk,
+  analyzeProjectResolved, ProjectAnalysis(..), ProjectLoad(..),
+  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, FrontOutput(..),
+  Diag(..), Places(..), DiagId(..), Severity(..), internalFrontWalk
 }
+import driver.stdlib_exports.{exportsAmong, sourcesMentioning}
+import driver.diag_json.{cjAllToJson}
+import driver.diag_report.{readDiagSrc}
+import driver.symbol_diags.{renderSymbolDefects}
+import driver.main_shape.{missingMainDiag}
 import driver.main_autoprint.{
   executedTrees,
   factsForExecutedTrees,

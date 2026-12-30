@@ -14,11 +14,10 @@ import driver.loader.{
 }
 import tools.probe_transcript.{testPolicyRef}
 import support.ordmap.{OrdMap, omLookup}
-import driver.diagnostics.{
-  loadErrorDiags, ppDiagOrBare, ppDiagCliLines, srcLinesArr, Diag(..),
-  diagIsError, diagIdKind, diagOfResError, hintResErrorPairs,
-  stdlibExportsReader
-}
+import driver.diagnostics.{loadErrorDiags, Diag(..), diagIsError, diagIdKind}
+import driver.stdlib_exports.{hintResErrorPairs, stdlibExportsReader}
+import driver.stage_diags.{diagOfResError}
+import driver.diag_text.{ppDiagOrBare, ppDiagCliLines, srcLinesArr}
 import driver.judge_text.{judgeText}
 import support.util.{joinNl, isNonEmptyL}
 

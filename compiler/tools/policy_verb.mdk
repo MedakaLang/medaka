@@ -34,11 +34,14 @@ import driver.loader.{
 }
 import driver.front_gate.{loadFailureText}
 import driver.diagnostics.{
-  frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), mainEntryError,
-  ppMainEntryError, readFileSafe, ppDiagBuckets, stdlibExportsReader,
-  siblingPairsOf, joinedOrNone, readDiagSrc, renderTripleErrors,
-  residualOrGeneric
+  frontEnd, FrontProgram(..), FrontInput(..), FrontPolicy(..), siblingPairsOf
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.diag_text.{readFileSafe, ppDiagBuckets}
+import driver.diag_report.{
+  joinedOrNone, readDiagSrc, renderTripleErrors, residualOrGeneric
+}
+import driver.main_shape.{mainEntryError, ppMainEntryError}
 import types.publish.{tcCode}
 import types.typecheck.{driveInputsFor}
 import types.tc_types.{DriveInputs(..)}

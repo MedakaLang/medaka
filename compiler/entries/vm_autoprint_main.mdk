@@ -9,7 +9,7 @@ import driver.main_autoprint.{
   valueMainCandidate, executedMainInputs, executedTrees
 }
 import tools.vm_run.{prepareExecutedVm, runPreparedVm, RunProgram(..)}
-import driver.diagnostics.{reportErrorMessages}
+import driver.diag_text.{reportErrorMessages}
 import entries.entry_support.{driveModules, failWith}
 import string.{join}
 

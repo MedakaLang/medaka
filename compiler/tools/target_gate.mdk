@@ -7,10 +7,10 @@
 -- the drive that typechecked the program and folds a refusal into each shape a
 -- caller reports in.
 
-import driver.diagnostics.{
-  CheckDrive(..), CheckJson(..), Diag, diagIsError, pushDiags, readFileSafe,
-  relDiagPath
-}
+import driver.diagnostics.{CheckDrive(..), Diag, diagIsError, pushDiags}
+import driver.diag_text.{readFileSafe}
+import driver.diag_report.{relDiagPath}
+import driver.check_json.{CheckJson(..)}
 import driver.main_autoprint.{entryDeclaresMain, shouldAutoPrintMain}
 import frontend.desugar_cache.{desugaredPrelude}
 import support.path.{dirOf}

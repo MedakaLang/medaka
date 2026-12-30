@@ -1,0 +1,172 @@
+-- compiler/driver/stdlib_exports.mdk — which modules of the standard library export a name
+-- a program left unbound, for the "did you forget to import" hint of its resolve errors.
+
+import frontend.ast.{Decl(..)}
+import frontend.parser.{parseResult}
+import frontend.resolve_repeats.{foldRepeats}
+import frontend.resolve.{
+  ResError(..), withStdlibExports, hintableUnboundNames, exportedValueNames,
+  exportedTypeNames
+}
+import frontend.import_qualifier.{moduleQualifier}
+import list.{last, partition}
+import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
+import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup}
+import driver.loader.{readsStdlib, availableModuleIds, moduleFileOf}
+import support.util.{listLen, filterList, contains}
+import backend.llvm_symbols as LlvmSymbols
+
+-- ── the stdlib import hint ──────────────────────────────────────────────────
+--
+-- An unbound name or an unknown type that a stdlib module exports gets "did
+-- you forget to import …", even when the file imports nothing.  Resolve only knows the
+-- modules a program loads, so the names the rest of the stdlib exports come in
+-- through `exportsFor`, an explicit argument of every analysis below: given the
+-- unbound names, it returns (module id, which of them that module exports).
+-- `hintResErrors` calls it only when resolve reported an unbound name, so a
+-- program that resolves reads no extra module.  The CLI passes
+-- `stdlibExportsReader` over the program's search roots, the playground a reader over
+-- the modules it ships, and a caller with no stdlib to offer `noStdlibExports`.
+export
+hintResErrors : (List String -> <e> List (String, List String)) ->
+  List ResError ->
+  <e> List ResError
+hintResErrors exportsFor errs = foldRepeats (match hintableUnboundNames errs
+  [] => errs
+  names => withStdlibExports (exportsFor names) errs)
+
+export
+noStdlibExports : List String -> List (String, List String)
+noStdlibExports _ = []
+
+-- The stdlib modules that export any of `names` and that an import can reach in a
+-- load over the search [roots], whose last is the stdlib directory.
+export
+stdlibExportsReader : List String ->
+  List String ->
+  <IO> List (String, List String)
+stdlibExportsReader roots names = match last roots
+  None => []
+  Some stdlibDir =>
+    sourcesMentioning stdlibDir (availableModuleIds stdlibDir) names
+      |> flatMap ((mid, src) =>
+        exportsNamed names mid (keptExports "\{stdlibDir}/\{mid}" src))
+      |> filter ((mid, _) => readsStdlib roots mid)
+
+-- What each stdlib file was last found to export, by root and module id, beside
+-- the text that was parsed.  The language server and `medaka mcp` ask for an
+-- import hint at every analysis that reports an unbound name, and parsing the
+-- modules that spell the name is all the answer costs.  An entry answers only
+-- for the text it holds, so a file that changed is parsed again.
+stdlibExportsRef : Ref (OrdMap (String, Option (List String)))
+stdlibExportsRef = Ref omEmpty
+
+keptExports : String -> String -> Option (List String)
+keptExports key src =
+  let parse _ =
+    let exported = moduleExports src
+    stdlibExportsRef := omInsert key (src, exported) !stdlibExportsRef
+    exported
+  match omLookup key !stdlibExportsRef
+    Some (parsed, exported) => if parsed == src then exported else parse ()
+    None => parse ()
+
+-- The source of each module of `ids` under `root` whose text mentions one of
+-- `names`, keyed by module id.  This is how an unbound name's import hint reads
+-- the stdlib, so it runs only after resolve has reported an unbound name: a
+-- program that resolves reads none of these files.  A module exports a name
+-- only if its text spells the name as a word of its own, so a module that does
+-- not is spared the parser; an unreadable file contributes nothing.
+export
+sourcesMentioning : String ->
+  List String ->
+  List String ->
+  <IO> List (String, String)
+sourcesMentioning _ _ [] = []
+sourcesMentioning root ids names =
+  flatMap (sourceMentioning root names (spellsOneOf names)) ids
+
+-- Whether a text spells one of [names].  A search for one name costs far less than a walk
+-- over the text's words, which costs the same for any number of them.
+spellsOneOf : List String -> String -> Bool
+spellsOneOf names =
+  if listLen names < 16 then
+    src => any (n => spellsName n src) names
+  else
+    let (words, others) = partition isWord names
+    let sought = wordSetOf words
+    src => containsAnyWord sought src || any (n => spellsName n src) others
+
+sourceMentioning : String ->
+  List String ->
+  (String -> Bool) ->
+  String ->
+  <IO> List (String, String)
+sourceMentioning root names spelled mid = match moduleFileOf [] [root] mid
+  None => []
+  Some file => match readFile file
+    Ok src => if namesModule names mid || spelled src then [(mid, src)] else []
+    Err _ => []
+
+-- Whether one of [names] is the module [mid]'s id or the qualifier its import binds.
+namesModule : List String -> String -> Bool
+namesModule names mid =
+  contains mid names || contains (moduleQualifier mid) names
+
+-- Whether `src` can hold a declaration of `n`.  The substring search answers
+-- for most modules without reading them twice; a name that is not written as
+-- one identifier (an operator) has no word boundary to look for.
+spellsName : String -> String -> Bool
+spellsName n src =
+  isSome (stringIndexOf n src) && (not (isWord n) || containsWord n src)
+
+isWord : String -> Bool
+isWord n = all isIdentChar (stringToChars n)
+
+-- (module id, which of `names` it exports) for each module source given, with
+-- modules that export none of them, or fail to parse, left out.  A module that
+-- one of `names` names (`namesModule`) is kept with what it exports of them, none
+-- included: an unbound `list` in `list.get`, or `List` in `List.get`, is answered
+-- with the module (`hintFromExports`).
+export
+exportsAmong : List String ->
+  List (String, String) ->
+  List (String, List String)
+exportsAmong names srcs = flatMap (moduleExportsAmong names) srcs
+
+moduleExportsAmong : List String ->
+  (String, String) ->
+  List (String, List String)
+moduleExportsAmong names (mid, src) = exportsNamed names mid (moduleExports src)
+
+-- The value and type names a module's source exports, or `None` when it does
+-- not parse.
+moduleExports : String -> Option (List String)
+moduleExports src = match parseResult src
+  Err _ => None
+  Ok decls => Some (exportedValueNames decls ++ exportedTypeNames decls)
+
+exportsNamed : List String ->
+  String ->
+  Option (List String) ->
+  List (String, List String)
+exportsNamed _ _ None = []
+exportsNamed names mid (Some exported) =
+  match filterList (n => contains n names) exported
+    [] => if namesModule names mid then [(mid, [])] else []
+    found => [(mid, found)]
+
+-- `hintResErrors` over the per-file resolve errors of a module graph, with one
+-- `exportsFor` call for the names unbound anywhere in it.
+export
+hintResErrorPairs : (List String -> <e> List (String, List String)) ->
+  List (String, List ResError) ->
+  <e> List (String, List ResError)
+hintResErrorPairs exportsFor pairs =
+  match hintableUnboundNames (flatMap snd pairs)
+    [] => map ((file, errs) => (file, foldRepeats errs)) pairs
+    names =>
+      let exports = exportsFor names
+      map
+        ((file, errs) => (file, foldRepeats (withStdlibExports exports errs)))
+        pairs

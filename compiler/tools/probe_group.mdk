@@ -45,7 +45,7 @@ import driver.build_cmd.{
   probeBuildPaths,
   scratchProbeManifest,
 }
-import driver.diagnostics.{standInText}
+import driver.emit_child.{standInText}
 import driver.loader.{targetEntryRoots}
 import tools.probe_backend.{ProbeBackend(..), buildProbe, probeLabel}
 import tools.probe_transcript.{

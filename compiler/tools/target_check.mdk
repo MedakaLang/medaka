@@ -74,16 +74,11 @@ import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 import support.symbol_encoding.{encodePair}
 import tools.check_policy.{TargetInputs(..), declaredText, effectRoute}
 import types.tc_types.{DriveOutputs(..)}
-import driver.diagnostics.{
-  Diag(..),
-  Severity(..),
-  mkDiag,
-  cjFoldIntoFile,
-  ppDiagCliLines,
-  ppDiagCliOfFile,
-  readFileSafe,
-  srcLinesArr,
+import driver.diagnostic_value.{Diag(..), Severity(..), mkDiag}
+import driver.diag_text.{
+  ppDiagCliLines, ppDiagCliOfFile, readFileSafe, srcLinesArr
 }
+import driver.diag_json.{cjFoldIntoFile}
 import support.util.{
   isNonEmptyL,
   lookupAssoc,

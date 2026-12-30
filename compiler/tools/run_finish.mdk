@@ -14,11 +14,11 @@ import types.effect_domain.{Param}
 import types.capability_manifest.{EntryKey}
 import types.program_facts.{factsOfChecked, withSibling}
 import types.publish.{TcReport(..)}
-import driver.diagnostics.{
-  FrontOutput(..), Diag, Severity(..), readFileSafe, mainEntryError,
-  ppMainEntryError, renderTripleWarnings, flushRunEnvelope,
-  peekRunEnvelopeFields, mkDiag
-}
+import driver.diagnostics.{FrontOutput(..), Diag, Severity(..), mkDiag}
+import driver.diag_text.{readFileSafe}
+import driver.run_envelope.{flushRunEnvelope, peekRunEnvelopeFields}
+import driver.diag_report.{renderTripleWarnings}
+import driver.main_shape.{mainEntryError, ppMainEntryError}
 import support.diag_codes.{DiagCode(..)}
 import support.stage_count.{stageReport}
 import frontend.ast.{Decl, SiblingPair}

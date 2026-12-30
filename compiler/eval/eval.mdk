@@ -149,15 +149,9 @@ import types.private_mangle.{mangleCtorCollisions, displayCtorName}
 -- Reused JSON diagnostic shaping for `medaka run --json`. diagnostics.mdk sits
 -- above frontend/types in the pipeline and does not import eval.mdk (no
 -- cycle) — verified by grep before adding this import.
-import driver.diagnostics.{
-  Diag(..),
-  Places(..),
-  DiagId(..),
-  Severity(..),
-  cjAllToJsonWith,
-  flushRunEnvelope,
-  runEnvelopeFields,
-}
+import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diag_json.{cjAllToJsonWith}
+import driver.run_envelope.{flushRunEnvelope, runEnvelopeFields}
 
 -- ── values & environment (mutually recursive) ─────────────────────────────
 -- B2 (RUN-EFFECTS): `Value` is EFFECT-POLYMORPHIC — `e` is the row its stored

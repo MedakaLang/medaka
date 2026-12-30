@@ -9,7 +9,7 @@ import support.path.{joinPath}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import string.{trimAscii}
 import args.{parse, flag}
-import driver.diagnostics.{pendingStaleNotice}
+import driver.run_envelope.{pendingStaleNotice}
 import tools.test_options.{testArgSpec}
 
 -- ── staleness guard (issue #89) ─────────────────────────────────────────────

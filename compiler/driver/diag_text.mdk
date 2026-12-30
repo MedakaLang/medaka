@@ -1,0 +1,328 @@
+-- compiler/driver/diag_text.mdk — a diagnostic as the command line prints it: the header
+-- line, the source line with its caret, and the help.
+
+import driver.stage_diags.{diagOfTypeError}
+import driver.diagnostic_value.{
+  Severity(..), Diag(..), DiagId(..), messageText, shownDiag
+}
+import array.{sliceClamped}
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{Decl(..), Loc(..)}
+import support.display_text.{displaySource, displayText}
+import types.publish.{TcReport(..)}
+import types.typecheck.{TcDiag(..)}
+import driver.loader.{loadedSourceOf, stdinEntry}
+import support.util.{joinNl, lookupAssoc, startsWith}
+import backend.llvm_symbols as LlvmSymbols
+
+export
+ppSeverity : Severity -> String
+ppSeverity SevError = "error"
+ppSeverity SevWarning = "warning"
+
+-- Render a diagnostic as "severity: message", without its loc.
+export
+ppDiag : Diag -> String
+ppDiag (d@(Diag sev _ _ _ _ _ _)) =
+  "\{ppSeverity sev}: \{displayText (messageText d)}"
+
+-- Plain-text CLI renderer (Stage-A positioned output, Stage-C carat block).
+-- line is 1-based; col is 0-based.
+-- With a loc the source line and a caret follow:
+--
+--     file:line:col: message
+--       |
+--     N | <source line>
+--       | <col spaces>^
+--
+-- None loc → loc-free "severity: message" (resolve errors with no node span,
+-- whole-doc range).  `src` is the target file's source text (to echo the
+-- offending line); when the source line can't be read the carat block is
+-- omitted (mirrors the oracle's `None -> ()` arm), leaving just the header.
+export
+ppDiagCli : String -> Diag -> String
+ppDiagCli file diag = ppDiagCliSrc "" file diag
+
+-- Stage-C: carat-aware renderer.  `src` carries the file's source text.
+-- #1500: the header now leads with "<severity>: " so a human reading stderr
+-- (or an agent grepping it as text, not `--json`) can tell a fatal error from
+-- an advisory warning without tracking the exit code.
+export
+ppDiagCliSrc : String -> String -> Diag -> String
+ppDiagCliSrc src file diag = ppDiagCliLines (srcLinesArr src) file diag
+
+-- #2044: the same renderer, taking the file's lines ALREADY SPLIT.  Rendering
+-- one file's N diagnostics through `ppDiagCliSrc` re-walked the whole source
+-- from byte 0 (a fresh `stringToChars src`) once per diagnostic — Θ(N·|src|),
+-- quadratic for a file whose size scales with its diagnostic count.  Callers
+-- that map a renderer over one file's diagnostics hoist `srcLinesArr` OUT of
+-- the map and call this; `ppDiagCliSrc` stays as the thin single-diagnostic
+-- wrapper.  Output is byte-identical by construction — this IS the old body,
+-- with `nthLine src sl` replaced by an index into the pre-split array.
+--
+-- THIS is the one place a human-channel path becomes display text,
+-- so `displayPath` is applied HERE and nowhere else.  Normalising at the four
+-- individual multi-module call sites (as F2b first did) fixed only the arms that
+-- happened to be listed: `medaka check main.mdk` agreed afterwards, but `medaka
+-- check ./main.mdk` then diverged the OTHER way — the module-graph arm stripped
+-- the prefix while the single-file arm, which echoes `target` exactly as typed,
+-- kept it.  One renderer, one normalisation, and no call site can be missed.
+export
+ppDiagCliLines : SrcLines -> String -> Diag -> String
+ppDiagCliLines srcLines file diag = ppShownDiag srcLines file (shownDiag diag)
+
+ppShownDiag : SrcLines -> String -> Diag -> String
+ppShownDiag srcLines file (d@(Diag sev _ _ (Some (Loc _ sl sc _ _)) help _ _)) =
+  let header =
+    "\{ppSeverity sev}: \{displayPath file}:\{intToString sl}:\{intToString sc}: \{messageText d}"
+  match nthLineChars srcLines sl
+    None => header ++ helpLine help
+    Some line =>
+      let (shown, caret) = echoWindow line sc
+      "\{header}\n  |\n\{intToString sl} | \{shown}\n  | \{spaces caret}^\{helpLine help}"
+-- An unlocated diagnostic keeps `<unknown location>` in the POSITION
+-- a `file:L:C:` would occupy, but takes the severity prefix like every other
+-- human diagnostic — so `grep -E '^(error|warning):'` over stderr finds ALL of
+-- them, not just the located ones.  This does NOT invent a location: a resolve
+-- duplicate-definition error genuinely has none (`resolve.dupErr` hard-codes
+-- `None` because `dataRecordNames`/`ctorNames` return bare `List String` and the
+-- `Decl` carries no `Loc` at all), and `--json` still reports `"range":null`.
+ppShownDiag _ _ (d@(Diag sev _ _ None help _ _)) =
+  "\{ppSeverity sev}: <unknown location>: \{messageText d}\{helpLine help}"
+
+-- The part of a source line to echo with the caret under column [col], and the
+-- caret's column in it: the whole line, or for a very long one the text around
+-- the caret, `...` standing for what is left out on either side.  A character
+-- echoed as its escape moves the caret with the text after it.
+echoWindow : Array Char -> Int -> (String, Int)
+echoWindow line col
+  | len <= echoLimit =
+    (displaySource (part 0 len), stringLength (displaySource (part 0 col)))
+  | otherwise =
+    let from = max 0 (min (col - echoWidth / 2) (len - echoWidth))
+    let to = from + echoWidth
+    let before = if from > 0 then "..." else ""
+    let after = if to < len then "..." else ""
+    (
+      "\{before}\{displaySource (part from to)}\{after}",
+      stringLength (displaySource (part from (max from col)))
+        + stringLength before,
+    )
+  where
+    len = arrayLength line
+    part from to = stringFromChars (sliceClamped from to line)
+
+-- The longest line echoed whole, and the length echoed of a longer one.
+echoLimit : Int
+echoLimit = 200
+
+echoWidth : Int
+echoWidth = 160
+
+-- A diagnostic with no position that is about `file` as a whole, for a caller
+-- that knows which file that is: the file stands where the position would.
+export
+ppDiagCliOfFile : String -> Diag -> String
+ppDiagCliOfFile file diag = match shownDiag diag
+  d@(Diag sev _ _ _ help _ _) =>
+    "\{ppSeverity sev}: \{displayPath file}: \{messageText d}\{helpLine help}"
+
+-- The structured `help` as a trailing line of the plain output, as `--json`
+-- carries it in its `help` field; absent when the diagnostic has none.
+helpLine : Option String -> String
+helpLine None = ""
+helpLine (Some h) = "\n  help: \{h}"
+
+-- #2544 (M4): render the residual an elaboration returned — the `run`/`build`
+-- verbs and the emit driver's #2089 gate print these where they would otherwise print a
+-- deflection or nothing.  Same face `check` renders through (`ppDiagCliLines`).  A
+-- `Loc` carries no file on the elaborate path, so each entry arrives tagged with its
+-- MODULE id and `pathMap` (the loader's modId → path map) names the file; a module
+-- the map does not know (the emit driver has no paths) renders under its id with no
+-- source snippet, and a diagnostic with no location renders as the `<unknown
+-- location>` line that renderer already has.
+export
+renderTcDiags : List (String, String) ->
+  List (String, TcDiag) ->
+  <IO> List String
+renderTcDiags pathMap ds = renderTcDiagsGo pathMap ds []
+
+renderTcDiagsGo : List (String, String) ->
+  List (String, TcDiag) ->
+  List (String, SrcLines) ->
+  <IO> List String
+renderTcDiagsGo _ [] _ = []
+renderTcDiagsGo pathMap ((mid, d) :: rest) cache = match lookupAssoc mid pathMap
+  Some file =>
+    let (lines, cache2) = srcLinesCached file cache
+    ppDiagCliLines lines file (diagOfTypeError d)
+      :: renderTcDiagsGo pathMap rest cache2
+  -- no path for this module id (the prelude, or a caller that passed no map):
+  -- the id stands in for the file, marked so it is not read as one
+  None =>
+    ppDiagCliLines noSrcLines "(module \{mid})" (diagOfTypeError d)
+      :: renderTcDiagsGo pathMap rest cache
+
+-- one read per file, however many diagnostics land in it
+srcLinesCached : String ->
+  List (String, SrcLines) ->
+  <IO> (SrcLines, List (String, SrcLines))
+srcLinesCached file cache = match lookupAssoc file cache
+  Some ls => (ls, cache)
+  None =>
+    let ls = srcLinesArr (readFileSafe file)
+    (ls, (file, ls) :: cache)
+
+-- ── ONE FACE for the module-graph resolve channel ────────────────
+--
+-- `frontend.resolve` must not render its own multi-module human output by hand
+-- (a bare `file:L:C: msg`, no `error: ` prefix, no
+-- caret — that makes the SAME resolve error print one way single-file and another
+-- way through an import.  Every located resolve error lands here and goes
+-- through `ppDiagCliLines`, the renderer the single-file arm has always used.
+--
+-- Rendering could not stay in `resolve.mdk`: a caret block needs the module's
+-- SOURCE TEXT, resolve is pure, and the loader drops module source after
+-- parsing.  This module already imports `frontend.resolve` (the dependency only
+-- runs one way), so the render boundary is the right place to acquire it.
+--
+-- ⚠️ THE SOURCE READ IS GUARDED BY THE EMPTY-ERROR ARM ON PURPOSE.  Every module
+-- in the graph appears in `pairs`, errors or not; without the `[]` arm a clean
+-- multi-module `check` would `readFile` the whole graph on the success path, for
+-- output nobody ever prints.  `srcLinesArr` is hoisted out of the per-error
+-- `map` for the #2044 reason: one file's N errors split its source ONCE.
+--
+-- `readFileSafe` degrades to `""`, which `ppDiagCliLines` already renders as
+-- header-only (no caret) — the same graceful arm it takes for an out-of-range
+-- line, not a new failure mode.
+-- Each file's diagnostics rendered located against that file as it is on disk,
+-- the files in bucket order; a file with none is not read.
+export
+ppDiagBuckets : List (String, List Diag) -> <IO> String
+ppDiagBuckets buckets = joinNl (ppDiagBucketLines buckets)
+
+ppDiagBucketLines : List (String, List Diag) -> <IO> List String
+ppDiagBucketLines [] = []
+ppDiagBucketLines ((_, []) :: rest) = ppDiagBucketLines rest
+ppDiagBucketLines ((file, diags) :: rest) =
+  let srcLines = srcLinesArr (readFileSafe file)
+  map (ppDiagCliLines srcLines file) diags ++ ppDiagBucketLines rest
+
+-- One file, two spellings, in one tool.  The loader records a module it found
+-- under the search root `"."` as `./<file>`, while the single-file arm echoes
+-- the target as typed, so one file could be named two ways in one run.  The
+-- `./` is stripped here, at the render boundary, and from both arms: a user who
+-- types `./main.mdk` gets that spelling back from the single-file arm, so
+-- stripping only the module-graph arm would move the divergence, not remove
+-- it.  Called from `ppDiagCliLines` and `ppMainEntryError`.
+--
+-- Not in the loader: the path it records is the one it reads.
+--
+-- Residual: `--json` still emits `"file":"./main.mdk"` (its paths come straight
+-- off the loader's own list, not through any renderer), as does eval's
+-- runtime-panic attribution (MedakaLang/medaka#2400).
+export
+displayPath : String -> String
+displayPath path
+  | startsWith "./" path = displayText (stringSlice 2 (stringLength path) path)
+  | otherwise = displayText path
+
+-- `spaces n` = a string of n space characters (the oracle's `String.make col ' '`).
+-- One allocation, not n of them (the old `" " ++ spaces (n-1)` was O(col²) per
+-- rendered diagnostic — #2044's second rider).
+spaces : Int -> String
+spaces n
+  | n <= 0 = ""
+  | otherwise = stringFromChars (arrayMake n ' ')
+
+-- A source text's lines, split on `\n` only (a `\r` stays on its line): the
+-- text and the byte offset where each line starts.  A line is cut out of the
+-- text only when a diagnostic asks for it, so indexing a file costs one byte
+-- scan, however few of its lines are shown.
+--
+-- Line/index contract, preserved EXACTLY from the retired `nthLine`: lines are
+-- 1-based, and the trailing fragment after the last `\n` always counts as a
+-- line (so `""` has one line, `"a\n"` has two: "a" and ""), which is what makes
+-- `ppDiagCli`'s empty-`src` path render as it always did.
+--
+-- The last line cut out is kept by its characters: a file's diagnostics come in the
+-- order of their lines, and one very long line can hold thousands.
+export data SrcLines = SrcLines String (Array Int) (Ref (Int, Array Char))
+
+export
+srcLinesArr : String -> SrcLines
+srcLinesArr src =
+  let bytes = byteBlockFromString src
+  SrcLines
+    src
+    (arrayFromList (0 :: lineStartsFrom bytes (byteBlockLength bytes) 0))
+    (Ref (0, arrayFromList []))
+
+-- No lines at all: every line number is out of range.
+export
+noSrcLines : SrcLines
+noSrcLines = SrcLines "" (arrayFromList []) (Ref (0, arrayFromList []))
+
+-- The offsets just past each `\n` byte at or after `i`.  A `\n` byte is never
+-- part of a multi-byte character, so each offset is a character boundary.
+lineStartsFrom : ByteBlock -> Int -> Int -> List Int
+lineStartsFrom bytes n i0 = go i0
+  where
+    go i
+      | i >= n = []
+      | byteBlockGetUnsafe i bytes == 10 = i + 1 :: go (i + 1)
+      | otherwise = go (i + 1)
+
+-- 1-based Nth line, or None if out of range.
+nthLineChars : SrcLines -> Int -> Option (Array Char)
+nthLineChars (SrcLines src starts kept) n
+  | n < 1 || n > arrayLength starts = None
+  | fst !kept == n = Some (snd !kept)
+  | otherwise =
+    let end =
+      if n < arrayLength starts then
+        arrayGetUnsafe n starts - 1
+      else
+        stringByteLength src
+    let line =
+      stringToChars (stringSliceBytes (arrayGetUnsafe (n - 1) starts) end src)
+    kept := (n, line)
+    Some line
+
+-- A load fault with no location prints as its message alone, as `medaka check`
+-- prints it; every other diagnostic takes [render]'s located envelope.
+export
+ppDiagOrBare : (Diag -> String) -> Diag -> String
+ppDiagOrBare _ (Diag _ (Coded RModuleLoad) msg None _ _ _) = msg
+ppDiagOrBare _ (Diag _ (Coded RPackageManifest) msg None _ _ _) = msg
+ppDiagOrBare _ (Diag _ (Coded RTestModuleImport) msg None _ _ _) = msg
+ppDiagOrBare render d = render d
+-- The errors [ds] of one file as the command line prints them.
+export
+ppDiagsOrBare : String -> String -> List Diag -> String
+ppDiagsOrBare src file ds =
+  joinNl (map (ppDiagOrBare (ppDiagCliLines (srcLinesArr src) file)) ds)
+-- readFile that yields "" on error (any real read failure surfaces as a diag).
+-- Shared with medaka_cli's driver code (which imports it) so the two don't
+-- diverge — the one canonical "read a target, tolerate a missing file" helper.
+-- The stdin entry has no file: its text is the one the loader parsed.
+export
+readFileSafe : String -> <IO> String
+readFileSafe path =
+  match if path == stdinEntry then loadedSourceOf path else None
+    Some src => src
+    None => resultOr "" (readFile path)
+
+-- A type error as one text for a verb that prints no caret block: the message,
+-- then its help on a `help:` line of its own, as `ppDiagCliLines` puts it.
+export
+tcDiagText : TcDiag -> String
+tcDiagText d =
+  let (Diag _ _ _ _ help _ _) = diagOfTypeError d
+  "\{messageText (diagOfTypeError d)}\{helpLine help}"
+
+-- The text of every type error in [report], module by module.
+export
+reportErrorMessages : TcReport -> List String
+reportErrorMessages report =
+  flatMap ((_, (_, errors, _)) => map tcDiagText errors) report.trDiagnostics

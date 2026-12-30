@@ -88,17 +88,10 @@ import driver.front_gate.{
   noGateAssignments,
   readDiagJson,
 }
-import driver.diagnostics.{
-  Diag,
-  Severity(..),
-  emitDiagExitCode,
-  siblingTargetEnv,
-  siblingStandInsEnv,
-  standInRows,
-  mkDiag,
-  parseErrDiag,
-  ppDiag,
-  ppDiagCliSrc,
+import driver.diagnostics.{Diag, Severity(..), mkDiag, parseErrDiag}
+import driver.diag_text.{ppDiag, ppDiagCliSrc}
+import driver.emit_child.{
+  emitDiagExitCode, siblingTargetEnv, siblingStandInsEnv, standInRows
 }
 
 -- What a build reports back.  `status` is the one human line the CLI prints

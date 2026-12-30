@@ -617,7 +617,7 @@ inlang-frontend-native-tests:
 ## The cost of a check grows with the number of alike declarations; native, since it
 ## reads `allocBytes`.
 inlang-driver-native-tests:
-	./medaka test --native compiler/driver/diagnostics_test.mdk compiler/driver/profile_select_test.mdk compiler/driver/check_growth_test.mdk
+	./medaka test --native compiler/driver/diagnostics_test.mdk compiler/driver/profile_select_test.mdk compiler/driver/check_growth_test.mdk compiler/driver/stdlib_exports_test.mdk compiler/driver/stage_diags_test.mdk
 
 ## compiler/frontend/resolve.mdk carries its own `test "…"` block
 ## (the did-you-mean pool memo's once-per-Env discipline, #2800): the

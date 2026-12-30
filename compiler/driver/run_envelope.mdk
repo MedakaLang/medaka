@@ -1,0 +1,76 @@
+-- compiler/driver/run_envelope.mdk — what a run under `--json` owes its envelope besides
+-- diagnostics: the notices staged before the program started, and the one writer of it.
+
+import json.{Json(..)}
+import driver.diag_json.{cjAllToJsonWith}
+import driver.diagnostic_value.{Diag(..)}
+import frontend.ast.{Decl(..)}
+import support.timer.{takePerfSink, peekPerfSink}
+import backend.llvm_symbols as LlvmSymbols
+
+-- ── run --json envelope notices ─────────────────────────────────────────────
+-- The run command and the evaluator's panic and exit paths share these
+-- notices so any of them can flush the JSON envelope. Only `run --json`
+-- stages notices.
+
+-- The `[B-STALENESS]` verdict, deferred so it lands INSIDE the envelope instead
+-- of ahead of it as prose.  `None` = fresh binary (or not `run --json`).
+export
+pendingStaleNotice : Ref (Option String)
+pendingStaleNotice = Ref None
+
+-- The stale lines `run` prints for the prelude's shipped files (`core.mdke`,
+-- `core.mdkd`), deferred the same way: each is the envelope field it lands in
+-- and the line, in the order they were staged.
+export
+pendingPreludeNotices : Ref (List (String, String))
+pendingPreludeNotices = Ref []
+
+-- Extra top-level members a verb stages for its own aborted-run envelope
+-- (`medaka test --json` stages "seed"); appended after the notices above.
+export
+pendingEnvelopeExtras : Ref (List (String, Json))
+pendingEnvelopeExtras = Ref []
+
+-- The extra top-level envelope fields the deferred notices amount to: the
+-- staleness verdicts staged above, plus whatever `MEDAKA_PERF=1` buffered into
+-- `support.timer`'s sink (verbatim `[perf]` lines — the identical strings the
+-- consumer would have seen on stderr, just inside the document).  Empty when
+-- neither fired ⇒ the envelope is byte-identical to today's.
+export
+runEnvelopeFields : Unit -> <e> List (String, Json)
+runEnvelopeFields _ = envelopeFieldsFor (takePerfSink ())
+
+export
+peekRunEnvelopeFields : Unit -> <e> List (String, Json)
+peekRunEnvelopeFields _ = envelopeFieldsFor (peekPerfSink ())
+
+envelopeFieldsFor : List String -> <e> List (String, Json)
+envelopeFieldsFor lines =
+  let perfF = match lines
+    [] => []
+    ls => [("perf", JArray (arrayFromList (map (l => JString l) ls)))]
+  staleNoticeFields () ++ perfF ++ !pendingEnvelopeExtras
+
+-- `runEnvelopeFields` without the `perf` member, for an envelope rendered ahead
+-- of an abort that may never happen: reading the perf sink drains it, and the
+-- lines it holds belong to whichever channel reports the run that follows.
+export
+abortEnvelopeFields : Unit -> <e> List (String, Json)
+abortEnvelopeFields _ = staleNoticeFields () ++ !pendingEnvelopeExtras
+
+staleNoticeFields : Unit -> <e> List (String, Json)
+staleNoticeFields _ =
+  let staleF = match !pendingStaleNotice
+    None => []
+    Some msg => [("staleBinary", JString msg)]
+  staleF ++ map ((field, msg) => (field, JString msg)) !pendingPreludeNotices
+
+-- Emit the ONE `run --json` envelope on stderr — or nothing at all when there
+-- is nothing to say (no diagnostics AND no notices), which keeps a clean run on
+-- a fresh binary byte-identical to before this convention landed.
+export
+flushRunEnvelope : List (String, String, List Diag) -> <Stderr | e> Unit
+flushRunEnvelope triples = match (triples, runEnvelopeFields ())
+  ([], []) => ()
+  (ts, extra) => ePutStrLn (cjAllToJsonWith extra ts)

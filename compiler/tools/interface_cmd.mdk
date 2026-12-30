@@ -36,12 +36,14 @@ import driver.interface_files.{
 }
 import driver.diagnostic_value.{Diag}
 import driver.diagnostics.{
-  stdlibExportsReader, analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery,
-  ppDiagCliSrc, diagIsError, chainKeyOf, desugaredModPairs, graphIdOf,
-  GraphId(..), frontEnd, FrontDriveIn(..), FrontInput(..), FrontOutput(..),
-  FrontPolicy(..), FrontProgram(..), ChainSteps(..), preludeDriveInputs,
-  siblingPairsOf, rawPassRows
+  analyzeFrom, analyzeProjectKeyed, freshLoad, openQuery, diagIsError,
+  chainKeyOf, desugaredModPairs, graphIdOf, GraphId(..), frontEnd,
+  FrontDriveIn(..), FrontInput(..), FrontOutput(..), FrontPolicy(..),
+  FrontProgram(..), ChainSteps(..), preludeDriveInputs, siblingPairsOf,
+  rawPassRows
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.diag_text.{ppDiagCliSrc}
 import driver.loader.{
   isPreludeFile, loadProgramFilesLocatedNotesE, stdlibOwnership, projectTrust,
   dropPathTriple

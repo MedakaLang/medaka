@@ -17,7 +17,7 @@ import driver.loader.{
   readKeptTarget, typedFile, targetSearchRoots, findProjectRoot
 }
 import driver.front_gate.{entryParseErrorText}
-import driver.diagnostics.{pendingEnvelopeExtras}
+import driver.run_envelope.{pendingEnvelopeExtras}
 import json.{Json(..), render}
 import eval.eval.{runJsonMode}
 import tools.test_cmd.{runTestGradedReport, runTestOne}

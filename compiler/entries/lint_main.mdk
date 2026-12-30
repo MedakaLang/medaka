@@ -26,7 +26,7 @@ import string.{contains, join, lines, stripPrefix}
 import tools.lint.{
   lintToLines, buildStdlibIndexResult, splitLintNames, StdlibIndexError(..)
 }
-import driver.diagnostics.{ppDiagCliSrc}
+import driver.diag_text.{ppDiagCliSrc}
 import support.stage_count.{stageExit}
 
 export

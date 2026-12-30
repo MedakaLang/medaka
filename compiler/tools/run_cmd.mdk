@@ -61,14 +61,21 @@ import driver.loader.{
 import driver.front_gate.{loadFailureDiags, loadFailureText}
 import driver.judge_text.{judgeText}
 import driver.diagnostics.{
-  stdlibExportsReader, preludeDriveInputs, frontEnd, frontNamedProgram,
-  FrontInput(..), FrontPolicy(..), FrontOutput(..), noStoredModules,
-  ppDiagCliLines, ppDiagBuckets, diagOfTypeError, srcLinesArr, Diag(..),
-  Severity(..), flushRunEnvelope, readDiagSrc, mkDiag, emitOverrideNotes,
-  siblingPairsOf, siblingPairsAt, readFileSafe, diagIsError, diagIsWarn,
-  residualOrGeneric, mainEntryError, relDiagTriple, sourceReadDiag,
-  withModulesHelp
+  preludeDriveInputs, frontEnd, frontNamedProgram, FrontInput(..),
+  FrontPolicy(..), FrontOutput(..), noStoredModules, Diag(..), Severity(..),
+  mkDiag, emitOverrideNotes, siblingPairsOf, diagIsError, diagIsWarn,
+  sourceReadDiag
 }
+import driver.stdlib_exports.{stdlibExportsReader}
+import driver.stage_diags.{diagOfTypeError}
+import driver.diag_text.{
+  ppDiagCliLines, ppDiagBuckets, srcLinesArr, readFileSafe
+}
+import driver.run_envelope.{flushRunEnvelope}
+import driver.diag_report.{readDiagSrc, residualOrGeneric, relDiagTriple}
+import driver.main_shape.{mainEntryError}
+import driver.emit_child.{siblingPairsAt}
+import driver.check_json.{withModulesHelp}
 import types.publish.{TcReport(..)}
 import types.typecheck.{TcDiag}
 import types.tc_types.{DriveInputs(..)}

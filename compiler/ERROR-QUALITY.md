@@ -518,14 +518,14 @@ These need a human call before implementation; do not decide unilaterally.
 
 2. ~~**`help:` line format.**~~ **DECIDED + SHIPPED** — a diagnostic's `help` is both
    the JSON `help` field and one `  help: <text>` line after the caret block in
-   the plain output (`ppDiagCliLines`, `compiler/driver/diagnostics.mdk`); a
+   the plain output (`ppDiagCliLines`, `compiler/driver/diag_text.mdk`); a
    diagnostic without `help` renders unchanged. The message does not repeat the
    help: a hint is written once, as the `help`. The LSP, whose editors show only
    `message`, appends it there as `\nhelp: <text>` (`fields`,
    `compiler/tools/lsp_diagnostics.mdk`) and keeps the `help` key as well.
 
 3. ~~**Machine `fix` scope.**~~ **DECIDED + SHIPPED** — yes, structured `fix` objects
-   (range + replacement) are emitted; `cjDiagnostic` (`compiler/driver/diagnostics.mdk:769`)
+   (range + replacement) are emitted; `cjDiagnostic` (`compiler/driver/diag_json.mdk`)
    carries a `fix` field, matching AGENTS.md's live description of `medaka check --json`.
 
 4. **Suggestion machinery cost.** Nearest-name suggestions need an

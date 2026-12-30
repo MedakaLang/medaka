@@ -6,8 +6,9 @@ import driver.diagnostics.{
   ChainSteps(..), CheckDump, Diag, FrontInput(..), FrontOutput(..),
   FrontPolicy(..), FrontProgram(..), StoredModules(..), checkFrontDrive,
   checkFrontDriveWith, diagIsError, errorsOfRows, frontEnd, frontProgramOf,
-  noStoredModules, rawPassRows, stdlibExportsReader
+  noStoredModules, rawPassRows
 }
+import driver.stdlib_exports.{stdlibExportsReader}
 import driver.interface_files.{
   PartLoad(..), PreludeInputs, headedAmong, headsBefore, partialPaths,
   servedFromHeads, servedHeadsUnlessProfile

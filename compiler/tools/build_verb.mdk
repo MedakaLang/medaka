@@ -31,9 +31,8 @@ import args.{
 }
 import driver.loader.{readOnceFault, readTargetE, typedFile}
 import driver.front_gate.{GateAsk(..), envelopeWithNotes}
-import driver.diagnostics.{
-  Diag(..), Places(..), DiagId(..), Severity(..), cjAllToJson
-}
+import driver.diagnostic_value.{Diag(..), Places(..), DiagId(..), Severity(..)}
+import driver.diag_json.{cjAllToJson}
 import json.{Json(..), jObject, render, parse as parseJson}
 
 -- ── build ─────────────────────────────────────────────────────────────────
