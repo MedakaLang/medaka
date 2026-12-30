@@ -7,7 +7,7 @@
 -- are `i31` immediates, and the rest are structs and arrays.  A function's body is a
 -- flat list of instructions that leaves its result on the stack.
 
-import backend.package_identity.{IdentityPlan(..), packSite}
+import backend.package_identity.{IdentityPlan(..)}
 import frontend.route.{
   RouteMemo, noteRoute, routeAnswer, routeMemo, routeOnce, sharedRoutes
 }
@@ -46,8 +46,8 @@ import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
   CHead(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..), CallMode(..),
-  FailSite(..), MethodEvidence(..), ifaceWordOfKey, instanceWord, intNumKey,
-  intNumTestName, isRuntimeBoundHead, siteSentinelName
+  MethodEvidence(..), ifaceWordOfKey, instanceWord, intNumKey, intNumTestName,
+  isRuntimeBoundHead, siteSentinelName
 }
 import list.{chunks, drop, get, indexed, partition, range, replicate}
 import map.{values}
@@ -61,7 +61,7 @@ import backend.core_validate.{
 }
 import support.ordmap.{
   OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert,
-  omLookup, omSize
+  omLookup
 }
 import support.util.{
   allList, anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith,
@@ -78,10 +78,7 @@ import backend.emit_support.{
   isExactCall, isFallthroughSentinel, isTailCall, labelFallthrough,
   moduleInitBinds, rngBound, siteLiteralLoc
 }
-import backend.wasm_symbols.{
-  SymbolDefect, WasmShape(..), WasmSymbol(..), checkRef, defineSymbol, elemNames
-}
-import support.symbol_origin.{SymbolOrigin(..)}
+import backend.wasm_symbols.{SymbolDefect, WasmShape(..), checkRef, elemNames}
 import backend.wasm_text_coverage.{
   CoveragePolicy(..), checkCheckedFragment, finishCheckedText, isCheckedCall
 }
@@ -154,6 +151,11 @@ import backend.wasm_emit_locals.{
 import backend.wasm_emit_literals.{
   emitDataSegs, emitLitI32, emitLitRef, floatLitOperands, strBytesW,
   stringGlobalLines, stringInitLines
+}
+import backend.wasm_emit_traps.{
+  emitDivZeroGuard, identityW, siteLocInstrs, sitePackedW, trapMsgRuntimeOf,
+  trapOperands, trapOriginW, trapWordInstr, wasmFailTrap, wasmNonexhTrap,
+  wasmTrap, wasmTrapBytes, wasmTrapNum
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -341,10 +343,6 @@ jsffiWrapperW prog imp =
 -- The low 63 bits of the i64 on the stack, bit 62 the sign: the `Int` it is.
 lowIntBitsW : List String
 lowIntBitsW = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
-
--- the uses of code emitted outside any binding: coded traps and their helpers
-trapOriginW : SymbolOrigin
-trapOriginW = SymbolOrigin "coded trap" "" 0 0
 
 -- the SplitMix64 state global `rngStateGlobalLines` declares
 rngStateW : String
@@ -3097,40 +3095,6 @@ valueArithName "/" = "div"
 valueArithName "%" = "mod"
 valueArithName op = panic ("wasm A0: not a value-arith op '" ++ op ++ "'")
 
--- ── located traps ────────────────────────────────────────────────────────────
--- A located trap writes `<file>:<line>:<col>: ` ahead of its line, from one packed
--- i64 `(file + 1) << 44 | line << 20 | col` (the word the native backend packs),
--- where `file` numbers the plan's ordered site files.  0 means
--- no location: the trap is the unlocated line, byte for byte.
-
-identityW : WasmEmit -> IdentityPlan
-identityW emit = optionOrPanic "wasm: invalid identity plan" emit.identity
-
-sitePackedW : WasmEmit -> Loc -> Int
-sitePackedW emit loc = packSite (identityW emit) loc
-
--- `<file>:<line>:<col>: ` for [site], nothing for 0.
-siteLocInstrs : WasmEmit -> Int -> List String
-siteLocInstrs _ 0 = []
-siteLocInstrs emit site =
-  ["i64.const " ++ intToString site, trapCallW emit "mdk_write_err_loc" 1]
-
--- Both arguments must finish before the trap writes anything. The second
--- stays on the stack after the first has been consumed by its writer.
-trapOperands : Prog ->
-  Int ->
-  List String ->
-  List String ->
-  List String ->
-  List String
-trapOperands prog d first second writeFirst =
-  let saved = w7Local prog WN.WTrapOperand d
-  first
-    ++ second
-    ++ ["local.set " ++ saved]
-    ++ writeFirst
-    ++ ["local.get " ++ saved]
-
 locatedOperand : Prog -> Env -> Int -> CExpr -> CExpr -> List String
 locatedOperand prog env d (CLit (LInt 0)) value = emitRefExpr prog env d value
 locatedOperand prog env d site value = match siteLiteralLoc site
@@ -3144,128 +3108,6 @@ locatedOperand prog env d site value = match siteLiteralLoc site
     value) [
     rtCallW prog "mdk_write_err_loc" 1,
   ]
-
--- the non-exhaustive-match trap at [site]: one call of the shared helper when
--- located, today's unrolled line when not.
-wasmNonexhTrap : WasmEmit -> Int -> List String
-wasmNonexhTrap emit 0 = wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"
-wasmNonexhTrap emit site = [
-  "i64.const " ++ intToString site,
-  trapCallW emit "mdk_trap_nonexh" 1,
-  "unreachable",
-]
-
--- the site a decision tree's miss reports.
-failSiteW : WasmEmit -> FailSite -> Int
-failSiteW emit (NoArm l) = sitePackedW emit l
-failSiteW emit (LetRefuted l) = sitePackedW emit l
-failSiteW emit (VariantMiss l _) = sitePackedW emit l
-
--- the trap a decision tree's miss raises: no arm matched, or a `let` pattern
--- did not match.
-wasmFailTrap : WasmEmit -> FailSite -> List String
-wasmFailTrap emit (LetRefuted l) =
-  let site = sitePackedW emit l
-  siteLocInstrs emit site ++ wasmTrap emit ELetRefute "let pattern match failed"
-wasmFailTrap emit (VariantMiss l con) =
-  let site = sitePackedW emit l
-  siteLocInstrs emit site
-    ++ wasmTrap
-      emit
-      EVariantUpdateMiss
-      ("variant update expects a value built by constructor " ++ con)
-wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
-
--- ── B5: coded runtime-trap helpers (RUNTIME-TRAP-UNIFY-DESIGN §3 (5), §7 forks 1-2) ──
--- The WasmGC peer of the native traps: emit the same coded stderr line the interpreter
--- and medaka_rt.c produce — `runtime error [E-CODE]: <message>\n` — then `unreachable`.
--- The text is written to stderr through `$mdk_write_err_word`, its bytes packed into
--- i64 constants (`textWords`): no $str value, no data segment, no ref-mode
--- dependency, so the SAME helper works in scalar AND ref mode and only the byte
--- import (not the $str runtime) is forced.  `unreachable` is stack-polymorphic, so the
--- sequence validates as any result type (mirroring the bare `unreachable` it replaces).
-trapWordInstr : WasmEmit -> Int -> List String
-trapWordInstr emit word =
-  ["i64.const " ++ intToString word, trapCallW emit "mdk_write_err_word" 1]
-
--- `call $<name>` of a runtime helper or host import from a coded trap
-trapCallW : WasmEmit -> String -> Int -> String
-trapCallW emit name operands =
-  callFnAtW emit trapOriginW CallValueW name operands
-
-wasmTrapBytes : WasmEmit -> String -> List String
-wasmTrapBytes emit text = if text == "" then [] else trapMsgCall emit text
-
--- Stream the coded-trap text [text] by calling its `$trapmsg_K` helper.  The
--- helper holds the word writes once per DISTINCT text, so a message repeated
--- at many trap sites costs one body plus a call per site.  The helper takes and
--- leaves nothing, so the `call` is stack-neutral exactly as the pairs were; the
--- caller still supplies any `unreachable`.  Helper bodies are assembled by
--- `trapMsgRuntimeOf`, after every body emission (see the module assembly).
-trapMsgCall : WasmEmit -> String -> List String
-trapMsgCall emit text = match omLookup text !emit.trapMsgIds
-  Some k => [trapCallW emit ("trapmsg_" ++ intToString k) 0]
-  None =>
-    let k = omSize !emit.trapMsgIds
-    emit.trapMsgIds := omInsert text k !emit.trapMsgIds
-    let def =
-      ["  (func $trapmsg_" ++ intToString k]
-        ++ map
-          ("    " ++ _)
-          (flatMap (trapWordInstr emit) (textWords (strBytesW text)))
-        ++ ["  )"]
-    emit.trapMsgFns := reverseL def ++ !emit.trapMsgFns
-    registerW
-      emit
-      (defineSymbol
-        (WasmFunc ("trapmsg_" ++ intToString k))
-        (FuncParams 0)
-        trapOriginW)
-    [trapCallW emit ("trapmsg_" ++ intToString k) 0]
-
--- the `$trapmsg_K` helper definitions this emission made, in number order.
-trapMsgRuntimeOf : WasmEmit -> List String
-trapMsgRuntimeOf emit = reverseL !emit.trapMsgFns
-
--- a full coded trap with a compile-time-fixed message (div/mod/OOB/non-exhaustive).
-wasmTrap : WasmEmit -> DiagCode -> String -> List String
-wasmTrap emit code msg =
-  wasmTrapBytes emit "runtime error [\{code}]: \{msg}\n" ++ ["unreachable"]
-
--- #1787: a coded trap whose message carries a RUNTIME number -- the fixed bytes
--- either side of it are still streamed unrolled, and the value itself goes through
--- $mdk_write_err_int.  `valIns` must leave the number on the stack as a (ref eq)
--- Medaka Int; it is unboxed here.  Sets trapIntNeeded so the decimal runtime is
--- emitted (a fixed-text trap alone must not pull it in -- that would move every
--- existing wasm golden).
-wasmTrapNum : WasmEmit ->
-  DiagCode ->
-  String ->
-  List String ->
-  String ->
-  List String
-wasmTrapNum emit code before valIns after =
-  valIns
-    ++ wasmTrapBytes emit "runtime error [\{code}]: \{before}"
-    ++ [
-      trapCallW emit "mdk_unbox_int" 1,
-      trapCallW emit "mdk_write_err_int" 1,
-    ]
-    ++ wasmTrapBytes emit "\{after}\n"
-    ++ ["unreachable"]
-
--- B5: guard a concrete-Int div/mod divisor.  Stack in `[dividend:i64, divisor:i64]`;
--- stashes the divisor in `dloc`, traps with the coded [E-DIV-ZERO]/[E-MOD-ZERO] line if
--- it is zero, then restores `[dividend, divisor]` for the following i64.div_s/rem_s.
--- (The `if` has empty block type; the dividend rests untouched beneath it, and the
--- then-branch ends in `unreachable` so the branch is stack-polymorphic.)
-emitDivZeroGuard : WasmEmit -> String -> String -> Int -> List String
-emitDivZeroGuard emit op dloc site =
-  let code = if op == "/" then EDivZero else EModZero
-  let msg = if op == "/" then "division by zero" else "modulo by zero"
-  ["local.set " ++ dloc, "local.get " ++ dloc, "i64.eqz", "if"]
-    ++ indent (siteLocInstrs emit site ++ wasmTrap emit code msg)
-    ++ ["end", "local.get " ++ dloc]
 
 -- A comparison whose operands state no scalar type, through the runtime's
 -- shape-dispatched helpers: `$mdk_value_*`, or where the program has no strings the

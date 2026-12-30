@@ -1,0 +1,192 @@
+-- Coded runtime errors: the text written to standard error, the place it names, and
+-- the trap.
+
+import backend.package_identity.{IdentityPlan(..), packSite}
+import backend.wasm_symbol_names as WN
+import support.diag_codes.{DiagCode(..)}
+import frontend.ast.{Loc(..)}
+import ir.core_ir.{FailSite(..)}
+import support.ordmap.{omInsert, omLookup, omSize}
+import support.util.{reverseL}
+import backend.emit_plan.{EmitPlan(..)}
+import backend.wasm_symbols.{WasmShape(..), WasmSymbol(..), defineSymbol}
+import support.symbol_origin.{SymbolOrigin(..)}
+import backend.wasm_preamble.{textWords}
+import backend.wasm_emit_lines.{indent}
+import backend.wasm_emit_state.{WasmEmit(..)}
+import backend.wasm_emit_prog.{Prog(..)}
+import backend.wasm_emit_registry.{registerW}
+import backend.wasm_emit_calls.{CallEndW(..), callFnAtW}
+import backend.wasm_emit_locals.{w7Local}
+import backend.wasm_emit_literals.{strBytesW}
+
+-- the uses of code emitted outside any binding: coded traps and their helpers
+export
+trapOriginW : SymbolOrigin
+trapOriginW = SymbolOrigin "coded trap" "" 0 0
+
+-- A located trap writes `<file>:<line>:<col>: ` ahead of its line, from one packed
+-- i64 `(file + 1) << 44 | line << 20 | col` (the word the native backend packs),
+-- where `file` numbers the plan's ordered site files.  0 means
+-- no location: the trap is the unlocated line, byte for byte.
+
+export
+identityW : WasmEmit -> IdentityPlan
+identityW emit = optionOrPanic "wasm: invalid identity plan" emit.identity
+
+export
+sitePackedW : WasmEmit -> Loc -> Int
+sitePackedW emit loc = packSite (identityW emit) loc
+
+-- `<file>:<line>:<col>: ` for [site], nothing for 0.
+export
+siteLocInstrs : WasmEmit -> Int -> List String
+siteLocInstrs _ 0 = []
+siteLocInstrs emit site =
+  ["i64.const " ++ intToString site, trapCallW emit "mdk_write_err_loc" 1]
+
+-- Both arguments must finish before the trap writes anything. The second
+-- stays on the stack after the first has been consumed by its writer.
+export
+trapOperands : Prog ->
+  Int ->
+  List String ->
+  List String ->
+  List String ->
+  List String
+trapOperands prog d first second writeFirst =
+  let saved = w7Local prog WN.WTrapOperand d
+  first
+    ++ second
+    ++ ["local.set " ++ saved]
+    ++ writeFirst
+    ++ ["local.get " ++ saved]
+
+-- the non-exhaustive-match trap at [site]: one call of the shared helper when
+-- located, today's unrolled line when not.
+export
+wasmNonexhTrap : WasmEmit -> Int -> List String
+wasmNonexhTrap emit 0 = wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"
+wasmNonexhTrap emit site = [
+  "i64.const " ++ intToString site,
+  trapCallW emit "mdk_trap_nonexh" 1,
+  "unreachable",
+]
+
+-- the site a decision tree's miss reports.
+failSiteW : WasmEmit -> FailSite -> Int
+failSiteW emit (NoArm l) = sitePackedW emit l
+failSiteW emit (LetRefuted l) = sitePackedW emit l
+failSiteW emit (VariantMiss l _) = sitePackedW emit l
+
+-- the trap a decision tree's miss raises: no arm matched, or a `let` pattern
+-- did not match.
+export
+wasmFailTrap : WasmEmit -> FailSite -> List String
+wasmFailTrap emit (LetRefuted l) =
+  let site = sitePackedW emit l
+  siteLocInstrs emit site ++ wasmTrap emit ELetRefute "let pattern match failed"
+wasmFailTrap emit (VariantMiss l con) =
+  let site = sitePackedW emit l
+  siteLocInstrs emit site
+    ++ wasmTrap
+      emit
+      EVariantUpdateMiss
+      ("variant update expects a value built by constructor " ++ con)
+wasmFailTrap emit fs = wasmNonexhTrap emit (failSiteW emit fs)
+
+-- The WasmGC peer of the native traps: emit the same coded stderr line the interpreter
+-- and medaka_rt.c produce — `runtime error [E-CODE]: <message>\n` — then `unreachable`.
+-- The text is written to stderr through `$mdk_write_err_word`, its bytes packed into
+-- i64 constants (`textWords`): no $str value, no data segment, no ref-mode
+-- dependency, so the SAME helper works in scalar AND ref mode and only the byte
+-- import (not the $str runtime) is forced.  `unreachable` is stack-polymorphic, so the
+-- sequence validates as any result type (mirroring the bare `unreachable` it replaces).
+export
+trapWordInstr : WasmEmit -> Int -> List String
+trapWordInstr emit word =
+  ["i64.const " ++ intToString word, trapCallW emit "mdk_write_err_word" 1]
+
+-- `call $<name>` of a runtime helper or host import from a coded trap
+trapCallW : WasmEmit -> String -> Int -> String
+trapCallW emit name operands =
+  callFnAtW emit trapOriginW CallValueW name operands
+
+export
+wasmTrapBytes : WasmEmit -> String -> List String
+wasmTrapBytes emit text = if text == "" then [] else trapMsgCall emit text
+
+-- Stream the coded-trap text [text] by calling its `$trapmsg_K` helper.  The
+-- helper holds the word writes once per DISTINCT text, so a message repeated
+-- at many trap sites costs one body plus a call per site.  The helper takes and
+-- leaves nothing, so the `call` is stack-neutral exactly as the pairs were; the
+-- caller still supplies any `unreachable`.  Helper bodies are assembled by
+-- `trapMsgRuntimeOf`, after every body emission (see the module assembly).
+trapMsgCall : WasmEmit -> String -> List String
+trapMsgCall emit text = match omLookup text !emit.trapMsgIds
+  Some k => [trapCallW emit ("trapmsg_" ++ intToString k) 0]
+  None =>
+    let k = omSize !emit.trapMsgIds
+    emit.trapMsgIds := omInsert text k !emit.trapMsgIds
+    let def =
+      ["  (func $trapmsg_" ++ intToString k]
+        ++ map
+          ("    " ++ _)
+          (flatMap (trapWordInstr emit) (textWords (strBytesW text)))
+        ++ ["  )"]
+    emit.trapMsgFns := reverseL def ++ !emit.trapMsgFns
+    registerW
+      emit
+      (defineSymbol
+        (WasmFunc ("trapmsg_" ++ intToString k))
+        (FuncParams 0)
+        trapOriginW)
+    [trapCallW emit ("trapmsg_" ++ intToString k) 0]
+
+-- the `$trapmsg_K` helper definitions this emission made, in number order.
+export
+trapMsgRuntimeOf : WasmEmit -> List String
+trapMsgRuntimeOf emit = reverseL !emit.trapMsgFns
+
+-- a full coded trap with a compile-time-fixed message (div/mod/OOB/non-exhaustive).
+export
+wasmTrap : WasmEmit -> DiagCode -> String -> List String
+wasmTrap emit code msg =
+  wasmTrapBytes emit "runtime error [\{code}]: \{msg}\n" ++ ["unreachable"]
+
+-- #1787: a coded trap whose message carries a RUNTIME number -- the fixed bytes
+-- either side of it are still streamed unrolled, and the value itself goes through
+-- $mdk_write_err_int.  `valIns` must leave the number on the stack as a (ref eq)
+-- Medaka Int; it is unboxed here.  Sets trapIntNeeded so the decimal runtime is
+-- emitted (a fixed-text trap alone must not pull it in -- that would move every
+-- existing wasm golden).
+export
+wasmTrapNum : WasmEmit ->
+  DiagCode ->
+  String ->
+  List String ->
+  String ->
+  List String
+wasmTrapNum emit code before valIns after =
+  valIns
+    ++ wasmTrapBytes emit "runtime error [\{code}]: \{before}"
+    ++ [
+      trapCallW emit "mdk_unbox_int" 1,
+      trapCallW emit "mdk_write_err_int" 1,
+    ]
+    ++ wasmTrapBytes emit "\{after}\n"
+    ++ ["unreachable"]
+
+-- B5: guard a concrete-Int div/mod divisor.  Stack in `[dividend:i64, divisor:i64]`;
+-- stashes the divisor in `dloc`, traps with the coded [E-DIV-ZERO]/[E-MOD-ZERO] line if
+-- it is zero, then restores `[dividend, divisor]` for the following i64.div_s/rem_s.
+-- (The `if` has empty block type; the dividend rests untouched beneath it, and the
+-- then-branch ends in `unreachable` so the branch is stack-polymorphic.)
+export
+emitDivZeroGuard : WasmEmit -> String -> String -> Int -> List String
+emitDivZeroGuard emit op dloc site =
+  let code = if op == "/" then EDivZero else EModZero
+  let msg = if op == "/" then "division by zero" else "modulo by zero"
+  ["local.set " ++ dloc, "local.get " ++ dloc, "i64.eqz", "if"]
+    ++ indent (siteLocInstrs emit site ++ wasmTrap emit code msg)
+    ++ ["end", "local.get " ++ dloc]
