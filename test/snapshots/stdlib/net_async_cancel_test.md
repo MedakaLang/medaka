@@ -1,5 +1,5 @@
 # META
-source_lines=444
+source_lines=557
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for what `stdlib/net_async.mdk` does when a task is cancelled: what
@@ -264,6 +264,119 @@ test "a serve loop whose listener closes answers after the handler that is still
     (["the handler finished", "the server answered"], "closed by the server")
     (run (closeWhileHeld lis port seen), !seen)
 
+-- # `serveIn`: the handlers are the caller's
+
+-- What the loop of `serveIn` answered.
+loopAnswer : Result IoError Unit -> String
+loopAnswer (Err _) = "the loop answered an error"
+loopAnswer (Ok _) = "the loop answered Ok"
+
+-- `closeWhileHeld` over `serveIn`. The loop is awaited before the handler is
+-- let go, so a loop that waited for its handler would leave every task
+-- parked.
+closeWhileHeldIn : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+closeWhileHeldIn lis port seen log = scope (owner => defer
+  held <- liftIO (_ => newEvent ())
+  release <- liftIO (_ => newEvent ())
+  Scope.spawn owner (client port seen)
+  server <- Scope.spawnTask
+    owner
+    (A.serveIn owner lis (holdUntil held release log))
+  awaitAny [waitEvent held]
+  _ <- A.closeListener lis
+  answer <- await server
+  liftIO (_ => log := loopAnswer answer :: !log)
+  liftIO (_ => setEventInPlace release))
+
+test "a serveIn loop whose listener closes answers at once, and the handler still running finishes in the caller's scope" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (closeWhileHeldIn lis port seen log)
+  expectEqual
+    (
+      ["the loop answered an error", "the handler finished"],
+      "closed by the server",
+    )
+    (reverse !log, !seen)
+
+-- The loop and its handler are tasks of an inner scope, which is cancelled
+-- once the loop has answered. The handler waits on an event nothing sets, so
+-- it ends only by that cancellation, and the client is a task of the outer
+-- scope, so it is not cancelled with them.
+cancelAfterAnswer : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+cancelAfterAnswer lis port seen log = scope (outer => defer
+  held <- liftIO (_ => newEvent ())
+  never <- liftIO (_ => newEvent ())
+  Scope.spawn outer (client port seen)
+  scope (inner => defer
+    server <- Scope.spawnTask
+      inner
+      (A.serveIn inner lis (holdUntil held never log))
+    awaitAny [waitEvent held]
+    _ <- A.closeListener lis
+    answer <- await server
+    liftIO (_ => log := loopAnswer answer :: !log)
+    Scope.cancel inner))
+
+test "cancelling the scope a serveIn loop was given, after the loop has answered, stops the handler and closes its connection" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (cancelAfterAnswer lis port seen log)
+  expectEqual
+    (["the loop answered an error"], "closed by the server")
+    (reverse !log, !seen)
+
+-- What became of a loop run under `until`.
+loopCut : Option (Result IoError Unit) -> String
+loopCut None = "the loop was cut"
+loopCut (Some answer) = loopAnswer answer
+
+-- The loop runs inside a region that is cut while its handler holds a
+-- connection. The handler was started through `owner`, so it is no task of
+-- the region: it is let go afterwards and finishes.
+cutLoopOnly : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+cutLoopOnly lis port seen log = scope (owner => defer
+  held <- liftIO (_ => newEvent ())
+  release <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  Scope.spawn owner (client port seen)
+  server <- Scope.spawnTask
+    owner
+    (until (waitEvent stop) (A.serveIn owner lis (holdUntil held release log)))
+  awaitAny [waitEvent held]
+  liftIO (_ => setEventInPlace stop)
+  cut <- await server
+  liftIO (_ => log := loopCut cut :: !log)
+  liftIO (_ => setEventInPlace release)
+  _ <- A.closeListener lis
+  deferPure ())
+
+test "cancelling the task that runs a serveIn loop stops the loop and leaves its handler running" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (cutLoopOnly lis port seen log)
+  expectEqual
+    (["the loop was cut", "the handler finished"], "closed by the server")
+    (reverse !log, !seen)
+
 -- # A look made after the cancellation
 
 -- Yields in turn for good: a task that is running, and ends at the yield its
@@ -500,6 +613,21 @@ test "a dial cancelled at any step leaves no socket open" =
 (DTypeSig false "closeWhileHeld" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "closeWhileHeld" ((PVar "lis") (PVar "port") (PVar "seen")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "Ref") (EListLit))))) (ELam ((PVar "log")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "A.serve") (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log")))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (ELit (LString "the server answered")) (EUnOp "!" (EVar "log")))))))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 50))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam (PWild) (EApp (EVar "deferPure") (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))))))))))))))))))))))
 (DTest false "a serve loop whose listener closes answers after the handler that is still running has finished" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the handler finished")) (ELit (LString "the server answered"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "run") (EApp (EApp (EApp (EVar "closeWhileHeld") (EVar "lis")) (EVar "port")) (EVar "seen"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "loopAnswer" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")) (TyCon "String")))
+(DFunDef false "loopAnswer" ((PCon "Err" PWild)) (ELit (LString "the loop answered an error")))
+(DFunDef false "loopAnswer" ((PCon "Ok" PWild)) (ELit (LString "the loop answered Ok")))
+(DTypeSig false "closeWhileHeldIn" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "closeWhileHeldIn" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "owner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log"))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "answer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopAnswer") (EVar "answer")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release")))))))))))))))))))))))
+(DTest false "a serveIn loop whose listener closes answers at once, and the handler still running finishes in the caller's scope" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "closeWhileHeldIn") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop answered an error")) (ELit (LString "the handler finished"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "cancelAfterAnswer" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "cancelAfterAnswer" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "inner")) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "inner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "never")) (EVar "log"))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "answer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopAnswer") (EVar "answer")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EVar "Scope.cancel") (EVar "inner")))))))))))))))))))))))
+(DTest false "cancelling the scope a serveIn loop was given, after the loop has answered, stops the handler and closes its connection" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "cancelAfterAnswer") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop answered an error"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "loopCut" (TyFun (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))) (TyCon "String")))
+(DFunDef false "loopCut" ((PCon "None")) (ELit (LString "the loop was cut")))
+(DFunDef false "loopCut" ((PCon "Some" (PVar "answer"))) (EApp (EVar "loopAnswer") (EVar "answer")))
+(DTypeSig false "cutLoopOnly" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "cutLoopOnly" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "owner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log")))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopCut") (EVar "cut")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EVar "deferPure") (ELit LUnit)))))))))))))))))))))))))))
+(DTest false "cancelling the task that runs a serveIn loop stops the loop and leaves its handler running" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "cutLoopOnly") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop was cut")) (ELit (LString "the handler finished"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
 (DTypeSig false "spinning" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "spinning" (PWild) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "spinning") (ELit LUnit)))))
 (DTypeSig false "askedAsClosed" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyApp (TyCon "List") (TyCon "String"))))))))
@@ -584,6 +712,21 @@ test "a dial cancelled at any step leaves no socket open" =
 (DTypeSig false "closeWhileHeld" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyApp (TyCon "List") (TyCon "String")))))))
 (DFunDef false "closeWhileHeld" ((PVar "lis") (PVar "port") (PVar "seen")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "Ref") (EListLit))))) (ELam ((PVar "log")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "A.serve") (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log")))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (ELit (LString "the server answered")) (EUnOp "!" (EVar "log")))))))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 50))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (EApp (EVar "reverse") (EUnOp "!" (EVar "log")))))))))))))))))))))))))))
 (DTest false "a serve loop whose listener closes answers after the handler that is still running has finished" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the handler finished")) (ELit (LString "the server answered"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "run") (EApp (EApp (EApp (EVar "closeWhileHeld") (EVar "lis")) (EVar "port")) (EVar "seen"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "loopAnswer" (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")) (TyCon "String")))
+(DFunDef false "loopAnswer" ((PCon "Err" PWild)) (ELit (LString "the loop answered an error")))
+(DFunDef false "loopAnswer" ((PCon "Ok" PWild)) (ELit (LString "the loop answered Ok")))
+(DTypeSig false "closeWhileHeldIn" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "closeWhileHeldIn" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "owner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log"))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "answer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopAnswer") (EVar "answer")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release")))))))))))))))))))))))
+(DTest false "a serveIn loop whose listener closes answers at once, and the handler still running finishes in the caller's scope" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "closeWhileHeldIn") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop answered an error")) (ELit (LString "the handler finished"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "cancelAfterAnswer" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "cancelAfterAnswer" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "outer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "outer")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EVar "scope") (ELam ((PVar "inner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "inner")) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "inner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "never")) (EVar "log"))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "answer")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopAnswer") (EVar "answer")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EVar "Scope.cancel") (EVar "inner")))))))))))))))))))))))
+(DTest false "cancelling the scope a serveIn loop was given, after the loop has answered, stops the handler and closes its connection" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "cancelAfterAnswer") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop answered an error"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
+(DTypeSig false "loopCut" (TyFun (TyApp (TyCon "Option") (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))) (TyCon "String")))
+(DFunDef false "loopCut" ((PCon "None")) (ELit (LString "the loop was cut")))
+(DFunDef false "loopCut" ((PCon "Some" (PVar "answer"))) (EApp (EVar "loopAnswer") (EVar "answer")))
+(DTypeSig false "cutLoopOnly" (TyFun (TyApp (TyCon "Listener") (TyAuth None)) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyCon "String")) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")))))))
+(DFunDef false "cutLoopOnly" ((PVar "lis") (PVar "port") (PVar "seen") (PVar "log")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "held")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "release")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "client") (EVar "port")) (EVar "seen")))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawnTask") (EVar "owner")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EApp (EVar "A.serveIn") (EVar "owner")) (EVar "lis")) (EApp (EApp (EApp (EVar "holdUntil") (EVar "held")) (EVar "release")) (EVar "log")))))) (ELam ((PVar "server")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "held"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "server"))) (ELam ((PVar "cut")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "loopCut") (EVar "cut")) (EUnOp "!" (EVar "log"))))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "release"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "A.closeListener") (EVar "lis"))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit LUnit)))))))))))))))))))))))))))
+(DTest false "cancelling the task that runs a serveIn loop stops the loop and leaves its handler running" (EBlock (DoLet false false (PVar "seen") (EApp (EVar "Ref") (ELit (LString "the client did not finish")))) (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "lis") (EApp (EApp (EVar "orPanic") (ELit (LString "listen"))) (EApp (EApp (EVar "listen") (ELit (LString "127.0.0.1"))) (ELit (LInt 0))))) (DoLet false false (PVar "port") (EApp (EApp (EVar "orPanic") (ELit (LString "listenPort"))) (EApp (EVar "listenPort") (EVar "lis")))) (DoLet false false PWild (EApp (EVar "run") (EApp (EApp (EApp (EApp (EVar "cutLoopOnly") (EVar "lis")) (EVar "port")) (EVar "seen")) (EVar "log")))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EListLit (ELit (LString "the loop was cut")) (ELit (LString "the handler finished"))) (ELit (LString "closed by the server")))) (ETuple (EApp (EVar "reverse") (EUnOp "!" (EVar "log"))) (EUnOp "!" (EVar "seen")))))))
 (DTypeSig false "spinning" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
 (DFunDef false "spinning" (PWild) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "spinning") (ELit LUnit)))))
 (DTypeSig false "askedAsClosed" (TyFun (TyCon "Scope") (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "String")) (TyFun (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyCon "Unit")) (TyFun (TyTuple (TyCon "Int") (TyCon "Int") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" "Net") None)) (TyApp (TyCon "List") (TyCon "String"))))))))

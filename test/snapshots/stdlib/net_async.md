@@ -1,5 +1,5 @@
 # META
-source_lines=565
+source_lines=576
 stages=DESUGAR,MARK
 # SOURCE
 {- | TCP under the async scheduler: the `net` operations in a form that
@@ -14,7 +14,8 @@ stages=DESUGAR,MARK
    instead, so several operations can share one time limit and be stopped
    together. `serve` accepts
    connections in a loop, runs each one's handler as a task of its own, and
-   closes the connection when the handler finishes.
+   closes the connection when the handler finishes. `serveIn` is the same
+   loop with the handlers as tasks of a scope the caller holds.
 
    The names are the same as in `net`, so import the module qualified, as
    `import net_async as A`, and call each one through the alias. Run the
@@ -531,19 +532,29 @@ closeListener lis = liftIO (u => N.closeListener lis)
    stops new connections and lets the open ones end. That holds for every
    error that ends the loop: after a failure of `accept` the server takes
    no new connection, and says so only when the last open one has ended.
-   Cancelling the task that called `serve` cancels the handlers with it. -}
+   `serveIn` says so at once. Cancelling the task that called `serve` cancels
+   the handlers with it. -}
 export
 serve : Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Async <Clock, Net a | e> (Result IoError Unit)
-serve lis handle = scope (owner => acceptInto owner lis handle)
+serve lis handle = scope (owner => serveIn owner lis handle)
 
--- The accept loop of `serve`, whose handlers are tasks of `owner`.
-acceptInto : Scope ->
+{- | The accept loop of `serve`, with the handlers as tasks of `owner`, a
+   scope the caller holds.
+
+   It answers the error that ended the loop as soon as `accept` fails, while
+   the handlers are still running. They are tasks of `owner`: the end of its
+   scope waits for them, and `Scope.cancel owner` stops them. So a caller that
+   hears its listener has failed decides what becomes of the open
+   connections, where `serve` lets every one of them end first. Cancelling
+   the task that runs the loop stops the loop and not the handlers. -}
+export
+serveIn : Scope ->
   Listener a ->
   (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Async <Clock, Net a | e> (Result IoError Unit)
-acceptInto owner lis handle =
+serveIn owner lis handle =
   deferThen (accept lis) (r => serveStep owner lis handle r)
 
 serveStep : Scope ->
@@ -553,10 +564,10 @@ serveStep : Scope ->
   Async <Clock, Net a | e> (Result IoError Unit)
 serveStep owner lis handle (Ok conn) = defer
   Scope.spawn owner (handleThenClose handle conn)
-  acceptInto owner lis handle
+  serveIn owner lis handle
 serveStep owner lis handle (Err e) =
   if e.kind == TooManyOpenFiles then
-    deferThen (sleep (millis 20)) (_ => acceptInto owner lis handle)
+    deferThen (sleep (millis 20)) (_ => serveIn owner lis handle)
   else
     deferPure (Err e)
 
@@ -700,12 +711,12 @@ handleThenClose handle conn = deferThen (onCancel
 (DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "closeListener" ((PVar "lis")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "N.closeListener") (EVar "lis")))))
 (DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
-(DTypeSig false "acceptInto" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
-(DFunDef false "acceptInto" ((PVar "owner") (PVar "lis") (PVar "handle")) (EApp (EApp (EVar "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "serveStep") (EVar "owner")) (EVar "lis")) (EVar "handle")) (EVar "r")))))
+(DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
+(DTypeSig true "serveIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "serveIn" ((PVar "owner") (PVar "lis") (PVar "handle")) (EApp (EApp (EVar "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "serveStep") (EVar "owner")) (EVar "lis")) (EVar "handle")) (EVar "r")))))
 (DTypeSig false "serveStep" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
-(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
-(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e")))))
+(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
+(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EVar "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))) (EApp (EVar "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "handle") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn")))) (ELam (PWild) (EApp (EVar "closeQuietly") (EVar "conn")))))
 # MARK
@@ -841,11 +852,11 @@ handleThenClose handle conn = deferThen (onCancel
 (DTypeSig true "closeListener" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ((atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))
 (DFunDef false "closeListener" ((PVar "lis")) (EApp (EVar "liftIO") (ELam ((PVar "u")) (EApp (EVar "N.closeListener") (EVar "lis")))))
 (DTypeSig true "serve" (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))
-(DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
-(DTypeSig false "acceptInto" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
-(DFunDef false "acceptInto" ((PVar "owner") (PVar "lis") (PVar "handle")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "serveStep") (EVar "owner")) (EVar "lis")) (EVar "handle")) (EVar "r")))))
+(DFunDef false "serve" ((PVar "lis") (PVar "handle")) (EApp (EVar "scope") (ELam ((PVar "owner")) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
+(DTypeSig true "serveIn" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))))))
+(DFunDef false "serveIn" ((PVar "owner") (PVar "lis") (PVar "handle")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "accept") (EVar "lis"))) (ELam ((PVar "r")) (EApp (EApp (EApp (EApp (EVar "serveStep") (EVar "owner")) (EVar "lis")) (EVar "handle")) (EVar "r")))))
 (DTypeSig false "serveStep" (TyFun (TyCon "Scope") (TyFun (TyApp (TyCon "Listener") (TyVar "a")) (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyApp (TyCon "Connection") (TyVar "a"))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit"))))))))
-(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
-(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EApp (EVar "acceptInto") (EVar "owner")) (EVar "lis")) (EVar "handle")))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e")))))
+(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Ok" (PVar "conn"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EVar "Scope.spawn") (EVar "owner")) (EApp (EApp (EVar "handleThenClose") (EVar "handle")) (EVar "conn")))) (ELam (PWild) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))))
+(DFunDef false "serveStep" ((PVar "owner") (PVar "lis") (PVar "handle") (PCon "Err" (PVar "e"))) (EIf (EBinOp "==" (EFieldAccess (EVar "e") "kind") (EVar "TooManyOpenFiles")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "sleep") (EApp (EVar "millis") (ELit (LInt 20))))) (ELam (PWild) (EApp (EApp (EApp (EVar "serveIn") (EVar "owner")) (EVar "lis")) (EVar "handle")))) (EApp (EMethodRef "deferPure") (EApp (EVar "Err") (EVar "e")))))
 (DTypeSig false "handleThenClose" (TyFun (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyApp (TyApp (TyCon "Result") (TyCon "IoError")) (TyCon "Unit")))) (TyFun (TyApp (TyCon "Connection") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock" (atom "Net" (name "a"))) (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "handleThenClose" ((PVar "handle") (PVar "conn")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "onCancel") (EApp (EVar "handle") (EVar "conn"))) (EApp (EVar "closeQuietly") (EVar "conn")))) (ELam (PWild) (EApp (EVar "closeQuietly") (EVar "conn")))))

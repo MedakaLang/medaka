@@ -260,6 +260,119 @@ test "a serve loop whose listener closes answers after the handler that is still
     (["the handler finished", "the server answered"], "closed by the server")
     (run (closeWhileHeld lis port seen), !seen)
 
+-- # `serveIn`: the handlers are the caller's
+
+-- What the loop of `serveIn` answered.
+loopAnswer : Result IoError Unit -> String
+loopAnswer (Err _) = "the loop answered an error"
+loopAnswer (Ok _) = "the loop answered Ok"
+
+-- `closeWhileHeld` over `serveIn`. The loop is awaited before the handler is
+-- let go, so a loop that waited for its handler would leave every task
+-- parked.
+closeWhileHeldIn : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+closeWhileHeldIn lis port seen log = scope (owner => defer
+  held <- liftIO (_ => newEvent ())
+  release <- liftIO (_ => newEvent ())
+  Scope.spawn owner (client port seen)
+  server <- Scope.spawnTask
+    owner
+    (A.serveIn owner lis (holdUntil held release log))
+  awaitAny [waitEvent held]
+  _ <- A.closeListener lis
+  answer <- await server
+  liftIO (_ => log := loopAnswer answer :: !log)
+  liftIO (_ => setEventInPlace release))
+
+test "a serveIn loop whose listener closes answers at once, and the handler still running finishes in the caller's scope" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (closeWhileHeldIn lis port seen log)
+  expectEqual
+    (
+      ["the loop answered an error", "the handler finished"],
+      "closed by the server",
+    )
+    (reverse !log, !seen)
+
+-- The loop and its handler are tasks of an inner scope, which is cancelled
+-- once the loop has answered. The handler waits on an event nothing sets, so
+-- it ends only by that cancellation, and the client is a task of the outer
+-- scope, so it is not cancelled with them.
+cancelAfterAnswer : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+cancelAfterAnswer lis port seen log = scope (outer => defer
+  held <- liftIO (_ => newEvent ())
+  never <- liftIO (_ => newEvent ())
+  Scope.spawn outer (client port seen)
+  scope (inner => defer
+    server <- Scope.spawnTask
+      inner
+      (A.serveIn inner lis (holdUntil held never log))
+    awaitAny [waitEvent held]
+    _ <- A.closeListener lis
+    answer <- await server
+    liftIO (_ => log := loopAnswer answer :: !log)
+    Scope.cancel inner))
+
+test "cancelling the scope a serveIn loop was given, after the loop has answered, stops the handler and closes its connection" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (cancelAfterAnswer lis port seen log)
+  expectEqual
+    (["the loop answered an error"], "closed by the server")
+    (reverse !log, !seen)
+
+-- What became of a loop run under `until`.
+loopCut : Option (Result IoError Unit) -> String
+loopCut None = "the loop was cut"
+loopCut (Some answer) = loopAnswer answer
+
+-- The loop runs inside a region that is cut while its handler holds a
+-- connection. The handler was started through `owner`, so it is no task of
+-- the region: it is let go afterwards and finishes.
+cutLoopOnly : Listener * ->
+  Int ->
+  Ref String ->
+  Ref (List String) ->
+  Async <Clock, Net> Unit
+cutLoopOnly lis port seen log = scope (owner => defer
+  held <- liftIO (_ => newEvent ())
+  release <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  Scope.spawn owner (client port seen)
+  server <- Scope.spawnTask
+    owner
+    (until (waitEvent stop) (A.serveIn owner lis (holdUntil held release log)))
+  awaitAny [waitEvent held]
+  liftIO (_ => setEventInPlace stop)
+  cut <- await server
+  liftIO (_ => log := loopCut cut :: !log)
+  liftIO (_ => setEventInPlace release)
+  _ <- A.closeListener lis
+  deferPure ())
+
+test "cancelling the task that runs a serveIn loop stops the loop and leaves its handler running" =
+  let seen = Ref "the client did not finish"
+  let log = Ref []
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  let _ = run (cutLoopOnly lis port seen log)
+  expectEqual
+    (["the loop was cut", "the handler finished"], "closed by the server")
+    (reverse !log, !seen)
+
 -- # A look made after the cancellation
 
 -- Yields in turn for good: a task that is running, and ends at the yield its
