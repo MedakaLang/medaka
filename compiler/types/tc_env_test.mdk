@@ -765,7 +765,7 @@ ieUnivConcreteOf (ImplUniverse _ conc _) = conc
 -- stamp it with), so its impls file under ONE key there and TWO on Module.  `ieByHead`
 -- cannot inherit that, because its key has no interface component AT ALL: it is
 -- `headBucketKey (univReceiverTag tys)`, and
--- `dispHeadTab hk = TkBare NsType (headKeyName hk)` — bare spelling, origin-blind.
+-- `dispHeadTab hk = TkBare NsType (headKeyTag hk)` — a dispatch word, not an identity.
 -- This row asserts that rather than arguing it: it lands in the SAME head bucket as its
 -- origin-bearing siblings while minting half as many interface keys.
 ieOtherImplIn : String -> Decl

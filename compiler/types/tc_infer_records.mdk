@@ -1209,9 +1209,9 @@ ctorSiblingWithholdingName mctx (Some hk) fname survivorKey = do
 -- `headTabOf`.  `typeCtors` is keyed by DECLARATION IDENTITY (`frontend/exhaust.mdk`,
 -- oracle-identity leaf L1): its rows are minted `tabKeyOf NsType <that decl's own
 -- dataOrigin> <tyname>`, so a module-stamped `data T` writes a `TkIdent` row.
--- `headTabOf` goes through `dispHeadTab hk = TkBare NsType (headKeyName hk)`, which
--- flattens EVERY head to `TkBare` because the dispatch head-buckets are SPELLING-keyed
--- (the spelling-key rule).  `tabKeyEq` never equates a `TkBare` lookup with a `TkIdent`
+-- `headTabOf` goes through `dispHeadTab hk = TkBare NsType (headKeyTag hk)`, which
+-- flattens EVERY head to `TkBare` because the dispatch head-buckets are keyed by
+-- dispatch word.  `tabKeyEq` never equates a `TkBare` lookup with a `TkIdent`
 -- row, so keying this table through `headTabOf` would miss on every module-stamped
 -- type, and both `None` arms of `ctorSiblingWithholdingName` fail OPEN (the narrowing is
 -- trusted and the singleton survivor accepted).  A single-file program hides the miss:

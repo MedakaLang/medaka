@@ -221,8 +221,6 @@ inlang-stdlib-suite-test:
 ## dead code. Directory discovery walks all tracked `compiler/types/*_test.mdk`
 ## siblings, so the roster has something real to account for. It subsumes the file
 ## lines that stood here, each for its own [W-MODULE-BLIND] reason:
-##   registry.mdk / registry_test.mdk — the module is outside every entry's
-##     import closure, so nothing else walks it;
 ##   route_key.mdk (ARCH B-2.2-a) — the shared route-word mint is call-site-free
 ##     BY DESIGN, so this is the only thing that typechecks it at all;
 ##   typecheck.mdk (A-3.2, #1112) — reached by check-self and

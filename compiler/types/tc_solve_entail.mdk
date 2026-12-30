@@ -580,7 +580,7 @@ stampOpRouteVal sx isBinop encl useScope method operandMono tag =
     let (siteKey, selected) = keyForSite sx method [operandMono]
     -- Graph-global, off `bodyImplEnvRef` — see `ieDefinesReqMethodAt`.
     -- The head projection is `headTyconMono operandMono`, i.e. the `HeadKey` whose
-    -- `headKeyName` IS the `tag` this arm was passed (`entail` derives both from the
+    -- name IS the `tag` this arm was passed (`entail` derives both from the
     -- same mono, and on the nominal heads `TCon`/`TRigid` that carry a name the two
     -- classifiers agree; they differ only on `TFun`, which `headTyconMono` keys and
     -- `headTyconNameMono` does not), so the LOOKUP is the same question at the same
@@ -1604,7 +1604,7 @@ repeatedBindings ((k, v) :: rest) seen = match lookupAssoc k seen
 -- `CImplTagged "__fun__"` entries — impl side fixed, goal side fixed, route still
 -- unstamped.
 --
--- The name is projected INSIDE the arm, not with `map headKeyName` over the
+-- The name is projected INSIDE the arm, not with a `map` over the
 -- `Option` — same reason `headTyconNameMono` exists at all
 -- (`compiler/AGENTS.md`): Medaka is strict, so the combinator spelling would
 -- allocate a second `Option` on every entailment to throw it away.

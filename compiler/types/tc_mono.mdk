@@ -2168,17 +2168,9 @@ export
 headTyconMono : Mono -> Option HeadKey
 headTyconMono t = match headMonoNode t
   TCon n o => Some (headKeyOfCon o n)
-  -- ANSWER-preserving, not correct — the twin of `headTyconNameMono`'s arm,
-  -- and the load-bearing one: this is the GOAL-side dispatch key (#1110,
-  -- DICT-SEMANTICS §8 I6.1).  A rigid variable has no head type constructor, so
-  -- handing its parameter name out as a bucket key is the residual violation the
-  -- split makes visible.  It reproduced today's answer byte-for-byte and is left
-  -- alone deliberately; changing it is the follow-on semantics PR.
-  --
-  -- A-2.2 does NOT give it one: `HkRigid` is the inhabitant that says "this is
-  -- not a declaration", so the widening carries the violation forward VISIBLY
-  -- instead of minting the identity §8 I6.1 forbids.  The answer is unchanged —
-  -- `headKeyName (HkRigid n) == n`, exactly the `Some n` this arm gave before.
+  -- A rigid variable has no head type constructor, and DICT-SEMANTICS §8 I6.1 forbids
+  -- keying dispatch on its name.  This arm still answers with the name, as
+  -- `headTyconNameMono`'s does, and `HkRigid` marks the answer as no declaration.
   TRigid n => Some (HkRigid n)
   -- #1617, the GOAL half of the same bite — and it MUST land with
   -- `headTyconTy`'s `TyFun` arm, never alone.  This is the projection
@@ -2215,7 +2207,7 @@ hasHeadTycon t = match headMonoNode t
 -- Both filters are load-bearing, for the reason the name-only sibling above
 -- gives: the unfiltered command also prints the comments and the definition.
 --
--- Deliberately NOT `map headKeyName (headTyconMono t)` — see the same note on
+-- Deliberately NOT a projection of `headTyconMono t` — see the same note on
 -- the name-only sibling above for why the three duplicated arms are the cheaper of
 -- the two prices.  The invariant they owe: these arms and `headTyconMono`'s must
 -- classify the same NOMINAL head nodes (`TCon`, `TRigid`), so a new nominal `Mono`

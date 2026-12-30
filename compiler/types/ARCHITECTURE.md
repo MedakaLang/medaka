@@ -62,7 +62,7 @@ the side tables `ir/`, `eval/` and `backend/` read (dispositions, runtime types,
 | `module_tree_sexp.mdk` | The marked declarations, evidence tables and grant rows of a stdlib module's tree file, bound by digest to the export facts of the same recording; its tree payload is decoded with `withoutPaths` (see `interface_sexp.mdk`) | `treeFileCodec` |
 | `evidence_coverage.mdk` | The evidence coverage validator: every minted site in a program's trees answered once, in the shape its reader accepts, and no ordinal published twice; a pure walk over `Decl`s and an `EvTable` | `evidenceFaults`, `EvidenceFault` |
 | `repr.mdk` | The type representation (`Mono`, union-find `Tyvar`, `Scheme`) and every renderer over it; reads no typechecker state cell | `normalize`, `ppMono` |
-| `registry.mdk` | Identity and registry substrate the per-table re-keying units build on | `identKey`, `tabKeys` |
+| `registry.mdk` | Identity and registry substrate the per-table re-keying units build on | `identKey`, `regKeyRender` |
 | `evidence.mdk` | Request-owned nominal identities for goals, scopes, binders, instances, destinations | `EvidenceBinderId`, `ScopeId` |
 | `scopes.mdk` | Nominal lexical scope storage for one typechecking graph | `DefaultBodyIdentity` |
 | `solver_contract.mdk` | Request-local contracts for scoped class solving and scheme instantiation; no inference state | `Wanted`, `SolverOutcome`, `Instantiation` |

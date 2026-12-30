@@ -3366,7 +3366,7 @@ oblIfaceKey ir = tabKeyOf NsIface ir.irOrigin ir.irName
 -- The `ImplUniverse`/obligation channel (`ieUniverse` / `univConcreteBucket`)
 -- is keyed by identity (#1446).
 --
--- The rigid arm (`headKeyName (HkRigid n) = n`) is keyed deliberately too: a
+-- The rigid arm (`headKeyTag (HkRigid n) = n`) is keyed deliberately too: a
 -- rigid may legally be spelled `__tupleN__` (`Mono.TRigid`'s naming rule)
 -- and must still land in the tuple head's bucket.
 --
