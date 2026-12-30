@@ -1,0 +1,299 @@
+-- Trap sites: the packed source position a trap reports, the table of files it
+-- indexes, and the calls that abort at one.
+
+import backend.emit_support.{
+  ftLabelOf, labelFallthrough, appSourceLoc, siteLiteralLocOf
+}
+import backend.llvm_emit_boxes.{tagInt}
+import backend.llvm_emit_calls.{rtLine, i64Ops}
+import backend.llvm_emit_globals.{registerGlobal}
+import backend.llvm_emit_literals.{emitLit, cStringParts}
+import backend.llvm_emit_state.{
+  gapE, gapU, gapStr, Emit, identityOf, emitHalfPrelude, packageMode,
+  libraryHalf, unitMode
+}
+import backend.llvm_emit_text.{
+  scopeProgram, freshReg, emit, registerL, sharedLinkage
+}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.llvm_preamble.{runtimePrototype, siteTrapDecl}
+import backend.llvm_symbol_names as LN
+import backend.llvm_symbols.{LlvmSymbol(..), declareSymbol, prototypeText}
+import backend.package_identity.{packageRangeToken, packSite}
+import frontend.ast.{Lit(..), Loc}
+import ir.core_ir.{CExpr, FailSite(..), siteRefOf}
+import support.ordmap.{omInsert, omHasKey, omFromNames, omEmpty, omKeys}
+import support.util.{
+  reverseL, listLen, contains, startsWith, joinWith, splitOnChar
+}
+
+-- The CTFail target for a multi-clause function emitted as a CHAIN of single-clause
+
+-- compile-time closure RETURN-TYPE table, keyed by the closure cell's WORD — either a
+-- per-define `%tN` SSA register (the heap-alloc path, `emitClosureAlloc`) or a
+-- `ptrtoint (ptr @mdk_cc_N to i64)` constant naming a module-level global (the
+-- capture-free path, `emitConstClosure`).
+-- `%tN` is only unique WITHIN a define (issue #118 restarts the register
+-- counter at each one), so this table is PER-DEFINE: `beginDefine` clears it and
+-- `endDefine` restores the enclosing define's — otherwise `%t5` in one function
+-- would answer a lookup for `%t5` in another.  The constant-global-keyed entries
+-- need no such protection on their own: `@mdk_cc_<scope>_N`'s `<scope>_N` comes
+-- from `freshId`, which never repeats a (scope, N) pair within an emission.
+-- Records LTFloat for a user lambda whose body is a Float (`typeOf` over the
+-- enclosing locals and the lambda's own parameter stamps — see
+-- recordClosureResult).  Read at an indirect call site (indirectRetTy) so a
+-- saturated call to a float-returning closure types its result LTFloat — fixing
+-- `f 1.0 + f 2.0` (each `f _` result was LTInt → integer arith on boxed-float
+-- pointers → garbage).  Only LTFloat is ever recorded, so non-float closures keep
+-- the historical LTInt default → zero blast radius for them.
+
+-- compile-time DIRECT-CALL table for let-group local functions, keyed by the
+-- closure cell's word — the same mixed key domain as `e.closureRetTy` above
+-- (`emitGroupBind` calls the very same `emitConstClosure` / `emitClosureAlloc`
+-- to build the cell and reuses the resulting word `w` as this table's key too),
+-- so the same split applies: entries keyed by a
+-- `ptrtoint (ptr @mdk_cc_<scope>_N to i64)`
+-- constant can never collide, the `<scope>_N` word coming from `freshId`,
+-- while entries keyed by a raw `%tN` SSA register still depend on the
+-- PER-DEFINE scoping — `beginDefine` clears it, `endDefine` restores it.
+-- The value is the lifted define's symbol and its arity.  An entry is written by
+-- `emitGroupBind` ONLY when `closureUses` has proved that, over the rest of the
+-- group and its body, the bound name occurs exclusively as the head of an
+-- application of exactly that arity; it is read by `emitIndirect`, which then
+-- emits `call i64 @mdk_lamN(<cell>, args…)` instead of loading the cell's
+-- code_ptr and calling through it.
+--
+-- Keying by the CELL WORD rather than the source name is what makes the
+-- optimization shadow-proof: an inner binding of the same name allocates its own
+-- cell, so its call sites can never resolve to an outer entry.  The cell itself is
+-- still built exactly as before, so any occurrence that does NOT take this path —
+-- an escaping occurrence, a partial or over-application — reads an unchanged
+-- closure value.
+
+-- lower the fall-through sentinel: a LABELLED one branches to the next clause's
+-- block; a BARE one (single-clause fn, or a sentinel under a CLam, which
+-- labelFallthrough deliberately does not enter) has no next clause, so the guard
+-- chain is non-exhaustive → @mdk_nonexhaustive_match, the same abort the interpreter
+-- and the EMatch decision tree raise for an unmatched scrutinee.  `@mdk_nonexhaustive_match`
+-- is not a terminator, so the caller's store+branch stays well-formed; the `br` path
+-- leaves them in a dead anonymous block, which LLVM discards.
+-- A sentinel labelled with `siteFtLabel` instead aborts at the site it names:
+-- the guards of a function's last clause failed, and its first clause is where
+-- `medaka run` reports that.
+export
+emitFallthrough : Emit -> String -> (String, LTy)
+emitFallthrough e fname = match ftLabelOf fname
+  Some lbl =>
+    let _ =
+      if startsWith "@" lbl then
+        emitTrapCall
+          e
+          "mdk_nonexhaustive_match"
+          []
+          (stringSlice 1 (stringLength lbl) lbl)
+      else
+        emit e ("  br label %" ++ lbl)
+    ("0", LTInt)
+  None =>
+    emit e (rtLine e "" "void" "mdk_nonexhaustive_match" [])
+    ("0", LTInt)
+
+-- The fall-through label of a function's LAST clause: its packed first-clause
+-- [site] behind an `@`, which no block label starts with, or "" (leave the
+-- sentinel bare) when the site is unlocated.
+export
+siteFtLabel : Emit -> Loc -> String
+siteFtLabel e site =
+  let imm = siteImm e site
+  if imm == "0" then "" else "@" ++ imm
+
+-- a single-clause body whose guards fall through to its function's [site].
+export
+siteFtBody : Emit -> Loc -> CExpr -> CExpr
+siteFtBody e site body = match siteFtLabel e site
+  "" => body
+  lbl => labelFallthrough body lbl
+
+-- ── trap sites ──────────────────────────────────────────────────────────────
+-- A located trap calls the `_at` twin of its runtime abort with one more
+-- argument, the packed site `file << 44 | line << 20 | col` (16, 24 and
+-- 20 bits), where `file` is an id in the program's `@mdk_binary_sites` table.
+-- The runtime prints `file:line:col: ` before the abort's own line.  A site of 0
+-- means no location and calls the plain abort, so an unlocated program's IR is
+-- what it was.
+
+-- The packed site of [l], or "0" when [l] names no file, is the placeholder span,
+-- or does not fit its fields.  The prelude half defines no table of its own.
+export
+siteImm : Emit -> Loc -> String
+siteImm e l = match siteRefOf l
+  Some (table, index) =>
+    let symbol = LN.llvmName (LN.LSiteTable table)
+    e.siteRefs := omInsert symbol () !e.siteRefs
+    "\{siteRefMark}\{intToString index} \{symbol}"
+  None => intToString (sitePacked e l)
+
+-- What a site that is a reference into a site table starts with where an
+-- immediate would stand: `siteOperand` loads it.  No immediate holds a letter.
+siteRefMark : String
+siteRefMark = "ref "
+
+-- The i64 operand of the packed [site] in a call: the immediate, or the word a
+-- reference into a site table loads.  A body another unit handed on carries
+-- such references (`ir.core_ir.siteRef`), and the table is that unit's.
+export
+siteOperand : Emit -> String -> String
+siteOperand e site =
+  if startsWith siteRefMark site then match splitOnChar ' ' site
+    [_, index, symbol] =>
+      let reg = freshReg e
+      emit
+        e
+        "  \{reg} = load i64, ptr getelementptr inbounds (i64, ptr @\{symbol}, i64 \{index})"
+      reg
+    _ => gapStr e ("malformed site reference: " ++ site)
+  else
+    site
+
+-- A unit's site tables, and the `declare` of each table of another unit its
+-- text loads from.  Entry n of a table is the packed site of the n-th location
+-- a handed-on body refers to.
+export
+siteTableLines : Emit -> List String
+siteTableLines e = match e.input.unitInput
+  None => []
+  Some unit =>
+    let linkage = sharedLinkage e "constant"
+    let own =
+      map
+        ((table, sites) =>
+          let symbol = LN.llvmName (LN.LSiteTable table)
+          let words = map (l => "i64 " ++ intToString (sitePacked e l)) sites
+          (
+            symbol,
+            "@\{symbol} = \{linkage} [\{intToString (listLen sites)} x i64] [\{joinWith ", " words}]",
+          ))
+        unit.unitSites
+    let defined = omFromNames (map fst own) omEmpty
+    map snd own
+      ++ map
+        (symbol => "@\{symbol} = external constant [0 x i64]")
+        (filter (symbol => not (omHasKey symbol defined)) (omKeys !e.siteRefs))
+
+sitePacked : Emit -> Loc -> Int
+sitePacked e loc =
+  if e.input.emitHalf == emitHalfPrelude then
+    0
+  else
+    let start = packSite (identityOf e) loc
+    match e.packageSites
+      None => start
+      Some sites => packageRangeToken sites start loc
+
+-- Native packed sites retain the start of the literal's full source range.
+export
+emitSiteLiteral : Emit -> List CExpr -> (String, LTy)
+emitSiteLiteral e args = match siteLiteralLocOf args
+  Some l => match siteRefOf l
+    Some _ => (tagInt e (siteOperand e (siteImm e l)), LTInt)
+    None => emitLit e (LInt (sitePacked e l))
+  None => gapE e "a trap-site literal takes a file and four range coordinates"
+
+-- `call void @<fn>(<args>)` on i64 words, or its `_at` twin with the packed
+-- [site] appended when the site is located.
+export
+emitTrapCall : Emit -> String -> List String -> String -> Unit
+emitTrapCall e fn args site
+  | site == "0" = emit e (rtLine e "" "void" fn (i64Ops args))
+  | otherwise = emitSiteTrapCall e fn args site
+
+-- The `_at` twin call, whether or not the site is located (site 0 is unlocated).
+emitSiteTrapCall : Emit -> String -> List String -> String -> Unit
+emitSiteTrapCall e fn args site = match siteTrapDecl fn
+  None => gapU e ("unknown located trap: " ++ fn)
+  Some decl =>
+    if contains fn !e.siteTraps then
+      ()
+    else
+      registerL
+        e
+        (declareSymbol
+          (Foreign (fn ++ "_at"))
+          (runtimePrototype decl)
+          !e.symOrigin)
+      e.siteTraps := fn :: !e.siteTraps
+    let operand = siteOperand e site
+    emit e (rtLine e "" "void" (fn ++ "_at") (i64Ops (args ++ [operand])))
+
+-- The `declare` of each `_at` twin the program calls.  They go ahead of the
+-- preamble, so every partition sees them.
+export
+siteTrapDeclares : Emit -> List String
+siteTrapDeclares e =
+  map
+    (fn => match siteTrapDecl fn
+      Some decl =>
+        "declare " ++ prototypeText (fn ++ "_at") (runtimePrototype decl)
+      None => gapStr e ("unknown located trap: " ++ fn))
+    (reverseL !e.siteTraps)
+
+-- The site file table, the runtime's `struct mdk_site_file_table` with one row
+-- per file sorted by id, behind the `mdk_binary_sites` pointer the runtime reads
+-- (a weak null there when a program defines none). The prelude half never
+-- defines a table, and neither does a library package: its interface supplies
+-- the additional paths for each linked bytecode object. Keep writable linkage
+-- for bytecode hosts that install a table of their own.
+export
+siteFileTable : Emit -> List String
+siteFileTable e =
+  match if libraryHalf e.input then [] else (identityOf e).orderedFiles
+    [] => []
+    files =>
+      let n = intToString (listLen files)
+      -- the entry's unit does not see whether another unit loads objects
+      let linkage =
+        if !e.loadsObjects || unitMode e.input then "global" else "constant"
+      let rowsTy = "[\{n} x { i32, ptr, i32 }]"
+      let tableTy = "{ i32, ptr, ptr, i32, ptr }"
+      registerGlobal e False ".siterows" rowsTy
+      registerGlobal e False ".sitetable" tableTy
+      registerGlobal e False "mdk_binary_sites" "ptr"
+      let strings = siteFileStrings e 0 files
+      ["; mdk-module \{scopeProgram}"]
+        ++ map fst strings
+        ++ [
+          "@.siterows = private unnamed_addr constant \{rowsTy} [\{joinWith ", " (map snd strings)}]",
+          "@.sitetable = private unnamed_addr constant \{tableTy} { i32 \{n}, ptr @.siterows, ptr null, i32 0, ptr null }",
+          "@mdk_binary_sites = \{linkage} ptr @.sitetable",
+        ]
+
+-- each file's path constant, from the [i]th, with the row naming it.
+siteFileStrings : Emit -> Int -> List (Int, String) -> List (String, String)
+siteFileStrings _ _ [] = []
+siteFileStrings e i ((id, f) :: rest) =
+  let sym = ".sitef.\{intToString i}"
+  let (size, ty, constant) = cStringParts f
+  registerGlobal e False sym ty
+  let row =
+    "{ i32, ptr, i32 } { i32 \{intToString id}, ptr @\{sym}, i32 \{intToString size} }"
+  ("@\{sym} = \{constant}", row) :: siteFileStrings e (i + 1) rest
+
+-- A decision tree's miss: the abort its site names, then `unreachable`.
+export
+emitFailTrap : Emit -> FailSite -> Unit
+emitFailTrap e (NoArm l) =
+  emitTrapCall e "mdk_nonexhaustive_match" [] (siteImm e l)
+  emit e "  unreachable"
+emitFailTrap e (LetRefuted l) =
+  emitTrapCall e "mdk_let_refute" [] (siteImm e l)
+  emit e "  unreachable"
+emitFailTrap e (VariantMiss l con) =
+  let (name, _) = emitLit e (LString con)
+  emitSiteTrapCall e "mdk_variant_update_miss" [name] (siteImm e l)
+  emit e "  unreachable"
+
+-- Only a linked package can synchronously call a bytecode closure.
+export
+packageCallSite : Emit -> CExpr -> String
+packageCallSite e app =
+  if packageMode e.input then siteImm e (appSourceLoc app) else "0"
