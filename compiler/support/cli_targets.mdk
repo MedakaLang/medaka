@@ -21,7 +21,7 @@ import support.util.{endsWith, sortUniqS, startsWith}
 
 -- #1173: a lint target that is neither a listable directory nor a readable
 -- file would otherwise fall through `expandLintTarget`'s `Err _ => [target]` arm as a
--- literal path, which `lintFileDiagTriple` then reads via `readFileSafe` — the
+-- literal path, which `lintFileDiagTripleParsed` then reads via `readFileSafe` — the
 -- same "" -on-error helper `checkJsonFile` uses — so a nonexistent path parses
 -- as EMPTY SOURCE and reports a clean 0-diagnostic result at exit 0. Fail
 -- loudly up front instead (mirrors `assertSnapshotTargetsExist` in

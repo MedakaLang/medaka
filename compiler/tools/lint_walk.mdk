@@ -835,25 +835,6 @@ indexForRun keepAll only disable paths =
     disable
     paths
 
-export
-indexForRoster : List Rule ->
-  String ->
-  Bool ->
-  List String ->
-  List String ->
-  List String ->
-  <IO> Result (List StdlibIndexError) StdlibIndex
-indexForRoster roster root keepAll only disable paths =
-  indexForRosterIn
-    (lintStdlibDir ())
-    (stdlibShardDir ())
-    roster
-    root
-    keepAll
-    only
-    disable
-    paths
-
 -- `indexForRun` over a given roster, with the project's rows read from `root`
 -- (empty: from the project of each of `paths`), the stdlib from `sdir` and its row
 -- shards kept in `shardDir` (empty: not cached).
@@ -1777,10 +1758,9 @@ export
 lintToLines : StdlibIndex ->
   String ->
   String ->
-  Positions ->
-  List Decl ->
+  (List Decl, Positions) ->
   String
-lintToLines idx src path pos prog =
+lintToLines idx src path (prog, pos) =
   let facts = mkFileFacts src prog pos
   joinNl
     (map

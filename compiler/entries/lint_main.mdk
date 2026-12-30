@@ -33,11 +33,11 @@ withTarget : List String -> String -> <IO> Unit
 withTarget only targetPath = match readFile targetPath
   Ok targetSrc =>
     -- A directive suppresses by line, so each finding needs its own span.
-    let (decls, pos) = parseWithPositionsLocated targetSrc
+    let parsed = parseWithPositionsLocated targetSrc
     -- The CLI's own index, since a rule that reads an empty one reports less.
     match buildStdlibIndexResult ()
       Ok idx =>
-        putStr (onlyRules only (lintToLines idx targetSrc targetPath pos decls))
+        putStr (onlyRules only (lintToLines idx targetSrc targetPath parsed))
       Err (StdlibIndexError { path, source, diagnostic }) =>
         ePutStrLn (ppDiagCliSrc source path diagnostic)
         stageExit 1

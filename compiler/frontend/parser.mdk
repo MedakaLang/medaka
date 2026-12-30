@@ -5855,7 +5855,7 @@ parseWithPositions : String -> (List Decl, Positions)
 parseWithPositions src = optionOrPanic "parse error" (parseWithPositionsOpt src)
 
 -- Backward-compatibility alias kept for callers in `compiler/tools/lint.mdk`'s
--- `lintFileDiagTriple` and `compiler/driver/medaka_cli.mdk`'s lint driver. See
+-- `lintFileDiagTripleParsed` and `compiler/driver/medaka_cli.mdk`'s lint driver. See
 -- docs/design/SOURCE-POSITION-DESIGN.md § "Increment 3 — unify the parse entry points
 -- (I6)" for why the dual-tokenize design this replaced existed and was retired.
 export
