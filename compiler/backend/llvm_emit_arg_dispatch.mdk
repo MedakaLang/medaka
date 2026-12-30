@@ -1,0 +1,214 @@
+-- Choosing a method's impl by the runtime tag of an argument, for a site whose
+-- receiver the typechecker left open.
+
+import backend.llvm_emit_apply.{emitArityCall}
+import backend.llvm_emit_calls.{rtLine}
+import backend.llvm_emit_cells.{loadDiscriminant}
+import backend.llvm_emit_ctors.{ctorsOfType, cellTag, isOptionCtor}
+import backend.llvm_emit_impls.{
+  implGroupsForMethodArity, groupTag, groupFnName, groupInherits,
+  groupPositionsOf, groupArity, headGroup, headPos
+}
+import backend.llvm_emit_shapes.{nthStr}
+import backend.llvm_emit_state.{gapE, gapStr, Emit, ImplGroup}
+import backend.llvm_emit_text.{freshLocal, freshReg, emit}
+import backend.llvm_emit_types.{LTy(..)}
+import backend.trmc_analysis.{lengthS}
+import support.ordmap.{OrdMap, omInsert, omHasKey, omEmpty}
+import support.util.{reverseL, contains, isEmptyL}
+
+-- ── arg-position (arg-tag) dispatch at a call site ─────────────────
+-- A method occurrence with no route (RNone), or a bare CVar naming an impl method,
+-- applied to args.  The impl is chosen by the discriminating argument's runtime
+-- constructor TYPE (mirrors eval's filterByTag → runtimeTypeTag), among the groups of
+-- the occurrence's interface (`""` for a bare CVar, which narrows nothing).  Every
+-- instance that inherits the method has a group of its own — an inherited default's
+-- per-instance body — so the groups ARE the whole arm set:
+--   • ONE group — no runtime test is needed: a well-typed call always reaches that
+--     impl, so emit a DIRECT call (covers single-impl + the multi-clause-body
+--     fixture; the multi-clause fall-through lives INSIDE the impl fn's decision
+--     tree, note (n)/(o)).
+--   • SEVERAL groups — load the discriminating argument's cell tag and emit an
+--     if-chain: for each group, test whether the loaded ctor tag is one the group's
+--     TYPE owns (OR over its constructors' hashName, via ctorsOfType), and on a match
+--     call that group's impl fn.  An exhausted chain calls the terminal
+--     `@mdk_dispatch_no_impl` trap — loud at run time, not `unreachable` (the
+--     typechecker proves a real impl exists, but not that this site can emit an arm
+--     for every head that reaches it, e.g. a primitive head, which owns no
+--     constructors — #1075).
+--     The discriminating arg may be an IMMEDIATE nullary ctor, so the tag is read
+--     via `loadDiscriminant` (low-bit branch), not a bare `loadTag` (note (p)).
+export
+emitMethodArgDispatch : Emit ->
+  String ->
+  String ->
+  Int ->
+  List String ->
+  (String, LTy)
+emitMethodArgDispatch e method iface siteArity argOps =
+  match implGroupsForMethodArity e method iface siteArity
+    [] => emitDefaultArgTag e method argOps
+    [g] => emitArityCall e (groupFnName g) argOps (groupArity g) LTInt
+    groups =>
+      emitArgTagDispatch e method groups argOps (argTagCollidingHeads groups)
+
+-- #2445: every chain arm tests the receiver's constructor tag.  Two groups at the
+-- same head therefore create indistinguishable tests, so the guard is emitted inside
+-- the colliding arm as `@mdk_dispatch_ambiguous`.  This keeps declarations at an
+-- unreachable colliding head from rejecting the whole program while making an
+-- actually received ambiguous value loud.  The groups are the occurrence's own
+-- interface's, so two unrelated same-spelled interfaces never false-collide.
+argTagCollidingHeads : List ImplGroup -> List String
+argTagCollidingHeads groups =
+  dupStrings (map groupTag groups) omEmpty omEmpty []
+
+-- the members of [xs] that occur more than once, each reported once, in the order
+-- their second occurrence appears.  [seen] holds every member walked so far; [dupSet]
+-- is the membership view of [dups], which keeps the order.
+dupStrings : List String ->
+  OrdMap Unit ->
+  OrdMap Unit ->
+  List String ->
+  List String
+dupStrings [] _ _ dups = reverseL dups
+dupStrings (x :: rest) seen dupSet dups
+  | omHasKey x seen && not (omHasKey x dupSet) =
+    dupStrings rest seen (omInsert x () dupSet) (x :: dups)
+  | otherwise = dupStrings rest (omInsert x () seen) dupSet dups
+
+-- is THIS arm's head tag one the runtime constructor tag cannot decide?
+argTagArmAmbiguous : List String -> String -> Bool
+argTagArmAmbiguous colliding tag = contains tag colliding
+
+-- the trapped arm body: loud at run time, in place of the impl call this arm would
+-- otherwise make.  `noreturn`, so the block does not fall through.
+emitAmbiguousArm : Emit -> Unit
+emitAmbiguousArm e =
+  emit e (rtLine e "" "void" "mdk_dispatch_ambiguous" [])
+  emit e "  unreachable"
+
+-- an arg-tag site whose interface has no impl groups at all for the method: nothing
+-- can be called, so the site is an honest gap rather than a guess.
+emitDefaultArgTag : Emit -> String -> List String -> (String, LTy)
+emitDefaultArgTag e method _argOps =
+  gapE
+    e
+    ("arg-tag dispatch for method '"
+      ++ method
+      ++ "' has no impl groups (unresolved RNone fallback)")
+
+emitArgTagDispatch : Emit ->
+  String ->
+  List ImplGroup ->
+  List String ->
+  List String ->
+  (String, LTy)
+emitArgTagDispatch e method groups argOps colliding
+  | headPos (groupPositionsOf (headGroup groups)) >= lengthS argOps =
+    gapE
+      e
+      ("arg-tag dispatch for method '"
+        ++ method
+        ++ "': discriminating arg position not supplied (under-applied / unapplied method)")
+  | otherwise =
+    emitArgTagDispatchGo
+      e
+      groups
+      argOps
+      colliding
+      (headPos (groupPositionsOf (headGroup groups)))
+
+emitArgTagDispatchGo : Emit ->
+  List ImplGroup ->
+  List String ->
+  List String ->
+  Int ->
+  (String, LTy)
+emitArgTagDispatchGo e groups argOps colliding discrimPos =
+  let discrimWord = nthStr argOps discrimPos
+  let tagReg = loadDiscriminant e discrimWord
+  let slot = freshReg e
+  emit e ("  " ++ slot ++ " = alloca i64")
+  let endL = "argdispend" ++ intToString (freshLocal e)
+  emitArgDispatchChain e tagReg groups argOps colliding slot endL
+  emit e (endL ++ ":")
+  let r = freshReg e
+  emit e "  \{r} = load i64, ptr \{slot}"
+  (r, LTInt)
+
+emitArgDispatchChain : Emit ->
+  String ->
+  List ImplGroup ->
+  List String ->
+  List String ->
+  String ->
+  String ->
+  Unit
+-- the arms are exhausted: #1958's loud trap, never a bare `unreachable`, which is UB
+-- that `clang -O1+` may fold the preceding tests away against.
+emitArgDispatchChain e tagReg xs0 argOps colliding slot endL = go xs0
+  where
+    go [] =
+      emit e (rtLine e "" "void" "mdk_dispatch_no_impl" [])
+      emit e "  unreachable"
+    -- An inherited default at a head that owns no runtime constructors (a primitive)
+    -- cannot be tag-tested, so it gets no arm and a receiver of that head reaches the
+    -- trap (#1075).
+    go (g :: rest)
+      | groupInherits g && isEmptyL (ctorsOfType e (groupTag g)) = go rest
+    go (g :: rest) =
+      let tag = groupTag g
+      let roster = ctorsOfType e tag
+      e.rostersAsked := roster ++ !e.rostersAsked
+      let cond = emitTagMatch e tagReg roster
+      let n = intToString (freshLocal e)
+      let yes = "argyes" ++ n
+      let next = "argnext" ++ n
+      emit e "  br i1 \{cond}, label %\{yes}, label %\{next}"
+      emit e (yes ++ ":")
+      -- #2445: the tag TEST is still emitted — it is what scopes the trap to the receivers
+      -- that actually reach this head — but the arm body becomes the loud trap, because two
+      -- or more declared impls answer to this one constant and the call this arm would make
+      -- is a coin-flip between them.  Every sibling arm at a non-colliding head is
+      -- untouched.  The trap is `noreturn`, so this block terminates and no `store`/`br` to
+      -- the join label follows.
+      let _ =
+        if argTagArmAmbiguous colliding tag then
+          emitAmbiguousArm e
+        else
+          -- saturate against this group's own declared arity, the same answer the
+          -- single-group site above already takes (see `emitArityCall`).
+          let (rv, _) =
+            emitArityCall e (groupFnName g) argOps (groupArity g) LTInt
+          emit e "  store i64 \{rv}, ptr \{slot}"
+          emit e ("  br label %" ++ endL)
+      emit e (next ++ ":")
+      go rest
+
+-- an i1 that is true when the loaded ctor tag equals ANY of a type's constructor
+-- tags (OR-chain of icmp eq against each hashName).
+emitTagMatch : Emit -> String -> List String -> String
+emitTagMatch e tagReg xs0 =
+  -- an `Option` receiver has no tag for the chain to have loaded
+  if any isOptionCtor xs0 then
+    gapStr
+      e
+      "arg-tag dispatch on an impl of `Option`, whose values carry no tag"
+  else
+    go xs0
+  where
+    go [] =
+      gapStr
+        e
+        "arg-tag dispatch on impl type that owns no constructors (primitive receiver carries no cell tag)"
+    go [c] =
+      let r = freshReg e
+      emit e "  \{r} = icmp eq i64 \{tagReg}, \{intToString (cellTag e c)}"
+      r
+    go (c :: rest) =
+      let r = freshReg e
+      emit e "  \{r} = icmp eq i64 \{tagReg}, \{intToString (cellTag e c)}"
+      let rrest = go rest
+      let o = freshReg e
+      emit e "  \{o} = or i1 \{r}, \{rrest}"
+      o
