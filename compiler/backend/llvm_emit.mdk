@@ -94,9 +94,9 @@ import backend.emit_plan.{
   planEntryMainIsUnit, planEntryMainIsFloat
 }
 import backend.emit_support.{
-  bindNameMap, moduleInitBinds, isFallthroughSentinel, labelFallthrough,
-  rngBound, appParts, appSourceLoc, siteLiteralLoc, isExactCall, isTailCall,
-  implEntryDeclaredArity, nthArm, bindingOrigin
+  bindNameMap, moduleInitBinds, isFallthroughSentinel, rngBound, appParts,
+  appSourceLoc, siteLiteralLoc, isExactCall, isTailCall, implEntryDeclaredArity,
+  nthArm, bindingOrigin
 }
 import backend.emit_target.{Backend(..)}
 import backend.extern_catalog.{LlvmFamily(..), llvmFamily}
@@ -152,11 +152,16 @@ import backend.llvm_emit_literals.{
 import backend.llvm_emit_ops.{
   isArithOp, isEqOp, intOp, floatOp, numOp, intPred, floatPred, isCmpOp
 }
+import backend.llvm_emit_params.{
+  selfFnParamNames, implParamDecls, argParam, closParam, clauseParamName,
+  clauseParamPrefix, implParamEnv, tagToLTy, implParamEnvByPos, patPosTys,
+  paramEnvByPos, ftClause, chainNextLabel, implScrutVars, clauseArm, implRows,
+  implParamEnvTyped, paramDecls, paramEnv
+}
 import backend.llvm_emit_shapes.{
   flattenConcat, letBinds, takeFnRun, dropS, clausesReads, clauseList, hasArgs,
-  nthStr, maxInt, listContains, clauseArity, firstClausePats, takeS, tailS,
-  ptag, allClausesPVar, clausePairs, allPVar, isFnBind, collectFns, fnBinds,
-  valBinds
+  nthStr, maxInt, clauseArity, firstClausePats, takeS, tailS, ptag,
+  allClausesPVar, clausePairs, allPVar, isFnBind, collectFns, fnBinds, valBinds
 }
 import backend.llvm_emit_sigs.{
   installKnownFnMap, installSigMap, definedArity, isKnownFn, canonFnName,
@@ -247,8 +252,7 @@ import ir.core_ir.{
   entryBody, entryIdentity, entryKey, entryMethod, ifaceWordOfKey
 }
 import ir.core_ir_lower.{
-  ArityEnv(..), callModeFor, compileTree, canonPat, patNeedsGuard,
-  programArities
+  ArityEnv(..), callModeFor, compileTree, patNeedsGuard, programArities
 }
 import ir.core_locs.{mapEntryLocs}
 import ir.core_walk.{
@@ -5981,88 +5985,6 @@ trmcImplTry e fname method tag key positions arity clauses =
   else
     False
 
--- the PVar names bound at the self-fn positions, taken from the FIRST clause that
--- binds a plain variable there (impl callback params are PVars across clauses; a
--- non-PVar position contributes no name and is simply not typed specially).
-selfFnParamNames : List (List Pat, CExpr) -> List Int -> List String
-selfFnParamNames clauses positions =
-  dedupS (concatMapClausePVars clauses positions)
-
-concatMapClausePVars : List (List Pat, CExpr) -> List Int -> List String
-concatMapClausePVars [] _ = []
-concatMapClausePVars ((pats, _) :: rest) positions =
-  pvarsAtPositions pats positions 0 ++ concatMapClausePVars rest positions
-
-pvarsAtPositions : List Pat -> List Int -> Int -> List String
-pvarsAtPositions [] _ _ = []
-pvarsAtPositions ((PVar x _ _) :: rest) positions i
-  | listContains positions i = x :: pvarsAtPositions rest positions (i + 1)
-  | otherwise = pvarsAtPositions rest positions (i + 1)
-pvarsAtPositions (_ :: rest) positions i =
-  pvarsAtPositions rest positions (i + 1)
-
--- the lifted impl fn's positional parameters `i64 %arg<i>` … `i64 %arg<n-1>`
--- (arity words), none for a nullary return-position impl.
-implParamDecls : Int -> Int -> List LlvmParam
-implParamDecls n i
-  | i >= n = []
-  | otherwise = argParam i :: implParamDecls n (i + 1)
-
-argParam : Int -> LlvmParam
-argParam i = LlvmParam "i64" ("%arg" ++ intToString i)
-
--- a lifted define's leading closure-cell parameter
-closParam : LlvmParam
-closParam = LlvmParam "i64" "%clos"
-
--- The name a clause group's parameter `i` is bound to while its patterns are
--- tested.  A lifted lambda's captures share the environment with these names, so
--- the prefix is one no source binder can spell.
-clauseParamName : Int -> String
-clauseParamName i = clauseParamPrefix ++ intToString i
-
-clauseParamPrefix : String
-clauseParamPrefix = "$a"
-
--- bind each positional param to its `%argK` operand under its synthetic name
--- (the names the synthetic scrutinee CVars reference).
-implParamEnv : Int -> Int -> OrdMap (String, LTy)
-implParamEnv n i
-  | i >= n = omEmpty
-  | otherwise =
-    omInsert
-      (clauseParamName i)
-      ("%arg" ++ intToString i, LTInt)
-      (implParamEnv n (i + 1))
-
--- map an impl head tag name to its static LTy for use in param typing.
--- Known primitives → their type (a fixed-width `U8`/`U16`/`U32`/`I32` is an Int
--- word, a `U64` or `I64` its boxed cell);
--- everything else (ADT, List, Array, tuples, …) → LTCon.
-tagToLTy : String -> LTy
-tagToLTy "String" = LTStr
-tagToLTy "Int" = LTInt
-tagToLTy "Float" = LTFloat
-tagToLTy "Bool" = LTBool
-tagToLTy "Char" = LTChar
-tagToLTy "U64" = LTU64
-tagToLTy "I64" = LTI64
-tagToLTy t = if isTaggedFixedHead t then LTInt else LTCon
-
--- like implParamEnv, but types param `i` as `tagToLTy tag` when `i ∈ positions`
--- (the receiver-type positions from CImplTagged), otherwise LTInt.
--- This lets `append xs ys = xs ++ ys` in impl Semigroup (List a) emit xs/ys as
--- LTCon → mdk_list_append, and in impl Semigroup String emit them as LTStr →
--- mdk_string_append — without touching emitBin.
-implParamEnvByPos : String -> List Int -> Int -> Int -> OrdMap (String, LTy)
-implParamEnvByPos tag positions n i0 = go i0
-  where
-    go i
-      | i >= n = omEmpty
-    go i =
-      let ty = if listContains positions i then tagToLTy tag else LTInt
-      omInsert (clauseParamName i) ("%arg" ++ intToString i, ty) (go (i + 1))
-
 emitGroupBody : Emit ->
   String ->
   String ->
@@ -6108,26 +6030,6 @@ emitGroupBody e fname tag positions arity clauses =
     arity
     clauses
     noDeclLoc
-
--- build a LTy list of length n, typed as tagToLTy tag at positions ∈ positions,
--- LTInt elsewhere.
-patPosTys : String -> List Int -> Int -> Int -> List LTy
-patPosTys tag positions n i0 = go i0
-  where
-    go i
-      | i >= n = []
-      | otherwise =
-        let ty = if listContains positions i then tagToLTy tag else LTInt
-        ty :: go (i + 1)
-
--- bind PVar params to their %argK operands at the given LTy list.
-paramEnvByPos : List Pat -> List LTy -> Int -> OrdMap (String, LTy)
-paramEnvByPos [] _ _ = omEmpty
-paramEnvByPos ((PVar x _ _) :: rest) (ty :: tys) i =
-  omInsert x ("%arg" ++ intToString i, ty) (paramEnvByPos rest tys (i + 1))
-paramEnvByPos ((PVar x _ _) :: rest) [] i =
-  omInsert x ("%arg" ++ intToString i, LTInt) (paramEnvByPos rest [] (i + 1))
-paramEnvByPos _ _ _ = omEmpty
 
 -- the shared decision-tree body for a coalesced multi-clause group (impl methods
 -- AND top-level fns, slice 2/E1a).  `env` binds the synthetic `$aK` scrutinee
@@ -6240,56 +6142,12 @@ emitClauseChain e env arity xs0 roots slot endL rty outer site = go xs0
         emit e (nextL ++ ":")
         go rest
 
--- label a clause's fall-through sentinels with the block to resume at.  An EMPTY
--- label means "no next clause" and no site to report (an impl method's last
--- clause): leave the sentinels BARE so emitFallthrough lowers them to the
--- unlocated non-exhaustive abort.
-ftClause : String -> (List Pat, CExpr) -> (List Pat, CExpr)
-ftClause "" c = c
-ftClause lbl (pats, body) = (pats, labelFallthrough body lbl)
-
--- the next clause's entry label: the outer fallthrough when this is the last
--- clause, else a fresh clause block label.
-chainNextLabel : Emit -> List (List Pat, CExpr) -> String -> String
-chainNextLabel _ [] outer = outer
-chainNextLabel e _ _ = "clause" ++ intToString (freshLocal e)
-
 -- A root is the word its column tests.  A worker's `double` parameter has none:
 -- its column is all wildcards (`rawClause`), so no test reads this one.
 clauseRoot : Emit -> OrdMap (String, LTy) -> CExpr -> String
 clauseRoot e env root = match floatVarReg env root
   Some _ => "0"
   None => fst (emitExpr e env root)
-
--- the synthetic scrutinee components of a group: `[a0, a1, …]`.  Emitted through
--- `emitArgs`, so each resolves to the param's operand word — `%argK` for an
--- ordinary define, the loop-head reload register under TRMC.
-implScrutVars : Int -> Int -> List CExpr
-implScrutVars n i
-  | i >= n = []
-  | otherwise = CVar (clauseParamName i) AGlobal :: implScrutVars n (i + 1)
-
--- one match arm per clause: arity 1 uses the lone pattern directly; arity ≥2
--- keeps the clause's params as a `PTuple` — NOT because a tuple cell exists (it
--- does not; see emitClauseTree), but because `CArm` carries a single `Pat`.  The
--- leaf binder (`bindArm`) recognises the multi-root case and binds the tuple's
--- element patterns element-wise against the param words.
-clauseArm : Int -> (List Pat, CExpr) -> CArm
-clauseArm 1 (pats, body) = CArm (headPat pats) [] body
-clauseArm _ (pats, body) = CArm (PTuple pats) [] body
-
--- one matrix row per clause, ONE COLUMN PER PARAM (each CANONICALISED into matrix
--- form via canonPat — the same normalisation cInitialRows applies to match arms, so
--- compileTree recognises list/bool/ctor heads); index = the clause position so the
--- decision-tree leaf selects the right arm.  The ARM keeps the RAW patterns
--- (clauseArm) — bindArm re-matches those to bind variables.
-implRows : List (List Pat, CExpr) -> Int -> List (List Pat, Int)
-implRows [] _ = []
-implRows ((pats, _) :: rest) i = (map canonPat pats, i) :: implRows rest (i + 1)
-
-headPat : List Pat -> Pat
-headPat (p :: _) = p
-headPat [] = PWild
 
 indexImplGroupEntries : List CImplEntry ->
   Int ->
@@ -8894,23 +8752,6 @@ emitGDispEdge e env f routes args uslots =
   trmcStoreParamSlots e uslots (dictWords ++ argOps)
   emit e ("  br label %" ++ gDispLabel f)
 
--- like implParamEnv, but types each synthetic `$aK` scrutinee param from the fn's
--- inferred signature param types (FnSig ts) instead of defaulting to LTInt.
--- Params past the signature length (or with no sig) fall back to LTInt.
-implParamEnvTyped : Int -> List LTy -> Int -> OrdMap (String, LTy)
-implParamEnvTyped n _ i
-  | i >= n = omEmpty
-implParamEnvTyped n (ty :: tys) i =
-  omInsert
-    (clauseParamName i)
-    ("%arg" ++ intToString i, ty)
-    (implParamEnvTyped n tys (i + 1))
-implParamEnvTyped n [] i =
-  omInsert
-    (clauseParamName i)
-    ("%arg" ++ intToString i, LTInt)
-    (implParamEnvTyped n [] (i + 1))
-
 -- emit one variable-pattern function clause (the slice-2 path).
 -- module set of top-level fns that RETURN a float-returning closure (their single
 -- clause body is a CLam whose body evidently returns Float, e.g.
@@ -9584,35 +9425,6 @@ emitFnClause e name pats body =
 allInt : List Pat -> List LTy
 allInt [] = []
 allInt (_ :: rest) = LTInt :: allInt rest
-
--- A `PWild` param binds no name but still occupies an ABI slot: emit the `%argN`
--- word (unused in the body) exactly as a `PVar` would, so positional %argN indexing
--- stays aligned.  These `PWild` arms are kept SYMMETRIC with `paramEnv`'s (the two
--- are always used as a pair); every `paramDecls` caller is `allPVar`-gated
--- (`emitFn`, `emitRecLam`), so a `PWild` never actually reaches here — a wildcard
--- outer param routes through `emitMultiClauseFn` — but keeping the arms avoids a
--- spurious catch-all panic if a future caller drops that gate.
-paramDecls : List Pat -> Int -> List LlvmParam
-paramDecls [] _ = []
-paramDecls ((PVar _ _ _) :: rest) i = argParam i :: paramDecls rest (i + 1)
-paramDecls (PWild :: rest) i = argParam i :: paramDecls rest (i + 1)
-paramDecls _ _ = panic "llvm: function parameters must be plain variables"
-
--- bind each parameter to %argN at its inferred static type (every param is an i64
--- word at the ABI; the type only drives int-vs-float instruction selection).
-paramEnv : List Pat -> List LTy -> Int -> OrdMap (String, LTy)
-paramEnv [] _ _ = omEmpty
-paramEnv ((PVar x _ _) :: rest) (ty :: tys) i =
-  omInsert x ("%arg" ++ intToString i, ty) (paramEnv rest tys (i + 1))
-paramEnv ((PVar x _ _) :: rest) [] i =
-  omInsert x ("%arg" ++ intToString i, LTInt) (paramEnv rest [] (i + 1))
--- A `PWild` param binds no name: contribute NO env entry, but still consume its
--- type slot and advance the %argN index so later `PVar` params keep their positions
--- (#671 — a wildcard outer param on a closure-returning fn reached here through
--- `isFloatClosureBody`; the missing arm was the emitter panic).
-paramEnv (PWild :: rest) (_ :: tys) i = paramEnv rest tys (i + 1)
-paramEnv (PWild :: rest) [] i = paramEnv rest [] (i + 1)
-paramEnv _ _ _ = panic "llvm: function parameters must be plain variables"
 
 -- emit a function body in TAIL position: every control path ends in a `ret`.
 -- An `if` recurses into both arms (each arm is itself in tail position and rets);
