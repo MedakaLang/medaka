@@ -658,11 +658,11 @@ checkStoreOfEnv () =
       (checkMaker (buildFingerprint ()))
 
 -- What a checked module's file is made by: the check route and all it imports,
--- the text of the two modules that hand that route its arguments, the entry
--- for a check and the writer of the stdlib's files, which a stored module was
--- checked against, and the code generator, whose output the checker of a
--- compiler that compiles itself is.  A compiler built again from sources that
--- agree on these reads the files the one before it wrote.
+-- the text of the modules that hand that route its arguments and report what it
+-- found, the entry for a check and the writer of the stdlib's files, which a stored
+-- module was checked against, and the code generator, whose output the checker of a
+-- compiler that compiles itself is.  A compiler built again from sources that agree
+-- on these reads the files the one before it wrote.
 export
 checkMadeBy : MadeBy
 checkMadeBy = MadeBy {
@@ -673,6 +673,14 @@ checkMadeBy = MadeBy {
   ],
   mbLeaves = [
     "compiler/driver/medaka_cli.mdk",
+    "compiler/driver/cli_args.mdk",
+    "compiler/driver/install_root.mdk",
+    "compiler/driver/prelude_sources.mdk",
+    "compiler/driver/check_json.mdk",
+    "compiler/driver/diag_json.mdk",
+    "compiler/driver/diag_report.mdk",
+    "compiler/driver/main_shape.mdk",
+    "compiler/tools/check_verb.mdk",
     "compiler/tools/interface_cmd.mdk",
   ],
   mbTrees = ["compiler/ir/", "compiler/backend/"],
