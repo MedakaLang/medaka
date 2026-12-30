@@ -59,6 +59,8 @@ def V (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) : Ty → Val →
       Good (r.eval δ η) (apply P n fs v arg).2 ∧
       (∀ w, (apply P n fs v arg).1 = .ok w → V P δ η b w)
   | .tvar _, _ => False
+  | .data .., _ => False
+  | .tapp .., _ => False
 
 theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
     (η : Nat → CRow) :
@@ -76,6 +78,8 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
     | unit => simp [Ty.subP]
     | arr a r b => simp [Ty.subP]
     | tvar k => simp [Ty.subP]
+    | data d as rs => simp [Ty.subP]
+    | tapp f a => simp [Ty.subP]
     | str q2 =>
       constructor
       · intro h v hv
@@ -92,6 +96,8 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
     | unit => simp [Ty.subP]
     | str q => simp [Ty.subP]
     | tvar k => simp [Ty.subP]
+    | data d as rs => simp [Ty.subP]
+    | tapp f a => simp [Ty.subP]
     | arr a2 r2 b2 =>
       constructor
       · intro h v hv
@@ -114,6 +120,12 @@ theorem subP_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : 
                fun w hw' => (ihb b2).2 hb w (hres w hw')⟩
 
   | tvar j =>
+    intro t2
+    cases t2 <;> simp [Ty.subP, V]
+  | data d as rs =>
+    intro t2
+    cases t2 <;> simp [Ty.subP, V]
+  | tapp f a _ _ =>
     intro t2
     cases t2 <;> simp [Ty.subP, V]
 
@@ -176,6 +188,8 @@ theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : B
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
     | tvar k => simp [Ty.lub] at h
+    | data d as rs => simp [Ty.lub] at h
+    | tapp f a => simp [Ty.lub] at h
     | arr a2 r2 b2 =>
       simp only [Ty.lub] at h
       split at h
@@ -206,6 +220,14 @@ theorem lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : B
     | unit => simp [Ty.lub] at h
     | str q => simp [Ty.lub] at h
     | arr a r b => simp [Ty.lub] at h
+    | data d as rs => simp [Ty.lub] at h
+    | tapp f a => simp [Ty.lub] at h
+  | data d as rs =>
+    intro t2 t h
+    cases t2 <;> simp [Ty.lub] at h
+  | tapp f a _ _ =>
+    intro t2 t h
+    cases t2 <;> simp [Ty.lub] at h
 
 theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat → Auth)
     (η : Nat → CRow) :
@@ -232,6 +254,8 @@ theorem V_subst (P : List FunDef) (σa : List ATm) (σr : List Row) (δ : Nat �
              fun w hw' => (ihb w).mpr (hres w hw')⟩
 -- What a function value carries is what the use wrote.
   | tvar k => intro v; simp [Ty.subst, V]
+  | data d as rs => intro v; simp [Ty.subst, V]
+  | tapp f a _ _ => intro v; simp [Ty.subst, V]
 
 theorem getD_map {α β : Type} (f : α → β) (d : α) :
     ∀ (l : List α) (k : Nat), (l.map f).getD k (f d) = f (l.getD k d)

@@ -4,26 +4,26 @@
 784	misapplied	yes	h784	T-EFFECT-LAUNDER	an impl performed an effect under a free effect variable in the method result
 803	misapplied	yes	h803	T-EFFECT-LAUNDER	an impl performed an effect of its own under a method effect variable
 814	misapplied	yes	h814	T-IMPL-TOO-SPECIFIC	an impl filled a polymorphic result with an effectful function
-817	misapplied	awaits:data	-	-	the Async impls took the method row for the container row
+817	misapplied	awaits:constructor-interfaces	-	-	the Async impls took the method row for the container row
 825	misapplied	yes	h825	T-EFFECT-LAUNDER	an impl stored an effectful callback under a pure arrow
 1028	misapplied	awaits:kinds	-	-	the kind of a row parameter was lost across an opaque export
 1069	misapplied	awaits:kinds	-	-	two modules declaring one type name erased a written effect row
-1094	misapplied	awaits:data	-	-	the effect argument of a type was not compared at unification
-1095	misapplied	awaits:data	-	-	a result index stood in for an argument, so an impl ran a callback at once
+1094	misapplied	yes	h1094	T-EFFECT-INDEX-MISMATCH	the effect argument of a type was not compared at unification
+1095	misapplied	awaits:constructor-interfaces	-	-	a result index stood in for an argument, so an impl ran a callback at once
 1098	wrong-rule	awaits:references	-	-	mutable containers were not invariant in a parameter that carries a row
-1100	misapplied	awaits:data	-	-	a row argument under an abstract head was never collected
+1100	misapplied	awaits:constructor-interfaces	-	-	a row argument under an abstract head was never collected
 1103	misapplied	yes	h1103	T-EFFECT-LAUNDER	a label written before a row variable was dropped when both rows named the variable
 1118	misapplied	as:1103	-	-	the task that adopted 1103
-1121	wrong-rule	awaits:data	-	-	a row under a contravariant type parameter widened
-2107	wrong-rule	awaits:data	-	-	a field under a higher-kinded head was taken as covariant
+1121	wrong-rule	yes	h1121	T-EFFECT-PARAM-VARIANCE	a row under a contravariant type parameter widened
+2107	wrong-rule	awaits:applied-variables	-	-	a field under a higher-kinded head was taken as covariant
 2111	misapplied	yes	h2111	T-EFFECT-LAUNDER	a label outside the written ones was accepted when the row ended in a variable (callers saw the inferred row)
-2122	misapplied	awaits:data	-	-	the table of guaranteed row labels ignored polarity and reachability
+2122	misapplied	awaits:fields	-	-	the table of guaranteed row labels ignored polarity and reachability
 2557	misapplied	yes	h2557	T-EFFECT-LEAK	two closed rows that differ were unified through a generic function
 3328	misapplied	awaits:lazy-values	-	-	a top-level value dropped the row of its right-hand side
 3382	wrong-rule	yes	h3382	T-AUTHORITY	a row filled from the first argument at each call was trusted and the body never held to it
 3496	wrong-rule	yes	h3496	T-EFFECT-LEAK	an append kept the authority of an exact left operand
 3501	wrong-rule	yes	h3501	T-AUTHORITY	an append kept the authority of a signature's variable
-3502	misapplied	awaits:data	-	-	an unbound authority variable was solved to an exact element after an append
+3502	misapplied	yes	h3502	T-EFFECT-LEAK	an unbound authority variable was solved to an exact element after an append
 3523	misapplied	yes	h3523	T-EFFECT-LEAK	a repeated variable in an impl head matched whatever its rows and authorities
 3544	misapplied	awaits:domains	-	-	two Product labels were taken for one domain
 3564	wrong-rule	awaits:paths	-	-	a .. segment walked out of a prefix bound
@@ -32,9 +32,9 @@
 4828	misapplied	awaits:kinds	-	-	an effect-kinded interface variable was accepted at the wrong arity
 5292	misapplied	yes	h5292	T-EFFECT-LEAK	an impl was chosen without comparing the arrow rows of its head
 5293	misapplied	yes	h5293	T-EFFECT-LAUNDER	an impl head's row variable was not rigid in the method body
-5294	misapplied	awaits:data	-	-	the argument of an applied type variable was taken as covariant
+5294	misapplied	awaits:applied-variables	-	-	the argument of an applied type variable was taken as covariant
 5318	misapplied	yes	h5318	T-AUTHORITY	an instance at an unqualified type answered a goal at a qualified one
-5926	wrong-rule	awaits:data	-	-	a path authority reached a text label of the same spelling under a constructor
+5926	wrong-rule	awaits:domains	-	-	a path authority reached a text label of the same spelling under a constructor
 5944	wrong-rule	awaits:externs	-	-	an extern's binding ran on a host its row did not name
 6027	wrong-rule	awaits:paths	-	-	an append took a declared bound's spelling for the value's
 6170	wrong-rule	awaits:paths	-	-	a Net pattern ending in ..* admitted dot segments

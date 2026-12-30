@@ -43,6 +43,12 @@ inductive Ty where
   | str (q : ATm)
   | arr (a : Ty) (r : Row) (b : Ty)
   | tvar (k : Nat)
+  /-- The name of a data type with its authority and row arguments.  The core gives
+      it no values: a program with data types is elaborated first
+      (`EffectCore/Data.lean`), which puts in its place what the data type holds. -/
+  | data (d : Nat) (as : List ATm) (rs : List Row)
+  /-- A data type applied to a type argument. -/
+  | tapp (f a : Ty)
   deriving DecidableEq, Repr
 
 /-- Explicit terms.  Variables are de Bruijn indices; every binder is annotated and
@@ -90,6 +96,8 @@ def Ty.subst (σa : List ATm) (σr : List Row) (σt : List Ty) : Ty → Ty
   | .str q => .str (q.subst σa)
   | .arr a r b => .arr (a.subst σa σr σt) (r.subst σa σr) (b.subst σa σr σt)
   | .tvar k => (σt[k]?).getD (.tvar k)
+  | .data d as rs => .data d (as.map (·.subst σa)) (rs.map (·.subst σa σr))
+  | .tapp f a => .tapp (f.subst σa σr σt) (a.subst σa σr σt)
 
 -- Values and the run.
 

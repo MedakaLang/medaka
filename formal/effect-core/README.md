@@ -2,9 +2,9 @@
 
 A small model of Medaka's effect rules in Lean 4, with machine-checked proofs. The design is
 `docs/design/EFFECTS-FORMALIZATION-DESIGN.md`; read that first. This is its stage 1 and the
-first two features of its stage 2: the model covers computed paths, bounded authority binders,
-row variables, callbacks, type variables, interfaces and the run-time file bound, and nothing
-else yet.
+first three features of its stage 2: the model covers computed paths, bounded authority
+binders, row variables, callbacks, type variables, interfaces, data types of one constructor
+and one field, and the run-time file bound, and nothing else yet.
 
 ## Build
 
@@ -37,6 +37,7 @@ It then holds the index of the hole corpus to the entries Lean lists (below).
 | `EffectCore/Sem.lean` | What a type means; lemmas on rows, subtyping and substitution |
 | `EffectCore/Soundness.lean` | `program_sound`: a checked program asks only for what its row admits |
 | `EffectCore/Interfaces.lean` | Interfaces by dictionary passing: the function an impl defines, and `iprogram_sound` |
+| `EffectCore/Data.lean` | Data types by elaboration: a data type is the type of its field; `dprogram_sound` |
 | `EffectCore/Examples.lean` | Programs through the checker, historical hole shapes among them |
 | `EffectCore/Refuted.lean` | A rule the compiler once had, refuted |
 | `EffectCore/Frames/Lang.lean` | The same language with the run-time file bound (frames, hidden grants, owner frames) |
@@ -93,6 +94,40 @@ what follows once the choice is made, and the holes that were a wrong choice (#3
 #5292, #5318) are in the corpus as a use typed at its goal and not at its impl. An impl
 where an authority variable has no bound is no program (`IProg.item`).
 
+## Data types
+
+A data type with one constructor of one field is a name for the type of its field
+(`DataDef` in `EffectCore/Data.lean`). `data D p e a = MkD field` has authority, row and
+type parameters, and its field is a type over them, which may name a data type declared
+before it. A program with data types is elaborated before it is checked (`DProg.elab`):
+each use of the name, at its arguments, is replaced by the field at those arguments. The
+constructor and the function that takes a value apart are then the identity
+(`DataDef.con`, `DataDef.des`), and `dprogram_sound` is `program_sound` of the elaborated
+program. The elaboration is a definition, with nothing proved of it: it is what a data
+type means in the model. In the core types the names are inert (`Ty.data`, `Ty.tapp`): no
+value has such a type and such a type compares with nothing, itself included, so a
+program checked without being elaborated can neither make a value of a data type nor
+pass one.
+
+So a data type varies in an argument as its field does. A row on an arrow of the field may
+widen, a row on a callback the field takes may narrow, and one in both places may do
+neither. The model keeps no table of variances that could be wrong. Three of the
+historical holes are a comparison of two instances of a data type that did not look at
+what the type holds: a row argument not compared at all (#1094), a row under a parameter
+the field takes as an argument let widen (#1121), and a text under a constructor given an
+authority its value does not have (#3502).
+
+The compiler is stricter than this meaning, and says so in its diagnostics. It takes an
+authority or a row argument of a data type as invariant, whatever the field does with it
+(`T-AUTHORITY-INDEX-MISMATCH`, `T-EFFECT-INDEX-MISMATCH`), and under a type parameter the
+field takes in it wants the two rows equal (`T-EFFECT-PARAM-VARIANCE`). A program refused
+for that alone is one the model accepts and the compiler refuses, which the comparison
+below counts and does not fail on.
+
+Not covered: several constructors, several fields, a data type that names itself (a list,
+a tree), and a type variable applied to arguments (`f a`), so no interface over a type
+constructor. Taking a value apart is then only taking its one field out.
+
 ## The hole corpus
 
 `test/effect_hole_fixtures/INDEX.tsv` lists the 39 historical holes in the effect rules. A
@@ -101,8 +136,9 @@ pair of Medaka programs beside the index. `test/formal_effect_core.sh` fails unl
 rows that claim a core side are exactly those entries;
 `test/effect_hole_corpus_test.mdk` gives the Medaka programs to the compiler. The other
 rows name the feature of the model they wait for. Adding that feature adds their entries.
-Three of the rows that wait for data types (#817, #1095, #1100) are about a method over
-`f e a`, and need an interface over a type constructor as well.
+Three rows (#817, #1095, #1100) are about a method over `f e a`, and wait for an
+interface over a type constructor. One (#2122) is about what a declaration guarantees of
+a row parameter across its fields, and waits for a data type with several fields.
 
 An entry also names the function of its hole the checker must refuse (`site`), and the
 build fails unless the checker accepts every function before that one and refuses it.
@@ -122,21 +158,43 @@ Each body is generated to fit simple types, and its signature is the one the mod
 for it when every comparison in the body is taken as passed. A method's rows are what the
 bodies of its two impls do. So a signature can lie with nothing done to it, where a body
 passes a value its callee's signature does not take, or where an impl at a head with a row
-variable runs its parameter: the model refuses nearly three in ten of the cases whose
-signatures were left alone. In nearly one case in two, one signature is also narrowed, a
+variable runs its parameter: the model refuses about one in four of the cases whose
+signatures were left alone. In nearly one case in two, one signature is also changed, a
 function's or a method's: a label, a pattern, the binder or the row variable is dropped, a
 pattern is narrowed or replaced by the binder, a result is given a qualifier, or the rows of
 two arrows change places. (A method keeps its row variable: the compiler refuses a method
 whose variable is left on an argument alone, whatever its impls do.) Each function, and
 each function an impl defines, also gets two drivers, which apply it to arguments that
 keep what its signature says, and the model runs them. The second driver of a function
-passes callbacks that do nothing. Where a function with no context has a type variable,
-both drivers pass callbacks that act, and the variables stand for text and unit the other
-way round in the second, so a callback over two type variables reads in one and prints in
-the other.
+passes the other of two texts (the empty one, or a prefix itself) and callbacks that do
+nothing. Where a function with no context has a type variable, both drivers pass callbacks
+that act, and the variables stand for text and unit the other way round in the second, so
+a callback over two type variables reads in one and prints in the other. A callback that
+is handed a function runs it first, where its own row admits that function's. A result
+that is a text at a written authority is read under that authority, so a qualifier that
+lies shows as a run that leaves its row. A result of a data type is taken apart and what
+it held is applied or read in its turn, so an authority or a row written as an argument
+of a data type is one a run is held to.
 `EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
 as a user label of the `Prefix` domain, where a pattern compares text as it does in the
 model.
+
+
+One case in two declares one or two data types before its units (`dataCount`), each with
+one constructor of one field: a thunk, a value, a text of an authority, a reader, a
+consumer, an action, a function that takes a callback, a step, or another data type. Its
+constructor and the function that takes a value apart (`MkD0`, `unD0`) are functions of
+the case like any other, and a function may take a value of the data type or return one,
+at its own variables or at written arguments. Where a data type has a type parameter, a
+unit may also be a relay: a function from the data type at a function type to that type.
+One relay in two has its signature changed, mostly at a row of the type argument, and
+there a row may also gain a label (`add-stdout`): that lies where the data type takes
+values of the parameter in, and says less than it could where it gives them out. The
+name of such a change ends in `.arg` in the table of verdicts. The model judges a case
+with each data type replaced by its field (`Case.elab`). A seed with no data type has
+the functions and the signatures it had before the generator made data types. Its
+drivers may differ: the second driver now passes the other of two texts, a driver reads
+a text it is returned, and its callbacks run a function they are handed.
 
 An interface is `K0` or `K1` with one method, `m0` or `m1`, over one type parameter. Its
 method takes a value of the parameter's type and returns unit, a text, a value of that
@@ -165,13 +223,27 @@ or a place where the model is coarser than the compiler, which is then a change 
 model. It reports the cases the model accepts and the compiler refuses without failing:
 the compiler's rules are coarser than the model's in places its spec names.
 
+One kind of the second is reported and does not fail: a case the model refuses only
+inside local functions nothing uses that name a method (`Solve.live`; the table of
+verdicts marks the refused function `:unused`). The checker judges such a function like
+any other. The compiler settles the instance a method names inside a local function
+where the function is used, so with no use it accepts there what it refuses once the
+function is used. No run enters such a function, and a case with a run that leaves its
+row fails whatever its mark. The mark is wider than its reason: whatever else the model
+refuses inside such a function is excused with it. An unused local function that names
+no method is not taken out, and a refusal there fails the script.
+
 It also fails when the run could not have found a hole: when the compiler exits with
 neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
 a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
-its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a narrowed
+its row by a read or fewer than 1 in 50 by a print, fewer than 1 in 4 has a changed
 signature, fewer than 1 in 4 has an interface, fewer than 1 in 20 a function under a
-context or fewer than 1 in 25 one that names the method of its context (read from
-`units.tsv`, which the generator writes beside its verdicts), more than 1 in 200 is
+context or fewer than 1 in 25 one that names the method of its context, fewer than 1 in 4
+a data type that a function of the case uses or fewer than 1 in 5 one that a signature
+names, fewer than 1 in 8 a driver that takes a result of a data type apart and applies
+or reads what it held (all read from
+`units.tsv`, which the generator writes beside its verdicts), fewer than 1 in 100 a
+signature changed at a row in a type argument of a data type, more than 1 in 200 is
 refused for a reason outside the effect rules, the
 compiler accepts fewer than half of what the model accepts, or in more than 1 case in 100
 the model accepts every function and refuses a driver, which is what a driver that does

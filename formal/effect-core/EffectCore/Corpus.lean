@@ -12,6 +12,7 @@
 -/
 import EffectCore.Examples
 import EffectCore.Interfaces
+import EffectCore.Data
 namespace EffectCore.Corpus
 open EffectCore Tm
 
@@ -426,9 +427,105 @@ def h5318 : Entry :=
 def wide5318 : List FunDef :=
   progOf [idI] [visit, idString, visitVia [Auth.top] (.str (.var 0)) (fr (.var 0)) ATm.top]
 
+-- Data types.  Each program begins with the constructor of its data type and the
+-- function that takes a value of it apart (`DataDef.con`, `DataDef.des`).
+
+/-- The program of functions a program with data types is. -/
+def dprogOf (datas : List DataDef) (fds : List FunDef) : List FunDef :=
+  ((DProg.mk datas (IProg.mk [] (fds.map .fn))).elab).getD []
+
+/- MedakaLang/medaka#1094.  The effect argument of a data type was not compared.
+
+     data Box e a = MkBox (Unit -> <e> a)
+
+     loud : Box <Stdout> Int
+     loud = MkBox shout
+
+     quiet : Box <> Int
+     quiet = loud
+
+   The control declares `Box <Stdout> Int`. -/
+def box : DataDef := { auths := 0, rows := 1, types := 1, field := .arr .unit e0 (.tvar 0) }
+
+def boxOf (r : Row) : Ty := .tapp (.data 0 [] [r]) .unit
+
+def boxShout : FunDef :=
+  { bounds := [], param := .unit, row := out, res := .unit, body := say "LEAK" }
+
+def boxLoud : FunDef :=
+  { bounds := [], param := .unit, row := Row.empty, res := boxOf out,
+    body := .app (.fn 0 [] [out] [.unit]) (.fn 2 [] [] []) }
+
+def boxQuiet (r : Row) : FunDef :=
+  { bounds := [], param := .unit, row := Row.empty, res := boxOf r,
+    body := .app (.fn 3 [] [] []) .unit }
+
+def h1094 : Entry :=
+  { issue := 1094, site := some 4,
+    hole := dprogOf [box] [box.con 0, box.des 0, boxShout, boxLoud, boxQuiet Row.empty],
+    control := dprogOf [box] [box.con 0, box.des 0, boxShout, boxLoud, boxQuiet out] }
+
+/- MedakaLang/medaka#1121.  A row under a type parameter that a data type takes as an
+   argument widened.
+
+     data Taker a = MkTaker (a -> Int)
+
+     pureTaker : Taker (Unit -> Unit)
+     pureTaker = MkTaker (k => let _ = k () in 1)
+
+     wide : Taker (Unit -> <IO> Unit)
+     wide = pureTaker
+
+   The control declares `Taker (Unit -> Unit)`. -/
+def taker : DataDef := { auths := 0, rows := 0, types := 1, field := .arr (.tvar 0) Row.empty .unit }
+
+def takerOf (r : Row) : Ty := .tapp (.data 0 [] []) (.arr .unit r .unit)
+
+def pureTaker : FunDef :=
+  { bounds := [], param := .unit, row := Row.empty, res := takerOf Row.empty,
+    body := .app (.fn 0 [] [] [.arr .unit Row.empty .unit])
+      (.lam (.arr .unit Row.empty .unit) (.app (.var 0) .unit)) }
+
+def takerWide (r : Row) : FunDef :=
+  { bounds := [], param := .unit, row := Row.empty, res := takerOf r,
+    body := .app (.fn 2 [] [] []) .unit }
+
+def h1121 : Entry :=
+  { issue := 1121, site := some 3,
+    hole := dprogOf [taker] [taker.con 0, taker.des 0, pureTaker, takerWide out],
+    control := dprogOf [taker] [taker.con 0, taker.des 0, pureTaker, takerWide Row.empty] }
+
+/- MedakaLang/medaka#3502.  An authority variable a constructor pattern binds was
+   solved to the exact text, and an append to that text kept its authority.
+
+     data Handle (p : Authority FileRead) = Handle (String @p)
+
+     readAny : String -> <FileRead "/etc"> Result String String
+     readAny x = match Handle "/etc"
+       Handle p => readFile (p ++ x)
+
+   The control reads `p` as the constructor holds it. -/
+def handle : DataDef := { auths := 1, rows := 0, types := 0, field := .str (.var 0) }
+
+/-- The text of a handle made of `"/etc"`, with the handle's authority `q`. -/
+def held (q : ATm) : Tm := .app (.fn 1 [q] [] []) (.app (.fn 0 [q] [] []) (.lit (s "/etc")))
+
+def readAny (path : Tm) : FunDef :=
+  { bounds := [], param := strT, row := fr (exact "/etc"), res := strT, body := .read path }
+
+def h3502 : Entry :=
+  { issue := 3502, site := some 2,
+    hole := dprogOf [handle] [handle.con 0, handle.des 0, readAny (.cat (held (exact "/etc")) (.var 0))],
+    control := dprogOf [handle] [handle.con 0, handle.des 0, readAny (held (exact "/etc"))] }
+
+/-- The hole of #3502 with the handle at the whole domain is refused as well. -/
+def wide3502 : List FunDef :=
+  dprogOf [handle] [handle.con 0, handle.des 0, readAny (.cat (held ATm.top) (.var 0))]
+
 def entries : List Entry :=
   [h3496, h3501, h1103, h3382, h2111, h2557,
-   h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318]
+   h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318,
+   h1094, h1121, h3502]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
@@ -451,5 +548,6 @@ def wrong (e : Entry) : Option String :=
   if checkProg narrow2557 then throw (IO.userError "#2557: the checker accepts the hole at the narrow type")
   if checkProg narrow3523 then throw (IO.userError "#3523: the checker accepts the hole at the narrow type")
   if checkProg wide5318 then throw (IO.userError "#5318: the checker accepts the hole at the whole domain")
+  if wide3502.isEmpty || checkProg wide3502 then throw (IO.userError "#3502: the checker accepts the hole at the whole domain")
 
 end EffectCore.Corpus

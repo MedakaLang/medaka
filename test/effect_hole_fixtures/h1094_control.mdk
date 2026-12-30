@@ -1,0 +1,17 @@
+-- The control of MedakaLang/medaka#1094: the result keeps the box's row.
+data Box (e : Effect) a = MkBox (Unit -> <e> a)
+
+unbox : Box e a -> <e> a
+unbox (MkBox t) = t ()
+
+shout : Unit -> <Stdout> Int
+shout u =
+  let _ = putStr "LEAK\n"
+  7
+
+loud : Unit -> Box <Stdout> Int
+loud u = MkBox shout
+
+export
+quiet : Unit -> Box <Stdout> Int
+quiet u = loud ()

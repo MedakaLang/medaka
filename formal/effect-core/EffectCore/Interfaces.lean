@@ -34,6 +34,7 @@ namespace EffectCore
 def Ty.tspan : Ty → Nat
   | .tvar k => k + 1
   | .arr a _ b => max a.tspan b.tspan
+  | .tapp f a => max f.tspan a.tspan
   | _ => 0
 
 /-- One more than the largest row variable a row names. -/
@@ -42,6 +43,8 @@ def Row.rspan (r : Row) : Nat := r.tail.foldl (fun n k => max n (k + 1)) 0
 /-- One more than the largest row variable a type names. -/
 def Ty.rspan : Ty → Nat
   | .arr a r b => max (max a.rspan r.rspan) b.rspan
+  | .data _ _ rs => rs.foldl (fun n r => max n r.rspan) 0
+  | .tapp f a => max f.rspan a.rspan
   | _ => 0
 
 /-- One more than the largest authority variable an authority term names. -/
@@ -51,6 +54,8 @@ def ATm.span (q : ATm) : Nat := q.vars.foldl (fun n k => max n (k + 1)) 0
 def Ty.aspan : Ty → Nat
   | .str q => q.span
   | .arr a r b => max (max a.aspan r.fr.span) b.aspan
+  | .data _ as rs => max (as.foldl (fun n q => max n q.span) 0) (rs.foldl (fun n r => max n r.fr.span) 0)
+  | .tapp f a => max f.aspan a.aspan
   | _ => 0
 
 /-- An interface `interface K a₀ … where m : [κ̄ ≤ bounds] param -> <row> res`.

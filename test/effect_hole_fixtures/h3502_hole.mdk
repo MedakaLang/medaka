@@ -1,0 +1,8 @@
+-- MedakaLang/medaka#3502: an authority variable a constructor pattern binds was solved
+-- to the exact text, and an append to that text kept its authority.
+data Handle (p : Authority FileRead) = Handle (String @p)
+
+export
+readAny : String -> <FileRead "/etc"> Result String String
+readAny x = match Handle "/etc"
+  Handle p => readFile (p ++ x)

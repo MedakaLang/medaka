@@ -1,0 +1,12 @@
+-- The control of MedakaLang/medaka#1121: the taker keeps its parameter.
+data Taker a = MkTaker (a -> Int)
+
+runTaker : Taker a -> a -> Int
+runTaker (MkTaker g) x = g x
+
+pureTaker : Unit -> Taker (Unit -> Unit)
+pureTaker u = MkTaker (k => let _ = k () in 1)
+
+export
+wide : Unit -> Taker (Unit -> Unit)
+wide u = pureTaker ()

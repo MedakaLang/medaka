@@ -315,7 +315,7 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
    already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.
    The other 33 waited for a feature of the model.
-2. **Stage 2 (two features done).** Grow the model in the order of 4.1. Each feature lands
+2. **Stage 2 (three features done).** Grow the model in the order of 4.1. Each feature lands
    with its theorems proved again and its corpus entries. My estimate for the whole model is
    8,000 to 15,000 lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a
    fifth of the features, and the ones left are heavier.
@@ -384,6 +384,76 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      declares the method's row, so a choice of impl other than the model's would
      change a verdict only through the head's type; a method is always applied to its
      first argument; and no context is over a method with a row variable of its own.
+   - Data types of one constructor and one field are in, by elaboration
+     (`EffectCore/Data.lean`). A data type is a name for the type of its field, a
+     program is elaborated before it is checked, and `dprogram_sound` is
+     `program_sound` of the elaborated program. A data type then varies in each
+     argument as its field does, and the model keeps no table of variances. The
+     corpus gains three holes (#1094, #1121, #3502) and has 18 entries. 20 holes
+     wait: 5 for a type variable applied to arguments or an interface over a type
+     constructor (#817, #1095, #1100, #2107, #5294), 1 for a data type with several
+     fields (#2122), and 14 for kinds, paths, references, domains, lazy values and
+     externs. Not covered: several constructors or fields, a data type that names
+     itself, and `f a`.
+   - The generator declares one or two data types in one case in two, of nine kinds
+     (a thunk, a value, a text of an authority, a reader, a consumer, an action, a
+     function that takes a callback, a step, another data type), builds their values
+     and takes them apart, and makes relays: functions from a data type at a function
+     type to that type, half of them with a signature changed, mostly at a row of
+     the type argument. A driver now reads a text it is returned at a written
+     authority, and takes a returned value of a data type apart and runs what it
+     held. Of 60,000 programs (seeds 1000 to 60999), 30,001 have a data type and
+     4,237 a signature changed at a row in a type argument. Among the 30,001, both
+     accept 12,090 and both refuse 15,556; 9,426 have a run that leaves its row, and
+     the compiler accepts none of them. Over the 60,000, 20,254 have such a run and
+     the compiler accepts none; it accepts one program the model refuses, inside a
+     local function nothing uses (below). A second range, 20,000 from seed
+     910000000, has 6,744 with such a run, none accepted, and no program accepted
+     that the model refuses. Of the 80,000, 29 are refused outside the effect rules,
+     each for an instance nothing settles.
+   - The compiler is stricter than the model on data types. Of the 60,000 it refuses
+     2,354 of the 14,444 programs with a data type that the model accepts (16.3%),
+     against 530 of 12,263 without one (4.3%). In 182 of them its diagnostic names
+     the cause: an authority or a row argument of a data type is invariant, and under
+     a type parameter the data type takes in two rows must be equal. In the others,
+     by a sample of 16 read, it has taken for the whole domain an authority it does
+     not carry through a type variable or cannot settle: the result of a function
+     that returns a literal text, once the function passes through a constructor; the
+     authority of a reader that reads nothing.
+   - Whether the comparison could find a hole in these rules was tried on three
+     compilers, each with one check of the unifier taken out by hand: one never
+     compares the effect argument of a type, one never reports an authority index
+     that differs, one does not compare two rows under a type parameter the data type
+     takes in. On 2,000 programs (seeds 1000 to 2999) the script fails on each. The
+     first accepts 5 programs whose run leaves its row and 7 more the model refuses;
+     the second 1 and 1; the third 2 and 9. A first version of the generator let the
+     third through, since no program put a function type under a type parameter and
+     changed its row: relays are the answer to that.
+   - One program of the 60,000 (seed 17911) is accepted by the compiler and refused
+     by the model. A method is given an effectful thunk where its impl's head is a
+     function with no effect, inside a local function nothing uses. The compiler
+     settles that instance where the local function is used, and refuses the program
+     once it is; no run enters such a function. The generator marks a refusal that
+     lies only in local functions nothing uses that name a method (`Solve.live`),
+     and the script reports the case without failing.
+   - The review of this change, by a model that did not write it, found no defect in
+     the model and one gap in the comparison: with the step by which a driver takes
+     a returned value of a data type apart taken out of the generator, the script
+     stayed green, with 39 fewer of 2,000 programs having a run that leaves its
+     row. The script now fails when fewer than 1 case in 8 has a driver that takes
+     such a value apart and applies or reads what it held (602 of those 2,000 have
+     one). It also found the mark for unused code wider than its reason, which is
+     why the mark asks that the local function name a method: of 74 programs marked
+     in the two ranges before, 9 are marked now.
+   - The compiler of 2026-09-28 (`911695cf65`) on 3,000 of these programs written
+     without an authority binder on a function, the form that compiler reads (seeds
+     50000 to 52999): it accepts 10 the model refuses, none with a run that leaves
+     its row. Nine are the #5293 shape, an impl at a function head with a row
+     variable, and one the #5292 shape, an effectful thunk for an impl at a function
+     head with no effect. Today's compiler refuses all ten, and accepts none the
+     model refuses. That compiler also accepts the corpus's fixture for #3502, and
+     the generated programs do not find that hole: they take a data type apart
+     through a signed function, never by a pattern in a body.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,
@@ -463,6 +533,14 @@ the answer is clear, a decision for Val when it is a design question.
   on the spike's fragment before the model grows, so that each feature added to the model
   arrives with its generated programs, and a disagreement is found while the feature is
   small. The first runs bore this out: they changed the model's rule for `++` (section 6).
+- **Interfaces are dictionary passing, and the model chooses no impl.** GHC elaborates a
+  class to a record of functions. A term of the model names the impl it uses, and the
+  checker types the use at that impl whatever goal it was chosen for, so no rule for
+  choosing can be unsound in the model. How the compiler chooses is measured.
+- **A data type is the type of its field.** How it varies in a parameter then follows
+  from the field, and there is no table of variances to get wrong. This holds for one
+  constructor of one field; several constructors and a data type that names itself
+  need sums and recursive types in the core, and may change how this is done.
 
 **The scope: Val chose A on 2026-12-30.**
 

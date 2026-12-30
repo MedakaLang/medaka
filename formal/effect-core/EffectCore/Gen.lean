@@ -9,10 +9,10 @@
   its body when every comparison in it is taken as passed (`lax`); a method's
   are what the bodies of its two impls do.  So a signature can already lie
   where a body passes a value its callee's signature does not take, or where an
-  impl at a head with a row variable runs its parameter: nearly three cases in
-  ten whose signatures were left alone are refused by the model.  In nearly one
-  case in two, one signature is also narrowed (a mutation): a function's, or a
-  method's, which narrows what both of its impls declare.
+  impl at a head with a row variable runs its parameter: about one case in four
+  whose signatures were left alone is refused by the model.  In nearly one case
+  in two, one signature is also changed (a mutation): a function's, or a
+  method's, which changes what both of its impls declare.
 
   An impl is the function it defines (`Impl.fundef`) and a use of a method names
   that function.  The source writes the method, and the compiler chooses the impl
@@ -21,9 +21,27 @@
   declares the method's row, so a choice of impl other than the model's would
   change a verdict only through the head's own type.
 
+  A case in two declares one or two data types before its units (`dataCount`,
+  read from the seed, so that a case with none has the functions and the
+  signatures this generator gave the seed before it made data types; its
+  drivers may differ).  Each has one constructor of one
+  field: a thunk, a value, a text of an authority, a reader, a consumer, an
+  action, a function that takes a callback, a step, or another data type
+  (`dataOf`).  Its constructor and the function that takes a value of it apart
+  are functions of the case like any other (`DataDef.con`, `DataDef.des`), and
+  a function may take a value of it or return one.  The types a use learns are
+  read through the field (`learn`), and the model's verdicts are on the case
+  with each data type replaced by its field (`Case.elab`).
+
+  Where a data type has a type parameter, a unit may also be a relay: a function
+  from the data type at a function type to that type.  One relay in two has its
+  signature changed, mostly at a row of the type argument, where a row may also
+  gain a label: a lie where the data type takes values of the parameter in.
+
   Each function, and each function an impl defines, gets two drivers: it applied
   to arguments that keep what its signature says, under the row that signature
-  gives the call.  A driver whose run asks for something outside its row shows
+  gives the call.  A result of a data type is taken apart and what it held is
+  applied in turn.  A driver whose run asks for something outside its row shows
   that a signature in the case lies.
 
   The model's verdict on a function is `accepts`: whether `checkFun` passes its
@@ -70,6 +88,9 @@ instance : Inhabited Tm := ⟨.unit⟩
 instance : Inhabited Ty := ⟨.unit⟩
 instance : Inhabited FunDef := ⟨⟨[], .unit, Row.empty, .unit, .unit⟩⟩
 instance : Inhabited Iface := ⟨⟨1, [], .unit, Row.empty, .unit⟩⟩
+instance : Inhabited DataDef := ⟨⟨0, 0, 0, .unit⟩⟩
+instance : Inhabited ATm := ⟨ATm.bot⟩
+instance : Inhabited Row := ⟨Row.empty⟩
 
 -- Simple types, and the model's inference without its comparisons.
 
@@ -78,6 +99,8 @@ inductive Sh where
   | str
   | arr (a b : Sh)
   | tvar (k : Nat)
+  | data (d : Nat)
+  | tapp (f a : Sh)
   deriving DecidableEq, Inhabited
 
 def sh : Ty → Sh
@@ -85,6 +108,23 @@ def sh : Ty → Sh
   | .str _ => .str
   | .arr a _ b => .arr (sh a) (sh b)
   | .tvar k => .tvar k
+  | .data d _ _ => .data d
+  | .tapp f a => .tapp (sh f) (sh a)
+
+/-- The join of two types for a signature, where the model's own has none: two
+    instances of a data type joined argument by argument.  That is their join only
+    where the data type's field is covariant in the argument; elsewhere the
+    signature made from it is one more that may lie. -/
+def lubD (B : List Auth) (t u : Ty) : Ty :=
+  match Ty.lub B t u with
+  | some v => v
+  | none =>
+    let rec go : Ty → Ty → Ty
+      | .data d as rs, .data d' as' rs' =>
+        if d = d' then .data d (List.zipWith ATm.join as as') (List.zipWith Row.join rs rs') else .data d as rs
+      | .tapp f a, .tapp f' a' => .tapp (go f f') ((Ty.lub B a a').getD a)
+      | t, _ => t
+    go t u
 
 /-- `infer` with every comparison taken as passed: the type and the row a term
     would have if what it passes where were accepted. -/
@@ -114,7 +154,7 @@ def lax (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × Row
   | Γ, .ite c a b =>
     match lax S B Γ c, lax S B Γ a, lax S B Γ b with
     | some (_, rc), some (ta, ra), some (tb, rb) =>
-      some ((Ty.lub B ta tb).getD ta, (rc.join ra).join rb)
+      some (lubD B ta tb, (rc.join ra).join rb)
     | _, _, _ => none
   | _, .fn f as rs ts =>
     (S[f]?).map fun fd => ((Ty.arr fd.param fd.row fd.res).subst as rs ts, Row.empty)
@@ -137,7 +177,24 @@ inductive Shape where
   /-- A function with the context `K<k> a0 =>`.  Its parameter is the method, and
       its body a lambda over the parameter the source writes. -/
   | given (k : Nat)
+  /-- The constructor of the data type `d`, and the function that takes a value
+      of it apart. -/
+  | con (d : Nat)
+  | des (d : Nat)
   deriving Inhabited
+
+/-- Which of a case's functions is the constructor of the data type `d`. -/
+def conIx (shapes : List Shape) (d : Nat) : Option Nat :=
+  (List.range shapes.length).find? fun j =>
+    match shapes[j]! with
+    | .con d' => d' == d
+    | _ => false
+
+def desIx (shapes : List Shape) (d : Nat) : Option Nat :=
+  (List.range shapes.length).find? fun j =>
+    match shapes[j]! with
+    | .des d' => d' == d
+    | _ => false
 
 structure Ctx where
   S : List FunDef
@@ -148,6 +205,8 @@ structure Ctx where
   /-- In a function with a context, the interface whose method the outermost
       variable holds. -/
   dict : Option Nat := none
+  /-- The data types, as declared. -/
+  datas : List DataDef := []
 
 /-- What the interface `k` has an instance at: the head of each impl, with the function
     the impl defines, and in a function with that context its own type variable,
@@ -186,8 +245,8 @@ def apps (f : Tm) (args : List Tm) : Tm := args.foldl .app f
 def atTypes (ts : List Ty) : Ty → Ty
   | .tvar k => ts.getD k (.tvar k)
   | .arr a r b => .arr (atTypes ts a) r (atTypes ts b)
+  | .tapp f a => .tapp (atTypes ts f) (atTypes ts a)
   | t => t
-
 
 /-- What a callee's type variables must be for a type of its to have the shape of
     `target`: nothing when the shapes differ. -/
@@ -199,6 +258,8 @@ def shMatch : Ty → Ty → List (Nat × Ty) → Option (List (Nat × Ty))
   | .unit, .unit, bs => some bs
   | .str _, .str _, bs => some bs
   | .arr a _ b, .arr a' _ b', bs => (shMatch a a' bs).bind (shMatch b b')
+  | .data d _ _, .data d' _ _, bs => if d = d' then some bs else none
+  | .tapp f a, .tapp f' a', bs => (shMatch f f' bs).bind (shMatch a a')
   | _, _, _ => none
 
 inductive Head where
@@ -208,17 +269,34 @@ inductive Head where
   | fn (g : Nat) (n : Nat) (binds : List (Nat × Ty))
   deriving Inhabited
 
+/-- The ways a variable of a data type gives a value of the shape of `target`: the
+    variable, its type, and the arguments its field takes once it is taken apart. -/
+def viaData (D : List DataDef) (Γ : List Ty) (target : Ty) : List (Nat × Ty × List Ty) :=
+  (List.range Γ.length).flatMap fun i =>
+    match fieldAt D Γ[i]! with
+    | some f =>
+      (if sh f = sh target then [(i, Γ[i]!, [])] else []) ++
+        (spines f).filterMap fun (as, r) => if sh r = sh target then some (i, Γ[i]!, as) else none
+    | none => []
+
 /-- Whether `leaf` has a value of the type to give.  Of a type variable there is
     one only where a variable of that type is in scope, or one that returns it
-    from arguments there are values for. -/
-partial def hasLeaf (Γ : List Ty) (fuel : Nat) : Ty → Bool
+    from arguments there are values for.  A value of a data type is its
+    constructor on a value of its field. -/
+partial def hasLeaf (D : List DataDef) (Γ : List Ty) (fuel : Nat) : Ty → Bool
   | .unit => true
   | .str _ => true
-  | .arr a _ b => hasLeaf (a :: Γ) fuel b
+  | .arr a _ b => hasLeaf D (a :: Γ) fuel b
   | .tvar k =>
     Γ.any (fun t => sh t = .tvar k) ||
     (fuel > 0 && Γ.any fun t => (spines t).any fun (as, r) =>
-      sh r = .tvar k && !as.isEmpty && as.all (hasLeaf Γ (fuel - 1)))
+      sh r = .tvar k && !as.isEmpty && as.all (hasLeaf D Γ (fuel - 1))) ||
+    (fuel > 0 && (viaData D Γ (.tvar k)).any fun (_, _, as) => as.all (hasLeaf D Γ (fuel - 1)))
+  | t =>
+    Γ.any (fun u => sh u = sh t) ||
+    match fieldAt D t with
+    | some f => hasLeaf D Γ fuel f
+    | none => false
 
 /-- The uses of a variable or of a function that give a value of the shape of
     `target`, and whose arguments there are values for. -/
@@ -234,7 +312,7 @@ def heads (c : Ctx) (target : Ty) : List Head :=
   let all := (List.range c.Γ.length).flatMap ofVar ++ fns ++ (if c.S.isEmpty then [] else ofFn (c.S.length - 1))
   all.filter fun h =>
     match h with
-    | .var _ as => as.all (hasLeaf c.Γ 2)
+    | .var _ as => as.all (hasLeaf c.datas c.Γ 2)
     | .fn g n binds =>
       let fd := c.S[g]!
       let sig : Ty := .arr fd.param fd.row fd.res
@@ -247,18 +325,22 @@ def heads (c : Ctx) (target : Ty) : List Head :=
         -- A variable the target leaves open is given a type that has values.
         let ts := (List.range (span (tvars sig))).map fun j => (binds.lookup j).getD .unit
         match (spines (atTypes ts sig)).find? (·.1.length = n) with
-        | some (ps, _) => ps.all (hasLeaf c.Γ 2)
+        | some (ps, _) => ps.all (hasLeaf c.datas c.Γ 2)
         | none => true
 
 /-- What a use learns of a function's variables from the arguments it is given: for
     a row variable the rows that stand in its place, for a type variable the types
-    that must be within it (`lo`) and the first it must be within (`hi`). -/
+    that must be within it (`lo`) and the first it must be within (`hi`), for its
+    authority variable the authorities that stand where it is written. -/
 structure Binds where
   /-- The bounds of the authority variables in scope, for the join of two types. -/
   B : List Auth := []
   rows : List (Nat × Row) := []
   lo : List (Nat × Ty) := []
   hi : List (Nat × Ty) := []
+  auths : List ATm := []
+
+instance : Inhabited Binds := ⟨{}⟩
 
 def Binds.addRow (b : Binds) (k : Nat) (r : Row) : Binds :=
   match b.rows.lookup k with
@@ -274,14 +356,21 @@ def Binds.addHi (b : Binds) (k : Nat) (t : Ty) : Binds :=
   if (b.hi.lookup k).isSome then b else { b with hi := (k, t) :: b.hi }
 
 /-- A declared type against the actual one in its place.  `pos`: the actual type
-    stands where one no wider than the declared is taken. -/
-def learn : Bool → Ty → Ty → Binds → Binds
+    stands where one no wider than the declared is taken.  Two instances of a data
+    type are compared as their fields. -/
+partial def learn (D : List DataDef) : Bool → Ty → Ty → Binds → Binds
   | pos, .tvar k, t, b => if pos then b.addLo k t else b.addHi k t
+  | pos, .str q, .str q', b =>
+    if pos && !q.vars.isEmpty then { b with auths := b.auths ++ [q'] } else b
   | pos, .arr a r c, .arr a' r' c', b =>
-    let b := learn (!pos) a a' b
+    let b := learn D (!pos) a a' b
     let b := if pos then r.tail.foldl (fun b k => b.addRow k r') b else b
-    learn pos c c' b
-  | _, _, _, b => b
+    let b := if pos && !r.fr.vars.isEmpty then { b with auths := b.auths ++ [r'.fr] } else b
+    learn D pos c c' b
+  | pos, t, t', b =>
+    match fieldAt D t, fieldAt D t' with
+    | some f, some f' => learn D pos f f' b
+    | _, _ => b
 
 /-- What a use writes for a function's variables. -/
 structure Inst where
@@ -302,21 +391,21 @@ def resultAfter : Nat → Ty → Ty
 /-- What a use of `fd` instantiates its variables with, from the types of its
     arguments, and from the type its result is wanted at when there is one.  A
     type variable neither settles takes its type from `dflt`. -/
-def instOf (fd : FunDef) (args : List (Option Ty)) (dflt : List Ty := [])
+def instOf (D : List DataDef) (fd : FunDef) (args : List (Option Ty)) (dflt : List Ty := [])
     (want : Option Ty := none) (B : List Auth := []) : Inst :=
-  let as := if fd.bounds.isEmpty then [] else
-    match args with
-    | some (.str q) :: _ => [q]
-    | _ => [ATm.top]
   let sig : Ty := .arr fd.param fd.row fd.res
   let rec go : Ty → List (Option Ty) → Binds → Binds
-    | .arr a _ b, some t :: rest, bs => go b rest (learn true a t bs)
+    | .arr a _ b, some t :: rest, bs => go b rest (learn D true a t bs)
     | .arr _ _ b, none :: rest, bs => go b rest bs
     | _, _, bs => bs
   let bs := go sig args { B := B }
   let bs := match want with
-    | some w => learn false (resultAfter args.length sig) w bs
+    | some w => learn D false (resultAfter args.length sig) w bs
     | none => bs
+  let as := if fd.bounds.isEmpty then [] else
+    match bs.auths with
+    | q :: qs => [qs.foldl ATm.join q]
+    | [] => [ATm.top]
   { as,
     rs := (List.range (span (rowVars sig))).map fun k => (bs.rows.lookup k).getD Row.empty,
     ts := (List.range (span (tvars sig))).map fun k =>
@@ -331,6 +420,17 @@ def letTypes : List Ty := [.unit, strT, strT, strT, .arr .unit Row.empty strT, .
 /-- What a type variable no target settles may stand for at a use. -/
 def tvarTypes : List Ty := [.unit, strT, strT, .arr .unit Row.empty strT]
 
+/-- A data type at arguments that name no variable: the whole domain for an
+    authority, the empty row, and one type for each type parameter. -/
+def closedOf (d : Nat) (dd : DataDef) (t : Ty := strT) : Ty :=
+  (List.range dd.types).foldl (fun u _ => .tapp u t)
+    (.data d (List.replicate dd.auths ATm.top) (List.replicate dd.rows Row.empty))
+
+/-- The data types a local `let` may be made at.  The rows and authorities written
+    here are filled in from the value. -/
+def dataLets (D : List DataDef) : List Ty :=
+  (List.range D.length).map fun d => closedOf d D[d]!
+
 mutual
 partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
   -- The variable that holds a method is used only applied, where its argument
@@ -343,7 +443,8 @@ partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
   | .str _ => return .lit (← pick texts).toList
   | .arr a _ b => return .lam a (← leaf { c with Γ := a :: c.Γ } b fuel)
   | .tvar _ =>
-    -- A value of a type variable is a variable, or a variable applied.
+    -- A value of a type variable is a variable, a variable applied, or what a
+    -- variable of a data type holds.
     if !vars.isEmpty then return .var (← pick vars)
     let viaVar := (heads c target).filterMap fun h => match h with
       | .var i args => some (i, args)
@@ -354,6 +455,33 @@ partial def leaf (c : Ctx) (target : Ty) (fuel : Nat := 3) : G Tm := do
       for a in args do
         t := .app t (← leaf c a fuel)
       return t
+    | fuel + 1, [] =>
+      match (viaData c.datas c.Γ target).filter fun (_, _, as) => as.all (hasLeaf c.datas c.Γ 1) with
+      | (i, t, args) :: _ =>
+        match t.dataArgs with
+        | some (d, as, rs, ts) =>
+          match desIx c.shapes d with
+          | some j =>
+            let mut e : Tm := .app (.fn j as rs ts) (.var i)
+            for a in args do
+              e := .app e (← leaf c a fuel)
+            return e
+          | none => return .unit
+        | none => return .unit
+      | [] => return .unit
+    | _, _ => return .unit
+  | t =>
+    -- A value of a data type is its constructor on a value of its field, where
+    -- there is one of the field; else a variable of the type.
+    match t.dataArgs, fieldAt c.datas t with
+    | some (d, _, _, ts), some f =>
+      if !hasLeaf c.datas c.Γ 2 f && !vars.isEmpty then return .var (← pick vars)
+      match conIx c.shapes d with
+      | some j =>
+        let a ← leaf c f fuel
+        let i := instOf c.datas c.S[j]! [(lax c.S c.B c.Γ a).map (·.1)] ts none c.B
+        return .app (.fn j i.as i.rs i.ts) a
+      | none => return .unit
     | _, _ => return .unit
 
 partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
@@ -366,7 +494,7 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
        | .str _ => [(2, 4), (3, 5)]
        | .unit => [(3, 6)]
        | .arr .. => [(5, 7)]
-       | .tvar _ => [])
+       | _ => [])
   match ← weighted opts with
   | 0 => leaf c target
   | 1 => genApp c n pos (← pick hs)
@@ -375,7 +503,7 @@ partial def gen (c : Ctx) (n : Nat) (pos : Pos) (target : Ty) : G Tm := do
     let bp := if pos = .block then Pos.block else .inline
     return .ite cnd (← gen c (n - 1) bp target) (← gen c (n - 1) bp target)
   | 3 =>
-    let ta ← pick letTypes
+    let ta ← pick (letTypes ++ dataLets c.datas)
     let a ← gen c (n - 1) .rhs ta
     let tv := ((lax c.S c.B c.Γ a).map (·.1)).getD ta
     return .letE a (← gen { c with Γ := tv :: c.Γ } (n - 1) .block target)
@@ -424,12 +552,12 @@ partial def genApp (c : Ctx) (n : Nat) (pos : Pos) (h : Head) : G Tm := do
     -- signature with what the first gives the function's authority and rows.
     let first ← gen c (n - 1) (if k = 1 && pos ≠ .inline then .rhs else .inline)
       (atTypes ts (fd.param.subst (fd.bounds.map fun _ => ATm.top) [] []))
-    let i0 := instOf fd [(lax c.S c.B c.Γ first).map (·.1)] ts none c.B
+    let i0 := instOf c.datas fd [(lax c.S c.B c.Γ first).map (·.1)] ts none c.B
     let rest := match (spines (sig.subst i0.as i0.rs ts)).find? (·.1.length = k) with
       | some (ps, _) => ps.drop 1
       | none => []
     let args := first :: (← genArgs c n pos rest)
-    let i := instOf fd (args.map fun a => (lax c.S c.B c.Γ a).map (·.1)) ts none c.B
+    let i := instOf c.datas fd (args.map fun a => (lax c.S c.B c.Γ a).map (·.1)) ts none c.B
     return apps (.fn g i.as i.rs i.ts) args
 end
 
@@ -459,7 +587,17 @@ def spell : Ty → Ty
       | _ => strT
     else strT
   | .arr a r b => .arr (spell a) (normRow r) (spell b)
+  | .data d as rs => .data d (as.map spellA) (rs.map normRow)
+  | .tapp f a => .tapp (spell f) (spell a)
   | t => t
+where
+  /-- An authority argument of a data type as a signature writes one: the variable,
+      or one pattern. -/
+  spellA (q : ATm) : ATm :=
+    if !q.vars.isEmpty then .var 0
+    else match Surface.prune (writable q.lits) with
+      | [p] => .lit [p]
+      | _ => ATm.top
 
 /-- The type a signature declares for an inferred one.  A qualifier the surface
     cannot write, or one in two, widens to the whole domain. -/
@@ -474,6 +612,7 @@ def declTy (t : Ty) : G Ty := do
     else return strT
   | .arr a r b => return .arr (spell a) (normRow r) (← declTy b)
   | .tvar k => return .tvar k
+  | t => return spell t
 
 /-- The same with every qualifier widened. -/
 def plainTy : Ty → Ty
@@ -481,13 +620,19 @@ def plainTy : Ty → Ty
   | .str _ => strT
   | .arr a r b => .arr (plainTy a) (normRow r) (plainTy b)
   | .tvar k => .tvar k
+  | .data d as rs => .data d (as.map spell.spellA) (rs.map normRow)
+  | .tapp f a => .tapp (plainTy f) (plainTy a)
 
 inductive PK where
   | str | qual | bind | bindB | unit | cbU | cbS | fnClosed | cbPure | cbOut | fnTop
   | gA | gCb | gCbSame | gThunk
+  /-- A value of the data type `d` at the function's own variables. -/
+  | dSelf (d : Nat)
+  /-- One at arguments that name no variable, which `i` picks. -/
+  | dClosed (d : Nat) (i : Nat)
   deriving Inhabited, Repr
 
-def paramOf : PK → List Auth × Ty
+def paramOf (D : List DataDef) : PK → List Auth × Ty
   | .str => ([], strT)
   | .qual => ([], .str (pat "cfg/"))
   | .bind => ([Auth.top], .str (.var 0))
@@ -503,6 +648,15 @@ def paramOf : PK → List Auth × Ty
   | .gCb => ([], .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 1))
   | .gCbSame => ([], .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 0))
   | .gThunk => ([], .arr .unit ⟨ATm.bot, false, [0]⟩ (.tvar 0))
+  | .dSelf d => (List.replicate D[d]!.auths Auth.top, D[d]!.self d)
+  | .dClosed d i =>
+    let dd := D[d]!
+    let auth : ATm := [pat "cfg/", ATm.top, pat "cfg/", .lit [.exact (s "cfg/a")]][i % 4]!
+    let row : Row := [out, fr (pat "cfg/"), Row.empty, out.join (fr (pat "cfg/")), out][(i / 4) % 5]!
+    let ty : Ty := [strT, .str (pat "cfg/"), strT, .unit, .arr .unit out .unit,
+                    .arr .unit Row.empty .unit, .arr .unit (fr (pat "cfg/")) strT][(i / 20) % 7]!
+    ([], (List.range dd.types).foldl (fun u _ => .tapp u ty)
+      (.data d (List.replicate dd.auths auth) (List.replicate dd.rows row)))
 
 def paramKinds : List (Nat × PK) :=
   [(4, .str), (2, .qual), (4, .bind), (3, .bindB), (2, .unit), (3, .cbU), (3, .cbS),
@@ -525,10 +679,23 @@ def resultsFor : PK → List (Nat × Ty)
   | .gThunk => [(3, .tvar 0), (2, .arr .unit Row.empty (.tvar 0)), (1, strT)]
   | _ => resultTypes
 
-def genFun (S : List FunDef) (shapes : List Shape) (pk : PK) (res : Ty) (size : Nat)
+/-- The parameters a function may have that are of a data type. -/
+def dataKinds (D : List DataDef) (i : Nat) : List (Nat × PK) :=
+  (List.range D.length).flatMap fun d => [(5, .dSelf d), (4, .dClosed d i)]
+
+/-- The results that are of a data type, or that a parameter of one leads to. -/
+def dataResults (D : List DataDef) (pk : PK) : List (Nat × Ty) :=
+  let (_, param) := paramOf D pk
+  ((List.range D.length).map (fun d => (3, closedOf d D[d]!)) ++
+    (match pk with
+     | .dSelf d => [(4, D[d]!.self d), (4, .tvar 0)]
+     | .dClosed _ _ => [(4, param)]
+     | _ => [])).filter fun (_, t) => hasLeaf D [param] 2 t
+
+def genFun (D : List DataDef) (S : List FunDef) (shapes : List Shape) (pk : PK) (res : Ty) (size : Nat)
     (bounded : Bool := true) : G FunDef := do
-  let (bounds, param) := paramOf pk
-  let body ← gen { S, B := bounds, Γ := [param], shapes } size .block res
+  let (bounds, param) := paramOf D pk
+  let body ← gen { S, B := bounds, Γ := [param], shapes, datas := D } size .block res
   let (t, r) := (lax S bounds [param] body).getD (res, Row.empty)
   return { bounds, param, row := normRow r, res := ← (if bounded then declTy t else pure (plainTy t)), body }
 
@@ -592,7 +759,7 @@ def fit : Ty → List Ty → Ty
     gives a callee, or returns at the head, less than is taken there, or runs a
     parameter whose row is the head's variable.  A body names no function of the
     other impl. -/
-def genIface (S : List FunDef) (shapes : List Shape) (ik : IK) : G (Iface × List (Ty × Tm)) := do
+def genIface (D : List DataDef) (S : List FunDef) (shapes : List Shape) (ik : IK) : G (Iface × List (Ty × Tm)) := do
   let h1 ← weighted headTypes
   let h2 ← weighted (headTypes.filter fun (_, h) => sh h != sh h1)
   let res := methodRes ik
@@ -602,7 +769,7 @@ def genIface (S : List FunDef) (shapes : List Shape) (ik : IK) : G (Iface × Lis
   for h in [h1, h2] do
     -- The function the impl defines, for the types its body is made at.
     let fd := Impl.fundef blank ⟨0, [], [h], .unit⟩
-    let body ← gen { S, B := [], Γ := [fd.param], shapes } (2 + (← below 4)) .block fd.res
+    let body ← gen { S, B := [], Γ := [fd.param], shapes, datas := D } (2 + (← below 4)) .block fd.res
     impls := impls ++ [(h, body)]
     let (t, r) := (lax S [] [fd.param] body).getD (fd.res, Row.empty)
     found := found ++ [(Ty.mapSpine (unshift h.rspan) t, unshift h.rspan r)]
@@ -613,15 +780,15 @@ def genIface (S : List FunDef) (shapes : List Shape) (ik : IK) : G (Iface × Lis
 def givenResults : List (Nat × Ty) := [(3, .unit), (3, strT), (3, .tvar 0)]
 
 /-- A function with a context over the interface `k`: `K<k> a0 => a0 -> ...`. -/
-def genGiven (S : List FunDef) (shapes : List Shape) (k : Nat) (I : Iface) (res : Ty) (size : Nat)
+def genGiven (D : List DataDef) (S : List FunDef) (shapes : List Shape) (k : Nat) (I : Iface) (res : Ty) (size : Nat)
     (bounded : Bool) : G FunDef := do
   let Γ : List Ty := [.tvar 0, I.ty]
   -- Mostly the body begins by applying the method to the parameter: a function that
   -- leaves its context unused says nothing of a context.
   let body ← if (← chance 5 6) then do
-      let rest ← gen { S, B := [], Γ := I.res :: Γ, shapes, dict := some k } size .block res
+      let rest ← gen { S, B := [], Γ := I.res :: Γ, shapes, dict := some k, datas := D } size .block res
       pure (Tm.letE (.app (.var 1) (.var 0)) rest)
-    else gen { S, B := [], Γ, shapes, dict := some k } size .block res
+    else gen { S, B := [], Γ, shapes, dict := some k, datas := D } size .block res
   let (t, r) := (lax S [] Γ body).getD (res, Row.empty)
   let t ← if bounded then declTy t else pure (plainTy t)
   return { bounds := [], param := I.ty, row := Row.empty, res := .arr (.tvar 0) (normRow r) t,
@@ -629,20 +796,37 @@ def genGiven (S : List FunDef) (shapes : List Shape) (k : Nat) (I : Iface) (res 
 
 -- Mutations: one signature narrowed.
 
+/-- The rows a result type writes: one for each arrow down its spine, then the row
+    arguments of the data type it ends in, and the rows of that one's type arguments. -/
 def Ty.rows : Ty → Nat
   | .arr _ _ b => 1 + Ty.rows b
+  | .data _ _ rs => rs.length
+  | .tapp f a => Ty.rows f + Ty.rows a
   | _ => 0
 
 def Ty.mapRow (k : Nat) (f : Row → Row) : Ty → Ty
   | .arr a r b => if k = 0 then .arr a (f r) b else .arr a r (Ty.mapRow (k - 1) f b)
+  | .data d as rs => .data d as ((List.range rs.length).map fun j => if j = k then f (rs.getD j Row.empty) else rs.getD j Row.empty)
+  | .tapp g a =>
+    if k < Ty.rows g then .tapp (Ty.mapRow k f g) a else .tapp g (Ty.mapRow (k - Ty.rows g) f a)
   | t => t
 
 def Ty.rowAt (k : Nat) : Ty → Row
   | .arr _ r b => if k = 0 then r else Ty.rowAt (k - 1) b
+  | .data _ _ rs => rs.getD k Row.empty
+  | .tapp g a => if k < Ty.rows g then Ty.rowAt k g else Ty.rowAt (k - Ty.rows g) a
   | _ => Row.empty
+
+/-- Whether the row `k` of a result type stands in a type argument of the data type
+    the result ends in. -/
+def Ty.rowInArg (k : Nat) : Ty → Bool
+  | .arr _ _ b => k != 0 && Ty.rowInArg (k - 1) b
+  | .tapp g a => if k < Ty.rows g then Ty.rowInArg k g else k - Ty.rows g < Ty.rows a
+  | _ => false
 
 def Ty.mapFinal (f : Ty → Ty) : Ty → Ty
   | .arr a r b => .arr a r (Ty.mapFinal f b)
+  | .tapp g a => .tapp (Ty.mapFinal f g) (Ty.mapFinal f a)
   | t => f t
 
 /-- The rows of a signature, the function's own first. -/
@@ -660,7 +844,7 @@ def narrowPat (i : Nat) : Pat → Pat
   | .exact t => .exact (t ++ ['x'])
 
 inductive Mut where
-  | dropOut | dropLit | narrowLit | dropVar | dropTail | qualRes | swapRows | toVar
+  | dropOut | dropLit | narrowLit | dropVar | dropTail | qualRes | swapRows | toVar | addOut
   deriving Inhabited, Repr, DecidableEq
 
 def Mut.name : Mut → String
@@ -672,6 +856,7 @@ def Mut.name : Mut → String
   | .qualRes => "qualify-result"
   | .swapRows => "swap-rows"
   | .toVar => "pattern-to-binder"
+  | .addOut => "add-stdout"
 
 /-- The mutation applied to the row `k` (or to the result), if it changes anything. -/
 def applyMut (m : Mut) (fd : FunDef) (k : Nat) (i : Nat) : Option FunDef :=
@@ -688,6 +873,7 @@ def applyMut (m : Mut) (fd : FunDef) (k : Nat) (i : Nat) : Option FunDef :=
   | .qualRes =>
     let res := Ty.mapFinal (fun t => match t with
       | .str _ => .str (if i % 2 = 0 then pat "cfg/" else .lit [.exact (s "cfg/a")])
+      | .data d as rs => .data d (as.map fun _ => if i % 2 = 0 then pat "cfg/" else .lit [.exact (s "cfg/a")]) rs
       | t => t) fd.res
     if res = fd.res then none else some { fd with res }
   | .swapRows =>
@@ -696,18 +882,32 @@ def applyMut (m : Mut) (fd : FunDef) (k : Nat) (i : Nat) : Option FunDef :=
   | .toVar =>
     if fd.bounds.isEmpty || !r.fr.vars.isEmpty || ls.isEmpty then none
     else some (mapRow fd k fun r => ⟨.join (.lit []) (.var 0), r.out, r.tail⟩)
+  -- A row in a type argument of a data type gains a label.  Where the data type
+  -- gives values of that parameter out, the signature then says less than it
+  -- could; where it takes them in, the signature lies.
+  | .addOut =>
+    if k = 0 || r.out || !Ty.rowInArg (k - 1) fd.res then none
+    else some (mapRow fd k fun r => { r with out := true })
 
-def muts : List Mut := [.dropOut, .dropLit, .narrowLit, .dropVar, .dropTail, .qualRes, .swapRows, .toVar]
+def muts : List Mut :=
+  [.dropOut, .dropLit, .narrowLit, .dropVar, .dropTail, .qualRes, .swapRows, .toVar, .addOut]
 
-/-- One of the mutations that apply. -/
-def mutate (fd : FunDef) (bounded : Bool := true) (skip : List Mut := []) : G (Option (Mut × FunDef)) := do
+/-- One of the mutations that apply, and whether the row it changes stands in a type
+    argument of a data type.  Under `inner` such a row is the likelier choice. -/
+def mutateAt (fd : FunDef) (bounded : Bool := true) (skip : List Mut := []) (inner : Bool := false) :
+    G (Option (Mut × Bool × FunDef)) := do
   let i ← below 7
   let rows := 1 + Ty.rows fd.res
-  let all : List (Nat × (Mut × FunDef)) :=
+  let all : List (Nat × (Mut × Bool × FunDef)) :=
     (muts.filter fun m => (bounded || m != .qualRes) && !skip.contains m).flatMap fun m =>
     (List.range (if m = .qualRes || m = .swapRows then 1 else rows)).filterMap fun k =>
-      (applyMut m fd k i).map fun fd' => ((if m = .qualRes then 1 else 3), (m, fd'))
+      let arg := k != 0 && m != .qualRes && m != .swapRows && Ty.rowInArg (k - 1) fd.res
+      (applyMut m fd k i).map fun fd' =>
+        ((if m = .qualRes then 1 else if inner && arg then 12 else 3), (m, arg, fd'))
   if all.isEmpty then return none else return some (← weighted all)
+
+def mutate (fd : FunDef) (bounded : Bool := true) (skip : List Mut := []) : G (Option (Mut × FunDef)) := do
+  return (← mutateAt fd bounded skip).map fun (m, _, fd') => (m, fd')
 
 /-- A method's type narrowed, which narrows what every impl of it declares.  Its row
     variable is not dropped: Medaka refuses a method whose variable is left on an
@@ -729,8 +929,10 @@ def mutateGiven (fd : FunDef) (bounded : Bool) : G (Option (Mut × FunDef)) := d
 -- Drivers: each function applied to arguments that keep what its signature says.
 
 /-- A closed argument of a type: a text within its qualifier, a function within
-    its row.  `alt` picks the other of two. -/
-def honestArg (bounds : List Auth) (alt : Bool) : Ty → Tm
+    its row, the constructor of a data type on such a value of its field.  `alt`
+    picks the other of two texts, and under `quiet` a function asks for nothing. -/
+partial def honestArg (P : List FunDef) (shapes : List Shape) (D : List DataDef) (bounds : List Auth)
+    (alt quiet : Bool) : Ty → Tm
   | .unit => .unit
   | .str q =>
     match (if q.vars.isEmpty then q.lits else bounds.headD Auth.top) with
@@ -740,34 +942,85 @@ def honestArg (bounds : List Auth) (alt : Bool) : Ty → Tm
     | _ => .lit (s "data/q")
   | .arr a r b =>
     let free := !r.tail.isEmpty
+    -- What a function that returns a text asks for on the way, if anything.
+    let reads : Option Tm :=
+      if quiet then none
+      else match r.fr.lits with
+        | [.pre []] => (match a with
+          | .str _ => some (.read (.var 0))
+          | _ => some (.read (.lit (s "data/z"))))
+        | [.pre t] => some (.read (.lit (t ++ ['z'])))
+        | [.exact t] => some (.read (.lit t))
+        | _ => if free then some (.read (.lit (s "data/z"))) else none
     let body : Tm := match b with
-      | .unit => if (r.out || free) && !alt then .print (.lit (s "z")) else .unit
-      | .str _ =>
-        if alt then .lit (s "r")
-        else match r.fr.lits with
-          | [.pre []] => (match a with
-            | .str _ => .read (.var 0)
-            | _ => .read (.lit (s "data/z")))
-          | [.pre t] => .read (.lit (t ++ ['z']))
-          | [.exact t] => .read (.lit t)
-          | _ => if free then .read (.lit (s "data/z")) else .lit (s "r")
-      | .arr .. => .unit
+      | .unit => if (r.out || free) && !quiet then .print (.lit (s "z")) else .unit
+      | .str q =>
+        if q.vars.isEmpty && q.lits == [.pre []] then reads.getD (.lit (s "r"))
+        else
+          -- A text of a narrower type is one of that type, after the request.
+          let v := honestArg P shapes D bounds alt quiet b
+          match reads with
+          | some rd => .letE rd v
+          | none => v
       | .tvar _ => .unit
+      | _ => honestArg P shapes D bounds alt quiet b
+    -- A function handed a function runs it first, where its own row admits that
+    -- one's: what a data type takes in is then something a run uses.
+    let body : Tm := match a with
+      | .arr a' r' _ =>
+        if !quiet && r'.fr.vars.isEmpty && Row.le [] r' r then
+          .letE (.app (.var 0) (honestArg P shapes D bounds alt quiet a')) body
+        else body
+      | _ => body
     .lam a body
   | .tvar _ => .unit
+  | t =>
+    match t.dataArgs, fieldAt D t with
+    | some (d, _, _, ts), some f =>
+      match conIx shapes d with
+      | some j =>
+        let a := honestArg P shapes D bounds alt quiet f
+        let i := instOf D P[j]! [(lax P [] [] a).map (·.1)] ts
+        .app (.fn j i.as i.rs i.ts) a
+      | none => .unit
+    | _, _ => .unit
 
 /-- The function `i` applied to honest arguments until its result is no function.
     Its type variables stand for text and for unit, in turn from one function to the
-    next and the other way round in its second driver, and both drivers of a function
+    next and the other way round in its second driver.  The second driver passes
+    the other of two texts, and callbacks that do nothing; but both drivers of a function
     with a type variable and no context pass callbacks that act: a callback over two
     type variables then reads in one driver and prints in the other.  A function with
     a context takes the method of one impl of its interface, or of the other, and its
-    arguments at that impl's head; its second driver passes callbacks that do nothing. -/
-def driver (P : List FunDef) (shapes : List Shape) (i : Nat) (alt : Bool) : Tm :=
+    arguments at that impl's head; its second driver passes callbacks that do nothing.
+    A result that is a text at a written authority is read under it.  A result of a
+    data type is taken apart, and what it held is applied or read in its turn:
+    a row a signature writes as an argument of a data type is then one a run is
+    held to. -/
+def driver (P : List FunDef) (shapes : List Shape) (D : List DataDef) (i : Nat) (alt : Bool) : Tm :=
   let fd := P[i]!
-  let rec go (alt : Bool) : Nat → Ty → List Tm
-    | fuel + 1, .arr a _ b => honestArg [] alt a :: go alt fuel b
+  let honest := honestArg P shapes D
+  let rec go (alt quiet : Bool) : Nat → Ty → List Tm
+    | fuel + 1, .arr a _ b => honest [] alt quiet a :: go alt quiet fuel b
     | _, _ => []
+  let rec fin (alt quiet : Bool) : Nat → Tm → Tm
+    | fuel + 1, e =>
+      match ((lax P [] [] e).map (·.1) : Option Ty) with
+      | some (.arr a _ _) => fin alt quiet fuel (.app e (honest [] alt quiet a))
+      -- A text at a written authority is read: the row of the read is that
+      -- authority, so the run leaves it where the signature's qualifier lies.
+      | some (.str q) =>
+        if q.vars.isEmpty && !q.lits.isEmpty && Surface.prune (writable q.lits) != [.pre []] then .read e
+        else e
+      | some t =>
+        match t.dataArgs with
+        | some (d, as, rs, ts) =>
+          match desIx shapes d with
+          | some j => fin alt quiet fuel (.app (.fn j as rs ts) e)
+          | none => e
+        | none => e
+      | none => e
+    | 0, e => e
   match shapes.getD i .fn with
   | .given k =>
     let impls := (List.range i).filterMap fun j =>
@@ -775,7 +1028,7 @@ def driver (P : List FunDef) (shapes : List Shape) (i : Nat) (alt : Bool) : Tm :
       | .impl k' h => if k' = k then some (j, h) else none
       | _ => none
     let (j, h) := impls.getD (if alt then 1 else 0) (0, .unit)
-    apps (.fn i [] [] [h]) (.fn j [] [] [] :: go alt 8 (atTypes [h] fd.res))
+    fin alt alt 8 (apps (.fn i [] [] [h]) (.fn j [] [] [] :: go alt alt 8 (atTypes [h] fd.res)))
   | _ =>
     let sig : Ty := .arr fd.param fd.row fd.res
     let tsd : List Ty := (List.range (span (tvars sig))).map fun k =>
@@ -785,20 +1038,59 @@ def driver (P : List FunDef) (shapes : List Shape) (i : Nat) (alt : Bool) : Tm :
     -- function's binder in a later parameter, so the first argument settles nothing
     -- the others need.
     let quiet := alt && tsd.isEmpty
-    let a := honestArg fd.bounds quiet (atTypes tsd fd.param)
-    let args := a :: go quiet 8 (atTypes tsd fd.res)
-    let inst := instOf fd (args.map fun a => (lax P [] [] a).map (·.1)) tsd
-    apps (.fn i inst.as inst.rs inst.ts) args
+    let a := honest fd.bounds alt quiet (atTypes tsd fd.param)
+    let args := a :: go alt quiet 8 (atTypes tsd fd.res)
+    let inst := instOf D fd (args.map fun a => (lax P [] [] a).map (·.1)) tsd
+    fin alt quiet 8 (apps (.fn i inst.as inst.rs inst.ts) args)
 
-def driverDef (P : List FunDef) (shapes : List Shape) (i : Nat) (alt : Bool) : FunDef :=
-  let body := driver P shapes i alt
+def driverDef (P : List FunDef) (shapes : List Shape) (D : List DataDef) (i : Nat) (alt : Bool) : FunDef :=
+  let body := driver P shapes D i alt
   let (t, r) := (lax P [] [.unit] body).getD (.unit, Row.empty)
   { bounds := [], param := .unit, row := normRow r, res := plainTy t, body }
+
+-- Data types.
+
+inductive DK where
+  | thunk | box | text | reader | sink | act | taker | step | nest
+  deriving Inhabited, Repr, DecidableEq
+
+/-- The data type of each kind.  `prev` is one declared before, for the kind that
+    holds another. -/
+def dataOf (prev : Option (Nat × DataDef)) : DK → DataDef
+  | .thunk => ⟨0, 1, 1, .arr .unit ⟨ATm.bot, false, [0]⟩ (.tvar 0)⟩
+  | .box => ⟨0, 0, 1, .tvar 0⟩
+  | .text => ⟨1, 0, 0, .str (.var 0)⟩
+  | .reader => ⟨1, 0, 0, .arr .unit ⟨.var 0, false, []⟩ strT⟩
+  | .sink => ⟨0, 1, 1, .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ .unit⟩
+  | .act => ⟨0, 1, 0, .arr .unit ⟨ATm.bot, false, [0]⟩ .unit⟩
+  | .taker => ⟨0, 1, 0, .arr (.arr .unit ⟨ATm.bot, false, [0]⟩ .unit) ⟨ATm.bot, false, [0]⟩ .unit⟩
+  | .step => ⟨0, 1, 1, .arr (.tvar 0) ⟨ATm.bot, false, [0]⟩ (.tvar 0)⟩
+  | .nest =>
+    match prev with
+    | some (d, dd) => ⟨dd.auths, dd.rows, dd.types, dd.self d⟩
+    | none => ⟨0, 0, 1, .tvar 0⟩
+
+def dataKinds? (hasPrev : Bool) : List (Nat × DK) :=
+  [(3, .thunk), (3, .box), (3, .text), (2, .reader), (2, .sink), (2, .act), (1, .taker), (1, .step)] ++
+    (if hasPrev then [(2, .nest)] else [])
+
+/-- How many data types the case of a seed declares: none in a case in two, one in
+    a case in three, two in a case in six.  It is read from the seed and not drawn,
+    so a case with none has the functions and the signatures the generator gave
+    that seed before it made data types.  Its drivers may differ: the second
+    driver now passes the other of two texts, a driver reads a text it is
+    returned at a written authority, and its callbacks run a function they are
+    handed. -/
+def dataCount (seed : Nat) : Nat :=
+  match (seed * 2654435761 / 65536) % 6 with
+  | 0 | 1 | 2 => 0
+  | 3 | 4 => 1
+  | _ => 2
 
 -- Programs.
 
 structure Case where
-  /-- The functions, then two drivers for each. -/
+  /-- The functions, then two drivers for each that is not a data type's. -/
   P : List FunDef
   /-- How many of `P` are functions. -/
   n : Nat
@@ -806,16 +1098,25 @@ structure Case where
   /-- The interfaces, and what each of the first `n` of `P` is. -/
   ifaces : List Iface := []
   shapes : List Shape := []
+  /-- The data types.  The constructor of each and the function that takes its
+      values apart are the first of `P`, two for each. -/
+  datas : List DataDef := []
   deriving Inhabited
 
+/-- The functions that have drivers: all but those of the data types. -/
+def Case.driven (c : Case) : List Nat := (List.range c.n).drop (2 * c.datas.length)
+
 /-- The name of each of `P` in the table of cases: `f<i>` for a function, `i<i>` for
-    the function an impl defines, `d<i>a` and `d<i>b` for the drivers of `i`. -/
+    the function an impl defines, `c<i>` and `u<i>` for a data type's two, `d<i>a`
+    and `d<i>b` for the drivers of `i`. -/
 def Case.names (c : Case) : List String :=
   (List.range c.n).map (fun i =>
     match c.shapes.getD i .fn with
     | .impl .. => "i" ++ toString i
+    | .con _ => "c" ++ toString i
+    | .des _ => "u" ++ toString i
     | _ => "f" ++ toString i) ++
-    (List.range c.n).flatMap fun i => ["d" ++ toString i ++ "a", "d" ++ toString i ++ "b"]
+    c.driven.flatMap fun i => ["d" ++ toString i ++ "a", "d" ++ toString i ++ "b"]
 
 /-- Whether a term names the variable `i`, an index where the term stands. -/
 def mentions (i : Nat) : Tm → Bool
@@ -829,57 +1130,112 @@ def mentions (i : Nat) : Tm → Bool
   | .print a => mentions i a
   | _ => false
 
+/-- The functions a term names. -/
+def named : Tm → List Nat
+  | .fn g _ _ _ => [g]
+  | .lam _ b => named b
+  | .app f a => named f ++ named a
+  | .letE a b => named a ++ named b
+  | .cat a b => named a ++ named b
+  | .ite c a b => named c ++ named a ++ named b
+  | .read a => named a
+  | .print a => named a
+  | _ => []
+
+/-- Whether a type names a data type. -/
+def hasData : Ty → Bool
+  | .data .. => true
+  | .tapp .. => true
+  | .arr a _ b => hasData a || hasData b
+  | _ => false
+
+/-- Whether a term is a function that takes a value of a data type apart, applied. -/
+def isApart (shapes : List Shape) : Tm → Bool
+  | .app (.fn j _ _ _) _ => (shapes.getD j .fn matches .des _)
+  | _ => false
+
+/-- Whether a driver takes a result of a data type apart and applies or reads what
+    it held: at the head of its body, a function that takes a value of a data
+    type apart stands under a read, or is applied to a further argument. -/
+def takesApart (shapes : List Shape) : Tm → Bool
+  | .read e => isApart shapes e || takesApart shapes e
+  | .app f _ => isApart shapes f || takesApart shapes f
+  | _ => false
+
 /-- The line of a case in the table of units: its interfaces, its functions with a
-    context, and those of them whose body names the method of the context. -/
+    context, those of them whose body names the method of the context, its data
+    types, its functions whose signature names a data type or whose body
+    builds a value of one or takes one apart, and those of them whose signature
+    names one, and its drivers that take a result of a data type apart and apply
+    or read what it held. -/
 def Case.units (c : Case) (seed : Nat) : String :=
   let given := (List.range c.n).filter fun i => c.shapes.getD i .fn matches .given _
+  let k := 2 * c.datas.length
+  let usesData := c.driven.filter fun i =>
+    hasData c.P[i]!.param || hasData c.P[i]!.res || (named c.P[i]!.body).any (· < k)
   "\t".intercalate
     ["p" ++ toString seed, toString c.ifaces.length, toString given.length,
-     toString (given.filter fun i => mentions 0 c.P[i]!.body).length]
+     toString (given.filter fun i => mentions 0 c.P[i]!.body).length,
+     toString c.datas.length, toString usesData.length,
+     toString (c.driven.filter fun i => hasData c.P[i]!.param || hasData c.P[i]!.res).length,
+     toString ((c.P.drop c.n).filter fun fd => takesApart c.shapes fd.body).length]
 
 /-- How the source names what a term names: a method for the function of an impl. -/
 def Case.surface (c : Case) : Surface.Names :=
   { fn := fun g =>
       match c.shapes.getD g .fn with
       | .impl k _ => "m" ++ toString k
+      | .con d => "MkD" ++ toString d
+      | .des d => "unD" ++ toString d
       | _ => "f" ++ toString g,
     given := fun g =>
       match c.shapes.getD g .fn with
       | .given _ => true
       | _ => false }
 
-/-- What the source declares: the interfaces, then each of `P` in its place. -/
+/-- What the source declares: the data types, the interfaces, then each of `P` in
+    its place. -/
 def Case.decls (c : Case) : List Surface.Decl :=
   let names := c.names
-  (List.range c.ifaces.length).map (fun k => Surface.Decl.iface k c.ifaces[k]!) ++
-    (List.range c.P.length).map fun i =>
+  (List.range c.datas.length).map (fun d => Surface.Decl.data d c.datas[d]!) ++
+    (List.range c.ifaces.length).map (fun k => Surface.Decl.iface k c.ifaces[k]!) ++
+    ((List.range c.P.length).drop (2 * c.datas.length)).map fun i =>
       match c.shapes.getD i .fn with
       | .impl k h => .impl k h c.P[i]!
       | .given k => .given names[i]! k c.P[i]!
-      | .fn => .fn names[i]! c.P[i]!
+      | _ => .fn names[i]! c.P[i]!
 
-/-- A case is two to five units: a function, an interface with two impls, or a
-    function with a context over an interface made before it.  At most two
-    interfaces are made. -/
-def genCase (bounded : Bool) : G Case := do
-  let n := 2 + (← below 4)
-  let mutAt ← if (← chance 1 2) then (some <$> below n) else pure none
+/-- A case is its data types, then two to five units: a function, an interface
+    with two impls, or a function with a context over an interface made before it.
+    At most two interfaces are made. -/
+def genCase (bounded : Bool) (nd : Nat := 0) : G Case := do
   let mut S : List FunDef := []
   let mut shapes : List Shape := []
+  let mut datas : List DataDef := []
+  for d in [0:nd] do
+    let prev := if d = 0 then none else some (d - 1, datas[d - 1]!)
+    let dd := dataOf prev (← weighted (dataKinds? (d > 0)))
+    datas := datas ++ [dd]
+    S := S ++ [dd.con d, dd.des d]
+    shapes := shapes ++ [.con d, .des d]
+  -- The data types with a type parameter: a relay is over one of them.
+  let tdatas := (List.range nd).filter fun d => datas[d]!.types > 0
+  let n := 2 + (← below 4)
+  let mutAt ← if (← chance 1 2) then (some <$> below n) else pure none
   let mut ifaces : List Iface := []
   -- The interfaces a context can be over.
   let mut closed : List Nat := []
   let mut mutation := "-"
   for u in [0:n] do
     let what ← weighted ([(7, 0)] ++ (if ifaces.length < 2 then [(2, 1)] else []) ++
-      (if closed.isEmpty then [] else [(2, 2)]))
+      (if closed.isEmpty then [] else [(2, 2)]) ++ (if tdatas.isEmpty then [] else [(2, 3)]))
     match what with
     | 1 =>
       let ik ← weighted ifaceKinds
-      let (I0, impls) ← genIface S shapes ik
+      let (I0, impls) ← genIface datas S shapes ik
       let k := ifaces.length
       let mut I := I0
-      if mutAt = some u then
+      if mutAt = some u && mutation == "-" then
         match ← mutateIface I0 bounded with
         | some (m, I') =>
           I := I'
@@ -894,9 +1250,9 @@ def genCase (bounded : Bool) : G Case := do
       if !ik.own && impls.all (fun (h, _) => h.rspan == 0) then closed := closed ++ [k]
     | 2 =>
       let k ← pick closed
-      let fd ← genGiven S shapes k ifaces[k]! (← weighted givenResults) (2 + (← below 4)) bounded
+      let fd ← genGiven datas S shapes k ifaces[k]! (← weighted givenResults) (2 + (← below 4)) bounded
       let mut fd' := fd
-      if mutAt = some u then
+      if mutAt = some u && mutation == "-" then
         match ← mutateGiven fd bounded with
         | some (m, g) =>
           fd' := g
@@ -904,22 +1260,43 @@ def genCase (bounded : Bool) : G Case := do
         | none => pure ()
       S := S ++ [fd']
       shapes := shapes ++ [.given k]
-    | _ =>
-      let kinds := paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual)
-      let pk ← weighted kinds
-      let results := (resultsFor pk).filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT
-      let fd ← genFun S shapes pk (← weighted results) (2 + (← below 4)) bounded
+    | 3 =>
+      -- A relay: a function from a data type at a function type to that type.  One
+      -- in two has a signature changed, mostly at a row of the type argument.
+      let d ← pick tdatas
+      let pk := PK.dClosed d ((← below 20) + 20 * (4 + (← below 3)))
+      let fd ← genFun datas S shapes pk (paramOf datas pk).2 (2 + (← below 3)) bounded
       let mut fd' := fd
-      if mutAt = some u then
-        match ← mutate fd bounded with
-        | some (m, g) =>
+      let now ← chance 1 2
+      if mutation == "-" && (mutAt = some u || now) then
+        match ← mutateAt fd bounded [] true with
+        | some (m, arg, g) =>
           fd' := g
-          mutation := m.name ++ "@f" ++ toString S.length
+          mutation := m.name ++ "@f" ++ toString S.length ++ (if arg then ".arg" else "")
         | none => pure ()
       S := S ++ [fd']
       shapes := shapes ++ [.fn]
-  let drivers := (List.range S.length).flatMap fun i => [driverDef S shapes i false, driverDef S shapes i true]
-  return { P := S ++ drivers, n := S.length, mutation, ifaces, shapes }
+    | _ =>
+      let di0 ← if datas.isEmpty then pure 0 else below 140
+      -- The type argument that writes a pattern after `@` is left out with the others.
+      let di := if !bounded && (di0 / 20) % 7 == 1 then di0 + 20 else di0
+      let kinds := (paramKinds.filter fun (_, k) => bounded || !(k matches .bindB | .qual)) ++ dataKinds datas di
+      let pk ← weighted kinds
+      let results := ((resultsFor pk).filter fun (_, t) => bounded || t != .arr (.str (pat "cfg/")) Row.empty strT) ++
+        dataResults datas pk
+      let fd ← genFun datas S shapes pk (← weighted results) (2 + (← below 4)) bounded
+      let mut fd' := fd
+      if mutAt = some u && mutation == "-" then
+        match ← mutateAt fd bounded with
+        | some (m, arg, g) =>
+          fd' := g
+          mutation := m.name ++ "@f" ++ toString S.length ++ (if arg then ".arg" else "")
+        | none => pure ()
+      S := S ++ [fd']
+      shapes := shapes ++ [.fn]
+  let drivers := ((List.range S.length).drop (2 * nd)).flatMap fun i =>
+    [driverDef S shapes datas i false, driverDef S shapes datas i true]
+  return { P := S ++ drivers, n := S.length, mutation, ifaces, shapes, datas }
 
 -- Verdicts.
 
@@ -1052,18 +1429,6 @@ partial def run (P : List FunDef) (n : Nat) (env : List Val) (e : Tm) : StateM M
     | (.ok _, t1) => pure (.stuck, t1)
     | (r, t1) => pure (r, t1)
 
-/-- The functions a term names. -/
-def named : Tm → List Nat
-  | .fn g _ _ _ => [g]
-  | .lam _ b => named b
-  | .app f a => named f ++ named a
-  | .letE a b => named a ++ named b
-  | .cat a b => named a ++ named b
-  | .ite c a b => named c ++ named a ++ named b
-  | .read a => named a
-  | .print a => named a
-  | _ => []
-
 /-- The functions a run of `P[i]` can reach: the ones its body names, and the ones
     they name.  A function of a case names only earlier ones. -/
 def reach (P : List FunDef) (i : Nat) : List Nat :=
@@ -1073,6 +1438,10 @@ def reach (P : List FunDef) (i : Nat) : List Nat :=
 structure Verdict where
   /-- The first of `P` the model refuses. -/
   refused : Option Nat
+  /-- Whether the model accepts every function once the local functions nothing
+      uses that name a method are taken out of it (`Solve.live`): a refusal is
+      then in code no run enters. -/
+  unused : Bool := false
   /-- The first driver whose run asks for something outside its row. -/
   escapes : Option Nat
   /-- Whether a read is among the requests outside a row, and whether a print is. -/
@@ -1084,18 +1453,30 @@ structure Verdict where
       checker was given than on the bodies printed), `runs-differ` (with no text
       cut and no run stopped, `run` is not `eval`), `accepted-escape` (a driver's
       run leaves its row though the model accepts the driver and every function
-      it can reach). -/
+      it can reach), `not-elaborated` (a type of the case names a data type that
+      is not declared, or gives one other than its parameters). -/
   state : String
 
+/-- The functions of a case as the model checks and runs them: with the field of
+    each data type in place of its name (`EffectCore/Data.lean`). -/
+def Case.elab (c : Case) : Option (List FunDef) :=
+  (eraseDefs c.datas).bind fun D => c.P.mapM (FunDef.erase D)
+
 def judge (c : Case) : Verdict :=
-  let all := List.range c.P.length
+  match c.elab with
+  | none => { refused := none, escapes := none, reads := false, prints := false, state := "not-elaborated" }
+  | some P =>
+  let all := List.range P.length
   let ds := all.drop c.n
   let on (Q : List FunDef) (i : Nat) := (run Q 100000 [.unit] Q[i]!.body).run {}
   -- The terms the checker is given, and its answer on each.
-  let solved := all.map fun i => Solve.solve (c.P.take i) c.P[i]!
-  let oks := all.map fun i => checkFun (c.P.take i) solved[i]!
-  let runs := ds.map fun i => (i, on c.P i)
-  let leaves (i : Nat) (t : List Ev) (p : Ev → Bool) := t.any fun ev => p ev && outside c.P[i]!.row ev
+  let solved := all.map fun i => Solve.solve (P.take i) P[i]!
+  let oks := all.map fun i => checkFun (P.take i) solved[i]!
+  let isImpl (g : Nat) : Bool := c.shapes.getD g .fn matches .impl _ _
+  let liveOk := all.all fun i => oks[i]! ||
+    checkFun (P.take i) (Solve.solve (P.take i) { P[i]! with body := Solve.live isImpl P[i]!.body })
+  let runs := ds.map fun i => (i, on P i)
+  let leaves (i : Nat) (t : List Ev) (p : Ev → Bool) := t.any fun ev => p ev && outside P[i]!.row ev
   let out (p : Ev → Bool) := runs.any fun (i, r) => leaves i r.1.2 p
   let state :=
     if runs.any (fun (_, r) => !r.2.long && (match r.1.1 with
@@ -1106,14 +1487,15 @@ def judge (c : Case) : Verdict :=
       !r.2.long && !r'.2.long && (outcome r.1.1 != outcome r'.1.1 || r.1.2 != r'.1.2)) then "copies-differ"
     else if runs.any (fun (i, r) =>
       !r.2.cut && !r.2.long &&
-        (let e := eval c.P 100000 [.unit] c.P[i]!.body
+        (let e := eval P 100000 [.unit] P[i]!.body
          outcome r.1.1 != outcome e.1 || r.1.2 != e.2)) then "runs-differ"
     else if runs.any (fun (i, r) =>
-      leaves i r.1.2 (fun _ => true) && oks[i]! && (reach c.P i).all (oks[·]!)) then "accepted-escape"
+      leaves i r.1.2 (fun _ => true) && oks[i]! && (reach P i).all (oks[·]!)) then "accepted-escape"
     else if runs.any (·.2.2.long) then "long"
     else if runs.any (·.2.2.cut) then "cut"
     else "ran"
   { refused := all.find? fun i => !oks[i]!
+    unused := liveOk && !oks.all id
     escapes := (runs.find? fun (i, r) => leaves i r.1.2 (fun _ => true)).map (·.1)
     reads := out fun ev => ev matches .read _
     prints := out fun ev => ev matches .print
@@ -1124,7 +1506,7 @@ def seeded (seed : Nat) : Rng :=
 
 /-- The case of a seed, and its source. -/
 def build (seed : Nat) (bounded : Bool := true) : Case × String :=
-  let (c, _) := (genCase bounded).run (seeded seed)
+  let (c, _) := (genCase bounded (dataCount seed)).run (seeded seed)
   (c, Surface.programS c.surface c.decls)
 
 /-- The line of a case in the table of cases. -/
@@ -1135,7 +1517,8 @@ def lineOf (seed : Nat) (c : Case) : String :=
     | some i => names[i]!
     | none => "-"
   "\t".intercalate
-    ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse", nameOf v.refused,
+    ["p" ++ toString seed, if v.refused.isNone then "accept" else "refuse",
+     nameOf v.refused ++ (if v.unused then ":unused" else ""),
      c.mutation, if v.escapes.isNone then "inside" else "escapes",
      nameOf v.escapes ++ (if v.reads then "/read" else "") ++ (if v.prints then "/print" else ""),
      v.state]
