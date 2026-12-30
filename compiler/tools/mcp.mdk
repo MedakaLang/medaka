@@ -148,12 +148,13 @@ import tools.probe_transcript.{emptyInputRef}
 import tools.test_cmd.{runTestGradedReport}
 import tools.test_gate.{TestReportError(..)}
 import tools.test_json.{
-  cliDoctestRunEngineNames, cliNotRunField, cliPrimaryEngineName, noneNotRun
+  cliAllDoctestRunsOk, cliNotRunField, cliPrimaryEngineName, noneNotRun
 }
 import tools.test_options.{PhaseScope(..), TestOptions(..)}
 import tools.test_report.{
   GradedReport(..), cliCountFailedGradedTests, cliCountPassedGradedTests,
-  gradedRows, propLineField
+  cliCountPassedGradedProps, cliCountFailedGradedProps, gradedRows,
+  propLineField
 }
 import driver.interface_files.{
   lastPreludeStaleLine, seedCheckedNotice, servedHeadsUnlessProfile,
@@ -177,7 +178,6 @@ import tools.doctest.{
 }
 import tools.prop_runner.{
   propResultName,
-  propResultPassed,
   propResultDetail,
   propResultEngine,
   propResultSeed,
@@ -202,7 +202,7 @@ import tools.test_pins_report.{
   knownRedCountProps,
 }
 import support.util.{joinWith, envOr}
-import list.{zipWith, take, lookup, reverse}
+import list.{findMap, zipWith, take, lookup, reverse}
 
 -- ── protocol / server identity ──────────────────────────────────────────────
 
@@ -2117,10 +2117,12 @@ runLintTool args = match pathsArg args
 -- The first of [paths] that is not a readable file. The lint pipeline takes one
 -- for an empty source, which has no findings.
 firstUnreadable : List String -> <FileRead> Option (String, String)
-firstUnreadable [] = None
-firstUnreadable (path :: rest) = match readFile path
+firstUnreadable paths = findMap readFailure paths
+
+readFailure : String -> <FileRead> Option (String, String)
+readFailure path = match readFile path
   Err e => Some (path, e)
-  Ok _ => firstUnreadable rest
+  Ok _ => None
 
 lintReadable : List String -> Json -> <IO> ToolReply
 lintReadable paths args =
@@ -2290,21 +2292,6 @@ pinField : Option String -> List (String, Json)
 pinField None = []
 pinField (Some detail) = [("pin", JString detail)]
 
-allPropsPass : List GradedProp -> Bool
-allPropsPass [] = True
-allPropsPass (p :: rest) = gradedPropPassed p && allPropsPass rest
-
-countPassProps : List GradedProp -> Int
-countPassProps [] = 0
-countPassProps (p :: rest) =
-  (if propResultPassed (gradedPropRaw p) && gradedPropPassed p then 1 else 0)
-    + countPassProps rest
-
-countFailProps : List GradedProp -> Int
-countFailProps [] = 0
-countFailProps (p :: rest) =
-  (if gradedPropPassed p then 0 else 1) + countFailProps rest
-
 -- The first (a call runs exactly one engine) doctest run, keyed off whichever engine actually
 -- ran it — `runTestGradedReport` tags each `RunResult` by the `Engine`
 -- that produced it, so this never has to assume which one that was.
@@ -2318,15 +2305,10 @@ primaryDoctestRun ((_, run) :: _) = run
 testReportOk : Result TestReportError GradedReport -> Bool
 testReportOk (Err _) = False
 testReportOk (Ok graded) =
-  allDoctestRunsOk graded.doctests
-    && allPropsPass graded.props
+  cliAllDoctestRunsOk graded.doctests
+    && all gradedPropPassed graded.props
     && cliCountFailedGradedTests graded.tests == 0
     && noneNotRun graded.notRun
-
-allDoctestRunsOk : List (Engine, RunResult) -> Bool
-allDoctestRunsOk [] = True
-allDoctestRunsOk ((_, run) :: rest) =
-  runFailed run == 0 && runErrors run == 0 && allDoctestRunsOk rest
 
 -- Setup, parse, and typecheck failures expose `typeError`; on rejection,
 -- `doctests`/`properties`/`summary` are then the untouched empty defaults
@@ -2378,7 +2360,7 @@ testRowJson row =
 -- caveat INTO the payload (not just the tool description) so a consumer that
 -- never read the description is still told what these results cover — and,
 -- like the description, both are DERIVED from the engines that actually ran
--- (`cliDoctestRunEngineNames`), or for a file refused before any engine touched it
+-- (the doctest runs), or for a file refused before any engine touched it
 -- from the engines that would have run (`requested`).
 testReportJson : String ->
   List Engine ->
@@ -2387,8 +2369,7 @@ testReportJson : String ->
 testReportJson path requested outcome =
   let GradedReport { doctests, props, propLines, tests, notRun } =
     gradedRows outcome
-  let engines =
-    if isOk outcome then cliDoctestRunEngineNames doctests else requested
+  let engines = if isOk outcome then map fst doctests else requested
   jObject
     ([
         ("file", JString path),
@@ -2410,7 +2391,7 @@ testReportJson path requested outcome =
               "passed",
               JInt
                 (runPassed (primaryDoctestRun doctests)
-                  + countPassProps props
+                  + cliCountPassedGradedProps props
                   + cliCountPassedGradedTests tests),
             ),
             (
@@ -2418,7 +2399,7 @@ testReportJson path requested outcome =
               JInt
                 (runFailed (primaryDoctestRun doctests)
                   + runErrors (primaryDoctestRun doctests)
-                  + countFailProps props
+                  + cliCountFailedGradedProps props
                   + cliCountFailedGradedTests tests),
             ),
             (

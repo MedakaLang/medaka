@@ -397,11 +397,8 @@ dottedImportOf mid ((DAttrib _ d) :: rest) = dottedImportOf mid (d :: rest)
 dottedImportOf mid (_ :: rest) = dottedImportOf mid rest
 
 holdsModules : String -> List String -> <IO> Bool
-holdsModules _ [] = False
-holdsModules mid (root :: rest) =
-  match listDir "\{root}/\{joinSlash (Str.split "." mid)}"
-    Ok _ => True
-    Err _ => holdsModules mid rest
+holdsModules mid roots =
+  any (root => isOk (listDir "\{root}/\{joinSlash (Str.split "." mid)}")) roots
 
 -- The importable modules of the stdlib, sorted, for the "available modules"
 -- help of an unknown module: `crypto/hmac.mdk` is `crypto.hmac`, and `core` and
@@ -3693,13 +3690,10 @@ export
 retainParsed : Ref (OrdMap (List Decl)) -> List String -> Unit
 retainParsed cacheRef srcs =
   let old = !cacheRef
-  cacheRef := omFromPairs (retainedEntries old srcs) omEmpty
-
-retainedEntries : OrdMap (List Decl) -> List String -> List (String, List Decl)
-retainedEntries _ [] = []
-retainedEntries old (src :: rest) = match omLookup src old
-  Some decls => (src, decls) :: retainedEntries old rest
-  None => retainedEntries old rest
+  cacheRef :=
+    omFromPairs
+      (filterMap (src => map (decls => (src, decls)) (omLookup src old)) srcs)
+      omEmpty
 
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.

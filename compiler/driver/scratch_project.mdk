@@ -48,7 +48,7 @@ scratchProbeManifest probe =
   let home = entryDirOf stdlib probe.spTarget
   let targetRoot = canonicalOrSelf (findProjectRootOrSelf home)
   let deps = readDeps targetRoot
-  if scratchDepExists probe.spRuntimeDep deps then
+  if any ((name, _) => name == probe.spRuntimeDep) deps then
     Err
       (ScratchFailure
         ("native probe scratch manifest: target dependency name "
@@ -142,11 +142,6 @@ public export data ScratchProbe = ScratchProbe {
   spTmpDir : String,
   spLinks : Bool,
 }
-
-scratchDepExists : String -> List (String, String) -> Bool
-scratchDepExists _ [] = False
-scratchDepExists wanted ((name, _) :: rest) =
-  name == wanted || scratchDepExists wanted rest
 
 -- The scratch project's manifest: its [project] name, its `[dependencies]`
 -- as (name, path) and its `[foreign-libraries]` as (name, directory).

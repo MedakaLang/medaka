@@ -1,3 +1,4 @@
+import list.{lookup}
 import types.capability_manifest.{
   CapabilityManifest(..), ManifestRequest(..), ManifestLookup(..),
   InvocationProtocol(..), FrozenAtom(..), FrozenAuthority(..), FrozenVariable,
@@ -255,9 +256,7 @@ tableText domain axes =
 -- parameterized one as an atom writes it (`L "pat"`).
 export
 policyLabels : List (String, EffParamTy) -> List String
-policyLabels [] = []
-policyLabels ((l, p) :: rest) =
-  l ++ effParamSurface quoteTok p :: policyLabels rest
+policyLabels labels = map ((l, p) => l ++ effParamSurface quoteTok p) labels
 
 -- ── 7. accept: run the plugin on a sample request with stub capabilities ─────
 -- Synthetic stub funDefs that shadow the user-declared platform externs.  Parsed
@@ -347,7 +346,7 @@ runPlugin fnName grants elab =
       (buildStampExterns ())
       (coreE ++ stubD)
       modulesE
-  match lookupValue fnName rootEnv
+  match lookup fnName rootEnv
     None => "   (no '" ++ fnName ++ "' binding in output)\n"
     Some fnVal =>
       let granted = fold (f _ => apply f (VList [])) fnVal (replicate grants ())
@@ -397,10 +396,6 @@ startingAt fnName (m :: rest) = m :: startingAt fnName rest
 -- The report's line when no sample is run.
 noSampleRun : String -> Sample
 noSampleRun why = NoSample "   no sample run: \{why}\n"
-
-lookupValue : String -> List (String, Value e) -> Option (Value e)
-lookupValue _ [] = None
-lookupValue k ((n, v) :: rest) = if k == n then Some v else lookupValue k rest
 
 -- ── the analysis `check-policy` and `manifest` share ───────────────────────
 -- One elaboration of a loaded, resolve-clean program: the loader's module

@@ -200,11 +200,7 @@ test "finite witnesses distinguish repeated applied nominal carriers" =
 data Rose = Rose Int (List Rose)
 
 roseSize : Rose -> Int
-roseSize (Rose _ kids) = 1 + roseSizes kids
-
-roseSizes : List Rose -> Int
-roseSizes [] = 0
-roseSizes (k :: ks) = roseSize k + roseSizes ks
+roseSize (Rose _ kids) = 1 + sum (map roseSize kids)
 
 roseBound : Int -> Int
 roseBound 0 = 1

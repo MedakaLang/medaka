@@ -97,11 +97,5 @@ runEmit inputs resolved =
   let (plan, prepared) =
     prepareWasmPlan (runtimeDomain (externDecls runtimeDecls)) omEmpty cp
   match emitProgramGaps input plan prepared
-    Ok gaps => printGaps gaps
+    Ok gaps => each putStrLn gaps
     Err defects => refuseSymbolDefects "" defects
-
-printGaps : List String -> <IO> Unit
-printGaps [] = ()
-printGaps (g :: rest) =
-  putStrLn g
-  printGaps rest

@@ -90,10 +90,6 @@ headerOk line =
   let t = trim line
   if startsWith "[" t then startsWith "[[pin]]" t else True
 
-headersOk : List String -> Bool
-headersOk [] = True
-headersOk (line :: rest) = headerOk line && headersOk rest
-
 pinHeaderCount : List String -> Int
 pinHeaderCount [] = 0
 pinHeaderCount (line :: rest) =
@@ -101,17 +97,7 @@ pinHeaderCount (line :: rest) =
   (if startsWith "[[pin]]" t then 1 else 0) + pinHeaderCount rest
 
 sourceHeadersBad : String -> Bool
-sourceHeadersBad src = not (headersOk (lines src))
-
-rootKeysOk : List (String, a) -> Bool
-rootKeysOk [] = True
-rootKeysOk ((key, _) :: rest) =
-  (allowedRootKey key || startsWith "pin." key) && rootKeysOk rest
-
-rootVersionCount : List (String, a) -> Int
-rootVersionCount [] = 0
-rootVersionCount ((key, _) :: rest) =
-  (if key == "version" then 1 else 0) + rootVersionCount rest
+sourceHeadersBad src = not (all headerOk (lines src))
 
 fieldNames : Toml -> List String
 fieldNames (Toml fields) = map fst fields
@@ -119,10 +105,6 @@ fieldNames (Toml fields) = map fst fields
 hasDuplicate : List String -> Bool
 hasDuplicate [] = False
 hasDuplicate (x :: xs) = contains x xs || hasDuplicate xs
-
-hasOnly : List String -> List String -> Bool
-hasOnly [] _ = True
-hasOnly (field :: rest) allowed = contains field allowed && hasOnly rest allowed
 
 requiredString : Int -> String -> Toml -> Result String String
 requiredString i field entry = match getString field entry
@@ -148,17 +130,13 @@ requiredLines i entry = match getArray "detail_lines" entry
 validPathPart : String -> Bool
 validPathPart part = part /= "" && part /= "." && part /= ".."
 
-validPathParts : List String -> Bool
-validPathParts [] = True
-validPathParts (part :: rest) = validPathPart part && validPathParts rest
-
 validPinFile : String -> Bool
 validPinFile file =
   file /= ""
     && not (startsWith "/" file)
     && not (stringContains "\\" file)
     && endsWith ".mdk" file
-    && validPathParts (split "/" file)
+    && all validPathPart (split "/" file)
 
 validKind : String -> Bool
 validKind kind = kind == "prop" || kind == "test"
@@ -184,7 +162,10 @@ validateFields i kind entry =
   if hasDuplicate fields then
     Err "\{rowPrefix i}: duplicate field"
   else if not
-    (hasOnly fields (if kind == "prop" then propFields else testFields)) then
+    (all
+      (field =>
+        contains field (if kind == "prop" then propFields else testFields))
+      fields) then
     Err "\{rowPrefix i}: unknown or disallowed field"
   else
     Ok ()
@@ -349,9 +330,10 @@ parsePinsHeaders False src = match parseKeepingRepeats src
 parsePinsDoc : String -> Toml -> Result String (List TestPin)
 parsePinsDoc src (Toml fields) =
   let doc = Toml fields
-  if not (rootKeysOk fields) then
+  if not
+    (all ((key, _) => allowedRootKey key || startsWith "pin." key) fields) then
     Err "\{pinOrigin}: unknown top-level key or table"
-  else if rootVersionCount fields /= 1 then
+  else if count ((key, _) => key == "version") fields /= 1 then
     Err "\{pinOrigin}: exactly one integer version field is required"
   else match getInt "version" doc
     Some 1 =>

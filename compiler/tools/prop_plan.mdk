@@ -4,6 +4,7 @@
 -- It decides what a parameter type means, which declarations own its
 -- constructors, and the shared order of structural shrink candidates.
 
+import list.{reverse}
 import frontend.ast.{
   Decl(..),
   Ty(..),
@@ -228,7 +229,7 @@ emptyPlanEnv = PlanEnv "" omEmpty omEmpty omEmpty omEmpty
 
 export
 buildPlanEnv : List Decl -> PlanEnv
-buildPlanEnv decls = buildPlanEnvGo decls emptyPlanEnv
+buildPlanEnv decls = fold (env d => addPlanDecl d env) emptyPlanEnv decls
 
 -- Preferred entry point for multi-module tests. It collects every resolved
 -- declaration (including Arbitrary instances), then replaces nominal rows
@@ -350,7 +351,7 @@ pairCtors ((Variant rawName rawPayload) :: raws) ((Variant runtimeName runtimePa
 
 pairFields : ConPayload -> ConPayload -> Result PlanError (List PlanField)
 pairFields (ConPos rawTys) (ConPos runtimeTys)
-  | listLength rawTys == listLength runtimeTys =
+  | length rawTys == length runtimeTys =
     Ok (map (t => PlanField None t) runtimeTys)
 pairFields (ConNamed rawFields _) (ConNamed runtimeFields _) =
   pairNamedFields rawFields runtimeFields
@@ -366,14 +367,6 @@ pairNamedFields ((Field rawName _) :: raws) ((Field runtimeName runtimeTy) :: ru
       (PlanField (Some rawName) runtimeTy :: _)
       (pairNamedFields raws runtimes)
 pairNamedFields _ _ = Err (pairError "raw/runtime named field names disagree")
-
-listLength : List a -> Int
-listLength [] = 0
-listLength (_ :: xs) = 1 + listLength xs
-
-buildPlanEnvGo : List Decl -> PlanEnv -> PlanEnv
-buildPlanEnvGo [] env = env
-buildPlanEnvGo (d :: rest) env = buildPlanEnvGo rest (addPlanDecl d env)
 
 addPlanDecl : Decl -> PlanEnv -> PlanEnv
 addPlanDecl (DAttrib _ d) env = addPlanDecl d env
@@ -507,7 +500,7 @@ planAlias : PlanEnv ->
   AliasDef ->
   Result PlanError GenPlan
 planAlias env propName param key args (AliasDef params rhs)
-  | listLength args /= listLength params =
+  | length args /= length params =
     Err (PlanError propName param (rebuildTy key args) PETypeAlias "")
   | otherwise = planForGo env propName param (substTyRaw (zipL params args) rhs)
 
@@ -522,10 +515,10 @@ builtinOrigin _ = False
 -- keep a user spelling of the synthetic name from becoming a tuple.
 builtinTupleSpine : Ty -> Bool
 builtinTupleSpine ty = match headKey ty
-  Some (TypeKey "__tuple2__" OriginBuiltin) => listLength (planArgs ty) == 2
-  Some (TypeKey "__tuple3__" OriginBuiltin) => listLength (planArgs ty) == 3
-  Some (TypeKey "__tuple4__" OriginBuiltin) => listLength (planArgs ty) == 4
-  Some (TypeKey "__tuple5__" OriginBuiltin) => listLength (planArgs ty) == 5
+  Some (TypeKey "__tuple2__" OriginBuiltin) => length (planArgs ty) == 2
+  Some (TypeKey "__tuple3__" OriginBuiltin) => length (planArgs ty) == 3
+  Some (TypeKey "__tuple4__" OriginBuiltin) => length (planArgs ty) == 4
+  Some (TypeKey "__tuple5__" OriginBuiltin) => length (planArgs ty) == 5
   _ => False
 
 headKey : Ty -> Option TypeKey
@@ -668,16 +661,15 @@ matchingDef key ((d@(PlanDef actual _ _ _ _)) :: rest) =
   if sameTypeKey key actual then Some d else matchingDef key rest
 
 hasAmbiguousUnresolved : TypeKey -> List PlanDef -> Bool
-hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = listLength defs > 1
+hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = length defs > 1
 hasAmbiguousUnresolved _ _ = False
 
 rebuildTy : TypeKey -> List Ty -> Ty
 rebuildTy (TypeKey n o) args =
-  foldTy TyCon { tyConName = n, tyConLoc = None, tyConOrigin = o } args
-
-foldTy : Ty -> List Ty -> Ty
-foldTy t [] = t
-foldTy t (a :: rest) = foldTy (TyApp t a) rest
+  fold
+    (f a => TyApp f a)
+    TyCon { tyConName = n, tyConLoc = None, tyConOrigin = o }
+    args
 
 planMany : PlanEnv ->
   String ->
@@ -733,12 +725,7 @@ customPlansReachable env plans =
   reverseCustomPlans (customPlansGo env plans omEmpty [])
 
 reverseCustomPlans : List CustomPlan -> List CustomPlan
-reverseCustomPlans plans = reverseCustomPlansGo plans []
-
-reverseCustomPlansGo : List CustomPlan -> List CustomPlan -> List CustomPlan
-reverseCustomPlansGo [] acc = acc
-reverseCustomPlansGo (plan :: rest) acc =
-  reverseCustomPlansGo rest (plan :: acc)
+reverseCustomPlans plans = reverse plans
 
 customPlansGo : PlanEnv ->
   List GenPlan ->
@@ -926,7 +913,8 @@ planTy (GOption p) = TyApp (builtinTy "Option") (planTy p)
 planTy (GResult e a) = TyApp (TyApp (builtinTy "Result") (planTy e)) (planTy a)
 planTy (GTuple ps) = TyTuple (map planTy ps)
 planTy (GNominal (TypeKey n o) ps) =
-  foldTy
+  fold
+    (f a => TyApp f a)
     TyCon { tyConName = n, tyConLoc = None, tyConOrigin = o }
     (map planTy ps)
 planTy (GCustom (CustomPlan _ carrier _)) = carrier
@@ -1013,12 +1001,12 @@ softCtorWeight env nominal depth ctor =
 
 ctorHasFiniteFields : PlanEnv -> GenPlan -> PlanCtor -> Bool
 ctorHasFiniteFields env nominal ctor = match instantiateCtor env nominal ctor
-  Ok fields => allPlansFinite env (fieldPlansOnly fields)
+  Ok fields => all (planHasFiniteValue env) (map snd fields)
   Err _ => False
 
 ctorCanDiverge : PlanEnv -> GenPlan -> PlanCtor -> Bool
 ctorCanDiverge env nominal ctor = match instantiateCtor env nominal ctor
-  Ok fields => anyPlanDiverges env (fieldPlansOnly fields)
+  Ok fields => any (planCanDiverge env) (map snd fields)
   Err _ => False
 
 -- At the bound every chosen nominal constructor must lower its finite-height
@@ -1033,7 +1021,7 @@ ctorLowersFiniteHeight env nominal ctor = match (
   planFiniteHeight env nominal [],
   instantiateCtor env nominal ctor,
 )
-  (Some height, Ok fields) => allPlansBelow env height (fieldPlansOnly fields)
+  (Some height, Ok fields) => allPlansBelow env height (map snd fields)
   _ => False
 
 planHasFiniteValue : PlanEnv -> GenPlan -> Bool
@@ -1125,7 +1113,7 @@ anyCtorFiniteUnder env truth nominal xs0 = go xs0
   where
     go [] = False
     go (ctor :: rest) = match instantiateCtor env nominal ctor
-      Ok fields => allFiniteUnder env truth (fieldPlansOnly fields) || go rest
+      Ok fields => allFiniteUnder env truth (map snd fields) || go rest
       Err _ => go rest
 
 allFiniteUnder : PlanEnv -> OrdMap Unit -> List GenPlan -> Bool
@@ -1233,7 +1221,7 @@ discoverCtorFields env truth nominal xs0 states0 = go xs0 states0
     go [] states = states
     go (ctor :: rest) states =
       let afterCtor = match instantiateCtor env nominal ctor
-        Ok fields => discoverStates env truth (fieldPlansOnly fields) states
+        Ok fields => discoverStates env truth (map snd fields) states
         Err _ => states
       go rest afterCtor
 
@@ -1308,8 +1296,7 @@ anyCtorFitsHeight env nominal xs0 height = go xs0
   where
     go [] = False
     go (ctor :: rest) = match instantiateCtor env nominal ctor
-      Ok fields =>
-        allPlansFitHeight env (fieldPlansOnly fields) height || go rest
+      Ok fields => allPlansFitHeight env (map snd fields) height || go rest
       Err _ => go rest
 
 allPlansFitHeight : PlanEnv -> List GenPlan -> Int -> Bool
@@ -1317,15 +1304,6 @@ allPlansFitHeight env xs0 height = go xs0
   where
     go [] = True
     go (plan :: rest) = planFitsHeight env plan height && go rest
-
-allPlansFinite : PlanEnv -> List GenPlan -> Bool
-allPlansFinite _ [] = True
-allPlansFinite env (plan :: rest) =
-  planHasFiniteValue env plan && allPlansFinite env rest
-
-fieldPlansOnly : List (Option String, GenPlan) -> List GenPlan
-fieldPlansOnly [] = []
-fieldPlansOnly ((_, plan) :: rest) = plan :: fieldPlansOnly rest
 
 allPlansBelow : PlanEnv -> Int -> List GenPlan -> Bool
 allPlansBelow env height xs0 = go xs0
@@ -1423,7 +1401,7 @@ validateReachableCtors env truth nominal ctors0 seen = go ctors0
       go rest,
     )
       (Ok fields, Ok _) =>
-        validateReachablePlans env truth (fieldPlansOnly fields) seen
+        validateReachablePlans env truth (map snd fields) seen
       (Err e, _) => Err e
       (_, Err e) => Err e
 
@@ -1517,7 +1495,7 @@ ctorLeaves env nominal xs0 acc0 = go xs0 acc0
   where
     go [] acc = acc
     go (ctor :: rest) acc = match instantiateCtor env nominal ctor
-      Ok fields => go rest (nominalLeavesAll (fieldPlansOnly fields) False acc)
+      Ok fields => go rest (nominalLeavesAll (map snd fields) False acc)
       Err _ => go rest acc
 
 leafEdges : PlanEnv ->
@@ -1566,9 +1544,7 @@ edgesOf graph word = match omLookup word graph
   None => []
 
 crossEdges : Bool -> List (String, Bool) -> List (String, Bool)
-crossEdges _ [] = []
-crossEdges crossed ((word, c) :: rest) =
-  (word, crossed || c) :: crossEdges crossed rest
+crossEdges crossed edges = map ((word, c) => (word, crossed || c)) edges
 
 -- The empty/none alternatives are part of the same depth policy. A container
 -- may still expose a non-recursive payload at the bound, but it cannot enter a
@@ -1609,7 +1585,7 @@ planCanFinishAtBound _ (GArray _) = True
 planCanFinishAtBound _ (GOption _) = True
 planCanFinishAtBound env (GResult err ok) =
   planCanFinishAtBound env err || planCanFinishAtBound env ok
-planCanFinishAtBound env (GTuple plans) = allPlansFinishAtBound env plans
+planCanFinishAtBound env (GTuple plans) = all (planCanFinishAtBound env) plans
 planCanFinishAtBound _ (GCustom _) = True
 planCanFinishAtBound env (nominal@(GNominal key _)) = match planDef env key
   Ok (PlanDef _ _ _ _ ctors) => anyBoundCtor env nominal ctors
@@ -1620,11 +1596,6 @@ anyBoundCtor env nominal xs0 = go xs0
   where
     go [] = False
     go (ctor :: rest) = ctorLowersFiniteHeight env nominal ctor || go rest
-
-allPlansFinishAtBound : PlanEnv -> List GenPlan -> Bool
-allPlansFinishAtBound _ [] = True
-allPlansFinishAtBound env (plan :: rest) =
-  planCanFinishAtBound env plan && allPlansFinishAtBound env rest
 
 export
 planCanDiverge : PlanEnv -> GenPlan -> Bool
@@ -1638,14 +1609,10 @@ planCanDiverge env (GList p) = planCanDiverge env p
 planCanDiverge env (GArray p) = planCanDiverge env p
 planCanDiverge env (GOption p) = planCanDiverge env p
 planCanDiverge env (GResult a b) = planCanDiverge env a || planCanDiverge env b
-planCanDiverge env (GTuple ps) = anyPlanDiverges env ps
+planCanDiverge env (GTuple ps) = any (planCanDiverge env) ps
 planCanDiverge env (nominal@(GNominal _ _)) =
   planCanDivergeNominal env (finiteTruth env nominal) nominal omEmpty
 planCanDiverge _ (GCustom _) = False
-
-anyPlanDiverges : PlanEnv -> List GenPlan -> Bool
-anyPlanDiverges _ [] = False
-anyPlanDiverges env (p :: ps) = planCanDiverge env p || anyPlanDiverges env ps
 
 planCanDivergeNominal : PlanEnv -> OrdMap Unit -> GenPlan -> OrdMap Unit -> Bool
 planCanDivergeNominal env truth (nominal@(GNominal key args)) seen =
@@ -1677,7 +1644,7 @@ ctorPlanDiverges : PlanEnv ->
   Bool
 ctorPlanDiverges env truth nominal ctor seen =
   match instantiateCtor env nominal ctor
-    Ok fields => anyPlansDivergeSeen env truth (fieldPlansOnly fields) seen
+    Ok fields => anyPlansDivergeSeen env truth (map snd fields) seen
     Err _ => False
 
 anyPlansDivergeSeen : PlanEnv ->

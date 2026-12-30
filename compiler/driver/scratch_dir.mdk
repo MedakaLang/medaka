@@ -102,14 +102,6 @@ withBuildScratch build = match makeTempDir ()
     cleanupTempDir tmpDir
     res
 
--- Best-effort removal of every entry the build staged in the scratch dir: the
--- flat files, and the directories a native probe stages (its shim package).
-removeEntries : String -> List String -> <IO> Unit
-removeEntries _ [] = ()
-removeEntries dir (n :: rest) =
-  removeEntry dir n
-  removeEntries dir rest
-
 -- One staged entry.  `removeFile` unlinks a file or a symbolic link itself and
 -- refuses a directory, so only a refused entry can be one, and it is entered
 -- (`cleanupTempDir`, the recursion) only when its real path is directly under
@@ -132,7 +124,9 @@ cleanupTempDir : String -> <IO> Unit
 cleanupTempDir dir = match listDir dir
   Err _ => ()
   Ok entries =>
-    removeEntries dir entries
+    -- The flat files, and the directories a native probe stages (its shim
+    -- package).
+    each (removeEntry dir) entries
     bestEffort
       "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"
       (removeDir dir)
@@ -151,7 +145,8 @@ cleanupTempDir dir = match listDir dir
 export
 sweepStaleTempDirs : Unit -> <IO> Unit
 sweepStaleTempDirs _ =
-  sweepEachRoot
+  each
+    sweepRoot
     (sweepRootsFrom
       (envOr "TMPDIR" "")
       (envOr "MEDAKA_SCRATCH" defaultScratchRoot))
@@ -160,12 +155,6 @@ sweepStaleTempDirs _ =
 sweepRootsFrom : String -> String -> List String
 sweepRootsFrom tmpdir scratch =
   if isExplicitScratch tmpdir then [tmpdir, "/tmp"] else [scratch, "/tmp"]
-
-sweepEachRoot : List String -> <IO> Unit
-sweepEachRoot [] = ()
-sweepEachRoot (r :: rest) =
-  sweepRoot r
-  sweepEachRoot rest
 
 -- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
 -- so the sweep never follows one out of the root.
@@ -179,11 +168,5 @@ sweepRoot root = match listDir root
         map (joinPath root) built
           ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
       match runCommand "find" findArgs
-        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Ok (_, out, _) => each cleanupTempDir (filter (/= "") (split "\n" out))
         Err _ => ()
-
-sweepEachStale : List String -> <IO> Unit
-sweepEachStale [] = ()
-sweepEachStale (d :: rest) =
-  cleanupTempDir d
-  sweepEachStale rest

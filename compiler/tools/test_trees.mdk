@@ -1032,17 +1032,14 @@ helperElabDiags program =
 perModuleErrors : List (String, (List TcDiag, List TcDiag)) ->
   List (String, TcDiag) ->
   List (String, TcDiag)
-perModuleErrors [] acc = acc
-perModuleErrors ((mid, (errors, _)) :: rest) acc =
-  perModuleErrors rest (prependTcRows mid errors acc)
+perModuleErrors rows acc =
+  fold (out (mid, (errors, _)) => prependTcRows mid errors out) acc rows
 
 prependTcRows : String ->
   List TcDiag ->
   List (String, TcDiag) ->
   List (String, TcDiag)
-prependTcRows _ [] acc = acc
-prependTcRows mid (diag :: rest) acc =
-  prependTcRows mid rest ((mid, diag) :: acc)
+prependTcRows mid diags acc = fold (out diag => (mid, diag) :: out) acc diags
 
 -- What the engines computed before the phase that reports it: the merged
 -- probe's rows, and the interpreter worker's.

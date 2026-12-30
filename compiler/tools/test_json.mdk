@@ -26,10 +26,10 @@ import tools.test_report.{
   propLineField
 }
 
+export
 cliAllDoctestRunsOk : List (Engine, RunResult) -> Bool
-cliAllDoctestRunsOk [] = True
-cliAllDoctestRunsOk ((_, run) :: rest) =
-  runFailed run == 0 && runErrors run == 0 && cliAllDoctestRunsOk rest
+cliAllDoctestRunsOk runs =
+  all ((_, run) => runFailed run == 0 && runErrors run == 0) runs
 
 -- Every engine's doctest run as one: the counts add, the examples follow in
 -- engine order.  The `doctests` block and the `summary` count a row once per
@@ -91,12 +91,6 @@ cliTypeErrorField (Err err) =
   [("typeError", JString (renderTestReportError err))]
 cliTypeErrorField (Ok _) = []
 
--- The engines whose doctest runs a report holds, in run order.
-export
-cliDoctestRunEngineNames : List (Engine, RunResult) -> List Engine
-cliDoctestRunEngineNames [] = []
-cliDoctestRunEngineNames ((e, _) :: rest) = e :: cliDoctestRunEngineNames rest
-
 -- The engine an envelope's top-level `engine` field names: the first requested.
 export
 cliPrimaryEngineName : List Engine -> String
@@ -111,8 +105,8 @@ cliGradedTestReportOk : Result TestReportError GradedReport -> Bool
 cliGradedTestReportOk (Err _) = False
 cliGradedTestReportOk (Ok graded) =
   cliAllDoctestRunsOk graded.doctests
-    && allGradedPropsPass graded.props
-    && allGradedTestsPass graded.tests
+    && all gradedPropPassed graded.props
+    && all gradedTestPassed graded.tests
     && noneNotRun graded.notRun
 
 -- A line that reads as an example and was not run compared its result with
@@ -121,16 +115,6 @@ export
 noneNotRun : List NotRun -> Bool
 noneNotRun [] = True
 noneNotRun _ = False
-
-allGradedPropsPass : List GradedProp -> Bool
-allGradedPropsPass [] = True
-allGradedPropsPass (row :: rest) =
-  gradedPropPassed row && allGradedPropsPass rest
-
-allGradedTestsPass : List GradedTest -> Bool
-allGradedTestsPass [] = True
-allGradedTestsPass (row :: rest) =
-  gradedTestPassed row && allGradedTestsPass rest
 
 cliGradedPropJson : List (String, Int) -> GradedProp -> Json
 cliGradedPropJson lines row =
@@ -203,8 +187,7 @@ cliGradedTestReportJson : String ->
 cliGradedTestReportJson path engines outcome =
   let GradedReport { doctests, props, propLines, tests, notRun } =
     gradedRows outcome
-  let runEngines =
-    if isOk outcome then cliDoctestRunEngineNames doctests else engines
+  let runEngines = if isOk outcome then map fst doctests else engines
   let known = knownRedCountProps props + knownRedCountTests tests
   let merged = cliMergedDoctestRun doctests
   jObject

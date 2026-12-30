@@ -107,10 +107,7 @@ charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
    `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
 export
 importedModules : List String -> List String
-importedModules [] = []
-importedModules (l :: ls) = match importModuleId l
-  Some m => m :: importedModules ls
-  None => importedModules ls
+importedModules ls = filterMap importModuleId ls
 
 importModuleId : String -> Option String
 importModuleId l =

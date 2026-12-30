@@ -75,7 +75,7 @@ import driver.loader.{
 import frontend.desugar.{dataDerivers, newtypeDerivers, typeKindedParams}
 import json.{Json(..), jObject, jArray, render}
 import args.{ArgSpec, spec, value, withStrictDash}
-import list.{last}
+import list.{findMap, last, lookup, zip}
 import map as M
 import set as S
 import string.{countWhere, split, toLowerAscii, trimAscii, trimRight}
@@ -331,11 +331,7 @@ leadingSpaces line = stringLength (Str.takeWhile (== ' ') line)
 
 -- The rows of the file, in its order.
 buildCommentTbl : List Comment -> List CommentRow
-buildCommentTbl comments = concatMapDoc expandComment comments
-
-concatMapDoc : (a -> List b) -> List a -> List b
-concatMapDoc _ [] = []
-concatMapDoc f (x :: xs) = f x ++ concatMapDoc f xs
+buildCommentTbl comments = flatMap expandComment comments
 
 -- The last row of each line that has one, as its text and block.
 type CommentIndex = M.Map Int (String, Int)
@@ -408,12 +404,12 @@ sameBlockTexts b ((_, t, b2) :: rest) =
 -- documentation of any one declaration, so it is collected from the whole
 -- table rather than attached to a decl.
 sectionsFrom : List CommentRow -> List (Int, String)
-sectionsFrom [] = []
-sectionsFrom ((l, t, b) :: rest) =
-  if b == 0 && startsWith "# " t then
-    (l, trimAscii (dsub 2 (dlen t) t)) :: sectionsFrom rest
-  else
-    sectionsFrom rest
+sectionsFrom rows = filterMap sectionHeading rows
+
+sectionHeading : CommentRow -> Option (Int, String)
+sectionHeading (l, t, b)
+  | b == 0 && startsWith "# " t = Some (l, trimAscii (dsub 2 (dlen t) t))
+  | otherwise = None
 
 -- ── signature rendering ────────────────────────────────────────────────────
 
@@ -634,10 +630,6 @@ declKind _ = KPlain
 -- its bare-name clause and file the impl on an unrelated module's page.  A
 -- declaration is evidence of ownership whether or not it is public, so the
 -- owner map is built from the RAW decls instead.
-declaredTypeNames : List Decl -> List String
-declaredTypeNames [] = []
-declaredTypeNames (d :: ds) = declaredTypeName d ++ declaredTypeNames ds
-
 declaredTypeName : Decl -> List String
 declaredTypeName (DData { dataName = n }) = [n]
 declaredTypeName (DNewtype { newtypeName = n }) = [n]
@@ -858,7 +850,7 @@ surfacesOf decls =
     (acc (name, surface) =>
       if M.has name acc then acc else M.insert name surface acc)
     M.empty
-    (concatMapDoc declSurfaces decls)
+    (flatMap declSurfaces decls)
 
 declSurfaces : Decl -> List (String, Surface)
 declSurfaces (DAttrib _ decl) = declSurfaces decl
@@ -930,7 +922,7 @@ extractEntries : Bool ->
   List DocEntry
 extractEntries bare decls positions schemes origins comments =
   let tbl = commentIndex (buildCommentTbl comments)
-  let pairs = zipDoc decls positions
+  let pairs = zip decls positions
   let heads = clauseHeads decls
   let result =
     extractFold
@@ -1039,11 +1031,6 @@ letgroupOf : Decl -> Option (Bool, List LetBind)
 letgroupOf (DLetGroup isPub bindings) = Some (isPub, bindings)
 letgroupOf _ = None
 
-zipDoc : List a -> List b -> List (a, b)
-zipDoc [] _ = []
-zipDoc _ [] = []
-zipDoc (x :: xs) (y :: ys) = (x, y) :: zipDoc xs ys
-
 -- ── Markdown rendering (mirror render_markdown) ─────────────────────────────
 --
 -- S-doc-library-mode rendering fixes (contract §4 E): the extracted doc prose
@@ -1109,17 +1096,13 @@ data SegMode = ModeProse | ModeExample
 isExampleStart : String -> Bool
 isExampleStart line = startsWith "> " line
 
-allBlankLines : List String -> Bool
-allBlankLines [] = True
-allBlankLines (x :: xs) = x == "" && allBlankLines xs
-
 -- Flush the current accumulator (source order) as a segment, dropping an
 -- all-blank prose run (keeps paragraph gaps from becoming empty segments).
 pushSeg : SegMode -> List String -> List DocSegment -> List DocSegment
 pushSeg _ [] segs = segs
 pushSeg ModeProse acc segs =
   let ls = reverseL (dropWhileBlank acc)
-  if allBlankLines ls then segs else ProseSeg ls :: segs
+  if all (== "") ls then segs else ProseSeg ls :: segs
 pushSeg ModeExample acc segs = ExampleSeg (reverseL acc) :: segs
 
 -- The accumulator is reversed, so its head is the run's LAST line: dropping
@@ -1196,7 +1179,7 @@ moduleHeaderFrom firstDecl (tbl@((startLine, _, _) :: _)) =
 
 firstDeclLine : List Decl -> List DeclPos -> Option Int
 firstDeclLine decls positions =
-  zipDoc decls positions
+  zip decls positions
     |> find ((decl, _) => not (isPlainImport decl))
     |> map ((_, pos) => declPosLine pos)
 
@@ -1402,7 +1385,7 @@ runDoc runtimeSrc coreSrc src filename roots =
 -- `.md`), header (lead paragraph, from `moduleHeaderFrom`), entries, and the
 -- type names the module DECLARES — public or private, straight off the raw
 -- decls, which is the ownership evidence `rebucketLibraryImpls` reads (S2-1;
--- the entries alone cannot answer it, see `declaredTypeNames`).
+-- the entries alone cannot answer it, see `declaredTypeName`).
 -- Constructors are public (with `DocEntry`/`DocKind`) so `doc_test.mdk` can
 -- build pages; `medaka_cli.mdk`'s library-mode driver still reads it only
 -- through `mdName` + `renderModulePage`/`renderIndex`/`renderInventory`.
@@ -1510,7 +1493,7 @@ computeModuleDoc runtimeSrc coreSrc src filename roots =
     moduleName
     header
     (insertSections (sectionsFrom tbl) entries)
-    (declaredTypeNames rawDecls)
+    (flatMap declaredTypeName rawDecls)
 
 export
 renderModulePage : ModuleDoc -> String
@@ -1527,7 +1510,7 @@ renderModulePage (ModuleDoc kind name header entries _) =
 -- The owner of a type `T` is:
 --
 --   1. the module that declares it by `data` or `newtype`, public or private,
---      read off the declarations (`declaredTypeNames`): a private type renders
+--      read off the declarations (`declaredTypeName`): a private type renders
 --      no entry to read;
 --   2. failing that, the module whose name is `T` in lower case, if a signature of its
 --      own entries mentions `T`.  This is for a type the compiler builds in, such
@@ -1541,9 +1524,9 @@ renderModulePage (ModuleDoc kind name header entries _) =
 export
 rebucketLibraryImpls : List ModuleDoc -> List ModuleDoc
 rebucketLibraryImpls mds =
-  let owners = concatMapDoc typeOwnersOf mds
+  let owners = flatMap typeOwnersOf mds
   let mentions = map moduleMentionIndex mds
-  let moved = concatMapDoc (movedFrom owners mentions) mds
+  let moved = flatMap (movedFrom owners mentions) mds
   map (rebucketOne owners mentions moved) mds
 
 -- Clause 1's evidence: every (typeName, declaringModule) pair in the library,
@@ -1563,23 +1546,13 @@ ownerOfType : List (String, String) ->
   List (String, List String) ->
   String ->
   Option String
-ownerOfType owners mentions tyName = match lookupStrDoc tyName owners
+ownerOfType owners mentions tyName = match lookup tyName owners
   Some m => Some m
   None =>
     let lowered = toLowerAscii tyName
     do
-      sigs <- lookupSigsDoc lowered mentions
-      if anyMentions tyName sigs then Some lowered else None
-
-lookupSigsDoc : String -> List (String, List String) -> Option (List String)
-lookupSigsDoc _ [] = None
-lookupSigsDoc k ((n, v) :: rest) =
-  if k == n then Some v else lookupSigsDoc k rest
-
-anyMentions : String -> List String -> Bool
-anyMentions _ [] = False
-anyMentions tyName (s :: rest) =
-  mentionsToken tyName s || anyMentions tyName rest
+      sigs <- lookup lowered mentions
+      if any (mentionsToken tyName) sigs then Some lowered else None
 
 -- Does `hay` contain `needle` as a whole identifier token?  Word-bounded on
 -- both sides, so a module named `array` does not "mention" `Array` merely by
@@ -1597,10 +1570,6 @@ mentionsToken needle hay =
       ("(?:^|[^A-Za-z0-9_'])" ++ escape needle ++ "(?:$|[^A-Za-z0-9_'])"))
     hay
 
-lookupStrDoc : String -> List (String, String) -> Option String
-lookupStrDoc _ [] = None
-lookupStrDoc k ((n, v) :: rest) = if k == n then Some v else lookupStrDoc k rest
-
 -- `Some target` iff this entry is an impl that belongs on ANOTHER module's page.
 entryTarget : List (String, String) ->
   List (String, List String) ->
@@ -1617,7 +1586,7 @@ movedFrom : List (String, String) ->
   ModuleDoc ->
   List (String, DocEntry)
 movedFrom owners mentions (ModuleDoc _ here _ es _) =
-  concatMapDoc (movedEntry owners mentions here) es
+  flatMap (movedEntry owners mentions here) es
 
 movedEntry : List (String, String) ->
   List (String, List String) ->
@@ -1638,7 +1607,7 @@ rebucketOne : List (String, String) ->
   ModuleDoc
 rebucketOne owners mentions moved (ModuleDoc kind here header es tyNames) =
   let kept = filter (e => isNoneDoc (entryTarget owners mentions here e)) es
-  let incoming = concatMapDoc (takeForModule here) moved
+  let incoming = flatMap (takeForModule here) moved
   ModuleDoc kind here header (kept ++ incoming) tyNames
 
 takeForModule : String -> (String, DocEntry) -> List DocEntry
@@ -1752,19 +1721,19 @@ stringTrimDashEnd s =
 export
 renderInventory : List ModuleDoc -> String
 renderInventory mds =
-  "[\n\{joinWith ",\n" (map render (concatMapDoc inventoryEntriesFor mds))}\n]\n"
+  "[\n\{joinWith ",\n" (map render (flatMap inventoryEntriesFor mds))}\n]\n"
 
 inventoryEntriesFor : ModuleDoc -> List Json
 inventoryEntriesFor (ModuleDoc kind moduleName _ entries _) =
   let tbl = pageAnchors moduleName entries
   let exported =
     S.fromList
-      (concatMapDoc
+      (flatMap
         exportedNames
         (filter (e => not (isSection e) && not (isImpl e)) entries))
   let held = heldAliases kind moduleName exported
   let headed = headedNames entries
-  concatMapDoc
+  flatMap
     (e =>
       if isSection e then
         []
@@ -1854,9 +1823,7 @@ methodInventoryRow iface prose (name, ty) =
 -- The sentences of a rendered doc, its examples left out.
 proseSentences : String -> List String
 proseSentences prose =
-  split "\n\n" prose
-    |> filter (not << startsWith "```")
-    |> concatMapDoc sentencesOf
+  split "\n\n" prose |> filter (not << startsWith "```") |> flatMap sentencesOf
 
 sentencesOf : String -> List String
 sentencesOf "" = []
@@ -2111,14 +2078,14 @@ firstSentenceCut prose = match sentenceEndAt prose (findAll periodRe prose)
     None => dlen prose
 
 sentenceEndAt : String -> List Match -> Option Int
-sentenceEndAt _ [] = None
-sentenceEndAt prose (m :: rest) =
-  if m.end >= dlen prose
+sentenceEndAt prose matches = findMap (sentenceEnd prose) matches
+
+sentenceEnd : String -> Match -> Option Int
+sentenceEnd prose m
+  | m.end >= dlen prose
     || dsub m.end (m.end + 1) prose == " "
-    || dsub m.end (m.end + 1) prose == "\n" then
-    Some m.end
-  else
-    sentenceEndAt prose rest
+    || dsub m.end (m.end + 1) prose == "\n" = Some m.end
+  | otherwise = None
 
 -- Inferred schemes via the SAME multi-module loader path `check`/`run`/LSP
 -- project-hover use (`projectEntrySchemes`, driver.diagnostics) — loads the

@@ -22,6 +22,7 @@
 -- compiler/frontend/lexer.mdk (`collectComments`), the run drivers (single/multi) from
 -- compiler/tools/test_cmd.mdk.
 
+import list.{zipWith}
 import frontend.lexer.{Comment, commentLine, commentText}
 import frontend.ast.{
   Decl(..), Expr(..), UsePath(..), preludeAlias, preludeQualified
@@ -182,10 +183,8 @@ doctestFailSuffix result
 
 export
 printDoctestDetails : String -> List (Example, ExResult) -> <IO> Unit
-printDoctestDetails _ [] = ()
-printDoctestDetails target ((ex, res) :: rest) =
-  printDoctestOne target ex res
-  printDoctestDetails target rest
+printDoctestDetails target details =
+  each ((ex, res) => printDoctestOne target ex res) details
 
 printDoctestOne : String -> Example -> ExResult -> <IO> Unit
 printDoctestOne target ex res =
@@ -410,7 +409,7 @@ export
 extractExamples : List Comment -> List Example
 extractExamples comments =
   let pairs = map commentToPair comments
-  let expanded = concatMapC pairs
+  let expanded = expandBlockComments pairs
   flatMap extractFromBlock (splitIntoBlocks expanded)
 
 -- A comment line that has an example's shape and is not one: its source line and
@@ -426,7 +425,7 @@ notRunExamples : List Comment -> List NotRun
 notRunExamples comments =
   flatMap
     (notRunIn False)
-    (splitIntoBlocks (concatMapC (map commentToPair comments)))
+    (splitIntoBlocks (expandBlockComments (map commentToPair comments)))
 
 notRunIn : Bool -> List (Int, String) -> List NotRun
 notRunIn inExample0 block = go inExample0 block
@@ -465,10 +464,9 @@ readsAsInput c = match stringToChars (inputText c)
 commentToPair : Comment -> (Int, String)
 commentToPair c = (commentLine c, commentText c)
 
-concatMapC : List (Int, String) -> List (Int, String)
-concatMapC [] = []
-concatMapC (c :: rest) =
-  (if isBlockComment c then blockWithFences c else [c]) ++ concatMapC rest
+expandBlockComments : List (Int, String) -> List (Int, String)
+expandBlockComments comments =
+  flatMap (c => if isBlockComment c then blockWithFences c else [c]) comments
 
 -- A block comment ends on its own line, so an adjacent `--` comment would
 -- otherwise read as a continuation of the block's last expected line. Bare `--`
@@ -712,26 +710,13 @@ detailsGoFrom : Result String (List (Result String String)) ->
   List (Result String (List Decl)) ->
   List Example ->
   List (Example, ExResult)
+-- Whole-file error: every example is Errored with that message, unless its own
+-- synth failed (a parse error, or a name error `withLineErrors` folded in): that
+-- failure is reported at its own location, never as the whole-file failure.
 detailsGoFrom (Err msg) synthResults examples =
-  detailsGoErr msg synthResults examples
+  zipWith (ex sr => (ex, oneResultErr msg sr)) examples synthResults
 detailsGoFrom (Ok rendered) synthResults examples =
   detailsGoOk rendered synthResults examples
-
--- Whole-file error: every example is Errored with that message, UNLESS its
--- own synth failed (a parse error, or a name error `withLineErrors` folded in)
--- — that failure is reported at its own location and never conflated with the
--- whole-file failure.
-detailsGoErr : String ->
-  List (Result String (List Decl)) ->
-  List Example ->
-  List (Example, ExResult)
-detailsGoErr _ _ [] = []
-detailsGoErr msg (sr :: srRest) (ex :: rest) =
-  (ex, oneResultErr msg sr) :: detailsGoErr msg srRest rest
-detailsGoErr _ [] (_ :: _) = []
--- (the [] / (_::_) fallback only fires if synthResults and examples somehow
--- desync in length — buildSynthResults always produces one entry per
--- example, so this is unreachable in practice; kept for exhaustiveness.)
 
 oneResultErr : String -> Result String (List Decl) -> ExResult
 oneResultErr _ (Err synthMsg) = Errored synthMsg
@@ -807,18 +792,11 @@ isErrored (Errored _) = True
 isErrored _ = False
 
 countResult : (ExResult -> Bool) -> List (Example, ExResult) -> Int
-countResult _ [] = 0
-countResult p ((_, r) :: rest)
-  | p r = 1 + countResult p rest
-  | otherwise = countResult p rest
+countResult p details = count ((_, r) => p r) details
 
 export
 hasUseDecls : List Decl -> Bool
-hasUseDecls decls = anyUse decls
-
-anyUse : List Decl -> Bool
-anyUse [] = False
-anyUse (d :: rest) = isUse d || anyUse rest
+hasUseDecls decls = any isUse decls
 
 -- Desugar's `import core as $core` binds the prelude every program already
 -- has, so it brings no module graph; only an import the source wrote does.

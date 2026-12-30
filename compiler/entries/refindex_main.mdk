@@ -81,13 +81,8 @@ printStats idx entry =
   println ("OCC " ++ intToString (occCountFor idx entry))
 
 dumpIndex : RefIndex -> <IO> Unit
-dumpIndex idx = dumpKeys idx (sortUniqS (allDefKeys idx))
-
-dumpKeys : RefIndex -> List String -> <IO> Unit
-dumpKeys _ [] = ()
-dumpKeys idx (k :: rest) =
-  println (dumpLine idx k)
-  dumpKeys idx rest
+dumpIndex idx =
+  each (k => println (dumpLine idx k)) (sortUniqS (allDefKeys idx))
 
 -- `DEF` lists EVERY def site of the key, space-separated, in source order — a
 -- multi-clause top-level fn has one per clause head under the one BinderKey

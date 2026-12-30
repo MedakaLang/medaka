@@ -1449,10 +1449,8 @@ diffSections want got =
 reportResults : List SnapResult -> <IO> Bool
 reportResults results =
   let bad = filterList (r => isBad (verdictOf r)) results
-  mapUnit
-    printResult
-    (filterList (r => startsWith "BLESS" (verdictOf r)) results)
-  mapUnit printResult bad
+  each printResult (filterList (r => startsWith "BLESS" (verdictOf r)) results)
+  each printResult bad
   putStrLn (summaryLine results)
   isEmpty bad
 
@@ -1484,9 +1482,3 @@ countWith p results =
 -- section) and an ordinary verdict, so this is the only place the crash is visible.
 crashedOf : SnapResult -> Bool
 crashedOf (_, _, c) = c
-
-mapUnit : (a -> <IO> Unit) -> List a -> <IO> Unit
-mapUnit _ [] = ()
-mapUnit f (x :: rest) =
-  let _ = f x
-  mapUnit f rest

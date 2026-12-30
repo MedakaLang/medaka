@@ -1805,14 +1805,8 @@ printCapture name text =
 printEvents : String -> List String -> <IO> Unit
 printEvents name events =
   putStrLn (name ++ "_BEGIN")
-  printEventLines events
+  each putStrLn events
   putStrLn (name ++ "_END")
-
-printEventLines : List String -> <IO> Unit
-printEventLines [] = ()
-printEventLines (event :: rest) =
-  putStrLn event
-  printEventLines rest
 
 gapStateInput : WasmEmitInput
 gapStateInput = makeWasmEmitInput RawUnchecked PreludeFreeRuntime []

@@ -155,10 +155,8 @@ keyDigest key =
 -- A directory that exists is the ordinary case, and one that cannot be made
 -- shows as the failed write below it.
 ensureDirs : List String -> <IO> Unit
-ensureDirs [] = ()
-ensureDirs (d :: rest) =
-  bestEffort "the directory may exist" (makeDir d)
-  ensureDirs rest
+ensureDirs dirs =
+  each (d => bestEffort "the directory may exist" (makeDir d)) dirs
 
 -- Write [files] when [writable], and answer whether the store can still be
 -- written.  A store that cannot be written costs the next build its time and

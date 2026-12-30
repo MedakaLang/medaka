@@ -231,14 +231,6 @@ vcommentsFor srcLines cs (l :: ls) = match takeBefore cs l
     (trailing, rest2) => match vcommentsFor srcLines rest2 ls
       (more, leftover) => ((leading, trailing) :: more, leftover)
 
-allEmptyPairs : List (List String, List String) -> Bool
-allEmptyPairs [] = True
-allEmptyPairs ((ld, tr) :: xs) = isEmptyL ld && isEmptyL tr && allEmptyPairs xs
-
-countPairs : List (List String, List String) -> Int
-countPairs [] = 0
-countPairs ((ld, tr) :: xs) = listLen ld + listLen tr + countPairs xs
-
 -- ── Per-declaration rendering ─────────────────────
 
 -- Render one declaration's Doc, consuming variant lines for a DData (always,
@@ -250,7 +242,7 @@ declDoc (FmtState pieces cs vlines cursor started placed) srcLines (d@(DData { d
     (vlinesRest, vls) => match vcommentsFor srcLines cs vls
       (vcomments, csRest) =>
         if listLen vcomments == listLen variants
-          && not (allEmptyPairs vcomments) then
+          && not (all ((ld, tr) => isEmptyL ld && isEmptyL tr) vcomments) then
           (
             render
               (printDataDeclCommented
@@ -268,7 +260,8 @@ declDoc (FmtState pieces cs vlines cursor started placed) srcLines (d@(DData { d
               vlinesRest
               cursor
               started
-              (placed + countPairs vcomments),
+              (placed
+                + sum (map ((ld, tr) => listLen ld + listLen tr) vcomments)),
           )
         else
           (
@@ -292,9 +285,8 @@ takeTrailing cs endLine = (
 
 -- Append the inline trailing comments after the decl text.
 appendTrailing : List String -> List Comment -> List String
-appendTrailing pieces [] = pieces
-appendTrailing pieces (c :: cs) =
-  appendTrailing (commentText c :: "  " :: pieces) cs
+appendTrailing pieces comments =
+  fold (acc c => commentText c :: "  " :: acc) pieces comments
 
 -- ── Interior comments ─────────────────────────────
 
@@ -464,9 +456,8 @@ isStandaloneP (_, CStandalone) = True
 isStandaloneP (_, CTrailing) = False
 
 appendTrailingP : String -> List (Comment, CKind) -> String
-appendTrailingP ln [] = ln
-appendTrailingP ln ((c, _) :: rest) =
-  appendTrailingP "\{ln}  \{commentText c}" rest
+appendTrailingP ln comments =
+  fold (acc (c, _) => "\{acc}  \{commentText c}") ln comments
 
 takeGroupFor : Int ->
   List (Int, List (Comment, CKind)) ->
@@ -502,11 +493,7 @@ leadingSpaces s = stringSlice 0 (leadingSpaceCount s) s
 -- source line — interior comment lines are unique per output line.
 dropConsumed : List Comment -> List Comment -> List Comment
 dropConsumed cs consumed =
-  filterList (c => not (anyLineEq (commentLine c) consumed)) cs
-
-anyLineEq : Int -> List Comment -> Bool
-anyLineEq _ [] = False
-anyLineEq l (c :: cs) = if commentLine c == l then True else anyLineEq l cs
+  filterList (c => not (any (k => commentLine k == commentLine c) consumed)) cs
 
 -- ── Verbatim safety-net ───────────────────────────
 -- A declaration with an interior comment the printer could not attach keeps

@@ -41,6 +41,7 @@
 --   nullary/payload Gty match below is correct, and TIER=1 native fuzzing is restored
 --   (30/30 seeds build crash-free).
 
+import list.{zip}
 import frontend.ast.{
   TyConOrigin(..),
   noBinderId,
@@ -224,16 +225,8 @@ ordOps = ["<", ">", "<=", ">="]
 binop : String -> Expr -> Expr -> Expr
 binop op l r = EBinOp op l r unwrittenOp
 
-filterScopeTy : Gty -> List (String, Gty) -> List (String, Gty)
-filterScopeTy _ [] = []
-filterScopeTy ty ((nm, ty2) :: rest) =
-  if gtyEq ty ty2 then
-    (nm, ty2) :: filterScopeTy ty rest
-  else
-    filterScopeTy ty rest
-
 lookupInScope : Ctx -> Gty -> Option String
-lookupInScope ctx t = match filterScopeTy t (ctxScope ctx)
+lookupInScope ctx t = match filter ((_, ty) => gtyEq t ty) (ctxScope ctx)
   [] => None
   x :: _ => Some (fst x)
 
@@ -324,11 +317,6 @@ genCond ctx depth =
       (genCond ctx (depth - 1))
       (genCond ctx (depth - 1))
 
-filterDerived : List Gadt -> List Gadt
-filterDerived [] = []
-filterDerived (a :: rest) =
-  if adtDerives a then a :: filterDerived rest else filterDerived rest
-
 pickOptype : Ctx -> Bool -> List Gadt -> List Gty -> <Rand> Gty
 pickOptype _ctx wantOrd derived ordScalars =
   if not (listEmpty derived) && chance 1 3 then
@@ -342,7 +330,7 @@ pickOptype _ctx wantOrd derived ordScalars =
 genCompare : Ctx -> Int -> <Rand> Expr
 genCompare ctx depth =
   let wantOrd = chance 1 2
-  let derived = if ctxTier ctx >= 2 then filterDerived (ctxAdts ctx) else []
+  let derived = if ctxTier ctx >= 2 then filter adtDerives (ctxAdts ctx) else []
   let ordScalars = [GInt, GFloat, GString, GChar]
   let optype = pickOptype ctx wantOrd derived ordScalars
   let op = if wantOrd then pick ordOps else pick eqOps
@@ -400,10 +388,6 @@ genData ctx name depth =
   match pick (adtVariants a)
     (con, ftys) => applyFields ctx depth (EVar con) ftys
 
-zipScope : List String -> List Gty -> List (String, Gty)
-zipScope (n :: nr) (ty :: tr) = (n, ty) :: zipScope nr tr
-zipScope _ _ = []
-
 pvarOf : String -> Pat
 pvarOf n = PVar n (Loc "" 0 0 0 0) noBinderId
 
@@ -419,7 +403,7 @@ genArm ctx t depth (con, ftys) =
   let vars = freshPVars ctx ftys
   let pat = PCon con OriginUnresolved (map pvarOf vars)
   let saved = ctxScope ctx
-  setScope ctx (zipScope vars ftys ++ saved)
+  setScope ctx (zip vars ftys ++ saved)
   let body = genExpr ctx t (depth - 1)
   setScope ctx saved
   Arm pat [] body
@@ -542,14 +526,6 @@ printStmt e = DoExpr (EApp (EVar "println") (EApp (EVar "debug") e))
 -- one hoisted output: (name, decl, isInv)
 data Out = Out String Decl Bool
 
-iterAdts : List Gadt -> (Gadt -> <e> Unit) -> <e> Unit
-iterAdts [] _ = ()
-iterAdts (a :: rest) f = let _ = f a in iterAdts rest f
-
-iterExprs : List Expr -> (Expr -> <e> Unit) -> <e> Unit
-iterExprs [] _ = ()
-iterExprs (e :: rest) f = let _ = f e in iterExprs rest f
-
 -- Generate one independent block: decls + main-body statements that print them.
 -- Shares ctx (and the global fresh-name counter) with siblings so names never
 -- collide.  Resets adts/scope so blocks are semantically independent.
@@ -580,8 +556,8 @@ hoistOut ctx outsRef isInv e =
 hoistAdtInvs : Ctx -> Ref (List Out) -> Gadt -> <Rand> Unit
 hoistAdtInvs ctx outsRef a =
   if adtDerives a then
-    iterExprs (invEq ctx a) (e => hoistOut ctx outsRef True e)
-    iterExprs (invOrd ctx a) (e => hoistOut ctx outsRef True e)
+    each (e => hoistOut ctx outsRef True e) (invEq ctx a)
+    each (e => hoistOut ctx outsRef True e) (invOrd ctx a)
 
 -- main-body statement that prints one hoisted output
 outToStmt : Out -> DoStmt
@@ -612,12 +588,12 @@ genBlock ctx =
   times 4 (i => hoistOut ctx outsRef False (genExpr ctx (randGty ctx 2) 3))
   let _ =
     if ctxTier ctx >= 1 then
-      iterAdts (ctxAdts ctx) (a =>
-        hoistOut ctx outsRef False (genMatch ctx a (pick baseGtys) 3))
-  iterExprs (invArith ctx) (e => hoistOut ctx outsRef True e)
+      each
+        (a => hoistOut ctx outsRef False (genMatch ctx a (pick baseGtys) 3))
+        (ctxAdts ctx)
+  each (e => hoistOut ctx outsRef True e) (invArith ctx)
   hoistOut ctx outsRef True (invOrdTrans ctx)
-  let _ =
-    if ctxTier ctx >= 2 then iterAdts (ctxAdts ctx) (hoistAdtInvs ctx outsRef)
+  let _ = if ctxTier ctx >= 2 then each (hoistAdtInvs ctx outsRef) (ctxAdts ctx)
   let outs = !outsRef
   let body = map outToStmt outs
   let outDecls = map outDecl outs

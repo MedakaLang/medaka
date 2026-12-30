@@ -1,6 +1,7 @@
 -- Puts what a build made at the path it was asked for: the refusals of a path a build must
 -- not take, and files placed whole.
 
+import list.{findMap}
 import driver.build_report.{BuildReport(..), buildOk, buildErr}
 import support.path.{hostTextAt, dirOf, baseOf, joinPath, canonicalOrSelf}
 import fs.{isDir}
@@ -150,7 +151,9 @@ couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
 
 export
 firstWriteError : List (String, String) -> <IO> Option String
-firstWriteError [] = None
-firstWriteError ((path, text) :: rest) = match writeOutput path text
+firstWriteError outputs = findMap writeFailure outputs
+
+writeFailure : (String, String) -> <IO> Option String
+writeFailure (path, text) = match writeOutput path text
   Err e => Some (couldNotWrite path e)
-  Ok _ => firstWriteError rest
+  Ok _ => None

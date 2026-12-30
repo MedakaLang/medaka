@@ -13,6 +13,7 @@
    from it (`budgetToleratedMs`); `gate run` imports it back for its own fuse,
    which is the one direction of traffic that does not point at the packer. -}
 
+import list.{reverse}
 import string.{padLeft, padRight}
 import tools.gate_registry.{
   Gate,
@@ -289,12 +290,10 @@ balNeedsWasm (t :: ts)
 -- loses the early start.
 balNeedsOracleJob : Setup -> Gate -> Bool
 balNeedsOracleJob s g =
-  balAnyIn s.multicall g.oracles
-    || balAnyIn s.multicall (optionOr [] (lookupAssoc g.name s.gateOrcs))
-
-balAnyIn : List String -> List String -> Bool
-balAnyIn _ [] = False
-balAnyIn have (n :: ns) = contains n have || balAnyIn have ns
+  any (n => contains n s.multicall) g.oracles
+    || any
+      (n => contains n s.multicall)
+      (optionOr [] (lookupAssoc g.name s.gateOrcs))
 
 {- | How much later a row with `oracle_job = true` starts than a row without:
    the `oracles` job's wall, which is the fixed setup every job pays plus the
@@ -307,16 +306,8 @@ balAnyIn have (n :: ns) = contains n have || balAnyIn have ns
 balWaitMs : Setup -> List Shard -> Int
 balWaitMs s shs
   | not s.modelled = 0
-  | balAllWait shs || balNoneWait shs = 0
+  | all (sh => sh.oracleJob) shs || all (sh => not sh.oracleJob) shs = 0
   | otherwise = s.price.fixedMs + s.multicallMs
-
-balAllWait : List Shard -> Bool
-balAllWait [] = True
-balAllWait (sh :: shs) = sh.oracleJob && balAllWait shs
-
-balNoneWait : List Shard -> Bool
-balNoneWait [] = True
-balNoneWait (sh :: shs) = not sh.oracleJob && balNoneWait shs
 
 -- ── Setup pricing ───────────────────────────────────────────────────────────
 
@@ -426,29 +417,19 @@ balSetup ocs gateOrcs entries multicall =
       }
 
 balEntryPrices : List OracleCost -> List String -> List (String, Int)
-balEntryPrices [] _ = []
-balEntryPrices (o :: os) es
-  | contains o.row.name es =
-    (o.row.name, o.row.medianMs) :: balEntryPrices os es
-  | otherwise = balEntryPrices os es
+balEntryPrices os es =
+  map
+    (o => (o.row.name, o.row.medianMs))
+    (filter (o => contains o.row.name es) os)
 
 balEntryJobs : List OracleCost -> List String -> List Int
 balEntryJobs [] _ = []
 balEntryJobs (o :: os) es
-  | contains o.row.name es = balPositive o.jobs ++ balEntryJobs os es
+  | contains o.row.name es = filter (>= 1) o.jobs ++ balEntryJobs os es
   | otherwise = balEntryJobs os es
 
-balPositive : List Int -> List Int
-balPositive [] = []
-balPositive (j :: js)
-  | j >= 1 = j :: balPositive js
-  | otherwise = balPositive js
-
 balOracleMs : String -> List OracleCost -> Option Int
-balOracleMs _ [] = None
-balOracleMs n (o :: os)
-  | o.row.name == n = Some o.row.medianMs
-  | otherwise = balOracleMs n os
+balOracleMs n os = map (o => o.row.medianMs) (find (o => o.row.name == n) os)
 
 -- Built oracles some gate reads that `oracles[]` has no price for, sorted.
 balUnsampled : List (String, Int) ->
@@ -512,8 +493,7 @@ balOrcMakespan jobs orcs =
       (balZeros (maxI 1 jobs)))
 
 balFillDesc : List Int -> List Int -> List Int
-balFillDesc [] bs = bs
-balFillDesc (m :: ms) bs = balFillDesc ms (balBucketAdd m bs)
+balFillDesc ms buckets = fold (bs m => balBucketAdd m bs) buckets ms
 
 -- ── Building the candidate set ──────────────────────────────────────────────
 
@@ -524,14 +504,8 @@ balUnknownRows : List Shard -> List Gate -> List String
 balUnknownRows _ [] = []
 balUnknownRows shs (g :: gs)
   | g.shard == balOtherJob = balUnknownRows shs gs
-  | balHasRow g.shard shs = balUnknownRows shs gs
+  | any (s => s.name == g.shard) shs = balUnknownRows shs gs
   | otherwise = g.name :: balUnknownRows shs gs
-
-balHasRow : String -> List Shard -> Bool
-balHasRow _ [] = False
-balHasRow n (s :: ss)
-  | s.name == n = True
-  | otherwise = balHasRow n ss
 
 -- Schedulable gates whose `run` script has no row in the cost baseline, which is
 -- an error.  A missing cost read as 0 would make the gate free, and the packer
@@ -761,10 +735,7 @@ balCharge c r =
       + wasm
 
 balAllBuilt : List (String, Int) -> List (String, Int) -> Bool
-balAllBuilt [] _ = True
-balAllBuilt ((n, _) :: os) have = match lookupAssoc n have
-  Some _ => balAllBuilt os have
-  None => False
+balAllBuilt wanted have = all ((n, _) => isSome (lookupAssoc n have)) wanted
 
 balUnionOrcs : List (String, Int) -> List (String, Int) -> List (String, Int)
 balUnionOrcs os have = balUnionOrcsGo os have (S.fromList (map fst have))
@@ -993,16 +964,10 @@ balNoRow c rs
   ]
 
 balWasmRowNames : List Row -> List String
-balWasmRowNames [] = []
-balWasmRowNames (r :: rs)
-  | r.rwasm = r.rname :: balWasmRowNames rs
-  | otherwise = balWasmRowNames rs
+balWasmRowNames rs = map (r => r.rname) (filter (r => r.rwasm) rs)
 
 balOracleRowNames : List Row -> List String
-balOracleRowNames [] = []
-balOracleRowNames (r :: rs)
-  | r.roracle = r.rname :: balOracleRowNames rs
-  | otherwise = balOracleRowNames rs
+balOracleRowNames rs = map (r => r.rname) (filter (r => r.roracle) rs)
 
 -- The closed rows keep exactly the gates that already name them.  A pinned
 -- gate whose row cannot run it is a registry defect, not something to repack
@@ -1078,10 +1043,7 @@ balPinErrors gs (s :: ss)
 
 -- The gates whose committed `shard` names this row, in registry order.
 balRowMembers : String -> List Gate -> List String
-balRowMembers _ [] = []
-balRowMembers n (g :: gs)
-  | g.shard == n = g.name :: balRowMembers n gs
-  | otherwise = balRowMembers n gs
+balRowMembers n gs = map (g => g.name) (filter (g => g.shard == n) gs)
 
 -- Declared, but not there: the pinned gate has been moved off the closed row
 -- (F3(b)).  Naming where it went instead is the whole diagnosis.
@@ -1090,7 +1052,7 @@ balPinMissing n gs xs0 members = go xs0
   where
     go [] = []
     go (p :: ps)
-      | balElemStr p members = go ps
+      | contains p members = go ps
       | otherwise = balPinPlace n gs p :: go ps
 
 balPinPlace : String -> List Gate -> String -> String
@@ -1099,11 +1061,9 @@ balPinPlace n gs p = match balShardOfGate p gs
   Some other =>
     "row '\{n}': pinned gate '\{p}' is committed on row '\{other}' instead"
 
+export
 balShardOfGate : String -> List Gate -> Option String
-balShardOfGate _ [] = None
-balShardOfGate n (g :: gs)
-  | g.name == n = Some g.shard
-  | otherwise = balShardOfGate n gs
+balShardOfGate n gs = map (g => g.shard) (find (g => g.name == n) gs)
 
 -- There, but not declared: a gate has been moved onto the closed row (F3(a)).
 balPinExtra : String -> List String -> List String -> List String
@@ -1111,22 +1071,10 @@ balPinExtra n pinned xs0 = go xs0
   where
     go [] = []
     go (m :: ms)
-      | balElemStr m pinned = go ms
+      | contains m pinned = go ms
       | otherwise =
         "row '\{n}': '\{m}' is committed on this closed row but is not in its pinned_gates"
           :: go ms
-
-balElemStr : String -> List String -> Bool
-balElemStr _ [] = False
-balElemStr x (y :: ys)
-  | x == y = True
-  | otherwise = balElemStr x ys
-
-balOpenCands : List Cand -> List Row -> List Cand
-balOpenCands [] _ = []
-balOpenCands (c :: cs) rs
-  | balIsClosed c.curRow rs = balOpenCands cs rs
-  | otherwise = c :: balOpenCands cs rs
 
 {- | The derived assignment: the closed rows keep their members, and the other gates
    are packed onto the open rows.
@@ -1153,7 +1101,11 @@ balTarget stab cs rows0 =
     (pinned, rows1) <- balSeedClosed sorted rows0 []
     map
       ((placed, rows2) => (pinned ++ placed, rows2))
-      (balPlace stab (balSortCands (balOpenCands sorted rows0)) rows1 [])
+      (balPlace
+        stab
+        (balSortCands (filter (c => not (balIsClosed c.curRow rows0)) sorted))
+        rows1
+        [])
 
 -- The assignment already on disk, as the same shape, so the two can be scored
 -- by identical code rather than by two functions that could drift apart.
@@ -1297,10 +1249,8 @@ balFloorCapMs cs rs = match balOpenSlotWaits rs
 
 -- Each open row as (worker slots, wait).
 balOpenSlotWaits : List Row -> List (Int, Int)
-balOpenSlotWaits [] = []
-balOpenSlotWaits (r :: rs)
-  | r.rclosed = balOpenSlotWaits rs
-  | otherwise = (r.rjobs, r.rwaitMs) :: balOpenSlotWaits rs
+balOpenSlotWaits rs =
+  map (r => (r.rjobs, r.rwaitMs)) (filter (r => not r.rclosed) rs)
 
 {- | The least level at which rows given as (slots, wait) have capacity for
    `work`: the smallest of `(work + sum (slots * wait)) / sum slots` over the
@@ -1330,10 +1280,8 @@ balFloorOracleMs cs rs = match balOracleSlotWaits rs
   sw => balOpenFixed rs + balLevel (balOracleWork cs rs) sw
 
 balOracleSlotWaits : List Row -> List (Int, Int)
-balOracleSlotWaits [] = []
-balOracleSlotWaits (r :: rs)
-  | r.rclosed || not r.roracle = balOracleSlotWaits rs
-  | otherwise = (r.rjobs, r.rwaitMs) :: balOracleSlotWaits rs
+balOracleSlotWaits rs =
+  map (r => (r.rjobs, r.rwaitMs)) (filter (r => not r.rclosed && r.roracle) rs)
 
 balOracleWork : List Cand -> List Row -> Int
 balOracleWork [] _ = 0
@@ -1593,10 +1541,8 @@ balRowDigest : String -> List Cand -> Int
 balRowDigest rn cs = gateSetDigest (balRowKeys rn cs)
 
 balRowKeys : String -> List Cand -> List String
-balRowKeys _ [] = []
-balRowKeys rn (c :: cs)
-  | c.curRow == rn = baselineKey c.crun :: balRowKeys rn cs
-  | otherwise = balRowKeys rn cs
+balRowKeys rn cs =
+  map (c => baselineKey c.crun) (filter (c => c.curRow == rn) cs)
 
 balCalibLine : List Cand -> Row -> List RunRecord -> String
 balCalibLine cands r runs = match latestRunForShard r.rname runs
@@ -1708,16 +1654,11 @@ balStabLine cs rows0 ps rows = match balTarget False cs rows0
 -- has exactly one of each, and reporting 2 there under the word "held" would be
 -- a count that does not mean what the sentence around it says.
 balHeldCount : List Place -> List Place -> Int
-balHeldCount [] _ = 0
-balHeldCount (p :: ps) qs
-  | p.pto == p.pfrom && balPlaceOf p.pname qs /= p.pto = 1 + balHeldCount ps qs
-  | otherwise = balHeldCount ps qs
+balHeldCount ps qs =
+  count (p => p.pto == p.pfrom && balPlaceOf p.pname qs /= p.pto) ps
 
 balMoved : List Place -> Int
-balMoved [] = 0
-balMoved (p :: ps)
-  | p.pfrom /= p.pto = 1 + balMoved ps
-  | otherwise = balMoved ps
+balMoved ps = count (p => p.pfrom /= p.pto) ps
 
 -- ── Thin-evidence visibility (S-4, #2178/#2207) ─────────────────────────────
 --
@@ -1729,10 +1670,7 @@ balThinSamples : Int
 balThinSamples = 2
 
 balThinCount : List GateCost -> Int
-balThinCount [] = 0
-balThinCount (c :: cs)
-  | c.samples < balThinSamples = 1 + balThinCount cs
-  | otherwise = balThinCount cs
+balThinCount cs = count (c => c.samples < balThinSamples) cs
 
 -- Printed unconditionally in ordinary output (never behind a flag): even
 -- "0 of N" is worth stating, because it is the reader's evidence that the
@@ -1815,10 +1753,7 @@ balOosDriftLine base =
     "    WARNING: \{intToString n} baseline row(s) carry a medianMs that the packing statistic does not reproduce — the ingester and gate_cost.packStat have drifted; re-ingest before trusting a placement\n"
 
 balStatDrift : List GateCost -> Int
-balStatDrift [] = 0
-balStatDrift (c :: cs)
-  | packStat c.ms == c.medianMs = balStatDrift cs
-  | otherwise = 1 + balStatDrift cs
+balStatDrift cs = count (c => packStat c.ms /= c.medianMs) cs
 
 -- The sample vectors of the schedulable gates that carry an exactly
 -- run-attributed sample for every recorded run, each REORDERED into `ids`
@@ -1872,10 +1807,7 @@ balAttrKnown base (c :: cs) = match costRowOf c.crun base
   Some g => balCountAttr g.sampleRuns + balAttrKnown base cs
 
 balCountAttr : List String -> Int
-balCountAttr [] = 0
-balCountAttr (s :: ss)
-  | s == "" = balCountAttr ss
-  | otherwise = 1 + balCountAttr ss
+balCountAttr runs = count (/= "") runs
 
 balAttrTotal : List GateCost -> List Cand -> Int
 balAttrTotal _ [] = 0
@@ -1884,12 +1816,10 @@ balAttrTotal base (c :: cs) = match costRowOf c.crun base
   Some g => listLen g.ms + balAttrTotal base cs
 
 balOosPred : List (List Int) -> Int -> Int
-balOosPred [] _ = 0
-balOosPred (v :: vs) i = packStat (balDropNth i v) + balOosPred vs i
+balOosPred vs i = sum (map (v => packStat (balDropNth i v)) vs)
 
 balOosAct : List (List Int) -> Int -> Int
-balOosAct [] _ = 0
-balOosAct (v :: vs) i = balNth i v + balOosAct vs i
+balOosAct vs i = sum (map (v => balNth i v) vs)
 
 balOosPredAll : List (List Int) -> Int -> Int -> Int
 balOosPredAll vs i0 nr = go i0
@@ -1932,14 +1862,10 @@ balRunIds runs acc = balRunIdsGo runs acc (S.fromList acc)
 
 -- `acc` is newest-first for the final reversal; `seen` answers membership.
 balRunIdsGo : List RunRecord -> List String -> S.Set String -> List String
-balRunIdsGo [] acc _ = balRevStrs acc []
+balRunIdsGo [] acc _ = reverse acc
 balRunIdsGo (r :: rs) acc seen
   | S.has r.runId seen = balRunIdsGo rs acc seen
   | otherwise = balRunIdsGo rs (r.runId :: acc) (S.insert r.runId seen)
-
-balRevStrs : List String -> List String -> List String
-balRevStrs [] acc = acc
-balRevStrs (x :: xs) acc = balRevStrs xs (x :: acc)
 
 balNthStr : Int -> List String -> String
 balNthStr _ [] = ""
@@ -1961,10 +1887,7 @@ balNthStr i (x :: xs)
 -- Printing the split — with the names — is what keeps that exemption auditable
 -- rather than silent.
 balExemptNames : List Gate -> List String
-balExemptNames [] = []
-balExemptNames (g :: gs)
-  | g.shard == balOtherJob = g.name :: balExemptNames gs
-  | otherwise = balExemptNames gs
+balExemptNames gs = map (g => g.name) (filter (g => g.shard == balOtherJob) gs)
 
 balCoverage : List Gate -> String
 balCoverage gates =
@@ -2042,10 +1965,7 @@ balBandNote _ _ _ =
 -- message.  A `git diff` of 164 lines does not tell a reader WHICH gate the
 -- tool disagrees about, and that is the only fact they need.
 balFirstMove : List Place -> Option Place
-balFirstMove [] = None
-balFirstMove (p :: ps)
-  | p.pfrom /= p.pto = Some p
-  | otherwise = balFirstMove ps
+balFirstMove ps = find (p => p.pfrom /= p.pto) ps
 
 balMoveLine : List Place -> String
 balMoveLine ps = match balFirstMove ps
@@ -2197,8 +2117,7 @@ balNewText regPath regSrc baseSrc gateOrcs entries multicall =
                   [] => balCompute regPath setup gates shs base runsRead regSrc
 
 balIndent : List String -> List String
-balIndent [] = []
-balIndent (x :: xs) = "    \{x}" :: balIndent xs
+balIndent xs = map (x => "    \{x}") xs
 
 balSetupOf : String ->
   List (String, List String) ->
@@ -2325,13 +2244,15 @@ budgetOverrideTokens : String -> List String
 budgetOverrideTokens msg = budgetTokensFromLines (splitNl msg)
 
 budgetTokensFromLines : List String -> List String
-budgetTokensFromLines [] = []
-budgetTokensFromLines (l :: ls)
+budgetTokensFromLines ls = filterMap budgetTokenOfLine ls
+
+budgetTokenOfLine : String -> Option String
+budgetTokenOfLine l
   | startsWith budgetOverridePrefix (trimAscii l) =
-    budgetFirstWord
-        (trimAscii (budgetDropPrefix budgetOverridePrefix (trimAscii l)))
-      :: budgetTokensFromLines ls
-  | otherwise = budgetTokensFromLines ls
+    Some
+      (budgetFirstWord
+        (trimAscii (budgetDropPrefix budgetOverridePrefix (trimAscii l))))
+  | otherwise = None
 
 budgetDropPrefix : String -> String -> String
 budgetDropPrefix pre s = stringSlice (stringLength pre) (stringLength s) s
@@ -2346,10 +2267,8 @@ budgetAcked commitMessage token =
   contains token (budgetOverrideTokens commitMessage)
 
 budgetCountUnacked : String -> List String -> Int
-budgetCountUnacked _ [] = 0
-budgetCountUnacked commitMessage (t :: ts)
-  | budgetAcked commitMessage t = budgetCountUnacked commitMessage ts
-  | otherwise = 1 + budgetCountUnacked commitMessage ts
+budgetCountUnacked commitMessage tokens =
+  count (t => not (budgetAcked commitMessage t)) tokens
 
 -- ── Clause (a) ───────────────────────────────────────────────────────────────
 
@@ -2368,8 +2287,7 @@ budgetUncosted base (g :: gs)
     None => (g.name, baselineKey g.run) :: budgetUncosted base gs
 
 budgetUncostedTokens : List (String, String) -> List String
-budgetUncostedTokens [] = []
-budgetUncostedTokens ((n, _) :: ns) = "uncosted:\{n}" :: budgetUncostedTokens ns
+budgetUncostedTokens ns = map ((n, _) => "uncosted:\{n}") ns
 
 budgetUncostedLines : String -> List (String, String) -> List String
 budgetUncostedLines _ [] = []
@@ -2425,9 +2343,7 @@ budgetOverClassGates base (g :: gs)
     _ => budgetOverClassGates base gs
 
 budgetOverClassTokens : List Gate -> List String
-budgetOverClassTokens [] = []
-budgetOverClassTokens (g :: gs) =
-  "over-class:\{g.name}" :: budgetOverClassTokens gs
+budgetOverClassTokens gs = map (g => "over-class:\{g.name}") gs
 
 -- `timeoutFor`'s coupling is stated inline: re-classing a gate is not a free
 -- label change, it changes when CI kills it.
@@ -2497,16 +2413,12 @@ budgetPoleFloorLines commitMessage (Some factor) =
 
 -- ── Clause (d) ───────────────────────────────────────────────────────────────
 
-budgetLiveKeys : List Gate -> List String
-budgetLiveKeys [] = []
-budgetLiveKeys (g :: gs) = baselineKey g.run :: budgetLiveKeys gs
-
 budgetOrphanNames : List GateCost -> List Gate -> List String
-budgetOrphanNames base gates = orphanBaselineNames (budgetLiveKeys gates) base
+budgetOrphanNames base gates =
+  orphanBaselineNames (map (g => baselineKey g.run) gates) base
 
 budgetOrphanTokens : List String -> List String
-budgetOrphanTokens [] = []
-budgetOrphanTokens (n :: ns) = "orphan:\{n}" :: budgetOrphanTokens ns
+budgetOrphanTokens ns = map (n => "orphan:\{n}") ns
 
 budgetOrphanLines : String -> List String -> List String
 budgetOrphanLines _ [] = []
@@ -2527,8 +2439,7 @@ budgetOrphanLines commitMessage (n :: ns) =
 -- ── Assembling the report ────────────────────────────────────────────────────
 
 budgetIndent : List String -> List String
-budgetIndent [] = []
-budgetIndent (x :: xs) = "  \{x}" :: budgetIndent xs
+budgetIndent xs = map (x => "  \{x}") xs
 
 budgetSection : String -> List String -> String
 budgetSection _ [] = ""

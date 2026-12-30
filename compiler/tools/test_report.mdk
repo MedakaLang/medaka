@@ -487,19 +487,14 @@ erroredText target told msg = match toldLine told msg
 
 export
 cliCountPassedGradedProps : List GradedProp -> Int
-cliCountPassedGradedProps [] = 0
-cliCountPassedGradedProps (row :: rest) =
-  (if propResultPassed (gradedPropRaw row) && gradedPropPassed row then
-      1
-    else
-      0)
-    + cliCountPassedGradedProps rest
+cliCountPassedGradedProps rows =
+  count
+    (row => propResultPassed (gradedPropRaw row) && gradedPropPassed row)
+    rows
 
 export
 cliCountFailedGradedProps : List GradedProp -> Int
-cliCountFailedGradedProps [] = 0
-cliCountFailedGradedProps (row :: rest) =
-  (if gradedPropPassed row then 0 else 1) + cliCountFailedGradedProps rest
+cliCountFailedGradedProps rows = count (row => not (gradedPropPassed row)) rows
 
 export
 cliCountPassedGradedTests : List GradedTest -> Int
@@ -511,6 +506,4 @@ cliCountPassedGradedTests (row :: rest) =
 
 export
 cliCountFailedGradedTests : List GradedTest -> Int
-cliCountFailedGradedTests [] = 0
-cliCountFailedGradedTests (row :: rest) =
-  (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
+cliCountFailedGradedTests rows = count (row => not (gradedTestPassed row)) rows

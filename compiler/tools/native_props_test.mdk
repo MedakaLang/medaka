@@ -1,3 +1,4 @@
+import list.{lookup}
 import support.ordmap.{omEmpty, omInsert}
 import driver.scratch_dir.{makeTempDir, cleanupTempDir}
 import test.{Expectation, expectAll, expectEqual, expectNone, expectTrue, fail}
@@ -381,7 +382,7 @@ stampTy : List (String, String) -> Ty -> (Ty, Bool)
 stampTy names (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =
   if builtinName tyConName then
     (TyCon { ty | tyConOrigin = OriginBuiltin }, True)
-  else match ownerOf tyConName names
+  else match lookup tyConName names
     Some owner => (TyCon { ty | tyConOrigin = OriginModule owner }, True)
     None => (ty, False)
 stampTy _ ty = (ty, False)
@@ -398,11 +399,6 @@ builtinName name =
     || name == "Array"
     || name == "Option"
     || name == "Result"
-
-ownerOf : String -> List (String, String) -> Option String
-ownerOf _ [] = None
-ownerOf name ((current, owner) :: rest) =
-  if name == current then Some owner else ownerOf name rest
 
 -- A user `list.mdk` is keyed by its file's path, because the stdlib has a
 -- `list`; the type the law generates is declared there.

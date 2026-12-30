@@ -201,6 +201,7 @@ workerTestRows (EvalWorkerRows _ tests) = tests
 export
 testRowsForPins : List (Engine, String, Int, ExResult) ->
   List (String, String, Int, ExResult)
-testRowsForPins [] = []
-testRowsForPins ((engine, name, line, result) :: rest) =
-  (engineName engine, name, line, result) :: testRowsForPins rest
+testRowsForPins rows =
+  map
+    ((engine, name, line, result) => (engineName engine, name, line, result))
+    rows
