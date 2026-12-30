@@ -1,0 +1,239 @@
+-- Whole functions: a top-level binding or an instance's method, with its parameters, its
+-- locals and the loop its tail calls run in.
+
+import backend.wasm_symbol_names as WN
+import backend.wasm_repr.{physicalType}
+import backend.wasm_demand.{Env, envEmpty}
+import backend.wasm_demand as WD
+import backend.trmc_analysis.{
+  DispGroup(..), SelfRef(..), clauseArityOf, dispEntriesOf, dispGroupOf,
+  dispMembersOf, dispRootOf, isTrmcFn, isTrmcImpl, methodSelf
+}
+import frontend.ast.{Pat(..)}
+import ir.core_ir.{CBind(..), CClause(..)}
+import list.{range, replicate}
+import support.util.{contains, dedup, filterList, joinWith, listLen}
+import backend.wasm_symbols.{WasmShape(..)}
+import backend.wasm_emit_lines.{indent, labelName, userFnW}
+import backend.wasm_emit_impl_entries.{ImplG(..)}
+import backend.wasm_emit_params.{
+  WParam(..), allPlainParams, sourceParams, synthWParams, wParamDecl, wParamId
+}
+import backend.wasm_emit_state.{WasmEmit(..)}
+import backend.wasm_emit_prog.{
+  Prog(..), WDispCtx(..), WTrmcCtx(..), fnParamCountW, progEmit, progForBinding,
+  progImplGroups, progInFn, progTrmcW, progWithDisp, progWithOrigin,
+  progWithSelfLoop, progWithTrmc, rawProgramW
+}
+import backend.wasm_emit_gaps.{gapLP}
+import backend.wasm_emit_registry.{defineFnW}
+import backend.wasm_emit_calls.{selfLoopBodyW}
+import backend.wasm_emit_lifted.{emitFnClosWrapper, needsClosWrapper}
+import backend.wasm_emit_locals.{
+  clauseLocals, clauseParamNames, installRawParamsW, localDeclRef, notIn,
+  numericDeclsW, rawScratchW, scratchLocalDecls
+}
+import backend.wasm_emit_traps.{sitePackedW}
+import backend.wasm_emit_tmc.{
+  clauseToPair, wDispIsRoot, wDispLoopName, wDispResetWrapper, wTmcMarker,
+  wTrmcBuildsBuiltinList, wTrmcCtorSet, wTrmcDctorL, wTrmcDestL, wTrmcFirstL,
+  wTrmcHeadL, wTrmcTempL
+}
+import backend.wasm_emit_expr.{emitClausesW, emitRefTail, programReprW}
+
+-- Every param/local/result is `(ref eq)`.  Three shapes:
+-- a top-level function, and its closure's code where the program uses it as a value
+export
+emitRefFnBind : Prog -> CBind -> List String
+emitRefFnBind outer (CBind name clauses bindLoc _) =
+  let prog =
+    progForBinding name bindLoc (sitePackedW (progEmit outer) bindLoc) outer
+  let arity = clauseArityOf clauses
+  let closureCode =
+    () =>
+      if needsClosWrapper prog name then
+        emitFnClosWrapper prog name arity
+      else
+        []
+  let fn =
+    if rawProgramW prog then
+      emitRawFnW prog name clauses
+    else match dispGroupOf (progEmit prog).wDispGroups.value name
+      -- A group comes before the function's own loop: a member emitted as a loop of its
+      -- own would return the list it built instead of closing the group's destination.
+      Some grp =>
+        if wDispIsRoot grp name || contains name (dispEntriesOf grp) then
+          emitWDispWrapped prog grp name arity clauses
+        else
+          wTmcMarker name ("group:" ++ dispRootOf grp)
+            :: emitWDispMemberFn prog grp (userFnW name) arity clauses
+      None =>
+        if isTrmcFn (progTrmcW prog) name then
+          emitTrmcFnW prog name (userFnW name) (SelfByVar name) arity clauses
+        else
+          emitLoopFnW
+            prog
+            (userFnW name)
+            (clauseParamNames clauses arity)
+            clauses
+  fn ++ closureCode ()
+
+-- a function of a program whose every value is an i64
+emitRawFnW : Prog -> String -> List CClause -> List String
+emitRawFnW prog name clauses =
+  let body = match clauses
+    [CClause pats body] if allPlainParams pats =>
+      installRawParamsW prog 0 pats
+      emitRefTail prog (paramEnv pats) body
+    _ =>
+      gapLP
+        prog
+        "scalar-mode top-level function '\{name}' is multi-clause or pattern-matching (decision-tree match needs ADT mode)"
+  let arity = clauseArityOf clauses
+  defineFnW prog (userFnW name) (FuncParams arity)
+  let params = joinWith "" (replicate arity " (param i64)")
+  [
+      "  (func $\{userFnW name}\{params} (result \{physicalType (programReprW prog)})",
+    ]
+    ++ numericDeclsW prog
+    ++ rawScratchW prog
+    ++ indent body
+    ++ ["  )"]
+
+-- a function whose saturated tail calls of itself jump back to its start
+emitLoopFnW : Prog -> String -> List WParam -> List CClause -> List String
+emitLoopFnW outer sym params clauses =
+  let prog = progWithSelfLoop sym params False outer
+  let body = selfLoopBodyW prog (emitClausesW prog envEmpty params clauses)
+  fnTextW prog sym params [] clauses body
+
+-- The function [sym] whose body is [body], with the locals [own] ahead of those its
+-- clauses bind.  The scratch locals are read last: emitting the body is what uses them.
+fnTextW : Prog ->
+  String ->
+  List WParam ->
+  List String ->
+  List CClause ->
+  List String ->
+  List String
+fnTextW prog sym params own clauses body =
+  let bound =
+    filterList (notIn (sourceParams params)) (dedup (clauseLocals clauses))
+  defineFnW prog sym (FuncParams (listLen params))
+  let paramDecls = joinWith "" (map wParamDecl params)
+  ["  (func $\{sym}\{paramDecls} (result (ref eq))"]
+    ++ map ("  " ++ _) (own ++ map localDeclRef bound ++ scratchLocalDecls prog)
+    ++ indent body
+    ++ ["  )"]
+
+-- the functions of the program's impl methods
+export
+emitImplFns : Prog -> List String
+emitImplFns prog = flatMap (emitImplGroup prog) (progImplGroups prog)
+
+export
+emitImplGroup : Prog -> ImplG -> List String
+emitImplGroup outer (ImplG method _ key arity clauses sym) =
+  -- an impl method has no first-clause site of its own
+  let prog = progInFn outer |> progWithOrigin "impl \{method} for \{key}"
+  if isTrmcImpl (progTrmcW prog) method key then
+    let params = match clauses
+      (CClause pats _) :: _ => pats
+      [] => []
+    let self = methodSelf method key params
+    emitTrmcFnW prog sym sym self arity clauses
+  else
+    emitLoopFnW prog sym (synthWParams arity) clauses
+
+-- the env of a function's plain parameters
+paramEnv : List Pat -> Env
+paramEnv = WD.paramEnv
+
+-- A function as a loop that builds its result front to back, where the plan found that
+-- its self-calls all lie under a constructor in tail position (`EmitPlan.trmc`).  A leaf
+-- that conses links its cell into the last one, puts the self-call's arguments in the
+-- parameters and jumps back; any other leaf fills the last cell's tail and leaves.
+--
+-- [label] names the function in the census, [sym] is its symbol, and [self] is how a
+-- call of it looks.
+emitTrmcFnW : Prog ->
+  String ->
+  String ->
+  SelfRef ->
+  Int ->
+  List CClause ->
+  List String
+emitTrmcFnW outer label sym self arity clauses =
+  let params = clauseParamNames clauses arity
+  let ctorSet = wTrmcCtorSet outer self arity (map clauseToPair clauses)
+  let again = labelName WN.WTmcLoop 0
+  let exit = labelName WN.WTmcExit 0
+  let isList = wTrmcBuildsBuiltinList outer self arity clauses
+  let slots = map wParamId params
+  let prog =
+    progWithTrmc (WTrmcOn self arity slots ctorSet isList again exit) outer
+  let body = emitClausesW prog envEmpty params clauses
+  let loop =
+    ["i32.const 1", "local.set " ++ wTrmcFirstL]
+      ++ ["block " ++ exit, "loop " ++ again]
+      ++ indent body
+      ++ ["end", "end"]
+      ++ ["local.get " ++ wTrmcHeadL, "ref.as_non_null"]
+  let cellCtor = match ctorSet
+    [_] => []
+    _ => ["(local " ++ wTrmcDctorL ++ " i32)"]
+  -- the new cell, then an argument each
+  let temps =
+    map
+      (k => "(local " ++ wTrmcTempL k ++ " (ref null eq))")
+      (range 0 (arity + 1))
+  let own =
+    [
+        "(local " ++ wTrmcHeadL ++ " (ref null eq))",
+        "(local " ++ wTrmcDestL ++ " (ref null eq))",
+        "(local " ++ wTrmcFirstL ++ " i32)",
+      ]
+      ++ cellCtor
+      ++ temps
+  wTmcMarker label "trmc" :: fnTextW prog sym params own clauses loop
+
+-- The root or an entry of a dispatch group: the wrapper the rest of the program calls,
+-- which starts a list, and the function inside it, which goes on with one.
+emitWDispWrapped : Prog ->
+  DispGroup ->
+  String ->
+  Int ->
+  List CClause ->
+  List String
+emitWDispWrapped prog grp name arity clauses =
+  let root = dispRootOf grp
+  let inner = wDispLoopName name
+  defineFnW prog (userFnW name) (FuncParams arity)
+  let wrapper =
+    wDispResetWrapper prog root name inner (synthWParams arity) arity
+  let mode = if name == root then "group-root" else "group:" ++ root
+  wTmcMarker name mode
+    :: wrapper ++ emitWDispMemberFn prog grp inner arity clauses
+
+-- a member of a dispatch group as the function [sym]: its leaves cons onto the group's
+-- destination or close it
+emitWDispMemberFn : Prog ->
+  DispGroup ->
+  String ->
+  Int ->
+  List CClause ->
+  List String
+emitWDispMemberFn outer grp sym arity clauses =
+  let root = dispRootOf grp
+  let ctx =
+    WDispOn
+      root
+      (wDispLoopName root)
+      (fnParamCountW outer root)
+      (dispMembersOf grp)
+      (dispEntriesOf grp)
+  let prog = progWithDisp ctx outer
+  let params = synthWParams arity
+  let body = emitClausesW prog envEmpty params clauses
+  let newCell = "(local " ++ wTrmcTempL 0 ++ " (ref null eq))"
+  fnTextW prog sym params [newCell] clauses body

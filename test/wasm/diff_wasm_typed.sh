@@ -31,18 +31,23 @@ RUNTIME="$ROOT/stdlib/runtime.mdk"
 FIXDIR="$ROOT/test/wasm/fixtures_typed"
 RUNJS="$ROOT/test/wasm/run.js"
 CC="${CC:-clang}"
-WASM_SRC="$ROOT/compiler/backend/wasm_emit.mdk"
+# The emitter is wasm_emit.mdk and every wasm_emit_* module beside it: a check that a
+# retired name stays away reads them all, so moving code between them hides nothing.
+WASM_SRC=()
+for src in "$ROOT"/compiler/backend/wasm_emit*.mdk; do
+  case "$src" in *_test.mdk) ;; *) WASM_SRC+=("$src") ;; esac
+done
 WASM_REPR_SRC="$ROOT/compiler/backend/wasm_repr.mdk"
 TYPED_ENTRY="$ROOT/compiler/entries/wasm_emit_typed_main.mdk"
 # whitespace-flattened copies: the formatter wraps wide lines, so pins match these
-WASM_FLAT="$(tr -s '[:space:]' ' ' < "$WASM_SRC")"
+WASM_FLAT="$(cat "${WASM_SRC[@]}" | tr -s '[:space:]' ' ')"
 TYPED_FLAT="$(tr -s '[:space:]' ' ' < "$TYPED_ENTRY")"
 # ...and with an exploded literal's bracket padding and magic trailing comma
 # folded back (`[ a, b, ]` -> `[a, b]`), so a pin written flat still matches.
 WASM_NORM="$(printf '%s' "$WASM_FLAT" | sed 's/\[ /[/g; s/, \]/]/g; s/( /(/g; s/, )/)/g')"
 TYPED_NORM="$(printf '%s' "$TYPED_FLAT" | sed 's/\[ /[/g; s/, \]/]/g; s/( /(/g; s/, )/)/g')"
 has_wasm_pin() {
-  grep -F -q -- "$1" "$WASM_SRC" || printf '%s' "$WASM_FLAT" | grep -F -q -- "$1" ||
+  grep -F -q -- "$1" "${WASM_SRC[@]}" || printf '%s' "$WASM_FLAT" | grep -F -q -- "$1" ||
     printf '%s' "$WASM_NORM" | grep -F -q -- "$1"
 }
 has_typed_pin() {
@@ -62,7 +67,7 @@ if grep -E '^import([[:space:]]|\.)' "$WASM_REPR_SRC" >/dev/null; then
 fi
 
 retired_scanner='emitScalarProgram|emitScalarInit|emitScalarValInit|emitScalarMain|emitScalarFnBind|emitScalarTail|emitScalarAppTail|emitScalarExpr|emitBinI32|emitUnI32|emitIfI32|emitLetI32|emitBlockI32|emitAppI32|emitVarI32|paramDeclI32|localDeclI32|emitIfRef|emitLetWith'
-if grep -E "^($retired_scanner)[[:space:]]*[:= ]" "$WASM_SRC" >/dev/null; then
+if grep -E "^($retired_scanner)[[:space:]]*[:= ]" "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL WASM-SINGLE-TRAVERSAL: retired recursive scanner restored"
   exit 1
 fi
@@ -71,44 +76,42 @@ fi
 # private program index is source structure, not a capability of wasm-tools.
 legacy_state='fnNameSetW|valNameSetW|fnArMapW|implsByMethodW|lazyGlobalMapRef|recFieldsRef|fnsUsedAsValuesRef|fnsUsedAsValuesSetW|ctorArMapW|ctorTyMapW|ctorOrdMapW|typeCtorsMapW'
 legacy_installer='installFnIndexW|installImplIndexW|setFnsUsedAsValuesW|installLazyGlobalMapW|installCtorTablesW'
-if grep -E "^($legacy_state)[[:space:]]*:" "$WASM_SRC" >/dev/null ||
-   grep -E "^($legacy_installer)[[:space:]]*:" "$WASM_SRC" >/dev/null; then
+if grep -E "^($legacy_state)[[:space:]]*:" "${WASM_SRC[@]}" >/dev/null ||
+   grep -E "^($legacy_installer)[[:space:]]*:" "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL wasm typed index ratchet: legacy Wasm state authority remains"
   exit 1
 fi
 for sym in \
-  WasmFnImplIndex WasmRecordValueIndex WasmProgramIndex Prog \
-  progIndex makeWasmProgramIndex makeWasmProgramIndexGaps makeWasmProgramIndexOf \
-  indexFnNamesW indexValNamesW indexAritiesW indexImplsBySiteW \
-  indexFnsUsedAsValuesW indexCtorAritiesW; do
-  grep -E "^$sym[[:space:]]*:|^data $sym" "$WASM_SRC" >/dev/null || {
-    echo "FAIL wasm typed index ratchet: missing private carrier/accessor $sym"
+  WasmProgramIndex Prog \
+  progIndex makeProg makeWasmProgramIndex; do
+  grep -E "^$sym[[:space:]]*:|^(public )?(export )?data $sym " "${WASM_SRC[@]}" >/dev/null || {
+    echo "FAIL wasm typed index ratchet: missing carrier/accessor $sym"
     exit 1
   }
 done
 has_wasm_pin 'ctor : ConstructorFacts' &&
-  has_wasm_pin 'ctor = constructors' &&
-  has_wasm_pin 'plan.constructorFacts' || {
+  has_wasm_pin 'ctor = plan.constructorFacts' || {
   echo "FAIL wasm typed index ratchet: shared constructor facts must feed the program index"
   exit 1
 }
 gap_legacy_state='gapRecordEnabledW|gapLogW|curGapBindW'
 gap_legacy_control='enableGapRecordW|resetGapsW|gapEventsW|setGapBindW'
-if grep -E "^($gap_legacy_state)[[:space:]]*:|^export ($gap_legacy_control)[[:space:]]*:" "$WASM_SRC" >/dev/null; then
+if grep -E "^($gap_legacy_state)[[:space:]]*:|^(export )?($gap_legacy_control)[[:space:]]*:" "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL wasm typed gap ratchet: retired gap authority remains"
   exit 1
 fi
 for sym in WGapMode WasmEmit freshWasmEmit emitProgramRecord; do
-  grep -E "^$sym[[:space:]]*:|^data $sym|^export $sym[[:space:]]*:" "$WASM_SRC" >/dev/null || {
+  grep -E "^(export )?$sym[[:space:]]*:|^(public )?(export )?data $sym " "${WASM_SRC[@]}" >/dev/null || {
     echo "FAIL wasm typed gap ratchet: missing lifecycle carrier/API $sym"
     exit 1
   }
 done
-has_wasm_pin 'Prog WasmProgramIndex (List String) (List String) Bool (List CImplEntry) (List ImplG) WasmEmitInput WasmEmit FnCtx' || {
+has_wasm_pin 'index : WasmProgramIndex,' &&
+  has_wasm_pin 'emit : WasmEmit, fn : FnCtx,' || {
   echo "FAIL wasm typed index ratchet: Prog must retain its index fields plus WasmEmit and the per-function FnCtx"
   exit 1
 }
-if grep -E '^(strSegsRef|strSegIdRef)[[:space:]]*:' "$WASM_SRC" >/dev/null; then
+if grep -E '^(strSegsRef|strSegIdRef)[[:space:]]*:' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL wasm typed string-state ratchet: retired ambient segment authority remains"
   exit 1
 fi
@@ -116,7 +119,7 @@ if has_wasm_pin 'implSelfCtxRef'; then
   echo "FAIL wasm typed impl-self-state ratchet: retired ambient authority remains"
   exit 1
 fi
-if grep -E '^wTrmcCtxRef[[:space:]]*[:=]' "$WASM_SRC" >/dev/null; then
+if grep -E '^wTrmcCtxRef[[:space:]]*[:=]' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B6-AUTHORITY-SET: retired trmc authority remains ambient"
   exit 1
 fi
@@ -124,8 +127,8 @@ fi
 # (every run of spaces/newlines is one space), so `medaka fmt` re-wrapping a
 # long line does not read as the carrier having gone missing.
 for required in \
-  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
+  'data FnCtx = FnCtx { trmc : WTrmcCtx, disp : WDispCtx, site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the scratch locals the body names, each with its depth (`scratchLocal`) scratchUsed : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, scratchUsed = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
   'progInFn prog = progWithFnCtx prog { freshFnCtx () | binding = (progFnCtx prog).binding, origin = (progFnCtx prog).origin, censusBinding = (progFnCtx prog).censusBinding, }' \
   'progWithTrmc ctx prog =' \
   'progWithDisp ctx prog ='; do
@@ -165,7 +168,7 @@ has_wasm_pin 'emitProgram input plan cp = emitProgramWith (freshWasmEmit WGapStr
   echo "FAIL H2B6-WTRMC-CLEAR-ROUTES: strict, record, census freshness routes changed"
   exit 1
 }
-if grep -E '^(lamIdRef|liftedFnsRef|liftedNamesRef|funcRefsRef|liftedNamesSetW|funcRefsSetW)[[:space:]]*[:=]' "$WASM_SRC" >/dev/null; then
+if grep -E '^(lamIdRef|liftedFnsRef|liftedNamesRef|funcRefsRef|liftedNamesSetW|funcRefsSetW)[[:space:]]*[:=]' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B7-AUTHORITY-SET: retired lambda authority remains ambient"
   exit 1
 fi
@@ -212,7 +215,7 @@ for required in \
   'emitRefProgram prog plan groups' \
   'emitRefExpr prog env d expr = valueLines (emitValueW prog env d expr)' \
   'emitValueW : Prog -> Env -> Int -> CExpr -> WasmValue' \
-  'emitRefTailWrap : Prog -> Env -> Int -> CExpr -> List String'; do
+  'emitRefTailWrap : Prog -> Env -> CExpr -> List String'; do
   has_wasm_pin "$required" || {
     echo "FAIL WASM-SINGLE-TRAVERSAL: missing $required"
     exit 1
@@ -245,21 +248,21 @@ for required in \
 done
 for required in \
   'let physical = physicalPlanW plan' \
-  'let useClos = physical.useClos' \
+  'useClos = (physicalPlanW plan).useClos' \
   'let imports = plannedImportLines physical.imports' \
   'forEachU (registerW emit) (declarePlannedHelpers physical)' \
   'seedDemandW emit physical.representation' \
-  'emitDivZeroGuard (progEmit prog) op (if rawProgramW prog then "\{syntheticLocalName WN.WScalarDivr 0}" else divrLocal prog d) site' \
+  'emitDivZeroGuard (progEmit prog) b.op divisor site' \
   'wasmTrap emit ENonexhaustiveMatch "non-exhaustive match"' \
-  'go "panic" [msg] = messageTrap EPanic (emitRefExpr prog env d msg ++ callLocation ())' \
-  'messageTrap EPanic (locatedOperand prog env d site msg)' \
-  'wasmTrapBytes (progEmit prog) "runtime error [\{code}]: "'; do
+  'row "panic" = inlineW [asRef] (_ => located () ++ messageTrapW prog EPanic)' \
+  'locatedOperand prog env d site msg ++ messageTrapW prog EPanic' \
+  'wasmTrapBytes emit "runtime error [\{code}]: "'; do
   has_wasm_pin "$required" || {
     echo "FAIL WASM-DEMAND-RENDER: missing $required"
     exit 1
   }
 done
-if grep -E '^[[:space:]]*(let _ = )?(setRef )?(emit|\(progEmit prog\))\.(trapImportNeeded|useValueCmp|useStrSearch|useStrLeaf) (:= )?True' "$WASM_SRC" >/dev/null; then
+if grep -E '^[[:space:]]*(let _ = )?(setRef )?(emit|\(progEmit prog\))\.(trapImportNeeded|useValueCmp|useStrSearch|useStrLeaf) (:= )?True' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL WASM-DEMAND-RENDER: body emission mutates physical prerequisites"
   exit 1
 fi
@@ -278,7 +281,7 @@ for block in \
   ioArgsLines floatStrLines charClassRuntimeLines randomFloatRuntimeLines \
   strCodecRuntimeLines charFromCodeRuntimeLines hashFloatRuntimeLines \
   readFileBytesLines writeFileBytesLines; do
-  has_preamble_pin "_plan _files \"$block\" =" || {
+  has_preamble_pin "\"$block\" => " || {
     echo "FAIL WASM-DEMAND-HELPERS: missing planned $block renderer"
     exit 1
   }
@@ -329,8 +332,8 @@ for required in \
   }
 done
 for required in \
-  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to -- its depth suffix; see `w7Local` w7Used : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
-  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, w7Used = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
+  'site : Int, binding : String, origin : SymbolOrigin, localSlots : Ref (OrdMap LocalSlot), localTypes : Ref (List WasmRepr), nextLocal : Ref Int, -- the scratch locals the body names, each with its depth (`scratchLocal`) scratchUsed : Ref (OrdMap Int), -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`) censusBinding : String, -- arms whose body an or-pattern candidate shares, by index orBlocks : OrdMap OrArm, selfLoop : Option SelfLoopW, }' \
+  'freshFnCtx () = FnCtx { trmc = WTrmcOff, disp = WDispOff, site = 0, binding = "?", origin = SymbolOrigin "?" "" 0 0, localSlots = Ref omEmpty, localTypes = Ref [], nextLocal = Ref 0, scratchUsed = Ref omEmpty, censusBinding = "?", orBlocks = omEmpty, selfLoop = None, }' \
   'progBinding : Prog -> String' \
   'progBinding prog = (progFnCtx prog).binding' \
   'progForBinding : String -> Loc -> Int -> Prog -> Prog' \
@@ -340,11 +343,11 @@ for required in \
     exit 1
   }
 done
-if grep -E '^curBindRef[[:space:]]*[:=]' "$WASM_SRC" >/dev/null; then
+if grep -E '^curBindRef[[:space:]]*[:=]' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B5-AUTHORITY-SET: retired current-binding authority remains ambient"
   exit 1
 fi
-if grep -E 'currentBinding|CurrentBindingOfW' "$WASM_SRC" >/dev/null; then
+if grep -E 'currentBinding|CurrentBindingOfW' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B5-AUTHORITY-SET: retired WasmEmit current-binding cell remains"
   exit 1
 fi
@@ -353,17 +356,11 @@ fi
   exit 1
 }
 [ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'in \{progBinding prog}]' | wc -l | tr -d '[:space:]')" -eq 2 ] &&
-  [ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'progBinding' | wc -l | tr -d '[:space:]')" -eq 4 ] || {
+  [ "$(printf '%s' "$WASM_FLAT" | grep -o -F 'progBinding prog' | wc -l | tr -d '[:space:]')" -eq 3 ] || {
   echo "FAIL H2B5-ROUTES: expected exactly two current-binding reader sites"
   exit 1
 }
-has_wasm_pin 'patName prog binding _ =' &&
-  has_wasm_pin '++ binding ++ "]")' &&
-  has_wasm_pin 'map (p => WSource (patName prog name p)) pats' || {
-  echo "FAIL H2B5-PATNAME-STRUCTURAL: patName fallback is not routed through the explicit binding name"
-  exit 1
-}
-if grep -E 'let (saved|old|prior|previous)[A-Za-z0-9_]*[[:space:]]*=[[:space:]]*progBinding|setRef emit\.[a-zA-Z]*[bB]inding[A-Za-z]* |emit\.[a-zA-Z]*[bB]inding[A-Za-z]* :=' "$WASM_SRC" >/dev/null; then
+if grep -E 'let (saved|old|prior|previous)[A-Za-z0-9_]*[[:space:]]*=[[:space:]]*progBinding|setRef emit\.[a-zA-Z]*[bB]inding[A-Za-z]* |emit\.[a-zA-Z]*[bB]inding[A-Za-z]* :=' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B5-NO-RESTORE: current-binding save/restore is forbidden"
   exit 1
 fi
@@ -383,7 +380,7 @@ for required in \
   'reverseL !emit.stringSegments' \
   'emitProgram input plan cp = emitProgramWith (freshWasmEmit WGapStrict) input plan cp' \
   'emitProgramRecord input plan cp =' \
-  'emitProgramGaps input plan cp0 =' \
+  'emitProgramGaps input plan (cp@(CProgram groups _ _ _ _ _)) =' \
   'let emit = freshWasmEmit WGapRecord' \
   'let dataSegs = emitDataSegs (progEmit prog)' \
   'WasmValue WBoxEq (emitLitRef prog l)'; do
@@ -628,7 +625,7 @@ run_trmc_state_check() {
       exit 1
     }
 }
-if grep -E '^[[:space:]]*_?(emittedDefaultsWRef|emittedDefaultsSetW|defaultDefsWRef)[[:space:]]*[:=]' "$WASM_SRC" >/dev/null; then
+if grep -E '^[[:space:]]*_?(emittedDefaultsWRef|emittedDefaultsSetW|defaultDefsWRef)[[:space:]]*[:=]' "${WASM_SRC[@]}" >/dev/null; then
   echo "FAIL H2B4-AUTHORITY-SET: retired default authority remains ambient"
   exit 1
 fi
@@ -640,12 +637,12 @@ fi
 for retired in \
   emittedDefaultNames defaultAlreadyEmittedW markDefaultEmittedW \
   defaultDefinitions addDefaultDefW emitDefaultDefineW; do
-  if grep -n -w -- "$retired" "$WASM_SRC"; then
+  if grep -n -w -- "$retired" "${WASM_SRC[@]}"; then
     case "$retired" in
       emittedDefaultNames|defaultAlreadyEmittedW|markDefaultEmittedW) id=H2B4-DEFAULT-NAMES ;;
       *) id=H2B4-DEFAULT-DEFS ;;
     esac
-    echo "FAIL $id: retired default-emission state $retired is back in $WASM_SRC"
+    echo "FAIL $id: retired default-emission state $retired is back in the emitter"
     exit 1
   fi
 done
@@ -672,12 +669,12 @@ done
 for required_call in \
   'emitLitRef prog (LString s)' \
   'emitLitRef prog l'; do
-  [ "$(grep -F -- "$required_call" "$WASM_SRC" | wc -l | tr -d ' ')" -ge 1 ] || {
+  [ "$(grep -F -- "$required_call" "${WASM_SRC[@]}" | wc -l | tr -d ' ')" -ge 1 ] || {
     echo "FAIL wasm typed string-state ratchet: missing routed call $required_call"
     exit 1
   }
 done
-[ "$(printf '%s' "$WASM_FLAT" | grep -o -F '++ emitLitRef prog (LString s)' | wc -l | tr -d '[:space:]')" -eq 3 ] || {
+[ "$(printf '%s' "$WASM_FLAT" | grep -o -F '++ emitLitRef prog (LString s)' | wc -l | tr -d '[:space:]')" -eq 2 ] || {
   echo "FAIL wasm typed string-state ratchet: incomplete string-literal routing"
   exit 1
 }
@@ -1597,12 +1594,12 @@ $marker"
   }
 }
 
-# The strict emitter's `panic` names its own site in compiler/backend/wasm_emit.mdk.
+# The strict emitter's `panic` names its own site in a module of the emitter.
 # The site prefix is required but only its shape is pinned, so an edit above that
 # line does not move this gate; the banner after it is compared exactly.
 cbind_panic_line() {
-  grep -q -E '^compiler/backend/wasm_emit\.mdk:[0-9]+:[0-9]+: ' "$1" &&
-    sed -E 's/^compiler\/backend\/wasm_emit\.mdk:[0-9]+:[0-9]+: //' "$1"
+  grep -q -E '^compiler/backend/wasm_emit[a-z_]*\.mdk:[0-9]+:[0-9]+: ' "$1" &&
+    sed -E 's/^compiler\/backend\/wasm_emit[a-z_]*\.mdk:[0-9]+:[0-9]+: //' "$1"
 }
 cbind_unbound() {
   printf "unbound variable 'missingCurrentBinding' (not a local, global value, constructor, or known function) [in %s]" "$1"
@@ -1631,9 +1628,6 @@ grep -Fx CBIND_MALFORMED_REF_ROUTE "$INPUT_WORK/cbind-malformed.out" >/dev/null 
 }
 [ "$(grep -Fxc CBIND_MALFORMED_REF_ROUTE "$INPUT_WORK/cbind-malformed.out" || true)" -eq 1 ] || {
   echo "FAIL CBIND-MALFORMED-NONREADER: route marker cardinality"; exit 1;
-}
-grep -F 'only PVar/PWild parameters' "$INPUT_WORK/cbind-malformed.err" >/dev/null && {
-  echo "FAIL CBIND-MALFORMED-NONREADER: malformed route reached patName"; exit 1;
 }
 [ "$CBIND_MALFORMED_STATUS" -eq 0 ] && [ ! -s "$INPUT_WORK/cbind-malformed.err" ] || {
   echo "FAIL CBIND-MALFORMED-NONREADER: ref-route did not emit cleanly"

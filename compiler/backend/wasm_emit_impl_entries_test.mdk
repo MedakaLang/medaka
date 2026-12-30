@@ -1,0 +1,38 @@
+-- Sibling test for `compiler/backend/wasm_emit_impl_entries.mdk` ([P-TEST-SIBLING]).
+
+import backend.wasm_emit_impl_entries.{ImplG(..), ownValuesW}
+import backend.emit_plan.{MethodSlot(..), SlotCallee(..)}
+import frontend.ast.{Lit(..), Loc(..), Pat(..), noBinderId}
+import ir.core_ir.{CClause(..), CExpr(..)}
+import test.{expectAll, expectEqual}
+
+-- `forgeOp : a -> a -> a` with the eta-short `forgeOp x = (effect; y => ..)` under
+-- one leading dictionary: the define takes it and one value, so the closure takes
+-- one value and the impl runs at the first value, not at the second.  The
+-- dictionary is a `requires` of a supplied impl, or an inherited default's
+-- receiver.
+test "a slot's closure takes the impl's own value count, not the declared one" =
+  let slot = MethodSlot { method = "forgeOp", contextDicts = 0, valueArity = 2 }
+  let pat = x => PVar x (Loc "" 0 0 0 0) noBinderId
+  let g =
+    ImplG
+      "forgeOp"
+      ""
+      ""
+      2
+      [CClause [pat "$dict_r", pat "x"] (CLit (LInt 0))]
+      "f"
+  expectAll [
+    expectEqual
+      1
+      (ownValuesW
+        slot
+        SlotCallee { group = 0, inherited = False, declaredArity = 1 }
+        g),
+    expectEqual
+      1
+      (ownValuesW
+        slot
+        SlotCallee { group = 0, inherited = True, declaredArity = 1 }
+        g),
+  ]

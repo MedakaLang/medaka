@@ -2,7 +2,7 @@ import backend.package_identity.{IdentityPlan(..)}
 import frontend.route.{instanceRoute}
 import frontend.ast.{Loc(..)}
 import backend.impl_groups.{ImplClauseGroup}
-import backend.wasm_demand.{JsImport(..)}
+import backend.wasm_demand.{JsImport(..), jsImportField}
 import backend.trmc_analysis.{isTrmcFn, isTrmcImpl}
 import backend.extern_catalog.{RuntimeExternDomain(..)}
 -- Sibling test for `compiler/backend/emit_plan.mdk` ([P-TEST-SIBLING]).
@@ -97,7 +97,6 @@ import backend.emit_plan.{
 import backend.trmc_analysis.{
   ctorTailIsCons, dispEntriesOf, dispMembersOf, dispRootOf
 }
-import backend.wasm_preamble.{jsImportField}
 import backend.wasm_reach.{buildEmitPlanReached}
 import backend.global_plan.{ModuleInit(..), validateGlobalInit}
 

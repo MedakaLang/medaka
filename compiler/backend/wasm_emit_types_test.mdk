@@ -1,0 +1,12 @@
+-- Sibling test for `compiler/backend/wasm_emit_types.mdk` ([P-TEST-SIBLING]).
+
+import backend.wasm_emit_types.{slotTypeLines}
+import test.{expectEqual}
+
+test "the slot function types declared are exactly the demanded arities" =
+  expectEqual
+    [
+      "    (type $slot2 (func (param (ref eq)) (param (ref eq)) (result (ref eq))))",
+      "    (type $slot3 (func (param (ref eq)) (param (ref eq)) (param (ref eq)) (result (ref eq))))",
+    ]
+    (slotTypeLines ["dictarr", "slot3", "slot2", "slotarr"])

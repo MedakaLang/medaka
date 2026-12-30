@@ -87,7 +87,7 @@ import backend.extern_catalog.{
   fileBoundHostKeys,
   wasmHostKeys,
 }
-import backend.wasm_preamble.{hostImportSigOf, stderrByteKey}
+import backend.wasm_demand.{hostImportSigOf}
 import fs.{makeDirAll}
 import list.{span}
 import string.{
@@ -196,7 +196,7 @@ sigFindings sigOf uses = flatMap (sigFinding sigOf) uses
 
 sigFinding : (String -> Option String) -> (String, String) -> List String
 sigFinding sigOf (ext, key) =
-  if key == stderrByteKey || isSome (sigOf key) then
+  if isSome (sigOf key) then
     []
   else
     ["`\{ext}` imports `\{key}`, which has no `hostImportSigOf` clause"]

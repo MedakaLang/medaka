@@ -1,0 +1,71 @@
+-- Lines of WAT: their indentation, and the names of functions, globals, locals
+-- and labels as a line writes them.
+
+import backend.wasm_symbol_names as WN
+import list.{replicate}
+import support.util.{joinWith, minI, startsWith}
+
+-- a physical name as the registry keys it: without its `$`
+export
+symNameW : String -> String
+symNameW n = if startsWith "$" n then stringSlice 1 (stringLength n) n else n
+
+-- One level of indentation.  A line already `indentCap` wide keeps its width, so the
+-- text of a deep nest grows with its lines and not with their depth as well.
+export
+indent : List String -> List String
+indent lines = map (padLine "    ") lines
+
+padLine : String -> String -> String
+padLine pad line = if startsWith widestPad line then line else pad ++ line
+
+-- The deepest indentation a line gets, in levels.
+indentCap : Int
+indentCap = 16
+
+widestPad : String
+widestPad = joinWith "" (replicate indentCap "    ")
+
+-- `indent` applied [d] times in one pass.  A chain of tests nests one level an arm:
+-- indenting each level's text as it returns would copy every line once a level above it,
+-- so a chain (`emitLitSwitchW`) pass their depth down
+-- and pad here.
+export
+indentBy : Int -> List String -> List String
+indentBy d lines =
+  let pad = joinWith "" (replicate (minI d indentCap) "    ")
+  map (padLine pad) lines
+
+export
+userFnW : String -> String
+userFnW name = WN.wasmName (WN.WUserFunction name)
+
+export
+userGlobalW : String -> String
+userGlobalW name = WN.wasmName (WN.WUserGlobal name)
+
+export
+moduleInitW : String -> String
+moduleInitW m = WN.wasmName (WN.WModuleInit m)
+
+export
+wrapperW : String -> String
+wrapperW name = WN.wasmName (WN.WGenerated WN.WWrapper name 0)
+
+export
+gname : String -> String
+gname n = WN.wasmName (WN.WUserLocal n)
+
+export
+labelName : WN.WasmGeneratedFamily -> Int -> String
+labelName family ordinal = "$" ++ WN.wasmName (WN.WLabel family ordinal)
+
+export
+labelBranch : WN.WasmGeneratedFamily -> Int -> Int -> String
+labelBranch family depth ordinal =
+  "$" ++ WN.wasmName (WN.WLabelBranch family depth ordinal)
+
+export
+syntheticLocalName : WN.WasmGeneratedFamily -> Int -> String
+syntheticLocalName family ordinal =
+  "$" ++ WN.wasmName (WN.WSyntheticLocal family ordinal)

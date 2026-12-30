@@ -512,17 +512,6 @@ isDictOf : String -> CExpr -> Bool
 isDictOf self (CDict f _) = f == self
 isDictOf _ _ = False
 
--- drop the first `n` elements — the emitters use this to skip a dict-carrying
--- self-call's LOOP-INVARIANT leading dict slots when storing recomputed args
--- (a CDict self-call's arg list covers only the VALUE params; the routes forward
--- the define's own dict params by identity, so those slots are never rewritten).
-export
-dropFirstN : Int -> List a -> List a
-dropFirstN n xs
-  | n <= 0 = xs
-dropFirstN _ [] = []
-dropFirstN n (_ :: rest) = dropFirstN (n - 1) rest
-
 -- does any nullary let-group binding's RHS reference `self`?  (Only the nullary
 -- shape is descendable here; a parametric where-helper that called `self` would
 -- be a misplaced self-call, so treat a non-nullary binding conservatively too.)

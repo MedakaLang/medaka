@@ -20,7 +20,8 @@ import test.{
 import fs.{makeDirAll}
 import io.{runVerb}
 import string.{
-  startsWith, contains, lines, stripPrefix, split, join, drop, replaceFirst
+  endsWith, startsWith, contains, lines, stripPrefix, split, join, drop,
+  replaceFirst
 }
 
 apiWitnessSource : String
@@ -96,6 +97,17 @@ typedApiCheck () = withScratchDir (dir => match runVerb "sh" [
 
 wasmEmitPath : Unit -> <IO> String
 wasmEmitPath () = "\{medakaRoot ()}/compiler/backend/wasm_emit.mdk"
+
+-- The text of the Wasm emitter: `wasm_emit.mdk` and every `wasm_emit_*` module.
+wasmEmitterText : Unit -> <IO, FileRead> Result String String
+wasmEmitterText () = do
+  files <- listDir "\{medakaRoot ()}/compiler/backend"
+  texts <- traverse
+    (f => readFile "\{medakaRoot ()}/compiler/backend/\{f}")
+    (filter
+      (f => startsWith "wasm_emit" f && not (endsWith "_test.mdk" f))
+      files)
+  Ok (join "\n" texts)
 
 emitSupportPath : Unit -> <IO> String
 emitSupportPath () = "\{medakaRoot ()}/compiler/backend/emit_support.mdk"
@@ -175,8 +187,8 @@ apiCheck () = match readFile (wasmEmitPath ())
           ls)
 
 legacyCheck : Unit -> <IO, FileRead> Expectation
-legacyCheck () = match readFile (wasmEmitPath ())
-  Err e => fail "could not read wasm_emit: \{e}"
+legacyCheck () = match wasmEmitterText ()
+  Err e => fail "could not read the Wasm emitter: \{e}"
   Ok wasmText => match readFile (emitSupportPath ())
     Err e => fail "could not read emit_support: \{e}"
     Ok supportText => match legacyHits (lines wasmText) (lines supportText)

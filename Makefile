@@ -400,26 +400,26 @@ inlang-backend-emit-plan-test:
 inlang-backend-global-plan-test:
 	./medaka test compiler/backend/global_plan_test.mdk compiler/backend/package_identity_test.mdk compiler/backend/package_identity_sexp_test.mdk compiler/backend/package_plan_test.mdk compiler/backend/package_interface_test.mdk
 
-## Coded-trap helpers of wasm_emit.mdk: one `$trapmsg_K` per distinct fixed text,
+## Coded-trap helpers of the Wasm emitter: one `$trapmsg_K` per distinct fixed text,
 ## graded against the spec's stderr lines.
 ##
-## Source-named wasm params of wasm_emit.mdk: a single all-PVar clause binds no
+## Source-named wasm params of the Wasm emitter: a single all-PVar clause binds no
 ## `__wparg` copy; multi-clause and wildcard params stay positional.
 ##
-## Method-table slot calls of wasm_emit.mdk: the null-word trap, the slot load and
+## Method-table slot calls of the Wasm emitter: the null-word trap, the slot load and
 ## the slot function types.
 ##
-## Or-pattern arms of wasm_emit.mdk: both tree engines emit a shared arm body
+## Or-pattern arms of the Wasm emitter: both tree engines emit a shared arm body
 ## once, against a control walker whose ten separate arms emit it ten times.
 ##
-## Byte literals of wasm_emit.mdk: a byte literal emits as the WAT of the same
+## Byte literals of the Wasm emitter: a byte literal emits as the WAT of the same
 ## `U8` integer word, in expressions, patterns and `impl` clauses.
 ##
 ## The Wasm runtime helper blocks (backend/wasm_preamble.mdk): each block's text
 ## defines and calls what its manifest row states, and the registry seeded from
 ## the rows refuses each defect beside a valid control.
 ##
-## String-literal segments of wasm_emit.mdk: one `(data $strseg_N)` per distinct
+## String-literal segments of the Wasm emitter: one `(data $strseg_N)` per distinct
 ## payload, shared by every site that spells the same bytes.
 ##
 ## The plan of a group of local functions (backend/wasm_let_groups.mdk), and the
@@ -427,7 +427,7 @@ inlang-backend-global-plan-test:
 ##
 ## The edge loader text of wasm_loader.mdk; no entry imports the sibling.
 inlang-backend-wasm-emit-tests:
-	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
+	./medaka test compiler/backend/wasm_emit_test.mdk compiler/backend/wasm_emit_dicts_test.mdk compiler/backend/wasm_emit_impl_entries_test.mdk compiler/backend/wasm_emit_types_test.mdk compiler/backend/wasm_emit_trapmsg_test.mdk compiler/backend/wasm_emit_paramname_test.mdk compiler/backend/wasm_emit_orarm_test.mdk compiler/backend/wasm_emit_bytelit_test.mdk compiler/backend/wasm_emit_strseg_test.mdk compiler/backend/wasm_emit_size_test.mdk compiler/backend/wasm_let_groups_test.mdk compiler/backend/wasm_preamble_test.mdk compiler/backend/wasm_loader_test.mdk
 
 ## The Wasm physical-identity registry (backend/wasm_symbols.mdk): each defect
 ## beside a valid same-name control, plus whole programs through the emitter.
