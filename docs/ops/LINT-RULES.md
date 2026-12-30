@@ -41,9 +41,9 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
 | [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
-| [`rule-list-recursion`](#rule-list-recursion) | universal | complexity | gated | not-fixable | file |
-| [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | gated | not-fixable | file |
-| [`rule-adjacent-bools`](#rule-adjacent-bools) | internal | complexity | gated | not-fixable | file |
+| [`rule-list-recursion`](#rule-list-recursion) | universal | complexity | baselined | not-fixable | file |
+| [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | baselined | not-fixable | file |
+| [`rule-adjacent-bools`](#rule-adjacent-bools) | internal | complexity | baselined | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |

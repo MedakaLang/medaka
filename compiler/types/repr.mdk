@@ -34,7 +34,6 @@ import frontend.ast.{
   Ty(..), Constraint(..), TyConOrigin(..), EffAtomTy(..), effAtomSurface,
   binderDomainSurface, qualifierSource, authTermsSurface, sameTyConHead
 }
-import list.{lookup}
 import string.{startsWith, stripPrefix}
 import map as IdMap
 import map.{Map}

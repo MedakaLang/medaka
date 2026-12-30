@@ -32,7 +32,6 @@ import types.tc_types.{
   Windowed(..),
   DeclEnvs,
   GraphCtx,
-  Kind,
   MethodEntry,
   MethodEnv,
   MethodRow,

@@ -58,10 +58,6 @@ ruleNameDuplicateBody : String
 ruleNameDuplicateBody = "rule-duplicate-body"
 
 export
-ruleNameRenamedTwin : String
-ruleNameRenamedTwin = "rule-renamed-twin"
-
-export
 ruleNameListRecursion : String
 ruleNameListRecursion = "rule-list-recursion"
 

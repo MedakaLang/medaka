@@ -2875,9 +2875,7 @@ defaultSurvivorMap : List (String, Mono) ->
   List (String, Mono)
 defaultSurvivorMap entries subst =
   filterMap
-    ((name, m) => match lookup (monoTyvarId m) subst
-      Some fm => Some (name, fm)
-      None => None)
+    ((name, m) => map (fm => (name, fm)) (lookup (monoTyvarId m) subst))
     entries
 
 -- Every variable an impl head quantifies, under its written name: its type

@@ -2937,7 +2937,7 @@ public export data MethodTemplateGivenResult =
 -- `if1 == if2` until this unit, which is why two UNRELATED modules that each
 -- declared their own interface spelled `Same` and each impl'd it at a shared head
 -- were reported as conflicting (#1438's coherence reach; the false reject is
--- pinned, pre-fix, at `test/must_fail_fixtures/1438-*`).  See `cohSameIface` for
+-- pinned, pre-fix, at `test/must_fail_fixtures/1438-*`).  See `ieRowIfaceMatches` for
 -- WHICH identity predicate is correct here and why the other one is a severity
 -- increase.
 public export data CohImpl = CohImpl IfaceRef (List Mono) String (Option Loc)

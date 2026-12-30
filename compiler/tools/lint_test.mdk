@@ -92,8 +92,6 @@ import tools.lint_core.{
   RuleMeta(..),
   Scope(..),
   Summary(..),
-  TwinCall(..),
-  TwinFun(..),
   Visitor(..),
   mkProjectRule,
   noFix,
@@ -392,7 +390,6 @@ test "a shard round-trips findings, summaries and directives" =
 -- a new constructor warns non-exhaustive here until it has a sample below.
 summaryKind : Summary -> String
 summaryKind (DupOccs _) = "dup-occs"
-summaryKind (TwinFuns _ _) = "twin-funs"
 
 summarySamples : List Summary
 summarySamples = [
@@ -400,29 +397,6 @@ summarySamples = [
   DupOccs [
     (3, "f", "(key)"),
     (12, "name with space", "has \"quotes\"\nand a newline"),
-  ],
-  TwinFuns "" [],
-  TwinFuns "/canon/a b.mdk" [
-    TwinFun {
-      tfName = "f",
-      tfLine = 3,
-      tfShape = "(app #0 \"q\"\n)",
-      tfTypes = "(fun Int 0)",
-      tfLocals = "x xs",
-      tfCalls = [CallsOwn "f", CallsImport "list" "zip"],
-      tfPlain = False,
-      tfExported = True,
-    },
-    TwinFun {
-      tfName = "g",
-      tfLine = 9,
-      tfShape = "",
-      tfTypes = "",
-      tfLocals = "",
-      tfCalls = [],
-      tfPlain = True,
-      tfExported = False,
-    },
   ],
 ]
 

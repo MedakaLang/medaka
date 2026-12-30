@@ -5,7 +5,7 @@ import frontend.ast.{
   Decl(..), Ident, NameRef(..), Ns(..), TyConOrigin(..), mkIdent, variantName
 }
 import support.ordmap.{omEmpty, omFromNames}
-import support.util.{joinWith, lookupAssoc, orElseOpt}
+import support.util.{joinWith, lookupAssoc}
 import test.{expectAll, expectEach, expectEqual}
 import types.tc_decls.{
   buildDeclEnvs, declEnvAccOf, declEnvModulesFrom, importerDefiners

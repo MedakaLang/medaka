@@ -33,7 +33,6 @@ set of entries (#4141).
 | `lint_shared.mdk` | Helpers used by more than one lint module: rule-name constants, location helpers, the directive parser, stdlib path predicates | shared helpers |
 | `lint_scope.mdk` | The per-file scope model: every binder with its kind and span, every identifier use resolved to its binder, unused local binders and import-member use counts; built on `frontend.ast_walk`, forbidden to import `types.*` or `tools.refindex`; built as a `FileFacts` memo only for a rule whose `needs` lists `NeedsScopes` | `FileScopes`, `binderOf`, `unusedBinders`, `importUses` |
 | `lint_dup.mdk` | The duplicate-body occurrence engine: per-clause facts, the buckets of equal keys and the cross-file join | `dupOccsOfClauses`, `dupJoin`, `bucketsWhere` |
-| `lint_twin.mdk` | Functions that are the same up to renaming: one file's functions with their local names numbered, and the classes of twins over every file's | `twinFunsOf`, `twinClasses` |
 | `lint_list_shape.mdk` | Which library function a hand-written recursion over a list is | `clauseMapFnOf`, `libraryLoopOf` |
 | `lint_signature.mdk` | The declared signatures of a file and the form in which two of them compare equal | `sigTyMapOf`, `tyCanon` |
 | `lint_walk.mdk` | The lint runner: the one visitor walk per file, per-file facts, the autofix driver, filters, inline suppressions, the project-rule runner, index builders and the index cache key; imports `lint_registry`, since running a rule means reading the registry's lists | `lintProgram*`, `runVisitors` |

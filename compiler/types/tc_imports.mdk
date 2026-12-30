@@ -90,9 +90,9 @@ import types.tc_types.{
 -- The pool includes one row an accumulator over strictly earlier modules would not: the
 -- READER'S OWN module.  `declEnvVisibleTo` admits it, privately, because `entryOrd == cur`
 -- short-circuits the publicity conjunct.  That is the ruled predicate and it is
--- deliberately not special-cased away here.  Its reach is bounded: `ownedType`/`ownedCtor`
+-- deliberately not special-cased away here.  Its reach is bounded: `ocOwnedType`/`ocOwnedCtor`
 -- are scoped by `declOwnedBy mid` where `mid` comes from a `DUse` path, and no module
--- imports itself, so an own-module decl can only ever fill the `bareType` fallback — LAST
+-- imports itself, so an own-module decl can only ever fill the `ocBareType` fallback — LAST
 -- in a FIRST-wins walk, so it can only add a candidate where every earlier row supplied
 -- none, never displace one.
 -- The order of the result decides nothing: every table that reads it keys a
@@ -237,7 +237,7 @@ noOverlayCandidates = OverlayCandidates {
 --
 -- Each is recorded independently, so a decl can fill two of them at once (a
 -- record's sole variant carries the type's own name).  The fold stops once the
--- candidate `findOverlayDecl` reads is filled: `ownedType` with `(..)`, `ownedCtor`
+-- candidate `findOverlayDecl` reads is filled: `ocOwnedType` with `(..)`, `ocOwnedCtor`
 -- without.  A hit counts only where `declEnvRowVisible` would show its decl to the
 -- reader at `cur`.
 overlayHits : String ->
