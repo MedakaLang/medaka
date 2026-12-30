@@ -2056,17 +2056,20 @@ installGroup env cells binds0 = go binds0
         groupValue env (map (funClauseToClause site) clauses)
       go rest
 
-funClauseToClause : Loc -> FunClause -> (List Pat, Expr, Loc)
-funClauseToClause site (FunClause pats body) = (pats, body, site)
+-- one clause of a function, with the site its closure reports
+data SitedClause = SitedClause (List Pat) Expr Loc
 
--- A function's clauses, each (params, body, site).  Every closure of the group
+funClauseToClause : Loc -> FunClause -> SitedClause
+funClauseToClause site (FunClause pats body) = SitedClause pats body site
+
+-- A function's clauses.  Every closure of the group
 -- carries the FIRST clause's site, so a partial application that has already
 -- dropped clause 1 still reports the function where it starts.
-groupValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
+groupValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
 groupValue env clauses = clausesValue env (orClauses clauses)
 
-clausesValue : EvalEnv (Value e) -> List (List Pat, Expr, Loc) -> <e> Value e
-clausesValue env [(pats, body, site)]
+clausesValue : EvalEnv (Value e) -> List SitedClause -> <e> Value e
+clausesValue env [SitedClause pats body site]
   | isNullary pats = eval env body
   | otherwise = VClosure env pats body site
 clausesValue env clauses =
@@ -2075,26 +2078,20 @@ clausesValue env clauses =
 -- A function's clauses, each whose parameters hold or-patterns repeated once per
 -- candidate, so a guard chain that falls through under one alternative re-tries
 -- the next before the next clause.
-orClauses : List (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
+orClauses : List SitedClause -> List SitedClause
 orClauses clauses = flatMap orClause clauses
 
-orClause : (List Pat, Expr, Loc) -> List (List Pat, Expr, Loc)
-orClause (pats, body, site) =
-  map (ps => (ps, body, site)) (paramCandidates pats)
+orClause : SitedClause -> List SitedClause
+orClause (SitedClause pats body site) =
+  map (ps => SitedClause ps body site) (paramCandidates pats)
 
 -- top-level variant: a nullary binding is a value, so its cell holds `VUninit`
 -- until `groupInits` runs it; `main` (I4) stays a deferred expression
-topGroupValue : EvalEnv (Value e) ->
-  String ->
-  List (List Pat, Expr, Loc) ->
-  Value e
+topGroupValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
 topGroupValue env name clauses = topClausesValue env name (orClauses clauses)
 
-topClausesValue : EvalEnv (Value e) ->
-  String ->
-  List (List Pat, Expr, Loc) ->
-  Value e
-topClausesValue env name [(pats, body, site)]
+topClausesValue : EvalEnv (Value e) -> String -> List SitedClause -> Value e
+topClausesValue env name [SitedClause pats body site]
   | isNullary pats =
     if name == "main" then VThunk (_ => eval env body) else VUninit
   | otherwise = VClosure env pats body site
@@ -2120,16 +2117,16 @@ runInit index name = match omLookup name index
 export
 groupInits : EvalEnv (Value e) ->
   List (String, Ref (Value e)) ->
-  List (String, List (List Pat, Expr, Loc)) ->
+  List (String, List SitedClause) ->
   List (String, (Ref (Value e), Unit -> <e> Value e))
 groupInits env cells groups = flatMap (groupInit env cells) groups
 
 groupInit : EvalEnv (Value e) ->
   List (String, Ref (Value e)) ->
-  (String, List (List Pat, Expr, Loc)) ->
+  (String, List SitedClause) ->
   List (String, (Ref (Value e), Unit -> <e> Value e))
 groupInit env cells (name, clauses) = match orClauses clauses
-  [(pats, body, _)] =>
+  [SitedClause pats body _] =>
     if isNullary pats && name /= "main" then
       [(name, (findCell cells name, _ => eval env body))]
     else
@@ -2158,12 +2155,12 @@ afterPrelude ((mid, _) :: rest)
   | mid == preludeModuleId = rest
 afterPrelude rows = rows
 
-groupSite : List (List Pat, Expr, Loc) -> Loc
-groupSite ((_, _, site) :: _) = site
+groupSite : List SitedClause -> Loc
+groupSite ((SitedClause _ _ site) :: _) = site
 groupSite [] = noTrapLoc
 
-clauseClosure : EvalEnv (Value e) -> Loc -> (List Pat, Expr, Loc) -> Value e
-clauseClosure env site (pats, body, _) = VClosure env pats body site
+clauseClosure : EvalEnv (Value e) -> Loc -> SitedClause -> Value e
+clauseClosure env site (SitedClause pats body _) = VClosure env pats body site
 
 export
 isNullary : List Pat -> Bool
@@ -2484,41 +2481,37 @@ payloadArity : ConPayload -> Int
 payloadArity (ConPos tys) = listLen tys
 payloadArity (ConNamed fs _) = listLen fs
 
-funDefs : List Decl -> List (String, (List Pat, Expr, Loc))
+funDefs : List Decl -> List (String, SitedClause)
 -- The interpreter keeps its own copy of typecheck.mdk's decl flattening: it
 -- must run with no typechecker in its import closure — untyped eval is a real
 -- path ([T-PRELUDE-DICT]) and the typed pipeline differences against it — and
 -- this copy also keeps each clause's site.
 funDefs [] = []
 funDefs ((DFunDef _ n pats body site _) :: rest) =
-  (n, (pats, body, site)) :: funDefs rest
+  (n, SitedClause pats body site) :: funDefs rest
 -- Top-level `let rec … with …` (DLetGroup): each binding behaves exactly like a
--- multi-clause DFunDef — flatten to (name, (pats, body, site)) entries so
+-- multi-clause DFunDef — flatten to (name, clause) entries so
 -- installGroups coalesces its clauses into a VMulti and the names enter the
 -- eval frame.
 funDefs ((DLetGroup _ binds) :: rest) = letGroupDefs binds ++ funDefs rest
 funDefs ((DAttrib _ d) :: rest) = funDefs (d :: rest)
 funDefs (_ :: rest) = funDefs rest
 
-letGroupDefs : List LetBind -> List (String, (List Pat, Expr, Loc))
+letGroupDefs : List LetBind -> List (String, SitedClause)
 letGroupDefs [] = []
 letGroupDefs ((LetBind n clauses site _) :: rest) =
   map (clauseDef n site) clauses ++ letGroupDefs rest
 
-clauseDef : String -> Loc -> FunClause -> (String, (List Pat, Expr, Loc))
+clauseDef : String -> Loc -> FunClause -> (String, SitedClause)
 clauseDef n site clause = (n, funClauseToClause site clause)
 
-funGroupNames : List (String, (List Pat, Expr, Loc)) ->
-  OrdMap Unit ->
-  List String
+funGroupNames : List (String, SitedClause) -> OrdMap Unit -> List String
 funGroupNames [] _ = []
 funGroupNames ((n, _) :: rest) seen
   | omHasKey n seen = funGroupNames rest seen
   | otherwise = n :: funGroupNames rest (omInsert n () seen)
 
-clausesForName : String ->
-  List (String, (List Pat, Expr, Loc)) ->
-  List (List Pat, Expr, Loc)
+clausesForName : String -> List (String, SitedClause) -> List SitedClause
 clausesForName name clauses =
   filterMap ((n, c) => if n == name then Some c else None) clauses
 
@@ -4609,9 +4602,7 @@ pByteBlockWriteStderr (VByteBlock b) =
   VUnit
 pByteBlockWriteStderr _ = panic "byteBlockWriteStderr: not a ByteBlock"
 
-mkGroup : List (String, (List Pat, Expr, Loc)) ->
-  String ->
-  (String, List (List Pat, Expr, Loc))
+mkGroup : List (String, SitedClause) -> String -> (String, List SitedClause)
 mkGroup defs name = (name, clausesForName name defs)
 
 export
@@ -4641,7 +4632,7 @@ runtimeCellsOf externs =
 
 installGroups : EvalEnv (Value e) ->
   List (String, Ref (Value e)) ->
-  List (String, List (List Pat, Expr, Loc)) ->
+  List (String, List SitedClause) ->
   <e> Unit
 installGroups env cells groups0 = go groups0
   where
@@ -4721,7 +4712,7 @@ runMainForEffect binds = match lookupBinding "main" binds
 -- parameterized over the value type (v := Value e), like EvalEnv — see the
 -- kind-inference note on `Value`
 data ModInfo v =
-  ModInfo String (List Decl) (List (String, List (List Pat, Expr, Loc))) (List (String, Ref v)) (EvalEnv v)
+  ModInfo String (List Decl) (List (String, List SitedClause)) (List (String, Ref v)) (EvalEnv v)
 
 -- ── prelude functions named as a user's interface method ──────────────────
 -- The names the program's interfaces and impls give methods.  A prelude function of one
@@ -4740,13 +4731,13 @@ preludeShadowNames : List Decl -> List String
 preludeShadowNames moduleDecls = implMethodNames moduleDecls
 
 groupsNamedIn : List String ->
-  List (String, List (List Pat, Expr, Loc)) ->
-  List (String, List (List Pat, Expr, Loc))
+  List (String, List SitedClause) ->
+  List (String, List SitedClause)
 groupsNamedIn names gs = filterList (g => contains (fst g) names) gs
 
 groupsNotNamedIn : List String ->
-  List (String, List (List Pat, Expr, Loc)) ->
-  List (String, List (List Pat, Expr, Loc))
+  List (String, List SitedClause) ->
+  List (String, List SitedClause)
 groupsNotNamedIn names gs = filterList (g => not (contains (fst g) names)) gs
 
 -- the frame list `globalEnv` is built from: the private prelude frame first when it is
@@ -5190,7 +5181,7 @@ flattenEnv env = map cellResult (concatList (envFrameCells env))
 concatList : List (List a) -> List a
 concatList xss = flatMap identity xss
 
-groupsOf : List Decl -> List (String, List (List Pat, Expr, Loc))
+groupsOf : List Decl -> List (String, List SitedClause)
 groupsOf decls =
   let defs = funDefs decls
   map (mkGroup defs) (funGroupNames defs omEmpty)

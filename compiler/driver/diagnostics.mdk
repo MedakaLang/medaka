@@ -44,7 +44,8 @@ import support.ordmap.{
   omKeys, omSize, restrictedPairs
 }
 import frontend.exhaust.{
-  checkGuardExhaustivenessWith, exhaustToLinesWith, topFunDefClauses
+  ExhaustWarning(..), checkGuardExhaustivenessWith, exhaustToLinesWith,
+  topFunDefClauses
 }
 import frontend.marker.{
   bindsLocalName, preludeStandaloneShadows, preludeStandaloneSet,
@@ -393,7 +394,7 @@ export
 checkedGuardWarnings : List ResError ->
   List Decl ->
   List Decl ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 checkedGuardWarnings resErrs oracleDecls checked =
   let rejected = omFromNames (flatMap rejectedCtorSpelling resErrs) omEmpty
   checkGuardExhaustivenessWith

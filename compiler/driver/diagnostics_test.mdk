@@ -14,6 +14,7 @@
    binding publishes its weak variable. -}
 
 import support.ordmap.{OrdMap, omEmpty, omInsert, omSize, omLookup, omFromNames}
+import frontend.exhaust.{ExhaustWarning(..)}
 import driver.diagnostics.{
   projectEntryAnalysis, ProjectLoad(..), freshLoad, openQuery, analyzeToLines,
   analyzeProjectFull, analyzeProjectReport, analyzeProjectKeyed,
@@ -2541,17 +2542,18 @@ test "a text with no file is checked over the stdlib alone, as check checks a fi
 rawRows : List Diag
 rawRows = [
   deriveErrToDiag ("unknown deriving `Frob`", Some (Loc "m.mdk" 3 1 3 5)),
-  guardWarnToDiag (
-    WNonexhaustiveClauses,
-    "Warning: non-exhaustive clauses of `f`",
-    Some (Loc "m.mdk" 7 1 7 2),
-  ),
-  guardWarnToDiag (WGuardInexhaustive, "guards may not be exhaustive", None),
-  guardWarnToDiag (
-    WUnreachableClause,
-    "Warning: unreachable clause of `f`",
-    Some (Loc "m.mdk" 8 1 8 2),
-  ),
+  guardWarnToDiag
+    (ExhaustWarning
+      WNonexhaustiveClauses
+      "Warning: non-exhaustive clauses of `f`"
+      (Some (Loc "m.mdk" 7 1 7 2))),
+  guardWarnToDiag
+    (ExhaustWarning WGuardInexhaustive "guards may not be exhaustive" None),
+  guardWarnToDiag
+    (ExhaustWarning
+      WUnreachableClause
+      "Warning: unreachable clause of `f`"
+      (Some (Loc "m.mdk" 8 1 8 2))),
   preludeShadowWarnToDiag "m" ("", "length", Some (Loc "m.mdk" 9 3 9 9)),
 ]
 

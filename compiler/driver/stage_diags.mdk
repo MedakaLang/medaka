@@ -19,6 +19,7 @@ import types.publish.{Behind(..)}
 import types.typecheck.{TcDiag(..)}
 import driver.loader.{OverrideNote(..), moduleNameOf}
 import backend.llvm_symbols as LlvmSymbols
+import frontend.exhaust.{ExhaustWarning(..)}
 
 -- location, and an edit anchored there would overwrite the wrong text; it gets
 -- a fix only when its span is exactly the misspelled name.  An error placed on
@@ -133,8 +134,8 @@ deriveErrToDiag : (String, Option Loc) -> Diag
 deriveErrToDiag (msg, loc) = mkDiag SevError RCannotDerive msg loc
 
 export
-guardWarnToDiag : (DiagCode, String, Option Loc) -> Diag
-guardWarnToDiag (code, msg, loc) =
+guardWarnToDiag : ExhaustWarning -> Diag
+guardWarnToDiag (ExhaustWarning code msg loc) =
   mkDiag SevWarning code (stripWarnPrefix msg) loc
 
 -- An interface method with the name of a prelude function, which can then not be
