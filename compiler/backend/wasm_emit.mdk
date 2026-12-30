@@ -8,9 +8,6 @@
 -- flat list of instructions that leaves its result on the stack.
 
 import backend.package_identity.{IdentityPlan(..)}
-import frontend.route.{
-  RouteMemo, noteRoute, routeAnswer, routeMemo, routeOnce, sharedRoutes
-}
 import backend.wasm_symbol_names as WN
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_repr.{
@@ -46,11 +43,10 @@ import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
   CHead(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..), CallMode(..),
-  MethodEvidence(..), ifaceWordOfKey, instanceWord, intNumKey, intNumTestName,
+  MethodEvidence(..), instanceWord, intNumKey, intNumTestName,
   isRuntimeBoundHead, siteSentinelName
 }
-import list.{chunks, drop, get, indexed, partition, range, replicate}
-import map.{values}
+import list.{chunks, drop, indexed, partition, range, replicate}
 import types.runtime_types.{RuntimeType(..)}
 import backend.extern_catalog.{
   RuntimeExternDomain, WasmFamily(..), isWasmExternFamily
@@ -70,8 +66,8 @@ import support.util.{
 import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
 import backend.emit_plan.{
-  EmitPlan(..), MethodSlot(..), SlotCallee(..), interfaceSlots,
-  planEntryMainIsFloat, planEntryMainIsUnit
+  EmitPlan(..), MethodSlot(..), interfaceSlots, planEntryMainIsFloat,
+  planEntryMainIsUnit
 }
 import backend.emit_support.{
   appParts, appSourceLoc, bindNameMap, bindingOrigin, forEachU, ftPrefix,
@@ -92,12 +88,12 @@ import backend.wasm_emit_lines.{
   syntheticLocalName, userFnW, userGlobalW, wrapperW
 }
 import backend.wasm_emit_impl_entries.{
-  ImplG(..), implEntrySymW, leadingDictsW, ownValuesW, staticEntryDictRoutesW
+  ImplG(..), implEntrySymW, staticEntryDictRoutesW
 }
 import backend.wasm_emit_params.{
-  WParam(..), allPlainParams, capLoadAt, closArgW, codeFuncLines, codeHeadW,
-  codeParamLoadsW, codeParamLocalsW, codeShapeW, selfClosureW, sourceParams,
-  synthParams, synthWParams, syntheticEnv, wParamDecl, wParamId, zipPats
+  WParam(..), allPlainParams, capLoadAt, codeHeadW, codeParamLoadsW,
+  codeParamLocalsW, codeShapeW, selfClosureW, sourceParams, synthParams,
+  synthWParams, syntheticEnv, wParamDecl, wParamId, zipPats
 }
 import backend.wasm_emit_state.{
   WGapMode(..), WasmEmit(..), emitDemandW, freshLamId, freshWasmEmit,
@@ -109,7 +105,7 @@ import backend.wasm_emit_or_arms.{
 import backend.wasm_emit_prog.{
   FnCtx(..), Prog(..), SelfLoopW(..), WDispCtx(..), WTrmcCtx(..),
   WasmProgramIndex(..), canonFn, cexprIsFloat, cexprStamp, collectValNames,
-  definedArityW, fnParamCountW, implForWSite, instanceFillsW, leafArm, makeProg,
+  definedArityW, fnParamCountW, implForWSite, leafArm, makeProg,
   methodValueArityW, progBinding, progEmit, progFnCtx, progFnMemberW,
   progForBinding, progImplGroups, progInFn, progIndex, progTrmcW, progUseClos,
   progValMemberW, progWithCensus, progWithDisp, progWithFnCtx, progWithOrBlocks,
@@ -120,20 +116,18 @@ import backend.wasm_emit_gaps.{
   ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, ptag, unprovidedExternW
 }
 import backend.wasm_emit_registry.{
-  declareClosuresW, defineFnW, globalW, noteFuncRef, refFuncW, registerW,
-  seedSymbolsW, symbolDefectsW, typeNameW
+  declareClosuresW, defineFnW, globalW, noteFuncRef, registerW, seedSymbolsW,
+  symbolDefectsW, typeNameW
 }
 import backend.wasm_emit_calls.{
   CallEndW(..), applyLocalW, applyPackedW, applyW, boxIntW, callFnAtW, callFnW,
   callOrJumpW, endValueW, rtCallW, selfLoopBodyW, unboxIntW
 }
 import backend.wasm_emit_constants.{
-  constantLinesW, hoistConstW, staticOpOk, wConstClos, wConstClosGlobalLines,
-  wConstDict
+  constantLinesW, hoistConstW, staticOpOk, wConstClos, wConstClosGlobalLines
 }
 import backend.wasm_emit_lifted.{
-  addLifted, addLiftedNamed, closNewW, defineClosureW, emitFnClosWrapper,
-  liftCodeW, liftOnceW, needsClosWrapper
+  addLifted, addLiftedNamed, closNewW, emitFnClosWrapper, needsClosWrapper
 }
 import backend.wasm_emit_ctors.{
   conHeadInfo, conHeadInfoUnsafe, ctorArity, ctorOrdinal, ctorStructName,
@@ -144,9 +138,9 @@ import backend.wasm_emit_ctors.{
 import backend.wasm_emit_types.{emitTypeSection}
 import backend.wasm_emit_locals.{
   cFieldExpr, clauseLocals, clauseParamNames, collectBindLocals,
-  collectExprLocals, dictLocalName, divrLocal, fileBoundW, installRawParamsW,
-  localDeclRef, localTargetW, maxIndexAt, mintLocalW, notIn, numericDeclsW,
-  projLocalName, rawScratchW, w7Local, w7LocalDecls
+  collectExprLocals, divrLocal, fileBoundW, installRawParamsW, localDeclRef,
+  localTargetW, maxIndexAt, mintLocalW, notIn, numericDeclsW, projLocalName,
+  rawScratchW, w7Local, w7LocalDecls
 }
 import backend.wasm_emit_literals.{
   emitDataSegs, emitLitI32, emitLitRef, floatLitOperands, strBytesW,
@@ -162,6 +156,10 @@ import backend.wasm_emit_prim.{
   intOpCanOverflow, intShiftCall, lowIntBitsW, normInt64, safeDivisorW,
   unboxI64W, unboxU64W, unboxedW, valueArithName, valueRelName, wasmBinOp32,
   wasmBinOp64, wasmFloatArith, wasmFloatCmp, wasmU64Op
+}
+import backend.wasm_emit_dicts.{
+  callSlotW, isDictRouteW, missesArity, routeWitnesses, slotArityW, slotFieldW,
+  slotIndexW
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -1715,12 +1713,6 @@ emitMethodRef prog _env _d name _ _ (RScalar _) _implRoutes _methRoutes _args _ 
       ("wasm W5: RScalar route for method '" ++ name ++ "' is out of slice")
     ++ endValueW end
 
--- a partial or an over application: its arguments do not fill a known arity
-missesArity : CallMode -> Bool
-missesArity (CallPartial _) = True
-missesArity (CallOver _) = True
-missesArity _ = False
-
 -- the RKey direct call itself, for a site supplying exactly the value arity.
 emitMethodRKeyCallRef : Prog ->
   Env ->
@@ -1810,344 +1802,6 @@ emitDictRoutedRef prog env d name iface dpar methRoutes args end =
       else
         missLP prog "wasm W5: dict param '\{dpar}' not in scope"
           ++ endValueW end
-
--- the index of [name]'s slot among [slots], and the slot
-slotIndexW : String -> Int -> List MethodSlot -> Option (Int, MethodSlot)
-slotIndexW _ _ [] = None
-slotIndexW name i (slot :: rest) =
-  if (slot : MethodSlot).method == name then
-    Some (i, slot)
-  else
-    slotIndexW name (i + 1) rest
-
--- the operand count of a call of [slot]
-slotArityW : MethodSlot -> Int
-slotArityW slot = 1 + slot.contextDicts + slot.valueArity
-
--- element [i] of the array in field [field] (of array type [arr]) of the $dict in
--- local [dpar]: a slot's function (field 2) or its closure (field 3)
-slotFieldW : String -> Int -> String -> Int -> List String
-slotFieldW dpar field arr i = [
-  "local.get $" ++ gname dpar,
-  "ref.cast (ref $dict)",
-  "struct.get $dict " ++ intToString field,
-  "i32.const " ++ intToString i,
-  "array.get " ++ arr,
-]
-
--- the call of the funcref on top of the stack as a slot of [arity] operands
-callSlotW : Prog -> Int -> CallEndW -> List String
-callSlotW prog arity end =
-  let t = typeNameW prog (WC.slotTypeName arity)
-  ["ref.cast (ref $\{t})"]
-    ++ (match end
-      CallValueW => ["call_ref $\{t}"]
-      CallTailW => ["return_call_ref $\{t}"])
-
--- The dictionaries of one site.  It builds each once: a closed one that occurs again
--- is a global every occurrence names, an open one a local the later occurrences read.
-data DictSite = DictSite {
-  -- the dictionaries the site holds more than once
-  dsShared : RouteMemo Unit,
-  -- each one's constant expression as a field of another, `None` for an open one
-  dsClosed : RouteMemo (Option String),
-  -- the local of each open one already built, and how many there are
-  dsLocals : RouteMemo String,
-  dsCount : Ref Int,
-}
-
--- The witnesses of the dictionaries [routes], in order: a concrete RKey
--- builds the instance's method table (`[hdr | supers ++ requires | slots]`, the
--- $dict type); a forwarded RDict/RDictFwd re-pushes the in-scope dict param.
-routeWitnesses : Prog -> Env -> List Route -> List String
-routeWitnesses prog env routes =
-  let site = DictSite {
-    dsShared = sharedRoutes routes,
-    dsClosed = routeMemo (),
-    dsLocals = routeMemo (),
-    dsCount = Ref 0,
-  }
-  flatMap (routeWitness prog env site) routes
-
-routeWitness : Prog -> Env -> DictSite -> Route -> List String
--- The array holds the dictionary's direct supers first, then its requires (the
--- LLVM cell's order), so a projection indexes the same field whichever instance
--- the dictionary is.
-routeWitness prog env site = witness
-  where
-    witness route = match routeAnswer site.dsLocals route
-      Some local => ["local.get $" ++ gname local]
-      None => go route
-    go (route@(RKey _ tag reqs sups)) = match closedInitW prog site route
-      Some initBody => wConstDict prog initBody
-      None =>
-        let fieldWitnesses = flatMap witness (sups ++ reqs)
-        ["i32.const " ++ intToString (dictTag tag)]
-          ++ fieldWitnesses
-          ++ [
-            "array.new_fixed $dictarr "
-              ++ intToString (listLen sups + listLen reqs),
-          ]
-          ++ slotArraysW prog tag
-          ++ ["struct.new $dict"]
-          ++ keptDictW site route
-    -- a super projected out of a dictionary: a dictionary with supers is always a table
-    go (RProj r path) = witness r ++ flatMap superFieldW path
-    go (RDict dpar) =
-      if envHas dpar env then
-        ["local.get $" ++ gname dpar]
-      else
-        missLP prog ("wasm W5: forwarded dict '" ++ dpar ++ "' not in scope")
-    go (RDictFwd dpar) =
-      if envHas dpar env then
-        ["local.get $" ++ gname dpar]
-      else
-        missLP prog ("wasm W5: forwarded dict '" ++ dpar ++ "' not in scope")
-    -- RNone as a witness is the dictionary for an unconstrained type variable under a
-    -- `requires` (the element of `None : Option a`, the error of `Ok 1 : Result e Int`).
-    -- There is no value of that type for a method to take, so no value-position
-    -- dispatch goes through it: the constructor-only and Display/Eq/Ord shapes never
-    -- call it.  It is the no-op i31 (dict tag 0), mirroring llvm_emit's
-    -- `dictWordOfRoute _ _ RNone = "0"`.
-    go RNone = ["i32.const 0", "ref.i31"]
-    go (RScalar _) = ["i32.const 0", "ref.i31"]
-
--- Keep the open dictionary on the stack for [route]'s later occurrences, if any.
-keptDictW : DictSite -> Route -> List String
-keptDictW site route = match routeAnswer site.dsShared route
-  Some () =>
-    let local = dictLocalName !site.dsCount
-    site.dsCount := !site.dsCount + 1
-    noteRoute site.dsLocals route local
-    ["local.tee $" ++ gname local]
-  None => []
-
-superFieldW : Int -> List String
-superFieldW i = [
-  "ref.cast (ref $dict)",
-  "struct.get $dict 1",
-  "i32.const " ++ intToString i,
-  "array.get $dictarr",
-  "ref.as_non_null",
-]
-
--- ── method tables ─────────────────────────────────────────────────────────────
--- A dictionary is a method table (`EmitPlan.methodTables`): its $dictarr holds the
--- supers then the `requires` dictionaries, and its $slotarr holds, per slot of the
--- interface in declaration order, a function of `1 + contextDicts + valueArity`
--- operands called as `(dict, mw.., args..)`.  The function is a per-(instance,
--- method) wrapper that reads the instance's `requires` out of the dictionary and
--- calls the impl's define.  The fourth field holds, per slot, a `$clos` taking
--- `1 + contextDicts + own` operands, own being the number of values the impl's
--- define takes: a site whose argument count is not the declared one applies it,
--- so the impl runs at its own count of values, as llvm_emit's slot closure does.
-
--- The `$slotarr` and the closure `$dictarr` of instance [key], built at run time.
-slotArraysW : Prog -> String -> List String
-slotArraysW prog key =
-  let fills = instanceFillsW prog key
-  let functions = flatMap (slotFunctionW prog key) fills
-  let closures = flatMap (slotClosureW prog key) fills
-  functions
-    ++ ["array.new_fixed $slotarr " ++ intToString (listLen functions)]
-    ++ closures
-    ++ ["array.new_fixed $dictarr " ++ intToString (listLen closures)]
-
--- The constant expression of a dictionary built from known instances only: a
--- concrete route, its supers and `requires` likewise, and the null word of an
--- unconstrained witness.
-closedInitW : Prog -> DictSite -> Route -> Option String
-closedInitW prog site (RKey _ tag reqs sups) = do
-  fields <- allSomeW (map (closedFieldW prog site) (sups ++ reqs))
-  let fills = instanceFillsW prog tag
-  let functions = flatMap (slotFunctionW prog tag) fills
-  let closures = flatMap (slotClosureW prog tag) fills
-  let tag32 = intToString (dictTag tag)
-  let slotText = constArrayW "$slotarr" (map foldedW functions)
-  let closureText = constArrayW "$dictarr" (map foldedW closures)
-  Some
-    "(struct.new $dict (i32.const \{tag32}) \{constArrayW "$dictarr" fields} \{slotText} \{closureText})"
-closedInitW _ _ RNone = Some "(ref.i31 (i32.const 0))"
-closedInitW _ _ (RScalar _) = Some "(ref.i31 (i32.const 0))"
-closedInitW _ _ (RDict _ | RDictFwd _ | RProj _ _) = None
-
--- The same as a field of another's: one the site holds again is named by its global.
-closedFieldW : Prog -> DictSite -> Route -> Option String
-closedFieldW prog site = routeOnce site.dsClosed (route =>
-  map
-    (initBody =>
-      if isSome (routeAnswer site.dsShared route) then
-        joinWith "" (map foldedW (wConstDict prog initBody))
-      else
-        initBody)
-    (closedInitW prog site route))
-
--- the constant array of type [ty] holding [elements], each a folded expression
-constArrayW : String -> List String -> String
-constArrayW ty elements =
-  let elementText = joinWith "" (map (" " ++ _) elements)
-  "(array.new_fixed \{ty} \{intToString (listLen elements)}\{elementText})"
-
--- the instruction [i] as a folded expression
-foldedW : String -> String
-foldedW i = "(" ++ i ++ ")"
-
-allSomeW : List (Option a) -> Option (List a)
-allSomeW [] = Some []
-allSomeW (None :: _) = None
-allSomeW ((Some x) :: rest) = map (x :: _) (allSomeW rest)
-
--- The `ref.func` of the function in [slot] of instance [key].  No group fills a
--- slot of a method no reachable body names (the reach filter dropped every impl
--- of it), so no site loads that slot and it holds a trap.
-slotFunctionW : Prog -> String -> (MethodSlot, List SlotCallee) -> List String
-slotFunctionW prog _ (slot, []) =
-  let name = "$" ++ WN.wasmName (WN.WGenerated WN.WSlot "" (slotArityW slot))
-  liftSlotW prog name slot (() => slotFuncLines slot name ["unreachable"])
-slotFunctionW prog key (slot, [callee]) =
-  let name =
-    "$" ++ WN.wasmName (WN.WGenerated WN.WSlot "\{key}.\{slot.method}" 0)
-  match get callee.group (progImplGroups prog)
-    Some g => liftSlotW prog name slot (() =>
-      slotFuncLines
-        slot
-        name
-        (slotBodyW
-          prog
-          (ifaceWordOfKey key)
-          slot
-          callee
-          g
-          (slotOperandW slot)
-          slot.valueArity))
-    None => missLP prog "wasm: invalid impl group ordinal"
-slotFunctionW prog key (slot, _) = slotCalleesGapW prog key slot
-
--- The global holding the closure of [slot] of instance [key]: it takes the
--- dictionary, the method-level dictionaries and as many values as the impl's
--- define takes.  An empty slot's closure traps, as its function does.
-slotClosureW : Prog -> String -> (MethodSlot, List SlotCallee) -> List String
-slotClosureW prog _ (slot, []) =
-  let arity = slotArityW slot
-  let name = "$" ++ WN.wasmName (WN.WGenerated WN.WSlotClosure "" arity)
-  liftCodeW prog name arity (() => codeFuncLines name arity ["unreachable"])
-  wConstClos prog name arity
-slotClosureW prog key (slot, [callee]) =
-  let name =
-    "$" ++ WN.wasmName (WN.WGenerated WN.WSlotClosure "\{key}.\{slot.method}" 0)
-  match get callee.group (progImplGroups prog)
-    Some g =>
-      let own = ownValuesW slot callee g
-      let arity = 1 + slot.contextDicts + own
-      let operand = closArgW arity
-      liftCodeW prog name arity (() =>
-        codeFuncLines
-          name
-          arity
-          (slotBodyW prog (ifaceWordOfKey key) slot callee g operand own))
-      wConstClos prog name arity
-    None => missLP prog "wasm: invalid impl group ordinal"
-slotClosureW prog key (slot, _) = slotCalleesGapW prog key slot
-
-slotCalleesGapW : Prog -> String -> MethodSlot -> List String
-slotCalleesGapW prog key slot =
-  missLP
-    prog
-    "wasm: slot '\{slot.method}' of instance '\{key}' has more than one callee"
-
--- Lift the function [name] of [slot]'s type once, and push a reference to it.
-liftSlotW : Prog -> String -> MethodSlot -> (Unit -> List String) -> List String
-liftSlotW prog name slot lines =
-  liftOnceW
-    prog
-    name
-    (FuncOfType
-      (typeNameW prog (WC.slotTypeName (slotArityW slot)))
-      (slotArityW slot))
-    lines
-  [refFuncW prog name]
-
--- the slot function [name] of [slot]'s type with [body]
-slotFuncLines : MethodSlot -> String -> List String -> List String
-slotFuncLines slot name body =
-  [
-      "  (func \{name} (type $\{WC.slotTypeName (slotArityW slot)}) \{slotParamsW slot} (result (ref eq))",
-    ]
-    ++ indent body
-    ++ ["  )"]
-
--- the parameters of a slot function: the dictionary, the method-level
--- dictionaries, the values
-slotParamsW : MethodSlot -> String
-slotParamsW slot =
-  let methodDicts =
-    joinWith
-      ""
-      (map
-        (i => " (param $sm\{intToString i} (ref eq))")
-        (range 0 slot.contextDicts))
-  let values =
-    joinWith
-      ""
-      (map
-        (i => " (param $sa\{intToString i} (ref eq))")
-        (range 0 slot.valueArity))
-  "(param $sd (ref eq))\{methodDicts}\{values}"
-
--- operand [i] of a slot function of [slot]: the dictionary, then the
--- method-level dictionaries, then the values
-slotOperandW : MethodSlot -> Int -> List String
-slotOperandW slot i =
-  if i == 0 then
-    ["local.get $sd"]
-  else if i <= slot.contextDicts then
-    ["local.get $sm\{intToString (i - 1)}"]
-  else
-    ["local.get $sa\{intToString (i - 1 - slot.contextDicts)}"]
-
--- The body applying impl group [g]'s define, of interface [iface], to what
--- [operand] reads: operand 0 is the dictionary, then come the method-level
--- dictionaries, then [values] values.  A define taking fewer values (an eta-short
--- clause) runs on its own values at once and its result is applied to the rest,
--- so its effects keep their order; a define taking more is applied through
--- `$__mdk_apply`, which makes the residual PAP.
-slotBodyW : Prog ->
-  String ->
-  MethodSlot ->
-  SlotCallee ->
-  ImplG ->
-  (Int -> List String) ->
-  Int ->
-  List String
-slotBodyW prog iface slot callee (g@(ImplG _method _ _ total _ fnName)) operand values =
-  let ctx = slot.contextDicts
-  let supers = optionOr 0 (omLookup iface (progIndex prog).superCounts)
-  let dicts = leadingDictsW slot callee g
-  let own = total - dicts
-  let dictLoads =
-    flatMap operand (range 1 (ctx + 1))
-      ++ (if callee.inherited then
-        operand 0
-      else
-        flatMap
-          (i => operand 0 ++ superFieldW (supers + i))
-          (range 0 (dicts - ctx)))
-  let value = i => operand (1 + ctx + i)
-  if own == values then
-    dictLoads
-      ++ flatMap value (range 0 values)
-      ++ [callFnW prog CallTailW fnName (dicts + values)]
-  else if own >= 0 && own < values then
-    dictLoads
-      ++ flatMap value (range 0 own)
-      ++ [callFnW prog CallValueW fnName (dicts + own)]
-      ++ flatMap value (range own values)
-      ++ applyW prog CallTailW (values - own)
-  else
-    defineClosureW prog fnName total
-      ++ dictLoads
-      ++ flatMap value (range 0 values)
-      ++ applyW prog CallTailW (dicts + values)
 
 -- a constrained-function occurrence applied to `args`: prepend the materialized
 -- dict witnesses (one per `=>` constraint, in route order) to the args, then call
@@ -2280,13 +1934,6 @@ emitMethodValueRef prog env d name iface siteArity route implRoutes methRoutes =
     let ps = map (n => PVar n (Loc "" 0 0 0 0) noBinderId) names
     let body = stampedAppW prog node (map (n => CVar n AGlobal) names)
     emitClosure prog env d ps body
-
--- a route whose dictionary is a run-time value
-isDictRouteW : Route -> Bool
-isDictRouteW (RDict _) = True
-isDictRouteW (RDictFwd _) = True
-isDictRouteW (RProj _ _) = True
-isDictRouteW _ = False
 
 -- CDict value: value arity v = the define's parameters − route count.  A nullary
 -- value arity (the constrained fn takes no value args) degenerates to the saturated
