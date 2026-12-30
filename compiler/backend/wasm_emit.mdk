@@ -13,31 +13,28 @@ import frontend.route.{
   sharedRoutes
 }
 import ir.constructor_facts.{
-  ConstructorFacts, declaredCtorArity, declaredCtorOrdinal, declaredCtorOwner,
-  declaredRuntimeType
+  declaredCtorArity, declaredCtorOrdinal, declaredCtorOwner, declaredRuntimeType
 }
 import frontend.runtime_constructors.{
   RuntimeCtorId(..), RuntimeOwner(..), namedRuntimeCtor, runtimeCtorFact,
   runtimeCtorName, runtimeOwnerWord, runtimeRoster
 }
 import backend.wasm_symbol_names as WN
-import support.symbol_encoding.{encodePair}
 import support.diag_codes.{DiagCode(..)}
 import backend.wasm_repr.{
   LocalSlot(..), WasmRepr(..), WasmValue(..), physicalType, slotIndex,
   valueLines, valueRepr
 }
 import backend.wasm_demand.{
-  Env, JsImport(..), WasmDemandPlan, WasmTypeContext, appHead,
-  ctorFloatFieldIndex, envBindUnstamped, envEmpty, envHas, envRestrict,
-  exprHasFallthrough, hasWasmHelper, isCmpOp, isValBind, paramEnvOver,
-  selectWasmBin, wasmTypeContext
+  Env, JsImport(..), WasmDemandPlan, appHead, ctorFloatFieldIndex,
+  envBindUnstamped, envEmpty, envHas, envRestrict, exprHasFallthrough,
+  hasWasmHelper, isCmpOp, isValBind, paramEnvOver, selectWasmBin
 }
 import backend.wasm_demand as WD
 import backend.wasm_closures as WC
 import backend.trmc_analysis.{
-  DispGroup(..), SelfRef(..), TrmcVerdicts, armBody, clauseArityOf,
-  clauseBodyOf, consTailArgs, ctorTailIsCons, ctorTailLeadFields, ctorTailName,
+  DispGroup(..), SelfRef(..), armBody, clauseArityOf, clauseBodyOf,
+  consTailArgs, ctorTailIsCons, ctorTailLeadFields, ctorTailName,
   ctorTailSelfIdx, dispCallee, dispEntriesOf, dispGroupOf, dispIsBaseLeaf,
   dispMembersOf, dispRootOf, dispSaturates, dispSpineParts, dropFirstN,
   flattenApp, freeVars, freeVarsClauses, isCtorTail, isSelfSatApp, isTrmcFn,
@@ -57,12 +54,12 @@ import frontend.ast.{
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
-  CHead(..), CImplEntry(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..),
-  CallMode(..), CallSite(..), FailSite(..), MethodEvidence(..), i31Bound,
-  ifaceWordOfKey, instanceWord, intNumKey, intNumTestName, isRuntimeBoundHead,
-  noDeclFacts, receiverEvidence, runtimeBoundKind, siteSentinelName
+  CHead(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..), CallMode(..),
+  FailSite(..), MethodEvidence(..), i31Bound, ifaceWordOfKey, instanceWord,
+  intNumKey, intNumTestName, isRuntimeBoundHead, receiverEvidence,
+  runtimeBoundKind, siteSentinelName
 }
-import list.{chunks, drop, get, indexed, partition, range, replicate, zip}
+import list.{chunks, drop, get, indexed, partition, range, replicate}
 import map.{values}
 import types.runtime_types.{RuntimeType(..), binderOrdinal}
 import backend.extern_catalog.{
@@ -81,18 +78,16 @@ import support.util.{
   listLen, lookupAssoc, maxI, minI, reverseL, setRefName, startsWith,
   u64HalvesHex
 }
-import ir.core_ir_lower.{
-  ArityEnv, callModeFor, definedArityOf, isPartialMode, programArities
-}
+import ir.core_ir_lower.{callModeFor}
 import types.private_mangle.{dictTag}
 import backend.emit_plan.{
-  EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..),
-  interfaceSlots, planEntryMainIsFloat, planEntryMainIsUnit
+  EmitPlan(..), MethodSlot(..), SlotCallee(..), interfaceSlots,
+  planEntryMainIsFloat, planEntryMainIsUnit
 }
 import backend.emit_support.{
   appParts, appSourceLoc, bindNameMap, bindingOrigin, forEachU, ftPrefix,
-  implEntryDeclaredArity, isExactCall, isFallthroughSentinel, isTailCall,
-  labelFallthrough, moduleInitBinds, rngBound, siteLiteralLoc
+  isExactCall, isFallthroughSentinel, isTailCall, labelFallthrough,
+  moduleInitBinds, rngBound, siteLiteralLoc
 }
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
@@ -115,9 +110,7 @@ import backend.wasm_emit_lines.{
   syntheticLocalName, userFnW, userGlobalW, wrapperW
 }
 import backend.wasm_emit_impl_entries.{
-  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implEntrySymW, implSiteKeyW,
-  leadingDictsW, narrowByIfaceW, orEmptyEntriesW, ownValuesW,
-  resolveImplGroupsW, staticEntryDictRoutesW
+  ImplG(..), implEntrySymW, leadingDictsW, ownValuesW, staticEntryDictRoutesW
 }
 import backend.wasm_emit_params.{
   WParam(..), allPlainParams, capLoadAt, closArgW, closWrapperLines,
@@ -132,24 +125,19 @@ import backend.wasm_emit_state.{
 import backend.wasm_emit_or_arms.{
   OrArm(..), orArms, orBlockExit, orBodyEnv, withOrBodies
 }
+import backend.wasm_emit_prog.{
+  FnCtx(..), Prog(..), SelfLoopW(..), WDispCtx(..), WTrmcCtx(..),
+  WasmProgramIndex(..), canonFn, cexprIsFloat, cexprStamp, collectValNames,
+  definedArityW, fnParamCountW, implForWSite, instanceFillsW, leafArm, makeProg,
+  methodValueArityW, progBinding, progEmit, progFnCtx, progFnMemberW,
+  progForBinding, progImplGroups, progInFn, progIndex, progTrmcW, progUseClos,
+  progValMemberW, progWithCensus, progWithDisp, progWithFnCtx, progWithOrBlocks,
+  progWithOrigin, progWithSelfLoop, progWithTrmc, rawProgramW, returnStamp,
+  stampedAppW, userFnBinds, varStamp
+}
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
 data WTy = WInt | WBool | WUnit | WStr | WRef | WChar | WFloat
-
--- Destination-passing TMC context. It is owned by a fresh WasmEmit so nested
--- and independent emission routes cannot leak loop-local authority.
-data WTrmcCtx =
-  | WTrmcOff
-  | WTrmcOn SelfRef Int (List String) (List (String, Int)) Bool String String
-
--- the active dispatch-group context during a group member's body emit.  `WDispOn root
--- loopLbl rootArity members entries` ⇒ redirect SPINE cons leaves (a peeled cons chain
--- bottoming in a saturated call to a group member) to the dest-passing emit +
--- `return_call` (the inner function of the root or an entry, the member fn itself
--- otherwise), and base leaves to the dest-close.  WDispOff ⇒ ordinary emit.  Owned by
--- a fresh WasmEmit (peer of WTrmcCtx) so one emission's group authority cannot reach
--- another.
-data WDispCtx = WDispOff | WDispOn String String Int (List String) (List String)
 
 -- Declaration-derived facts are indexed once for each emission.
 
@@ -177,156 +165,6 @@ inputCtorFloatFieldsW (WasmEmitInputData fields _ _) = fields
 inputManifestRequirementW : WasmEmitInput -> ManifestRequirement
 inputManifestRequirementW (WasmEmitInputData _ _ requirement) = requirement
 
--- ── the program being emitted ────────────────────────────────────────────────
--- The lookup tables of the program, each built once for the emission.
-data WasmProgramIndex = WasmProgramIndex {
-  fnNames : OrdMap Unit,
-  valNames : OrdMap Unit,
-  -- the defined arity of every top-level binding, constructor and impl entry
-  -- (`core_ir_lower.programArities`)
-  arities : ArityEnv,
-  implBuckets : OrdMap (List CImplEntry),
-  -- the super count of each interface word (`DeclFacts.factSupers`); a word
-  -- absent from it has no supers
-  superCounts : OrdMap Int,
-  -- the plan's method tables: each interface's slots and each instance's fills
-  methodTables : MethodTables,
-  -- the plan's self-recursive TRMC verdict (`EmitPlan.trmc`)
-  trmc : TrmcVerdicts,
-  -- the functions used as values, which need a closure wrapper
-  fnValues : OrdMap Unit,
-  ctor : ConstructorFacts,
-  typeContext : WasmTypeContext,
-}
-
-data Prog = Prog {
-  index : WasmProgramIndex,
-  -- the user's types, in declaration order
-  typeNames : List String,
-  -- whether the module makes or applies closures
-  useClos : Bool,
-  implGroups : List ImplG,
-  emit : WasmEmit,
-  fn : FnCtx,
-}
-
--- What is true of the ONE function whose body is being emitted: the TMC loop
--- or dispatch-group context its tail leaves redirect to, its first-clause site
--- (packed by `sitePackedW`, 0 for none), and the binding name its gap messages
--- cite.  It is a value of the `Prog` the body is emitted with, never a cell: a
--- function that needs a different context emits its body with a derived `Prog`
--- (`progInFn`, `progForBinding`, `progWithTrmc`, `progWithDisp`), so there is no
--- state to restore, and a lifted lambda or let-group member starts without its
--- encloser's TMC loop, dispatch group or clause site however it was reached.  A
--- lifted lambda keeps citing its encloser's binding name, and its gaps count
--- against its encloser's census binding.  `localSlots`, `localTypes`, `nextLocal`
--- and `w7Used` accumulate over that one body, so each function's `Prog` starts
--- them empty.
-data FnCtx = FnCtx {
-  trmc : WTrmcCtx,
-  disp : WDispCtx,
-  site : Int,
-  binding : String,
-  origin : SymbolOrigin,
-  localSlots : Ref (OrdMap LocalSlot),
-  localTypes : Ref (List WasmRepr),
-  nextLocal : Ref Int,
-  -- the W7 scratch locals (`__rli2`, ...) the body references, each name mapped to
-  -- its depth suffix; see `w7Local`
-  w7Used : Ref (OrdMap Int),
-  -- the binding the gap census attributes an event to (`fn f`, `impl m@T`, `val v`)
-  censusBinding : String,
-  -- arms whose body an or-pattern candidate shares, by index
-  orBlocks : OrdMap OrArm,
-  selfLoop : Option SelfLoopW,
-}
-
--- The function being emitted, when a call of itself in tail position is a jump to the
--- start of its body.
-data SelfLoopW = SelfLoopW {
-  symbol : String,
-  -- the locals of its parameters, in order
-  params : List String,
-  -- whether a call supplies the closure under the parameters
-  takesClosure : Bool,
-  -- whether such a call was emitted, so the body needs its loop
-  jumped : Ref Bool,
-}
-
-freshFnCtx : Unit -> FnCtx
-freshFnCtx () = FnCtx {
-  trmc = WTrmcOff,
-  disp = WDispOff,
-  site = 0,
-  binding = "?",
-  origin = SymbolOrigin "?" "" 0 0,
-  localSlots = Ref omEmpty,
-  localTypes = Ref [],
-  nextLocal = Ref 0,
-  w7Used = Ref omEmpty,
-  censusBinding = "?",
-  orBlocks = omEmpty,
-  selfLoop = None,
-}
-
-progUseClos : Prog -> Bool
-progUseClos prog = prog.useClos
-
-progIndex : Prog -> WasmProgramIndex
-progIndex prog = prog.index
-
-progEmit : Prog -> WasmEmit
-progEmit prog = prog.emit
-
-progFnCtx : Prog -> FnCtx
-progFnCtx prog = prog.fn
-
--- [prog] for emitting the body of another function: no TMC loop, no dispatch
--- group, no clause site; the binding name is inherited.
-progInFn : Prog -> Prog
-progInFn prog = progWithFnCtx prog { freshFnCtx () |
-  binding = (progFnCtx prog).binding,
-  origin = (progFnCtx prog).origin,
-  censusBinding = (progFnCtx prog).censusBinding,
-}
-
--- [progInFn prog] for the binding [name] at [loc], whose first clause is at [site].
-progForBinding : String -> Loc -> Int -> Prog -> Prog
-progForBinding name loc site prog = progWithFnCtx prog { freshFnCtx () |
-  site = site,
-  binding = name,
-  origin = bindingOrigin name loc,
-  censusBinding = (progFnCtx prog).censusBinding,
-}
-
--- [prog] with its physical definitions and uses attributed to [label], for a
--- body that has no source binding of its own (an impl method, `main`, a value).
-progWithOrigin : String -> Prog -> Prog
-progWithOrigin label prog =
-  progWithFnCtx prog { progFnCtx prog | origin = SymbolOrigin label "" 0 0 }
-
--- [prog] with its gap census events attributed to [name].
-progWithCensus : String -> Prog -> Prog
-progWithCensus name prog =
-  progWithFnCtx prog { progFnCtx prog | censusBinding = name }
-
--- The binding name the body being emitted with [prog] cites in a gap message.
-progBinding : Prog -> String
-progBinding prog = (progFnCtx prog).binding
-
--- [prog] for the body of the function [symbol], whose parameters are in [params].
-progWithSelfLoop : String -> List WParam -> Bool -> Prog -> Prog
-progWithSelfLoop symbol params takesClosure prog = progWithFnCtx
-  prog
-  { progFnCtx prog |
-    selfLoop = Some SelfLoopW {
-      symbol = symbol,
-      params = map wParamId params,
-      takesClosure = takesClosure,
-      jumped = Ref False,
-    },
-  }
-
 -- the body [lines] of the function [prog] emits, in the loop its self calls jump to
 selfLoopBodyW : Prog -> List String -> List String
 selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
@@ -335,22 +173,6 @@ selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
       ++ indent lines
       ++ ["end", "unreachable"]
   _ => lines
-
--- [prog] with [ctx] as the Stage-1 TMC loop context of the body about to be emitted.
-progWithTrmc : WTrmcCtx -> Prog -> Prog
-progWithTrmc ctx prog =
-  progWithFnCtx prog { progFnCtx prog | trmc = ctx, selfLoop = None }
-
--- [prog] with [ctx] as the dispatch-group context of the body about to be emitted.
-progWithDisp : WDispCtx -> Prog -> Prog
-progWithDisp ctx prog =
-  progWithFnCtx prog { progFnCtx prog | disp = ctx, selfLoop = None }
-
-progWithFnCtx : Prog -> FnCtx -> Prog
-progWithFnCtx prog fn = { prog | fn = fn }
-
-progTrmcW : Prog -> TrmcVerdicts
-progTrmcW prog = (progIndex prog).trmc
 
 -- #2076: the wasm peer of `llvm_emit.mdk`'s `ffiSigOf`/`isFfiExtern` — the host
 -- bindings of `name` when it is a USER-declared FFI extern.  Built from
@@ -504,81 +326,6 @@ jsffiWrapperW prog imp =
       charTrap
       copyTrap)
   name
-
-progFnMemberW : Prog -> String -> Bool
-progFnMemberW prog n = omHasKey n (progIndex prog).fnNames
-
-progValMemberW : Prog -> String -> Bool
-progValMemberW prog x = omHasKey x (progIndex prog).valNames
-
--- The program [cp] planned by [plan], for the emission [emit].
-makeProg : WasmEmit -> EmitPlan -> CProgram -> Prog
-makeProg emit plan (cp@(CProgram _ _ _ impls _ _)) = Prog {
-  index = makeWasmProgramIndex plan cp,
-  typeNames = plan.constructorFacts.typeOrder,
-  useClos = (physicalPlanW plan).useClos,
-  implGroups = resolveImplGroupsW impls plan.implGroups,
-  emit = emit,
-  fn = freshFnCtx (),
-}
-
-makeWasmProgramIndex : EmitPlan -> CProgram -> WasmProgramIndex
-makeWasmProgramIndex plan (cp@(CProgram groups _ _ impls _ facts)) =
-  let (CProgram _ ctorArs ctorTypes _ mctx _) = cp
-  WasmProgramIndex {
-    fnNames = omFromNames (collectFnNames groups) omEmpty,
-    valNames = omFromNames (collectValNames groups) omEmpty,
-    arities =
-      programArities (CProgram groups ctorArs ctorTypes impls mctx noDeclFacts),
-    implBuckets = groupImplsBySiteW impls,
-    superCounts = omFromPairs facts.factSupers omEmpty,
-    methodTables = plan.methodTables,
-    trmc = plan.trmc,
-    fnValues = (physicalPlanW plan).fnValues,
-    ctor = plan.constructorFacts,
-    typeContext = wasmTypeContext plan.wasmInputs.ctorFloatFields cp,
-  }
-
--- The impl entries of [method] in the instance [tag], in original order.
-siteEntriesW : Prog -> String -> String -> List CImplEntry
-siteEntriesW prog method tag =
-  let bucket = implSiteKeyW method tag
-  orEmptyEntriesW (omLookup bucket (progIndex prog).implBuckets)
-
--- The defined arity of a callee reached outside an application (a value-position
--- occurrence, a dispatch-group member), read from the program as
--- `core_ir_lower.stampCallModes` reads it for an application.
-definedArityW : Prog -> CExpr -> Option Int
-definedArityW prog hd = definedArityOf (progIndex prog).arities omEmpty hd
-
--- a top-level function's parameter count, or -1 when [n] names no function (the
--- contract the shared dispatch-group detection takes)
-fnParamCountW : Prog -> String -> Int
-fnParamCountW prog n =
-  if progFnMemberW prog n then
-    optionOr (-1) (definedArityW prog (CVar n AGlobal))
-  else
-    -1
-
--- W9: canonicalize a referenced fn name against the defined-fn set, mirroring DCE's
--- canonRef + the LLVM emitter's canonFnName.  Mangling renames prelude defs to
--- `core__<name>` AND rewrites the uses it can see; under the old mangle-first order it
--- ran before the passes that SYNTHESIZE bare prelude references (notably string-interp
--- `\{e}` → `debug`/`debugStringLit` and the list-item display helper, and `/=` → `not`), so such a
--- bare ref did not match its `core__`-mangled def by string equality.  The repair: if
--- the bare name isn't a defined fn but its `core__` form is, use the mangled name.
--- Since #2809 the emit drivers elaborate FIRST and mangle after, so those synthesized
--- references are renamed too.  Accommodation 12 of the census in
--- `compiler/TYPECHECK-TARGET-ARCHITECTURE.md` SA-10a item 20, and it retires with it —
--- each of the four mirrored copies on its own measurement.
-canonFn : Prog -> String -> String
-canonFn prog n =
-  if progFnMemberW prog n then
-    n
-  else if progFnMemberW prog (encodePair "core" n) then
-    encodePair "core" n
-  else
-    n
 
 -- An event of the gap log: what the census binding of [prog] could not be lowered
 -- for.
@@ -1372,9 +1119,6 @@ emitLitI32 prog (LI64 _ _) =
     prog
     "I64 literal (a boxed $i64 cell) needs ref-mode"
     (WasmValue WInt63 [])
-
-rawProgramW : Prog -> Bool
-rawProgramW prog = not (emitDemandW (progEmit prog)).useRef
 
 programReprW : Prog -> WasmRepr
 programReprW prog = if rawProgramW prog then WInt63 else WBoxEq
@@ -3194,17 +2938,6 @@ slotArraysW prog key =
     ++ closures
     ++ ["array.new_fixed $dictarr " ++ intToString (listLen closures)]
 
--- Each slot of instance [key] with its callees.  An instance the plan has no
--- groups for had every impl dropped by the reach filter, so none of its slots
--- has a callee.
-instanceFillsW : Prog -> String -> List (MethodSlot, List SlotCallee)
-instanceFillsW prog key =
-  let tables = (progIndex prog).methodTables
-  let slots = interfaceSlots tables (ifaceWordOfKey key)
-  match omLookup key tables.instances
-    Some table => zip slots table.fills
-    None => map (slot => (slot, [])) slots
-
 -- The constant expression of a dictionary built from known instances only: a
 -- concrete route, its supers and `requires` likewise, and the null word of an
 -- unconstrained witness.
@@ -3553,16 +3286,6 @@ isDictRouteW (RDictFwd _) = True
 isDictRouteW (RProj _ _) = True
 isDictRouteW _ = False
 
--- the method's USER arity for an eta-value closure: the occurrence's defined arity
--- (an RKey route the selected entry's parameters).  A route with no static arity (a runtime
--- dictionary) exposes the occurrence's declared arity.
-methodValueArityW : Prog -> CExpr -> Int
-methodValueArityW prog (node@(CMethod _ (MethodEvidence _ siteArity _ _ _))) =
-  match definedArityW prog node
-    Some n => maxI 0 n
-    None => siteArity
-methodValueArityW _ _ = 0
-
 -- CDict value: value arity v = the define's parameters − route count.  A nullary
 -- value arity (the constrained fn takes no value args) degenerates to the saturated
 -- dict call.
@@ -3588,14 +3311,6 @@ emitDictValueRef prog env d name routes =
 etaValNames : Int -> List String
 etaValNames n = map (i => "$hov" ++ intToString i) (range 0 n)
 
--- [hd] applied to [args], stamped with the mode `core_ir_lower.stampCallModes` would
--- give it: the application an eta-value closure's body makes.  It is that body's
--- tail call, so it is flagged as one unless it is a partial application.
-stampedAppW : Prog -> CExpr -> List CExpr -> CExpr
-stampedAppW prog hd args =
-  let mode = callModeFor (definedArityW prog hd) (listLen args)
-  CApp hd args (CallSite mode (not (isPartialMode mode)) noDeclLoc)
-
 -- ── §W5 impl-function emission ───────────────────────────────────────────────
 -- Coalesce the CImplEntry list (one entry per clause) by (method, symTag) into
 -- per-impl clause groups, then emit each as a wasm function $mdk_impl_<tag>_<m>
@@ -3603,9 +3318,6 @@ stampedAppW prog hd args =
 -- impls (`eq Red Red = …; eq _ _ = …`) coalesce into a fall-through chain.
 emitImplFns : Prog -> List String
 emitImplFns prog = flatMap (emitImplGroup prog) (progImplGroups prog)
-
-progImplGroups : Prog -> List ImplG
-progImplGroups prog = prog.implGroups
 
 emitImplGroup : Prog -> ImplG -> List String
 emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
@@ -3648,27 +3360,6 @@ emitClausesImpl : Prog ->
   List String
 emitClausesImpl prog fnName params arity clauses =
   emitClausesRef prog fnName params arity clauses
-
--- the entry of the occurrence's interface [iface] for (method, tag) at the site's
--- arity (mirror of llvm_emit's implForSite): a supplied method, or an inherited
--- default's per-instance body.
-implForWSite : Prog -> String -> String -> String -> Int -> Option CImplEntry
-implForWSite prog method iface tag siteArity =
-  findByKeyArityW
-    tag
-    siteArity
-    (narrowByIfaceW iface (siteEntriesW prog method tag))
-
-findByKeyArityW : String -> Int -> List CImplEntry -> Option CImplEntry
-findByKeyArityW tag siteArity xs0 = go xs0
-  where
-    go [] = None
-    go (entry :: rest) =
-      if implEntryAnswersW tag entry
-        && implEntryDeclaredArity entry == siteArity then
-        Some entry
-      else
-        go rest
 
 -- `hashName` (djb2, seed 5381) and `dictTag` (its 30-bit mask, the i32 dictionary
 -- header) live in `types.private_mangle`, shared with the LLVM emitter.  The header
@@ -4690,21 +4381,8 @@ envBind = WD.envBind
 paramEnv : List Pat -> Env
 paramEnv = WD.paramEnv
 
-varStamp : Prog -> Env -> String -> RuntimeType
-varStamp prog = WD.varStamp (progIndex prog).typeContext
-
-returnStamp : Prog -> Env -> String -> RuntimeType
-returnStamp prog = WD.returnStamp (progIndex prog).typeContext
-
-cexprStamp : Prog -> Env -> CExpr -> RuntimeType
-cexprStamp prog = WD.cexprStamp (progIndex prog).typeContext
-
 envBindGroups : List CBind -> Env -> Env
 envBindGroups = WD.envBindGroups
-
--- is [e] statically a Float?
-cexprIsFloat : Prog -> Env -> CExpr -> Bool
-cexprIsFloat prog env e = cexprStamp prog env e == RTFloat
 
 -- A binop operand whose type is known only at run time: a variable stamped
 -- `RTValue` (a `Num a` parameter, or any binder the typechecker left generic).
@@ -8797,29 +8475,6 @@ emitTreeShared prog env d decLabel occ0 arms tree =
     treeCode
     shared
 
--- [prog] for emitting a tree whose shared arms are [shared].
-progWithOrBlocks : List OrArm -> Prog -> Prog
-progWithOrBlocks shared prog =
-  let blocks =
-    omFromPairs (map (a => (intToString a.oaIndex, a)) shared) omEmpty
-  progWithFnCtx prog { progFnCtx prog | orBlocks = blocks }
-
--- Arm [i]'s pattern, guards and body, and the shared arm its leaves branch to
--- when the body is shared.  A `CArmAlt`'s body is its owner's.
-leafArm : Prog ->
-  List CArm ->
-  Int ->
-  Option (Pat, List CGuard, CExpr, Option OrArm)
-leafArm prog arms i = match get i arms
-  Some (CArm pat guards body) => Some (pat, guards, body, orBlockOf prog i)
-  Some (CArmAlt pat guards owner) => match get owner arms
-    Some (CArm _ _ body) => Some (pat, guards, body, orBlockOf prog owner)
-    _ => None
-  None => None
-
-orBlockOf : Prog -> Int -> Option OrArm
-orBlockOf prog i = omLookup (intToString i) (progFnCtx prog).orBlocks
-
 -- emit a CTree.  `d` = nesting depth (fresh locals/labels); `decLabel` = the
 -- enclosing `$dec<n>` an arm body branches to; `root` = the scrutinee occurrence
 -- snippet (for leaf re-match); `occs` = the live focus columns.  Every path leaves
@@ -9380,21 +9035,6 @@ bindConFieldsGo prog env0 c xs0 v i0 = go env0 xs0 i0
       let (cur, env2) = bindPatRef prog env p fieldSnippet
       let (more, env3) = go env2 rest (i + 1)
       (cur ++ more, env3)
-
--- ── helpers shared by both modes ─────────────────────────────────────────────
-
-isFnBind : CBind -> Bool
-isFnBind (CBind "main" _ _ _) = False
-isFnBind b = not (isValBind b)
-
-userFnBinds : List CBind -> List CBind
-userFnBinds groups = filterList isFnBind groups
-
-collectFnNames : List CBind -> List String
-collectFnNames groups = map bindName (filterList isFnBind groups)
-
-collectValNames : List CBind -> List String
-collectValNames groups = map bindName (filterList isValBind groups)
 
 findMain : Prog -> List CBind -> Option CExpr
 findMain _ [] = None
