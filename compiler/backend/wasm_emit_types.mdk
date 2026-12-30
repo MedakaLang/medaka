@@ -8,7 +8,8 @@ import backend.wasm_demand as WD
 import backend.wasm_closures as WC
 import list.{range, replicate}
 import support.util.{contains, filterList, joinWith, reverseL}
-import backend.wasm_preamble.{closTypeLines, strTypeLines}
+import backend.wasm_preamble.{strTypeLines}
+import backend.wasm_preamble_closures.{closTypeLines}
 import backend.wasm_emit_state.{WasmEmit(..), emitDemandW}
 import backend.wasm_emit_prog.{
   Prog(..), WasmProgramIndex(..), progEmit, progIndex
