@@ -111,10 +111,9 @@ import backend.wasm_emit_impl_entries.{
   ImplG(..), implEntrySymW, leadingDictsW, ownValuesW, staticEntryDictRoutesW
 }
 import backend.wasm_emit_params.{
-  WParam(..), allPlainParams, capLoadAt, closArgW, closWrapperLines,
-  codeFuncLines, codeHeadW, codeParamLoadsW, codeParamLocalsW, codeShapeW,
-  selfClosureW, sourceParams, synthParams, synthWParams, syntheticEnv,
-  wParamDecl, wParamId, zipPats
+  WParam(..), allPlainParams, capLoadAt, closArgW, codeFuncLines, codeHeadW,
+  codeParamLoadsW, codeParamLocalsW, codeShapeW, selfClosureW, sourceParams,
+  synthParams, synthWParams, syntheticEnv, wParamDecl, wParamId, zipPats
 }
 import backend.wasm_emit_state.{
   WGapMode(..), WasmEmit(..), emitDemandW, freshLamId, freshWasmEmit,
@@ -137,8 +136,8 @@ import backend.wasm_emit_gaps.{
   ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, ptag, unprovidedExternW
 }
 import backend.wasm_emit_registry.{
-  declareClosuresW, defineFnW, globalW, noteClosureMadeW, noteFuncRef, refFuncW,
-  registerW, seedSymbolsW, symbolDefectsW, typeNameW
+  declareClosuresW, defineFnW, globalW, noteFuncRef, refFuncW, registerW,
+  seedSymbolsW, symbolDefectsW, typeNameW
 }
 import backend.wasm_emit_calls.{
   CallEndW(..), applyLocalW, applyPackedW, applyW, boxIntW, callFnAtW, callFnW,
@@ -147,6 +146,10 @@ import backend.wasm_emit_calls.{
 import backend.wasm_emit_constants.{
   constantLinesW, hoistConstW, staticOpOk, wConstClos, wConstClosGlobalLines,
   wConstDict
+}
+import backend.wasm_emit_lifted.{
+  addLifted, addLiftedNamed, closNewW, defineClosureW, emitFnClosWrapper,
+  liftCodeW, liftOnceW, needsClosWrapper
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -395,37 +398,6 @@ utf8CountW bytes = listLen (filterList (b => b < 128 || b >= 192) bytes)
 -- empty list spells as "").
 strSegKey : List Int -> String
 strSegKey bytes = joinWith "," (map intToString bytes)
-
--- Lift the definition [def] of function [name], whose shape is [shape].  The
--- lifted section is written only for a module with closures, so only there does
--- the registry learn of the definition.
-addLifted : Prog -> String -> WasmShape -> List String -> Unit
-addLifted prog name shape def =
-  let emit = progEmit prog
-  let _ = if progUseClos prog then defineFnW prog name shape
-  emit.liftedDefinitions := def :: !emit.liftedDefinitions
-
--- addLifted, but keyed by a unique define name: a second call
--- with an already-seen name is a no-op, so a point-free ctor/extern used at N sites
--- lifts its (func …) exactly once.
-addLiftedNamed : Prog -> String -> WasmShape -> List String -> Unit
-addLiftedNamed prog name shape def =
-  let emit = progEmit prog
-  if omHasKey name !emit.liftedDefinitionNames then
-    ()
-  else
-    emit.liftedDefinitionNames := omInsert name () !emit.liftedDefinitionNames
-    addLifted prog name shape def
-
--- the instructions after a closure's arity and captures that make its cell
-closNewW : Prog -> String -> Int -> Int -> List String
-closNewW prog lamName arity captures =
-  noteClosureMadeW (progEmit prog) arity
-  [
-    "array.new_fixed $argarr " ++ intToString captures,
-    refFuncW prog lamName,
-    "struct.new $" ++ WC.closTypeName arity,
-  ]
 
 -- The low 63 bits of the i64 on the stack, bit 62 the sign: the `Int` it is.
 lowIntBitsW : List String
@@ -2150,44 +2122,6 @@ oneClauseLocals : CClause -> List String
 oneClauseLocals (CClause pats body) =
   flatMap patBinders pats ++ collectExprLocals body
 
--- whether a top-level fn needs its closure wrapper. The pre-emission program-index
--- build scans value positions once and stores the immutable membership set in this
--- Prog's invocation-private index; lookup is O(log n) with no ambient authority.
--- Never in raw mode: a raw program declares no closure types, and the demand
--- planner routes every genuine value use of a function to ref mode.  The scan
--- behind the index does not see match-arm binders, so in raw mode a hit can only
--- be such a local shadowing the function's name, whose wrapper would reference
--- the undeclared `$codety`.
-needsClosWrapper : Prog -> String -> Bool
-needsClosWrapper prog name =
-  not (rawProgramW prog) && omHasKey name (progIndex prog).fnValues
-
--- the closure wrapper for a top-level fn: `$mdk_w_<name>` is a $codety that unpacks
--- the args array and calls $name; `$name__clos` is built at each value
--- ref.  Here we emit only the wrapper CODE function; the $clos struct is built inline
--- at the value-reference site (emitVarRef) so partial application threads its arity.
-emitFnClosWrapper : Prog -> String -> Int -> List String
-emitFnClosWrapper prog name arity =
-  let wrapper = "$" ++ wrapperW name
-  noteFuncRef prog wrapper
-  defineFnW prog wrapper (codeShapeW arity)
-  closWrapperLines wrapper (callFnW prog CallTailW (userFnW name) arity) arity
-
--- The define [fnSym] of [arity] parameters as a closure value: a lifted `$codety`
--- wrapper that unpacks its argument array into the define's parameters.
-defineClosureW : Prog -> String -> Int -> List String
-defineClosureW prog fnSym arity =
-  let wrapper =
-    "$"
-      ++ WN.wasmName (WN.WGenerated WN.WLambda "" (freshLamId (progEmit prog)))
-  noteFuncRef prog wrapper
-  addLifted
-    prog
-    wrapper
-    (codeShapeW arity)
-    (closWrapperLines wrapper (callFnW prog CallTailW fnSym arity) arity)
-  wConstClos prog wrapper arity
-
 localDeclRef : String -> String
 localDeclRef l = "(local $" ++ gname l ++ " (ref eq))"
 
@@ -2676,19 +2610,6 @@ liftSlotW prog name slot lines =
       (slotArityW slot))
     lines
   [refFuncW prog name]
-
--- Lift the closure code function [name] of [arity] parameters once.
-liftCodeW : Prog -> String -> Int -> (Unit -> List String) -> Unit
-liftCodeW prog name arity lines = liftOnceW prog name (codeShapeW arity) lines
-
--- Lift the function [name] of [shape] once; [lines] are built only then.
-liftOnceW : Prog -> String -> WasmShape -> (Unit -> List String) -> Unit
-liftOnceW prog name shape lines =
-  noteFuncRef prog name
-  if omHasKey name !(progEmit prog).liftedDefinitionNames then
-    ()
-  else
-    addLiftedNamed prog name shape (lines ())
 
 -- the slot function [name] of [slot]'s type with [body]
 slotFuncLines : MethodSlot -> String -> List String -> List String
