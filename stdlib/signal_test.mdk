@@ -3,13 +3,17 @@
 -- What a signal does to a program that is not watching needs a program of its
 -- own: `test/stdio_async_runtime_test.mdk`.
 
-import async.{Async, awaitAny, liftIO, run, spawnTask, await}
+import async.{
+  Async, awaitAny, liftIO, run, spawnTask, await, until, newEvent,
+  setEventInPlace, waitEvent, waitRead, timeout
+}
 import async.cancel_token.{CancelToken}
 import env as Env
 import io_error.{IoError, Kind(..), new}
 import list.{sort}
 import signal.{Signal(..), Watch, next, withCancel, withWatch}
 import test.{expectAll, expectEqual, expectOkThen, fail}
+import time.duration.{seconds}
 
 send : String -> <Env, Exec "/bin/kill"> Unit
 send name = match runCommand "/bin/kill" ["-s", name, intToString (Env.pid ())]
@@ -28,6 +32,26 @@ posixNames = [
   (User2, "USR2"),
   (WindowChange, "WINCH"),
 ]
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled.
+-- A test file is self-contained, so this is `async_cancel_test`'s helper again.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- `operation` begun by a task that is already cancelled: the task cancels its
+-- own region and takes steps enough for that to arrive, none of them a wait.
+-- `None` when the operation did not complete.
+-- A test file is self-contained, so this is `async_cancel_test`'s helper again.
+-- lint-disable-next-line rule-duplicate-body
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
 
 test "each constructor is its own signal" =
   expectAll
@@ -142,3 +166,17 @@ test "a seventeenth watch is refused, and the others close" = expectAll [
     Ok _ => fail "17 watches opened",
   expectEqual (Ok 0) (run (nested 16)),
 ]
+
+test "next begun by a cancelled task leaves a recorded signal for the next one" =
+  expectEqual
+    (Ok (None, Some (Some User1)))
+    (run
+      (withWatch
+        [User1]
+        (watch => defer
+          sending "USR1"
+          awaitAny [waitRead watch.fd]
+          cut <- cancelledBefore (next watch)
+          -- bounded: a signal that was taken would leave this parked
+          kept <- timeout (seconds 5) (next watch)
+          deferPure (Ok (cut, kept)))))

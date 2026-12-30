@@ -165,8 +165,8 @@ suites = [
   ("async/deadline", (5, VmAndNative)),
   ("async/deadline_test", (11, VmAndNative)),
   ("async/task", (2, VmAndNative)),
-  ("async/task_test", (5, VmAndNative)),
-  ("async_cancel_test", (43, VmAndNative)),
+  ("async/task_test", (7, VmAndNative)),
+  ("async_cancel_test", (54, VmAndNative)),
   ("async_event_test", (5, VmAndNative)),
   ("async_stack_test", (5, NativeSpeed)),
   ("async_test", (44, VmAndNative)),
@@ -192,7 +192,7 @@ suites = [
   ("net/ip_prefix_test", (12, VmAndNative)),
   ("net/socket_addr", (2, VmAndNative)),
   ("net/socket_addr_test", (6, VmAndNative)),
-  ("net_async_cancel_test", (1, NativeCapability)),
+  ("net_async_cancel_test", (3, NativeCapability)),
   ("parser", (35, VmAndNative)),
   ("parser_stack_test", (4, NativeSpeed)),
   ("parser_test", (49, VmAndNative)),
@@ -628,10 +628,10 @@ test "stdlib/async/deadline_test.mdk executed >= 11 assertions" =
 test "stdlib/async/task.mdk executed >= 2 assertions" =
   floorExpectation "async/task"
 
-test "stdlib/async/task_test.mdk executed >= 5 assertions" =
+test "stdlib/async/task_test.mdk executed >= 7 assertions" =
   floorExpectation "async/task_test"
 
-test "stdlib/async_cancel_test.mdk executed >= 43 assertions" =
+test "stdlib/async_cancel_test.mdk executed >= 54 assertions" =
   floorExpectation "async_cancel_test"
 
 test "stdlib/async_event_test.mdk executed >= 5 assertions" =
@@ -706,7 +706,7 @@ test "stdlib/net/socket_addr.mdk executed >= 2 assertions" =
 test "stdlib/net/socket_addr_test.mdk executed >= 6 assertions" =
   floorExpectation "net/socket_addr_test"
 
-test "stdlib/net_async_cancel_test.mdk executed >= 1 assertions" =
+test "stdlib/net_async_cancel_test.mdk executed >= 3 assertions" =
   floorExpectation "net_async_cancel_test"
 
 test "stdlib/parser.mdk executed >= 35 assertions" = floorExpectation "parser"

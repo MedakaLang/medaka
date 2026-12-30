@@ -393,7 +393,9 @@ sendAll conn bytes =
 
 -- The loop keeps an offset into the one block rather than slicing it, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
--- length, not its length squared.
+-- length, not its length squared.  Each chunk begins with a `checkpoint`: a
+-- socket that takes every chunk at once never parks the task, and a cancelled
+-- one would send the whole payload.
 sendFrom : Connection h ->
   ByteBlock ->
   Int ->
@@ -403,8 +405,9 @@ sendFrom conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    deferThen (liftIO (u => trySend conn bb off end)) (step =>
-      sendFromStep conn bb off end step)
+    checkpoint
+      (deferThen (liftIO (u => trySend conn bb off end)) (step =>
+        sendFromStep conn bb off end step))
 
 sendFromStep : Connection h ->
   ByteBlock ->
@@ -465,9 +468,10 @@ sendLimited limit conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    deferThen (stopped limit) (reason => match reason
-      Some err => deferPure (Err err)
-      None => sendLimitedTry limit conn bb off end)
+    checkpoint
+      (deferThen (stopped limit) (reason => match reason
+        Some err => deferPure (Err err)
+        None => sendLimitedTry limit conn bb off end))
 
 sendLimitedTry : Limit ->
   Connection h ->

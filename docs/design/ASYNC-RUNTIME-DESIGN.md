@@ -92,8 +92,8 @@ Tokens stay, for a task that is asked to stop and decides for itself.
 | Rule | Text |
 |---|---|
 | **C1** | A task is cancelled only where an operation that can wait begins, where it is parked, or where it yields. A step is never cut in two, and a task that is running when it is cancelled goes on until then. |
-| **C2** | A cancelled task ends at the next operation that can wait, whether or not the operation has to wait this time: every such operation of the library begins with `checkpoint`, which ends a cancelled task and adds no step. A task cancelled while it is inside one ends there too, with one exception that keeps a hand-off whole. When an event it waits on is set, it goes on, once: the event may be how another task handed it a value (a channel slot, a permit, a finished task's value), which would be lost with it. That covers an event set before the task reached its wait, since a task joins a line in one step and waits in a later one, and can be served in between. The task then ends where its next operation begins, before it joins another line. So once is enough for an operation that begins with `checkpoint`, and two cancelled tasks that serve each other's waits both end. |
-| **C3** | A finalizer (`bracket`'s release, `finally`, `onCancel`) runs once, is not itself cancelled, and may wait. Its first step runs in the scheduler turn the task is cancelled in, before any other task, so undoing a registration (leaving a channel's line) cannot be overtaken by a task that would serve the waiter. The finalizer around it starts in the step it ends in, so finalizers that do not wait all run in that turn. A release is applied to what was acquired when it runs, after the use. |
+| **C2** | A cancelled task ends at the next operation that can wait, whether or not the operation has to wait this time: every such operation of the library begins with `checkpoint`, which ends a cancelled task and adds no step. A task cancelled while it is parked ends when it wakes, whatever woke it, with one exception that keeps a hand-off whole. An operation that another task completes by handing it something (a channel slot filled or emptied, a permit passed on) waits with `awaitHandOff`, which is given a test of whether that has happened: a cancelled task that has been served goes on, and ends where its next operation begins. So an operation that ends with its task has not happened, and one that has happened is not undone: a `send` cut short has not sent, and a value or a permit handed over is not lost. A wait that ended for any other reason lets no cancelled task through: a channel that closed, a deadline, or an awaited task that ended hands over nothing. `timeout`, `until`, `concurrent` and `concurrentAtMost` begin with a `checkpoint` as well, a worker of `concurrentAtMost` takes one before each job, and `sendAll` and a pipe write take one before each chunk. `bracket`, `finally`, `onCancel` and `shield` are not operations that wait and take none: a loop whose every wait is shielded or in a finalizer is never cancelled, and takes a `checkpoint` of its own. |
+| **C3** | A finalizer (`bracket`'s release, `finally`, `onCancel`) runs once, is not itself cancelled, and may wait. Its first step runs in the scheduler turn the task is cancelled in, before any other task, so undoing a registration (leaving a channel's line) cannot be overtaken by a task that would serve the waiter. The finalizer around it starts in the step it ends in, so finalizers of one step each all run in that turn; one of several steps lets other tasks run between its steps. A release is applied to what was acquired when it runs, after the use. |
 | **C4** | `timeout` and `until` answer only after every task spawned inside them has finished or has been cancelled and has unwound. The answer is `None` when their task or one spawned inside was cut short, and `Some` only when all of them ran to their end, whether or not the trigger fired meanwhile. A task cut short by a region inside this one, for that region's own trigger, is that region's: it answers `None` and this one goes on. Tasks spawned by a finalizer or under `shield` are counted and waited for, and are not cancelled. |
 | **C5** | `await` on a cancelled task ends the awaiting task when that task is cancelled too, and otherwise panics, as a deadlock does. Code under `shield` or in a finalizer is not cancelled, so it gets the panic: it reads such a task with `async.task.join`, the total form, which answers `None`. |
 | **C6** | A program that uses none of this runs the same steps in the same order as before: the context a task is handed adds an argument to each bind and no step. The interleaving goldens of G1 did not move. |
@@ -102,8 +102,8 @@ Tokens stay, for a task that is asked to stop and decides for itself.
 the region its spawned tasks are counted in, and `abort`, the step it takes in
 place of parking once it is cancelled. `Then` receives the context with its
 continuation. A park inside a cancellable context adds the cancelling event to
-its waits and decides on waking (C1, C2); what cancels a task carries a mark,
-the task's own, that it has gone on past a served wait. `steps` and the continuation it is handed perform
+its waits and decides on waking (C1, C2); a wait made with `awaitHandOff` asks
+its test first. `steps` and the continuation it is handed perform
 the task's row, so `abort` is called where the cancellation is seen and the
 frames follow one another without a turn in between (C3). A region records
 whether a task inside it was cut short (C4). A `bracket` puts its release in front
@@ -114,10 +114,10 @@ cancelled as well. A region is a body and a watcher task parked on the trigger;
 its event is a child of the event around it, so cancelling an outer region
 cancels the inner ones. No C and no extern was added.
 
-**Cost.** A loop of 8 million binds runs 4.5% more instructions (4.85 to 5.06
+**Cost.** A loop of 8 million binds runs 4.0% more instructions (4.91 to 5.11
 billion, `perf stat`, native), from the one more argument.
 
-**Rejected for C2.** Three other rules were built and broken before this one.
+**Rejected for C2.** Four other rules were built and broken before this one.
 
 - *A wait for an event that is set always lets a cancelled task through.* Two
   cancelled tasks that serve each other's waits never end: a sender and a
@@ -133,13 +133,27 @@ billion, `perf stat`, native), from the one more argument.
   module outside `async` joins a line in one step and waits in a later one
   (`async.channel` does), and a task served between the two was cancelled with
   the value in its hands: 24 of 3,000 random channel programs lost a value.
+- *A cancelled task goes on past a wait once, when any event it waits on is
+  set.* A set event is not a hand-off. A producer that closed its channel in a
+  finalizer as it was cancelled let the cancelled consumer's `recv` answer
+  `None`, and the consumer ran its end-of-stream code after the `timeout` had
+  fired (49 of 50 runs); `join` on a task cancelled with its caller answered
+  `None` and the code after it ran. Entering a region was no checkpoint
+  either, so a cancelled task that looped over `timeout` never ended.
 
-The rule adopted stops a cancelled task where an operation begins and does not
-take back a wake-up that was delivered, which is the shape of Trio's
-checkpoints (recalled, not read again for this). An operation written outside
-the library that joins a line begins with `checkpoint` too. Without it, a task
-that has gone on once can join the line, be served, and end at its wait with
-what it was handed.
+The rule adopted is Trio's: "Raising Cancelled means that the operation did not
+happen" (its reference, "Cancellation and primitive operations", read
+2026-12-29). Trio gets there by undoing a wait in the step that cancels the
+task; here the task asks, when it wakes, whether its operation was completed,
+and a cancellation that came too late is seen at the next checkpoint. Only the
+operation knows what a hand-off is, so the test is the operation's, and a
+module outside `async` that serves waiters writes its own (`async.channel`
+does). Such an operation begins with `checkpoint`: without it, a cancelled
+task that was just served could join another line and be served again, and so
+on without end. Kotlin's answer to the same loss is the other one, a prompt
+cancellation that may drop a delivered value, with a hook
+(`onUndeliveredElement`) to dispose of it; it leaves a `send` that reports
+failure and was received.
 
 **Still to come**, in this order: scopes that own their tasks and can be
 cancelled by hand, `race`, and `concurrent` and `net_async.serve` built on them,

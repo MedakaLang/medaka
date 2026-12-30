@@ -3,7 +3,10 @@
 -- The slow task sleeps 50 milliseconds against a deadline of 5, and the fast
 -- one only yields, so a loaded machine does not swap their order.
 
-import async.{Async, await, liftIO, run, sleep, spawn, spawnTask, yield}
+import async.{
+  Async, Task, await, awaitAny, liftIO, newEvent, run, setEventInPlace, sleep,
+  spawn, spawnTask, until, waitEvent, yield
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import async.task.{AwaitResult(..), awaitUntil}
@@ -65,6 +68,65 @@ test "awaitUntil answers Finished for a finished task even when cancelled and pa
     deadline <- Deadline.after (millis (-1000))
     awaitUntil task deadline token
   expectEqual (Finished 7) (run prog)
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled:
+-- the steps a region's watcher takes to cancel it.  The helper of
+-- stdlib/async_cancel_test.mdk again: one shared copy would need a new stdlib
+-- export, because no module both test files import can hold it.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- A task that waits on an event nothing sets.
+parked : Unit -> Async e Int
+parked _ = deferThen (liftIO (_ => newEvent ())) (never => deferThen (awaitAny [
+  waitEvent never,
+]) (_ =>
+  deferPure 1))
+
+tells : Ref (List String) -> Task Int -> Async <Clock | e> Unit
+tells log task = deferThen (awaitUntil
+  task
+  Deadline.never
+  CancelToken.never) (seen => liftIO (_ => log := debug seen :: !log))
+
+-- A task that waits for another with `awaitUntil`, both cancelled together.
+-- The waiting task is the region's own or one spawned after the other, so
+-- that either may end first.
+cancelledTogether : Bool -> <Clock> (Option Unit, List String)
+cancelledTogether waitInRegionTask =
+  let log = Ref []
+  let prog : Async <Clock> (Option Unit) = defer
+    stop <- liftIO (_ => newEvent ())
+    spawn
+      (deferThen yield (_ => deferThen yield (_ => liftIO (_ =>
+        setEventInPlace stop))))
+    until (waitEvent stop) (defer
+      task <- spawnTask (parked ())
+      if waitInRegionTask then
+        tells log task
+      else
+        deferThen (spawn (tells log task)) (_ =>
+          deferMap (_ => ()) (parked ())))
+  (run prog, !log)
+
+test "awaitUntil by a task cancelled with the task it waits for ends there, and answers nothing" =
+  expectEqual
+    [(None, []), (None, [])]
+    [cancelledTogether True, cancelledTogether False]
+
+test "awaitUntil begun by a cancelled task does not answer, though its task has finished" =
+  let log = Ref []
+  let prog : Async <Clock> (Option Unit) = defer
+    task <- spawnTask (deferPure 7)
+    _ <- await task
+    stop <- liftIO (_ => newEvent ())
+    until (waitEvent stop) (defer
+      liftIO (_ => setEventInPlace stop)
+      idle 6
+      tells log task)
+  expectEqual (None, []) (run prog, !log)
 
 test "awaitUntil reports cancellation before the deadline" =
   let done = Ref False

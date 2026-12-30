@@ -410,9 +410,9 @@ The program did not take five seconds. When the second task's 20 milliseconds
 were up it was *cancelled*: it stopped in its `sleep`, and the `deferPure 42`
 after the sleep never ran.
 
-A task is cancelled only at an operation that can wait, a `sleep`, an `await` or
-one of the waiting operations of the next two chapters, or where it calls
-`yield`. It ends there even when the operation would not have had to wait this
+A task is cancelled only at an operation that can wait, a `sleep`, an `await`, a
+`timeout` or one of the waiting operations of the next two chapters, or where it
+calls `yield`. It ends there even when the operation would not have had to wait this
 time, so a loop that receives from a channel that is never empty still ends. A
 step is never cut in half. The task cannot tell that it is being cancelled and cannot
 carry on afterwards: the code that called `timeout` gets an ordinary value,
@@ -562,7 +562,10 @@ be asked to stop and then finish in its own way, a server that completes the
 requests it has before it closes, takes a `CancelToken` of the
 [`async.cancel_token`](../stdlib/async.cancel_token.md) module instead and looks
 at it where it chooses. `shield task` runs a task that must not be cut in two to
-its end even when the task around it is cancelled.
+its end even when the task around it is cancelled. The cancellation then takes
+effect at the next operation that can wait. A loop that does nothing but
+shielded work never reaches one, so it would run on: begin each round with
+`checkpoint`, which ends a cancelled task and otherwise does nothing.
 
 ## Waiting for one of several things
 

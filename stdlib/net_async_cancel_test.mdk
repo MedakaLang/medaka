@@ -1,4 +1,5 @@
--- Tests for what `stdlib/net_async.mdk` releases when a task is cancelled.
+-- Tests for what `stdlib/net_async.mdk` does when a task is cancelled: what
+-- it releases, and what it does not begin.
 --
 -- The sockets are real ones on the loopback address, at a port the kernel
 -- picks, so the file runs natively only.
@@ -6,16 +7,22 @@
 import async.{
   Async,
   Event,
+  await,
   awaitAny,
   liftIO,
   newEvent,
   run,
   setEventInPlace,
   spawn,
+  spawnTask,
+  timeout,
   until,
   waitEvent,
 }
-import bytes.{Bytes, isEmpty as bytesEmpty}
+import bytes.{Bytes, concat, decodeUtf8Lossy, encodeUtf8, isEmpty as bytesEmpty}
+import bytes as B
+import list.{replicate}
+import string.{repeat}
 import io_error.{IoError, toHostText}
 import net.{Connection, Listener, connect, listen, listenPort}
 import net_async as A
@@ -64,6 +71,104 @@ serveThenCancel lis port seen = defer
     "the server was cancelled"
   else
     "the server ended")
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled.
+-- `async_cancel_test`'s helper again: one shared copy would need a new
+-- stdlib export, because no module both test files import can hold it.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- `operation` begun by a task that is already cancelled: the task cancels its
+-- own region and takes steps enough for that to arrive, none of them a wait.
+-- `async_cancel_test`'s helper again, for the reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
+
+orPanic : String -> Result IoError a -> a
+orPanic what r = resultOrPanic what (mapErr toHostText r)
+
+text : Result IoError Bytes -> String
+text (Ok bs) = decodeUtf8Lossy bs
+text (Err e) = "error: " ++ toHostText e
+
+-- Every operation here would finish at once if it began: bytes wait at `far`,
+-- its socket has room, and a second connection waits at the listener.  What
+-- follows shows that none began: the bytes are still there, nothing but
+-- "after" reaches `near`, and the connection is still to be accepted.
+begunCancelled : Listener * ->
+  Int ->
+  Async <Clock, Net> (List Bool, String, String, Bool)
+begunCancelled lis port = defer
+  near <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  far <- deferMap (orPanic "accept") (A.accept lis)
+  _ <- A.sendAll near (encodeUtf8 "ping")
+  second <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  received <- cancelledBefore (A.recv far 8)
+  sent <- cancelledBefore (A.send far (encodeUtf8 "lost"))
+  sentAll <- cancelledBefore (A.sendAll far (encodeUtf8 "lost"))
+  accepted <- cancelledBefore (A.accept lis)
+  got <- A.recvWithin (millis 5000) far 8
+  _ <- A.sendAll far (encodeUtf8 "after")
+  heard <- A.recvWithin (millis 5000) near 16
+  waiting <- timeout (millis 5000) (A.accept lis)
+  _ <- A.close near
+  _ <- A.close far
+  _ <- A.close second
+  _ <- A.closeListener lis
+  deferPure (
+    [isSome received, isSome sent, isSome sentAll, isSome accepted],
+    text got,
+    text heard,
+    map isOk waiting == Some True,
+  )
+
+test "a socket operation begun by a cancelled task does not start: nothing is read, sent or accepted" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual
+    ([False, False, False, False], "ping", "after", True)
+    (run (begunCancelled lis port))
+
+-- 16 MiB, which `sendAll` sends 64 KiB at a time.
+payload : Bytes
+payload = concat (replicate 256 (encodeUtf8 (repeat 65536 "x")))
+
+-- Reads up to 1 MiB at a time until the peer closes, and answers how much
+-- came: more each turn than `sendAll` sends in one, so the sender's socket
+-- always has room and the sender never parks.
+drained : Connection * -> Async <Clock, Net> Int
+drained conn = go 0
+  where
+    go total = deferThen (A.recv conn 1048576) (got => match got
+      Ok bs if not (bytesEmpty bs) => go (total + B.length bs)
+      _ => deferPure total)
+
+sendCut : Listener * -> Int -> Async <Clock, Net> (Bool, Bool)
+sendCut lis port = defer
+  near <- liftIO (_ => orPanic "connect" (connect "127.0.0.1" port))
+  far <- deferMap (orPanic "accept") (A.accept lis)
+  reader <- spawnTask (drained far)
+  stop <- liftIO (_ => newEvent ())
+  spawn (deferThen (idle 40) (_ => liftIO (_ => setEventInPlace stop)))
+  sent <- until (waitEvent stop) (A.sendAll near payload)
+  _ <- A.close near
+  arrived <- await reader
+  _ <- A.close far
+  _ <- A.closeListener lis
+  deferPure (isNone sent, arrived < B.length payload)
+
+test "sendAll sends no further chunk once its task is cancelled, though the socket takes every chunk at once" =
+  let lis = orPanic "listen" (listen "127.0.0.1" 0)
+  let port = orPanic "listenPort" (listenPort lis)
+  expectEqual (True, True) (run (sendCut lis port))
 
 test "a serve loop cancelled while a handler waits closes that handler's connection" =
   let seen = Ref "the client did not finish"

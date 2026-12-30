@@ -156,16 +156,10 @@ data Step (e : Effect) =
 --   `bracket` and each region puts its own in front of the one it found, so
 --   calling it unwinds them innermost first.
 data Ctx (e : Effect) = {
-  stop : Option Cancel,
+  stop : Option Event,
   region : Option Region,
   abort : Unit -> <e> Step e,
 }
-
--- The event that cancels a task, and whether the task has gone on past a wait
--- since it was cancelled, which it does once (`served`).  The mark is the
--- task's and not the event's: the tasks of a region share the event, and each
--- of them may have been handed something.
-data Cancel = Cancel Event (Ref Bool)
 
 -- The tasks spawned inside a `timeout` or an `until`: the event that cancels
 -- them, how many are still running, the event their owner waits on for that
@@ -210,38 +204,23 @@ unstoppable (Region _ live idle cut) = Region None live idle cut
 isCancelled : Ctx e -> Bool
 isCancelled ctx = match ctx.stop
   None => False
-  Some (Cancel stop _) => isEventSet stop
-
-cancelBy : Event -> Cancel
-cancelBy stop = Cancel stop (Ref False)
+  Some stop => isEventSet stop
 
 -- A wait.  The task parks on the cancelling event as on any other of its
 -- waits, and decides when it wakes: a task already cancelled parks all the
 -- same, and wakes with the next look.
+--
+-- A cancelled task ends at its wake whatever else woke it.  A wait of its own
+-- that is satisfied does not let it through: what satisfied it may be another
+-- cancelled task that closed a channel or ended, which hands over nothing,
+-- and a task let through would take that for the ordinary end of its wait.
+-- An operation that another task serves by handing it something waits with
+-- `awaitHandOff`, which knows whether that happened.
 parkIn : Ctx e -> List (Wait e) -> (Unit -> <e> Step e) -> Step e
 parkIn ctx ws k = match ctx.stop
   None => Park ws k
-  Some (Cancel stop passed) => Park (WaitEvent stop :: ws) (u =>
-    if isEventSet stop && not (served passed ws) then ctx.abort () else k u)
-
--- Whether a cancelled task that wakes goes on.  It does when an event of its
--- own is set: the event may be how another task handed it a value or a permit,
--- which would be lost with it.  That holds for an event set before the task
--- got to its wait too, since a task joins a line in one step and waits in a
--- later one, and can be served in between.
---
--- A task goes on once.  One that went on every time would never end while its
--- waits kept being served, as those of two cancelled tasks that send to each
--- other are.  Once is enough for an operation that begins with `checkpoint`:
--- a task that has gone on ends where its next operation begins, before it
--- joins a line, so a task that is served in a line has its one time left.
-served : Ref Bool -> List (Wait e) -> Bool
-served passed ws =
-  if not !passed && any eventIsSet ws then
-    passed := True
-    True
-  else
-    False
+  Some stop => Park (WaitEvent stop :: ws) (u =>
+    if isEventSet stop then ctx.abort () else k u)
 
 -- The first steps of a spawned task.  Inside a region the task is counted, and
 -- is cancelled with the region; outside every region nothing cancels it.
@@ -254,7 +233,7 @@ forked ctx task = match ctx.region
     steps
       task
       Ctx {
-        stop = map cancelBy stop,
+        stop = stop,
         region = Some region,
         abort = _ => cutShort region,
       }
@@ -375,13 +354,34 @@ finish done cell a =
    still cannot proceed. Waiting on a descriptor together with a deadline
    is how an operation gives up after a time limit.
 
-   A cancelled task ends here. There is one exception: when one of `waits`
-   is an event that is set, the task goes on, once, since setting the event
-   may be how another task handed it something. It then ends at the next
-   operation that can wait. -}
+   A cancelled task ends here, whether or not one of `waits` is satisfied
+   by then. An operation that another task completes by handing it
+   something waits with `awaitHandOff` instead. -}
 export
 awaitAny : List (Wait e) -> Async e Unit
 awaitAny waits = Await waits (u => Done ())
+
+{- | `awaitAny waits`, for an operation that another task completes by
+   handing it something: a value put in its slot, a permit passed to it.
+
+   `served` says whether that has happened. A cancelled task that wakes
+   here ends unless it has: an operation that was served has taken place,
+   whoever served it has gone on as if it had, and so the task goes on too,
+   to end where its next operation begins. A wait that ended for any other
+   reason, such as a deadline or a closed channel, does not let a cancelled
+   task go on.
+
+   Begin the operation with `checkpoint`, so that a cancelled task does not
+   join the line at all, and leave the line with `onCancel`.
+
+   > let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (deferThen (awaitHandOff (_ => isSome !slot) [waitEvent turn]) (_ => deferPure !slot))
+   Some 7 -}
+export
+awaitHandOff : (Unit -> Bool) -> List (Wait e) -> Async e Unit
+awaitHandOff served waits = Then (ctx next => match ctx.stop
+  None => Park waits (u => next ())
+  Some stop => Park (WaitEvent stop :: waits) (u =>
+    if isEventSet stop && not (served ()) then ctx.abort () else next ()))
 
 {- | A wait for the descriptor `fd` to become readable, for `awaitAny`.
 
@@ -567,10 +567,10 @@ waitAt instant =
 
    Awaiting a task that has already finished continues at once. A task that
    was cancelled has no value: awaiting one is a mistake in the program and
-   panics, unless the awaiting task was cancelled with it, which then ends
-   here as at any other wait. Code under `shield` or in a finalizer is not
-   cancelled, so there `await` panics on a task that was. `Task.join` of
-   `async.task` answers `None` for a cancelled task instead. -}
+   panics. A task cancelled with the one it awaits does not get that far: it
+   ends here, as at any other wait. Code under `shield` or in a finalizer
+   is not cancelled, so there `await` panics on a task that was. `Task.join`
+   of `async.task` answers `None` for a cancelled task instead. -}
 export
 await : Task a -> Async e a
 await t = checkpoint (Await [waitTask t] (u => awaitResume t))
@@ -597,15 +597,12 @@ awaitResume (Task done cell) = match !cell
   Some a => Done a
   None => if isEventSet done then awaitedCancelled else await (Task done cell)
 
--- The awaited task was cancelled.  A task cancelled with it ends here: it woke
--- for the event of the task it awaits, which let it past its wait (`served`).
+-- The awaited task was cancelled, and the task that awaits it was not: one
+-- cancelled with it ended at its wait (`parkIn`).
 awaitedCancelled : Async e a
-awaitedCancelled = Then (ctx _ =>
-  if isCancelled ctx then
-    ctx.abort ()
-  else
-    panic
-      "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")
+awaitedCancelled = Then (_ _ =>
+  panic
+    "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")
 
 {- | Whether the task was cancelled before it finished.
 
@@ -622,7 +619,8 @@ wasCancelled (Task done cell) = isEventSet done && isNone !cell
    them have finished. -}
 export
 concurrent : List (Async e a) -> Async e (List a)
-concurrent asyncs = deferThen (spawnAll [] asyncs) (ts => awaitAll [] ts)
+concurrent asyncs =
+  checkpoint (deferThen (spawnAll [] asyncs) (ts => awaitAll [] ts))
 
 -- Both loops carry an accumulator and recurse in tail position, so a list of
 -- N tasks costs N steps — a `deferMap` around each recursive call would nest N
@@ -651,8 +649,9 @@ awaitAll acc (t :: rest) = deferThen (await t) (a => awaitAll (a :: acc) rest)
    that wait for one another need a `Semaphore` instead. -}
 export
 concurrentAtMost : Int -> List (Async e a) -> Async e (List a)
-concurrentAtMost _ [] = Done []
-concurrentAtMost limit asyncs = Suspend (u => startPool limit asyncs)
+concurrentAtMost _ [] = checkpoint (Done [])
+concurrentAtMost limit asyncs =
+  checkpoint (Suspend (u => startPool limit asyncs))
 
 -- The queue, the result cells and the workers are made when the program runs,
 -- not when `concurrentAtMost` is applied, so one value run twice gets two
@@ -683,9 +682,11 @@ readCells acc (c :: rest) =
 
 -- A worker takes the next job, runs it, stores its value and takes another,
 -- until the queue is empty.  Each step returns to the scheduler, so a long
--- queue is a long loop and not a deep stack.
+-- queue is a long loop and not a deep stack.  A cancelled worker takes no
+-- other job: one whose job was shielded, or never waited, would otherwise go
+-- through the rest of the queue.
 workerLoop : Ref (List (Async e a, Ref (Option a))) -> Async e Unit
-workerLoop queue = Suspend (u => workerStep queue)
+workerLoop queue = checkpoint (Suspend (u => workerStep queue))
 
 workerStep : Ref (List (Async e a, Ref (Option a))) -> Async e Unit
 workerStep queue = match !queue
@@ -758,9 +759,9 @@ acquirePermit sem = checkpoint (Suspend (u => takePermit sem))
 -- and a newcomer finds the count still at zero.
 --
 -- A task cancelled while it is queued sets its own event, which is how
--- `givePermit` knows to pass it over.  One whose event a giver has set is not
--- cancelled at this wait (`parkIn`): it holds the permit, and `withPermit`
--- gives it back.
+-- `givePermit` knows to pass it over.  One whose event a giver has set holds
+-- the permit, and is not cancelled at this wait: `withPermit` gives the
+-- permit back.
 takePermit : Semaphore -> Async e Unit
 takePermit sem =
   let (Semaphore free waiting _) = sem
@@ -770,7 +771,9 @@ takePermit sem =
   else
     let turn = newEvent ()
     waiting := D.pushBack turn !waiting
-    undoing (_ => leaveLine sem turn) (Await [waitEvent turn] (u => Done ()))
+    undoing
+      (_ => leaveLine sem turn)
+      (awaitHandOff (_ => isEventSet turn) [waitEvent turn])
 
 -- Marks the task with `turn` as no longer waiting, and rebuilds the line once
 -- half of it has given up: a permit held for long would otherwise keep every
@@ -812,8 +815,10 @@ givePermit sem =
    whether or not the operation has to wait this time. Begin an operation
    of your own with it when the operation can finish without parking, as
    one that takes a value from a queue does while the queue has one, or
-   when it waits in a line for another task to hand it something. It adds
-   no step, and inside `shield` or a finalizer it does nothing.
+   when it waits with `awaitHandOff`. Put one in a loop that would
+   otherwise reach no such operation, as a loop whose every wait is under
+   `shield` or in a finalizer does not. It adds no step, and inside
+   `shield` or a finalizer it does nothing.
 
    > run (checkpoint (deferPure 7))
    7 -}
@@ -842,16 +847,25 @@ undoThen undo abort =
    value when the task and every task it spawned ran to their end.
 
    A cancelled task ends at the next operation that can wait: a `sleep`, an
-   `await`, a `withPermit`, a channel or socket operation, or at a `yield`.
-   It ends there whether or not the operation has to wait this time, and the
-   code after that point does not run. A task that is running when it is
-   cancelled goes on until then. A task cancelled while it is inside such an
-   operation ends there too, with one exception: when what it waited for has
-   already been handed to it, it takes it, and ends at the next operation.
-   So a value or a permit that another task hands over is not lost with the
-   task that was to take it. What has to happen either way belongs in
-   `bracket` or `finally`. Nothing in the task can observe the cancellation
-   or go on after it.
+   `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
+   channel or socket operation, or at a `yield`. It ends there whether or
+   not the operation has to wait this time, and the code after that point
+   does not run. A task that is running when it is cancelled goes on until
+   then. A task cancelled while it waits inside such an operation ends when
+   it wakes, and the operation has not happened. There is one exception. A
+   send on a channel whose value a receiver took, a receive that a sender
+   handed a value and a `withPermit` that was passed its permit have
+   happened, though the task has not woken yet: such an operation
+   completes, and the task ends at the next one. So a value or a permit
+   that another task hands over is not lost, and a send that is cut short
+   has not sent.
+   Nothing else lets a cancelled task past a wait: not a channel that
+   closed, nor a task it awaits that ended. What has to happen either way
+   belongs in `bracket` or `finally`. Nothing in the task can observe the
+   cancellation or go on after it.
+
+   An `until` that has its value answers it, though the task around it was
+   cancelled meanwhile; that task then ends at its next operation.
 
    > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
    Some 7
@@ -859,7 +873,8 @@ undoThen undo abort =
    None -}
 export
 until : Wait e -> Async e a -> Async e (Option a)
-until trigger task = Then (ctx next => enterRegion trigger task ctx next)
+until trigger task = Then (ctx next =>
+  if isCancelled ctx then ctx.abort () else enterRegion trigger task ctx next)
 
 {- | Runs `task` for at most `d`.
 
@@ -907,7 +922,7 @@ enterRegion trigger task ctx next =
     next = next,
   }
   let inner = Ctx {
-    stop = Some (cancelBy stop),
+    stop = Some stop,
     region = Some tasks,
     abort = _ => leaveRegion region,
   }
@@ -920,7 +935,7 @@ enterRegion trigger task ctx next =
 eventUnder : Ctx e -> Event
 eventUnder ctx = match ctx.stop
   None => newEvent ()
-  Some (Cancel parent _) => childEvent parent
+  Some parent => childEvent parent
 
 cancelUnlessOver : Open e a -> Step e
 cancelUnlessOver region =
@@ -1041,10 +1056,13 @@ onCancel task cleanup =
 {- | Runs `task` to its end even if the task around it is cancelled
    meanwhile.
 
-   The cancellation takes effect at the first wait after `task` has
-   finished. Tasks spawned inside are shielded with it. A shielded task
-   that waits for long holds up the `timeout` or `until` that is trying to
-   end, so shield only what must not be cut in two.
+   The cancellation takes effect at the first operation that can wait
+   after `task` has finished, and not at the end of `task` itself, so what
+   follows a shielded step can use its value. A loop that does nothing but
+   shielded work reaches no such operation and is never cancelled: give it
+   a `checkpoint`. Tasks spawned inside are shielded with it. A shielded
+   task that waits for long holds up the `timeout` or `until` that is
+   trying to end, so shield only what must not be cut in two.
 
    A task spawned outside the shield may be cancelled while the shielded
    one runs, so read it with `async.task.join`: `await` panics on a task

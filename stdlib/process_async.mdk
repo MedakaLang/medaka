@@ -232,10 +232,19 @@ writeFrom offset p bytes deadline token =
         if offset == B.length bytes then
           deferPure (Ok (Written offset))
         else match tryWrite p bytes offset (B.length bytes - offset)
-          Ok (Some n) => writeFrom (offset + n) p bytes deadline token
+          Ok (Some n) =>
+            checkpointWhen
+              (offset + n < B.length bytes)
+              (writeFrom (offset + n) p bytes deadline token)
           Ok None | Err ProcessBusy => parkWrite offset p bytes deadline token
           Err err => deferPure (Err (err, offset))))
     identity
+
+-- `rest`, the rest of a write, behind a `checkpoint` while there is more to
+-- write: a pipe that takes every chunk at once never parks the task, and a
+-- cancelled one would write everything.  A write that is complete answers.
+checkpointWhen : Bool -> Async e a -> Async e a
+checkpointWhen more rest = if more then checkpoint rest else rest
 
 -- Parks until the child's standard input is writable or the write must stop,
 -- then writes again.

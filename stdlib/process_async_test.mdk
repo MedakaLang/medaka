@@ -1,6 +1,6 @@
 import async.{
   Async, run, sleep, spawn, liftIO, yield, concurrent, spawnTask, await, until,
-  timeout, waitEvent, newEvent, setEventInPlace
+  timeout, waitEvent, newEvent, setEventInPlace, awaitAny
 }
 import async as Async
 import list.{replicate}
@@ -39,6 +39,26 @@ options = SpawnOptions {
 pipedOptions : List String -> SpawnOptions
 pipedOptions args =
   { options | arguments = args, stdin = Piped, stdout = Piped }
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled.
+-- A test file is self-contained, so this is `async_cancel_test`'s helper again.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- `operation` begun by a task that is already cancelled: the task cancels its
+-- own region and takes steps enough for that to arrive, none of them a wait.
+-- `None` when the operation did not complete.
+-- A test file is self-contained, so this is `async_cancel_test`'s helper again.
+-- lint-disable-next-line rule-duplicate-body
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
 
 test "how a read, a write, a wait and a stop ended can be compared and printed" =
   expectEqual
@@ -749,3 +769,97 @@ test "draining both streams in tasks of their own collects a child that fills bo
         other => Err (debug other)
     _ => Err "the child did not start"
   expectEqual (Ok (200000, 150000)) collected
+
+test "a read begun by a cancelled task takes nothing of the output already waiting" =
+  let deadline = run (Deadline.after (millis 5000))
+  let opts = pipedOptions ["-c", "printf waiting"]
+  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
+    Ok (Started p) =>
+      -- once the child has exited, what it wrote is in the pipe
+      let exited = run (waitUntil p deadline CancelToken.never)
+      let cut =
+        run
+          (cancelledBefore
+            (readUntil p ChildStdout 100 deadline CancelToken.never))
+      let kept = run (readUntil p ChildStdout 100 deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        (
+          "Ok (ChildExited (Exited 0))",
+          None,
+          debug
+            (Ok (Read (encodeUtf8 "waiting")) : Result ProcessError ReadResult),
+        )
+        (debug exited, map debug cut, debug kept)
+    _ => fail "the child did not start"
+
+test "a write begun by a cancelled task sends nothing though the pipe has room" =
+  let deadline = run (Deadline.after (millis 5000))
+  let started =
+    run (startUntil "/bin/cat" (pipedOptions []) deadline CancelToken.never)
+  match started
+    Ok (Started p) =>
+      let cut =
+        run
+          (cancelledBefore
+            (writeUntil p (encodeUtf8 "lost") deadline CancelToken.never))
+      let sent =
+        run (writeUntil p (encodeUtf8 "kept") deadline CancelToken.never)
+      let closed = closeStdin p
+      let echoed =
+        run (drainUntil p ChildStdout None deadline CancelToken.never)
+      let exited = run (waitUntil p deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        (
+          None,
+          "Ok (Written 4)",
+          "Ok ()",
+          Ok "Drained kept",
+          "Ok (ChildExited (Exited 0))",
+        )
+        (
+          map debug cut,
+          debug sent,
+          debug closed,
+          drainedText (mapErr debug echoed),
+          debug exited,
+        )
+    _ => fail "the child did not start"
+
+test "a wait begun by a cancelled task does not collect a child that has exited" =
+  let deadline = run (Deadline.after (millis 5000))
+  let opts = { options | arguments = ["-c", "exit 3"] }
+  match run (startUntil "/bin/sh" opts deadline CancelToken.never)
+    Ok (Started p) =>
+      let watched = length (exitWaits p)
+      run (awaitAny (exitWaits p))
+      let cut = run (cancelledBefore (waitUntil p deadline CancelToken.never))
+      -- a collected child has no exit left to watch
+      let uncollected = length (exitWaits p)
+      let exited = run (waitUntil p deadline CancelToken.never)
+      bestEffort "the child is already collected" (dispose p)
+      expectEqual
+        (1, None, 1, "Ok (ChildExited (Exited 3))")
+        (watched, map debug cut, uncollected, debug exited)
+    _ => fail "the child did not start"
+
+-- Starts a shell that creates `marker`, in a task that is already cancelled;
+-- whether the start answered, and whether the child ran.
+startCancelled : String -> Deadline -> <Clock, Exec, FileRead> (Bool, Bool)
+startCancelled marker deadline =
+  let opts = { options | arguments = ["-c", ": > \"$1\"", "sh", marker] }
+  let cut =
+    run (cancelledBefore (startUntil "/bin/sh" opts deadline CancelToken.never))
+  run (sleep (millis 300))
+  (isSome cut, fileExists marker)
+
+-- With a deadline already passed, a start answers at once without parking, so
+-- only the check at its beginning can end a cancelled task there.
+test "a start begun by a cancelled task answers nothing and starts no child" =
+  expectEqual
+    (Ok [(False, False), (False, False)])
+    (withTempDir "medaka-process-async-before" (dir => [
+      startCancelled "\{dir}/expired" (deadlineIn -1),
+      startCancelled "\{dir}/live" (deadlineIn boundMs),
+    ]))

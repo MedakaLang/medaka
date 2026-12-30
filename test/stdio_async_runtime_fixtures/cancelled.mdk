@@ -1,0 +1,71 @@
+-- Operations of the channel begun by a task that is already cancelled, each set
+-- up to finish at once if it started. Verdicts go to standard error.
+
+import async.{Async, liftIO, newEvent, setEventInPlace, until, waitEvent}
+import async as Async
+import bytes.{Bytes, decodeUtf8, encodeUtf8}
+import async.cancel_token.{CancelToken}
+import async.deadline.{Deadline}
+import process_async.{ReadResult(..), WriteResult(..)}
+import stdio_async.{Stdio, StdioError(..), open, readUntil, writeUntil, release}
+import time.duration.{millis}
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled.
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- `operation` begun by a task that is already cancelled, or `None` when it did
+-- not complete.
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
+
+verdict : String -> Bool -> Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+verdict name ok =
+  liftIO (_ => ePutStrLn (name ++ (if ok then "=ok" else "=FAIL")))
+
+textOf : Result StdioError ReadResult -> String
+textOf (Ok (Read bytes)) = optionOr "?" (decodeUtf8 bytes)
+textOf _ = "?"
+
+-- The first read takes one byte of what the parent sent in one write, which
+-- leaves the rest waiting.
+cancelledRead : Stdio ->
+  Deadline ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+cancelledRead channel far = defer
+  first <- readUntil channel 1 far CancelToken.never
+  cut <- cancelledBefore (readUntil channel 16 far CancelToken.never)
+  kept <- readUntil channel 16 far CancelToken.never
+  verdict "read-first" (textOf first == "a")
+  verdict "cancelled-read-did-not-start" (isNone cut)
+  verdict "waiting-input-kept" (textOf kept == "bcdef")
+
+cancelledWrite : Stdio ->
+  Deadline ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+cancelledWrite channel far = defer
+  cut <- cancelledBefore
+    (writeUntil channel (encodeUtf8 "lost") far CancelToken.never)
+  sent <- writeUntil channel (encodeUtf8 "kept") far CancelToken.never
+  verdict "cancelled-write-did-not-start" (isNone cut)
+  verdict "later-write-sent" (match sent
+    Ok (Written 4) => True
+    _ => False)
+
+main : <Clock, Signal, Stdin, Stdout, Stderr> Unit
+main = match open ()
+  Err _ => ePutStrLn "open-failed"
+  Ok channel =>
+    let far = Async.run (Deadline.after (millis 20000))
+    Async.run (match args ()
+      ["read"] => cancelledRead channel far
+      ["write"] => cancelledWrite channel far
+      _ => verdict "known-mode" False)
+    bestEffort "the verdict is the earlier output" (release channel)
+    ePutStrLn "done"

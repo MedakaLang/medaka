@@ -549,6 +549,52 @@ test "a legacy read during the lease does not poison reads after release" = with
       ],
   ])
 
+-- `feed` with the input ended behind `text`, so that a read of the child's
+-- never waits for more.
+feedAndClose : String -> Process p -> <Exec p, Clock> (Bytes, String)
+feedAndClose text p =
+  if run (send p (encodeUtf8 text)) && closeStdin p == Ok () then
+    bothStreams p
+  else
+    (empty, "SEND-FAILED")
+
+-- Runs one mode of the `cancelled` child on an input of `input` and then its
+-- end: its standard output and whether every one of `verdicts` held.
+expectCancelled : String ->
+  String ->
+  String ->
+  String ->
+  List String ->
+  <Exec, Clock> Expectation
+expectCancelled binary mode input output verdicts =
+  match withChild binary [mode] (feedAndClose input)
+    Err e => fail e
+    Ok ((out, err), status) =>
+      expectAll
+        ([expectEqual output (decodeUtf8Lossy out)]
+          ++ map (name => expectEqual 1 (countLines "\{name}=ok" err)) verdicts
+          ++ [
+            expectFalse (contains "=FAIL" err),
+            expectEqual 0 (exitCode status),
+            expectDone err,
+          ])
+
+test "a read begun by a cancelled task takes nothing of the input already waiting" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "cancelled",
+    expectCancelled "\{dir}/cancelled" "read" "abcdef" "" [
+      "read-first", "cancelled-read-did-not-start", "waiting-input-kept"
+    ],
+  ])
+
+test "a write begun by a cancelled task puts nothing on standard output" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "cancelled",
+    expectCancelled "\{dir}/cancelled" "write" "" "kept" [
+      "cancelled-write-did-not-start", "later-write-sent"
+    ],
+  ])
+
 -- Runs `script` under sh with the compiled child as $0.
 viaShell : String ->
   String ->

@@ -1,5 +1,5 @@
 # META
-source_lines=77
+source_lines=139
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `stdlib/async/task.mdk`.
@@ -7,7 +7,10 @@ stages=DESUGAR,MARK
 -- The slow task sleeps 50 milliseconds against a deadline of 5, and the fast
 -- one only yields, so a loaded machine does not swap their order.
 
-import async.{Async, await, liftIO, run, sleep, spawn, spawnTask, yield}
+import async.{
+  Async, Task, await, awaitAny, liftIO, newEvent, run, setEventInPlace, sleep,
+  spawn, spawnTask, until, waitEvent, yield
+}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
 import async.task.{AwaitResult(..), awaitUntil}
@@ -70,6 +73,65 @@ test "awaitUntil answers Finished for a finished task even when cancelled and pa
     awaitUntil task deadline token
   expectEqual (Finished 7) (run prog)
 
+-- `n` steps that do nothing, none of them a place where a task is cancelled:
+-- the steps a region's watcher takes to cancel it.  The helper of
+-- stdlib/async_cancel_test.mdk again: one shared copy would need a new stdlib
+-- export, because no module both test files import can hold it.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- A task that waits on an event nothing sets.
+parked : Unit -> Async e Int
+parked _ = deferThen (liftIO (_ => newEvent ())) (never => deferThen (awaitAny [
+  waitEvent never,
+]) (_ =>
+  deferPure 1))
+
+tells : Ref (List String) -> Task Int -> Async <Clock | e> Unit
+tells log task = deferThen (awaitUntil
+  task
+  Deadline.never
+  CancelToken.never) (seen => liftIO (_ => log := debug seen :: !log))
+
+-- A task that waits for another with `awaitUntil`, both cancelled together.
+-- The waiting task is the region's own or one spawned after the other, so
+-- that either may end first.
+cancelledTogether : Bool -> <Clock> (Option Unit, List String)
+cancelledTogether waitInRegionTask =
+  let log = Ref []
+  let prog : Async <Clock> (Option Unit) = defer
+    stop <- liftIO (_ => newEvent ())
+    spawn
+      (deferThen yield (_ => deferThen yield (_ => liftIO (_ =>
+        setEventInPlace stop))))
+    until (waitEvent stop) (defer
+      task <- spawnTask (parked ())
+      if waitInRegionTask then
+        tells log task
+      else
+        deferThen (spawn (tells log task)) (_ =>
+          deferMap (_ => ()) (parked ())))
+  (run prog, !log)
+
+test "awaitUntil by a task cancelled with the task it waits for ends there, and answers nothing" =
+  expectEqual
+    [(None, []), (None, [])]
+    [cancelledTogether True, cancelledTogether False]
+
+test "awaitUntil begun by a cancelled task does not answer, though its task has finished" =
+  let log = Ref []
+  let prog : Async <Clock> (Option Unit) = defer
+    task <- spawnTask (deferPure 7)
+    _ <- await task
+    stop <- liftIO (_ => newEvent ())
+    until (waitEvent stop) (defer
+      liftIO (_ => setEventInPlace stop)
+      idle 6
+      tells log task)
+  expectEqual (None, []) (run prog, !log)
+
 test "awaitUntil reports cancellation before the deadline" =
   let done = Ref False
   let prog : Async <Clock> (AwaitResult Int) = defer
@@ -81,7 +143,7 @@ test "awaitUntil reports cancellation before the deadline" =
   expectEqual AwaitCancelled (run prog)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "await" false) (mem "liftIO" false) (mem "run" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "await" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "newEvent" false) (mem "run" false) (mem "setEventInPlace" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -97,10 +159,20 @@ test "awaitUntil reports cancellation before the deadline" =
 (DTest false "awaitUntil answers AwaitTimedOut against a slower task, which still finishes" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 5))))) (ELam ((PVar "deadline")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "CancelToken.never"))) (ELam ((PVar "result")) (EApp (EVar "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "AwaitResult") (TyCon "Int")) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "AwaitTimedOut")) (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
 (DTest false "awaitUntil answers AwaitCancelled when another task cancels the token" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "CancelToken.cancel") (EVar "token")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "token"))) (ELam ((PVar "result")) (EApp (EVar "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "AwaitResult") (TyCon "Int")) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "AwaitCancelled")) (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
 (DTest false "awaitUntil answers Finished for a finished task even when cancelled and past the deadline" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.cancel") (EVar "token"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000)))))) (ELam ((PVar "deadline")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "token")))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "AwaitResult") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Finished") (ELit (LInt 7)))) (EApp (EVar "run") (EVar "prog"))))))
+(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EVar "deferPure") (ELit LUnit)) (EApp (EApp (EVar "deferThen") (EApp (EVar "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
+(DTypeSig false "parked" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
+(DFunDef false "parked" (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EVar "deferPure") (ELit (LInt 1))))))))
+(DTypeSig false "tells" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Task") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
+(DFunDef false "tells" ((PVar "log") (PVar "task")) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "CancelToken.never"))) (ELam ((PVar "seen")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EVar "debug") (EVar "seen")) (EUnOp "!" (EVar "log")))))))))
+(DTypeSig false "cancelledTogether" (TyFun (TyCon "Bool") (TyEffect ("Clock") None (TyTuple (TyApp (TyCon "Option") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "cancelledTogether" ((PVar "waitInRegionTask")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "parked") (ELit LUnit)))) (ELam ((PVar "task")) (EIf (EVar "waitInRegionTask") (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task")) (EApp (EApp (EVar "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task")))) (ELam (PWild) (EApp (EApp (EVar "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "parked") (ELit LUnit))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoExpr (ETuple (EApp (EVar "run") (EVar "prog")) (EUnOp "!" (EVar "log"))))))
+(DTest false "awaitUntil by a task cancelled with the task it waits for ends there, and answers nothing" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (EVar "None") (EListLit)) (ETuple (EVar "None") (EListLit)))) (EListLit (EApp (EVar "cancelledTogether") (EVar "True")) (EApp (EVar "cancelledTogether") (EVar "False")))))
+(DTest false "awaitUntil begun by a cancelled task does not answer, though its task has finished" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "run") (EVar "prog")) (EUnOp "!" (EVar "log")))))))
 (DTest false "awaitUntil reports cancellation before the deadline" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.cancel") (EVar "token"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000)))))) (ELam ((PVar "deadline")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "token")))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "AwaitResult") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "AwaitCancelled")) (EApp (EVar "run") (EVar "prog"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "await" false) (mem "liftIO" false) (mem "run" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "await" false) (mem "awaitAny" false) (mem "liftIO" false) (mem "newEvent" false) (mem "run" false) (mem "setEventInPlace" false) (mem "sleep" false) (mem "spawn" false) (mem "spawnTask" false) (mem "until" false) (mem "waitEvent" false) (mem "yield" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -116,4 +188,14 @@ test "awaitUntil reports cancellation before the deadline" =
 (DTest false "awaitUntil answers AwaitTimedOut against a slower task, which still finishes" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (ELit (LInt 5))))) (ELam ((PVar "deadline")) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "CancelToken.never"))) (ELam ((PVar "result")) (EApp (EMethodRef "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "AwaitResult") (TyCon "Int")) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "AwaitTimedOut")) (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
 (DTest false "awaitUntil answers AwaitCancelled when another task cancels the token" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "CancelToken.cancel") (EVar "token")))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "token"))) (ELam ((PVar "result")) (EApp (EMethodRef "deferPure") (ETuple (EVar "result") (EUnOp "!" (EVar "done")))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyTuple (TyApp (TyCon "AwaitResult") (TyCon "Int")) (TyCon "Bool"))))) (DoLet false false (PTuple (PVar "result") (PVar "doneThen")) (EApp (EVar "run") (EVar "prog"))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "AwaitCancelled")) (EVar "result")) (EApp (EVar "expectFalse") (EVar "doneThen")) (EApp (EVar "expectTrue") (EUnOp "!" (EVar "done"))))))))
 (DTest false "awaitUntil answers Finished for a finished task even when cancelled and past the deadline" (EBlock (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EMethodRef "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.cancel") (EVar "token"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000)))))) (ELam ((PVar "deadline")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "token")))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "AwaitResult") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Finished") (ELit (LInt 7)))) (EApp (EVar "run") (EVar "prog"))))))
+(DTypeSig false "idle" (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Unit"))))
+(DFunDef false "idle" ((PVar "n")) (EIf (EBinOp "<=" (EVar "n") (ELit (LInt 0))) (EApp (EMethodRef "deferPure") (ELit LUnit)) (EApp (EApp (EMethodRef "deferThen") (EApp (EMethodRef "deferPure") (ELit LUnit))) (ELam (PWild) (EApp (EVar "idle") (EBinOp "-" (EVar "n") (ELit (LInt 1))))))))
+(DTypeSig false "parked" (TyFun (TyCon "Unit") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "Int"))))
+(DFunDef false "parked" (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "never")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitEvent") (EVar "never"))))) (ELam (PWild) (EApp (EMethodRef "deferPure") (ELit (LInt 1))))))))
+(DTypeSig false "tells" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Task") (TyCon "Int")) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
+(DFunDef false "tells" ((PVar "log") (PVar "task")) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "Deadline.never")) (EVar "CancelToken.never"))) (ELam ((PVar "seen")) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "$setRef") (EVar "log")) (EBinOp "::" (EApp (EMethodRef "debug") (EVar "seen")) (EUnOp "!" (EVar "log")))))))))
+(DTypeSig false "cancelledTogether" (TyFun (TyCon "Bool") (TyEffect ("Clock") None (TyTuple (TyApp (TyCon "Option") (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
+(DFunDef false "cancelledTogether" ((PVar "waitInRegionTask")) (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawn") (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EVar "yield")) (ELam (PWild) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop")))))))))) (ELam (PWild) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "parked") (ELit LUnit)))) (ELam ((PVar "task")) (EIf (EVar "waitInRegionTask") (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "spawn") (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task")))) (ELam (PWild) (EApp (EApp (EMethodRef "deferMap") (ELam (PWild) (ELit LUnit))) (EApp (EVar "parked") (ELit LUnit))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoExpr (ETuple (EApp (EVar "run") (EVar "prog")) (EUnOp "!" (EVar "log"))))))
+(DTest false "awaitUntil by a task cancelled with the task it waits for ends there, and answers nothing" (EApp (EApp (EVar "expectEqual") (EListLit (ETuple (EVar "None") (EListLit)) (ETuple (EVar "None") (EListLit)))) (EListLit (EApp (EVar "cancelledTogether") (EVar "True")) (EApp (EVar "cancelledTogether") (EVar "False")))))
+(DTest false "awaitUntil begun by a cancelled task does not answer, though its task has finished" (EBlock (DoLet false false (PVar "log") (EApp (EVar "Ref") (EListLit))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EMethodRef "deferPure") (ELit (LInt 7))))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "await") (EVar "task"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "newEvent") (ELit LUnit))))) (ELam ((PVar "stop")) (EApp (EApp (EVar "until") (EApp (EVar "waitEvent") (EVar "stop"))) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "setEventInPlace") (EVar "stop"))))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "idle") (ELit (LInt 6)))) (ELam (PWild) (EApp (EApp (EVar "tells") (EVar "log")) (EVar "task"))))))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "Option") (TyCon "Unit"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (ETuple (EVar "None") (EListLit))) (ETuple (EApp (EVar "run") (EVar "prog")) (EUnOp "!" (EVar "log")))))))
 (DTest false "awaitUntil reports cancellation before the deadline" (EBlock (DoLet false false (PVar "done") (EApp (EVar "Ref") (EVar "False"))) (DoLet false false (PVar "prog") (EAnnot (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "spawnTask") (EApp (EVar "slow") (EVar "done")))) (ELam ((PVar "task")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.new") (ELit LUnit))) (ELam ((PVar "token")) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "CancelToken.cancel") (EVar "token"))) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EApp (EVar "Deadline.after") (EApp (EVar "millis") (EUnOp "-" (ELit (LInt 1000)))))) (ELam ((PVar "deadline")) (EApp (EApp (EApp (EVar "awaitUntil") (EVar "task")) (EVar "deadline")) (EVar "token")))))))))) (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") None)) (TyApp (TyCon "AwaitResult") (TyCon "Int"))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EVar "AwaitCancelled")) (EApp (EVar "run") (EVar "prog"))))))

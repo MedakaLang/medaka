@@ -112,6 +112,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`spawn`](async.md#spawn): `Async e Unit -> Async e Unit`
 - [`spawnTask`](async.md#spawntask): `Async e a -> Async e (Task a)`
 - [`awaitAny`](async.md#awaitany): `List (Wait e) -> Async e Unit`
+- [`awaitHandOff`](async.md#awaithandoff): `(Unit -> Bool) -> List (Wait e) -> Async e Unit`
 - [`waitRead`](async.md#waitread): `Int -> Wait <Clock | e>`
 - [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
 - [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`

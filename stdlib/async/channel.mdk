@@ -35,7 +35,7 @@
    `async.cancel_token` module. -}
 
 import async.{
-  Async, Event, Wait, awaitAny, checkpoint, isEventSet, liftIO, newEvent,
+  Async, Event, Wait, awaitHandOff, checkpoint, isEventSet, liftIO, newEvent,
   onCancel, setEventInPlace, waitEvent
 }
 import async.cancel_token.{CancelToken}
@@ -238,13 +238,17 @@ sendNow stop extra (Channel cap queue closed senders receivers) x =
       let slot = Ref (Some x)
       join senders (Parked turn slot)
       onCancel
-        (parkUntil turn extra (_ =>
-          sendSettled
-            stop
-            (Channel cap queue closed senders receivers)
-            turn
-            slot))
-        (liftIO (_ => leave senders turn))
+        (parkUntil
+          (_ => isNone !slot)
+          turn
+          extra
+          (_ =>
+            sendSettled
+              stop
+              (Channel cap queue closed senders receivers)
+              turn
+              slot))
+        (liftIO (_ => leaveUnlessWoken senders turn))
 
 -- What a parked sender answers once it wakes, or `None` to park again.
 sendSettled : (Unit -> <e> Option SendResult) ->
@@ -288,13 +292,17 @@ recvNow stop extra (Channel cap queue closed senders receivers) =
           let slot = Ref None
           join receivers (Parked turn slot)
           onCancel
-            (parkUntil turn extra (_ =>
-              recvSettled
-                stop
-                (Channel cap queue closed senders receivers)
-                turn
-                slot))
-            (liftIO (_ => leave receivers turn))
+            (parkUntil
+              (_ => isSome !slot)
+              turn
+              extra
+              (_ =>
+                recvSettled
+                  stop
+                  (Channel cap queue closed senders receivers)
+                  turn
+                  slot))
+            (liftIO (_ => leaveUnlessWoken receivers turn))
 
 -- What a parked receiver answers once it wakes, or `None` to park again.
 recvSettled : (Unit -> <e> Option (RecvResult a)) ->
@@ -313,15 +321,20 @@ recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
       pure given
 
 -- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
--- its place in its line while it parks again.  A task cancelled here leaves
--- its line in the turn it is cancelled in, before any other task can serve it.
--- One that has been served is not cancelled here: its event is set, and a task
--- that got past the `checkpoint` of its operation has not yet gone on past a
--- wait as a cancelled task may once.
-parkUntil : Event -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
-parkUntil turn extra settle = go ()
+-- its place in its line while it parks again.  `served` says whether the
+-- other side has moved the task's value: a task cancelled here ends unless it
+-- has, and its caller's hook takes it out of the line.  A channel that closed
+-- under a cancelled task has not served it, so the task does not go on to
+-- read the close as the end of the stream.
+parkUntil : (Unit -> Bool) ->
+  Event ->
+  List (Wait e) ->
+  (Unit -> <e> Option r) ->
+  Async e r
+parkUntil served turn extra settle = go ()
   where
-    go _ = deferThen (awaitAny
+    go _ = deferThen (awaitHandOff
+      served
       (waitEvent turn :: extra)) (_ => deferThen (liftIO (_ =>
       settle ())) (seen => match seen
       Some r => deferPure r
@@ -388,6 +401,11 @@ leave (Line waiting gaveUp) turn =
   if !gaveUp * 2 > D.size !waiting then
     waiting := D.fromList (filter stillWaiting (toList !waiting))
     gaveUp := 0
+
+-- For a task that ends in its wait.  One whose event is set is in no line:
+-- the channel closed and emptied it.
+leaveUnlessWoken : Line a -> Event -> Unit
+leaveUnlessWoken line turn = if isEventSet turn then () else leave line turn
 
 stillWaiting : Parked a -> Bool
 stillWaiting (Parked turn _) = not (isEventSet turn)
