@@ -1680,8 +1680,9 @@ wantAuthorityFrom : ModuleCtx ->
   Authority ->
   Unit
 wantAuthorityFrom mctx origin exact lower upper =
+  let demand = if exact then IndexMatch else Inclusion
   let want =
-    pair => wantAuthorityOne mctx None origin exact False (fst pair) (snd pair)
+    pair => wantAuthorityOne mctx None origin demand (fst pair) (snd pair)
   fold
     (_ pair =>
       want pair
@@ -1714,11 +1715,24 @@ wantIndexHalf : ModuleCtx ->
   Authority ->
   Unit
 wantIndexHalf mctx label covering lower upper =
+  let demand = if covering then IndexCover else IndexMatch
   fold
-    (_ pair =>
-      wantAuthorityOne mctx label None True covering (fst pair) (snd pair))
+    (_ pair => wantAuthorityOne mctx label None demand (fst pair) (snd pair))
     ()
     (authSplit lower upper)
+
+-- What an authority obligation asks: that the lower bound lie within the upper,
+-- or one half of an index equality, which an uncovered row atom ([IndexCover])
+-- states in one direction only.
+data AuthorityDemand = Inclusion | IndexMatch | IndexCover
+
+isIndexHalf : AuthorityDemand -> Bool
+isIndexHalf Inclusion = False
+isIndexHalf _ = True
+
+isCovering : AuthorityDemand -> Bool
+isCovering IndexCover = True
+isCovering _ = False
 
 -- [label]: the row label the obligation is an atom's, which compares in the
 -- label's order alone; a value's or an index authority's is held as a path
@@ -1727,28 +1741,27 @@ wantIndexHalf mctx label covering lower upper =
 wantAuthorityOne : ModuleCtx ->
   Option String ->
   Option String ->
-  Bool ->
-  Bool ->
+  AuthorityDemand ->
   Authority ->
   Authority ->
   Unit
-wantAuthorityOne mctx label origin exact covering lower upper
+wantAuthorityOne mctx label origin demand lower upper
   | EffectSolver.hasSummaryScope mctx.mcCells.effectSummaries =
     EffectSolver.recordAuthorityAt
       mctx.mcCells.effectSummaries
       label
       origin
-      exact
-      (obligationSiteHere mctx covering)
+      (isIndexHalf demand)
+      (obligationSiteHere mctx (isCovering demand))
       (authNorm lower)
       (authNorm upper)
-  | isNone label && exact && authHolds lower upper = ()
-  | (isSome label || not exact) && authSub lower upper = ()
+  | isNone label && isIndexHalf demand && authHolds lower upper = ()
+  | (isSome label || not (isIndexHalf demand)) && authSub lower upper = ()
   | otherwise = match solveFlexibleUpper mctx lower upper
     True => ()
     False =>
-      if exact then
-        reportIndexFailure mctx covering mctx.mcLoc lower upper
+      if isIndexHalf demand then
+        reportIndexFailure mctx (isCovering demand) mctx.mcLoc lower upper
       else
         reportAuthorityFailure mctx mctx.mcLoc origin lower upper
 
@@ -3017,15 +3030,18 @@ refStored dyn t = match normalize t
 -- than copying the first value's closed rows. Other shape equations use ordinary
 -- `unify`, including the order a plain type mismatch names the two sides in:
 -- `unifyInto` names the slot first,
--- as a call argument's `unify` did; `unifyIntoOrd True` names the value first,
+-- as a call argument's `unify` did; `unifyIntoOrd ValueFirst` names the value first,
 -- as an annotation and a supplied field do (through `argumentIntoOrd`).
 export
 unifyInto : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyInto dyn pos e a = unifyIntoOrd dyn False pos e a
+unifyInto dyn pos e a = unifyIntoOrd dyn SlotFirst pos e a
 
--- [valueFirst] is only the operand order of the fallback `unify`.
+-- Which operand a plain type mismatch names first.
+public export data OperandOrder = SlotFirst | ValueFirst
+
+-- [order] is only the operand order of the fallback `unify`.
 export
-unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
+unifyIntoOrd : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
 unifyIntoOrd dyn valueFirst pos e a =
   if monoHasPackedArrow e || monoHasPackedArrow a then
     if pos then
@@ -3036,11 +3052,11 @@ unifyIntoOrd dyn valueFirst pos e a =
 
 -- Capture a directed judgment once; recursive descent does not rescan every
 -- remaining type subtree for packed arrows.
-unifyIntoStep : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
+unifyIntoStep : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
 unifyIntoStep dyn valueFirst pos e a =
   unifyIntoN dyn valueFirst pos (normalize e) (normalize a)
 
-unifyIntoN : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
+unifyIntoN : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
 unifyIntoN dyn _ True (TVar cell) (lower@(TFun _ _ _)) =
   bindValueUpper dyn cell lower
 unifyIntoN dyn _ True (TVar cell) (lower@(TApp _ _)) =
@@ -3096,7 +3112,14 @@ unifyIntoN dyn vf _ e a = unifyOrdered dyn vf e a
 -- again: a variable the value's own head has just solved (`?f := List`) now
 -- has a variance and the argument flows by it; a head still unread (a rigid
 -- `f`, two variables) holds the argument by equality (EFFECTS-SEMANTICS §7).
-unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
+unifyIntoUnseen : DynCtx ->
+  OperandOrder ->
+  Bool ->
+  Mono ->
+  Mono ->
+  Mono ->
+  Mono ->
+  Unit
 unifyIntoUnseen dyn vf pos e1 e2 a1 a2 =
   unifyOrdered dyn vf e1 a1
   match slotVariance dyn.dcModule e1
@@ -3134,9 +3157,9 @@ collectValueAllowance dyn rows =
   fold (_ lower => rowInto dyn True upper lower) () rows
   upper
 
-unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyOrdered dyn True e a = unifyIn dyn a e
-unifyOrdered dyn False e a = unifyIn dyn e a
+unifyOrdered : DynCtx -> OperandOrder -> Mono -> Mono -> Unit
+unifyOrdered dyn ValueFirst e a = unifyIn dyn a e
+unifyOrdered dyn SlotFirst e a = unifyIn dyn e a
 
 -- Check the known inclusion without equating the allowance with the performed
 -- row. In particular, a pure alternative must not close an allowance's tail.

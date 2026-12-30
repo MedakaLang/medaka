@@ -118,8 +118,8 @@ import types.tc_unify.{
   noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
   poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
   settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
-  unifyIntoOrd, unifySourceDomains, valueJoinOps, wantSlotAuthority, closeScope,
-  lowerToCurrent, monoUnboundVarLevels
+  OperandOrder(..), unifyIntoOrd, unifySourceDomains, valueJoinOps,
+  wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
 }
 import types.tc_decls.{
   astTypeFreshTbl,
@@ -979,7 +979,7 @@ flowFieldAssign env rname ri subst fn val known =
       let vt = match known
         Some t => t
         None => inferExpected at val slot
-      argumentIntoOrd True at (Some val) slot vt
+      argumentIntoOrd ValueFirst at (Some val) slot vt
 
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
@@ -2311,7 +2311,7 @@ inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferAppResultFirst env hd args expected =
   let ft = infer env hd
   match resultAfterArrows (listLen args) ft
-    Some res => unifyIntoOrd env.teDyn False True expected res
+    Some res => unifyIntoOrd env.teDyn SlotFirst True expected res
     None => ()
   let res = inferAppArgsAgainst env hd ft args
   settleFieldReads env.teDyn.dcModule False
@@ -2653,13 +2653,13 @@ doUnitAlready dyn = match dyn.dcDo
 -- is the one route by which an argument determines an effect's parameter,
 -- whatever the callee's name, position or implementation.
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentInto env arg dom xt = argumentIntoOrd False env arg dom xt
+argumentInto env arg dom xt = argumentIntoOrd SlotFirst env arg dom xt
 
--- [valueFirst] is only the operand order a plain type mismatch names the two
+-- [order] is only the operand order a plain type mismatch names the two
 -- sides in: a call argument names the slot first, a supplied record field the
 -- value first, as their `unify`s did.
-argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentIntoOrd valueFirst env arg dom xt =
+argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentIntoOrd order env arg dom xt =
   match arg
     Some e => recordValueFileBound env.teDyn.dcModule e dom xt
     None => ()
@@ -2669,7 +2669,7 @@ argumentIntoOrd valueFirst env arg dom xt =
       -- A value of another type is reported as that, and has no authority to
       -- hold to the slot's.
       let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>
-        unifyIntoOrd env.teDyn valueFirst True d xt)
+        unifyIntoOrd env.teDyn order True d xt)
       if not mistyped then
         wantSlotAuthority
           env.teDyn.dcModule
@@ -2681,7 +2681,7 @@ argumentIntoOrd valueFirst env arg dom xt =
             arg
             xt)
           q
-    _ => unifyIntoOrd env.teDyn valueFirst True dom xt
+    _ => unifyIntoOrd env.teDyn order True dom xt
 
 -- The same judgment for an expression that flows into a declared type rather
 -- than a parameter: a signed body into its result, a lambda or method body into
@@ -3128,7 +3128,7 @@ inferAscribed env e annot =
   -- into its parameter: a qualified annotation bounds its abstraction.  A value that is
   -- not of the written type is no fault of the monad of a do-chain around it.
   let apart = { env | teDyn = { env.teDyn | dcDo = None } }
-  argumentIntoOrd True apart (Some e) annot t
+  argumentIntoOrd ValueFirst apart (Some e) annot t
 
 -- An annotation with type variables.  It is inferred one level in, so a variable that met
 -- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
