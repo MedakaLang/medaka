@@ -47,6 +47,10 @@ BUILD_SAID="${MEDAKA_BUILD_SAID:-}"
 BUILD_AGAIN=0
 [ -z "$BUILD_SAID" ] || BUILD_AGAIN=1
 unset MEDAKA_BUILD_STARTED MEDAKA_BUILD_SAID
+# The binaries built here are shared by the fingerprint of their source (BUILD
+# CACHE), which a switch that changes their code alone is not part of: the
+# functions a caller's build makes region sites are not this build's.
+unset MEDAKA_REGION_FUNCTIONS
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 # pcg_partition() lives in test/lib/pcg_partition.sh so

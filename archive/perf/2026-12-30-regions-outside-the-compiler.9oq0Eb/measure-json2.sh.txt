@@ -1,0 +1,22 @@
+#!/bin/sh
+# usage: measure-json.sh <out.tsv> <rounds>
+# Interleaved rounds of the JSON library's test program; a line a run:
+# variant, round, user s, sys s, peak KB, exit code
+P=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/place
+OUT=$1; ROUNDS=$2
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  systemd-run --user --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 \
+    env "$@" /usr/bin/time -o "$P/json-probes/m.time" -f "%U\t%S\t%M" "$P/json-probes/$bin" > "$P/json-probes/m.$variant.out" 2> /dev/null
+  rc=$?
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(tail -1 "$P/json-probes/m.time")" "$rc" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain plain X=1
+  one alloc-only-on place MEDAKA_REGIONS=1
+  one placed-off place3 X=1
+  one placed-on place3 MEDAKA_REGIONS=1
+  r=$((r + 1))
+done

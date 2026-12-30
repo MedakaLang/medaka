@@ -963,7 +963,9 @@ stored into, and unlike the collector they move cells, so their exit reads only
 words it knows to be values. The design, the three requirements that follow from
 moving, the sites and the measurements are in
 `docs/design/RUNTIME-REGIONS-DESIGN.md`; the contract is the comment above
-`MDK_RGN_MAX_DEPTH` in `runtime/medaka_rt.c`.
+`MDK_RGN_MAX_DEPTH` in `runtime/medaka_rt.c`. §12 of that document is a build
+switch that makes functions of any program region sites, for tests and
+measurements; no normal build uses it.
 
 For a C helper this adds two rules to §9.1's. A struct or buffer of the runtime's
 own is allocated with `mdk_alloc_private`, never `mdk_alloc`, which is for value cells

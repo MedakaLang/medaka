@@ -1,0 +1,39 @@
+#!/bin/sh
+# usage: place.sh <out dir> <budget bytes> <floor bytes a call> <survival, thousandths> <share, thousandths> <command of a program built with every function a site> [args...]
+# Three runs of the program:
+#   1. a census: each site's calls, bytes and largest call.  The eligible sites
+#      are those no call of which allocated over the budget and whose calls
+#      allocate the floor or more on average.
+#   2. regions opened at the eligible sites: the bytes each site's exits copied
+#      out.  The candidates are the eligible sites that copied out the survival
+#      share or less of what their calls allocated.
+#   3. a census with the candidates listed: the bytes each allocates outside
+#      every other candidate.  The placement is the candidates with the share
+#      or more of the program's allocation there.
+# Rows of numbered sites, which are the compiler's own when the command is a
+# `medaka` verb, are left out.
+W=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/wt-out
+P=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/place
+OUT=$1; BUDGET=$2; FLOOR=$3; SURVIVAL=$4; SHARE=$5; shift 5
+mkdir -p "$OUT"
+rm -f "$OUT/census1.raw" "$OUT/census2.raw" "$OUT/run.raw"
+named() { grep "^$1" "$2" | grep -v "^$1 [0-9]*:" > "$3"; }
+MEDAKA_REGIONS_CENSUS=1 MEDAKA_REGIONS_STATS_FILE="$OUT/census1.raw" "$@" > "$OUT/census1.out" 2> "$OUT/census1.err" < /dev/null
+rc=$?
+named regions-census "$OUT/census1.raw" "$OUT/census1.txt"
+echo "census 1 rc=$rc sites=$(wc -l < "$OUT/census1.txt")"
+"$W/medaka" run "$P/place.mdk" eligible "$OUT/census1.txt" "$BUDGET" "$FLOOR" > "$OUT/eligible.txt" 2> "$OUT/place.err"
+echo "eligible: $(tr ',' '\n' < "$OUT/eligible.txt" | grep -c .) sites, $(wc -c < "$OUT/eligible.txt") bytes of names"
+MEDAKA_REGIONS=1 MEDAKA_REGIONS_SITES="$(cat "$OUT/eligible.txt")" MEDAKA_REGIONS_STATS_FILE="$OUT/run.raw" "$@" > "$OUT/run.out" 2> "$OUT/run.err" < /dev/null
+rc=$?
+named regions-site "$OUT/run.raw" "$OUT/run.txt"
+echo "region run rc=$rc sites opened=$(wc -l < "$OUT/run.txt")"
+"$W/medaka" run "$P/place.mdk" table "$OUT/census1.txt" "$OUT/run.txt" "$BUDGET" "$FLOOR" > "$OUT/table.txt" 2>> "$OUT/place.err"
+"$W/medaka" run "$P/place.mdk" candidates "$OUT/census1.txt" "$OUT/run.txt" "$BUDGET" "$FLOOR" "$SURVIVAL" > "$OUT/candidates.txt" 2>> "$OUT/place.err"
+echo "candidates: $(tr ',' '\n' < "$OUT/candidates.txt" | grep -c .) sites"
+MEDAKA_REGIONS_CENSUS=1 MEDAKA_REGIONS_SITES="$(cat "$OUT/candidates.txt")" MEDAKA_REGIONS_STATS_FILE="$OUT/census2.raw" "$@" > "$OUT/census2.out" 2> "$OUT/census2.err" < /dev/null
+rc=$?
+named regions-census "$OUT/census2.raw" "$OUT/census2.txt"
+echo "census 2 rc=$rc"
+"$W/medaka" run "$P/place.mdk" placement "$OUT/census2.txt" "$SHARE" 2>> "$OUT/place.err" | tee "$OUT/placement.txt" | cut -c1-200
+"$W/medaka" run "$P/place.mdk" names "$OUT/census2.txt" "$SHARE" > "$OUT/names.txt" 2>> "$OUT/place.err"

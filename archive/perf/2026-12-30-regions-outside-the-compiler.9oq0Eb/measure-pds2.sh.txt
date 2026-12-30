@@ -1,0 +1,24 @@
+#!/bin/sh
+# usage: measure-pds2.sh <out.tsv> <rounds> <reps>
+# Interleaved rounds of the PDS request driver; a line a run:
+# variant, round, user s, sys s, peak KB, listRecords us, describeRepo us, listBlobs us
+S=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/pds
+OUT=$1; ROUNDS=$2; REPS=$3
+: > "$OUT"
+one() {
+  variant=$1; bin=$2; shift 2
+  env "$@" /usr/bin/time -o "$S/m.time" -f "%U\t%S\t%M" "$S/$bin" "$S/corpus" bulk.synth.record "$REPS" > "$S/m.out" 2> /dev/null
+  us=$(sed 's/.* us=\([0-9]*\) .*/\1/' "$S/m.out" | paste -sd'\t' -)
+  printf '%s\t%s\t%s\t%s\n' "$variant" "$r" "$(cat "$S/m.time")" "$us" >> "$OUT"
+}
+r=1
+while [ "$r" -le "$ROUNDS" ]; do
+  one plain cost.plain X=1
+  one request-off cost.req X=1
+  one request-on cost.req MEDAKA_REGIONS=1
+  one placed-off cost.place2 X=1
+  one placed-on cost.place2 MEDAKA_REGIONS=1
+  one plain-gen cost.plain MEDAKA_GC_GENERATIONAL=1
+  one placed-on-gen cost.place2 MEDAKA_REGIONS=1 MEDAKA_GC_GENERATIONAL=1
+  r=$((r + 1))
+done

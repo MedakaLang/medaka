@@ -1,0 +1,10 @@
+types.typecheck.graphModuleWorker	calls 521	outermost 5418330352	largest 196217248	share 559
+driver.loader.readModuleAt	calls 521	outermost 1570397040	largest 64734992	share 162
+frontend.resolve.resolveModuleBodies	calls 521	outermost 708642672	largest 14392800	share 73
+driver.diagnostics.servedPass	calls 521	outermost 351904544	largest 7567008	share 36
+types.tc_stamp.runStampCtx	calls 522	outermost 341345168	largest 23482608	share 35
+driver.diagnostics.desugaredPairUnless	calls 521	outermost 312638464	largest 14540144	share 32
+types.typecheck.moduleSeedFor	calls 521	outermost 198369984	largest 2063136	share 20
+types.typecheck.graphPreamble	calls 1	outermost 165636432	largest 165636432	share 17
+types.tc_decls.privateModuleExports	calls 520	outermost 49046640	largest 1748320	share 5
+total 9687115008, covered 9116311296 (941 thousandths) by 9 sites

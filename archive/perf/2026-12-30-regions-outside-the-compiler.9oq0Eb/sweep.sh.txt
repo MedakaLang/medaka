@@ -1,0 +1,32 @@
+#!/bin/sh
+# Runs each test file plain and with every function a checked region, and prints
+# one line a file: the two exit codes, whether the reports agree, and the
+# regions the test programs opened.
+# usage: sweep.sh <out dir> <every> <file>...
+W=/var/tmp/medaka-scratch/claude-0/s/710372982189/scratchpad/wt-out
+OUT=$1; EVERY=$2; shift 2
+mkdir -p "$OUT"
+cd "$W" || exit 2
+for f in "$@"; do
+  name=$(printf '%s' "$f" | tr '/.' '__')
+  rm -f "$OUT/$name.stats"
+  systemd-run --user --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 \
+    nice -n 10 env MEDAKA_TEST_BUILDER=0 timeout 900 ./medaka test --quiet "$f" \
+    > "$OUT/$name.plain.out" 2>&1
+  rc0=$?
+  start=$(date +%s)
+  systemd-run --user --quiet --scope -p MemoryMax=8G -p MemorySwapMax=0 \
+    nice -n 10 env MEDAKA_TEST_BUILDER=0 MEDAKA_REGION_FUNCTIONS='*' MEDAKA_REGIONS=1 \
+    MEDAKA_REGIONS_VERIFY=1 MEDAKA_REGIONS_EVERY="$EVERY" \
+    MEDAKA_REGIONS_STATS_FILE="$OUT/$name.stats" timeout 1800 ./medaka test --quiet "$f" \
+    > "$OUT/$name.rz.out" 2>&1
+  rc1=$?
+  secs=$(( $(date +%s) - start ))
+  if cmp -s "$OUT/$name.plain.out" "$OUT/$name.rz.out"; then same=same; else same=DIFF; fi
+  sites=0; opened=0
+  if [ -f "$OUT/$name.stats" ]; then
+    sites=$(grep -c '^regions-site [^0-9]' "$OUT/$name.stats")
+    opened=$(grep '^regions-site [^0-9]' "$OUT/$name.stats" | sed 's/.*: regions \([0-9]*\),.*/\1/' | paste -sd+ - | bc)
+  fi
+  printf '%s\t%s\t%s\t%s\tsites=%s\topened=%s\t%ss\n' "$f" "$rc0" "$rc1" "$same" "$sites" "${opened:-0}" "$secs"
+done
