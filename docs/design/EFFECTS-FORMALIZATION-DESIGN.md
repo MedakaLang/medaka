@@ -315,7 +315,7 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    verdict is wrong. The hole corpus has both sides for the 5 holes the spike could
    already express (#1103, #2111, #3382, #3496, #3501). #1118 is the task that adopted #1103.
    The other 33 waited for a feature of the model.
-2. **Stage 2 (three features done).** Grow the model in the order of 4.1. Each feature lands
+2. **Stage 2 (three features done, a fourth begun).** Grow the model in the order of 4.1. Each feature lands
    with its theorems proved again and its corpus entries. My estimate for the whole model is
    8,000 to 15,000 lines of Lean. The basis is thin: the spike is 2,478 lines for perhaps a
    fifth of the features, and the ones left are heavier.
@@ -454,6 +454,29 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
      model refuses. That compiler also accepts the corpus's fixture for #3502, and
      the generated programs do not find that hole: they take a data type apart
      through a signed function, never by a pattern in a body.
+   - The path order is begun (`EffectCore/Path.lean`). A pattern of the model is of the
+     text order or is `d/*` read as a path. What `d/*` admits is the runtime's reading
+     of a path by its text, and `Path.admits_beneath` proves that such a text names a
+     place at or beneath `d` where no component is a link. The checker's rules for the
+     pattern are proved against that: the order with a text the checker sees whole,
+     an append of a text that begins with `/` and holds no `..`, and the closure of
+     an exact path to the pattern of everything beneath it, which is the rule decided
+     on 2026-12-30 (of that one, that the pattern holds the path: the model has no
+     pattern-ranging binder to use it at). The three rules these replaced are each
+     refuted by a text (`EffectCore/Refuted.lean`). The corpus gains #3636 and #6027
+     and has 20 entries; 18 holes wait. #3564 is a `..`
+     in a text the checker does not see, which the run-time check refuses: it waits
+     for that check in the model with frames, and until then the model gives such
+     an append the whole domain and refuses a program the compiler accepts. A
+     pattern with a stem, links and a generator that writes path patterns are not
+     done either. The model's two readings, of the compiler's order (`Path.within`) and
+     of the C runtime's check (`Path.admits`), are measured by `test/formal_agreement.sh`
+     on every name over `a`, `.` and `/` up to seven characters read after a lead: the
+     compiler on 32,800 texts it sees whole, over ten shapes of pattern and lead, and
+     the runtime on 26,240 names it alone sees, over eight shapes and on three
+     engines. They answer as the model does on every one. The first run showed that
+     the runtime holds such a read to the directory of its lead and not to the wider
+     one its row may name.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
    - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,093,

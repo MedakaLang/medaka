@@ -522,10 +522,41 @@ def h3502 : Entry :=
 def wide3502 : List FunDef :=
   dprogOf [handle] [handle.con 0, handle.des 0, readAny (.cat (held ATm.top) (.var 0))]
 
+def dirp (x : String) : ATm := .lit [.dir (s x)]
+
+/- MedakaLang/medaka#3636.  The order on file paths was the order on texts, so a
+   path with a `..` lay within the pattern it begins like.
+
+     up : Unit -> <FileRead "data/*"> Result String String
+     up _ = readFile "data/../x"
+
+   The issue's program appends a leaf the checker does not see to `"data/../"`.
+   The entry writes the leaf out: a path pattern of the model holds only a text
+   the checker sees whole.  The control reads `"data/x"`. -/
+def readAt (t : String) : FunDef :=
+  { bounds := [], param := .unit, row := fr (dirp "data"), res := strT, body := .read (.lit (s t)) }
+
+def h3636 : Entry :=
+  { issue := 3636, site := some 0, hole := [readAt "data/../x"], control := [readAt "data/x"] }
+
+/- MedakaLang/medaka#6027.  An append to a value typed at a declared path bound
+   took the bound's spelling for the value's, which may be the directory's own name.
+
+     sibling : (dir : String @FileRead "a/*") -> <FileRead "a/*"> Result String String
+     sibling dir = readFile (dir ++ "b/secret")
+
+   The control appends `"/b/secret"`. -/
+def readBelow (tail : String) : FunDef :=
+  { bounds := [], param := .str (dirp "a"), row := fr (dirp "a"), res := strT,
+    body := .read (.cat (.var 0) (.lit (s tail))) }
+
+def h6027 : Entry :=
+  { issue := 6027, site := some 0, hole := [readBelow "b/secret"], control := [readBelow "/b/secret"] }
+
 def entries : List Entry :=
   [h3496, h3501, h1103, h3382, h2111, h2557,
    h782, h784, h803, h814, h825, h3523, h5292, h5293, h5318,
-   h1094, h1121, h3502]
+   h1094, h1121, h3502, h3636, h6027]
 
 /-- What is wrong with an entry's verdicts, if anything. -/
 def wrong (e : Entry) : Option String :=
