@@ -992,7 +992,7 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # record-valued carriers. One complete predicate owns one dict slot; argument vectors
 # and method quantifier positions are fields of that slot, never parallel authorities.
 #
-# The impl-`requires` producer is `registerReqSlots`, whose `requireSlot` stores the WHOLE
+# The impl-`requires` producer is `registerReqSlots`, whose `requirePredicateSlot` stores the WHOLE
 # argument vector (`knownPredicateSlot`): `requires Ix a Char` must reach route selection
 # with `Char` intact, not as the pair ("Ix","a") a tyvar-keyed producer would leave behind.
 # The single stored given is `GivenEntry` on `GraphRun.gGiven`, written by the one writer

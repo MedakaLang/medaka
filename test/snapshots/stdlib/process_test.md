@@ -1,11 +1,11 @@
 # META
-source_lines=1040
+source_lines=1035
 stages=DESUGAR,MARK
 # SOURCE
 import bytes as B
 import io_error
 import fs.{createSymlink, makeDirAll, rename, withTempDir}
-import list.{reverse}
+import list.{lookup, reverse}
 import process.{
   OutputStream(..),
   PipeChoice(..),
@@ -983,11 +983,6 @@ test "run releases the child's descriptors on every path" =
 
 -- # inheritOptions
 
-envValue : String -> List (String, String) -> Option String
-envValue _ [] = None
-envValue name ((n, v) :: rest) =
-  if n == name then Some v else envValue name rest
-
 test "inheritOptions starts the child in the directory the program is in" =
   match currentDir ()
     Err e => fail "currentDir failed: \{e}"
@@ -1013,7 +1008,7 @@ test "inheritOptions keeps the other fields of runOptions" = expectAll [
 ]
 
 test "environment lists PATH with the value getEnv gives" =
-  expectEqual (getEnv "PATH") (envValue "PATH" (environment ()))
+  expectEqual (getEnv "PATH") (lookup "PATH" (environment ()))
 
 test "environment has no entry with an empty name" =
   expectTrue (all (entry => fst entry /= "") (environment ()))
@@ -1048,7 +1043,7 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
 (DUse false (UseGroup ("fs") ((mem "createSymlink" false) (mem "makeDirAll" false) (mem "rename" false) (mem "withTempDir" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false) (mem "WorkDir" true) (mem "rootDir" false) (mem "ownDir" false) (mem "workDirAt" false) (mem "workDirPath" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "replaceAll" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -1171,13 +1166,10 @@ test "a variable that only looks like one is passed on" =
 (DTypeSig false "nextFd" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh")) None (TyCon "Int"))))
 (DFunDef false "nextFd" ((PLit LUnit)) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "fd") (EMatch (EApp (EApp (EVar "streamFd") (EVar "p")) (ELit (LInt 1))) (arm (PCon "Ok" (PVar "n")) () (EVar "n")) (arm (PCon "Err" PWild) () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))) (DoLet false false PWild (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EVar "fd"))))))))
 (DTest false "run releases the child's descriptors on every path" (EBlock (DoLet false false (PVar "before") (EApp (EVar "nextFd") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 60))) (ELit (LString "echo done"))) (EVar "None"))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 5))) (ELit (LString "sleep 30"))) (EApp (EVar "Some") (ELit (LInt 20))))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 20))) (ELit (LString "exit 0"))) (EVar "None"))) (DoExpr (EApp (EVar "missingRuns") (ELit (LInt 20)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp ">" (EVar "before") (ELit (LInt 2)))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "nextFd") (ELit LUnit))))))))
-(DTypeSig false "envValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "envValue" (PWild (PList)) (EVar "None"))
-(DFunDef false "envValue" ((PVar "name") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "envValue") (EVar "name")) (EVar "rest"))))
 (DTest false "inheritOptions starts the child in the directory the program is in" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "workDirPath") (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "workDir"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "\n")))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "pwd -P")))))))))))))
 (DTest false "inheritOptions gives the child the program's variables and one more" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "printenv MDK_INHERIT_TEST")))) (fa "environment" (EBinOp "::" (ETuple (ELit (LString "MDK_INHERIT_TEST")) (ELit (LString "v=w"))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "v=w\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts"))))))
 (DTest false "inheritOptions keeps the other fields of runOptions" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "arguments")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "arguments")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "input")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "input")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "timeoutMs")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "timeoutMs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "environment") (ELit LUnit))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))
-(DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "envValue") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
+(DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "lookup") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTest false "environment has no entry with an empty name" (EApp (EVar "expectTrue") (EApp (EApp (EVar "all") (ELam ((PVar "entry")) (EBinOp "/=" (EApp (EVar "fst") (EVar "entry")) (ELit (LString ""))))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTypeSig false "withVariable" (TyFun (TyCon "String") (TyEffect ("Clock" (atom "Exec" "/usr/bin/true")) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))
 (DFunDef false "withVariable" ((PVar "name")) (EApp (EApp (EVar "map") (ELam ((PVar "result")) (EFieldAccess (EVar "result") "outcome"))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/true"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (EVar "name") (ELit (LString "/no/such/x"))))))))))
@@ -1189,7 +1181,7 @@ test "a variable that only looks like one is passed on" =
 (DUse false (UseName ("io_error")))
 (DUse false (UseAlias ("io_error") "IoError"))
 (DUse false (UseGroup ("fs") ((mem "createSymlink" false) (mem "makeDirAll" false) (mem "rename" false) (mem "withTempDir" false))))
-(DUse false (UseGroup ("list") ((mem "reverse" false))))
+(DUse false (UseGroup ("list") ((mem "lookup" false) (mem "reverse" false))))
 (DUse false (UseGroup ("process") ((mem "OutputStream" true) (mem "PipeChoice" true) (mem "GroupChoice" true) (mem "ProcessSignal" true) (mem "SpawnOptions" true) (mem "ProcessError" true) (mem "ProcessOperation" true) (mem "StartError" true) (mem "LaunchProgress" true) (mem "launchPaths" false) (mem "rawError" false) (mem "ExitStatus" true) (mem "RunEnd" true) (mem "RunOptions" true) (mem "RunResult" true) (mem "start" false) (mem "pollExit" false) (mem "closeStdin" false) (mem "dispose" false) (mem "signal" false) (mem "streamFd" false) (mem "exitFd" false) (mem "pid" false) (mem "tryRead" false) (mem "run" false) (mem "runBytes" false) (mem "runStreaming" false) (mem "runAttached" false) (mem "inheritOptions" false) (mem "runOptions" false) (mem "spawnOptions" false) (mem "WorkDir" true) (mem "rootDir" false) (mem "ownDir" false) (mem "workDirAt" false) (mem "workDirPath" false))))
 (DUse false (UseGroup ("string") ((mem "contains" false) (mem "repeat" false) (mem "replaceAll" false) (mem "trim" false))))
 (DUse false (UseAlias ("int") "Int"))
@@ -1312,13 +1304,10 @@ test "a variable that only looks like one is passed on" =
 (DTypeSig false "nextFd" (TyFun (TyCon "Unit") (TyEffect ((atom "Exec" "/bin/sh")) None (TyCon "Int"))))
 (DFunDef false "nextFd" ((PLit LUnit)) (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EVar "options") ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "exit 0")))) (fa "stdin" (EVar "Null")) (fa "stdout" (EVar "Piped")) (fa "stderr" (EVar "Piped")) (fa "group" (EVar "OwnGroup"))))) (DoExpr (EMatch (EApp (EApp (EVar "start") (ELit (LString "/bin/sh"))) (EVar "opts")) (arm (PCon "Err" PWild) () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))) (arm (PCon "Ok" (PVar "p")) () (EBlock (DoLet false false (PVar "fd") (EMatch (EApp (EApp (EVar "streamFd") (EVar "p")) (ELit (LInt 1))) (arm (PCon "Ok" (PVar "n")) () (EVar "n")) (arm (PCon "Err" PWild) () (EBinOp "-" (ELit (LInt 0)) (ELit (LInt 1)))))) (DoLet false false PWild (EApp (EApp (EVar "reap") (EVar "p")) (ELit (LInt 1000000)))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "the child has exited"))) (EApp (EVar "dispose") (EVar "p")))) (DoExpr (EVar "fd"))))))))
 (DTest false "run releases the child's descriptors on every path" (EBlock (DoLet false false (PVar "before") (EApp (EVar "nextFd") (ELit LUnit))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 60))) (ELit (LString "echo done"))) (EVar "None"))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 5))) (ELit (LString "sleep 30"))) (EApp (EVar "Some") (ELit (LInt 20))))) (DoExpr (EApp (EApp (EApp (EVar "shRuns") (ELit (LInt 20))) (ELit (LString "exit 0"))) (EVar "None"))) (DoExpr (EApp (EVar "missingRuns") (ELit (LInt 20)))) (DoExpr (EApp (EVar "expectAll") (EListLit (EApp (EVar "expectTrue") (EBinOp ">" (EVar "before") (ELit (LInt 2)))) (EApp (EApp (EVar "expectEqual") (EVar "before")) (EApp (EVar "nextFd") (ELit LUnit))))))))
-(DTypeSig false "envValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "envValue" (PWild (PList)) (EVar "None"))
-(DFunDef false "envValue" ((PVar "name") (PCons (PTuple (PVar "n") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "name")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "envValue") (EVar "name")) (EVar "rest"))))
 (DTest false "inheritOptions starts the child in the directory the program is in" (EMatch (EApp (EVar "currentDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "fail") (EBinOp "++" (EBinOp "++" (ELit (LString "currentDir failed: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "dir")) () (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EVar "dir")) (EApp (EVar "workDirPath") (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "workDir"))) (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "\n")))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "pwd -P")))))))))))))
 (DTest false "inheritOptions gives the child the program's variables and one more" (EBlock (DoLet false false (PVar "opts") (ERecordUpdate (EApp (EVar "inheritOptions") (ELit LUnit)) ((fa "arguments" (EListLit (ELit (LString "-c")) (ELit (LString "printenv MDK_INHERIT_TEST")))) (fa "environment" (EBinOp "::" (ETuple (ELit (LString "MDK_INHERIT_TEST")) (ELit (LString "v=w"))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))) (DoExpr (EApp (EApp (EVar "expectEqual") (EApp (EVar "Ok") (EApp (EApp (EApp (EVar "ended") (ELit (LInt 0))) (ELit (LString "v=w\n"))) (ELit (LString ""))))) (EApp (EApp (EVar "run") (ELit (LString "/bin/sh"))) (EVar "opts"))))))
 (DTest false "inheritOptions keeps the other fields of runOptions" (EApp (EVar "expectAll") (EListLit (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "arguments")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "arguments")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "input")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "input")) (EApp (EApp (EVar "expectEqual") (EFieldAccess (EVar "runOptions") "timeoutMs")) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "timeoutMs")) (EApp (EApp (EVar "expectEqual") (EApp (EVar "environment") (ELit LUnit))) (EFieldAccess (EApp (EVar "inheritOptions") (ELit LUnit)) "environment")))))
-(DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "envValue") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
+(DTest false "environment lists PATH with the value getEnv gives" (EApp (EApp (EVar "expectEqual") (EApp (EVar "getEnv") (ELit (LString "PATH")))) (EApp (EApp (EVar "lookup") (ELit (LString "PATH"))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTest false "environment has no entry with an empty name" (EApp (EVar "expectTrue") (EApp (EApp (EDictApp "all") (ELam ((PVar "entry")) (EBinOp "/=" (EApp (EVar "fst") (EVar "entry")) (ELit (LString ""))))) (EApp (EVar "environment") (ELit LUnit)))))
 (DTypeSig false "withVariable" (TyFun (TyCon "String") (TyEffect ("Clock" (atom "Exec" "/usr/bin/true")) None (TyApp (TyApp (TyCon "Result") (TyCon "ProcessError")) (TyCon "RunEnd")))))
 (DFunDef false "withVariable" ((PVar "name")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "result")) (EFieldAccess (EVar "result") "outcome"))) (EApp (EApp (EVar "run") (ELit (LString "/usr/bin/true"))) (ERecordUpdate (EVar "runOptions") ((fa "environment" (EListLit (ETuple (EVar "name") (ELit (LString "/no/such/x"))))))))))
