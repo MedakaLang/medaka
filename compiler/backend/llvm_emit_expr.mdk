@@ -185,8 +185,7 @@ emitExpr e env (CRecordUpdate name base updates) =
   emitRecordUpdate e env name base updates
 emitExpr e env (CVariantUpdate con base updates) =
   emitVariantUpdate e env con base updates
-emitExpr e env (CMethod name (MethodEvidence iface arity route implRoutes methRoutes)) =
-  emitMethodValue e env name iface arity route implRoutes methRoutes
+emitExpr e env (CMethod name ev) = emitMethodValue e env name ev
 emitExpr e env (CDict name routes) = emitDictValue e env name routes
 emitExpr e env (CArray es) = emitArrayCreate e env es
 emitExpr e env (CRangeArray lo hi incl) = emitRangeArray e env lo hi incl
@@ -2043,9 +2042,9 @@ emitAppBody e env app =
           emitFallthrough e fname
         else
           emitIndirect e env hd args mode (packageCallSite e app)
-    CMethod name (MethodEvidence iface arity route implRoutes methRoutes) =>
+    CMethod name ev =>
       let argOps = emitArgs e env args
-      emitMethod e env name iface arity route implRoutes methRoutes argOps mode
+      emitMethod e env name ev argOps mode
     CDict name routes =>
       let argOps = emitArgs e env args
       emitDictApp e env name routes argOps mode
