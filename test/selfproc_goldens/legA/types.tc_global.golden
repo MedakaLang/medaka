@@ -53,7 +53,6 @@ cohRanked : ModuleCtx -> ImplEnv -> CohImpl -> CohImpl -> Bool
 cohRefile : (List CohEntry -> List CohEntry) -> CohEntry -> Map String CohFile -> Map String CohFile
 cohRowsOf : ImplEnv -> List ImplRow
 cohRowsOwnedBy : Int -> ImplEnv -> List ImplRow
-cohSameIface : IfaceRef -> IfaceRef -> Bool
 cohScan : CohSweep -> (CohImpl -> CohImpl -> Bool) -> List CohImpl -> List CohImpl -> CohScan
 cohScanDone : CohScan -> Bool
 cohScanInner : CohSweep -> (CohImpl -> CohImpl -> Bool) -> CohImpl -> List CohEntry -> (Map Int Unit, CohScan) -> (Map Int Unit, CohScan)
@@ -91,13 +90,13 @@ implHeadVars : ImplBodySite -> List (String, Mono)
 implOwnerOf : GraphCtx -> String -> ImplOwner
 implSlotKinds : ClassEnv -> Int -> TyConOrigin -> String -> Int -> List Ty -> List (Option Kind, Ty)
 inferDefaultBodies : TcEnv -> List Decl -> Unit
-inferDefaultClauses : TcEnv -> IfaceRef -> (List String, Ty, List (String, List Kind)) -> String -> List FunClause -> Unit
+inferDefaultClauses : TcEnv -> IfaceRef -> MethodTy -> String -> List FunClause -> Unit
 inferDefaultMethod : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> IfaceMethod -> Unit
 inferDefaultMethods : TcEnv -> IfaceRef -> List (String, List Kind) -> List String -> List IfaceMethod -> Unit
 inferImplBodies : TcEnv -> ClassEnv -> Int -> List (Option Loc, Decl) -> Unit
 inferImplMethod : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> ScopedImplMethod -> Unit
 inferImplMethods : TcEnv -> ClassEnv -> Int -> IfaceRef -> List (String, Mono) -> SigVars -> List Mono -> List Require -> List ScopedImplMethod -> Unit
-inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> (List String, Ty, List (String, List Kind)) -> String -> List Pat -> Expr -> Unit
+inferMethodBody : TcEnv -> IfaceRef -> MethodBodyKind -> MethodTy -> String -> List Pat -> Expr -> Unit
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneImpl : TcEnv -> ClassEnv -> Int -> Decl -> Unit
 inferPlainImpl : TcEnv -> ClassEnv -> Int -> IfaceRef -> List Ty -> List ImplMethod -> ImplSource -> Unit
@@ -119,7 +118,7 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 openMethodBodyScope : ModuleCtx -> IfaceRef -> String -> MethodBodyKind -> ScopeId
 orphanHeadText : List Ty -> String
 orphanRowCheck : ModuleCtx -> (String -> Bool) -> ImplOwner -> ImplRow -> Unit
-phantomMethodMsg : String -> List String -> (String, Ty, List (String, List Kind)) -> List (Option Loc, String)
+phantomMethodMsg : String -> List String -> CeMethod -> List (Option Loc, String)
 phantomMethodMsgs : CeRow -> List (Option Loc, String)
 pinnedAt : List String -> PinWatch -> Option Loc -> Option Loc
 pushCoherenceWarning : ModuleCtx -> Option Loc -> String -> Unit
@@ -131,7 +130,6 @@ reportImplHeadResidual : ModuleCtx -> String -> List (String, Int) -> List Predi
 reportMissingSuperImpl : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> Unit
 reportSuperContextLeaf : ModuleCtx -> SuperCheck -> IfaceRef -> List Mono -> (IfaceRef, List Mono) -> Unit
 requireArityWrong : ModuleCtx -> KindScope -> Require -> Bool
-requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requireSlotKinds : KindScope -> Require -> List (Option Kind, Ty)
 rootsMergedInto : Map String HeadVarRoot -> List (String, HeadVarRoot) -> Map String Unit
 scopeImplMethods : ModuleCtx -> IfaceRef -> ScopeId -> List ImplMethod -> List ScopedImplMethod

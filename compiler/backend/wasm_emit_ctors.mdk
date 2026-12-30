@@ -41,17 +41,8 @@ export
 isCtor : Prog -> String -> Bool
 isCtor prog name =
   isSome (omLookup name (progIndex prog).ctor.arities)
-    || isReservedCtor name
+    || WD.isReservedCtor name
     || isSyntheticCtor name
-
-isReservedCtor : String -> Bool
-isReservedCtor name = match namedRuntimeCtor name
-  Some id => match (runtimeCtorFact id).owner
-    RuntimeOption => True
-    RuntimeResult => True
-    RuntimeOrdering => True
-    _ => False
-  None => False
 
 -- The list's and Bool's constructors and the tuples, which no user table declares.  A
 -- tuple of n is the one constructor `Tup<n>` of a type `$Tuple<n>`.
@@ -113,7 +104,7 @@ ctorArity prog name = match declaredCtorArity (progIndex prog).ctor name
 ctorTypeName : Prog -> String -> String
 ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
   Some ty =>
-    if isReservedCtor name then
+    if WD.isReservedCtor name then
       optionOr ty (declaredRuntimeType (progIndex prog).ctor ty)
     else
       ty
@@ -128,7 +119,7 @@ ctorTypeName prog name = match declaredCtorOwner (progIndex prog).ctor name
 export
 ctorOrdinal : Prog -> String -> Int
 ctorOrdinal prog name =
-  if isReservedCtor name then
+  if WD.isReservedCtor name then
     syntheticCtorOrdinal name
   else match declaredCtorOrdinal (progIndex prog).ctor name
     Some ordinal => ordinal
@@ -233,7 +224,7 @@ typeRootName ty =
 export
 ctorStructName : String -> String
 ctorStructName ctor
-  | isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
+  | WD.isReservedCtor ctor || isTupleCtorName ctor = "C_" ++ ctor
   | otherwise = WN.wasmName (WN.WConstructorType ctor)
 
 -- the struct type a switch on this head casts to: `HCons` is the list's own cell,

@@ -43,9 +43,9 @@ resolveGraphWithCheckedLibraries : List String -> List String -> ResolveWalk -> 
 resolveLastAgain : ResolveWalk -> ResolvedProgram -> List Decl -> ResolvedProgram
 resolveModule : List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError)
 resolveModuleBodies : BodyChecks -> ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
-resolveModuleG : InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
+resolveModuleG : InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> ModuleResolution
 resolveModuleIn : ResolveWalk -> Option (String, List Decl) -> Map String ModuleExports -> String -> List Decl -> ResolvedModule
-resolveModuleUnder : Bool -> InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> (ModuleExports, List ResError, NameScope)
+resolveModuleUnder : Bool -> InternalGuard -> Option (String, List Decl) -> Option (Int, Int) -> List Decl -> List Decl -> Map String ModuleExports -> String -> List Decl -> ModuleResolution
 resolveModulesErrors : List Decl -> List Decl -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List ResError
 resolveModulesErrorsPairsG : ResolveWalk -> Map String ModuleExports -> List (String, List Decl) -> List (String, List ResError)

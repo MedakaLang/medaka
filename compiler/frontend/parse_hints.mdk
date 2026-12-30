@@ -1113,6 +1113,10 @@ intendedClose chars len hashes offs ends errorAt open close = go close 8
       else
         go next (tries - 1)
 
+-- a hashed raw string that ended early: its count of hashes and the offsets of
+-- its opening, its end and the quote it was written to end at
+data EarlyEnd = EarlyEnd { hashes : Int, open : Int, close : Int, stray : Int }
+
 -- Whether hashed raw string token `i` ended before its writer meant it to,
 -- as its count of hashes and the offsets of its opening, of its end and of
 -- the closing quote it was written to end at. One of three signs is asked
@@ -1120,12 +1124,7 @@ intendedClose chars len hashes offs ends errorAt open close = go close 8
 -- of hashes, as the text of a quoted literal does; the line goes on past the
 -- string with something that does not end its use; or the quote is followed
 -- by something that does. With `needsOpener` only the first sign counts.
-earlyEndOf : RawScan ->
-  Array Int ->
-  Int ->
-  Bool ->
-  Int ->
-  Option (Int, Int, Int, Int)
+earlyEndOf : RawScan -> Array Int -> Int -> Bool -> Int -> Option EarlyEnd
 earlyEndOf scan ends errorAt needsOpener i =
   let chars = scan.rsChars
   let len = scan.rsLen
@@ -1144,12 +1143,15 @@ earlyEndOf scan ends errorAt needsOpener i =
       held
         || not (endsUse chars len close)
         || endsUse chars len (stray + 1 + hashes)
-    if stray >= 0 && signed then Some (hashes, open, close, stray) else None
+    if stray >= 0 && signed then
+      Some EarlyEnd { hashes, open, close, stray }
+    else
+      None
 
 -- The raw string of a stream that ended early: the first whose text holds an
 -- opening of its own count, else the last before the stream's first lex
 -- error, at token `firstError`.
-earlyEndIn : RawScan -> Array Int -> Int -> Int -> Option (Int, Int, Int, Int)
+earlyEndIn : RawScan -> Array Int -> Int -> Int -> Option EarlyEnd
 earlyEndIn scan ends firstError errorAt = match holder 0
   Some found => Some found
   None =>
@@ -1209,7 +1211,7 @@ earlyEndDiagnostic scan index ends =
     else
       scan.rsLen
   map
-    ((hashes, open, close, stray) =>
+    ((EarlyEnd { hashes, open, close, stray }) =>
       locateParseProblem
         (index ())
         (close - 1 - hashes)

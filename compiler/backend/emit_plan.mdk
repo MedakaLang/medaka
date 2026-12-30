@@ -151,6 +151,23 @@ public export data SlotCallee = SlotCallee {
   declaredArity : Int,
 } deriving (Eq, Debug)
 
+-- the declaration word of the interface an impl entry implements (the `ifaceWordOf`
+-- word), which a `CMethod` occurrence carries too, so the two compare with `==`
+export
+implEntryIfaceWord : CImplEntry -> String
+implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
+implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
+  ifaceWord
+
+-- the entries of the interface an occurrence resolved to (`""`: none recorded, and
+-- nothing is narrowed), so two interfaces' same-spelled methods are never
+-- candidates for one another
+export
+narrowByIface : String -> List CImplEntry -> List CImplEntry
+narrowByIface "" entries = entries
+narrowByIface iface entries =
+  filterList (ent => implEntryIfaceWord ent == iface) entries
+
 -- the slots of interface [iface], in declaration order
 export
 interfaceSlots : MethodTables -> String -> List MethodSlot
@@ -486,6 +503,7 @@ trmcImplKeys ctors impls groups =
         groups))
     omEmpty
 
+export
 indexImplEntries : List CImplEntry ->
   Int ->
   OrdMap CImplEntry ->

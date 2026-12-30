@@ -1,5 +1,5 @@
 # META
-source_lines=290
+source_lines=282
 stages=DESUGAR,MARK
 # SOURCE
 -- Closure cells: allocating one, the constant cell of a closure that captures
@@ -35,9 +35,8 @@ import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
 -- enclosing scope, matching the old `sibEnv ++ env` first-match-wins concat.
 export
 sibPlaceholderEnv : List String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
-sibPlaceholderEnv [] env = env
-sibPlaceholderEnv (n :: rest) env =
-  sibPlaceholderEnv rest (omInsert n ("0", LTClosure) env)
+sibPlaceholderEnv names env =
+  fold (acc n => omInsert n ("0", LTClosure) acc) env names
 
 -- a knot cell records the binding name, its allocated cell POINTER (for stores),
 -- and its ordered capture-name list (matching the lifted define's field layout).
@@ -189,13 +188,6 @@ emitConstClosure : Emit -> String -> Int -> (String, LTy)
 emitConstClosure e lamName arity =
   (emitConstClosureCell e lamName arity, LTClosure)
 
--- drop every occurrence of a name from a list (the recursive-closure self name is
--- removed from its own free-variable set before computing the capture set).
-export
-removeStr : String -> List String -> List String
-removeStr _ [] = []
-removeStr x (y :: ys) = if x == y then removeStr x ys else y :: removeStr x ys
-
 -- eta-wrap a NAMED top-level function used as a value into a captureless static
 -- closure whose lifted body forwards every argument to `@mdk_<fname>`.  The arity
 -- is the function's defined parameter count.
@@ -312,8 +304,7 @@ exportClosure e callbacks name = match omLookup name !callbacks.closures
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omEmpty" false))))
 (DTypeSig true "sibPlaceholderEnv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "sibPlaceholderEnv" ((PList) (PVar "env")) (EVar "env"))
-(DFunDef false "sibPlaceholderEnv" ((PCons (PVar "n") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "sibPlaceholderEnv") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ETuple (ELit (LString "0")) (EVar "LTClosure"))) (EVar "env"))))
+(DFunDef false "sibPlaceholderEnv" ((PVar "names") (PVar "env")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ETuple (ELit (LString "0")) (EVar "LTClosure"))) (EVar "acc")))) (EVar "env")) (EVar "names")))
 (DData Public "KnotCell" () ((variant "KnotCell" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "knotPatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "KnotCell")) (TyCon "Unit")))))
 (DFunDef false "knotPatch" ((PVar "e") (PVar "env") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "KnotCell" PWild (PVar "cellPtr") (PVar "captureNames")) (PVar "rest"))) (EBlock (DoLet false false (PVar "words") (EApp (EApp (EApp (EVar "capWords") (EVar "e")) (EVar "env")) (EVar "captureNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFields") (EVar "e")) (EVar "cellPtr")) (EVar "words")) (EBinOp "-" (EVar "closureCaptureStart") (ELit (LInt 1))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
@@ -339,9 +330,6 @@ exportClosure e callbacks name = match omLookup name !callbacks.closures
 (DFunDef false "emitConstClosureCell" ((PVar "e") (PVar "lamName") (PVar "arity")) (EBlock (DoLet false false (PVar "codePtr") (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "lamName"))) (ELit (LString " to i64)")))) (DoLet false false (PVar "vectorPtr") (EApp (EApp (EVar "vectorCallPtr") (EVar "e")) (EVar "arity"))) (DoLet false false (PVar "initBody") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[3 x i64] [i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "arity")))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "codePtr"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "vectorPtr"))) (ELit (LString "]")))) (DoLet false false (PVar "key") (EApp (EApp (EVar "constCellKey") (EVar "e")) (EVar "initBody"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "e") "closConstCache"))) (arm (PCon "Some" (PVar "gname")) () (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "gname"))) (ELit (LString " to i64)")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "gname") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorCell")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "gname")) (ELit (LString "[3 x i64]")))) (DoExpr (EApp (EApp (EVar "emitGlobal") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString " = internal constant "))) (EApp (EVar "$core.display") (EVar "initBody"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "noteStaticCell") (EVar "e")) (EVar "gname")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closConstCache")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "gname")) (EUnOp "!" (EFieldAccess (EVar "e") "closConstCache"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "gname"))) (ELit (LString " to i64)"))))))))))
 (DTypeSig true "emitConstClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitConstClosure" ((PVar "e") (PVar "lamName") (PVar "arity")) (ETuple (EApp (EApp (EApp (EVar "emitConstClosureCell") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "LTClosure")))
-(DTypeSig true "removeStr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "removeStr" (PWild (PList)) (EListLit))
-(DFunDef false "removeStr" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "removeStr") (EVar "x")) (EVar "ys")) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "removeStr") (EVar "x")) (EVar "ys")))))
 (DTypeSig true "emitEtaClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
 (DFunDef false "emitEtaClosure" ((PVar "e") (PVar "fname")) (EBlock (DoLet false false (PVar "arity") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "fname")) (EVar "AGlobal"))))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenEta")) (EVar "fname"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitEtaDefine") (EVar "e")) (EVar "lamName")) (EVar "fname")) (EVar "arity"))) (DoExpr (EApp (EApp (EApp (EVar "emitConstClosure") (EVar "e")) (EVar "lamName")) (EVar "arity")))))
 (DTypeSig false "emitEtaDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit"))))))
@@ -384,8 +372,7 @@ exportClosure e callbacks name = match omLookup name !callbacks.closures
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omEmpty" false))))
 (DTypeSig true "sibPlaceholderEnv" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))))))
-(DFunDef false "sibPlaceholderEnv" ((PList) (PVar "env")) (EVar "env"))
-(DFunDef false "sibPlaceholderEnv" ((PCons (PVar "n") (PVar "rest")) (PVar "env")) (EApp (EApp (EVar "sibPlaceholderEnv") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ETuple (ELit (LString "0")) (EVar "LTClosure"))) (EVar "env"))))
+(DFunDef false "sibPlaceholderEnv" ((PVar "names") (PVar "env")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ETuple (ELit (LString "0")) (EVar "LTClosure"))) (EVar "acc")))) (EVar "env")) (EVar "names")))
 (DData Public "KnotCell" () ((variant "KnotCell" (ConPos (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))) ())
 (DTypeSig true "knotPatch" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "List") (TyCon "KnotCell")) (TyCon "Unit")))))
 (DFunDef false "knotPatch" ((PVar "e") (PVar "env") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (ELit LUnit)) (clause ((PCons (PCon "KnotCell" PWild (PVar "cellPtr") (PVar "captureNames")) (PVar "rest"))) (EBlock (DoLet false false (PVar "words") (EApp (EApp (EApp (EVar "capWords") (EVar "e")) (EVar "env")) (EVar "captureNames"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "storeFields") (EVar "e")) (EVar "cellPtr")) (EVar "words")) (EBinOp "-" (EVar "closureCaptureStart") (ELit (LInt 1))))) (DoExpr (EApp (EVar "go") (EVar "rest"))))))) (EApp (EVar "go") (EVar "xs0"))))
@@ -411,9 +398,6 @@ exportClosure e callbacks name = match omLookup name !callbacks.closures
 (DFunDef false "emitConstClosureCell" ((PVar "e") (PVar "lamName") (PVar "arity")) (EBlock (DoLet false false (PVar "codePtr") (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "lamName"))) (ELit (LString " to i64)")))) (DoLet false false (PVar "vectorPtr") (EApp (EApp (EVar "vectorCallPtr") (EVar "e")) (EVar "arity"))) (DoLet false false (PVar "initBody") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[3 x i64] [i64 ")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "arity")))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "codePtr"))) (ELit (LString ", i64 "))) (EApp (EVar "$core.display") (EVar "vectorPtr"))) (ELit (LString "]")))) (DoLet false false (PVar "key") (EApp (EApp (EVar "constCellKey") (EVar "e")) (EVar "initBody"))) (DoExpr (EMatch (EApp (EApp (EVar "omLookup") (EVar "key")) (EUnOp "!" (EFieldAccess (EVar "e") "closConstCache"))) (arm (PCon "Some" (PVar "gname")) () (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "gname"))) (ELit (LString " to i64)")))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "gname") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenCtorCell")) (ELit (LString "")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "registerGlobal") (EVar "e")) (EVar "False")) (EVar "gname")) (ELit (LString "[3 x i64]")))) (DoExpr (EApp (EApp (EVar "emitGlobal") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "@")) (EApp (EVar "$core.display") (EVar "gname"))) (ELit (LString " = internal constant "))) (EApp (EVar "$core.display") (EVar "initBody"))) (ELit (LString ""))))) (DoExpr (EApp (EApp (EApp (EVar "noteStaticCell") (EVar "e")) (EVar "gname")) (ELit (LInt 3)))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "closConstCache")) (EApp (EApp (EApp (EVar "omInsert") (EVar "key")) (EVar "gname")) (EUnOp "!" (EFieldAccess (EVar "e") "closConstCache"))))) (DoExpr (EBinOp "++" (EBinOp "++" (ELit (LString "ptrtoint (ptr @")) (EApp (EApp (EVar "symRef") (EVar "e")) (EVar "gname"))) (ELit (LString " to i64)"))))))))))
 (DTypeSig true "emitConstClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyTuple (TyCon "String") (TyCon "LTy"))))))
 (DFunDef false "emitConstClosure" ((PVar "e") (PVar "lamName") (PVar "arity")) (ETuple (EApp (EApp (EApp (EVar "emitConstClosureCell") (EVar "e")) (EVar "lamName")) (EVar "arity")) (EVar "LTClosure")))
-(DTypeSig true "removeStr" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "removeStr" (PWild (PList)) (EListLit))
-(DFunDef false "removeStr" ((PVar "x") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "x") (EVar "y")) (EApp (EApp (EVar "removeStr") (EVar "x")) (EVar "ys")) (EBinOp "::" (EVar "y") (EApp (EApp (EVar "removeStr") (EVar "x")) (EVar "ys")))))
 (DTypeSig true "emitEtaClosure" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
 (DFunDef false "emitEtaClosure" ((PVar "e") (PVar "fname")) (EBlock (DoLet false false (PVar "arity") (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "definedArity") (EVar "e")) (EApp (EApp (EVar "CVar") (EVar "fname")) (EVar "AGlobal"))))) (DoLet false false (PVar "lamName") (EApp (EApp (EApp (EVar "generatedName") (EVar "e")) (EVar "LN.GenEta")) (EVar "fname"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "emitEtaDefine") (EVar "e")) (EVar "lamName")) (EVar "fname")) (EVar "arity"))) (DoExpr (EApp (EApp (EApp (EVar "emitConstClosure") (EVar "e")) (EVar "lamName")) (EVar "arity")))))
 (DTypeSig false "emitEtaDefine" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Unit"))))))

@@ -48,6 +48,7 @@ import lib.event_log_record.{
   eventLogFirstSeq,
   eventLogNextSeq,
   eventLogParseEntryName,
+  EntryName(..),
   eventLogPartitionExpired,
   eventLogRetentionSeconds,
   eventLogSweepsAt,
@@ -267,21 +268,22 @@ test "an entry exactly at the bound is live and one second older is not" = expec
   ]
 
 test "the window partitions a listing without losing or reordering a row" =
-  let rows = [(3, 3000, "c"), (1, 1000, "a"), (2, 2000, "b")]
+  let rows = [
+    EntryName { seq = 3, timeSeconds = 3000, name = "c" },
+    EntryName { seq = 1, timeSeconds = 1000, name = "a" },
+    EntryName { seq = 2, timeSeconds = 2000, name = "b" },
+  ]
   let (expired, live) = eventLogPartitionExpired 500 3000 rows
   expectEach [
     (
       "the expired side holds the two oldest rows, in order",
-      expectEqual ["a", "b"] (map (row => rowName row) expired),
+      expectEqual ["a", "b"] (map (row => row.name) expired),
     ),
     (
       "the live side holds the remaining row",
-      expectEqual ["c"] (map (row => rowName row) live),
+      expectEqual ["c"] (map (row => row.name) live),
     ),
   ]
-
-rowName : (Int, Int, String) -> String
-rowName (_, _, name) = name
 
 test "a sweep is due on every interval-th entry and on no other" = expectEach [
   (

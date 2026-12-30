@@ -1,5 +1,5 @@
 # META
-source_lines=201
+source_lines=208
 stages=DESUGAR,MARK
 # SOURCE
 -- Compiler-private POSIX-"/" path string operations: dirOf / baseOf, chopExt,
@@ -203,6 +203,13 @@ pathSegments path = match stringIndexOf "/" path
 keepSegment : String -> List String
 keepSegment "" = []
 keepSegment s = [s]
+
+-- The directory [p] is in.  `dirOf "/x"` is "", which stands for the root.
+export
+parentDir : String -> String
+parentDir p = match dirOf p
+  "" => "/"
+  d => d
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
@@ -257,6 +264,8 @@ keepSegment s = [s]
 (DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
 (DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))
+(DTypeSig true "parentDir" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentDir" ((PVar "p")) (EMatch (EApp (EVar "dirOf") (EVar "p")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "d") () (EVar "d"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("fs") ((mem "errCode" false))))
@@ -311,3 +320,5 @@ keepSegment s = [s]
 (DTypeSig false "keepSegment" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "keepSegment" ((PLit (LString ""))) (EListLit))
 (DFunDef false "keepSegment" ((PVar "s")) (EListLit (EVar "s")))
+(DTypeSig true "parentDir" (TyFun (TyCon "String") (TyCon "String")))
+(DFunDef false "parentDir" ((PVar "p")) (EMatch (EApp (EVar "dirOf") (EVar "p")) (arm (PLit (LString "")) () (ELit (LString "/"))) (arm (PVar "d") () (EVar "d"))))

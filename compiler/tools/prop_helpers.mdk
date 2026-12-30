@@ -5,6 +5,7 @@
 -- the ordinary typechecker chooses the matching Arbitrary dictionary; the
 -- property runner then invokes the resulting bindings by their exact names.
 
+import list.{reverse}
 import frontend.ast.{
   noBinderId,
   Decl(..),
@@ -66,7 +67,7 @@ propHelpersFromWords (word :: rest) carriers i helpers decls =
         carriers
         (i + 1)
         (helperForCustom i custom :: helpers)
-        (prependDecls (helperDecls i custom) decls)
+        (reverse (helperDecls i custom) ++ decls)
 
 helperForCustom : Int -> CustomPlan -> PropHelper
 helperForCustom i (CustomPlan _ _ word) =
@@ -101,10 +102,6 @@ helperDecls i (CustomPlan _ carrier _) =
       loc
       noBinderId,
   ]
-
-prependDecls : List Decl -> List Decl -> List Decl
-prependDecls [] acc = acc
-prependDecls (decl :: rest) acc = prependDecls rest (decl :: acc)
 
 helperLoc : Int -> Loc
 helperLoc i = Loc "<property-helper:\{intToString i}>" 1 1 1 1

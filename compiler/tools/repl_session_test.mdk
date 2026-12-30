@@ -17,7 +17,7 @@ import frontend.ast.{Decl(..)}
 import frontend.resolve.{keyedWalk}
 import frontend.resolve_error_text.{ppResError}
 import types.typecheck.{defaultDriveInputs, tcMsg}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{withSymbolOrigins}
 import types.publish.{PubScheme, TcReport, CheckedProgram, ppPubScheme}
 import ir.core_ir.{LinkedRows(..), LinkedBinding(..)}
@@ -47,7 +47,7 @@ phrase input rows = do
       join "\n" (errors ++ map (e => tcMsg (snd e)) report.trResidual))
     (checkInput defaultDriveInputs input)
   let owner = typed.code.inputOwner
-  let (coreD, renamed, origins) =
+  let MangledUnits { muCore = coreD, muModules = renamed, muOrigins = origins } =
     mangleUnitsEv typed.code.inputCore typed.code.inputModules
   let facts = withSymbolOrigins origins typed.code.inputFacts
   let cp =

@@ -34,7 +34,7 @@ import frontend.parser.{parse}
 import frontend.desugar.{desugar}
 import frontend.resolve.{userModuleId, openWalk, resolveFile}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   ProgramFacts, emptyFacts, factsOfElabSources, factsWithEvidence
 }
@@ -244,7 +244,8 @@ typedElaboratedFacts runtimeDecls preludeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   (
     coreD ++ flatMap snd modules2,
     withSymbolOrigins origins (factsWithEvidence evTable externFacts),
@@ -1805,14 +1806,8 @@ printCapture name text =
 printEvents : String -> List String -> <IO> Unit
 printEvents name events =
   putStrLn (name ++ "_BEGIN")
-  printEventLines events
+  each putStrLn events
   putStrLn (name ++ "_END")
-
-printEventLines : List String -> <IO> Unit
-printEventLines [] = ()
-printEventLines (event :: rest) =
-  putStrLn event
-  printEventLines rest
 
 gapStateInput : WasmEmitInput
 gapStateInput = makeWasmEmitInput RawUnchecked PreludeFreeRuntime []

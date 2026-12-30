@@ -81,8 +81,8 @@ collectEVars (EApp f x) = collectEVars f ++ collectEVars x
 collectEVars (ELam _ body) = collectEVars body
 collectEVars (ELet _ _ _ v body) = collectEVars v ++ collectEVars body
 collectEVars (ELetGroup binds body) =
-  concatMapCP collectBind binds ++ collectEVars body
-collectEVars (EMatch e arms) = collectEVars e ++ concatMapCP collectArm arms
+  flatMap collectBind binds ++ collectEVars body
+collectEVars (EMatch e arms) = collectEVars e ++ flatMap collectArm arms
 collectEVars (EIf c t f) = collectEVars c ++ collectEVars t ++ collectEVars f
 collectEVars (EBinOp _ a b _) = collectEVars a ++ collectEVars b
 collectEVars (EUnOp _ e _) = collectEVars e
@@ -91,33 +91,33 @@ collectEVars (EAnnot e _) = collectEVars e
 collectEVars (EDoOrigin _ e) = collectEVars e
 collectEVars (EHeadAnnot e _) = collectEVars e
 collectEVars (EFieldAccess e _ _) = collectEVars e
-collectEVars (ERecordCreate _ _ flds) = concatMapCP collectFieldAssign flds
+collectEVars (ERecordCreate _ _ flds) = flatMap collectFieldAssign flds
 collectEVars (ERecordUpdate e flds _) =
-  collectEVars e ++ concatMapCP collectFieldAssign flds
+  collectEVars e ++ flatMap collectFieldAssign flds
 collectEVars (EVariantUpdate _ _ e flds) =
-  collectEVars e ++ concatMapCP collectFieldAssign flds
-collectEVars (ETuple es) = concatMapCP collectEVars es
-collectEVars (EListLit es) = concatMapCP collectEVars es
-collectEVars (EArrayLit es) = concatMapCP collectEVars es
+  collectEVars e ++ flatMap collectFieldAssign flds
+collectEVars (ETuple es) = flatMap collectEVars es
+collectEVars (EListLit es) = flatMap collectEVars es
+collectEVars (EArrayLit es) = flatMap collectEVars es
 collectEVars (ERangeList a b _) = collectEVars a ++ collectEVars b
 collectEVars (ERangeArray a b _) = collectEVars a ++ collectEVars b
 collectEVars (ESlice a b c _) =
   collectEVars a ++ collectEVars b ++ collectEVars c
 collectEVars (EIndex a b) = collectEVars a ++ collectEVars b
-collectEVars (EBlock stmts) = concatMapCP collectStmt stmts
-collectEVars (EDo _ stmts) = concatMapCP collectStmt stmts
+collectEVars (EBlock stmts) = flatMap collectStmt stmts
+collectEVars (EDo _ stmts) = flatMap collectStmt stmts
 collectEVars (ELit _ | ESection _ | EStringInterp _ | EGuards _ | EMapLit _ _ | ESetLit _ _ | EAsPat _ _ | EOrPat _ | EVarAt _ _ | ERef _ _ | EMethodAt _ _ _ | EDictAt _ _ _ | ENumLit _ _ _ | EWideLit _ _ _ _) =
   []
 
 collectBind : LetBind -> List String
-collectBind (LetBind _ clauses _ _) = concatMapCP collectClause clauses
+collectBind (LetBind _ clauses _ _) = flatMap collectClause clauses
 
 collectClause : FunClause -> List String
 collectClause (FunClause _ body) = collectEVars body
 
 collectArm : Arm -> List String
 collectArm (Arm _ guards body) =
-  concatMapCP collectGuard guards ++ collectEVars body
+  flatMap collectGuard guards ++ collectEVars body
 
 collectGuard : Guard -> List String
 collectGuard (GBool e) = collectEVars e
@@ -131,10 +131,6 @@ collectStmt (DoExpr e) = collectEVars e
 collectStmt (DoBind _ e) = collectEVars e
 collectStmt (DoLet _ _ _ e _) = collectEVars e
 collectStmt (DoAssign _ e) = collectEVars e
-
-concatMapCP : (a -> List b) -> List a -> List b
-concatMapCP _ [] = []
-concatMapCP f (x :: xs) = f x ++ concatMapCP f xs
 
 -- The names a declaration puts at the top level: a function, an extern, or an
 -- interface's methods.
@@ -165,7 +161,7 @@ buildCallGraph tops decls =
   let addClause graph (n, refs) =
     let calls = filterList (r => omHasKey r tops) refs
     omInsert n (calls ++ optionOr [] (omLookup n graph)) graph
-  fold addClause omEmpty (concatMapCP clauseBodies decls)
+  fold addClause omEmpty (flatMap clauseBodies decls)
 
 -- ── effectful callees ───────────────────────────────────────────────────────
 -- (name, effect-atoms) for every fn whose CALL performs a non-empty effect set:
@@ -176,10 +172,12 @@ fnEffectsTable : List (String, Scheme) -> EffectTable
 fnEffectsTable schemes = omFromPairs (reverseL (effectfulPairs schemes)) omEmpty
 
 effectfulPairs : List (String, Scheme) -> List (String, List Atom)
-effectfulPairs [] = []
-effectfulPairs ((name, sch) :: rest) = match callPerformed sch
-  [] => effectfulPairs rest
-  effs => (name, effs) :: effectfulPairs rest
+effectfulPairs schemes =
+  filterMap
+    ((name, sch) => match callPerformed sch
+      [] => None
+      effs => Some (name, effs))
+    schemes
 
 -- What applying a binding performs: its forcing row and the rows along its
 -- result spine, an effect index returned included.

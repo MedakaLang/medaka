@@ -65,10 +65,12 @@ import map as Map
 -- known vectors are derived on demand, so they cannot disagree.
 export
 predicateSlotIds : List PredicateSlot -> List Int
-predicateSlotIds [] = []
-predicateSlotIds (s :: rest) = match s.psBoundIds
-  [] => predicateSlotIds rest
-  id :: _ => id :: predicateSlotIds rest
+predicateSlotIds slots =
+  filterMap
+    (s => match s.psBoundIds
+      [] => None
+      id :: _ => Some id)
+    slots
 
 -- `idx` is the first-wins index `funPredicateSlotsIdxRef` mirrors from `funPredicateSlotsRef`.
 export

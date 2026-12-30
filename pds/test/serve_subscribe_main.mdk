@@ -23,7 +23,7 @@ import array.{make}
 import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8}
 import fs.{errCode}
-import list.{reverse}
+import list.{findMap, lookup, reverse}
 import lib.car.{Car, carBlocks, carDecode, carRoots}
 import lib.cid.{Cid, cidToString}
 import lib.dagcbor.{DagCbor(..), dagCborDecode}
@@ -270,13 +270,8 @@ splitEventAt payload cut =
       Ok body => Ok (header, body)
 
 mapField : DagCbor -> String -> Option DagCbor
-mapField (DcMap fields) name = fieldIn fields name
+mapField (DcMap fields) name = lookup name fields
 mapField _ _ = None
-
-fieldIn : List (String, DagCbor) -> String -> Option DagCbor
-fieldIn [] _ = None
-fieldIn ((key, value) :: rest) name =
-  if key == name then Some value else fieldIn rest name
 
 textField : DagCbor -> String -> String
 textField value name = match mapField value name
@@ -539,12 +534,11 @@ commitDataCid car head = match blockBytes (carBlocks car) head
       Some cid => Ok (cidToString cid)
 
 blockBytes : List (Cid, B.Bytes) -> Cid -> Option B.Bytes
-blockBytes [] _ = None
-blockBytes ((cid, bytes) :: rest) want =
-  if cidToString cid == cidToString want then
-    Some bytes
-  else
-    blockBytes rest want
+blockBytes blocks want =
+  findMap
+    ((cid, bytes) =>
+      if cidToString cid == cidToString want then Some bytes else None)
+    blocks
 
 {- | The `#sync` event's CAR against the `#commit` event's own head: one root,
    one block, and both of them that commit. A `#sync` naming some other CID —

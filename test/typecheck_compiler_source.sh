@@ -520,7 +520,7 @@ check_origin_observers() {
   echo "  ok: $1 only observes OriginUnresolved"
 }
 check_origin_observers compiler/tools/prop_plan.mdk \
-  'hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = listLength defs > 1' || exit 1
+  'hasAmbiguousUnresolved (TypeKey _n OriginUnresolved) defs = length defs > 1' || exit 1
 check_origin_observers compiler/tools/prop_runner_test.mdk \
   'stampBuiltinTy (ty@(TyCon { tyConName, tyConOrigin = OriginUnresolved })) =' || exit 1
 check_origin_observers compiler/tools/native_props_test.mdk \
@@ -992,7 +992,7 @@ echo "  ok: $prim_n distinct tconBuiltin head(s), all in resolve's primitiveType
 # record-valued carriers. One complete predicate owns one dict slot; argument vectors
 # and method quantifier positions are fields of that slot, never parallel authorities.
 #
-# The impl-`requires` producer is `registerReqSlots`, whose `requireSlot` stores the WHOLE
+# The impl-`requires` producer is `registerReqSlots`, whose `requirePredicateSlot` stores the WHOLE
 # argument vector (`knownPredicateSlot`): `requires Ix a Char` must reach route selection
 # with `Char` intact, not as the pair ("Ix","a") a tyvar-keyed producer would leave behind.
 # The single stored given is `GivenEntry` on `GraphRun.gGiven`, written by the one writer

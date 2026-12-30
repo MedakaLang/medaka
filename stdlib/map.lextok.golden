@@ -9669,35 +9669,26 @@ NEWLINE
 DEDENT
 NEWLINE
 IDENT "foldInserts"
-IDENT "_step"
-LBRACKET
-RBRACKET
+IDENT "step"
+IDENT "pairs"
 IDENT "m"
 EQUAL
-IDENT "m"
-NEWLINE
-IDENT "foldInserts"
-IDENT "step"
+IDENT "fold"
 LPAREN
+IDENT "acc"
 LPAREN
 IDENT "k"
 COMMA
 IDENT "v"
 RPAREN
-CONS
-IDENT "rest"
-RPAREN
-IDENT "m"
-EQUAL
-IDENT "foldInserts"
-IDENT "step"
-IDENT "rest"
-LPAREN
+FAT_ARROW
 IDENT "step"
 IDENT "k"
 IDENT "v"
-IDENT "m"
+IDENT "acc"
 RPAREN
+IDENT "m"
+IDENT "pairs"
 NEWLINE
 IDENT "foldDeletes"
 COLON
@@ -9725,30 +9716,21 @@ IDENT "k"
 IDENT "v"
 NEWLINE
 IDENT "foldDeletes"
-IDENT "_step"
-LBRACKET
-RBRACKET
+IDENT "step"
+IDENT "keys"
 IDENT "m"
 EQUAL
-IDENT "m"
-NEWLINE
-IDENT "foldDeletes"
-IDENT "step"
+IDENT "fold"
 LPAREN
+IDENT "acc"
 IDENT "k"
-CONS
-IDENT "rest"
-RPAREN
-IDENT "m"
-EQUAL
-IDENT "foldDeletes"
-IDENT "step"
-IDENT "rest"
-LPAREN
+FAT_ARROW
 IDENT "step"
 IDENT "k"
-IDENT "m"
+IDENT "acc"
 RPAREN
+IDENT "m"
+IDENT "keys"
 NEWLINE
 IDENT "modKeys"
 COLON
@@ -9767,23 +9749,16 @@ UPPER "Int"
 RPAREN
 NEWLINE
 IDENT "modKeys"
-LBRACKET
-RBRACKET
+IDENT "pairs"
 EQUAL
-LBRACKET
-RBRACKET
-NEWLINE
-IDENT "modKeys"
+IDENT "map"
 LPAREN
 LPAREN
 IDENT "k"
 COMMA
 IDENT "v"
 RPAREN
-CONS
-IDENT "rest"
-RPAREN
-EQUAL
+FAT_ARROW
 LPAREN
 IDENT "k"
 MOD
@@ -9791,9 +9766,8 @@ INT 8
 COMMA
 IDENT "v"
 RPAREN
-CONS
-IDENT "modKeys"
-IDENT "rest"
+RPAREN
+IDENT "pairs"
 NEWLINE
 IDENT "fstKeys"
 COLON
@@ -9808,27 +9782,11 @@ UPPER "List"
 UPPER "Int"
 NEWLINE
 IDENT "fstKeys"
-LBRACKET
-RBRACKET
+IDENT "pairs"
 EQUAL
-LBRACKET
-RBRACKET
-NEWLINE
-IDENT "fstKeys"
-LPAREN
-LPAREN
-IDENT "k"
-COMMA
-UNDERSCORE
-RPAREN
-CONS
-IDENT "rest"
-RPAREN
-EQUAL
-IDENT "k"
-CONS
-IDENT "fstKeys"
-IDENT "rest"
+IDENT "map"
+IDENT "fst"
+IDENT "pairs"
 NEWLINE
 PROP
 STRING "insert builds the same tree shape as the balance-only body"

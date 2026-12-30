@@ -206,8 +206,7 @@ atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
 -- rather than `join`'s literal separator insertion — not a real duplicate.
 joinAllFold : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
-joinAllFold acc [] = acc
-joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
+joinAllFold acc rest = fold join acc rest
 
 -- The same join with the text kept as its pieces, last first, none empty.
 -- Same declared signature as `string.join`, but slash-normalizing — not a
@@ -215,11 +214,7 @@ joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
 joinAllPieces : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
 joinAllPieces s rest =
-  stringConcat (reverse (joinPiecesGo (joinPieces [] s) rest))
-
-joinPiecesGo : List String -> List String -> List String
-joinPiecesGo acc [] = acc
-joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
+  stringConcat (reverse (fold joinPieces (joinPieces [] s) rest))
 
 -- `join` on the pieces: the seam drops every trailing `/` of the text so
 -- far and every leading `/` of `b`, and an empty side joins nothing.
@@ -243,12 +238,7 @@ joinPieces (top :: older) b
    ["a", "b"] -}
 export
 segments : String -> List String
-segments path = filterEmpty (split "/" path)
-
-filterEmpty : List String -> List String
-filterEmpty [] = []
-filterEmpty (s :: rest) =
-  if s == "" then filterEmpty rest else s :: filterEmpty rest
+segments path = filter (/= "") (split "/" path)
 
 -- # Glob patterns
 

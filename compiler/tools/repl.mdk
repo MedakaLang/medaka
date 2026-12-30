@@ -68,6 +68,7 @@ import support.path.{canonicalOrSelf, joinPath}
 import tools.doctest.{hasUseDecls}
 import support.util.{contains, joinWith, startsWith, lookupAssoc}
 import array.{last}
+import list as L
 import char.{isAlphaNumAscii}
 import string.{
   split as splitString,
@@ -139,15 +140,7 @@ endsWithKeyword line kw =
       Some c => not (isAlphaNumAscii c || c == '_')
 
 filterEmpty : List String -> List String
-filterEmpty [] = []
-filterEmpty (x :: rest)
-  | trimAscii x == "" = filterEmpty rest
-  | otherwise = x :: filterEmpty rest
-
-lastLine : List String -> Option String
-lastLine [] = None
-lastLine [x] = Some x
-lastLine (_ :: rest) = lastLine rest
+filterEmpty lines = filter (x => trimAscii x /= "") lines
 
 endsWithBlankLine : String -> Bool
 endsWithBlankLine src =
@@ -162,7 +155,7 @@ needsMore source =
   else
     let lines = splitString "\n" source
     let nonEmpty = filterEmpty lines
-    match lastLine nonEmpty
+    match L.last nonEmpty
       None => False
       Some last =>
         let first = if stringLength last > 0 then stringSlice 0 1 last else ""
@@ -397,18 +390,6 @@ printParseErr prefix e =
   ePutStrLn
     "<repl>:\{intToString line}:\{intToString adjusted}: \{parseErrorMessage e}"
 
-mapIO : (a -> <IO> Unit) -> List a -> <IO> Unit
-mapIO _ [] = ()
-mapIO f (x :: rest) =
-  let _ = f x
-  mapIO f rest
-
-mapIO_ : (a -> <IO> Unit) -> List a -> <IO> Unit
-mapIO_ _ [] = ()
-mapIO_ f (x :: rest) =
-  let _ = f x
-  mapIO_ f rest
-
 -- ── Process a declaration input ───────────────────────────────────────────
 -- A top-level value binding is initialised when the program starts, and an
 -- initialiser that aborts ends the process: Medaka panics are not catchable.
@@ -486,13 +467,13 @@ acceptDecls : String -> List Decl -> <IO> Unit
 acceptDecls src newDecls =
   let (errs, allSchemes, _bindings) = runPipeline src newDecls
   match errs
-    e :: _ => mapIO_ printErr errs
+    e :: _ => each printErr errs
     [] =>
       let known = map fst !userBindingsRef
       let newSchemes = userSchemes allSchemes known
-      mapIO printNewScheme newSchemes
+      each printNewScheme newSchemes
       let typeAnns = declTypeAnnotations newDecls
-      mapIO_ printTypeAnn typeAnns
+      each printTypeAnn typeAnns
       accumulatedRef := !accumulatedRef ++ [(src, newDecls)]
       let newUserBindings = map schemeToBinding newSchemes
       userBindingsRef := !userBindingsRef ++ newUserBindings
@@ -544,7 +525,7 @@ processExprParsed : List Decl -> <IO> Unit
 processExprParsed newDecls =
   let (errs, allSchemes, bindings) = runPipeline "" newDecls
   match errs
-    e :: _ => mapIO_ printErr errs
+    e :: _ => each printErr errs
     [] =>
       let valOpt = lookupBinding replBinderName bindings
       let schemeOpt = lookupAssoc replBinderName allSchemes
@@ -570,7 +551,7 @@ processTypeParsed : List Decl -> <IO> Unit
 processTypeParsed newDecls =
   let (errs, allSchemes, _) = runPipeline "" newDecls
   match errs
-    e :: _ => mapIO_ printErr errs
+    e :: _ => each printErr errs
     [] => match lookupAssoc replBinderName allSchemes
       Some scheme => match replResultScheme scheme
         Some rs => putStrLn (ppPubScheme rs)
@@ -585,7 +566,7 @@ processBrowse _ =
     putStrLn "(no user-defined bindings)"
   else
     let sorted = sortByKey bindings
-    mapIO_ printBrowseLine sorted
+    each printBrowseLine sorted
 
 printBrowseLine : (String, String) -> <IO> Unit
 printBrowseLine (n, t) = putStrLn "val \{n} : \{t}"

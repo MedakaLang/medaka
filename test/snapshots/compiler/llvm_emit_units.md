@@ -20,7 +20,7 @@ import backend.llvm_emit_text.{unitLinkage}
 import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
 import backend.llvm_emit_unit_facts.{ForeignFn(..), UnitFacts, noUnitFacts}
 import backend.llvm_symbols.{SymbolDefect}
-import backend.trmc_analysis.{lengthS, bindName}
+import backend.trmc_analysis.{bindName}
 import frontend.ast.{Lit(..), noDeclLoc}
 import ir.core_ir.{
   CExpr(..), CBind(..), CClause(..), CProgram(..), CImplEntry(..),
@@ -30,7 +30,7 @@ import ir.core_locs.{mapEntryLocs}
 import ir.unit_rows.{binderlessEntry}
 import list.{head}
 import support.ordmap.{omInsert, omLookup, omHasKey, omEmpty}
-import support.util.{reverseL, contains}
+import support.util.{reverseL, contains, listLen}
 import types.runtime_types.{RuntimeType(..)}
 
 -- What the unit just emitted tells the units after it.
@@ -108,7 +108,7 @@ foreignSigOf e name = match sigLookup e name
   None => FnSig [] (runtimeLTy RTValue)
 
 bindClauseArity : CBind -> Int
-bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = lengthS pats
+bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = listLen pats
 bindClauseArity (CBind _ [] _ _) = 0
 
 -- An impl entry as the units after its own read it: no body, no binder and no
@@ -181,14 +181,14 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "FnSig" true) (mem "runtimeLTy" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "ForeignFn" true) (mem "UnitFacts" false) (mem "noUnitFacts" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "SymbolDefect" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false) (mem "bindName" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapEntryLocs" false))))
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "binderlessEntry" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omEmpty" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "contains" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig false "unitFactsOf" (TyFun (TyCon "Emit") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "UnitFacts"))))))
 (DFunDef false "unitFactsOf" ((PVar "e") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoLet false false (PVar "bindings") (EApp (EApp (EApp (EVar "bindingFactsOf") (EVar "e")) (EApp (EVar "toldBinding") (EFieldAccess (EVar "e") "input"))) (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "bindings") ((fa "ufSymbols" (EUnOp "!" (EFieldAccess (EVar "e") "exported"))) (fa "ufImpls" (EApp (EApp (EVar "map") (EVar "implHead")) (EApp (EApp (EVar "filter") (ELam ((PVar "ent")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "foreignImplKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (EFieldAccess (EVar "e") "foreignImpls"))))) (EVar "implEntries")))) (fa "ufInits" (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit")))))))))
@@ -201,7 +201,7 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
 (DTypeSig false "foreignSigOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "FnSig"))))
 (DFunDef false "foreignSigOf" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PVar "sig")) () (EVar "sig")) (arm (PCon "None") () (EApp (EApp (EVar "FnSig") (EListLit)) (EApp (EVar "runtimeLTy") (EVar "RTValue"))))))
 (DTypeSig false "bindClauseArity" (TyFun (TyCon "CBind") (TyCon "Int")))
-(DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild)) (EApp (EVar "lengthS") (EVar "pats")))
+(DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild)) (EApp (EVar "listLen") (EVar "pats")))
 (DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PList) PWild PWild)) (ELit (LInt 0)))
 (DTypeSig false "implHead" (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))
 (DFunDef false "implHead" ((PCon "CImplEntry" (PVar "method") (PVar "a") (PVar "b") (PCon "CImplTagged" (PVar "iface") (PVar "head") (PVar "key") (PVar "sym") (PVar "positions") (PVar "pats") PWild))) (EApp (EVar "unlocatedHead") (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "method")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "iface")) (EVar "head")) (EVar "key")) (EVar "sym")) (EVar "positions")) (EVar "pats")) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))))))
@@ -225,14 +225,14 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true) (mem "FnSig" true) (mem "runtimeLTy" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_unit_facts") ((mem "ForeignFn" true) (mem "UnitFacts" false) (mem "noUnitFacts" false))))
 (DUse false (UseGroup ("backend" "llvm_symbols") ((mem "SymbolDefect" false))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false) (mem "bindName" false))))
+(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "bindName" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Lit" true) (mem "noDeclLoc" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CExpr" true) (mem "CBind" true) (mem "CClause" true) (mem "CProgram" true) (mem "CImplEntry" true) (mem "CImplBody" true) (mem "entryKey" false) (mem "entryMethod" false))))
 (DUse false (UseGroup ("ir" "core_locs") ((mem "mapEntryLocs" false))))
 (DUse false (UseGroup ("ir" "unit_rows") ((mem "binderlessEntry" false))))
 (DUse false (UseGroup ("list") ((mem "head" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omInsert" false) (mem "omLookup" false) (mem "omHasKey" false) (mem "omEmpty" false))))
-(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "contains" false))))
+(DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "contains" false) (mem "listLen" false))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
 (DTypeSig false "unitFactsOf" (TyFun (TyCon "Emit") (TyFun (TyCon "EmitPlan") (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "UnitFacts"))))))
 (DFunDef false "unitFactsOf" ((PVar "e") (PVar "plan") (PVar "groups") (PVar "implEntries")) (EBlock (DoLet false false (PVar "bindings") (EApp (EApp (EApp (EVar "bindingFactsOf") (EVar "e")) (EApp (EVar "toldBinding") (EFieldAccess (EVar "e") "input"))) (EVar "groups"))) (DoExpr (ERecordUpdate (EVar "bindings") ((fa "ufSymbols" (EUnOp "!" (EFieldAccess (EVar "e") "exported"))) (fa "ufImpls" (EApp (EApp (EMethodRef "map") (EVar "implHead")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "ent")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EApp (EVar "foreignImplKey") (EApp (EVar "entryMethod") (EVar "ent"))) (EApp (EVar "entryKey") (EVar "ent")))) (EFieldAccess (EVar "e") "foreignImpls"))))) (EVar "implEntries")))) (fa "ufInits" (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "module"))) (EApp (EVar "initialisedModules") (EFieldAccess (EVar "plan") "globalInit")))))))))
@@ -245,7 +245,7 @@ emitUnit input plan (cp@(CProgram groups ctorArs ctorTypes implEntries _ facts))
 (DTypeSig false "foreignSigOf" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "FnSig"))))
 (DFunDef false "foreignSigOf" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "sigLookup") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PVar "sig")) () (EVar "sig")) (arm (PCon "None") () (EApp (EApp (EVar "FnSig") (EListLit)) (EApp (EVar "runtimeLTy") (EVar "RTValue"))))))
 (DTypeSig false "bindClauseArity" (TyFun (TyCon "CBind") (TyCon "Int")))
-(DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild)) (EApp (EVar "lengthS") (EVar "pats")))
+(DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PCons (PCon "CClause" (PVar "pats") PWild) PWild) PWild PWild)) (EApp (EVar "listLen") (EVar "pats")))
 (DFunDef false "bindClauseArity" ((PCon "CBind" PWild (PList) PWild PWild)) (ELit (LInt 0)))
 (DTypeSig false "implHead" (TyFun (TyCon "CImplEntry") (TyCon "CImplEntry")))
 (DFunDef false "implHead" ((PCon "CImplEntry" (PVar "method") (PVar "a") (PVar "b") (PCon "CImplTagged" (PVar "iface") (PVar "head") (PVar "key") (PVar "sym") (PVar "positions") (PVar "pats") PWild))) (EApp (EVar "unlocatedHead") (EApp (EApp (EApp (EApp (EVar "CImplEntry") (EVar "method")) (EVar "a")) (EVar "b")) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "CImplTagged") (EVar "iface")) (EVar "head")) (EVar "key")) (EVar "sym")) (EVar "positions")) (EVar "pats")) (EApp (EVar "CLit") (EApp (EVar "LInt") (ELit (LInt 0))))))))

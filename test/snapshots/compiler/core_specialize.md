@@ -1,5 +1,5 @@
 # META
-source_lines=545
+source_lines=543
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..), Route(..)}
@@ -23,7 +23,8 @@ import ir.core_ir.{
 import ir.core_opt_inline.{isSited, raisesUnsited}
 import ir.core_opt_local_functions.{closedKey}
 import ir.core_walk.{
-  bindName, bindPats, foldExpr, isLambda, patBinders, rewriteExprScoped
+  mapBindClauses, bindName, bindPats, foldExpr, isLambda, patBinders,
+  rewriteExprScoped
 }
 import support.ordmap.{
   OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup
@@ -344,13 +345,10 @@ scanWorkers budget candidates occupied state = go []
         state := { old | workers = [] }
         go (reverse (map scan fresh) ++ done)
     scan w =
-      mapClauses
+      mapBindClauses
         (rewriteClause
           (selectSite WorkerSite budget candidates occupied state (bindName w)))
         w
-
-mapClauses : (CClause -> CClause) -> CBind -> CBind
-mapClauses f (CBind name clauses site bid) = CBind name (map f clauses) site bid
 
 -- Where a call site is: in one of the program's bindings, or in a worker.
 data SiteKind = OriginalSite | WorkerSite deriving (Eq)
@@ -555,7 +553,7 @@ workerSite _ _ _ _ e = e
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "isSited" false) (mem "raisesUnsited" false))))
 (DUse false (UseGroup ("ir" "core_opt_local_functions") ((mem "closedKey" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "mapBindClauses" false) (mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "preludeModuleId" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -602,9 +600,7 @@ workerSite _ _ _ _ e = e
 (DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
 (DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "name")) (EVar "name")) (EListLit)) (ELit (LString "prelude-body"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "OriginalSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "name")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
 (DTypeSig false "scanWorkers" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyApp (TyCon "List") (TyCon "CBind")))))))
-(DFunDef false "scanWorkers" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state")) (ELetGroup ((lgb "go" (clause ((PVar "done")) (EMatch (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers")) (arm (PList) () (EApp (EVar "reverse") (EVar "done"))) (arm (PVar "fresh") () (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EListLit)))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EVar "scan")) (EVar "fresh"))) (EVar "done"))))))))) (lgb "scan" (clause ((PVar "w")) (EApp (EApp (EVar "mapClauses") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "WorkerSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EApp (EVar "bindName") (EVar "w"))))) (EVar "w"))))) (EApp (EVar "go") (EListLit))))
-(DTypeSig false "mapClauses" (TyFun (TyFun (TyCon "CClause") (TyCon "CClause")) (TyFun (TyCon "CBind") (TyCon "CBind"))))
-(DFunDef false "mapClauses" ((PVar "f") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EVar "map") (EVar "f")) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "scanWorkers" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state")) (ELetGroup ((lgb "go" (clause ((PVar "done")) (EMatch (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers")) (arm (PList) () (EApp (EVar "reverse") (EVar "done"))) (arm (PVar "fresh") () (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EListLit)))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EVar "map") (EVar "scan")) (EVar "fresh"))) (EVar "done"))))))))) (lgb "scan" (clause ((PVar "w")) (EApp (EApp (EVar "mapBindClauses") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "WorkerSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EApp (EVar "bindName") (EVar "w"))))) (EVar "w"))))) (EApp (EVar "go") (EListLit))))
 (DData Private "SiteKind" () ((variant "OriginalSite" (ConPos)) (variant "WorkerSite" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OriginalSite") (PCon "OriginalSite")) () (EVar "True")) (arm (PTuple (PCon "WorkerSite") (PCon "WorkerSite")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "rewriteClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CClause") (TyCon "CClause"))))
@@ -645,7 +641,7 @@ workerSite _ _ _ _ e = e
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CProgram" true) (mem "DeclFacts" true) (mem "LinkedRows" true) (mem "MethodEvidence" true) (mem "unitTag" false) (mem "leadingDictParams" false) (mem "linkedBody" false) (mem "originModule" false))))
 (DUse false (UseGroup ("ir" "core_opt_inline") ((mem "isSited" false) (mem "raisesUnsited" false))))
 (DUse false (UseGroup ("ir" "core_opt_local_functions") ((mem "closedKey" false))))
-(DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
+(DUse false (UseGroup ("ir" "core_walk") ((mem "mapBindClauses" false) (mem "bindName" false) (mem "bindPats" false) (mem "foldExpr" false) (mem "isLambda" false) (mem "patBinders" false) (mem "rewriteExprScoped" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "preludeModuleId" false) (mem "joinWith" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -692,9 +688,7 @@ workerSite _ _ _ _ e = e
 (DTypeSig false "rewriteCaller" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyFun (TyCon "DeclFacts") (TyFun (TyCon "CBind") (TyCon "CBind"))))))))
 (DFunDef false "rewriteCaller" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state") (PVar "facts") (PAs "b" (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid")))) (EIf (EBinOp "==" (EApp (EApp (EVar "originModule") (EVar "facts")) (EVar "name")) (EVar "preludeModuleId")) (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "noteDecision") (EVar "state")) (EVar "name")) (EVar "name")) (EListLit)) (ELit (LString "prelude-body"))) (ELit (LString ""))) (ELit (LInt 0)))) (DoExpr (EVar "b"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "OriginalSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EVar "name")))) (EVar "clauses"))) (EVar "site")) (EVar "bid"))))
 (DTypeSig false "scanWorkers" (TyFun (TyCon "SpecializeBudget") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Candidate"))) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "Ref") (TyCon "Selection")) (TyApp (TyCon "List") (TyCon "CBind")))))))
-(DFunDef false "scanWorkers" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state")) (ELetGroup ((lgb "go" (clause ((PVar "done")) (EMatch (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers")) (arm (PList) () (EApp (EVar "reverse") (EVar "done"))) (arm (PVar "fresh") () (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EListLit)))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EVar "scan")) (EVar "fresh"))) (EVar "done"))))))))) (lgb "scan" (clause ((PVar "w")) (EApp (EApp (EVar "mapClauses") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "WorkerSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EApp (EVar "bindName") (EVar "w"))))) (EVar "w"))))) (EApp (EVar "go") (EListLit))))
-(DTypeSig false "mapClauses" (TyFun (TyFun (TyCon "CClause") (TyCon "CClause")) (TyFun (TyCon "CBind") (TyCon "CBind"))))
-(DFunDef false "mapClauses" ((PVar "f") (PCon "CBind" (PVar "name") (PVar "clauses") (PVar "site") (PVar "bid"))) (EApp (EApp (EApp (EApp (EVar "CBind") (EVar "name")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "clauses"))) (EVar "site")) (EVar "bid")))
+(DFunDef false "scanWorkers" ((PVar "budget") (PVar "candidates") (PVar "occupied") (PVar "state")) (ELetGroup ((lgb "go" (clause ((PVar "done")) (EMatch (EApp (EVar "reverse") (EFieldAccess (EUnOp "!" (EVar "state")) "workers")) (arm (PList) () (EApp (EVar "reverse") (EVar "done"))) (arm (PVar "fresh") () (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "state"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "state")) (ERecordUpdate (EVar "old") ((fa "workers" (EListLit)))))) (DoExpr (EApp (EVar "go") (EBinOp "++" (EApp (EVar "reverse") (EApp (EApp (EMethodRef "map") (EVar "scan")) (EVar "fresh"))) (EVar "done"))))))))) (lgb "scan" (clause ((PVar "w")) (EApp (EApp (EVar "mapBindClauses") (EApp (EVar "rewriteClause") (EApp (EApp (EApp (EApp (EApp (EApp (EVar "selectSite") (EVar "WorkerSite")) (EVar "budget")) (EVar "candidates")) (EVar "occupied")) (EVar "state")) (EApp (EVar "bindName") (EVar "w"))))) (EVar "w"))))) (EApp (EVar "go") (EListLit))))
 (DData Private "SiteKind" () ((variant "OriginalSite" (ConPos)) (variant "WorkerSite" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "SiteKind")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "OriginalSite") (PCon "OriginalSite")) () (EVar "True")) (arm (PTuple (PCon "WorkerSite") (PCon "WorkerSite")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DTypeSig false "rewriteClause" (TyFun (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "CExpr") (TyCon "CExpr"))) (TyFun (TyCon "CClause") (TyCon "CClause"))))

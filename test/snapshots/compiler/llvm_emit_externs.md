@@ -13,10 +13,10 @@ import backend.llvm_emit_state.{GapMode(..), Emit}
 import backend.llvm_emit_text.{runtimeName}
 import backend.llvm_emit_types.{LTy(..)}
 import backend.native_call_plan.{NativeArgument(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{hostSymbol}
 import support.ordmap.{omLookup}
 import types.extern_source.{ExternBindingKind(..)}
+import support.util.{listLen}
 
 -- The fallthrough for a runtime extern llvm does not lower.  The extern check
 -- (`unprovidedExterns`) has already refused it in strict mode and
@@ -96,7 +96,7 @@ isFfiExtern e name = isSome (ffiSigOf e name)
 export
 ffiExternArity : Emit -> String -> Int
 ffiExternArity e name = match ffiSigOf e name
-  Some (ptys, _) => lengthS ptys
+  Some (ptys, _) => listLen ptys
   None => 0
 
 -- Grant parameters are already present in Core; eta wrappers forward them once.
@@ -117,10 +117,10 @@ externArity e name = match omLookup name e.externFacts
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "runtimeName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "hostSymbol" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DTypeSig true "unprovidedExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
 (DFunDef false "unprovidedExtern" ((PVar "e") (PVar "name")) (EMatch (EFieldAccess (EVar "e") "gapMode") (arm (PCon "Record") () (ETuple (ELit (LString "0")) (EVar "LTInt"))) (arm (PCon "Strict") () (EApp (EVar "panic") (EApp (EApp (EVar "unrefusedExternMessage") (EVar "LlvmBackend")) (EVar "name"))))))
 (DTypeSig true "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
@@ -143,7 +143,7 @@ externArity e name = match omLookup name e.externFacts
 (DTypeSig true "isFfiExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isFfiExtern" ((PVar "e") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name"))))
 (DTypeSig true "ffiExternArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "ffiExternArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "ptys") PWild)) () (EApp (EVar "lengthS") (EVar "ptys"))) (arm (PCon "None") () (ELit (LInt 0)))))
+(DFunDef false "ffiExternArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "ptys") PWild)) () (EApp (EVar "listLen") (EVar "ptys"))) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig true "externArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "externArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "e") "externFacts")) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EFieldAccess (EVar "shape") "loweredCoreArity")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: missing-extern-abi: ")) (EVar "name")))))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: missing-extern-requirement: ")) (EVar "name"))))))
 # MARK
@@ -156,10 +156,10 @@ externArity e name = match omLookup name e.externFacts
 (DUse false (UseGroup ("backend" "llvm_emit_text") ((mem "runtimeName" false))))
 (DUse false (UseGroup ("backend" "llvm_emit_types") ((mem "LTy" true))))
 (DUse false (UseGroup ("backend" "native_call_plan") ((mem "NativeArgument" true))))
-(DUse false (UseGroup ("backend" "trmc_analysis") ((mem "lengthS" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "hostSymbol" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
 (DUse false (UseGroup ("types" "extern_source") ((mem "ExternBindingKind" true))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false))))
 (DTypeSig true "unprovidedExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyTuple (TyCon "String") (TyCon "LTy")))))
 (DFunDef false "unprovidedExtern" ((PVar "e") (PVar "name")) (EMatch (EFieldAccess (EVar "e") "gapMode") (arm (PCon "Record") () (ETuple (ELit (LString "0")) (EVar "LTInt"))) (arm (PCon "Strict") () (EApp (EVar "panic") (EApp (EApp (EVar "unrefusedExternMessage") (EVar "LlvmBackend")) (EVar "name"))))))
 (DTypeSig true "plannedArgument" (TyFun (TyCon "Emit") (TyFun (TyTuple (TyCon "NativeArgument") (TyCon "String")) (TyTuple (TyCon "String") (TyCon "String")))))
@@ -182,6 +182,6 @@ externArity e name = match omLookup name e.externFacts
 (DTypeSig true "isFfiExtern" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "isFfiExtern" ((PVar "e") (PVar "name")) (EApp (EVar "isSome") (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name"))))
 (DTypeSig true "ffiExternArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
-(DFunDef false "ffiExternArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "ptys") PWild)) () (EApp (EVar "lengthS") (EVar "ptys"))) (arm (PCon "None") () (ELit (LInt 0)))))
+(DFunDef false "ffiExternArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "ffiSigOf") (EVar "e")) (EVar "name")) (arm (PCon "Some" (PTuple (PVar "ptys") PWild)) () (EApp (EVar "listLen") (EVar "ptys"))) (arm (PCon "None") () (ELit (LInt 0)))))
 (DTypeSig true "externArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "externArity" ((PVar "e") (PVar "name")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EVar "e") "externFacts")) (arm (PCon "Some" (PVar "fact")) () (EMatch (EFieldAccess (EVar "fact") "callableShape") (arm (PCon "Some" (PVar "shape")) () (EFieldAccess (EVar "shape") "loweredCoreArity")) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: missing-extern-abi: ")) (EVar "name")))))) (arm (PCon "None") () (EApp (EVar "panic") (EBinOp "++" (ELit (LString "internal error: missing-extern-requirement: ")) (EVar "name"))))))

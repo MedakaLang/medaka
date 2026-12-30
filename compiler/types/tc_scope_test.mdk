@@ -56,6 +56,7 @@ import types.tc_types.{
   MarkSets(..),
   MethodRow(..),
   ModuleCtx(..),
+  MethodEntry(..),
 }
 
 -- ── fixtures ──────────────────────────────────────────────────────────────
@@ -192,7 +193,7 @@ test "the visible declarations of a spelling are the ordinal prefix, in ordinal 
   let at =
     cur =>
       map
-        (r => identityOf (iface r.mrEntry))
+        (r => identityOf r.mrEntry.meIface)
         (methodVisibleHere (withOrd m cur) "mth")
   expectAll [
     expectEqual [] (at 0),
@@ -328,10 +329,7 @@ import mb.{mth}
 aliasTable : ModuleCtx -> List Decl -> List (Option String)
 aliasTable m prog =
   let tab = aliasQualifiedMethodEntries m "user" prog omEmpty
-  map (k => originOf (map (e => iface e) (omLookup k tab))) ["A.mth", "B.mth"]
-
-iface : (IfaceRef, a, b, c) -> IfaceRef
-iface (i, _, _, _) = i
+  map (k => originOf (map (e => e.meIface) (omLookup k tab))) ["A.mth", "B.mth"]
 
 readerProg : ModuleCtx -> List Decl
 readerProg m = match m.mcCells.methodScopeCtxRef.value

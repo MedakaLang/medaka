@@ -1,5 +1,5 @@
 # META
-source_lines=302
+source_lines=297
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Addr(..), Pat(..), noBinderId, noDeclLoc}
@@ -22,7 +22,7 @@ import ir.core_walk.{
 }
 import list.{drop, indexed, take, zip}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
+  omDistinct, OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
 }
 import support.util.{startsWith}
 import string.{stripPrefix}
@@ -173,7 +173,7 @@ qualifies splitter name params con inner body =
     && all isVariable params
     && all isVariableOrWild inner
     && length params + length inner <= workerArityCap
-    && distinctNames names omEmpty
+    && omDistinct names omEmpty
     && not (any (startsWith "$dict") names)
     && declaredCtorArity splitter.spCtors con == Some 1
     && not (readsFallthrough body)
@@ -186,11 +186,6 @@ isVariable _ = False
 isVariableOrWild : Pat -> Bool
 isVariableOrWild PWild = True
 isVariableOrWild p = isVariable p
-
-distinctNames : List String -> OrdMap Unit -> Bool
-distinctNames [] _ = True
-distinctNames (x :: xs) seen =
-  not (omHasKey x seen) && distinctNames xs (omInsert x () seen)
 
 -- The wrapper's lambda names every parameter, since it passes each one on.
 forwardParam : (Int, Pat) -> Pat
@@ -296,7 +291,7 @@ standsFor row scope con inner args =
     && length inner == row.wrInner
     && length args == row.wrOuter + row.wrInner
     && all isVariable inner
-    && distinctNames bound omEmpty
+    && omDistinct bound omEmpty
     && readsOf inner (drop row.wrOuter args)
     && all (isFreeAtom bound) (take row.wrOuter args)
 
@@ -312,7 +307,7 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "copiedLambdas" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false) (mem "readsFallthrough" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "take" false) (mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDistinct" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -337,16 +332,13 @@ isFreeAtom _ _ = False
 (DFunDef false "forward" ((PVar "worker") (PList) PWild) (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal")))
 (DFunDef false "forward" ((PVar "worker") (PVar "params") (PVar "inner")) (EBlock (DoLet false false (PVar "forwarded") (EApp (EApp (EVar "map") (EVar "forwardParam")) (EApp (EVar "indexed") (EVar "inner")))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "forwarded")) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EApp (EApp (EVar "filterMap") (EVar "paramRead")) (EBinOp "++" (EVar "params") (EVar "forwarded"))))))))
 (DTypeSig false "qualifies" (TyFun (TyCon "Splitter") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))))))
-(DFunDef false "qualifies" ((PVar "splitter") (PVar "name") (PVar "params") (PVar "con") (PVar "inner") (PVar "body")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EBinOp "++" (EVar "params") (EVar "inner")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spDenied"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EVar "name"))) (EFieldAccess (EVar "splitter") "spDefined")))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "inner")))) (EApp (EApp (EVar "all") (EVar "isVariable")) (EVar "params"))) (EApp (EApp (EVar "all") (EVar "isVariableOrWild")) (EVar "inner"))) (EBinOp "<=" (EBinOp "+" (EApp (EVar "length") (EVar "params")) (EApp (EVar "length") (EVar "inner"))) (EVar "workerArityCap"))) (EApp (EApp (EVar "distinctNames") (EVar "names")) (EVar "omEmpty"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EVar "startsWith") (ELit (LString "$dict")))) (EVar "names")))) (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "splitter") "spCtors")) (EVar "con")) (EApp (EVar "Some") (ELit (LInt 1))))) (EApp (EVar "not") (EApp (EVar "readsFallthrough") (EVar "body")))) (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "params")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spCopied"))))))))
+(DFunDef false "qualifies" ((PVar "splitter") (PVar "name") (PVar "params") (PVar "con") (PVar "inner") (PVar "body")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EBinOp "++" (EVar "params") (EVar "inner")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spDenied"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EVar "name"))) (EFieldAccess (EVar "splitter") "spDefined")))) (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "inner")))) (EApp (EApp (EVar "all") (EVar "isVariable")) (EVar "params"))) (EApp (EApp (EVar "all") (EVar "isVariableOrWild")) (EVar "inner"))) (EBinOp "<=" (EBinOp "+" (EApp (EVar "length") (EVar "params")) (EApp (EVar "length") (EVar "inner"))) (EVar "workerArityCap"))) (EApp (EApp (EVar "omDistinct") (EVar "names")) (EVar "omEmpty"))) (EApp (EVar "not") (EApp (EApp (EVar "any") (EApp (EVar "startsWith") (ELit (LString "$dict")))) (EVar "names")))) (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "splitter") "spCtors")) (EVar "con")) (EApp (EVar "Some") (ELit (LInt 1))))) (EApp (EVar "not") (EApp (EVar "readsFallthrough") (EVar "body")))) (EApp (EVar "not") (EBinOp "&&" (EApp (EVar "isEmpty") (EVar "params")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spCopied"))))))))
 (DTypeSig false "isVariable" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isVariable" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isVariable" (PWild) (EVar "False"))
 (DTypeSig false "isVariableOrWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isVariableOrWild" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isVariableOrWild" ((PVar "p")) (EApp (EVar "isVariable") (EVar "p")))
-(DTypeSig false "distinctNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "distinctNames" ((PList) PWild) (EVar "True"))
-(DFunDef false "distinctNames" ((PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "seen"))) (EApp (EApp (EVar "distinctNames") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "seen")))))
 (DTypeSig false "forwardParam" (TyFun (TyTuple (TyCon "Int") (TyCon "Pat")) (TyCon "Pat")))
 (DFunDef false "forwardParam" ((PTuple (PVar "i") (PCon "PWild"))) (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$fw")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "noDeclLoc")) (EVar "noBinderId")))
 (DFunDef false "forwardParam" ((PTuple PWild (PVar "p"))) (EVar "p"))
@@ -377,7 +369,7 @@ isFreeAtom _ _ = False
 (DFunDef false "rewrap" ((PVar "wrapper") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EVar "wrapper") (EVar "w")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewrap" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "standsFor" (TyFun (TyCon "Wrapper") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))))
-(DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EVar "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EVar "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "distinctNames") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EVar "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))
+(DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EVar "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EVar "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EVar "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "omDistinct") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EVar "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))
 (DTypeSig false "isFreeAtom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "isFreeAtom" ((PVar "bound") (PCon "CVar" (PVar "x") PWild)) (EApp (EVar "not") (EApp (EApp (EVar "elem") (EVar "x")) (EVar "bound"))))
 (DFunDef false "isFreeAtom" (PWild (PCon "CLit" PWild)) (EVar "True"))
@@ -390,7 +382,7 @@ isFreeAtom _ _ = False
 (DUse false (UseGroup ("ir" "core_opt_simplify") ((mem "copiedLambdas" false))))
 (DUse false (UseGroup ("ir" "core_walk") ((mem "bindName" false) (mem "patBinders" false) (mem "rewriteProgramScoped" false) (mem "readsFallthrough" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "indexed" false) (mem "take" false) (mem "zip" false))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "omDistinct" false) (mem "OrdMap" false) (mem "omEmpty" false) (mem "omFromNames" false) (mem "omHasKey" false) (mem "omInsert" false) (mem "omLookup" false) (mem "omSize" false))))
 (DUse false (UseGroup ("support" "util") ((mem "startsWith" false))))
 (DUse false (UseGroup ("string") ((mem "stripPrefix" false))))
 (DUse false (UseGroup ("types" "symbol_origins") ((mem "SymbolOrigin" true))))
@@ -415,16 +407,13 @@ isFreeAtom _ _ = False
 (DFunDef false "forward" ((PVar "worker") (PList) PWild) (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal")))
 (DFunDef false "forward" ((PVar "worker") (PVar "params") (PVar "inner")) (EBlock (DoLet false false (PVar "forwarded") (EApp (EApp (EMethodRef "map") (EVar "forwardParam")) (EApp (EVar "indexed") (EVar "inner")))) (DoExpr (EApp (EApp (EVar "CLam") (EVar "forwarded")) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EVar "worker")) (EVar "AGlobal"))) (EApp (EApp (EMethodRef "filterMap") (EVar "paramRead")) (EBinOp "++" (EVar "params") (EVar "forwarded"))))))))
 (DTypeSig false "qualifies" (TyFun (TyCon "Splitter") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))))))
-(DFunDef false "qualifies" ((PVar "splitter") (PVar "name") (PVar "params") (PVar "con") (PVar "inner") (PVar "body")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EBinOp "++" (EVar "params") (EVar "inner")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spDenied"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EVar "name"))) (EFieldAccess (EVar "splitter") "spDefined")))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "inner")))) (EApp (EApp (EDictApp "all") (EVar "isVariable")) (EVar "params"))) (EApp (EApp (EDictApp "all") (EVar "isVariableOrWild")) (EVar "inner"))) (EBinOp "<=" (EBinOp "+" (EApp (EMethodRef "length") (EVar "params")) (EApp (EMethodRef "length") (EVar "inner"))) (EVar "workerArityCap"))) (EApp (EApp (EVar "distinctNames") (EVar "names")) (EVar "omEmpty"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EVar "startsWith") (ELit (LString "$dict")))) (EVar "names")))) (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "splitter") "spCtors")) (EVar "con")) (EApp (EVar "Some") (ELit (LInt 1))))) (EApp (EVar "not") (EApp (EVar "readsFallthrough") (EVar "body")))) (EApp (EVar "not") (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "params")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spCopied"))))))))
+(DFunDef false "qualifies" ((PVar "splitter") (PVar "name") (PVar "params") (PVar "con") (PVar "inner") (PVar "body")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EBinOp "++" (EVar "params") (EVar "inner")))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spDenied"))) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "workerName") (EVar "name"))) (EFieldAccess (EVar "splitter") "spDefined")))) (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "inner")))) (EApp (EApp (EDictApp "all") (EVar "isVariable")) (EVar "params"))) (EApp (EApp (EDictApp "all") (EVar "isVariableOrWild")) (EVar "inner"))) (EBinOp "<=" (EBinOp "+" (EApp (EMethodRef "length") (EVar "params")) (EApp (EMethodRef "length") (EVar "inner"))) (EVar "workerArityCap"))) (EApp (EApp (EVar "omDistinct") (EVar "names")) (EVar "omEmpty"))) (EApp (EVar "not") (EApp (EApp (EDictApp "any") (EApp (EVar "startsWith") (ELit (LString "$dict")))) (EVar "names")))) (EBinOp "==" (EApp (EApp (EVar "declaredCtorArity") (EFieldAccess (EVar "splitter") "spCtors")) (EVar "con")) (EApp (EVar "Some") (ELit (LInt 1))))) (EApp (EVar "not") (EApp (EVar "readsFallthrough") (EVar "body")))) (EApp (EVar "not") (EBinOp "&&" (EApp (EMethodRef "isEmpty") (EVar "params")) (EApp (EApp (EVar "omHasKey") (EVar "name")) (EFieldAccess (EVar "splitter") "spCopied"))))))))
 (DTypeSig false "isVariable" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isVariable" ((PCon "PVar" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "isVariable" (PWild) (EVar "False"))
 (DTypeSig false "isVariableOrWild" (TyFun (TyCon "Pat") (TyCon "Bool")))
 (DFunDef false "isVariableOrWild" ((PCon "PWild")) (EVar "True"))
 (DFunDef false "isVariableOrWild" ((PVar "p")) (EApp (EVar "isVariable") (EVar "p")))
-(DTypeSig false "distinctNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
-(DFunDef false "distinctNames" ((PList) PWild) (EVar "True"))
-(DFunDef false "distinctNames" ((PCons (PVar "x") (PVar "xs")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "x")) (EVar "seen"))) (EApp (EApp (EVar "distinctNames") (EVar "xs")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "seen")))))
 (DTypeSig false "forwardParam" (TyFun (TyTuple (TyCon "Int") (TyCon "Pat")) (TyCon "Pat")))
 (DFunDef false "forwardParam" ((PTuple (PVar "i") (PCon "PWild"))) (EApp (EApp (EApp (EVar "PVar") (EBinOp "++" (EBinOp "++" (ELit (LString "$fw")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString "")))) (EVar "noDeclLoc")) (EVar "noBinderId")))
 (DFunDef false "forwardParam" ((PTuple PWild (PVar "p"))) (EVar "p"))
@@ -455,7 +444,7 @@ isFreeAtom _ _ = False
 (DFunDef false "rewrap" ((PVar "wrapper") (PVar "scope") (PAs "e" (PCon "CApp" (PCon "CVar" (PVar "con") PWild) (PList (PCon "CLam" (PVar "inner") (PCon "CApp" (PCon "CVar" (PVar "w") PWild) (PVar "args") PWild))) PWild))) (EMatch (EApp (EVar "wrapper") (EVar "w")) (arm (PCon "Some" (PVar "row")) ((GBool (EApp (EApp (EApp (EApp (EApp (EVar "standsFor") (EVar "row")) (EVar "scope")) (EVar "con")) (EVar "inner")) (EVar "args")))) (EApp (EApp (EVar "mkApp") (EApp (EApp (EVar "CVar") (EFieldAccess (EVar "row") "wrName")) (EVar "AGlobal"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (arm PWild () (EVar "e"))))
 (DFunDef false "rewrap" (PWild PWild (PVar "e")) (EVar "e"))
 (DTypeSig false "standsFor" (TyFun (TyCon "Wrapper") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyCon "Bool")))))))
-(DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EDictApp "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "distinctNames") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EDictApp "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))
+(DFunDef false "standsFor" ((PVar "row") (PVar "scope") (PVar "con") (PVar "inner") (PVar "args")) (EBlock (DoLet false false (PVar "bound") (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "inner"))) (DoExpr (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EVar "con") (EFieldAccess (EVar "row") "wrCon")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EFieldAccess (EVar "row") "wrName")) (EVar "scope")))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "inner")) (EFieldAccess (EVar "row") "wrInner"))) (EBinOp "==" (EApp (EMethodRef "length") (EVar "args")) (EBinOp "+" (EFieldAccess (EVar "row") "wrOuter") (EFieldAccess (EVar "row") "wrInner")))) (EApp (EApp (EDictApp "all") (EVar "isVariable")) (EVar "inner"))) (EApp (EApp (EVar "omDistinct") (EVar "bound")) (EVar "omEmpty"))) (EApp (EApp (EVar "readsOf") (EVar "inner")) (EApp (EApp (EVar "drop") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))) (EApp (EApp (EDictApp "all") (EApp (EVar "isFreeAtom") (EVar "bound"))) (EApp (EApp (EVar "take") (EFieldAccess (EVar "row") "wrOuter")) (EVar "args")))))))
 (DTypeSig false "isFreeAtom" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "CExpr") (TyCon "Bool"))))
 (DFunDef false "isFreeAtom" ((PVar "bound") (PCon "CVar" (PVar "x") PWild)) (EApp (EVar "not") (EApp (EApp (EDictApp "elem") (EVar "x")) (EVar "bound"))))
 (DFunDef false "isFreeAtom" (PWild (PCon "CLit" PWild)) (EVar "True"))

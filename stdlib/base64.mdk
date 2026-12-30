@@ -194,16 +194,18 @@ tok c urlSafe =
     Some v => TokVal v
     None => TokBad
 
--- Decode one 4-char group.  `isLast` gates whether `=` padding is legal here
--- (only the final group of a well-formed input may be padded).
+-- Whether a 4-char group ends the input. Only that one may carry `=` padding.
+data QuadPos = InnerQuad | LastQuad
+
+-- Decode one 4-char group.
 decodeQuad : Char ->
   Char ->
   Char ->
   Char ->
   Bool ->
-  Bool ->
+  QuadPos ->
   Result String (List Int)
-decodeQuad c0 c1 c2 c3 urlSafe isLast = match (
+decodeQuad c0 c1 c2 c3 urlSafe pos = match (
   b64Val c0 urlSafe,
   b64Val c1 urlSafe,
   tok c2 urlSafe,
@@ -214,19 +216,15 @@ decodeQuad c0 c1 c2 c3 urlSafe isLast = match (
     bitOr (shiftLeft (bitAnd b 15) 4) (shiftRight c 2),
     bitOr (shiftLeft (bitAnd c 3) 6) d,
   ]
-  (Some a, Some b, TokVal c, TokPad) =>
-    if isLast then
-      Ok [
-        bitOr (shiftLeft a 2) (shiftRight b 4),
-        bitOr (shiftLeft (bitAnd b 15) 4) (shiftRight c 2),
-      ]
-    else
-      Err "base64.decode: misplaced padding"
-  (Some a, Some b, TokPad, TokPad) =>
-    if isLast then
-      Ok [bitOr (shiftLeft a 2) (shiftRight b 4)]
-    else
-      Err "base64.decode: misplaced padding"
+  (Some a, Some b, TokVal c, TokPad) => match pos
+    LastQuad => Ok [
+      bitOr (shiftLeft a 2) (shiftRight b 4),
+      bitOr (shiftLeft (bitAnd b 15) 4) (shiftRight c 2),
+    ]
+    InnerQuad => Err "base64.decode: misplaced padding"
+  (Some a, Some b, TokPad, TokPad) => match pos
+    LastQuad => Ok [bitOr (shiftLeft a 2) (shiftRight b 4)]
+    InnerQuad => Err "base64.decode: misplaced padding"
   _ => Err "base64.decode: invalid character or padding"
 
 -- Bytes are consed on and reversed once at the end: appending each quad's
@@ -245,14 +243,14 @@ decodeGo chars i0 n urlSafe acc0 = go i0 acc0
     go i acc
       | i >= n = Ok (reverse acc)
       | otherwise =
-        let isLast = i + 4 == n
+        let quadPos = if i + 4 == n then LastQuad else InnerQuad
         match (decodeQuad
           (charAt i chars)
           (charAt (i + 1) chars)
           (charAt (i + 2) chars)
           (charAt (i + 3) chars)
           urlSafe
-          isLast)
+          quadPos)
           Err e => Err e
           Ok bytes => go (i + 4) (reverse bytes ++ acc)
 

@@ -172,9 +172,7 @@ absentReturnSource reverseImpls ambient =
 
 export
 modErrorCount : List ModDiags -> Int
-modErrorCount [] = 0
-modErrorCount ((_, (_, errors, _)) :: rest) =
-  listLen errors + modErrorCount rest
+modErrorCount mods = fold (n (_, (_, errors, _)) => n + listLen errors) 0 mods
 
 export
 drive : String -> String -> List (String, PubScheme)

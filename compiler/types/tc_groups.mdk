@@ -16,7 +16,7 @@
 import types.tc_scheme.{generalizeBindingDeclared, quantifiesNothing}
 import types.tc_decls_kinds.{writtenTypeRecovers}
 import support.diag_codes.{DiagCode(..)}
-import list.{findMap, indexed, mapWithIndex, sortBy, zip}
+import list.{findMap, indexed, mapWithIndex, sortBy, zip, lookup}
 import types.tc_types.{
   dynFor,
   OblProjection(..),
@@ -60,7 +60,7 @@ import types.tc_mono.{
   dedupI,
   hasDupI,
   headsUnifier,
-  isBareTyvarMono,
+  isUnboundTvar,
   monoUnboundIds,
   monoVarCells,
   monoVectorClosed,
@@ -75,6 +75,7 @@ import types.tc_mono.{
   tyvarId,
   tyVarNames,
   unrigidSig,
+  idSetInsertAll,
 }
 import types.tc_diag_text.{
   annotTooGeneralMsg,
@@ -224,10 +225,6 @@ import frontend.desugar.{exprSpanLoc}
 import types.registry.{regKeyOfTab}
 import support.scc.{tarjanSCCs}
 import map as IdMap
-
-idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
-idSetInsertAll [] m = m
-idSetInsertAll (i :: rest) m = idSetInsertAll rest (IdMap.insert i () m)
 
 -- ── value restriction (T1) ────────────────────────────────────────────────
 -- A binding RHS is *non-expansive* (a syntactic value, `isSyntacticValue` in
@@ -452,7 +449,7 @@ goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalIsOpen mctx iface args =
   isNonEmptyL args
     && allList
-      (arg => isBareTyvarMono arg && not (quantifiesNothing mctx arg))
+      (arg => isUnboundTvar arg && not (quantifiesNothing mctx arg))
       args
     && isNone (determinedGoalInstance mctx iface args)
 
@@ -1737,9 +1734,8 @@ groupClauses defs = groupClausesGo defs omEmpty
 groupClausesGo : List (String, (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr)) ->
   OrdMap (List (List Pat, Expr))
-groupClausesGo [] m = m
-groupClausesGo ((n, c) :: rest) m =
-  groupClausesGo rest (omInsert n (c :: clausesAt n m) m)
+groupClausesGo clauses m =
+  fold (acc (n, c) => omInsert n (c :: clausesAt n acc) acc) m clauses
 
 buildAdj : List String ->
   OrdMap Unit ->
@@ -2186,10 +2182,12 @@ contractRow member =
   map (scheme => (member.smName, scheme)) (toList (contractSchemeOf member))
 
 groundedSignatureVariable : List (String, Mono) -> Option (String, Mono)
-groundedSignatureVariable [] = None
-groundedSignatureVariable ((name, mono) :: rest) = match normalize mono
-  TVar _ => groundedSignatureVariable rest
-  actual => Some (name, actual)
+groundedSignatureVariable rows =
+  findMap
+    ((name, mono) => match normalize mono
+      TVar _ => None
+      actual => Some (name, actual))
+    rows
 
 -- The third way a declared variable stops being universal: a value-restricted
 -- sibling in the same group shares it.  `sccSchemes` keeps that sibling
@@ -2241,16 +2239,10 @@ sigVarFixedBy : List (Int, String) ->
   Option (String, String)
 sigVarFixedBy _ [] = None
 sigVarFixedBy fixed ((vname, mono) :: rest) = match normalize mono
-  TVar cell => match fixedSibling (tyvarId cell) fixed
+  TVar cell => match lookup (tyvarId cell) fixed
     Some sibling => Some (vname, sibling)
     None => sigVarFixedBy fixed rest
   _ => sigVarFixedBy fixed rest
-
-fixedSibling : Int -> List (Int, String) -> Option String
-fixedSibling _ [] = None
-fixedSibling id ((i, sibling) :: rest)
-  | i == id = Some sibling
-  | otherwise = fixedSibling id rest
 
 -- #11 soundness (ALWAYS-ON): for each generalized member, record the deferred impl
 -- obligations it quantifies over — an addedObls entry whose discriminating mono is a
@@ -2435,10 +2427,8 @@ declaredSchemeOblsFor mctx regs sigTvMaps m boundIds = match (
 -- The row variables and authority binders of [m]'s signature, at the instance
 -- its body was checked against.
 regSigVarsFor : String -> List ConstraintReg -> Option SigVars
-regSigVarsFor _ [] = None
-regSigVarsFor m (reg :: rest)
-  | m == reg.crName = Some reg.crSigVars
-  | otherwise = regSigVarsFor m rest
+regSigVarsFor m regs =
+  findMap (reg => if m == reg.crName then Some reg.crSigVars else None) regs
 
 declaredOblOne : ModuleCtx ->
   List Int ->
@@ -2519,10 +2509,8 @@ constraintArgMono a tvMap = do
 lookupSigTvMap : String ->
   List (String, Ty, List (String, Mono)) ->
   Option (Ty, List (String, Mono))
-lookupSigTvMap _ [] = None
-lookupSigTvMap m ((n, ty, tvMap) :: rest)
-  | m == n = Some (ty, tvMap)
-  | otherwise = lookupSigTvMap m rest
+lookupSigTvMap m rows =
+  findMap ((n, ty, tvMap) => if m == n then Some (ty, tvMap) else None) rows
 
 -- #242: routed through the canonical O(n·log n) `support.util.dedupBy` (was a
 -- private O(n²) `List`-as-a-set scan).  The iface name is length-prefixed and
@@ -2636,7 +2624,7 @@ keepBoundResidual (iface, ids, args) =
 -- scheme does not quantify contributes no id, and the ids-only arm would drop it).
 residualOblArgs : List Int -> List Mono -> List Mono
 residualOblArgs ids args
-  | allList isBareTyvarMono args && listLen ids == listLen args = []
+  | allList isUnboundTvar args && listLen ids == listLen args = []
   | otherwise = args
 
 -- The names a declaration's bodies read that no binder inside the declaration

@@ -1,5 +1,5 @@
 # META
-source_lines=1492
+source_lines=1485
 stages=DESUGAR,MARK
 # SOURCE
 import support.path.{hostTextAt, chopExt, baseOf, canonicalOrSelf}
@@ -138,7 +138,7 @@ import types.typecheck.{
   hadMatchWarnings,
 }
 import types.target_profile.{selectedProfile}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
 }
@@ -597,7 +597,8 @@ emitElaborated root sel runtimeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let allDecls = coreD ++ flatMap snd modules2
   let cp =
     lowerProgramEmitWith
@@ -1453,10 +1454,8 @@ diffSections want got =
 reportResults : List SnapResult -> <IO> Bool
 reportResults results =
   let bad = filterList (r => isBad (verdictOf r)) results
-  mapUnit
-    printResult
-    (filterList (r => startsWith "BLESS" (verdictOf r)) results)
-  mapUnit printResult bad
+  each printResult (filterList (r => startsWith "BLESS" (verdictOf r)) results)
+  each printResult bad
   putStrLn (summaryLine results)
   isEmpty bad
 
@@ -1488,12 +1487,6 @@ countWith p results =
 -- section) and an ordinary verdict, so this is the only place the crash is visible.
 crashedOf : SnapResult -> Bool
 crashedOf (_, _, c) = c
-
-mapUnit : (a -> <IO> Unit) -> List a -> <IO> Unit
-mapUnit _ [] = ()
-mapUnit f (x :: rest) =
-  let _ = f x
-  mapUnit f rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
@@ -1522,7 +1515,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("types" "publish") ((mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false) (mem "MangledUnits" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalOneOutputFacts" false) (mem "funNamesOf" false) (mem "noMainMsg" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
@@ -1639,7 +1632,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "refusedText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "refusedText" ((PVar "cmt") (PVar "messages")) (EApp (EVar "blockOf") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmt"))) (ELit (LString " REFUSED: the program does not typecheck without the prelude"))) (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmt"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))))) (EApp (EApp (EVar "flatMap") (EVar "contentLines")) (EVar "messages"))))))
 (DTypeSig false "emitElaborated" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "emitElaborated" ((PVar "root") (PVar "sel") (PVar "runtimeDecls") (PVar "userDecls")) (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "userDecls")))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "evTable") (EFieldAccess (EVar "elab") "erEvidence")) (DoLet false false (PVar "externFacts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EVar "evTable"))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules2") (PVar "origins")) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreE")) (EVar "modulesE"))) (DoLet false false (PVar "allDecls") (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "cp") (EApp (EApp (EVar "lowerProgramEmitWith") (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EApp (EApp (EVar "factsWithEvidence") (EVar "evTable")) (EVar "externFacts")))) (EVar "allDecls"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "llvmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "wasmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit)))))
+(DFunDef false "emitElaborated" ((PVar "root") (PVar "sel") (PVar "runtimeDecls") (PVar "userDecls")) (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "userDecls")))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "evTable") (EFieldAccess (EVar "elab") "erEvidence")) (DoLet false false (PVar "externFacts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EVar "evTable"))) (DoLet false false (PRec "MangledUnits" ((rf "muCore" (PVar "coreD")) (rf "muModules" (PVar "modules2")) (rf "muOrigins" (PVar "origins"))) false) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreE")) (EVar "modulesE"))) (DoLet false false (PVar "allDecls") (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "cp") (EApp (EApp (EVar "lowerProgramEmitWith") (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EApp (EApp (EVar "factsWithEvidence") (EVar "evTable")) (EVar "externFacts")))) (EVar "allDecls"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "llvmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "wasmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit)))))
 (DTypeSig false "llvmOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "String")))))
 (DFunDef false "llvmOf" ((PVar "runtimeDecls") (PVar "allDecls") (PVar "cp")) (EBlock (DoLet false false PWild (EApp (EVar "validateFfiExternTypeNames") (EApp (EVar "externHeadRows") (EVar "cp")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "")))) (DoLet false false (PVar "emitted") (EApp (EApp (EApp (EVar "emitProgramRecord") (EVar "input")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "cp"))) (EVar "cp"))) (DoExpr (EMatch (EVar "emitted") (arm (PCon "Ok" (PTuple (PVar "text") (PVar "gaps"))) () (EApp (EApp (EApp (EVar "withGaps") (ELit (LString ";"))) (EVar "text")) (EVar "gaps"))) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "blockOf") (EApp (EApp (EVar "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; REFUSED: [")) (EApp (EVar "$core.display") (EApp (EVar "LlvmSymbols.defectCode") (EVar "d")))) (ELit (LString "] "))) (EApp (EVar "$core.display") (EApp (EVar "LlvmSymbols.defectMessage") (EVar "d")))) (ELit (LString ""))))) (EVar "defects"))))))))
 (DTypeSig false "wasmOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "String")))))
@@ -1819,7 +1812,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "diffSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "diffSections" ((PVar "want") (PVar "got")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "META"))))) (EVar "snapSections"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "want")) (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "got"))))) (EVar "names")))))
 (DTypeSig false "reportResults" (TyFun (TyApp (TyCon "List") (TyCon "SnapResult")) (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EVar "isEmpty") (EVar "bad")))))
+(DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EVar "each") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EVar "each") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EVar "isEmpty") (EVar "bad")))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "SnapResult") (TyCon "String")))
 (DFunDef false "verdictOf" ((PTuple PWild (PVar "v") PWild)) (EVar "v"))
 (DTypeSig false "isBad" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -1832,9 +1825,6 @@ mapUnit f (x :: rest) =
 (DFunDef false "countWith" ((PVar "p") (PVar "results")) (EApp (EVar "length") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (EVar "p")) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))))
 (DTypeSig false "crashedOf" (TyFun (TyCon "SnapResult") (TyCon "Bool")))
 (DFunDef false "crashedOf" ((PTuple PWild PWild (PVar "c"))) (EVar "c"))
-(DTypeSig false "mapUnit" (TyFun (TyFun (TyVar "a") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "mapUnit" (PWild (PList)) (ELit LUnit))
-(DFunDef false "mapUnit" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false PWild (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "f")) (EVar "rest")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "chopExt" false) (mem "baseOf" false) (mem "canonicalOrSelf" false))))
@@ -1863,7 +1853,7 @@ mapUnit f (x :: rest) =
 (DUse false (UseGroup ("types" "publish") ((mem "tcMsg" false))))
 (DUse false (UseGroup ("types" "typecheck") ((mem "driveInputsFor" false) (mem "checkOneDiags" false) (mem "checkOneToLinesWithRuntime" false) (mem "elaborateModules" false) (mem "elaborateModulesWithReport" false) (mem "hadTypeErrors" false) (mem "hadMatchWarnings" false))))
 (DUse false (UseGroup ("types" "target_profile") ((mem "selectedProfile" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEv" false) (mem "MangledUnits" true))))
 (DUse false (UseGroup ("types" "program_facts") ((mem "emptyFacts" false) (mem "factsOfElab" false) (mem "factsOfElabSources" false) (mem "factsWithEvidence" false))))
 (DUse false (UseGroup ("eval" "eval") ((mem "evalOneOutputFacts" false) (mem "funNamesOf" false) (mem "noMainMsg" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlan" false))))
@@ -1980,7 +1970,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "refusedText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
 (DFunDef false "refusedText" ((PVar "cmt") (PVar "messages")) (EApp (EVar "blockOf") (EBinOp "::" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmt"))) (ELit (LString " REFUSED: the program does not typecheck without the prelude"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "cmt"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EVar "l"))) (ELit (LString ""))))) (EApp (EApp (EDictApp "flatMap") (EVar "contentLines")) (EVar "messages"))))))
 (DTypeSig false "emitElaborated" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyEffect ("IO") None (TyCon "Unit")))))))
-(DFunDef false "emitElaborated" ((PVar "root") (PVar "sel") (PVar "runtimeDecls") (PVar "userDecls")) (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "userDecls")))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "evTable") (EFieldAccess (EVar "elab") "erEvidence")) (DoLet false false (PVar "externFacts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EVar "evTable"))) (DoLet false false (PTuple (PVar "coreD") (PVar "modules2") (PVar "origins")) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreE")) (EVar "modulesE"))) (DoLet false false (PVar "allDecls") (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "cp") (EApp (EApp (EVar "lowerProgramEmitWith") (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EApp (EApp (EVar "factsWithEvidence") (EVar "evTable")) (EVar "externFacts")))) (EVar "allDecls"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "llvmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "wasmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit)))))
+(DFunDef false "emitElaborated" ((PVar "root") (PVar "sel") (PVar "runtimeDecls") (PVar "userDecls")) (EBlock (DoLet false false (PTuple (PVar "elab") PWild (PVar "outputs")) (EApp (EApp (EApp (EApp (EVar "elaborateModulesWithReport") (EApp (EApp (EApp (EVar "driveInputsFor") (EUnOp "!" (EVar "selectedProfile"))) (EVar "False")) (EListLit))) (EVar "False")) (EVar "None")) (EApp (EApp (EApp (EVar "resolveFile") (EApp (EApp (EVar "openWalk") (EVar "runtimeDecls")) (EListLit))) (EVar "userModuleId")) (EVar "userDecls")))) (DoLet false false (PVar "coreE") (EFieldAccess (EVar "elab") "erCore")) (DoLet false false (PVar "modulesE") (EFieldAccess (EVar "elab") "erModules")) (DoLet false false (PVar "evTable") (EFieldAccess (EVar "elab") "erEvidence")) (DoLet false false (PVar "externFacts") (EApp (EApp (EApp (EApp (EVar "factsOfElabSources") (EVar "checkedFfiExternTypeNamesModules")) (EVar "outputs")) (EVar "elab")) (EVar "evTable"))) (DoLet false false (PRec "MangledUnits" ((rf "muCore" (PVar "coreD")) (rf "muModules" (PVar "modules2")) (rf "muOrigins" (PVar "origins"))) false) (EApp (EApp (EVar "mangleUnitsEv") (EVar "coreE")) (EVar "modulesE"))) (DoLet false false (PVar "allDecls") (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modules2")))) (DoLet false false (PVar "cp") (EApp (EApp (EVar "lowerProgramEmitWith") (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EApp (EApp (EVar "factsWithEvidence") (EVar "evTable")) (EVar "externFacts")))) (EVar "allDecls"))) (DoLet false false PWild (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "LLVM"))) (EApp (EApp (EApp (EVar "llvmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit))) (DoExpr (EIf (EApp (EApp (EVar "wants") (EVar "sel")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "emitSection") (EVar "root")) (ELit (LString "WASM"))) (EApp (EApp (EApp (EVar "wasmOf") (EVar "runtimeDecls")) (EVar "allDecls")) (EVar "cp"))) (ELit LUnit)))))
 (DTypeSig false "llvmOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "String")))))
 (DFunDef false "llvmOf" ((PVar "runtimeDecls") (PVar "allDecls") (PVar "cp")) (EBlock (DoLet false false PWild (EApp (EVar "validateFfiExternTypeNames") (EApp (EVar "externHeadRows") (EVar "cp")))) (DoLet false false (PVar "input") (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "makeEmitInput") (EVar "RawUnchecked")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EApp (EVar "ctorFieldTypeNames") (EVar "allDecls"))) (ELit (LInt 0))) (EListLit)) (EListLit)) (ELit (LString "")))) (DoLet false false (PVar "emitted") (EApp (EApp (EApp (EVar "emitProgramRecord") (EVar "input")) (EApp (EApp (EApp (EVar "buildEmitPlan") (EVar "LlvmBackend")) (EApp (EVar "runtimeDomain") (EApp (EVar "externDecls") (EVar "runtimeDecls")))) (EVar "cp"))) (EVar "cp"))) (DoExpr (EMatch (EVar "emitted") (arm (PCon "Ok" (PTuple (PVar "text") (PVar "gaps"))) () (EApp (EApp (EApp (EVar "withGaps") (ELit (LString ";"))) (EVar "text")) (EVar "gaps"))) (arm (PCon "Err" (PVar "defects")) () (EApp (EVar "blockOf") (EApp (EApp (EMethodRef "map") (ELam ((PVar "d")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "; REFUSED: [")) (EApp (EVar "$core.display") (EApp (EVar "LlvmSymbols.defectCode") (EVar "d")))) (ELit (LString "] "))) (EApp (EVar "$core.display") (EApp (EVar "LlvmSymbols.defectMessage") (EVar "d")))) (ELit (LString ""))))) (EVar "defects"))))))))
 (DTypeSig false "wasmOf" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyCon "CProgram") (TyCon "String")))))
@@ -2160,7 +2150,7 @@ mapUnit f (x :: rest) =
 (DTypeSig false "diffSections" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "diffSections" ((PVar "want") (PVar "got")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "filterList") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "META"))))) (EVar "snapSections"))) (DoExpr (EApp (EApp (EVar "filterList") (ELam ((PVar "n")) (EBinOp "/=" (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "want")) (EApp (EApp (EVar "sectionOf") (EVar "n")) (EVar "got"))))) (EVar "names")))))
 (DTypeSig false "reportResults" (TyFun (TyApp (TyCon "List") (TyCon "SnapResult")) (TyEffect ("IO") None (TyCon "Bool"))))
-(DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EMethodRef "isEmpty") (EVar "bad")))))
+(DFunDef false "reportResults" ((PVar "results")) (EBlock (DoLet false false (PVar "bad") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EVar "isBad") (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "printResult")) (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (ELit (LString "BLESS"))) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results")))) (DoExpr (EApp (EApp (EDictApp "each") (EVar "printResult")) (EVar "bad"))) (DoExpr (EApp (EVar "putStrLn") (EApp (EVar "summaryLine") (EVar "results")))) (DoExpr (EApp (EMethodRef "isEmpty") (EVar "bad")))))
 (DTypeSig false "verdictOf" (TyFun (TyCon "SnapResult") (TyCon "String")))
 (DFunDef false "verdictOf" ((PTuple PWild (PVar "v") PWild)) (EVar "v"))
 (DTypeSig false "isBad" (TyFun (TyCon "String") (TyCon "Bool")))
@@ -2173,6 +2163,3 @@ mapUnit f (x :: rest) =
 (DFunDef false "countWith" ((PVar "p") (PVar "results")) (EApp (EMethodRef "length") (EApp (EApp (EVar "filterList") (ELam ((PVar "r")) (EApp (EApp (EVar "startsWith") (EVar "p")) (EApp (EVar "verdictOf") (EVar "r"))))) (EVar "results"))))
 (DTypeSig false "crashedOf" (TyFun (TyCon "SnapResult") (TyCon "Bool")))
 (DFunDef false "crashedOf" ((PTuple PWild PWild (PVar "c"))) (EVar "c"))
-(DTypeSig false "mapUnit" (TyFun (TyFun (TyVar "a") (TyEffect ("IO") None (TyCon "Unit"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "mapUnit" (PWild (PList)) (ELit LUnit))
-(DFunDef false "mapUnit" ((PVar "f") (PCons (PVar "x") (PVar "rest"))) (EBlock (DoLet false false PWild (EApp (EVar "f") (EVar "x"))) (DoExpr (EApp (EApp (EVar "mapUnit") (EVar "f")) (EVar "rest")))))

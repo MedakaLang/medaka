@@ -1,0 +1,87 @@
+-- Fixture for rule-list-recursion: a two-clause recursion over a list that is a
+-- library function.  `lint_list_shape_test.mdk` pins which function each form is.
+
+ok : Int -> Bool
+ok n = n > 0
+
+-- POSITIVE: `filter`, by guards, and with the clauses the other way round.
+keepOk : List Int -> List Int
+-- expect-next-line rule-list-recursion
+keepOk [] = []
+keepOk (x :: xs)
+  | ok x = x :: keepOk xs
+  | otherwise = keepOk xs
+
+dropOk : List Int -> List Int
+-- expect-next-line rule-list-recursion
+dropOk (x :: xs) = if ok x then dropOk xs else x :: dropOk xs
+dropOk _ = []
+
+-- POSITIVE: `any`, `find`, `each` and `fold`.
+anyOk : List Int -> Bool
+-- expect-next-line rule-list-recursion
+anyOk [] = False
+anyOk (x :: xs) = ok x || anyOk xs
+
+firstAbove : Int -> List Int -> Option Int
+-- expect-next-line rule-list-recursion
+firstAbove _ [] = None
+firstAbove n (x :: xs) = if x > n then Some x else firstAbove n xs
+
+printAll : List Int -> <Stdout> Unit
+-- expect-next-line rule-list-recursion
+printAll [] = ()
+printAll (x :: xs) =
+  println x
+  printAll xs
+
+addAll : Int -> List Int -> Int
+-- expect-next-line rule-list-recursion
+addAll total [] = total
+addAll total (x :: xs) = addAll (total + x * x) xs
+
+-- POSITIVE: `zip`, over two lists.
+pairUp : List Int -> List Bool -> List (Int, Bool)
+-- expect-next-line rule-list-recursion
+pairUp (x :: xs) (y :: ys) = (x, y) :: pairUp xs ys
+pairUp _ _ = []
+
+-- NEGATIVE: the tail is read outside the self-call.
+distinct : List Int -> List Int
+distinct [] = []
+distinct (x :: xs) = if elem x xs then distinct xs else x :: distinct xs
+
+-- NEGATIVE: an argument besides the list changes.
+numbered : Int -> List Int -> List (Int, Int)
+numbered _ [] = []
+numbered i (x :: xs) =
+  if ok x then (i, x) :: numbered (i + 1) xs else numbered (i + 1) xs
+
+-- NEGATIVE: the loop ends before the list does.
+upTo : List Int -> List Int
+upTo [] = []
+upTo (x :: xs) = if ok x then x :: upTo xs else []
+
+-- NEGATIVE: the step takes only some of the elements.
+allSome : List (Option Int) -> Bool
+allSome [] = True
+allSome ((Some n) :: rest) = ok n && allSome rest
+allSome _ = False
+
+-- NEGATIVE: the module defines `count` itself, so it is not told to call it.
+count : List Int -> Int
+count xs = countOk xs
+
+countOk : List Int -> Int
+countOk [] = 0
+countOk (x :: xs) = if ok x then 1 + countOk xs else countOk xs
+
+-- NEGATIVE: `rule-clause-map` finds a `map` of one function.
+twice : Int -> Int
+twice x = x * 2
+
+doubled : List Int -> List Int
+doubled [] = []
+doubled (x :: xs) = twice x :: doubled xs
+
+main = println (keepOk [1])

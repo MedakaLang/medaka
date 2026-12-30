@@ -1,5 +1,5 @@
 # META
-source_lines=951
+source_lines=953
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR evaluator — STAGE2-DESIGN §2.1's "trivial Core-IR tree-walker" that
@@ -228,19 +228,21 @@ cevalMatchFrom env sv arms rest0 = go rest0
   where
     go [] = panic "no matching clause in match"
     go (arm :: rest) = match cArmParts arms arm
-      Some (pat, guards, body) => match matchPat pat sv
+      Some (ArmParts pat guards body) => match matchPat pat sv
         None => go rest
         Some binds => match cevalGuards (extendEnv env binds) guards
           Some env2 => ceval env2 body
           None => go rest
       None => panic "core_ir match: or-pattern candidate names no arm"
 
+data ArmParts = ArmParts Pat (List CGuard) CExpr
+
 -- An arm's pattern, guards and body; a `CArmAlt` candidate's body is the one its
 -- index names in [arms].
-cArmParts : List CArm -> CArm -> Option (Pat, List CGuard, CExpr)
-cArmParts _ (CArm pat guards body) = Some (pat, guards, body)
+cArmParts : List CArm -> CArm -> Option ArmParts
+cArmParts _ (CArm pat guards body) = Some (ArmParts pat guards body)
 cArmParts arms (CArmAlt pat guards owner) = match nthArm arms owner
-  Some (CArm _ _ body) => Some (pat, guards, body)
+  Some (CArm _ _ body) => Some (ArmParts pat guards body)
   _ => None
 
 cevalGuards : EvalEnv (Value e) -> List CGuard -> <e> Option (EvalEnv (Value e))
@@ -295,10 +297,10 @@ cOccsTail (_ :: xs) = xs
 -- its variable bindings, then evaluate its body.
 cevalArm : EvalEnv (Value e) -> Value e -> List CArm -> Int -> <e> Value e
 cevalArm env root arms i = match nthArmParts arms i
-  Some (pat, _, body) => cevalArmBody env root pat body
+  Some (ArmParts pat _ body) => cevalArmBody env root pat body
   None => panic "core_ir decision tree: arm index out of range"
 
-nthArmParts : List CArm -> Int -> Option (Pat, List CGuard, CExpr)
+nthArmParts : List CArm -> Int -> Option ArmParts
 nthArmParts arms i = do
   arm <- nthArm arms i
   cArmParts arms arm
@@ -319,7 +321,7 @@ cevalGuardedArm : EvalEnv (Value e) ->
   CTree ->
   <e> Value e
 cevalGuardedArm env root arms occs i fail = match nthArmParts arms i
-  Some (pat, guards, body) =>
+  Some (ArmParts pat guards body) =>
     cevalGuardedBody env root arms occs pat guards body fail
   None => panic "core_ir decision tree: guarded arm index out of range"
 
@@ -1022,10 +1024,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cevalMatch" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalMatch" ((PVar "env") (PVar "sv") (PVar "arms")) (EApp (EApp (EApp (EApp (EVar "cevalMatchFrom") (EVar "env")) (EVar "sv")) (EVar "arms")) (EVar "arms")))
 (DTypeSig false "cevalMatchFrom" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "cevalMatchFrom" ((PVar "env") (PVar "sv") (PVar "arms") (PVar "rest0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "panic") (ELit (LString "no matching clause in match")))) (clause ((PCons (PVar "arm") (PVar "rest"))) (EMatch (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")) (arm (PCon "Some" (PTuple (PVar "pat") (PVar "guards") (PVar "body"))) () (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "sv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir match: or-pattern candidate names no arm")))))))) (EApp (EVar "go") (EVar "rest0"))))
-(DTypeSig false "cArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))))))
-(DFunDef false "cArmParts" (PWild (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EVar "Some") (ETuple (EVar "pat") (EVar "guards") (EVar "body"))))
-(DFunDef false "cArmParts" ((PVar "arms") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" PWild PWild (PVar "body"))) () (EApp (EVar "Some") (ETuple (EVar "pat") (EVar "guards") (EVar "body")))) (arm PWild () (EVar "None"))))
+(DFunDef false "cevalMatchFrom" ((PVar "env") (PVar "sv") (PVar "arms") (PVar "rest0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "panic") (ELit (LString "no matching clause in match")))) (clause ((PCons (PVar "arm") (PVar "rest"))) (EMatch (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") (PVar "guards") (PVar "body"))) () (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "sv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir match: or-pattern candidate names no arm")))))))) (EApp (EVar "go") (EVar "rest0"))))
+(DData Private "ArmParts" () ((variant "ArmParts" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr")))) ())
+(DTypeSig false "cArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyCon "ArmParts")))))
+(DFunDef false "cArmParts" (PWild (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ArmParts") (EVar "pat")) (EVar "guards")) (EVar "body"))))
+(DFunDef false "cArmParts" ((PVar "arms") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" PWild PWild (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ArmParts") (EVar "pat")) (EVar "guards")) (EVar "body")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "cevalGuards" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cevalGuards" ((PVar "env") (PList)) (EApp (EVar "Some") (EVar "env")))
 (DFunDef false "cevalGuards" ((PVar "env") (PCons (PCon "CGBool" (PVar "g")) (PVar "qs"))) (EMatch (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "g")) (arm (PCon "VBool" (PCon "True")) () (EApp (EApp (EVar "cevalGuards") (EVar "env")) (EVar "qs"))) (arm (PCon "VCon" (PLit (LString "True")) (PList)) () (EApp (EApp (EVar "cevalGuards") (EVar "env")) (EVar "qs"))) (arm PWild () (EVar "None"))))
@@ -1038,13 +1041,13 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "cOccsTail" ((PList)) (EListLit))
 (DFunDef false "cOccsTail" ((PCons PWild (PVar "xs"))) (EVar "xs"))
 (DTypeSig false "cevalArm" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "cevalArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "i")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PTuple (PVar "pat") PWild (PVar "body"))) () (EApp (EApp (EApp (EApp (EVar "cevalArmBody") (EVar "env")) (EVar "root")) (EVar "pat")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: arm index out of range"))))))
-(DTypeSig false "nthArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))))))
+(DFunDef false "cevalArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "i")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") PWild (PVar "body"))) () (EApp (EApp (EApp (EApp (EVar "cevalArmBody") (EVar "env")) (EVar "root")) (EVar "pat")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: arm index out of range"))))))
+(DTypeSig false "nthArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ArmParts")))))
 (DFunDef false "nthArmParts" ((PVar "arms") (PVar "i")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "i"))) (ELam ((PVar "arm")) (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")))))
 (DTypeSig false "cevalArmBody" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cevalArmBody" ((PVar "env") (PVar "root") (PVar "pat") (PVar "body")) (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "root")) (arm (PCon "Some" (PVar "binds")) () (EApp (EApp (EVar "ceval") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: leaf pattern did not match scrutinee"))))))
 (DTypeSig false "cevalGuardedArm" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "cevalGuardedArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "i") (PVar "fail")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PTuple (PVar "pat") (PVar "guards") (PVar "body"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cevalGuardedBody") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "pat")) (EVar "guards")) (EVar "body")) (EVar "fail"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: guarded arm index out of range"))))))
+(DFunDef false "cevalGuardedArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "i") (PVar "fail")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") (PVar "guards") (PVar "body"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cevalGuardedBody") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "pat")) (EVar "guards")) (EVar "body")) (EVar "fail"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: guarded arm index out of range"))))))
 (DTypeSig false "cevalGuardedBody" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyFun (TyCon "CExpr") (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
 (DFunDef false "cevalGuardedBody" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "pat") (PVar "guards") (PVar "body") (PVar "fail")) (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "root")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "fail"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "fail")))))))
 (DTypeSig false "cevalSwitch" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
@@ -1239,10 +1242,11 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DTypeSig false "cevalMatch" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e")))))))
 (DFunDef false "cevalMatch" ((PVar "env") (PVar "sv") (PVar "arms")) (EApp (EApp (EApp (EApp (EVar "cevalMatchFrom") (EVar "env")) (EVar "sv")) (EVar "arms")) (EVar "arms")))
 (DTypeSig false "cevalMatchFrom" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "cevalMatchFrom" ((PVar "env") (PVar "sv") (PVar "arms") (PVar "rest0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "panic") (ELit (LString "no matching clause in match")))) (clause ((PCons (PVar "arm") (PVar "rest"))) (EMatch (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")) (arm (PCon "Some" (PTuple (PVar "pat") (PVar "guards") (PVar "body"))) () (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "sv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir match: or-pattern candidate names no arm")))))))) (EApp (EVar "go") (EVar "rest0"))))
-(DTypeSig false "cArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))))))
-(DFunDef false "cArmParts" (PWild (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EVar "Some") (ETuple (EVar "pat") (EVar "guards") (EVar "body"))))
-(DFunDef false "cArmParts" ((PVar "arms") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" PWild PWild (PVar "body"))) () (EApp (EVar "Some") (ETuple (EVar "pat") (EVar "guards") (EVar "body")))) (arm PWild () (EVar "None"))))
+(DFunDef false "cevalMatchFrom" ((PVar "env") (PVar "sv") (PVar "arms") (PVar "rest0")) (ELetGroup ((lgb "go" (clause ((PList)) (EApp (EVar "panic") (ELit (LString "no matching clause in match")))) (clause ((PCons (PVar "arm") (PVar "rest"))) (EMatch (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") (PVar "guards") (PVar "body"))) () (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "sv")) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "go") (EVar "rest"))))))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir match: or-pattern candidate names no arm")))))))) (EApp (EVar "go") (EVar "rest0"))))
+(DData Private "ArmParts" () ((variant "ArmParts" (ConPos (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr")))) ())
+(DTypeSig false "cArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "CArm") (TyApp (TyCon "Option") (TyCon "ArmParts")))))
+(DFunDef false "cArmParts" (PWild (PCon "CArm" (PVar "pat") (PVar "guards") (PVar "body"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ArmParts") (EVar "pat")) (EVar "guards")) (EVar "body"))))
+(DFunDef false "cArmParts" ((PVar "arms") (PCon "CArmAlt" (PVar "pat") (PVar "guards") (PVar "owner"))) (EMatch (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "owner")) (arm (PCon "Some" (PCon "CArm" PWild PWild (PVar "body"))) () (EApp (EVar "Some") (EApp (EApp (EApp (EVar "ArmParts") (EVar "pat")) (EVar "guards")) (EVar "body")))) (arm PWild () (EVar "None"))))
 (DTypeSig false "cevalGuards" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cevalGuards" ((PVar "env") (PList)) (EApp (EVar "Some") (EVar "env")))
 (DFunDef false "cevalGuards" ((PVar "env") (PCons (PCon "CGBool" (PVar "g")) (PVar "qs"))) (EMatch (EApp (EApp (EVar "ceval") (EVar "env")) (EVar "g")) (arm (PCon "VBool" (PCon "True")) () (EApp (EApp (EVar "cevalGuards") (EVar "env")) (EVar "qs"))) (arm (PCon "VCon" (PLit (LString "True")) (PList)) () (EApp (EApp (EVar "cevalGuards") (EVar "env")) (EVar "qs"))) (arm PWild () (EVar "None"))))
@@ -1255,13 +1259,13 @@ cevalModulesOutputFacts facts preludeDecls modules =
 (DFunDef false "cOccsTail" ((PList)) (EListLit))
 (DFunDef false "cOccsTail" ((PCons PWild (PVar "xs"))) (EVar "xs"))
 (DTypeSig false "cevalArm" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
-(DFunDef false "cevalArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "i")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PTuple (PVar "pat") PWild (PVar "body"))) () (EApp (EApp (EApp (EApp (EVar "cevalArmBody") (EVar "env")) (EVar "root")) (EVar "pat")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: arm index out of range"))))))
-(DTypeSig false "nthArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyTuple (TyCon "Pat") (TyApp (TyCon "List") (TyCon "CGuard")) (TyCon "CExpr"))))))
+(DFunDef false "cevalArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "i")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") PWild (PVar "body"))) () (EApp (EApp (EApp (EApp (EVar "cevalArmBody") (EVar "env")) (EVar "root")) (EVar "pat")) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: arm index out of range"))))))
+(DTypeSig false "nthArmParts" (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "ArmParts")))))
 (DFunDef false "nthArmParts" ((PVar "arms") (PVar "i")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "nthArm") (EVar "arms")) (EVar "i"))) (ELam ((PVar "arm")) (EApp (EApp (EVar "cArmParts") (EVar "arms")) (EVar "arm")))))
 (DTypeSig false "cevalArmBody" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyCon "Pat") (TyFun (TyCon "CExpr") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))
 (DFunDef false "cevalArmBody" ((PVar "env") (PVar "root") (PVar "pat") (PVar "body")) (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "root")) (arm (PCon "Some" (PVar "binds")) () (EApp (EApp (EVar "ceval") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "body"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: leaf pattern did not match scrutinee"))))))
 (DTypeSig false "cevalGuardedArm" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Int") (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))
-(DFunDef false "cevalGuardedArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "i") (PVar "fail")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PTuple (PVar "pat") (PVar "guards") (PVar "body"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cevalGuardedBody") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "pat")) (EVar "guards")) (EVar "body")) (EVar "fail"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: guarded arm index out of range"))))))
+(DFunDef false "cevalGuardedArm" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "i") (PVar "fail")) (EMatch (EApp (EApp (EVar "nthArmParts") (EVar "arms")) (EVar "i")) (arm (PCon "Some" (PCon "ArmParts" (PVar "pat") (PVar "guards") (PVar "body"))) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "cevalGuardedBody") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "pat")) (EVar "guards")) (EVar "body")) (EVar "fail"))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "core_ir decision tree: guarded arm index out of range"))))))
 (DTypeSig false "cevalGuardedBody" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "List") (TyCon "CGuard")) (TyFun (TyCon "CExpr") (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))))
 (DFunDef false "cevalGuardedBody" ((PVar "env") (PVar "root") (PVar "arms") (PVar "occs") (PVar "pat") (PVar "guards") (PVar "body") (PVar "fail")) (EMatch (EApp (EApp (EVar "matchPat") (EVar "pat")) (EVar "root")) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "fail"))) (arm (PCon "Some" (PVar "binds")) () (EMatch (EApp (EApp (EVar "cevalGuards") (EApp (EApp (EVar "extendEnv") (EVar "env")) (EVar "binds"))) (EVar "guards")) (arm (PCon "Some" (PVar "env2")) () (EApp (EApp (EVar "ceval") (EVar "env2")) (EVar "body"))) (arm (PCon "None") () (EApp (EApp (EApp (EApp (EApp (EVar "cevalTree") (EVar "env")) (EVar "root")) (EVar "arms")) (EVar "occs")) (EVar "fail")))))))
 (DTypeSig false "cevalSwitch" (TyFun (TyApp (TyCon "EvalEnv") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "Value") (TyVar "e")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Value") (TyVar "e"))) (TyFun (TyApp (TyCon "List") (TyCon "CTBranch")) (TyFun (TyCon "CTree") (TyEffect () (Some "e") (TyApp (TyCon "Value") (TyVar "e"))))))))))

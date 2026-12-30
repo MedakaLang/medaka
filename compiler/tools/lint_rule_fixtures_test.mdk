@@ -107,6 +107,7 @@ import tools.lint.{
 fixtureNames : List String
 fixtureNames = [
   "accumulator-append",
+  "adjacent-bools",
   "andthen-pure-map",
   "bind-chain-to-do",
   "bind-then-destructure",
@@ -141,6 +142,7 @@ fixtureNames = [
   "lambda-section",
   "let-underscore-unit",
   "list-as-set",
+  "list-recursion",
   "match-on-param",
   "match-to-map",
   "missing-signature",
@@ -162,6 +164,7 @@ fixtureNames = [
   "test-bool-literal-equal",
   "test-equal-in-true",
   "threaded-invariant",
+  "tuple-result",
   "unused-import",
   "unused-local",
   "unused-param",
@@ -388,6 +391,8 @@ hasPositive name = match readOr "\{fixtureDir ()}/\{name}.mdk"
   Ok src => expectFalse (isEmpty (expectedLines "rule-\{name}" src))
 
 test "rule-accumulator-append fixture" = fixtureHolds "accumulator-append"
+
+test "rule-adjacent-bools fixture" = fixtureHolds "adjacent-bools"
 
 test "rule-andthen-pure-map fixture" = fixtureHolds "andthen-pure-map"
 
@@ -1012,3 +1017,7 @@ test "rule-eager-default: resultOrElse runs its default on an Err only" =
     labelFail "Err: value" (expectEqual 42 bad),
     labelFail "Err: default ran once" (expectEqual 1 !onErr),
   ]
+
+test "rule-list-recursion fixture" = fixtureHolds "list-recursion"
+
+test "rule-tuple-result fixture" = fixtureHolds "tuple-result"

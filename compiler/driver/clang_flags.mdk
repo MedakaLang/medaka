@@ -99,19 +99,22 @@ plainLinker (Some _) _ = []
 plainLinker None cc = match ccVersion cc
   Ok (0, out, _) =>
     plainLinkFlags
-      (envOr "MEDAKA_NO_LLD" "" /= "")
+      (if envOr "MEDAKA_NO_LLD" "" /= "" then SystemLinker else LldWhereBeside)
       (contains "clang" out && lldBeside out)
       onDarwin
   -- fail-open-by-design: a compiler that cannot report its version links as
   -- it did before lld was asked for.
   _ => []
 
--- `plainLinker`, given whether the system's linker is asked for, whether an
+-- Which linker a link that is not ThinLTO's is asked to take.
+public export data LinkerChoice = SystemLinker | LldWhereBeside deriving (Eq)
+
+-- `plainLinker`, given which linker is asked for, whether an
 -- lld stands beside the clang, and the host's answer on being Darwin, asked
 -- only when the first two leave lld.
-plainLinkFlags : Bool -> Bool -> (Unit -> <e> Bool) -> <e> List String
-plainLinkFlags kept beside darwin =
-  if kept || not beside || darwin () then [] else lldLinkFlags
+plainLinkFlags : LinkerChoice -> Bool -> (Unit -> <e> Bool) -> <e> List String
+plainLinkFlags choice beside darwin =
+  if choice == SystemLinker || not beside || darwin () then [] else lldLinkFlags
 
 -- The compile flag every ThinLTO input takes.
 export

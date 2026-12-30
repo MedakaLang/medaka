@@ -1,5 +1,5 @@
 # META
-source_lines=613
+source_lines=603
 stages=DESUGAR,MARK
 # SOURCE
 {- | Manipulation of `/`-separated paths as text.
@@ -210,8 +210,7 @@ atMost n (_ :: rest) = n > 0 && atMost (n - 1) rest
 -- rather than `join`'s literal separator insertion — not a real duplicate.
 joinAllFold : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
-joinAllFold acc [] = acc
-joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
+joinAllFold acc rest = fold join acc rest
 
 -- The same join with the text kept as its pieces, last first, none empty.
 -- Same declared signature as `string.join`, but slash-normalizing — not a
@@ -219,11 +218,7 @@ joinAllFold acc (s :: rest) = joinAllFold (join acc s) rest
 joinAllPieces : String -> List String -> String
 -- lint-disable-next-line rule-stdlib-reimpl
 joinAllPieces s rest =
-  stringConcat (reverse (joinPiecesGo (joinPieces [] s) rest))
-
-joinPiecesGo : List String -> List String -> List String
-joinPiecesGo acc [] = acc
-joinPiecesGo acc (s :: rest) = joinPiecesGo (joinPieces acc s) rest
+  stringConcat (reverse (fold joinPieces (joinPieces [] s) rest))
 
 -- `join` on the pieces: the seam drops every trailing `/` of the text so
 -- far and every leading `/` of `b`, and an empty side joins nothing.
@@ -247,12 +242,7 @@ joinPieces (top :: older) b
    ["a", "b"] -}
 export
 segments : String -> List String
-segments path = filterEmpty (split "/" path)
-
-filterEmpty : List String -> List String
-filterEmpty [] = []
-filterEmpty (s :: rest) =
-  if s == "" then filterEmpty rest else s :: filterEmpty rest
+segments path = filter (/= "") (split "/" path)
 
 -- # Glob patterns
 
@@ -648,21 +638,14 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "atMost" (PWild (PList)) (EVar "True"))
 (DFunDef false "atMost" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "atMost") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "joinAllFold" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "joinAllFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "join") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllFold" ((PVar "acc") (PVar "rest")) (EApp (EApp (EApp (EVar "fold") (EVar "join")) (EVar "acc")) (EVar "rest")))
 (DTypeSig false "joinAllPieces" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
-(DTypeSig false "joinPiecesGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "joinPiecesGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinPiecesGo" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EApp (EVar "fold") (EVar "joinPieces")) (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
 (DTypeSig false "joinPieces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinPieces" ((PList) (PVar "b")) (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EListLit) (EListLit (EVar "b"))))
 (DFunDef false "joinPieces" ((PCons (PVar "top") (PVar "older")) (PVar "b")) (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EBinOp "::" (EVar "top") (EVar "older")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "top2") (EApp (EVar "stripTrailingSlashes") (EVar "top"))) (DoLet false false (PVar "kept") (EIf (EBinOp "==" (EVar "top2") (ELit (LString ""))) (EVar "older") (EBinOp "::" (EVar "top2") (EVar "older")))) (DoLet false false (PVar "b2") (EApp (EVar "stripLeadingSlashes") (EVar "b"))) (DoExpr (EIf (EBinOp "==" (EVar "b2") (ELit (LString ""))) (EBinOp "::" (ELit (LString "/")) (EVar "kept")) (EBinOp "::" (EVar "b2") (EBinOp "::" (ELit (LString "/")) (EVar "kept")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "segments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "segments" ((PVar "path")) (EApp (EVar "filterEmpty") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))
-(DTypeSig false "filterEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "filterEmpty" ((PList)) (EListLit))
-(DFunDef false "filterEmpty" ((PCons (PVar "s") (PVar "rest"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EVar "filterEmpty") (EVar "rest")) (EBinOp "::" (EVar "s") (EApp (EVar "filterEmpty") (EVar "rest")))))
+(DFunDef false "segments" ((PVar "path")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))
 (DTypeSig true "matchGlob" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "matchGlob" ((PVar "pattern") (PVar "path")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "isAbsolute") (EVar "pattern")) (EApp (EVar "isAbsolute") (EVar "path"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "pattern"))) (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "path")))) (EApp (EApp (EApp (EVar "matchSegments") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "segments") (EVar "pattern"))) (EApp (EVar "segments") (EVar "path")))))
 (DTypeSig false "matchSegments" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))
@@ -773,21 +756,14 @@ prop "dirname ++ / ++ basename normalizes back to the original absolute path" (p
 (DFunDef false "atMost" (PWild (PList)) (EVar "True"))
 (DFunDef false "atMost" ((PVar "n") (PCons PWild (PVar "rest"))) (EBinOp "&&" (EBinOp ">" (EVar "n") (ELit (LInt 0))) (EApp (EApp (EVar "atMost") (EBinOp "-" (EVar "n") (ELit (LInt 1)))) (EVar "rest"))))
 (DTypeSig false "joinAllFold" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "joinAllFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinAllFold" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinAllFold") (EApp (EApp (EVar "join") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllFold" ((PVar "acc") (PVar "rest")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "join")) (EVar "acc")) (EVar "rest")))
 (DTypeSig false "joinAllPieces" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))))
-(DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
-(DTypeSig false "joinPiecesGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "joinPiecesGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "joinPiecesGo" ((PVar "acc") (PCons (PVar "s") (PVar "rest"))) (EApp (EApp (EVar "joinPiecesGo") (EApp (EApp (EVar "joinPieces") (EVar "acc")) (EVar "s"))) (EVar "rest")))
+(DFunDef false "joinAllPieces" ((PVar "s") (PVar "rest")) (EApp (EVar "stringConcat") (EApp (EVar "reverse") (EApp (EApp (EApp (EMethodRef "fold") (EVar "joinPieces")) (EApp (EApp (EVar "joinPieces") (EListLit)) (EVar "s"))) (EVar "rest")))))
 (DTypeSig false "joinPieces" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinPieces" ((PList) (PVar "b")) (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EListLit) (EListLit (EVar "b"))))
 (DFunDef false "joinPieces" ((PCons (PVar "top") (PVar "older")) (PVar "b")) (EIf (EBinOp "==" (EVar "b") (ELit (LString ""))) (EBinOp "::" (EVar "top") (EVar "older")) (EIf (EVar "otherwise") (EBlock (DoLet false false (PVar "top2") (EApp (EVar "stripTrailingSlashes") (EVar "top"))) (DoLet false false (PVar "kept") (EIf (EBinOp "==" (EVar "top2") (ELit (LString ""))) (EVar "older") (EBinOp "::" (EVar "top2") (EVar "older")))) (DoLet false false (PVar "b2") (EApp (EVar "stripLeadingSlashes") (EVar "b"))) (DoExpr (EIf (EBinOp "==" (EVar "b2") (ELit (LString ""))) (EBinOp "::" (ELit (LString "/")) (EVar "kept")) (EBinOp "::" (EVar "b2") (EBinOp "::" (ELit (LString "/")) (EVar "kept")))))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "segments" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "segments" ((PVar "path")) (EApp (EVar "filterEmpty") (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))
-(DTypeSig false "filterEmpty" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "filterEmpty" ((PList)) (EListLit))
-(DFunDef false "filterEmpty" ((PCons (PVar "s") (PVar "rest"))) (EIf (EBinOp "==" (EVar "s") (ELit (LString ""))) (EApp (EVar "filterEmpty") (EVar "rest")) (EBinOp "::" (EVar "s") (EApp (EVar "filterEmpty") (EVar "rest")))))
+(DFunDef false "segments" ((PVar "path")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "/"))) (EVar "path"))))
 (DTypeSig true "matchGlob" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool"))))
 (DFunDef false "matchGlob" ((PVar "pattern") (PVar "path")) (EBinOp "&&" (EBinOp "&&" (EBinOp "==" (EApp (EVar "isAbsolute") (EVar "pattern")) (EApp (EVar "isAbsolute") (EVar "path"))) (EBinOp "||" (EApp (EVar "not") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "pattern"))) (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "path")))) (EApp (EApp (EApp (EVar "matchSegments") (EApp (EApp (EVar "endsWith") (ELit (LString "/"))) (EVar "path"))) (EApp (EVar "segments") (EVar "pattern"))) (EApp (EVar "segments") (EVar "path")))))
 (DTypeSig false "matchSegments" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool")))))

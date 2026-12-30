@@ -1,3 +1,4 @@
+import list.{last}
 import string.{split}
 -- compiler/driver/main_autoprint.mdk — shared composite-`main` auto-print wrap.
 --
@@ -57,7 +58,7 @@ import types.capability_manifest.{
 export
 mainEntryKey : List (String, List Decl) -> EntryKey
 mainEntryKey modules = EntryKey {
-  moduleId = match entryPair modules
+  moduleId = match last modules
     Some (mid, _) => mid
     None => "",
   binding = "main",
@@ -81,7 +82,7 @@ executedMainInputs inputs driver modules = { inputs |
 -- Does the entry module of [modules] declare a `main`?
 export
 entryDeclaresMain : List (String, List Decl) -> Bool
-entryDeclaresMain modules = match entryPair modules
+entryDeclaresMain modules = match last modules
   Some (_, decls) => isSome (findMainParams decls)
   None => False
 
@@ -89,12 +90,6 @@ export
 executedMainRequirement : List (String, List Decl) -> ManifestRequirement
 executedMainRequirement modules =
   CheckedEntry (mainEntryKey modules) ExecutedMain
-
--- The loader hands modules dependency-first, so the ENTRY module is last.
-entryPair : List (String, List Decl) -> Option (String, List Decl)
-entryPair [] = None
-entryPair [p] = Some p
-entryPair (_ :: rest) = entryPair rest
 
 -- Find the top-level `main`'s param list among a module's decls (skipping @attr
 -- wrappers), so the caller can require an EMPTY param list (a value main — a
@@ -141,7 +136,7 @@ valueMainCandidate : List Decl -> List (String, List Decl) -> Bool
 valueMainCandidate coreDecls modules =
   if not (definesPrintln (coreDecls ++ flatMap snd modules)) then
     False
-  else match entryPair modules
+  else match last modules
     None => False
     Some (_, decls) => match findMainParams decls
       Some [] => True
@@ -270,7 +265,7 @@ noChecked =
 -- an emitter's scalar auto-print must not print it again.
 export
 mainIsWrapped : List (String, List Decl) -> Bool
-mainIsWrapped modules = match entryPair modules
+mainIsWrapped modules = match last modules
   Some (_, decls) => wrappedMainIn decls
   None => False
 
@@ -375,7 +370,7 @@ shouldAsyncWrapMain : EntryOutcome ->
 shouldAsyncWrapMain outcome driver modules =
   if not (outcome.eoMainIsAsync && outcome.eoMainAsyncPayloadIsUnit) then
     False
-  else match entryPair modules
+  else match last modules
     None => False
     Some (_, decls) => match findMainParams decls
       Some [] =>
@@ -395,7 +390,7 @@ asyncMainShapeError outcome modules =
   if not outcome.eoMainIsAsync || outcome.eoMainAsyncPayloadIsUnit then
     None
   else do
-    (_, decls) <- entryPair modules
+    (_, decls) <- last modules
     match findMainParams decls
       Some [] => Some asyncPayloadMsg
       _ => None

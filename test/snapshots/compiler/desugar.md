@@ -1,5 +1,5 @@
 # META
-source_lines=1876
+source_lines=1861
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted desugar stage.  Lowers surface
@@ -99,6 +99,7 @@ import frontend.ast_walk.{
   mapDeclBodies,
 }
 import string.{endsWith, startsWith, stripPrefix}
+import list.{findMap, lookup, zipWith}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
 -- `mapExpr f e` rewrites every subexpression of `e` with `f`, post-order: the
@@ -603,8 +604,7 @@ concatStrings [x] = x
 concatStrings (first :: rest) = concatLeft first rest
 
 concatLeft : Expr -> List Expr -> Expr
-concatLeft acc [] = acc
-concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
+concatLeft acc es = fold (binOp "++") acc es
 
 -- ── Pass: lower_do_blocks (do-notation → andThen/pure chains) ─────────────
 -- Only EDo is lowered; bare
@@ -660,10 +660,7 @@ wrapDoOrigin stmts lowered = match firstDoStmtLoc stmts
   None => lowered
 
 firstDoStmtLoc : List DoStmt -> Option Loc
-firstDoStmtLoc [] = None
-firstDoStmtLoc (s :: rest) = match doStmtLoc s
-  Some l => Some l
-  None => firstDoStmtLoc rest
+firstDoStmtLoc stmts = findMap doStmtLoc stmts
 
 doStmtLoc : DoStmt -> Option Loc
 doStmtLoc (DoExpr e) = exprLoc e
@@ -728,8 +725,7 @@ joinLocs [] = None
 joinLocs (l :: ls) = Some (widenLocs l ls)
 
 widenLocs : Loc -> List Loc -> Loc
-widenLocs acc [] = acc
-widenLocs acc (l :: ls) = widenLocs (widenLoc acc l) ls
+widenLocs acc locs = fold widenLoc acc locs
 
 widenLoc : Loc -> Loc -> Loc
 widenLoc (Loc f sl sc el ec) (Loc _ sl2 sc2 el2 ec2) =
@@ -869,10 +865,7 @@ dataDerivers name params kinds variants = [
 
 -- Force the deriver `iface` selects, or None when no deriver claims the name.
 lookupDeriver : String -> List (String, Unit -> Decl) -> Option Decl
-lookupDeriver _ [] = None
-lookupDeriver n ((k, f) :: rest)
-  | n == k = Some (f ())
-  | otherwise = lookupDeriver n rest
+lookupDeriver n derivers = map (derive => derive ()) (lookup n derivers)
 
 deriveForData : String ->
   List String ->
@@ -1019,8 +1012,7 @@ appliedHead : String -> List String -> Ty
 appliedHead name params = appliedHeadGo (tyConUnresolved name None) params
 
 appliedHeadGo : Ty -> List String -> Ty
-appliedHeadGo acc [] = acc
-appliedHeadGo acc (p :: ps) = appliedHeadGo (TyApp acc (TyVar p)) ps
+appliedHeadGo head params = fold (acc p => TyApp acc (TyVar p)) head params
 
 paramRequires : String -> List String -> List Require
 paramRequires iface params = map (paramReq iface) params
@@ -1163,18 +1155,14 @@ eqBody 0 _ _ = EVar "True"
 eqBody _ avars bvars = andAll (zipEqCalls avars bvars)
 
 zipEqCalls : List String -> List String -> List Expr
-zipEqCalls [] _ = []
-zipEqCalls _ [] = []
-zipEqCalls (a :: arest) (b :: brest) =
-  callPrelude "eq" (EVar a) (EVar b) :: zipEqCalls arest brest
+zipEqCalls xs ys = zipWith (a b => callPrelude "eq" (EVar a) (EVar b)) xs ys
 
 andAll : List Expr -> Expr
 andAll [] = EVar "True"
 andAll (first :: rest) = andLeft first rest
 
 andLeft : Expr -> List Expr -> Expr
-andLeft acc [] = acc
-andLeft acc (e :: rest) = andLeft (binOp "&&" acc e) rest
+andLeft acc es = fold (binOp "&&") acc es
 
 -- Ord: values of one constructor compare their fields lexicographically, and
 -- values of different constructors compare by declaration order.  A type of few
@@ -1240,10 +1228,7 @@ ordBody i j avars bvars
   | otherwise = lexCompareExprs (zipExprPairs avars bvars)
 
 zipExprPairs : List String -> List String -> List (Expr, Expr)
-zipExprPairs [] _ = []
-zipExprPairs _ [] = []
-zipExprPairs (a :: arest) (b :: brest) =
-  (EVar a, EVar b) :: zipExprPairs arest brest
+zipExprPairs xs ys = zipWith (a b => (EVar a, EVar b)) xs ys
 
 -- Lexicographic chain: `compare a b` per pair, short-circuiting on the first
 -- non-Eq result.
@@ -1284,13 +1269,14 @@ hashArm (i, v) =
 -- `derivedHashStep acc (hash field)` per field, left-to-right.  A field-less
 -- constructor hashes to its bare ordinal (matching core.mdk's `hash None = 1`).
 hashFold : Expr -> List String -> Expr
-hashFold acc [] = acc
-hashFold acc (v :: vs) =
-  hashFold
-    (EApp
-      (EApp (preludeRef "derivedHashStep") acc)
-      (EApp (preludeRef "hash") (EVar v)))
-    vs
+hashFold start vars =
+  fold
+    (acc v =>
+      EApp
+        (EApp (preludeRef "derivedHashStep") acc)
+        (EApp (preludeRef "hash") (EVar v)))
+    start
+    vars
 
 -- Generic: one arm per constructor → RCon name [toRep a0, …]
 deriveGenericData : String -> List Variant -> Decl
@@ -1543,8 +1529,7 @@ pinType : String -> List Ty -> Ty
 pinType name args = pinTypeGo (tyConUnresolved name None) args
 
 pinTypeGo : Ty -> List Ty -> Ty
-pinTypeGo acc [] = acc
-pinTypeGo acc (t :: ts) = pinTypeGo (TyApp acc t) ts
+pinTypeGo head args = fold TyApp head args
 
 -- ── Import aliasing: a qualified reference `A.name` → the flat name `A.name` ──
 -- `import m as A` makes every value m exports available as `A.name`.  The grammar has
@@ -1888,6 +1873,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "zipWith" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -2084,8 +2070,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "concatStrings" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "concatStrings" ((PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "concatLeft") (EVar "first")) (EVar "rest")))
 (DTypeSig false "concatLeft" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
-(DFunDef false "concatLeft" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "concatLeft" ((PVar "acc") (PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "concatLeft") (EApp (EApp (EApp (EVar "binOp") (ELit (LString "++"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "concatLeft" ((PVar "acc") (PVar "es")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "binOp") (ELit (LString "++")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "rewriteDo" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteDo" ((PCon "EDo" (PVar "deferred") (PVar "stmts"))) (EApp (EApp (EVar "wrapDoOrigin") (EVar "stmts")) (EApp (EApp (EVar "lowerDo") (EVar "deferred")) (EVar "stmts"))))
 (DFunDef false "rewriteDo" ((PVar "e")) (EVar "e"))
@@ -2111,8 +2096,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "wrapDoOrigin" ((PList (PCon "DoExpr" PWild)) (PVar "lowered")) (EVar "lowered"))
 (DFunDef false "wrapDoOrigin" ((PVar "stmts") (PVar "lowered")) (EMatch (EApp (EVar "firstDoStmtLoc") (EVar "stmts")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "lowered"))) (arm (PCon "None") () (EVar "lowered"))))
 (DTypeSig false "firstDoStmtLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstDoStmtLoc" ((PList)) (EVar "None"))
-(DFunDef false "firstDoStmtLoc" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EApp (EVar "doStmtLoc") (EVar "s")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "firstDoStmtLoc") (EVar "rest")))))
+(DFunDef false "firstDoStmtLoc" ((PVar "stmts")) (EApp (EApp (EVar "findMap") (EVar "doStmtLoc")) (EVar "stmts")))
 (DTypeSig false "doStmtLoc" (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "doStmtLoc" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
@@ -2145,8 +2129,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "joinLocs" ((PList)) (EVar "None"))
 (DFunDef false "joinLocs" ((PCons (PVar "l") (PVar "ls"))) (EApp (EVar "Some") (EApp (EApp (EVar "widenLocs") (EVar "l")) (EVar "ls"))))
 (DTypeSig false "widenLocs" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyCon "Loc"))))
-(DFunDef false "widenLocs" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "widenLocs" ((PVar "acc") (PCons (PVar "l") (PVar "ls"))) (EApp (EApp (EVar "widenLocs") (EApp (EApp (EVar "widenLoc") (EVar "acc")) (EVar "l"))) (EVar "ls")))
+(DFunDef false "widenLocs" ((PVar "acc") (PVar "locs")) (EApp (EApp (EApp (EVar "fold") (EVar "widenLoc")) (EVar "acc")) (EVar "locs")))
 (DTypeSig false "widenLoc" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "widenLoc" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PCon "Loc" PWild (PVar "sl2") (PVar "sc2") (PVar "el2") (PVar "ec2"))) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "bc")) (EIf (EBinOp "||" (EBinOp "<" (EVar "sl2") (EVar "sl")) (EBinOp "&&" (EBinOp "==" (EVar "sl2") (EVar "sl")) (EBinOp "<" (EVar "sc2") (EVar "sc")))) (ETuple (EVar "sl2") (EVar "sc2")) (ETuple (EVar "sl") (EVar "sc")))) (DoLet false false (PTuple (PVar "xl") (PVar "xc")) (EIf (EBinOp "||" (EBinOp ">" (EVar "el2") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "el2") (EVar "el")) (EBinOp ">" (EVar "ec2") (EVar "ec")))) (ETuple (EVar "el2") (EVar "ec2")) (ETuple (EVar "el") (EVar "ec")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "bl")) (EVar "bc")) (EVar "xl")) (EVar "xc")))))
 (DTypeSig false "outerLocs" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Loc")))))
@@ -2172,8 +2155,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "dataDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))))))))
 (DFunDef false "dataDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants")) (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Generic")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveGenericData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "variants")))))))
 (DTypeSig false "lookupDeriver" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))) (TyApp (TyCon "Option") (TyCon "Decl")))))
-(DFunDef false "lookupDeriver" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupDeriver" ((PVar "n") (PCons (PTuple (PVar "k") (PVar "f")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "k")) (EApp (EVar "Some") (EApp (EVar "f") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupDeriver") (EVar "n")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupDeriver" ((PVar "n") (PVar "derivers")) (EApp (EApp (EVar "map") (ELam ((PVar "derive")) (EApp (EVar "derive") (ELit LUnit)))) (EApp (EApp (EVar "lookup") (EVar "n")) (EVar "derivers"))))
 (DTypeSig false "deriveForData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "deriveForData" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))
 (DTypeSig true "newtypeDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl"))))))))))
@@ -2220,8 +2202,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "appliedHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
 (DFunDef false "appliedHead" ((PVar "name") (PVar "params")) (EApp (EApp (EVar "appliedHeadGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
 (DTypeSig false "appliedHeadGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "appliedHeadGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "appliedHeadGo" ((PVar "acc") (PCons (PVar "p") (PVar "ps"))) (EApp (EApp (EVar "appliedHeadGo") (EApp (EApp (EVar "TyApp") (EVar "acc")) (EApp (EVar "TyVar") (EVar "p")))) (EVar "ps")))
+(DFunDef false "appliedHeadGo" ((PVar "head") (PVar "params")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "TyApp") (EVar "acc")) (EApp (EVar "TyVar") (EVar "p"))))) (EVar "head")) (EVar "params")))
 (DTypeSig false "paramRequires" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Require")))))
 (DFunDef false "paramRequires" ((PVar "iface") (PVar "params")) (EApp (EApp (EVar "map") (EApp (EVar "paramReq") (EVar "iface"))) (EVar "params")))
 (DTypeSig false "paramReq" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Require"))))
@@ -2276,15 +2257,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "eqBody" ((PLit (LInt 0)) PWild PWild) (EApp (EVar "EVar") (ELit (LString "True"))))
 (DFunDef false "eqBody" (PWild (PVar "avars") (PVar "bvars")) (EApp (EVar "andAll") (EApp (EApp (EVar "zipEqCalls") (EVar "avars")) (EVar "bvars"))))
 (DTypeSig false "zipEqCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "zipEqCalls" ((PList) PWild) (EListLit))
-(DFunDef false "zipEqCalls" (PWild (PList)) (EListLit))
-(DFunDef false "zipEqCalls" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "eq"))) (EApp (EVar "EVar") (EVar "a"))) (EApp (EVar "EVar") (EVar "b"))) (EApp (EApp (EVar "zipEqCalls") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "zipEqCalls" ((PVar "xs") (PVar "ys")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "eq"))) (EApp (EVar "EVar") (EVar "a"))) (EApp (EVar "EVar") (EVar "b"))))) (EVar "xs")) (EVar "ys")))
 (DTypeSig false "andAll" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr")))
 (DFunDef false "andAll" ((PList)) (EApp (EVar "EVar") (ELit (LString "True"))))
 (DFunDef false "andAll" ((PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "andLeft") (EVar "first")) (EVar "rest")))
 (DTypeSig false "andLeft" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
-(DFunDef false "andLeft" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "andLeft" ((PVar "acc") (PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "andLeft") (EApp (EApp (EApp (EVar "binOp") (ELit (LString "&&"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "andLeft" ((PVar "acc") (PVar "es")) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "binOp") (ELit (LString "&&")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "deriveOrdData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveOrdData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Ord"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EApp (EVar "binMethod") (ELit (LString "compare"))) (EVar "derX")) (EVar "derY")) (EApp (EApp (EVar "EMatch") (EApp (EVar "ETuple") (EListLit (EApp (EVar "EVar") (EVar "derX")) (EApp (EVar "EVar") (EVar "derY"))))) (EApp (EVar "ordArms") (EVar "variants")))))))
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
@@ -2305,9 +2283,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "ordBody" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr"))))))
 (DFunDef false "ordBody" ((PVar "i") (PVar "j") (PVar "avars") (PVar "bvars")) (EIf (EBinOp "<" (EVar "i") (EVar "j")) (EApp (EVar "EVar") (ELit (LString "Lt"))) (EIf (EBinOp ">" (EVar "i") (EVar "j")) (EApp (EVar "EVar") (ELit (LString "Gt"))) (EIf (EVar "otherwise") (EApp (EVar "lexCompareExprs") (EApp (EApp (EVar "zipExprPairs") (EVar "avars")) (EVar "bvars"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "zipExprPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "zipExprPairs" ((PList) PWild) (EListLit))
-(DFunDef false "zipExprPairs" (PWild (PList)) (EListLit))
-(DFunDef false "zipExprPairs" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "::" (ETuple (EApp (EVar "EVar") (EVar "a")) (EApp (EVar "EVar") (EVar "b"))) (EApp (EApp (EVar "zipExprPairs") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "zipExprPairs" ((PVar "xs") (PVar "ys")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (ETuple (EApp (EVar "EVar") (EVar "a")) (EApp (EVar "EVar") (EVar "b"))))) (EVar "xs")) (EVar "ys")))
 (DTypeSig false "lexCompareExprs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Expr")))
 (DFunDef false "lexCompareExprs" ((PList)) (EApp (EVar "EVar") (ELit (LString "Eq"))))
 (DFunDef false "lexCompareExprs" ((PList (PTuple (PVar "ea") (PVar "eb")))) (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EVar "ea")) (EVar "eb")))
@@ -2317,8 +2293,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "hashArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))
 (DFunDef false "hashArm" ((PTuple (PVar "i") (PVar "v"))) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v")))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EVar "vars"))) (EListLit)) (EApp (EApp (EVar "hashFold") (EApp (EVar "intLit") (EVar "i"))) (EVar "vars"))))))
 (DTypeSig false "hashFold" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr"))))
-(DFunDef false "hashFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "hashFold" ((PVar "acc") (PCons (PVar "v") (PVar "vs"))) (EApp (EApp (EVar "hashFold") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v"))))) (EVar "vs")))
+(DFunDef false "hashFold" ((PVar "start") (PVar "vars")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v")))))) (EVar "start")) (EVar "vars")))
 (DTypeSig false "deriveGenericData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "toRep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EVar "map") (EVar "genericArm")) (EVar "variants")))))))
 (DTypeSig false "genericArm" (TyFun (TyCon "Variant") (TyCon "Arm")))
@@ -2405,8 +2380,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
 (DFunDef false "pinType" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "args")))
 (DTypeSig false "pinTypeGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
-(DFunDef false "pinTypeGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "pinTypeGo" ((PVar "acc") (PCons (PVar "t") (PVar "ts"))) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "TyApp") (EVar "acc")) (EVar "t"))) (EVar "ts")))
+(DFunDef false "pinTypeGo" ((PVar "head") (PVar "args")) (EApp (EApp (EApp (EVar "fold") (EVar "TyApp")) (EVar "head")) (EVar "args")))
 (DTypeSig true "moduleAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleAliases" ((PList)) (EListLit))
 (DFunDef false "moduleAliases" ((PCons (PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "a")) PWild) (PVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "moduleAliases") (EVar "rest"))))
@@ -2554,6 +2528,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("frontend" "ast_walk") ((mem "DeclBody" true) (mem "childExprs" false) (mem "declBodies" false) (mem "mapChildExprs" false) (mem "mapDeclBodies" false))))
 (DUse false (UseGroup ("string") ((mem "endsWith" false) (mem "startsWith" false) (mem "stripPrefix" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "lookup" false) (mem "zipWith" false))))
 (DTypeSig true "mapExpr" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Expr") (TyCon "Expr"))))
 (DFunDef false "mapExpr" ((PVar "f") (PVar "e")) (EBlock (DoLet false true (PVar "go") (ELam ((PVar "x")) (EApp (EVar "f") (EApp (EApp (EVar "mapChildExprs") (EVar "go")) (EVar "x"))))) (DoExpr (EApp (EVar "go") (EVar "e")))))
 (DTypeSig true "mapDecl" (TyFun (TyFun (TyCon "Expr") (TyCon "Expr")) (TyFun (TyCon "Decl") (TyCon "Decl"))))
@@ -2750,8 +2725,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "concatStrings" ((PList (PVar "x"))) (EVar "x"))
 (DFunDef false "concatStrings" ((PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "concatLeft") (EVar "first")) (EVar "rest")))
 (DTypeSig false "concatLeft" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
-(DFunDef false "concatLeft" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "concatLeft" ((PVar "acc") (PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "concatLeft") (EApp (EApp (EApp (EVar "binOp") (ELit (LString "++"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "concatLeft" ((PVar "acc") (PVar "es")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "binOp") (ELit (LString "++")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "rewriteDo" (TyFun (TyCon "Expr") (TyCon "Expr")))
 (DFunDef false "rewriteDo" ((PCon "EDo" (PVar "deferred") (PVar "stmts"))) (EApp (EApp (EVar "wrapDoOrigin") (EVar "stmts")) (EApp (EApp (EVar "lowerDo") (EVar "deferred")) (EVar "stmts"))))
 (DFunDef false "rewriteDo" ((PVar "e")) (EVar "e"))
@@ -2777,8 +2751,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "wrapDoOrigin" ((PList (PCon "DoExpr" PWild)) (PVar "lowered")) (EVar "lowered"))
 (DFunDef false "wrapDoOrigin" ((PVar "stmts") (PVar "lowered")) (EMatch (EApp (EVar "firstDoStmtLoc") (EVar "stmts")) (arm (PCon "Some" (PVar "l")) () (EApp (EApp (EVar "EDoOrigin") (EVar "l")) (EVar "lowered"))) (arm (PCon "None") () (EVar "lowered"))))
 (DTypeSig false "firstDoStmtLoc" (TyFun (TyApp (TyCon "List") (TyCon "DoStmt")) (TyApp (TyCon "Option") (TyCon "Loc"))))
-(DFunDef false "firstDoStmtLoc" ((PList)) (EVar "None"))
-(DFunDef false "firstDoStmtLoc" ((PCons (PVar "s") (PVar "rest"))) (EMatch (EApp (EVar "doStmtLoc") (EVar "s")) (arm (PCon "Some" (PVar "l")) () (EApp (EVar "Some") (EVar "l"))) (arm (PCon "None") () (EApp (EVar "firstDoStmtLoc") (EVar "rest")))))
+(DFunDef false "firstDoStmtLoc" ((PVar "stmts")) (EApp (EApp (EVar "findMap") (EVar "doStmtLoc")) (EVar "stmts")))
 (DTypeSig false "doStmtLoc" (TyFun (TyCon "DoStmt") (TyApp (TyCon "Option") (TyCon "Loc"))))
 (DFunDef false "doStmtLoc" ((PCon "DoExpr" (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
 (DFunDef false "doStmtLoc" ((PCon "DoBind" PWild (PVar "e"))) (EApp (EVar "exprLoc") (EVar "e")))
@@ -2811,8 +2784,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "joinLocs" ((PList)) (EVar "None"))
 (DFunDef false "joinLocs" ((PCons (PVar "l") (PVar "ls"))) (EApp (EVar "Some") (EApp (EApp (EVar "widenLocs") (EVar "l")) (EVar "ls"))))
 (DTypeSig false "widenLocs" (TyFun (TyCon "Loc") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyCon "Loc"))))
-(DFunDef false "widenLocs" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "widenLocs" ((PVar "acc") (PCons (PVar "l") (PVar "ls"))) (EApp (EApp (EVar "widenLocs") (EApp (EApp (EVar "widenLoc") (EVar "acc")) (EVar "l"))) (EVar "ls")))
+(DFunDef false "widenLocs" ((PVar "acc") (PVar "locs")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "widenLoc")) (EVar "acc")) (EVar "locs")))
 (DTypeSig false "widenLoc" (TyFun (TyCon "Loc") (TyFun (TyCon "Loc") (TyCon "Loc"))))
 (DFunDef false "widenLoc" ((PCon "Loc" (PVar "f") (PVar "sl") (PVar "sc") (PVar "el") (PVar "ec")) (PCon "Loc" PWild (PVar "sl2") (PVar "sc2") (PVar "el2") (PVar "ec2"))) (EBlock (DoLet false false (PTuple (PVar "bl") (PVar "bc")) (EIf (EBinOp "||" (EBinOp "<" (EVar "sl2") (EVar "sl")) (EBinOp "&&" (EBinOp "==" (EVar "sl2") (EVar "sl")) (EBinOp "<" (EVar "sc2") (EVar "sc")))) (ETuple (EVar "sl2") (EVar "sc2")) (ETuple (EVar "sl") (EVar "sc")))) (DoLet false false (PTuple (PVar "xl") (PVar "xc")) (EIf (EBinOp "||" (EBinOp ">" (EVar "el2") (EVar "el")) (EBinOp "&&" (EBinOp "==" (EVar "el2") (EVar "el")) (EBinOp ">" (EVar "ec2") (EVar "ec")))) (ETuple (EVar "el2") (EVar "ec2")) (ETuple (EVar "el") (EVar "ec")))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EVar "Loc") (EVar "f")) (EVar "bl")) (EVar "bc")) (EVar "xl")) (EVar "xc")))))
 (DTypeSig false "outerLocs" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Loc")) (TyApp (TyCon "List") (TyCon "Loc")))))
@@ -2838,8 +2810,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig true "dataDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))))))))
 (DFunDef false "dataDerivers" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants")) (EListLit (ETuple (ELit (LString "Eq")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveEqData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Ord")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveOrdData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Debug")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Debug"))) (ELit (LString "debug"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Display")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EApp (EApp (EVar "deriveShowData") (ELit (LString "Display"))) (ELit (LString "display"))) (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Generic")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveGenericData") (EVar "name")) (EVar "variants"))))) (ETuple (ELit (LString "Hashable")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "applyDeriveParams") (EVar "name")) (EVar "params")) (EVar "kinds")) (EApp (EApp (EVar "deriveHashData") (EVar "name")) (EVar "variants")))))))
 (DTypeSig false "lookupDeriver" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl")))) (TyApp (TyCon "Option") (TyCon "Decl")))))
-(DFunDef false "lookupDeriver" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupDeriver" ((PVar "n") (PCons (PTuple (PVar "k") (PVar "f")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n") (EVar "k")) (EApp (EVar "Some") (EApp (EVar "f") (ELit LUnit))) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupDeriver") (EVar "n")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupDeriver" ((PVar "n") (PVar "derivers")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "derive")) (EApp (EVar "derive") (ELit LUnit)))) (EApp (EApp (EVar "lookup") (EVar "n")) (EVar "derivers"))))
 (DTypeSig false "deriveForData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Decl"))))))))
 (DFunDef false "deriveForData" ((PVar "name") (PVar "params") (PVar "kinds") (PVar "variants") (PVar "iface")) (EApp (EApp (EVar "lookupDeriver") (EVar "iface")) (EApp (EApp (EApp (EApp (EVar "dataDerivers") (EVar "name")) (EVar "params")) (EVar "kinds")) (EVar "variants"))))
 (DTypeSig true "newtypeDerivers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Option") (TyCon "KindAnn"))) (TyFun (TyCon "String") (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyFun (TyCon "Unit") (TyCon "Decl"))))))))))
@@ -2886,8 +2857,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "appliedHead" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
 (DFunDef false "appliedHead" ((PVar "name") (PVar "params")) (EApp (EApp (EVar "appliedHeadGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "params")))
 (DTypeSig false "appliedHeadGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Ty"))))
-(DFunDef false "appliedHeadGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "appliedHeadGo" ((PVar "acc") (PCons (PVar "p") (PVar "ps"))) (EApp (EApp (EVar "appliedHeadGo") (EApp (EApp (EVar "TyApp") (EVar "acc")) (EApp (EVar "TyVar") (EVar "p")))) (EVar "ps")))
+(DFunDef false "appliedHeadGo" ((PVar "head") (PVar "params")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "TyApp") (EVar "acc")) (EApp (EVar "TyVar") (EVar "p"))))) (EVar "head")) (EVar "params")))
 (DTypeSig false "paramRequires" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Require")))))
 (DFunDef false "paramRequires" ((PVar "iface") (PVar "params")) (EApp (EApp (EMethodRef "map") (EApp (EVar "paramReq") (EVar "iface"))) (EVar "params")))
 (DTypeSig false "paramReq" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Require"))))
@@ -2942,15 +2912,12 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DFunDef false "eqBody" ((PLit (LInt 0)) PWild PWild) (EApp (EVar "EVar") (ELit (LString "True"))))
 (DFunDef false "eqBody" (PWild (PVar "avars") (PVar "bvars")) (EApp (EVar "andAll") (EApp (EApp (EVar "zipEqCalls") (EVar "avars")) (EVar "bvars"))))
 (DTypeSig false "zipEqCalls" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Expr")))))
-(DFunDef false "zipEqCalls" ((PList) PWild) (EListLit))
-(DFunDef false "zipEqCalls" (PWild (PList)) (EListLit))
-(DFunDef false "zipEqCalls" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "eq"))) (EApp (EVar "EVar") (EVar "a"))) (EApp (EVar "EVar") (EVar "b"))) (EApp (EApp (EVar "zipEqCalls") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "zipEqCalls" ((PVar "xs") (PVar "ys")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "eq"))) (EApp (EVar "EVar") (EVar "a"))) (EApp (EVar "EVar") (EVar "b"))))) (EVar "xs")) (EVar "ys")))
 (DTypeSig false "andAll" (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr")))
 (DFunDef false "andAll" ((PList)) (EApp (EVar "EVar") (ELit (LString "True"))))
 (DFunDef false "andAll" ((PCons (PVar "first") (PVar "rest"))) (EApp (EApp (EVar "andLeft") (EVar "first")) (EVar "rest")))
 (DTypeSig false "andLeft" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "Expr")) (TyCon "Expr"))))
-(DFunDef false "andLeft" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "andLeft" ((PVar "acc") (PCons (PVar "e") (PVar "rest"))) (EApp (EApp (EVar "andLeft") (EApp (EApp (EApp (EVar "binOp") (ELit (LString "&&"))) (EVar "acc")) (EVar "e"))) (EVar "rest")))
+(DFunDef false "andLeft" ((PVar "acc") (PVar "es")) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "binOp") (ELit (LString "&&")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "deriveOrdData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveOrdData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Ord"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EApp (EVar "binMethod") (ELit (LString "compare"))) (EVar "derX")) (EVar "derY")) (EApp (EApp (EVar "EMatch") (EApp (EVar "ETuple") (EListLit (EApp (EVar "EVar") (EVar "derX")) (EApp (EVar "EVar") (EVar "derY"))))) (EApp (EVar "ordArms") (EVar "variants")))))))
 (DTypeSig false "ordArms" (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyApp (TyCon "List") (TyCon "Arm"))))
@@ -2971,9 +2938,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "ordBody" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr"))))))
 (DFunDef false "ordBody" ((PVar "i") (PVar "j") (PVar "avars") (PVar "bvars")) (EIf (EBinOp "<" (EVar "i") (EVar "j")) (EApp (EVar "EVar") (ELit (LString "Lt"))) (EIf (EBinOp ">" (EVar "i") (EVar "j")) (EApp (EVar "EVar") (ELit (LString "Gt"))) (EIf (EVar "otherwise") (EApp (EVar "lexCompareExprs") (EApp (EApp (EVar "zipExprPairs") (EVar "avars")) (EVar "bvars"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "zipExprPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))))))
-(DFunDef false "zipExprPairs" ((PList) PWild) (EListLit))
-(DFunDef false "zipExprPairs" (PWild (PList)) (EListLit))
-(DFunDef false "zipExprPairs" ((PCons (PVar "a") (PVar "arest")) (PCons (PVar "b") (PVar "brest"))) (EBinOp "::" (ETuple (EApp (EVar "EVar") (EVar "a")) (EApp (EVar "EVar") (EVar "b"))) (EApp (EApp (EVar "zipExprPairs") (EVar "arest")) (EVar "brest"))))
+(DFunDef false "zipExprPairs" ((PVar "xs") (PVar "ys")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "a") (PVar "b")) (ETuple (EApp (EVar "EVar") (EVar "a")) (EApp (EVar "EVar") (EVar "b"))))) (EVar "xs")) (EVar "ys")))
 (DTypeSig false "lexCompareExprs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Expr") (TyCon "Expr"))) (TyCon "Expr")))
 (DFunDef false "lexCompareExprs" ((PList)) (EApp (EVar "EVar") (ELit (LString "Eq"))))
 (DFunDef false "lexCompareExprs" ((PList (PTuple (PVar "ea") (PVar "eb")))) (EApp (EApp (EApp (EVar "callPrelude") (ELit (LString "compare"))) (EVar "ea")) (EVar "eb")))
@@ -2983,8 +2948,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "hashArm" (TyFun (TyTuple (TyCon "Int") (TyCon "Variant")) (TyCon "Arm")))
 (DFunDef false "hashArm" ((PTuple (PVar "i") (PVar "v"))) (EBlock (DoLet false false (PVar "vars") (EApp (EApp (EVar "genVars") (EVar "derA")) (EApp (EVar "conArity") (EVar "v")))) (DoExpr (EApp (EApp (EApp (EVar "Arm") (EApp (EApp (EVar "conBindPat") (EVar "v")) (EVar "vars"))) (EListLit)) (EApp (EApp (EVar "hashFold") (EApp (EVar "intLit") (EVar "i"))) (EVar "vars"))))))
 (DTypeSig false "hashFold" (TyFun (TyCon "Expr") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Expr"))))
-(DFunDef false "hashFold" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "hashFold" ((PVar "acc") (PCons (PVar "v") (PVar "vs"))) (EApp (EApp (EVar "hashFold") (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v"))))) (EVar "vs")))
+(DFunDef false "hashFold" ((PVar "start") (PVar "vars")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "v")) (EApp (EApp (EVar "EApp") (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "derivedHashStep")))) (EVar "acc"))) (EApp (EApp (EVar "EApp") (EApp (EVar "preludeRef") (ELit (LString "hash")))) (EApp (EVar "EVar") (EVar "v")))))) (EVar "start")) (EVar "vars")))
 (DTypeSig false "deriveGenericData" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Variant")) (TyCon "Decl"))))
 (DFunDef false "deriveGenericData" ((PVar "name") (PVar "variants")) (EApp (EApp (EApp (EVar "derivedImpl") (ELit (LString "Generic"))) (EVar "name")) (EListLit (EApp (EApp (EApp (EVar "ImplMethod") (ELit (LString "toRep"))) (EListLit (EApp (EVar "genPVar") (EVar "derX")))) (EApp (EApp (EVar "EMatch") (EApp (EVar "EVar") (EVar "derX"))) (EApp (EApp (EMethodRef "map") (EVar "genericArm")) (EVar "variants")))))))
 (DTypeSig false "genericArm" (TyFun (TyCon "Variant") (TyCon "Arm")))
@@ -3071,8 +3035,7 @@ stampRecFieldBy mint (RecPatField l loc _ (Some p)) =
 (DTypeSig false "pinType" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
 (DFunDef false "pinType" ((PVar "name") (PVar "args")) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "tyConUnresolved") (EVar "name")) (EVar "None"))) (EVar "args")))
 (DTypeSig false "pinTypeGo" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
-(DFunDef false "pinTypeGo" ((PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "pinTypeGo" ((PVar "acc") (PCons (PVar "t") (PVar "ts"))) (EApp (EApp (EVar "pinTypeGo") (EApp (EApp (EVar "TyApp") (EVar "acc")) (EVar "t"))) (EVar "ts")))
+(DFunDef false "pinTypeGo" ((PVar "head") (PVar "args")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "TyApp")) (EVar "head")) (EVar "args")))
 (DTypeSig true "moduleAliases" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "moduleAliases" ((PList)) (EListLit))
 (DFunDef false "moduleAliases" ((PCons (PCon "DUse" PWild (PCon "UseAlias" PWild (PVar "a")) PWild) (PVar "rest"))) (EBinOp "::" (EVar "a") (EApp (EVar "moduleAliases") (EVar "rest"))))

@@ -39,9 +39,8 @@ graphFromPairs pairs = graphFromPairsGo pairs (emptyGraph nodes)
 graphFromPairsGo : List (Int, Int) ->
   OrdMap (List String) ->
   OrdMap (List String)
-graphFromPairsGo [] graph = graph
-graphFromPairsGo (edge :: rest) graph =
-  graphFromPairsGo rest (addEdge edge graph)
+graphFromPairsGo edges start =
+  fold (graph edge => addEdge edge graph) start edges
 
 namedGraph : List String -> List (String, String) -> OrdMap (List String)
 namedGraph names edges = namedGraphGo edges (emptyGraph names)
@@ -85,18 +84,13 @@ allWith x xs0 p = go xs0
     go (y :: ys) = p x y && go ys
 
 namesAppearOnce : List String -> List (List String) -> Bool
-namesAppearOnce [] _ = True
-namesAppearOnce (name :: rest) groups =
-  countName name groups == 1 && namesAppearOnce rest groups
+namesAppearOnce names groups = all (name => countName name groups == 1) names
 
 countName : String -> List (List String) -> Int
-countName _ [] = 0
-countName name (group :: rest) = countInGroup name group + countName name rest
+countName name groups = sum (map (countInGroup name) groups)
 
 countInGroup : String -> List String -> Int
-countInGroup _ [] = 0
-countInGroup name (member :: rest) =
-  (if name == member then 1 else 0) + countInGroup name rest
+countInGroup name group = count (== name) group
 
 nonEmptyGroups : List (List String) -> Bool
 nonEmptyGroups [] = True
@@ -104,13 +98,10 @@ nonEmptyGroups ([] :: _) = False
 nonEmptyGroups (_ :: rest) = nonEmptyGroups rest
 
 onlyKnownNames : List String -> List (List String) -> Bool
-onlyKnownNames _ [] = True
-onlyKnownNames names (group :: rest) =
-  allKnown names group && onlyKnownNames names rest
+onlyKnownNames names groups = all (allKnown names) groups
 
 allKnown : List String -> List String -> Bool
-allKnown _ [] = True
-allKnown names (name :: rest) = contains name names && allKnown names rest
+allKnown names group = all (name => contains name names) group
 
 exactPartition : List String ->
   OrdMap (List String) ->

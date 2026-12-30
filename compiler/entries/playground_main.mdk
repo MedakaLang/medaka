@@ -1,3 +1,4 @@
+import list.{lookup}
 import types.program_facts.{withSymbolOrigins}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_failures.{parseFailureDiags}
@@ -110,8 +111,9 @@ import driver.loader.{
 }
 import driver.diagnostics.{
   analyzeProjectResolved, ProjectAnalysis(..), ProjectLoad(..),
-  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, FrontOutput(..),
-  Diag(..), Places(..), DiagId(..), Severity(..), internalFrontWalk
+  ProjectQuery(..), QueryTrust(..), freshLoad, fileFront, InternalExterns(..),
+  FrontOutput(..), Diag(..), Places(..), DiagId(..), Severity(..),
+  internalFrontWalk
 }
 import driver.stdlib_exports.{exportsAmong, sourcesMentioning}
 import driver.diag_json.{cjAllToJson}
@@ -156,7 +158,7 @@ import types.typecheck.{
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
 import ir.method_facts.{validateFfiExternTypeNames, ctorFieldTypeNames}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   factsOfElabSources, factsWithEvidence, withCheckedExternSources
 }
@@ -396,7 +398,10 @@ analyzeSingle emit rsrc csrc tsrc entry _runtimeP _coreP owned loaded exportsFor
       exportsFor
       ""
       False
-      (any ((mid, _, _) => elem mid owned) loaded)
+      (if any ((mid, _, _) => elem mid owned) loaded then
+        InternalAllowed
+      else
+        InternalGuarded)
       TrustNoFile
       rsrc
       csrc
@@ -467,10 +472,7 @@ analyzeMulti emit rsrc csrc tsrc entry _runtimeP _coreP roots owned loaded expor
 
 -- Keep only non-error (i.e. warning) diagnostics for a single file's list.
 filterWarnings : List Diag -> List Diag
-filterWarnings [] = []
-filterWarnings (d :: rest)
-  | isDiagError d = filterWarnings rest
-  | otherwise = d :: filterWarnings rest
+filterWarnings diags = filter (d => not (isDiagError d)) diags
 
 warnTriple : (String, String, List Diag) -> (String, String, List Diag)
 warnTriple (p, s, ds) = (p, s, filterWarnings ds)
@@ -716,7 +718,8 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
       coreE
       modulesE
       (factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable)
-  let (coreD, modulesM, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modulesM, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let facts =
     factsForExecutedTrees
       (withSymbolOrigins origins (factsWithEvidence evTable externFacts))
@@ -843,7 +846,7 @@ queryResult isHover rsrc csrc tsrc line col = match parseResult tsrc
     let walk = internalFrontWalk [] rsrc csrc
     -- S-full-env-scheme-entry (#1116): Module arm, own schemes FIRST — kept in
     -- lockstep with `docEnv` in tools/lsp.mdk, whose comment carries the
-    -- shadowing rationale (`lookupSchemeL`/`hoverResult` are first-match scans).
+    -- shadowing rationale (`lookup`/`hoverResult` are first-match scans).
     let (preludeSchemes, ownSchemes) =
       checkOneSchemeFullK
         (driveInputsFor !selectedProfile False [])
@@ -863,7 +866,7 @@ queryResult isHover rsrc csrc tsrc line col = match parseResult tsrc
 hoverResult : String -> Int -> Int -> List (String, PubScheme) -> Json
 hoverResult src line col env = match identifierAt src line col
   None => JNull
-  Some name => match lookupSchemeL name env
+  Some name => match lookup name env
     None => JNull
     Some p => jHover name (ppPubScheme p)
 
@@ -957,12 +960,6 @@ prefixStart arr lineStart i0 = go i0
       | otherwise = i
 
 -- ── env lookup + JSON shaping (ported from lsp.mdk) ───────────────────────────
-lookupSchemeL : String -> List (String, a) -> Option a
-lookupSchemeL _ [] = None
-lookupSchemeL name ((n, s) :: rest)
-  | name == n = Some s
-  | otherwise = lookupSchemeL name rest
-
 filterCompletions : String ->
   OrdMap Unit ->
   List (String, PubScheme) ->

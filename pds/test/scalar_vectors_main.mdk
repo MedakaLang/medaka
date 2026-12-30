@@ -53,6 +53,7 @@ import lib.scalar.{
   scIsHigh,
 }
 import array as A
+import test.vector_support.{bump}
 import bytes.{Bytes}
 import hex.{decode, encode}
 import string.{split, startsWith, trim}
@@ -92,9 +93,6 @@ opIndex op =
     7
   else
     -1
-
-bump : Array Int -> Int -> Unit
-bump arr i = A.setInPlace i (arr[i] + 1) arr
 
 -- ── Row evaluation ───────────────────────────────────────────────────
 

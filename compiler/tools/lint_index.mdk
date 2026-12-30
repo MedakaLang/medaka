@@ -1268,7 +1268,7 @@ indexKnowsModule ix modId = yesAsked ix (QKnows modId)
 -- The project root a file belongs to, as the index read it.  Abstract: the
 -- only way to have one is `fileRootOf`, which logs the question, so every
 -- root-scope question in a log is about a root the log names.
-export data FileRoot = FileRoot String deriving (Eq)
+export data FileRoot = FileRoot String
 
 -- The project root of the index that the file at canonical `path` belongs to;
 -- the root "" when the index read none it lies under.  The answer is logged, so

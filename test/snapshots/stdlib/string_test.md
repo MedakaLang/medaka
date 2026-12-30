@@ -1,5 +1,5 @@
 # META
-source_lines=2119
+source_lines=2112
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for the substring search and replace functions in `stdlib/string.mdk`.
@@ -610,9 +610,8 @@ edgePairs = [
   ("é", ""),
 ]
 
-refPairs : (String -> String -> a) -> List (String, String) -> List a
-refPairs _ [] = []
-refPairs f ((n, h) :: rest) = f n h :: refPairs f rest
+refPairs : (a -> b -> c) -> List (a, b) -> List c
+refPairs f pairs = map ((x, y) => f x y) pairs
 
 test "startsWith agrees with the codepoint reference on edge inputs" =
   expectEqual (refPairs refStartsWith edgePairs) (refPairs startsWith edgePairs)
@@ -708,16 +707,10 @@ test "reverse agrees with the codepoint reference on edge inputs" =
     (refPairs2 reverse reverseEdges)
 
 test "join agrees with the intersperse reference on edge inputs" =
-  expectEqual (refJoinPairs refJoin joinEdges) (refJoinPairs join joinEdges)
+  expectEqual (refPairs refJoin joinEdges) (refPairs join joinEdges)
 
 refPairs2 : (String -> a) -> List String -> List a
 refPairs2 f xs = map f xs
-
-refJoinPairs : (String -> List String -> String) ->
-  List (String, List String) ->
-  List String
-refJoinPairs _ [] = []
-refJoinPairs f ((sep, parts) :: rest) = f sep parts :: refJoinPairs f rest
 
 -- The double reverse is the property subject: `s` in its place would make
 -- `s == s` a tautology, so the prop keeps both reversals.
@@ -2270,9 +2263,8 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "refLastGo" ((PVar "needle") (PVar "hay") (PVar "i0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">" (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "needle"))) (EApp (EVar "stringLength") (EVar "hay"))) (EVar "acc") (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "needle")))) (EVar "hay")) (EVar "needle")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "Some") (EVar "i"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "edgePairs" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "edgePairs" () (EListLit (ETuple (ELit (LString "")) (ELit (LString ""))) (ETuple (ELit (LString "")) (ELit (LString "abc"))) (ETuple (ELit (LString "a")) (ELit (LString ""))) (ETuple (ELit (LString "aa")) (ELit (LString "aaaa"))) (ETuple (ELit (LString "aa")) (ELit (LString "aaa"))) (ETuple (ELit (LString "aa")) (ELit (LString "a"))) (ETuple (ELit (LString "aba")) (ELit (LString "ababa"))) (ETuple (ELit (LString "ab")) (ELit (LString "xabab"))) (ETuple (ELit (LString "x")) (ELit (LString "xxxxx"))) (ETuple (ELit (LString "ll")) (ELit (LString "lllll"))) (ETuple (ELit (LString "z")) (ELit (LString "hello"))) (ETuple (ELit (LString "é")) (ELit (LString "éaé"))) (ETuple (ELit (LString "é")) (ELit (LString "ééé"))) (ETuple (ELit (LString "éé")) (ELit (LString "ééé"))) (ETuple (ELit (LString "日本")) (ELit (LString "日本語日本"))) (ETuple (ELit (LString "日")) (ELit (LString "a日日b"))) (ETuple (ELit (LString "😀")) (ELit (LString "a😀😀b"))) (ETuple (ELit (LString "ééé")) (ELit (LString "éé"))) (ETuple (ELit (LString "abc")) (ELit (LString "ab"))) (ETuple (ELit (LString "é")) (ELit (LString "")))))
-(DTypeSig false "refPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "refPairs" (PWild (PList)) (EListLit))
-(DFunDef false "refPairs" ((PVar "f") (PCons (PTuple (PVar "n") (PVar "h")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "refPairs") (EVar "f")) (EVar "rest"))))
+(DTypeSig false "refPairs" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyVar "c"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))) (TyApp (TyCon "List") (TyVar "c")))))
+(DFunDef false "refPairs" ((PVar "f") (PVar "pairs")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "x") (PVar "y"))) (EApp (EApp (EVar "f") (EVar "x")) (EVar "y")))) (EVar "pairs")))
 (DTest false "startsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refStartsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "startsWith")) (EVar "edgePairs"))))
 (DTest false "endsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refEndsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "endsWith")) (EVar "edgePairs"))))
 (DTest false "countOccurrences agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refCountOccurrences")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "countOccurrences")) (EVar "edgePairs"))))
@@ -2295,12 +2287,9 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTypeSig false "joinEdges" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinEdges" () (EListLit (ETuple (ELit (LString ", ")) (EListLit)) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")))) (ETuple (ELit (LString "")) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (ETuple (ELit (LString "é")) (EListLit (ELit (LString "日")) (ELit (LString "本")))) (ETuple (ELit (LString "日本")) (EListLit (ELit (LString "")) (ELit (LString "x")) (ELit (LString "")))) (ETuple (ELit (LString "-")) (EListLit (ELit (LString "")) (ELit (LString "")))) (ETuple (ELit (LString " ")) (EListLit (ELit (LString "a😀")) (ELit (LString "b")))) (ETuple (ELit (LString "")) (EListLit)) (ETuple (ELit (LString "")) (EListLit (ELit (LString ""))))))
 (DTest false "reverse agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refReverse")) (EVar "reverseEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "reverse")) (EVar "reverseEdges"))))
-(DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refJoinPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refJoinPairs") (EVar "join")) (EVar "joinEdges"))))
+(DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refPairs") (EVar "join")) (EVar "joinEdges"))))
 (DTypeSig false "refPairs2" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "refPairs2" ((PVar "f") (PVar "xs")) (EApp (EApp (EVar "map") (EVar "f")) (EVar "xs")))
-(DTypeSig false "refJoinPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "refJoinPairs" (PWild (PList)) (EListLit))
-(DFunDef false "refJoinPairs" ((PVar "f") (PCons (PTuple (PVar "sep") (PVar "parts")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "sep")) (EVar "parts")) (EApp (EApp (EVar "refJoinPairs") (EVar "f")) (EVar "rest"))))
 (DProp false "reverse is an involution" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "s"))) (EVar "s")))
 (DProp false "join with the empty separator is concat" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (EVar "s") (EVar "s"))) (EBinOp "++" (EVar "s") (EVar "s"))))
 (DTest false "join keeps an exact codepoint length on multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EVar "stringLength") (EApp (EApp (EVar "join") (ELit (LString "→"))) (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "")) (ELit (LString "x")))))))
@@ -2698,9 +2687,8 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DFunDef false "refLastGo" ((PVar "needle") (PVar "hay") (PVar "i0") (PVar "acc0")) (ELetGroup ((lgb "go" (clause ((PVar "i") (PVar "acc")) (EIf (EBinOp ">" (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "needle"))) (EApp (EVar "stringLength") (EVar "hay"))) (EVar "acc") (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "stringSlice") (EVar "i")) (EBinOp "+" (EVar "i") (EApp (EVar "stringLength") (EVar "needle")))) (EVar "hay")) (EVar "needle")) (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "Some") (EVar "i"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "acc")) (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EApp (EVar "go") (EVar "i0")) (EVar "acc0"))))
 (DTypeSig false "edgePairs" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))))
 (DFunDef false "edgePairs" () (EListLit (ETuple (ELit (LString "")) (ELit (LString ""))) (ETuple (ELit (LString "")) (ELit (LString "abc"))) (ETuple (ELit (LString "a")) (ELit (LString ""))) (ETuple (ELit (LString "aa")) (ELit (LString "aaaa"))) (ETuple (ELit (LString "aa")) (ELit (LString "aaa"))) (ETuple (ELit (LString "aa")) (ELit (LString "a"))) (ETuple (ELit (LString "aba")) (ELit (LString "ababa"))) (ETuple (ELit (LString "ab")) (ELit (LString "xabab"))) (ETuple (ELit (LString "x")) (ELit (LString "xxxxx"))) (ETuple (ELit (LString "ll")) (ELit (LString "lllll"))) (ETuple (ELit (LString "z")) (ELit (LString "hello"))) (ETuple (ELit (LString "é")) (ELit (LString "éaé"))) (ETuple (ELit (LString "é")) (ELit (LString "ééé"))) (ETuple (ELit (LString "éé")) (ELit (LString "ééé"))) (ETuple (ELit (LString "日本")) (ELit (LString "日本語日本"))) (ETuple (ELit (LString "日")) (ELit (LString "a日日b"))) (ETuple (ELit (LString "😀")) (ELit (LString "a😀😀b"))) (ETuple (ELit (LString "ééé")) (ELit (LString "éé"))) (ETuple (ELit (LString "abc")) (ELit (LString "ab"))) (ETuple (ELit (LString "é")) (ELit (LString "")))))
-(DTypeSig false "refPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "refPairs" (PWild (PList)) (EListLit))
-(DFunDef false "refPairs" ((PVar "f") (PCons (PTuple (PVar "n") (PVar "h")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "n")) (EVar "h")) (EApp (EApp (EVar "refPairs") (EVar "f")) (EVar "rest"))))
+(DTypeSig false "refPairs" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "b") (TyVar "c"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "a") (TyVar "b"))) (TyApp (TyCon "List") (TyVar "c")))))
+(DFunDef false "refPairs" ((PVar "f") (PVar "pairs")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "x") (PVar "y"))) (EApp (EApp (EVar "f") (EVar "x")) (EVar "y")))) (EVar "pairs")))
 (DTest false "startsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refStartsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "startsWith")) (EVar "edgePairs"))))
 (DTest false "endsWith agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refEndsWith")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "endsWith")) (EVar "edgePairs"))))
 (DTest false "countOccurrences agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refCountOccurrences")) (EVar "edgePairs"))) (EApp (EApp (EVar "refPairs") (EVar "countOccurrences")) (EVar "edgePairs"))))
@@ -2723,12 +2711,9 @@ test "a suffix walk and a count ask every character once, from the first" = expe
 (DTypeSig false "joinEdges" (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "joinEdges" () (EListLit (ETuple (ELit (LString ", ")) (EListLit)) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")))) (ETuple (ELit (LString "")) (EListLit (ELit (LString "a")) (ELit (LString "b")))) (ETuple (ELit (LString ", ")) (EListLit (ELit (LString "a")) (ELit (LString "b")) (ELit (LString "c")))) (ETuple (ELit (LString "é")) (EListLit (ELit (LString "日")) (ELit (LString "本")))) (ETuple (ELit (LString "日本")) (EListLit (ELit (LString "")) (ELit (LString "x")) (ELit (LString "")))) (ETuple (ELit (LString "-")) (EListLit (ELit (LString "")) (ELit (LString "")))) (ETuple (ELit (LString " ")) (EListLit (ELit (LString "a😀")) (ELit (LString "b")))) (ETuple (ELit (LString "")) (EListLit)) (ETuple (ELit (LString "")) (EListLit (ELit (LString ""))))))
 (DTest false "reverse agrees with the codepoint reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs2") (EVar "refReverse")) (EVar "reverseEdges"))) (EApp (EApp (EVar "refPairs2") (EVar "reverse")) (EVar "reverseEdges"))))
-(DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refJoinPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refJoinPairs") (EVar "join")) (EVar "joinEdges"))))
+(DTest false "join agrees with the intersperse reference on edge inputs" (EApp (EApp (EVar "expectEqual") (EApp (EApp (EVar "refPairs") (EVar "refJoin")) (EVar "joinEdges"))) (EApp (EApp (EVar "refPairs") (EVar "join")) (EVar "joinEdges"))))
 (DTypeSig false "refPairs2" (TyFun (TyFun (TyCon "String") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyVar "a")))))
 (DFunDef false "refPairs2" ((PVar "f") (PVar "xs")) (EApp (EApp (EMethodRef "map") (EVar "f")) (EVar "xs")))
-(DTypeSig false "refJoinPairs" (TyFun (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "refJoinPairs" (PWild (PList)) (EListLit))
-(DFunDef false "refJoinPairs" ((PVar "f") (PCons (PTuple (PVar "sep") (PVar "parts")) (PVar "rest"))) (EBinOp "::" (EApp (EApp (EVar "f") (EVar "sep")) (EVar "parts")) (EApp (EApp (EVar "refJoinPairs") (EVar "f")) (EVar "rest"))))
 (DProp false "reverse is an involution" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EVar "reverse") (EApp (EVar "reverse") (EVar "s"))) (EVar "s")))
 (DProp false "join with the empty separator is concat" ((pp "s" (TyCon "String"))) (EBinOp "==" (EApp (EApp (EVar "join") (ELit (LString ""))) (EListLit (EVar "s") (EVar "s"))) (EBinOp "++" (EVar "s") (EVar "s"))))
 (DTest false "join keeps an exact codepoint length on multibyte text" (EApp (EApp (EVar "expectEqual") (ELit (LInt 7))) (EApp (EVar "stringLength") (EApp (EApp (EVar "join") (ELit (LString "→"))) (EListLit (ELit (LString "é")) (ELit (LString "日本")) (ELit (LString "")) (ELit (LString "x")))))))

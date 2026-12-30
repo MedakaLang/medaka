@@ -11,11 +11,12 @@
 import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
-  setCardCap, productNorm, renderAxisVal, lookupAxis, domainKey, orderKey,
-  orderLabel, retagParam, joinsInAnyGrouping, patternKeepsSuffix
+  setCardCap, productNorm, renderAxisVal, domainKey, orderKey, orderLabel,
+  retagParam, joinsInAnyGrouping, patternKeepsSuffix
 }
 import support.util.{
-  joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList
+  joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList,
+  lookupAssoc
 }
 import string.{trimLeft}
 import map as M
@@ -687,6 +688,13 @@ varsInto a acc =
     (M.union vars acc)
     tuples
 
+-- The members of a joined authority; any other is its own one member.
+export
+authElements : Authority -> List Authority
+authElements q = match authNorm q
+  AJoin members => members
+  other => [other]
+
 export
 authHasVars : Authority -> Bool
 authHasVars a = match authVars a
@@ -816,7 +824,7 @@ authSubN (AJoin []) _ = True
 authSubN (AConst c) (AConst d) = dsub c d
 authSubN _ (AConst d)
   | isSubTop d = True
-authSubN (AJoin ms) hi = allSub ms hi
+authSubN (AJoin ms) hi = allList (m => authSubN m hi) ms
 -- A binder with a written bound is within what holds the binder itself, and
 -- within what holds its bound.
 authSubN (AVar v) hi
@@ -831,13 +839,13 @@ authSubN _ (AConst _) = False
 -- A constant is within a set when some element covers it, or when the
 -- elements cover it together (a Product tuple, singleton by singleton).
 authSubN (AConst c) (AJoin ms) =
-  anySub (AConst c) ms || dsubAny c (constantsOf ms)
+  anyList (authSubN (AConst c)) ms || dsubAny c (constantsOf ms)
 authSubN (AConst (PProduct cx)) (AProduct ys) =
   axesWithin (map (a => (fst a, AConst (snd a))) cx) ys
 authSubN (AProduct xs) (AProduct ys) = axesWithin xs ys
 -- A tuple that holds a variable is within a set only when one element covers
 -- it: which tuples several elements cover together depends on the variable.
-authSubN lo (AJoin ms) = anySub lo ms
+authSubN lo (AJoin ms) = anyList (authSubN lo) ms
 authSubN (AVar v) (AVar w) = authvarId v == authvarId w
 authSubN _ _ = False
 
@@ -864,17 +872,12 @@ axesWithin : List (String, Authority) -> List (String, Authority) -> Bool
 axesWithin xs ys =
   map fst xs == map fst ys
     && allList
-      (y => match lookupTerm (fst y) xs
+      (y => match lookupAssoc (fst y) xs
         Some x =>
           domainKey (authDomainTop x) == domainKey (authDomainTop (snd y))
             && authSub x (snd y)
         None => False)
       ys
-
-lookupTerm : String -> List (String, Authority) -> Option Authority
-lookupTerm _ [] = None
-lookupTerm name ((k, t) :: rest) =
-  if name == k then Some t else lookupTerm name rest
 
 -- `lo ⊑ hi` as the obligations it is equivalent to. Against a tuple that
 -- holds variables it is one obligation per axis, `lo`'s projection on that
@@ -913,10 +916,10 @@ projectAxis schema name lo0 = go lo0
     go lo = match authNorm lo
       AJoin [] => Some (AJoin [])
       AConst (p@(PProduct ax)) =>
-        if domainKey p == schema then map AConst (lookupAxis name ax) else None
+        if domainKey p == schema then map AConst (lookupAssoc name ax) else None
       AProduct axes =>
         if domainKey (authDomainTop (AProduct axes)) == schema then
-          lookupTerm name axes
+          lookupAssoc name axes
         else
           None
       AJoin ms =>
@@ -938,14 +941,6 @@ holdsVariable : Ref Authvar -> Authority -> Bool
 holdsVariable v (AVar w) = authvarId v == authvarId w
 holdsVariable v (AJoin ms) = anyList (holdsVariable v) ms
 holdsVariable _ (AConst _ | AProduct _) = False
-
-allSub : List Authority -> Authority -> Bool
-allSub [] _ = True
-allSub (m :: ms) hi = authSubN m hi && allSub ms hi
-
-anySub : Authority -> List Authority -> Bool
-anySub _ [] = False
-anySub lo (m :: ms) = authSubN lo m || anySub lo ms
 
 -- Render with a caller-supplied variable namer, so a scheme printer can share
 -- its naming context. A join renders its operands separated by ` | `.

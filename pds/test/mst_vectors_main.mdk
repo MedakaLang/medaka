@@ -392,7 +392,10 @@ gradeProofRows name tree nodes xs0 totals0 = go xs0 totals0
         narrower + rowNarrower,
       )
 
-gradeProofCase : ProofCase -> <IO> (Int, Int, Int)
+-- Proof rows passed, rows graded, and rows proved with less than the whole tree.
+data ProofTally = ProofTally { passed : Int, rows : Int, narrower : Int }
+
+gradeProofCase : ProofCase -> <IO> ProofTally
 gradeProofCase (ProofCase name tree expectedRoot expectedNodes rows) =
   match expectedRoot
     None => panic "mst_vectors: proof case \{name} has no ROOT row"
@@ -402,19 +405,19 @@ gradeProofCase (ProofCase name tree expectedRoot expectedNodes rows) =
         let () =
           println
             "PROOFCASE \{name} FAIL root=\{cidToString (mstRootCid tree)} expected=\{cidToString root}"
-        (0, length rows, 0)
+        ProofTally { passed = 0, rows = length rows, narrower = 0 }
       else if length nodes /= expectedNodes then
         let () =
           println
             "PROOFCASE \{name} FAIL nodes=\{intToString (length nodes)} expected=\{intToString expectedNodes}"
-        (0, length rows, 0)
+        ProofTally { passed = 0, rows = length rows, narrower = 0 }
       else
         let ordered = reverse rows
         let (passed, narrower) = gradeProofRows name tree nodes ordered (0, 0)
         let () =
           println
             "PROOFCASE \{name} root=\{cidToString root} nodes=\{intToString (length nodes)} rows=\{intToString passed}/\{intToString (length rows)} narrower=\{intToString narrower}"
-        (passed, length rows, narrower)
+        ProofTally { passed = passed, rows = length rows, narrower = narrower }
 
 parseProofRow : String -> String -> ProofRow
 parseProofRow keysField cidsField =
@@ -424,8 +427,8 @@ parseProofRow keysField cidsField =
 
 runProofCorpus : List String ->
   Option ProofCase ->
-  (Int, Int, Int) ->
-  <IO> (Int, Int, Int)
+  ProofTally ->
+  <IO> ProofTally
 runProofCorpus [] None totals = totals
 runProofCorpus [] (Some _) _ = panic "mst_vectors: unterminated proof CASE"
 runProofCorpus (line :: rest) current totals =
@@ -488,13 +491,12 @@ runProofCorpus (line :: rest) current totals =
     ["END"] => match current
       None => panic "mst_vectors: proof END outside CASE"
       Some state =>
-        let (passed, rows, narrower) = gradeProofCase state
-        let (allPassed, allRows, allNarrower) = totals
-        runProofCorpus rest None (
-          allPassed + passed,
-          allRows + rows,
-          allNarrower + narrower,
-        )
+        let case = gradeProofCase state
+        runProofCorpus rest None ProofTally {
+          passed = totals.passed + case.passed,
+          rows = totals.rows + case.rows,
+          narrower = totals.narrower + case.narrower,
+        }
     _ => panic "mst_vectors: malformed proof corpus row: \{line}"
 
 main : <IO, Env, FileRead> Unit
@@ -505,8 +507,9 @@ main = match args ()
       panic "mst_vectors: cannot read proof corpus: \{message}"
     (Ok rows, Ok proofRows) =>
       let (external, total) = runCorpus rows None 0 0
-      let (proofs, proofTotal, narrower) =
-        runProofCorpus proofRows None (0, 0, 0)
+      let noProofs = ProofTally { passed = 0, rows = 0, narrower = 0 }
+      let ProofTally { passed = proofs, rows = proofTotal, narrower } =
+        runProofCorpus proofRows None noProofs
       let hostile = runHostile ()
       let controls = runControls ()
       let () =

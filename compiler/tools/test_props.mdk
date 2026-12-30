@@ -6,7 +6,7 @@
 -- which plans with the functions here.
 
 import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
-import list.{findMap, zipWith}
+import list.{findMap, reverse, zipWith}
 import tools.target_parse.{TestTarget}
 import types.publish.{TcDiag(..), eachReport, tcLoc}
 import tools.doctest.{Engine(..), engineName}
@@ -174,12 +174,8 @@ preparedPlans rows = preparedPlansGo rows []
 preparedPlansGo : List PreparedPropRequest -> List GenPlan -> List GenPlan
 preparedPlansGo [] acc = reverseL acc
 preparedPlansGo ((PreparedRun _ _ plans) :: rest) acc =
-  preparedPlansGo rest (prependPlans plans acc)
+  preparedPlansGo rest (reverse plans ++ acc)
 preparedPlansGo (_ :: rest) acc = preparedPlansGo rest acc
-
-prependPlans : List GenPlan -> List GenPlan -> List GenPlan
-prependPlans [] acc = acc
-prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
 
 -- Elaborates the program of [trees] with the bridges [plans] need, dropping the
 -- plans of each bridge the typechecker rejects until the rest elaborate.  The
@@ -233,10 +229,8 @@ helperDiagIndex (diag :: rest) =
   omInsert (tcDiagGoalKey diag) () (helperDiagIndex rest)
 
 helperDiagDelta : OrdMap Unit -> List (String, TcDiag) -> List (String, TcDiag)
-helperDiagDelta _ [] = []
-helperDiagDelta baseline (diag :: rest)
-  | omHasKey (tcDiagGoalKey diag) baseline = helperDiagDelta baseline rest
-  | otherwise = diag :: helperDiagDelta baseline rest
+helperDiagDelta baseline diags =
+  filter (diag => not (omHasKey (tcDiagGoalKey diag) baseline)) diags
 
 helperFileIndex : List PropHelper -> Int -> OrdMap String -> OrdMap String
 helperFileIndex [] _ acc = acc
@@ -525,16 +519,11 @@ propResultForEngine engine (PropResult _ name status kind detail seed cases) =
 planModules : ProgramTrees -> List PlanModule
 planModules trees =
   PlanModule "core" trees.written.core trees.core
-    :: planModulesGo trees.written.modules trees.modules
-
-planModulesGo : List (String, List Decl) ->
-  List (String, List Decl) ->
-  List PlanModule
-planModulesGo [] [] = []
-planModulesGo ((_rawId, rawDecls) :: rawRest) ((runtimeId, runtimeDecls) :: runtimeRest) =
-  PlanModule runtimeId rawDecls runtimeDecls
-    :: planModulesGo rawRest runtimeRest
-planModulesGo _ _ = []
+    :: zipWith
+      ((_, rawDecls) (runtimeId, runtimeDecls) =>
+        PlanModule runtimeId rawDecls runtimeDecls)
+      trees.written.modules
+      trees.modules
 
 rootPlanModuleId : List (String, List Decl) -> String -> String
 rootPlanModuleId [] fallback = fallback

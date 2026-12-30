@@ -103,7 +103,7 @@ solve bound (fr@(Frame xs ys xlo ylo n m)) acc
   | otherwise = match forward fr bound
     Some (d, snaps) => backtrack fr d snaps acc
     None =>
-      let (x0, y0, x1, y1) = middleSnake fr
+      let Snake { x0, y0, x1, y1 } = middleSnake fr
       let right = Frame xs ys (xlo + x1) (ylo + y1) (n - x1) (m - y1)
       let left = Frame xs ys xlo ylo x0 y0
       let after = solve bound right acc
@@ -228,13 +228,15 @@ editsBetween edit xs lo hi0 acc0 = go hi0 acc0
       else
         go (hi - 1) (edit (arrayGetUnsafe (hi - 1) xs) :: acc)
 
--- The last run of matching elements on a shortest path through the frame,
--- as its start and its end: `(x0, y0, x1, y1)`. A forward search from the
+-- A run of matching elements, from `(x0, y0)` to `(x1, y1)`.
+data Snake = Snake { x0 : Int, y0 : Int, x1 : Int, y1 : Int }
+
+-- The last run of matching elements on a shortest path through the frame. A forward search from the
 -- origin and a reverse search from the far corner each advance one edit
 -- distance at a time, on two arrays of furthest-reaching points, until they
 -- meet (Myers 1986, section 4b). A point is `-1` where its diagonal is not
 -- reached, and a point never lies outside the frame.
-middleSnake : Eq a => Frame a -> (Int, Int, Int, Int)
+middleSnake : Eq a => Frame a -> Snake
 middleSnake (fr@(Frame _ _ _ _ n m)) =
   let half = (n + m + 1) / 2
   let off = half + 1
@@ -244,14 +246,7 @@ middleSnake (fr@(Frame _ _ _ _ n m)) =
   arraySetUnsafe (off + 1) 0 vr
   meet fr vf vr off (n - m) 0
 
-meet : Eq a =>
-  Frame a ->
-  Array Int ->
-  Array Int ->
-  Int ->
-  Int ->
-  Int ->
-  (Int, Int, Int, Int)
+meet : Eq a => Frame a -> Array Int -> Array Int -> Int -> Int -> Int -> Snake
 meet fr vf vr off delta d0 = go d0
   where
     go d = match forwardStep fr vf vr off delta d (0 - d)
@@ -292,7 +287,7 @@ forwardStep : Eq a =>
   Int ->
   Int ->
   Int ->
-  Option (Int, Int, Int, Int)
+  Option Snake
 forwardStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
   where
     go k
@@ -307,7 +302,7 @@ forwardStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
         if isOdd delta
           && abs (delta - k) < d
           && reaches n x (arrayGetUnsafe (off + delta - k) vr) then
-          Some (x0, x0 - k, x, x - k)
+          Some Snake { x0 = x0, y0 = x0 - k, x1 = x, y1 = x - k }
         else
           go (k + 2)
 
@@ -322,7 +317,7 @@ reverseStep : Eq a =>
   Int ->
   Int ->
   Int ->
-  Option (Int, Int, Int, Int)
+  Option Snake
 reverseStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
   where
     go k
@@ -337,7 +332,12 @@ reverseStep (fr@(Frame _ _ _ _ n m)) vf vr off delta d k0 = go k0
         if isEven delta
           && abs (delta - k) <= d
           && reaches n x (arrayGetUnsafe (off + delta - k) vf) then
-          Some (n - x, m - (x - k), n - x0, m - (x0 - k))
+          Some Snake {
+            x0 = n - x,
+            y0 = m - (x - k),
+            x1 = n - x0,
+            y1 = m - (x0 - k),
+          }
         else
           go (k + 2)
 
@@ -438,14 +438,8 @@ numberOf line numbers = getOr 0 line numbers
 presence : Int -> List Int -> Array Bool
 presence count ids =
   let seen = arrayMake count False
-  markAll ids seen
+  each (i => arraySetUnsafe i True seen) ids
   seen
-
-markAll : List Int -> Array Bool -> Unit
-markAll [] _ = ()
-markAll (i :: rest) seen =
-  arraySetUnsafe i True seen
-  markAll rest seen
 
 partnered : List Numbered -> List Int
 partnered ls = flatMap partnerNumber ls

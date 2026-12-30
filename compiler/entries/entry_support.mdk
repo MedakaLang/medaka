@@ -150,7 +150,7 @@ import driver.loader.{
   standInOwnership,
   stdlibOwnership,
 }
-import types.private_mangle.{mangleUnitsEvFor}
+import types.private_mangle.{mangleUnitsEvFor, MangledUnits(..)}
 import driver.main_autoprint.{
   valueMainCandidate,
   executedFromReport,
@@ -1437,7 +1437,7 @@ emitElaborated sibling outputs requirement asyncDriver emitTail runtimeDecls cor
                 coreW
                 modulesW
                 (factsOfChecked outputs checked)
-            let (coreD, modules2, origins) =
+            let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
               mangleUnitsEvFor sibling coreW modulesW
             emitTail
               requirement

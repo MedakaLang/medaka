@@ -408,10 +408,6 @@ prop "putCodeMSB / MSB-first read round-trip: arbitrary Int values at a shared w
     Ok got => got == map (v => bitAnd v mask) values
     Err _ => False
 
-sumList : List Int -> Int
-sumList [] = 0
-sumList (x :: rest) = x + sumList rest
-
 ceilDiv : Int -> Int -> Int
 ceilDiv a b = (a + b - 1) / b
 
@@ -431,7 +427,7 @@ consumeWidths (width :: rest) r = do
 -- vacuously.
 prop "bytePos after alignByte equals ceil(bitsConsumed / 8)" (widthsRaw : List Int) =
   let widths = map (w => 1 + abs w % 8) widthsRaw
-  let totalBits = sumList widths
+  let totalBits = sum widths
   let src = make (ceilDiv totalBits 8 + 1) 0
   let r = newBitReader (B.fromArrayAssumeByteDomain src)
   match consumeWidths widths r

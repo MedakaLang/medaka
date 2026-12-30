@@ -1,5 +1,5 @@
 # META
-source_lines=592
+source_lines=581
 stages=DESUGAR,MARK
 # SOURCE
 {- gate_registry.mdk — the gate registry that `medaka gate` (`gate_cmd.mdk`)
@@ -21,6 +21,7 @@ stages=DESUGAR,MARK
    deliberately: a mistyped pattern that silently selects nothing is how a
    shard certifies coverage of a gate that never ran. -}
 
+import list.{reverse}
 import toml.{Toml, parse, getString, getArray, getBool, tableEntries}
 import json.{Json(..), jArray, jObject, render}
 import tools.gate_cost.{baselineKey}
@@ -184,14 +185,10 @@ readGateEntry i e = do
 readGatesFrom : List Toml -> Result String (List Gate)
 readGatesFrom entries = go 0 entries []
   where
-    go _ [] acc = Ok (reverseGates acc [])
+    go _ [] acc = Ok (reverse acc)
     go i (e :: rest) acc = match readGateEntry i e
       Err m => Err m
       Ok g => go (i + 1) rest (g :: acc)
-
-reverseGates : List Gate -> List Gate -> List Gate
-reverseGates [] acc = acc
-reverseGates (g :: gs) acc = reverseGates gs (g :: acc)
 
 {- | Parse a registry's TOML source into its gate entries, in file order.
    An empty registry is an error: an unreadable or empty `gates.toml` must not
@@ -286,14 +283,10 @@ readShardEntry i e = do
 readShardsFrom : List Toml -> Result String (List Shard)
 readShardsFrom entries = go 0 entries []
   where
-    go _ [] acc = Ok (reverseShards acc [])
+    go _ [] acc = Ok (reverse acc)
     go i (e :: rest) acc = match readShardEntry i e
       Err m => Err m
       Ok sh => go (i + 1) rest (sh :: acc)
-
-reverseShards : List Shard -> List Shard -> List Shard
-reverseShards [] acc = acc
-reverseShards (s :: ss) acc = reverseShards ss (s :: acc)
 
 {- | Parse a registry's `[[shard]]` rows, in file order.  A registry with no
    rows is an error for the same reason one with no gates is: "the repo
@@ -494,16 +487,12 @@ modePartOf tok =
 
 -- Conjunction: a gate must satisfy EVERY selector given.
 matchesAll : List Selector -> Gate -> Bool
-matchesAll [] _ = True
-matchesAll (s :: ss) g = matchesSelector s g && matchesAll ss g
+matchesAll sels g = all (s => matchesSelector s g) sels
 
 {- | Select the gates matching every selector, preserving registry order. -}
 export
 selectGates : List Selector -> List Gate -> List Gate
-selectGates _ [] = []
-selectGates sels (g :: gs)
-  | matchesAll sels g = g :: selectGates sels gs
-  | otherwise = selectGates sels gs
+selectGates sels gs = filter (matchesAll sels) gs
 
 -- ── Rendering ───────────────────────────────────────────────────────────────
 
@@ -516,8 +505,7 @@ joinSpace (x :: xs) = "\{x} \{joinSpace xs}"
 
 export
 renderNames : List Gate -> String
-renderNames [] = ""
-renderNames (g :: gs) = "\{g.name}\n" ++ renderNames gs
+renderNames gs = foldMap (g => "\{g.name}\n") gs
 
 gateJson : Gate -> Json
 gateJson g = jObject (gateFields g ++ shareField g)
@@ -575,10 +563,11 @@ boolWord b = if b then "true" else "false"
    read by people checking a row against ci.yml, and by `grep`. -}
 export
 renderShards : List Shard -> String
-renderShards [] = ""
-renderShards (sh :: shs) =
+renderShards shs = foldMap renderShard shs
+
+renderShard : Shard -> String
+renderShard sh =
   "\{sh.name}: full_cores=\{boolWord sh.fullCores} wasm_arm=\{boolWord sh.wasmArm} oracle_job=\{boolWord sh.oracleJob} rationale=\{sh.rationale} pinned_gates=[\{joinSpace sh.pinned}]\n"
-    ++ renderShards shs
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 
@@ -596,6 +585,7 @@ prop "a trailing * matches any suffix" (n : Int) =
   globMatch "g*" ("g" ++ intToString n)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getString" false) (mem "getArray" false) (mem "getBool" false) (mem "tableEntries" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
@@ -609,10 +599,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "readGateEntry" (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Gate")))))
 (DFunDef false "readGateEntry" ((PVar "i") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "name"))) (EVar "e"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "area"))) (EVar "e"))) (ELam ((PVar "area")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "shard"))) (EVar "e"))) (ELam ((PVar "shard")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "project"))) (EVar "e"))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "tiers"))) (EVar "e"))) (ELam ((PVar "tiers")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "cost"))) (EVar "e"))) (ELam ((PVar "cost")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "kind"))) (EVar "e"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "migration"))) (EVar "e"))) (ELam ((PVar "migration")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "run"))) (EVar "e"))) (ELam ((PVar "run")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "oracles"))) (EVar "e"))) (ELam ((PVar "oracles")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "sources"))) (EVar "e"))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "corpus"))) (EVar "e"))) (ELam ((PVar "corpus")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "toolchain"))) (EVar "e"))) (ELam ((PVar "toolchain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "prepare"))) (EVar "e"))) (ELam ((PVar "prepare")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "link"))) (EVar "e"))) (ELam ((PVar "link")) (ELet false (PVar "sharesBaselineWith") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "getString") (ELit (LString "shares_baseline_with"))) (EVar "e"))) (EApp (EVar "Ok") (ERecordCreate "Gate" ((fa "name" (EVar "name")) (fa "area" (EVar "area")) (fa "shard" (EVar "shard")) (fa "project" (EVar "project")) (fa "tiers" (EVar "tiers")) (fa "cost" (EVar "cost")) (fa "kind" (EVar "kind")) (fa "migration" (EVar "migration")) (fa "run" (EVar "run")) (fa "oracles" (EVar "oracles")) (fa "sources" (EVar "sources")) (fa "corpus" (EVar "corpus")) (fa "toolchain" (EVar "toolchain")) (fa "prepare" (EVar "prepare")) (fa "link" (EVar "link")) (fa "sharesBaselineWith" (EVar "sharesBaselineWith")))))))))))))))))))))))))))))))))))))
 (DTypeSig false "readGatesFrom" (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "readGatesFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EApp (EVar "reverseGates") (EVar "acc")) (EListLit)))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readGateEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "g")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "g") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
-(DTypeSig false "reverseGates" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "reverseGates" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseGates" ((PCons (PVar "g") (PVar "gs")) (PVar "acc")) (EApp (EApp (EVar "reverseGates") (EVar "gs")) (EBinOp "::" (EVar "g") (EVar "acc"))))
+(DFunDef false "readGatesFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readGateEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "g")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "g") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
 (DTypeSig true "parseRegistry" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Gate")))))
 (DFunDef false "parseRegistry" ((PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "gate"))) (EVar "doc")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "gates.toml: no [[gate]] entries found")))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EVar "readGatesFrom") (EVar "entries")))))))
 (DData Public "Shard" () ((variant "Shard" (ConNamed (field "name" (TyCon "String")) (field "fullCores" (TyCon "Bool")) (field "wasmArm" (TyCon "Bool")) (field "oracleJob" (TyCon "Bool")) (field "rationale" (TyCon "String")) (field "pinned" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -625,10 +612,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "readShardEntry" (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Shard")))))
 (DFunDef false "readShardEntry" ((PVar "i") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardStr") (EVar "i")) (ELit (LString "name"))) (EVar "e"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "full_cores"))) (EVar "e"))) (ELam ((PVar "fullCores")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "wasm_arm"))) (EVar "e"))) (ELam ((PVar "wasmArm")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "oracle_job"))) (EVar "e"))) (ELam ((PVar "oracleJob")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardStr") (EVar "i")) (ELit (LString "rationale"))) (EVar "e"))) (ELam ((PVar "rationale")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardArr") (EVar "i")) (ELit (LString "pinned_gates"))) (EVar "e"))) (ELam ((PVar "pinned")) (EApp (EVar "Ok") (ERecordCreate "Shard" ((fa "name" (EVar "name")) (fa "fullCores" (EVar "fullCores")) (fa "wasmArm" (EVar "wasmArm")) (fa "oracleJob" (EVar "oracleJob")) (fa "rationale" (EVar "rationale")) (fa "pinned" (EVar "pinned"))))))))))))))))))
 (DTypeSig false "readShardsFrom" (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Shard")))))
-(DFunDef false "readShardsFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EApp (EVar "reverseShards") (EVar "acc")) (EListLit)))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readShardEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "sh")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "sh") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
-(DTypeSig false "reverseShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyApp (TyCon "List") (TyCon "Shard")))))
-(DFunDef false "reverseShards" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseShards" ((PCons (PVar "s") (PVar "ss")) (PVar "acc")) (EApp (EApp (EVar "reverseShards") (EVar "ss")) (EBinOp "::" (EVar "s") (EVar "acc"))))
+(DFunDef false "readShardsFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readShardEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "sh")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "sh") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
 (DTypeSig true "parseShards" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Shard")))))
 (DFunDef false "parseShards" ((PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "shard"))) (EVar "doc")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "gates.toml: no [[shard]] entries found")))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EVar "readShardsFrom") (EVar "entries")))))))
 (DTypeSig false "globToRegexSrc" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
@@ -659,18 +643,15 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig true "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modePartOf" ((PVar "tok")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "tierPartOf") (EVar "tok")))) (DoExpr (EIf (EBinOp ">=" (EVar "n") (EApp (EVar "stringLength") (EVar "tok"))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))
 (DTypeSig false "matchesAll" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyCon "Gate") (TyCon "Bool"))))
-(DFunDef false "matchesAll" ((PList) PWild) (EVar "True"))
-(DFunDef false "matchesAll" ((PCons (PVar "s") (PVar "ss")) (PVar "g")) (EBinOp "&&" (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")) (EApp (EApp (EVar "matchesAll") (EVar "ss")) (EVar "g"))))
+(DFunDef false "matchesAll" ((PVar "sels") (PVar "g")) (EApp (EApp (EVar "all") (ELam ((PVar "s")) (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")))) (EVar "sels")))
 (DTypeSig true "selectGates" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "selectGates" (PWild (PList)) (EListLit))
-(DFunDef false "selectGates" ((PVar "sels") (PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EApp (EVar "matchesAll") (EVar "sels")) (EVar "g")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "selectGates") (EVar "sels")) (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "selectGates") (EVar "sels")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "selectGates" ((PVar "sels") (PVar "gs")) (EApp (EApp (EVar "filter") (EApp (EVar "matchesAll") (EVar "sels"))) (EVar "gs")))
 (DTypeSig true "joinSpace" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinSpace" ((PList)) (ELit (LString "")))
 (DFunDef false "joinSpace" ((PCons (PVar "x") (PList))) (EVar "x"))
 (DFunDef false "joinSpace" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EVar "xs")))) (ELit (LString ""))))
 (DTypeSig true "renderNames" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderNames" ((PList)) (ELit (LString "")))
-(DFunDef false "renderNames" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "\n"))) (EApp (EVar "renderNames") (EVar "gs"))))
+(DFunDef false "renderNames" ((PVar "gs")) (EApp (EApp (EVar "foldMap") (ELam ((PVar "g")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "\n"))))) (EVar "gs")))
 (DTypeSig false "gateJson" (TyFun (TyCon "Gate") (TyCon "Json")))
 (DFunDef false "gateJson" ((PVar "g")) (EApp (EVar "jObject") (EBinOp "++" (EApp (EVar "gateFields") (EVar "g")) (EApp (EVar "shareField") (EVar "g")))))
 (DTypeSig false "shareField" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
@@ -686,14 +667,16 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "boolWord" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "boolWord" ((PVar "b")) (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false"))))
 (DTypeSig true "renderShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))
-(DFunDef false "renderShards" ((PList)) (ELit (LString "")))
-(DFunDef false "renderShards" ((PCons (PVar "sh") (PVar "shs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "name"))) (ELit (LString ": full_cores="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "fullCores")))) (ELit (LString " wasm_arm="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "wasmArm")))) (ELit (LString " oracle_job="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "oracleJob")))) (ELit (LString " rationale="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "rationale"))) (ELit (LString " pinned_gates=["))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EFieldAccess (EVar "sh") "pinned")))) (ELit (LString "]\n"))) (EApp (EVar "renderShards") (EVar "shs"))))
+(DFunDef false "renderShards" ((PVar "shs")) (EApp (EApp (EVar "foldMap") (EVar "renderShard")) (EVar "shs")))
+(DTypeSig false "renderShard" (TyFun (TyCon "Shard") (TyCon "String")))
+(DFunDef false "renderShard" ((PVar "sh")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "name"))) (ELit (LString ": full_cores="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "fullCores")))) (ELit (LString " wasm_arm="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "wasmArm")))) (ELit (LString " oracle_job="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "oracleJob")))) (ELit (LString " rationale="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "rationale"))) (ELit (LString " pinned_gates=["))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EFieldAccess (EVar "sh") "pinned")))) (ELit (LString "]\n"))))
 (DProp false "a bare selector token is name: sugar" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "parseSelector") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "Ok") (EApp (EVar "SelName") (EApp (EVar "intToString") (EVar "n"))))))
 (DProp false "an explicit name: selector agrees with the bare form" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "parseSelector") (EBinOp "++" (ELit (LString "name:")) (EApp (EVar "intToString") (EVar "n")))) (EApp (EVar "parseSelector") (EApp (EVar "intToString") (EVar "n")))))
 (DProp false "a literal glob matches itself and nothing longer" ((pp "n" (TyCon "Int"))) (EBinOp "&&" (EApp (EApp (EVar "globMatch") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "not") (EApp (EApp (EVar "globMatch") (EApp (EVar "intToString") (EVar "n"))) (EBinOp "++" (EApp (EVar "intToString") (EVar "n")) (ELit (LString "x")))))))
 (DProp false "a trailing * matches any suffix" ((pp "n" (TyCon "Int"))) (EApp (EApp (EVar "globMatch") (ELit (LString "g*"))) (EBinOp "++" (ELit (LString "g")) (EApp (EVar "intToString") (EVar "n")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "reverse" false))))
 (DUse false (UseGroup ("toml") ((mem "Toml" false) (mem "parse" false) (mem "getString" false) (mem "getArray" false) (mem "getBool" false) (mem "tableEntries" false))))
 (DUse false (UseGroup ("json") ((mem "Json" true) (mem "jArray" false) (mem "jObject" false) (mem "render" false))))
 (DUse false (UseGroup ("tools" "gate_cost") ((mem "baselineKey" false))))
@@ -707,10 +690,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "readGateEntry" (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Gate")))))
 (DFunDef false "readGateEntry" ((PVar "i") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "name"))) (EVar "e"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "area"))) (EVar "e"))) (ELam ((PVar "area")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "shard"))) (EVar "e"))) (ELam ((PVar "shard")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "project"))) (EVar "e"))) (ELam ((PVar "project")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "tiers"))) (EVar "e"))) (ELam ((PVar "tiers")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "cost"))) (EVar "e"))) (ELam ((PVar "cost")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "kind"))) (EVar "e"))) (ELam ((PVar "kind")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "migration"))) (EVar "e"))) (ELam ((PVar "migration")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "run"))) (EVar "e"))) (ELam ((PVar "run")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "oracles"))) (EVar "e"))) (ELam ((PVar "oracles")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "sources"))) (EVar "e"))) (ELam ((PVar "sources")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "corpus"))) (EVar "e"))) (ELam ((PVar "corpus")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "toolchain"))) (EVar "e"))) (ELam ((PVar "toolchain")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqArr") (EVar "i")) (ELit (LString "prepare"))) (EVar "e"))) (ELam ((PVar "prepare")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "reqStr") (EVar "i")) (ELit (LString "link"))) (EVar "e"))) (ELam ((PVar "link")) (ELet false (PVar "sharesBaselineWith") (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EApp (EVar "getString") (ELit (LString "shares_baseline_with"))) (EVar "e"))) (EApp (EVar "Ok") (ERecordCreate "Gate" ((fa "name" (EVar "name")) (fa "area" (EVar "area")) (fa "shard" (EVar "shard")) (fa "project" (EVar "project")) (fa "tiers" (EVar "tiers")) (fa "cost" (EVar "cost")) (fa "kind" (EVar "kind")) (fa "migration" (EVar "migration")) (fa "run" (EVar "run")) (fa "oracles" (EVar "oracles")) (fa "sources" (EVar "sources")) (fa "corpus" (EVar "corpus")) (fa "toolchain" (EVar "toolchain")) (fa "prepare" (EVar "prepare")) (fa "link" (EVar "link")) (fa "sharesBaselineWith" (EVar "sharesBaselineWith")))))))))))))))))))))))))))))))))))))
 (DTypeSig false "readGatesFrom" (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "readGatesFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EApp (EVar "reverseGates") (EVar "acc")) (EListLit)))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readGateEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "g")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "g") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
-(DTypeSig false "reverseGates" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "reverseGates" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseGates" ((PCons (PVar "g") (PVar "gs")) (PVar "acc")) (EApp (EApp (EVar "reverseGates") (EVar "gs")) (EBinOp "::" (EVar "g") (EVar "acc"))))
+(DFunDef false "readGatesFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readGateEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "g")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "g") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
 (DTypeSig true "parseRegistry" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Gate")))))
 (DFunDef false "parseRegistry" ((PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "gate"))) (EVar "doc")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "gates.toml: no [[gate]] entries found")))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EVar "readGatesFrom") (EVar "entries")))))))
 (DData Public "Shard" () ((variant "Shard" (ConNamed (field "name" (TyCon "String")) (field "fullCores" (TyCon "Bool")) (field "wasmArm" (TyCon "Bool")) (field "oracleJob" (TyCon "Bool")) (field "rationale" (TyCon "String")) (field "pinned" (TyApp (TyCon "List") (TyCon "String")))))) ())
@@ -723,10 +703,7 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "readShardEntry" (TyFun (TyCon "Int") (TyFun (TyCon "Toml") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Shard")))))
 (DFunDef false "readShardEntry" ((PVar "i") (PVar "e")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardStr") (EVar "i")) (ELit (LString "name"))) (EVar "e"))) (ELam ((PVar "name")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "full_cores"))) (EVar "e"))) (ELam ((PVar "fullCores")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "wasm_arm"))) (EVar "e"))) (ELam ((PVar "wasmArm")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardBool") (EVar "i")) (ELit (LString "oracle_job"))) (EVar "e"))) (ELam ((PVar "oracleJob")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardStr") (EVar "i")) (ELit (LString "rationale"))) (EVar "e"))) (ELam ((PVar "rationale")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EApp (EVar "shardArr") (EVar "i")) (ELit (LString "pinned_gates"))) (EVar "e"))) (ELam ((PVar "pinned")) (EApp (EVar "Ok") (ERecordCreate "Shard" ((fa "name" (EVar "name")) (fa "fullCores" (EVar "fullCores")) (fa "wasmArm" (EVar "wasmArm")) (fa "oracleJob" (EVar "oracleJob")) (fa "rationale" (EVar "rationale")) (fa "pinned" (EVar "pinned"))))))))))))))))))
 (DTypeSig false "readShardsFrom" (TyFun (TyApp (TyCon "List") (TyCon "Toml")) (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Shard")))))
-(DFunDef false "readShardsFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EApp (EVar "reverseShards") (EVar "acc")) (EListLit)))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readShardEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "sh")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "sh") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
-(DTypeSig false "reverseShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyApp (TyCon "List") (TyCon "Shard")))))
-(DFunDef false "reverseShards" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "reverseShards" ((PCons (PVar "s") (PVar "ss")) (PVar "acc")) (EApp (EApp (EVar "reverseShards") (EVar "ss")) (EBinOp "::" (EVar "s") (EVar "acc"))))
+(DFunDef false "readShardsFrom" ((PVar "entries")) (ELetGroup ((lgb "go" (clause (PWild (PList) (PVar "acc")) (EApp (EVar "Ok") (EApp (EVar "reverse") (EVar "acc")))) (clause ((PVar "i") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EMatch (EApp (EApp (EVar "readShardEntry") (EVar "i")) (EVar "e")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EVar "m"))) (arm (PCon "Ok" (PVar "sh")) () (EApp (EApp (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EVar "rest")) (EBinOp "::" (EVar "sh") (EVar "acc")))))))) (EApp (EApp (EApp (EVar "go") (ELit (LInt 0))) (EVar "entries")) (EListLit))))
 (DTypeSig true "parseShards" (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Shard")))))
 (DFunDef false "parseShards" ((PVar "src")) (EMatch (EApp (EVar "parse") (EVar "src")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "doc")) () (EMatch (EApp (EApp (EVar "tableEntries") (ELit (LString "shard"))) (EVar "doc")) (arm (PCon "Err" (PVar "m")) () (EApp (EVar "Err") (EBinOp "++" (EBinOp "++" (ELit (LString "gates.toml: ")) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ""))))) (arm (PCon "Ok" (PList)) () (EApp (EVar "Err") (ELit (LString "gates.toml: no [[shard]] entries found")))) (arm (PCon "Ok" (PVar "entries")) () (EApp (EVar "readShardsFrom") (EVar "entries")))))))
 (DTypeSig false "globToRegexSrc" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "String")))))
@@ -757,18 +734,15 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig true "modePartOf" (TyFun (TyCon "String") (TyCon "String")))
 (DFunDef false "modePartOf" ((PVar "tok")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "tierPartOf") (EVar "tok")))) (DoExpr (EIf (EBinOp ">=" (EVar "n") (EApp (EVar "stringLength") (EVar "tok"))) (ELit (LString "")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "tok"))) (EVar "tok"))))))
 (DTypeSig false "matchesAll" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyCon "Gate") (TyCon "Bool"))))
-(DFunDef false "matchesAll" ((PList) PWild) (EVar "True"))
-(DFunDef false "matchesAll" ((PCons (PVar "s") (PVar "ss")) (PVar "g")) (EBinOp "&&" (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")) (EApp (EApp (EVar "matchesAll") (EVar "ss")) (EVar "g"))))
+(DFunDef false "matchesAll" ((PVar "sels") (PVar "g")) (EApp (EApp (EDictApp "all") (ELam ((PVar "s")) (EApp (EApp (EVar "matchesSelector") (EVar "s")) (EVar "g")))) (EVar "sels")))
 (DTypeSig true "selectGates" (TyFun (TyApp (TyCon "List") (TyCon "Selector")) (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyApp (TyCon "List") (TyCon "Gate")))))
-(DFunDef false "selectGates" (PWild (PList)) (EListLit))
-(DFunDef false "selectGates" ((PVar "sels") (PCons (PVar "g") (PVar "gs"))) (EIf (EApp (EApp (EVar "matchesAll") (EVar "sels")) (EVar "g")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "selectGates") (EVar "sels")) (EVar "gs"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "selectGates") (EVar "sels")) (EVar "gs")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "selectGates" ((PVar "sels") (PVar "gs")) (EApp (EApp (EMethodRef "filter") (EApp (EVar "matchesAll") (EVar "sels"))) (EVar "gs")))
 (DTypeSig true "joinSpace" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "joinSpace" ((PList)) (ELit (LString "")))
 (DFunDef false "joinSpace" ((PCons (PVar "x") (PList))) (EVar "x"))
 (DFunDef false "joinSpace" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EVar "xs")))) (ELit (LString ""))))
 (DTypeSig true "renderNames" (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyCon "String")))
-(DFunDef false "renderNames" ((PList)) (ELit (LString "")))
-(DFunDef false "renderNames" ((PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "\n"))) (EApp (EVar "renderNames") (EVar "gs"))))
+(DFunDef false "renderNames" ((PVar "gs")) (EApp (EApp (EMethodRef "foldMap") (ELam ((PVar "g")) (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "g") "name"))) (ELit (LString "\n"))))) (EVar "gs")))
 (DTypeSig false "gateJson" (TyFun (TyCon "Gate") (TyCon "Json")))
 (DFunDef false "gateJson" ((PVar "g")) (EApp (EVar "jObject") (EBinOp "++" (EApp (EVar "gateFields") (EVar "g")) (EApp (EVar "shareField") (EVar "g")))))
 (DTypeSig false "shareField" (TyFun (TyCon "Gate") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Json")))))
@@ -784,8 +758,9 @@ prop "a trailing * matches any suffix" (n : Int) =
 (DTypeSig false "boolWord" (TyFun (TyCon "Bool") (TyCon "String")))
 (DFunDef false "boolWord" ((PVar "b")) (EIf (EVar "b") (ELit (LString "true")) (ELit (LString "false"))))
 (DTypeSig true "renderShards" (TyFun (TyApp (TyCon "List") (TyCon "Shard")) (TyCon "String")))
-(DFunDef false "renderShards" ((PList)) (ELit (LString "")))
-(DFunDef false "renderShards" ((PCons (PVar "sh") (PVar "shs"))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "name"))) (ELit (LString ": full_cores="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "fullCores")))) (ELit (LString " wasm_arm="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "wasmArm")))) (ELit (LString " oracle_job="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "oracleJob")))) (ELit (LString " rationale="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "rationale"))) (ELit (LString " pinned_gates=["))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EFieldAccess (EVar "sh") "pinned")))) (ELit (LString "]\n"))) (EApp (EVar "renderShards") (EVar "shs"))))
+(DFunDef false "renderShards" ((PVar "shs")) (EApp (EApp (EMethodRef "foldMap") (EVar "renderShard")) (EVar "shs")))
+(DTypeSig false "renderShard" (TyFun (TyCon "Shard") (TyCon "String")))
+(DFunDef false "renderShard" ((PVar "sh")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "name"))) (ELit (LString ": full_cores="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "fullCores")))) (ELit (LString " wasm_arm="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "wasmArm")))) (ELit (LString " oracle_job="))) (EApp (EVar "$core.display") (EApp (EVar "boolWord") (EFieldAccess (EVar "sh") "oracleJob")))) (ELit (LString " rationale="))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sh") "rationale"))) (ELit (LString " pinned_gates=["))) (EApp (EVar "$core.display") (EApp (EVar "joinSpace") (EFieldAccess (EVar "sh") "pinned")))) (ELit (LString "]\n"))))
 (DProp false "a bare selector token is name: sugar" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "parseSelector") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "Ok") (EApp (EVar "SelName") (EApp (EVar "intToString") (EVar "n"))))))
 (DProp false "an explicit name: selector agrees with the bare form" ((pp "n" (TyCon "Int"))) (EBinOp "==" (EApp (EVar "parseSelector") (EBinOp "++" (ELit (LString "name:")) (EApp (EVar "intToString") (EVar "n")))) (EApp (EVar "parseSelector") (EApp (EVar "intToString") (EVar "n")))))
 (DProp false "a literal glob matches itself and nothing longer" ((pp "n" (TyCon "Int"))) (EBinOp "&&" (EApp (EApp (EVar "globMatch") (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "intToString") (EVar "n"))) (EApp (EVar "not") (EApp (EApp (EVar "globMatch") (EApp (EVar "intToString") (EVar "n"))) (EBinOp "++" (EApp (EVar "intToString") (EVar "n")) (ELit (LString "x")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=612
+source_lines=604
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/resolve_imports.mdk - what a module's import lines bind and
@@ -30,10 +30,11 @@ import frontend.visibility.{
 import frontend.resolve_error.{ResError(..), withResErrorLoc}
 import frontend.resolve_refs.{matchesExport}
 import frontend.resolve_suggest.{suggestExportName}
+import list.{last}
 
 export
 useStubNames : UsePath -> List String
-useStubNames (UseName ns) = [lastOf ns]
+useStubNames (UseName ns) = [optionOr "" (last ns)]
 useStubNames (UseGroup _ ms) = map useMemberLocal ms
 useStubNames (UseWild _) = []
 -- A module alias binds `A.name` per EXPORT, which this single-file stub path cannot
@@ -41,11 +42,6 @@ useStubNames (UseWild _) = []
 -- alone is never a value.  A non-core import in a single file is already reported by
 -- `singleFileImportErrors`, so contributing nothing is right.
 useStubNames (UseAlias _ _) = []
-
-lastOf : List String -> String
-lastOf [] = ""
-lastOf [x] = x
-lastOf (_ :: rest) = lastOf rest
 
 -- ══════════════════════════════════════════════════════════════════════════
 -- Multi-module path.
@@ -309,9 +305,8 @@ respelledCtors _ d = d
 ctorNamesByDeclarer : List (String, String, List String) ->
   OrdMap (OrdMap Unit) ->
   OrdMap (OrdMap Unit)
-ctorNamesByDeclarer [] acc = acc
-ctorNamesByDeclarer ((_, base, mids) :: rest) acc =
-  ctorNamesByDeclarer rest (addCtorDeclarers base mids acc)
+ctorNamesByDeclarer rows declarers =
+  fold (acc (_, base, mids) => addCtorDeclarers base mids acc) declarers rows
 
 addCtorDeclarers : String ->
   List String ->
@@ -532,11 +527,8 @@ aliasIfaceMethods _ ms = ms
 filterIfaceMethods : OrdMap Unit ->
   List (String, List String) ->
   List (String, List String)
-filterIfaceMethods _ [] = []
-filterIfaceMethods pathIfaces ((iface, ms) :: rest)
-  | omHasKey iface pathIfaces =
-    (iface, ms) :: filterIfaceMethods pathIfaces rest
-  | otherwise = filterIfaceMethods pathIfaces rest
+filterIfaceMethods pathIfaces rows =
+  filterList ((iface, _) => omHasKey iface pathIfaces) rows
 
 -- Install exported effect labels from all imported modules (Phase 146).
 export
@@ -623,15 +615,12 @@ ownValueNames prog =
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "withResErrorLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "suggestExportName" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeSig true "useStubNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "useStubNames" ((PCon "UseName" (PVar "ns"))) (EListLit (EApp (EVar "lastOf") (EVar "ns"))))
+(DFunDef false "useStubNames" ((PCon "UseName" (PVar "ns"))) (EListLit (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns")))))
 (DFunDef false "useStubNames" ((PCon "UseGroup" PWild (PVar "ms"))) (EApp (EApp (EVar "map") (EVar "useMemberLocal")) (EVar "ms")))
 (DFunDef false "useStubNames" ((PCon "UseWild" PWild)) (EListLit))
 (DFunDef false "useStubNames" ((PCon "UseAlias" PWild PWild)) (EListLit))
-(DTypeSig false "lastOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastOf" ((PList)) (ELit (LString "")))
-(DFunDef false "lastOf" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "lastOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastOf") (EVar "rest")))
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
@@ -683,8 +672,7 @@ ownValueNames prog =
 (DFunDef false "respelledCtors" ((PVar "spell") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "respelledCtors") (EVar "spell")) (EVar "d"))))
 (DFunDef false "respelledCtors" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "ctorNamesByDeclarer" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "ctorNamesByDeclarer" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ctorNamesByDeclarer" ((PCons (PTuple PWild (PVar "base") (PVar "mids")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "ctorNamesByDeclarer") (EVar "rest")) (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "base")) (EVar "mids")) (EVar "acc"))))
+(DFunDef false "ctorNamesByDeclarer" ((PVar "rows") (PVar "declarers")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "base") (PVar "mids"))) (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "base")) (EVar "mids")) (EVar "acc")))) (EVar "declarers")) (EVar "rows")))
 (DTypeSig false "addCtorDeclarers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addCtorDeclarers" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addCtorDeclarers" ((PVar "n") (PCons (PVar "m") (PVar "ms")) (PVar "acc")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "n")) (EVar "ms")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "names"))) (EVar "acc"))))))
@@ -727,8 +715,7 @@ ownValueNames prog =
 (DFunDef false "aliasIfaceMethods" ((PAs "path" (PCon "UseAlias" PWild PWild)) (PVar "ms")) (EApp (EApp (EVar "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "useLocalName") (EVar "path")) (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EVar "ms")))
 (DFunDef false "aliasIfaceMethods" (PWild (PVar "ms")) (EVar "ms"))
 (DTypeSig false "filterIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "filterIfaceMethods" (PWild (PList)) (EListLit))
-(DFunDef false "filterIfaceMethods" ((PVar "pathIfaces") (PCons (PTuple (PVar "iface") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "pathIfaces")) (EBinOp "::" (ETuple (EVar "iface") (EVar "ms")) (EApp (EApp (EVar "filterIfaceMethods") (EVar "pathIfaces")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterIfaceMethods") (EVar "pathIfaces")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterIfaceMethods" ((PVar "pathIfaces") (PVar "rows")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "iface") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "pathIfaces")))) (EVar "rows")))
 (DTypeSig true "importedEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importedEffects" ((PVar "known") (PVar "prog")) (EApp (EApp (EVar "flatMap") (EApp (EVar "oneImportEffects") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))
@@ -755,15 +742,12 @@ ownValueNames prog =
 (DUse false (UseGroup ("frontend" "resolve_error") ((mem "ResError" true) (mem "withResErrorLoc" false))))
 (DUse false (UseGroup ("frontend" "resolve_refs") ((mem "matchesExport" false))))
 (DUse false (UseGroup ("frontend" "resolve_suggest") ((mem "suggestExportName" false))))
+(DUse false (UseGroup ("list") ((mem "last" false))))
 (DTypeSig true "useStubNames" (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "useStubNames" ((PCon "UseName" (PVar "ns"))) (EListLit (EApp (EVar "lastOf") (EVar "ns"))))
+(DFunDef false "useStubNames" ((PCon "UseName" (PVar "ns"))) (EListLit (EApp (EApp (EVar "optionOr") (ELit (LString ""))) (EApp (EVar "last") (EVar "ns")))))
 (DFunDef false "useStubNames" ((PCon "UseGroup" PWild (PVar "ms"))) (EApp (EApp (EMethodRef "map") (EVar "useMemberLocal")) (EVar "ms")))
 (DFunDef false "useStubNames" ((PCon "UseWild" PWild)) (EListLit))
 (DFunDef false "useStubNames" ((PCon "UseAlias" PWild PWild)) (EListLit))
-(DTypeSig false "lastOf" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
-(DFunDef false "lastOf" ((PList)) (ELit (LString "")))
-(DFunDef false "lastOf" ((PList (PVar "x"))) (EVar "x"))
-(DFunDef false "lastOf" ((PCons PWild (PVar "rest"))) (EApp (EVar "lastOf") (EVar "rest")))
 (DTypeSig false "useLocalName" (TyFun (TyCon "UsePath") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "useLocalName" ((PCon "UseAlias" PWild (PVar "a")) (PVar "n")) (EApp (EApp (EVar "qualifiedLocal") (EVar "a")) (EVar "n")))
 (DFunDef false "useLocalName" (PWild (PVar "n")) (EVar "n"))
@@ -815,8 +799,7 @@ ownValueNames prog =
 (DFunDef false "respelledCtors" ((PVar "spell") (PCon "DAttrib" (PVar "attrs") (PVar "d"))) (EApp (EApp (EVar "DAttrib") (EVar "attrs")) (EApp (EApp (EVar "respelledCtors") (EVar "spell")) (EVar "d"))))
 (DFunDef false "respelledCtors" (PWild (PVar "d")) (EVar "d"))
 (DTypeSig false "ctorNamesByDeclarer" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
-(DFunDef false "ctorNamesByDeclarer" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "ctorNamesByDeclarer" ((PCons (PTuple PWild (PVar "base") (PVar "mids")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "ctorNamesByDeclarer") (EVar "rest")) (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "base")) (EVar "mids")) (EVar "acc"))))
+(DFunDef false "ctorNamesByDeclarer" ((PVar "rows") (PVar "declarers")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple PWild (PVar "base") (PVar "mids"))) (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "base")) (EVar "mids")) (EVar "acc")))) (EVar "declarers")) (EVar "rows")))
 (DTypeSig false "addCtorDeclarers" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyApp (TyCon "OrdMap") (TyApp (TyCon "OrdMap") (TyCon "Unit")))))))
 (DFunDef false "addCtorDeclarers" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "addCtorDeclarers" ((PVar "n") (PCons (PVar "m") (PVar "ms")) (PVar "acc")) (EBlock (DoLet false false (PVar "names") (EApp (EApp (EVar "optionOr") (EVar "omEmpty")) (EApp (EApp (EVar "omLookup") (EVar "m")) (EVar "acc")))) (DoExpr (EApp (EApp (EApp (EVar "addCtorDeclarers") (EVar "n")) (EVar "ms")) (EApp (EApp (EApp (EVar "omInsert") (EVar "m")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "names"))) (EVar "acc"))))))
@@ -859,8 +842,7 @@ ownValueNames prog =
 (DFunDef false "aliasIfaceMethods" ((PAs "path" (PCon "UseAlias" PWild PWild)) (PVar "ms")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "p")) (ETuple (EApp (EApp (EVar "useLocalName") (EVar "path")) (EApp (EVar "fst") (EVar "p"))) (EApp (EVar "snd") (EVar "p"))))) (EVar "ms")))
 (DFunDef false "aliasIfaceMethods" (PWild (PVar "ms")) (EVar "ms"))
 (DTypeSig false "filterIfaceMethods" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "filterIfaceMethods" (PWild (PList)) (EListLit))
-(DFunDef false "filterIfaceMethods" ((PVar "pathIfaces") (PCons (PTuple (PVar "iface") (PVar "ms")) (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "pathIfaces")) (EBinOp "::" (ETuple (EVar "iface") (EVar "ms")) (EApp (EApp (EVar "filterIfaceMethods") (EVar "pathIfaces")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterIfaceMethods") (EVar "pathIfaces")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "filterIfaceMethods" ((PVar "pathIfaces") (PVar "rows")) (EApp (EApp (EVar "filterList") (ELam ((PTuple (PVar "iface") PWild)) (EApp (EApp (EVar "omHasKey") (EVar "iface")) (EVar "pathIfaces")))) (EVar "rows")))
 (DTypeSig true "importedEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "importedEffects" ((PVar "known") (PVar "prog")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "oneImportEffects") (EVar "known"))) (EApp (EVar "usePathsOf") (EVar "prog"))))
 (DTypeSig false "oneImportEffects" (TyFun (TyApp (TyCon "OrdMap") (TyCon "ModuleExports")) (TyFun (TyCon "UsePath") (TyApp (TyCon "List") (TyCon "String")))))

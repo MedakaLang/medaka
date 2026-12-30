@@ -11,6 +11,7 @@
 -- A link-bearing effect cell survives only as a join member that carries labels
 -- (the shared labelled suffix `effect_rows` keeps on purpose); `liveCells`
 -- accepts exactly that and nothing else.
+import support.util.{anyList}
 import support.diag_codes.{DiagCode(..)}
 import frontend.ast.{Loc, Decl, EvTable, EvId}
 import types.repr.{
@@ -733,9 +734,12 @@ graphCells : List (List (String, PubScheme)) -> List LiveCell
 graphCells modules = reverse (fold rowCells [] modules)
 
 rowCells : List LiveCell -> List (String, PubScheme) -> List LiveCell
-rowCells acc [] = acc
-rowCells acc ((name, p) :: rest) =
-  rowCells (fold (cells c => toWeak c :: cells) acc (liveCells name p)) rest
+rowCells acc rows =
+  fold
+    (seen (name, p) =>
+      fold (cells c => toWeak c :: cells) seen (liveCells name p))
+    acc
+    rows
 
 modSchemes : (List (String, PubScheme), List TcDiag, List TcDiag) ->
   List (String, PubScheme)
@@ -776,15 +780,10 @@ toWeak (FreeMeta n k i) = WeakVar n k i
 toWeak c = c
 
 foldWalk : (a -> Walk -> Walk) -> List a -> Walk -> Walk
-foldWalk _ [] w = w
-foldWalk f (x :: xs) w = foldWalk f xs (f x w)
+foldWalk f xs w = fold (walk x => f x walk) w xs
 
 push : LiveCell -> Walk -> Walk
 push c (Walk seen found) = Walk seen (c :: found)
-
-hasId : Int -> List Int -> Bool
-hasId _ [] = False
-hasId x (y :: ys) = x == y || hasId x ys
 
 walkObl : String -> List Int -> List Int -> List Int -> VecObl -> Walk -> Walk
 walkObl name ids effIds authIds (VecObl { voArgs = args }) w =
@@ -805,7 +804,7 @@ walkMono name ids effIds authIds mono0 walk0 = go mono0 walk0
     go (TVar cell) w = match !cell
       Link _ => push (LinkCell name TyVarK None) w
       Unbound id _ =>
-        if hasId id ids then w else push (FreeMeta name TyVarK id) w
+        if anyList (== id) ids then w else push (FreeMeta name TyVarK id) w
     go (TApp a b) w = go b (go a w)
     go (TFun a row b) w =
       let w1 = go a w
@@ -822,7 +821,10 @@ walkAuth name authIds auth0 walk0 = go auth0 walk0
     go (AVar cell) w = match !cell
       ALink id _ _ _ => push (LinkCell name AuthVarK (Some id)) w
       AUnbound id _ _ _ _ =>
-        if hasId id authIds then w else push (FreeMeta name AuthVarK id) w
+        if anyList (== id) authIds then
+          w
+        else
+          push (FreeMeta name AuthVarK id) w
     go (AJoin ms) w = foldWalk (walkAuth name authIds) ms w
     go (AProduct axes) w = foldWalk (axis acc => go (snd axis) acc) axes w
     go (AConst _) w = w
@@ -850,7 +852,7 @@ walkEffCell : String ->
   Walk
 walkEffCell name effIds authIds member cell (w@(Walk seen found)) = match !cell
   EUnbound id _ =>
-    if hasId id effIds then w else push (FreeMeta name EffVarK id) w
+    if anyList (== id) effIds then w else push (FreeMeta name EffVarK id) w
   ESummary id _ _ => push (OpenSummary name id) w
   ELink id row =>
     if IdMap.has id seen then

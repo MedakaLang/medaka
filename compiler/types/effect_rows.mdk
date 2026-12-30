@@ -331,8 +331,7 @@ atomsDiffIndexed (x :: xs) index acc = match omLookup (sortKey x) index
 -- The atom whose label has identity key [k], by first occurrence.
 export
 findAtom : String -> List Atom -> Option Atom
-findAtom _ [] = None
-findAtom k (y :: ys) = if k == atomKey y then Some y else findAtom k ys
+findAtom k atoms = find (y => k == atomKey y) atoms
 
 -- ── rows ──────────────────────────────────────────────────────────────────
 
@@ -517,9 +516,8 @@ pushMembers : List (Ref Effvar) -> List EffRow -> List EffRow
 pushMembers members pending = pushMembersRev (reverseL members) pending
 
 pushMembersRev : List (Ref Effvar) -> List EffRow -> List EffRow
-pushMembersRev [] pending = pending
-pushMembersRev (member :: members) pending =
-  pushMembersRev members (EffRow [] (Some member) :: pending)
+pushMembersRev members pending =
+  fold (acc member => EffRow [] (Some member) :: acc) pending members
 
 addLabels : List Atom -> List (List Atom) -> List (List Atom)
 addLabels [] chunks = chunks
@@ -529,16 +527,11 @@ addLabels labels chunks = labels :: chunks
 -- original chunk restores exact left-to-right atom input without any repeated
 -- list append; atomsUnion normalises just once at the end.
 flattenChunks : List (List Atom) -> List Atom -> List Atom
-flattenChunks [] acc = acc
-flattenChunks (chunk :: chunks) acc =
-  flattenChunks chunks (prependChunk chunk acc)
+flattenChunks chunks acc =
+  fold (rest chunk => prependChunk chunk rest) acc chunks
 
 prependChunk : List Atom -> List Atom -> List Atom
-prependChunk chunk acc = prependChunkRev (reverseL chunk) acc
-
-prependChunkRev : List Atom -> List Atom -> List Atom
-prependChunkRev [] acc = acc
-prependChunkRev (atom :: atoms) acc = prependChunkRev atoms (atom :: acc)
+prependChunk chunk acc = fold (rest atom => atom :: rest) acc (reverseL chunk)
 
 rowFlatGo : List EffRow ->
   Seen ->

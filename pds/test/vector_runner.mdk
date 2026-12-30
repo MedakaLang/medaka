@@ -775,8 +775,7 @@ runRow r corpusPaths = match freshScratch ()
 -- Every arm's findings in arm order, so a red row names the engines in the
 -- order its own table lists them.
 armFindings : List ArmResult -> List String
-armFindings [] = []
-armFindings (a :: rest) = a.findings ++ armFindings rest
+armFindings arms = flatMap (arm => arm.findings) arms
 
 {- | A directory nothing else holds, for one row or one check to write in.
    The caller removes it with `reap`.

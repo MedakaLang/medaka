@@ -962,9 +962,8 @@ zipfIndex : Int -> Int -> Int
 zipfIndex raw bound = zipfIndexGo (abs raw) bound 0
 
 phraseTextFrom : List Int -> List Int
-phraseTextFrom [] = []
-phraseTextFrom (r :: rest) =
-  nthToken (zipfIndex r phraseCount) phraseTokens ++ phraseTextFrom rest
+phraseTextFrom draws =
+  flatMap (r => nthToken (zipfIndex r phraseCount) phraseTokens) draws
 
 -- Caught nothing new as of this writing (see the report accompanying this
 -- change) — but unlike the generic `arbitrary` property above, this one

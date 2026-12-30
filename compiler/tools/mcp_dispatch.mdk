@@ -3,6 +3,7 @@
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
 import driver.diagnostics.{CheckDrive(..), Diag(..), diagIsError, eachPlace}
 import driver.diag_json.{cjFileEntry}
+import tools.mcp_summary.{intField}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), CheckJson(..), checkJsonFileParts, sourceCheckFiles
@@ -121,9 +122,6 @@ atOf args = match (intField "col" args, fieldStr "symbol" args)
   _ =>
     Err
       "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"
-
-intField : String -> Json -> Option Int
-intField key args = andThen (get key args) asInt
 
 -- ── tokens ───────────────────────────────────────────────────────────────────
 

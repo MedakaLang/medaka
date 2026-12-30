@@ -6,7 +6,7 @@ import frontend.ast.{BinderId(..), Lit(..), Pat(..)}
 import support.util.{listLen}
 import backend.emit_support.{rngBound}
 import backend.wasm_emit_lines.{gname}
-import backend.wasm_emit_params.{WParam(..), wParamId, zipPats}
+import backend.wasm_emit_params.{WParam(..), wParamId}
 import backend.wasm_emit_prog.{Prog(..)}
 import backend.wasm_emit_gaps.{gapLP, gapOr, ptag}
 import backend.wasm_emit_registry.{typeNameW}
@@ -16,13 +16,13 @@ import backend.wasm_emit_ctors.{
 }
 import backend.wasm_emit_literals.{emitLitRef, floatLitOperands}
 import backend.wasm_emit_switch.{ctorTestW}
+import list.{zip}
 
 -- Each plain parameter copied from its Wasm parameter to its own local, unless it is
 -- named by it already (`clauseParamNames`).
 export
 bindParamAliases : Prog -> List Pat -> List WParam -> List String
-bindParamAliases prog pats params =
-  flatMap (aliasOne prog) (zipPats pats params)
+bindParamAliases prog pats params = flatMap (aliasOne prog) (zip pats params)
 
 aliasOne : Prog -> (Pat, WParam) -> List String
 aliasOne _ (PVar x _ _, a) =
@@ -44,7 +44,7 @@ clausePatCodeEnv : Prog ->
   String ->
   (List String, List String, Env)
 clausePatCodeEnv prog baseEnv pats params clLabel =
-  clausePatGo prog (zipPats pats params) clLabel [] [] baseEnv
+  clausePatGo prog (zip pats params) clLabel [] [] baseEnv
 
 clausePatGo : Prog ->
   List (Pat, WParam) ->
@@ -161,7 +161,7 @@ patTestBind prog pat0 occ0 clLabel env0 = go pat0 occ0 env0
       (consTest ++ ht ++ tt, hb ++ tb, env3)
     go (PList ps) occ env = patTestBindList prog ps occ clLabel env
     go (PTuple ps) occ env =
-      patTestBindTuple prog (tupleCtorName (listLen ps)) ps occ clLabel env 0
+      patTestBindCon prog (tupleCtorName (listLen ps)) ps occ clLabel env 0
     -- The decision tree treats a range as a wildcard and marks its arm as guarded, so this
     -- is the only place the bounds are compared.  One signed comparison serves Int and
     -- Char.
@@ -216,28 +216,6 @@ patTestBindList prog ps0 occ0 clLabel env0 = go ps0 occ0 env0
       let (tt, tb, env3) = go ps tSnip env2
       (consTest ++ ht ++ tt, hb ++ tb, env3)
 
-patTestBindTuple : Prog ->
-  String ->
-  List Pat ->
-  List String ->
-  String ->
-  Env ->
-  Int ->
-  (List String, List String, Env)
-patTestBindTuple prog tc xs0 occ clLabel env0 i0 = go xs0 env0 i0
-  where
-    go [] env _ = ([], [], env)
-    go (p :: rest) env i =
-      let fieldSnip =
-        occ
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName tc) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName tc)} \{intToString (i + 1)}",
-          ]
-      let (ft, fb, env2) = patTestBind prog p fieldSnip clLabel env
-      let (rt, rb, env3) = go rest env2 (i + 1)
-      (ft ++ rt, fb ++ rb, env3)
-
 patTestBindCon : Prog ->
   String ->
   List Pat ->
@@ -290,7 +268,7 @@ bindPatRef prog env (PCons h t) v =
   (hb ++ tb, env3)
 bindPatRef prog env (PList ps) v = bindListPat prog env ps v
 bindPatRef prog env (PTuple ps) v =
-  bindTupleFields prog env (tupleCtorName (listLen ps)) ps v 0
+  bindConFieldsGo prog env (tupleCtorName (listLen ps)) ps v 0
 bindPatRef prog env (PAs x _ bid p) v =
   let setX = v ++ ["local.set $" ++ gname x]
   let (inner, env2) = bindPatRef prog (envBind x bid env) p v
@@ -310,27 +288,6 @@ bindListPat prog env (p :: ps) v =
   let (hb, env2) = bindPatRef prog env p hSnip
   let (tb, env3) = bindListPat prog env2 ps tSnip
   (hb ++ tb, env3)
-
-bindTupleFields : Prog ->
-  Env ->
-  String ->
-  List Pat ->
-  List String ->
-  Int ->
-  (List String, Env)
-bindTupleFields prog env0 tc xs0 v i0 = go env0 xs0 i0
-  where
-    go env [] _ = ([], env)
-    go env (p :: rest) i =
-      let fieldSnippet =
-        v
-          ++ [
-            "ref.cast (ref $" ++ typeNameW prog (ctorStructName tc) ++ ")",
-            "struct.get $\{typeNameW prog (ctorStructName tc)} \{intToString (i + 1)}",
-          ]
-      let (cur, env2) = bindPatRef prog env p fieldSnippet
-      let (more, env3) = go env2 rest (i + 1)
-      (cur ++ more, env3)
 
 bindConFields : Prog ->
   Env ->

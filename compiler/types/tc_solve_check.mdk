@@ -80,15 +80,15 @@ import types.tc_types.{
   ScopedImplMethod,
   ScopedScheme,
   siteFor,
+  MethodEntry(..),
+  MethodTy(..),
 }
 import types.tc_mono.{
   headTyconNameMono,
   locSpanKey,
   headsUnifier,
-  isUnboundTvar,
   allConcreteHeads,
   anyConcreteHead,
-  anyListM,
   boundTyvarIds,
   cohApply,
   concreteHeadVarIds,
@@ -96,7 +96,6 @@ import types.tc_mono.{
   declaredOblArgId,
   dedupI,
   headTyconMono,
-  isBareTyvarMono,
   matchTyMono,
   groupArgUnboundIds,
   monoArgUnboundIds,
@@ -115,10 +114,12 @@ import types.tc_mono.{
   substMono,
   tconBuiltin,
   tyvarId,
-  abstractSlotIds,
+  sigTvarIds,
   declaredOblArgOk,
   oblArgKey,
   unrigidSig,
+  idSetInsertAll,
+  isUnboundTvar,
 }
 import types.tc_diag_text.{
   helpText,
@@ -281,7 +282,6 @@ import types.repr.{
   Mono(..),
   Scheme(..),
   VecObl(..),
-  lookupAssocI,
   normalize,
   ppMonosShared,
   ppPredArgsShared,
@@ -308,7 +308,7 @@ import support.util.{
   lenKey,
   listLen,
 }
-import list.{findMap, indexed, reverse}
+import list.{findMap, indexed, reverse, lookup}
 import string.{join}
 import types.registry.{regKeyOfTab, regKeyRender}
 import types.scopes as Scopes
@@ -837,13 +837,16 @@ handedOffVars holders size joins =
           [i]
       let found = flatMap (j => optionOr [] (IdMap.get j joins)) ids
       let reached =
-        idSetOf
+        idSetInsertAll
           (flatMap (j => optionOr [] (IdMap.get j holders)) ids)
           IdMap.empty
       let carried =
         not (anyList (g => g.pjUntyped) found)
           && (anyList (g => g.pjShared) found || IdMap.size reached == size)
-      (idSetOf ids seen, if carried then handed else idSetOf ids handed)
+      (
+        idSetInsertAll ids seen,
+        if carried then handed else idSetInsertAll ids handed,
+      )
   snd (fold step (IdMap.empty, IdMap.empty) (IdMap.keys joins))
 
 -- [queue] and the variables [joinedTo] leads to from it, beside those of [seen].
@@ -852,7 +855,7 @@ joinedVars : (Int -> List Int) -> Map Int Unit -> List Int -> List Int
 joinedVars _ _ [] = []
 joinedVars joinedTo seen (i :: rest) =
   let next = filterList (j => not (IdMap.has j seen)) (dedupI (joinedTo i))
-  i :: joinedVars joinedTo (idSetOf next seen) (next ++ rest)
+  i :: joinedVars joinedTo (idSetInsertAll next seen) (next ++ rest)
 
 -- The member rule: ground each of [candidates] (`unprotectedNumCandidates` of [obls])
 -- that [t] mentions outside its arguments.  [goals] is `numGoalsByVar` of those
@@ -1029,7 +1032,7 @@ connectedTiedIds gctx enclosing members obls =
   match enclosing ++ groupArgUnboundIds members
     [] => []
     seedList =>
-      let seeds = idSetOf seedList Map.empty
+      let seeds = idSetInsertAll seedList Map.empty
       let reached = connectedIds gctx seeds obls
       filterList
         (id => IdMap.has id reached && not (IdMap.has id seeds))
@@ -1060,15 +1063,9 @@ absorbMeeting : Map Int Unit ->
 absorbMeeting reached [] rest grew = (reached, rest, grew)
 absorbMeeting reached (v :: vs) rest grew =
   if anyList (i => IdMap.has i reached) v then
-    absorbMeeting (idSetOf v reached) vs rest True
+    absorbMeeting (idSetInsertAll v reached) vs rest True
   else
     absorbMeeting reached vs (v :: rest) grew
-
--- Not `IdMap.fromList`: it allocates a pair per id and needs a union with [acc].
-export
-idSetOf : List Int -> Map Int Unit -> Map Int Unit
-idSetOf [] acc = acc
-idSetOf (i :: more) acc = idSetOf more (IdMap.insert i () acc)
 
 -- #518/#563: BODY-LOCAL defaulting — ground only Num-constrained roots absent from
 -- [protectedIds], the boundary's explicit set of still-live determination channels.
@@ -1667,7 +1664,7 @@ checkOneCallObligation mctx deferNonGround univ iface occs loc scope =
   let args = map normalize occs
   if isEmptyL args then
     ()
-  else if iface.irName == "Num" && anyListM numUnimplementableHead args then
+  else if iface.irName == "Num" && anyList numUnimplementableHead args then
     -- P1 (#1446): the three `Num` tests in this checker and in
     -- `undeterminedGoalExempt` stay SPELLING tests, not identity tests against
     -- `builtinIfaceRef BNum`.  They select a DIAGNOSTIC/defaulting policy for the numeric
@@ -2326,7 +2323,7 @@ rejectWithheldAmbiguity mctx rigidIds withheld obls =
 -- The goals of [obls] that mention a still-open variable of [withheld].
 withheldGoals : GraphCtx -> List Mono -> List UObligation -> List UObligation
 withheldGoals gctx withheld obls =
-  let heldIds = idSetOf (flatMap monoUnboundIds withheld) Map.empty
+  let heldIds = idSetInsertAll (flatMap monoUnboundIds withheld) Map.empty
   filterList
     (o =>
       anyList
@@ -2364,7 +2361,7 @@ undeterminedNoImplMsg gctx iface args =
   let fixed = filterList (p => monoClosed (snd p)) positions
   let open = filterList (p => not (monoClosed (snd p))) positions
   let head = "no impl of \{iface} for \{ppPredArgsShared shown}"
-  if isNonEmptyL fixed && allList (p => isBareTyvarMono (snd p)) open then
+  if isNonEmptyL fixed && allList (p => isUnboundTvar (snd p)) open then
     let has =
       join
         " and "
@@ -2602,7 +2599,7 @@ standingAnnotation ctx =
   let declared = flatMap ((_, _, vars) => map snd vars) ctx.wcVarMaps
   let ids =
     omFromNames (map intToString (flatMap monoUnboundIds declared)) omEmpty
-  if allList isBareTyvarMono (map normalize declared)
+  if allList isUnboundTvar (map normalize declared)
     && omSize ids == omSize ctx.wcVars then
     Some ({ ctx | wcVars = ids, wcRigid = ids })
   else
@@ -2971,7 +2968,7 @@ holdOpenGoal below sx univ walk iface args loc scope =
       -- be quantified by the scheme of another member of a recursive group,
       -- whose use here no binder's caller answers.
       None => holdDeterminedGoal alone below sx univ walk iface args loc scope
-    None if allList isBareTyvarMono args && goalsClosed sx.sxModule args => ()
+    None if allList isUnboundTvar args && goalsClosed sx.sxModule args => ()
     None => holdDeterminedGoal alone below sx univ walk iface args loc scope
 
 -- A goal with a variable no binder has quantified selects nothing
@@ -3049,7 +3046,7 @@ nameHeadVar : Ref (List (Int, Mono)) ->
   Ref Tyvar ->
   List (Int, Mono)
 nameHeadVar scratch named cell = match cohApply scratch (TVar cell)
-  TVar head if isNone (lookupAssocI (tyvarId head) named) =>
+  TVar head if isNone (lookup (tyvarId head) named) =>
     (tyvarId head, TVar cell) :: named
   _ => named
 
@@ -3162,7 +3159,7 @@ checkUngivenReq sx univ walk iface args loc scope
 -- a constructed head that a declared `impl Num (Int -> Int)` matches.
 numUnimplementableHead : Mono -> Bool
 numUnimplementableHead m = match normalize m
-  TApp a b => isBareTyvarMono (spineHeadMono (TApp a b))
+  TApp a b => isUnboundTvar (spineHeadMono (TApp a b))
   _ => False
 
 -- Chunk D (Num mis-framing reframe): at the final no-impl branch, a `Num`
@@ -3357,7 +3354,7 @@ methodDictArityInClassEnv : ModuleCtx ->
   Int
 methodDictArityInClassEnv mctx ce cur iface method =
   match ceMethodTyAt iface method cur ce
-    Some (_, ty, _) => listLen (methodLevelConstraints ty)
+    Some sig => listLen (methodLevelConstraints sig.mtType)
     None => methodDictArityOf mctx (methodSlotKey iface method)
 
 -- One dict parameter per declared `requires` predicate, starting at [base]: each is given
@@ -3374,14 +3371,17 @@ registerReqSlots mctx scope headSig implTvMap base reqs =
     mctx.mcGraph
     scope
     base
-    (map (requireSlot mctx headSig implTvMap) reqs)
+    (map (requirePredicateSlot mctx headSig implTvMap) reqs)
 
-requireSlot : ModuleCtx ->
+-- A `requires` predicate is written in its impl head's scope, so a row variable
+-- or an authority binder the head quantifies is that same variable here.
+export
+requirePredicateSlot : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   Require ->
   PredicateSlot
-requireSlot mctx headSig implTvMap (Require { requireHead = name, requireArgs = rargs, requireOrigin = origin }) =
+requirePredicateSlot mctx headSig implTvMap (Require { requireHead = name, requireArgs = rargs, requireOrigin = origin }) =
   knownPredicateSlot
     IfaceRef { irName = name, irOrigin = origin }
     (map (fromAstTypeE mctx headSig implTvMap) rargs)
@@ -3402,10 +3402,11 @@ callPredOf (iface, monos, loc)
 -- (later-group) callers infer.
 export
 registerConstraintRegs : ModuleCtx -> List ConstraintReg -> Unit
-registerConstraintRegs _mctx [] = ()
-registerConstraintRegs mctx (reg :: rest) =
-  registerMember mctx reg.crName reg.crScope reg.crIfaceMonos reg.crArgVecs
-  registerConstraintRegs mctx rest
+registerConstraintRegs mctx regs =
+  each
+    (reg =>
+      registerMember mctx reg.crName reg.crScope reg.crIfaceMonos reg.crArgVecs)
+    regs
 
 -- THE per-entry write op for the fn-constraint table: `registerMember` and
 -- `registerInferredFor` both write through it, from ONE `PredicateSlot` list, so a
@@ -3500,7 +3501,7 @@ writtenPredicateSlots ((iface, monos) :: rest) argVecs =
   let (args, argRest) = match argVecs
     [] => (PSArgsUnknown, [])
     v :: vs => (PSArgsKnown v, vs)
-  let ids = abstractSlotIds monos
+  let ids = sigTvarIds monos
   if isNonEmptyL monos && isEmptyL ids then
     writtenPredicateSlots rest argRest
   else

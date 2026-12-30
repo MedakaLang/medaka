@@ -1,5 +1,5 @@
 # META
-source_lines=999
+source_lines=983
 stages=DESUGAR,MARK
 # SOURCE
 {- | A command-line argument parser.
@@ -319,11 +319,7 @@ canonical f = match f.names
    ["--json", "--release", "-r"] -}
 export
 rosterOf : ArgSpec -> List String
-rosterOf sp = rosterGo sp.flags
-
-rosterGo : List FlagSpec -> List String
-rosterGo [] = []
-rosterGo (f :: rest) = f.names ++ rosterGo rest
+rosterOf sp = flatMap (f => f.names) sp.flags
 
 {- | The name a specification's messages start with.
 
@@ -428,10 +424,7 @@ flagLabel f =
     FloatValue m => "\{ns} <\{m}>"
 
 publicFlags : List FlagSpec -> List FlagSpec
-publicFlags [] = []
-publicFlags (f :: rest) = match f.visibility
-  Public => f :: publicFlags rest
-  Internal => publicFlags rest
+publicFlags flags = filter (f => f.visibility == Public) flags
 
 labelWidth : List FlagSpec -> Int -> Int
 labelWidth [] acc = acc
@@ -715,7 +708,7 @@ scanUnclaimed sp t rest = match sp.unknown
 
 checkValue : ArgSpec -> String -> Arity -> String -> Result String Unit
 checkValue sp flg (OneOf ms _) v =
-  if hasName v ms then Ok () else Err (invalidValueMessage sp flg v)
+  if elem v ms then Ok () else Err (invalidValueMessage sp flg v)
 checkValue sp flg (IntValue _) v = match Int.parse v
   Some _ => Ok ()
   None => Err (invalidValueMessage sp flg v)
@@ -734,14 +727,7 @@ integerShaped text = match chars text
   digits => all isDigit digits
 
 findFlag : String -> List FlagSpec -> Option FlagSpec
-findFlag _ [] = None
-findFlag nm (f :: rest)
-  | hasName nm f.names = Some f
-  | otherwise = findFlag nm rest
-
-hasName : String -> List String -> Bool
-hasName _ [] = False
-hasName nm (n :: rest) = n == nm || hasName nm rest
+findFlag nm flags = find (f => elem nm f.names) flags
 
 -- `--flag=v` → `("--flag", "v")`.  An `=` at position 0 is not a split.
 splitEq : String -> Option (String, String)
@@ -869,11 +855,9 @@ canonicalIn a nm = go a.aliases
    Ok False -}
 export
 flag : String -> Args -> Bool
-flag nm a = hasKey (canonicalIn a nm) a.given
-
-hasKey : String -> List (String, Option String) -> Bool
-hasKey _ [] = False
-hasKey nm ((k, _) :: rest) = k == nm || hasKey nm rest
+flag nm a =
+  let canonical = canonicalIn a nm
+  any ((k, _) => k == canonical) a.given
 
 {- | The value of the flag's first occurrence, or `None`.
 
@@ -1060,10 +1044,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "canonical" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "canonical" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "n") PWild) () (EVar "n")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "rosterOf" (TyFun (TyCon "ArgSpec") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rosterOf" ((PVar "sp")) (EApp (EVar "rosterGo") (EFieldAccess (EVar "sp") "flags")))
-(DTypeSig false "rosterGo" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rosterGo" ((PList)) (EListLit))
-(DFunDef false "rosterGo" ((PCons (PVar "f") (PVar "rest"))) (EBinOp "++" (EFieldAccess (EVar "f") "names") (EApp (EVar "rosterGo") (EVar "rest"))))
+(DFunDef false "rosterOf" ((PVar "sp")) (EApp (EApp (EVar "flatMap") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "names"))) (EFieldAccess (EVar "sp") "flags")))
 (DTypeSig true "commandOf" (TyFun (TyCon "ArgSpec") (TyCon "String")))
 (DFunDef false "commandOf" ((PVar "sp")) (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "verb") (ELit (LString ""))) (EFieldAccess (EVar "sp") "program") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "program"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString "")))))
 (DTypeSig false "knownSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -1087,8 +1068,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "flagLabel" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "flagLabel" ((PVar "f")) (EBlock (DoLet false false (PVar "ns") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EFieldAccess (EVar "f") "names"))) (DoExpr (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EVar "ns")) (arm (PCon "Value" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "ValueList" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString "=<"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "OneOf" PWild (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "IntValue" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "FloatValue" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">"))))))))
 (DTypeSig false "publicFlags" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "List") (TyCon "FlagSpec"))))
-(DFunDef false "publicFlags" ((PList)) (EListLit))
-(DFunDef false "publicFlags" ((PCons (PVar "f") (PVar "rest"))) (EMatch (EFieldAccess (EVar "f") "visibility") (arm (PCon "Public") () (EBinOp "::" (EVar "f") (EApp (EVar "publicFlags") (EVar "rest")))) (arm (PCon "Internal") () (EApp (EVar "publicFlags") (EVar "rest")))))
+(DFunDef false "publicFlags" ((PVar "flags")) (EApp (EApp (EVar "filter") (ELam ((PVar "f")) (EBinOp "==" (EFieldAccess (EVar "f") "visibility") (EVar "Public")))) (EVar "flags")))
 (DTypeSig false "labelWidth" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "labelWidth" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "labelWidth" ((PCons (PVar "f") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "flagLabel") (EVar "f")))) (DoExpr (EApp (EApp (EVar "labelWidth") (EVar "rest")) (EApp (EApp (EVar "max") (EVar "n")) (EVar "acc"))))))
@@ -1143,18 +1123,14 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "scanUnclaimed" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
 (DFunDef false "scanUnclaimed" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EFieldAccess (EVar "sp") "unknown") (arm (PCon "RejectUnknown") () (EApp (EVar "Err") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "t")))) (arm (PCon "CollectUnknown") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")))) (arm (PCon "None") () (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "t") (EVar "None"))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EListLit)))) (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "t") (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest2"))))))))))
 (DTypeSig false "checkValue" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "Arity") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "OneOf" (PVar "ms") PWild) (PVar "v")) (EIf (EApp (EApp (EVar "hasName") (EVar "v")) (EVar "ms")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v")))))
+(DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "OneOf" (PVar "ms") PWild) (PVar "v")) (EIf (EApp (EApp (EVar "elem") (EVar "v")) (EVar "ms")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v")))))
 (DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "IntValue" PWild) (PVar "v")) (EMatch (EApp (EVar "Int.parse") (EVar "v")) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v"))))))
 (DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "FloatValue" PWild) (PVar "v")) (EMatch (EApp (EVar "Float.parse") (EVar "v")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "isFinite") (EVar "x")))) (EApp (EVar "Ok") (ELit LUnit))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v"))))))
 (DFunDef false "checkValue" (PWild PWild PWild PWild) (EApp (EVar "Ok") (ELit LUnit)))
 (DTypeSig false "integerShaped" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "integerShaped" ((PVar "text")) (EMatch (EApp (EVar "chars") (EVar "text")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "sign") (PVar "digits")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "sign") (ELit (LChar "-"))) (EBinOp "==" (EVar "sign") (ELit (LChar "+")))))) (EBinOp "&&" (EApp (EVar "not") (EApp (EVar "isEmpty") (EVar "digits"))) (EApp (EApp (EVar "all") (EVar "isDigit")) (EVar "digits")))) (arm (PVar "digits") () (EApp (EApp (EVar "all") (EVar "isDigit")) (EVar "digits")))))
 (DTypeSig false "findFlag" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "Option") (TyCon "FlagSpec")))))
-(DFunDef false "findFlag" (PWild (PList)) (EVar "None"))
-(DFunDef false "findFlag" ((PVar "nm") (PCons (PVar "f") (PVar "rest"))) (EIf (EApp (EApp (EVar "hasName") (EVar "nm")) (EFieldAccess (EVar "f") "names")) (EApp (EVar "Some") (EVar "f")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findFlag") (EVar "nm")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "hasName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "hasName" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasName" ((PVar "nm") (PCons (PVar "n") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "nm")) (EApp (EApp (EVar "hasName") (EVar "nm")) (EVar "rest"))))
+(DFunDef false "findFlag" ((PVar "nm") (PVar "flags")) (EApp (EApp (EVar "find") (ELam ((PVar "f")) (EApp (EApp (EVar "elem") (EVar "nm")) (EFieldAccess (EVar "f") "names")))) (EVar "flags")))
 (DTypeSig false "splitEq" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "splitEq" ((PVar "t")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "="))) (EVar "t"))) (ELam ((PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t"))))))))
 (DData Public "Outcome" () ((variant "Parsed" (ConPos (TyCon "Args"))) (variant "HelpAsked" (ConPos)) (variant "Refused" (ConPos (TyCon "String")))) ())
@@ -1177,10 +1153,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "canonicalIn" (TyFun (TyCon "Args") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonicalIn" ((PVar "a") (PVar "nm")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "nm")) (clause ((PCons (PTuple (PVar "other") (PVar "first")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "other") (EVar "nm")) (EVar "first") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EFieldAccess (EVar "a") "aliases"))))
 (DTypeSig true "flag" (TyFun (TyCon "String") (TyFun (TyCon "Args") (TyCon "Bool"))))
-(DFunDef false "flag" ((PVar "nm") (PVar "a")) (EApp (EApp (EVar "hasKey") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (EFieldAccess (EVar "a") "given")))
-(DTypeSig false "hasKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyCon "Bool"))))
-(DFunDef false "hasKey" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasKey" ((PVar "nm") (PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "k") (EVar "nm")) (EApp (EApp (EVar "hasKey") (EVar "nm")) (EVar "rest"))))
+(DFunDef false "flag" ((PVar "nm") (PVar "a")) (EBlock (DoLet false false (PVar "canonical") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (DoExpr (EApp (EApp (EVar "any") (ELam ((PTuple (PVar "k") PWild)) (EBinOp "==" (EVar "k") (EVar "canonical")))) (EFieldAccess (EVar "a") "given")))))
 (DTypeSig true "flagValue" (TyFun (TyCon "String") (TyFun (TyCon "Args") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "flagValue" ((PVar "nm") (PVar "a")) (EApp (EApp (EVar "firstValue") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (EFieldAccess (EVar "a") "given")))
 (DTypeSig false "firstValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1262,10 +1235,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "canonical" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "canonical" ((PVar "f")) (EMatch (EFieldAccess (EVar "f") "names") (arm (PCons (PVar "n") PWild) () (EVar "n")) (arm (PList) () (ELit (LString "")))))
 (DTypeSig true "rosterOf" (TyFun (TyCon "ArgSpec") (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rosterOf" ((PVar "sp")) (EApp (EVar "rosterGo") (EFieldAccess (EVar "sp") "flags")))
-(DTypeSig false "rosterGo" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "rosterGo" ((PList)) (EListLit))
-(DFunDef false "rosterGo" ((PCons (PVar "f") (PVar "rest"))) (EBinOp "++" (EFieldAccess (EVar "f") "names") (EApp (EVar "rosterGo") (EVar "rest"))))
+(DFunDef false "rosterOf" ((PVar "sp")) (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "f")) (EFieldAccess (EVar "f") "names"))) (EFieldAccess (EVar "sp") "flags")))
 (DTypeSig true "commandOf" (TyFun (TyCon "ArgSpec") (TyCon "String")))
 (DFunDef false "commandOf" ((PVar "sp")) (EIf (EBinOp "==" (EFieldAccess (EVar "sp") "verb") (ELit (LString ""))) (EFieldAccess (EVar "sp") "program") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "program"))) (ELit (LString " "))) (EApp (EVar "$core.display") (EFieldAccess (EVar "sp") "verb"))) (ELit (LString "")))))
 (DTypeSig false "knownSet" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
@@ -1289,8 +1259,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig true "flagLabel" (TyFun (TyCon "FlagSpec") (TyCon "String")))
 (DFunDef false "flagLabel" ((PVar "f")) (EBlock (DoLet false false (PVar "ns") (EApp (EApp (EVar "join") (ELit (LString ", "))) (EFieldAccess (EVar "f") "names"))) (DoExpr (EMatch (EFieldAccess (EVar "f") "arity") (arm (PCon "Switch") () (EVar "ns")) (arm (PCon "Value" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "ValueList" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString "=<"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "OneOf" PWild (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "IntValue" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">")))) (arm (PCon "FloatValue" (PVar "m")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "ns"))) (ELit (LString " <"))) (EApp (EVar "$core.display") (EVar "m"))) (ELit (LString ">"))))))))
 (DTypeSig false "publicFlags" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "List") (TyCon "FlagSpec"))))
-(DFunDef false "publicFlags" ((PList)) (EListLit))
-(DFunDef false "publicFlags" ((PCons (PVar "f") (PVar "rest"))) (EMatch (EFieldAccess (EVar "f") "visibility") (arm (PCon "Public") () (EBinOp "::" (EVar "f") (EApp (EVar "publicFlags") (EVar "rest")))) (arm (PCon "Internal") () (EApp (EVar "publicFlags") (EVar "rest")))))
+(DFunDef false "publicFlags" ((PVar "flags")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "f")) (EBinOp "==" (EFieldAccess (EVar "f") "visibility") (EVar "Public")))) (EVar "flags")))
 (DTypeSig false "labelWidth" (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyFun (TyCon "Int") (TyCon "Int"))))
 (DFunDef false "labelWidth" ((PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "labelWidth" ((PCons (PVar "f") (PVar "rest")) (PVar "acc")) (EBlock (DoLet false false (PVar "n") (EApp (EVar "stringLength") (EApp (EVar "flagLabel") (EVar "f")))) (DoExpr (EApp (EApp (EVar "labelWidth") (EVar "rest")) (EApp (EApp (EMethodRef "max") (EVar "n")) (EVar "acc"))))))
@@ -1345,18 +1314,14 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "scanUnclaimed" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Scan")))))
 (DFunDef false "scanUnclaimed" ((PVar "sp") (PVar "t") (PVar "rest")) (EMatch (EFieldAccess (EVar "sp") "unknown") (arm (PCon "RejectUnknown") () (EApp (EVar "Err") (EApp (EApp (EVar "unknownFlagMessage") (EVar "sp")) (EVar "t")))) (arm (PCon "CollectUnknown") () (EMatch (EApp (EVar "splitEq") (EVar "t")) (arm (PCon "Some" (PTuple (PVar "nm") (PVar "v"))) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "nm") (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest")))) (arm (PCon "None") () (EMatch (EVar "rest") (arm (PList) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "t") (EVar "None"))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EListLit)))) (arm (PCons (PVar "v") (PVar "rest2")) () (EApp (EApp (EVar "consGiven") (ETuple (EVar "t") (EApp (EVar "Some") (EVar "v")))) (EApp (EApp (EVar "scanArgs") (EVar "sp")) (EVar "rest2"))))))))))
 (DTypeSig false "checkValue" (TyFun (TyCon "ArgSpec") (TyFun (TyCon "String") (TyFun (TyCon "Arity") (TyFun (TyCon "String") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "Unit")))))))
-(DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "OneOf" (PVar "ms") PWild) (PVar "v")) (EIf (EApp (EApp (EVar "hasName") (EVar "v")) (EVar "ms")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v")))))
+(DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "OneOf" (PVar "ms") PWild) (PVar "v")) (EIf (EApp (EApp (EDictApp "elem") (EVar "v")) (EVar "ms")) (EApp (EVar "Ok") (ELit LUnit)) (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v")))))
 (DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "IntValue" PWild) (PVar "v")) (EMatch (EApp (EVar "Int.parse") (EVar "v")) (arm (PCon "Some" PWild) () (EApp (EVar "Ok") (ELit LUnit))) (arm (PCon "None") () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v"))))))
 (DFunDef false "checkValue" ((PVar "sp") (PVar "flg") (PCon "FloatValue" PWild) (PVar "v")) (EMatch (EApp (EVar "Float.parse") (EVar "v")) (arm (PCon "Some" (PVar "x")) ((GBool (EApp (EVar "isFinite") (EVar "x")))) (EApp (EVar "Ok") (ELit LUnit))) (arm PWild () (EApp (EVar "Err") (EApp (EApp (EApp (EVar "invalidValueMessage") (EVar "sp")) (EVar "flg")) (EVar "v"))))))
 (DFunDef false "checkValue" (PWild PWild PWild PWild) (EApp (EVar "Ok") (ELit LUnit)))
 (DTypeSig false "integerShaped" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "integerShaped" ((PVar "text")) (EMatch (EApp (EVar "chars") (EVar "text")) (arm (PList) () (EVar "False")) (arm (PCons (PVar "sign") (PVar "digits")) ((GBool (EBinOp "||" (EBinOp "==" (EVar "sign") (ELit (LChar "-"))) (EBinOp "==" (EVar "sign") (ELit (LChar "+")))))) (EBinOp "&&" (EApp (EVar "not") (EApp (EMethodRef "isEmpty") (EVar "digits"))) (EApp (EApp (EDictApp "all") (EVar "isDigit")) (EVar "digits")))) (arm (PVar "digits") () (EApp (EApp (EDictApp "all") (EVar "isDigit")) (EVar "digits")))))
 (DTypeSig false "findFlag" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "FlagSpec")) (TyApp (TyCon "Option") (TyCon "FlagSpec")))))
-(DFunDef false "findFlag" (PWild (PList)) (EVar "None"))
-(DFunDef false "findFlag" ((PVar "nm") (PCons (PVar "f") (PVar "rest"))) (EIf (EApp (EApp (EVar "hasName") (EVar "nm")) (EFieldAccess (EVar "f") "names")) (EApp (EVar "Some") (EVar "f")) (EIf (EVar "otherwise") (EApp (EApp (EVar "findFlag") (EVar "nm")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
-(DTypeSig false "hasName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "hasName" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasName" ((PVar "nm") (PCons (PVar "n") (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "n") (EVar "nm")) (EApp (EApp (EVar "hasName") (EVar "nm")) (EVar "rest"))))
+(DFunDef false "findFlag" ((PVar "nm") (PVar "flags")) (EApp (EApp (EDictApp "find") (ELam ((PVar "f")) (EApp (EApp (EDictApp "elem") (EVar "nm")) (EFieldAccess (EVar "f") "names")))) (EVar "flags")))
 (DTypeSig false "splitEq" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "String")))))
 (DFunDef false "splitEq" ((PVar "t")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "indexOf") (ELit (LString "="))) (EVar "t"))) (ELam ((PVar "i")) (EIf (EBinOp "<=" (EVar "i") (ELit (LInt 0))) (EVar "None") (EApp (EVar "Some") (ETuple (EApp (EApp (EApp (EVar "stringSlice") (ELit (LInt 0))) (EVar "i")) (EVar "t")) (EApp (EApp (EApp (EVar "stringSlice") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EVar "stringLength") (EVar "t"))) (EVar "t"))))))))
 (DData Public "Outcome" () ((variant "Parsed" (ConPos (TyCon "Args"))) (variant "HelpAsked" (ConPos)) (variant "Refused" (ConPos (TyCon "String")))) ())
@@ -1379,10 +1344,7 @@ prop "Debug ArgSpec agrees with Eq" (n : String) =
 (DTypeSig false "canonicalIn" (TyFun (TyCon "Args") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "canonicalIn" ((PVar "a") (PVar "nm")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "nm")) (clause ((PCons (PTuple (PVar "other") (PVar "first")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "other") (EVar "nm")) (EVar "first") (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EFieldAccess (EVar "a") "aliases"))))
 (DTypeSig true "flag" (TyFun (TyCon "String") (TyFun (TyCon "Args") (TyCon "Bool"))))
-(DFunDef false "flag" ((PVar "nm") (PVar "a")) (EApp (EApp (EVar "hasKey") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (EFieldAccess (EVar "a") "given")))
-(DTypeSig false "hasKey" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyCon "Bool"))))
-(DFunDef false "hasKey" (PWild (PList)) (EVar "False"))
-(DFunDef false "hasKey" ((PVar "nm") (PCons (PTuple (PVar "k") PWild) (PVar "rest"))) (EBinOp "||" (EBinOp "==" (EVar "k") (EVar "nm")) (EApp (EApp (EVar "hasKey") (EVar "nm")) (EVar "rest"))))
+(DFunDef false "flag" ((PVar "nm") (PVar "a")) (EBlock (DoLet false false (PVar "canonical") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (DoExpr (EApp (EApp (EDictApp "any") (ELam ((PTuple (PVar "k") PWild)) (EBinOp "==" (EVar "k") (EVar "canonical")))) (EFieldAccess (EVar "a") "given")))))
 (DTypeSig true "flagValue" (TyFun (TyCon "String") (TyFun (TyCon "Args") (TyApp (TyCon "Option") (TyCon "String")))))
 (DFunDef false "flagValue" ((PVar "nm") (PVar "a")) (EApp (EApp (EVar "firstValue") (EApp (EApp (EVar "canonicalIn") (EVar "a")) (EVar "nm"))) (EFieldAccess (EVar "a") "given")))
 (DTypeSig false "firstValue" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Option") (TyCon "String")))) (TyApp (TyCon "Option") (TyCon "String")))))

@@ -1,4 +1,4 @@
-import frontend.ast.{Decl(..), ExternDecl(..), externBindings}
+import frontend.ast.{Decl(..), ExternDecl(..), externBindings, externDecls}
 import types.runtime_abi_types.{CallableShape(..)}
 import types.runtime_abi.{runtimeAbi, sourceShape}
 import support.ordmap.{omEmpty, omFromPairs, omLookup}
@@ -73,7 +73,7 @@ sourceExterns provenance mid heads decls =
         sourceAbi = Some abi,
         sourceProvenance = provenance,
       })
-    (externRecords decls)
+    (externDecls decls)
 
 -- The built-in an extern of [mid] declares: a row of the module `runtime`, the
 -- catalog itself.  An extern of any other module is a foreign declaration,
@@ -83,12 +83,6 @@ catalogRowOf : ExternProvenance -> String -> String -> Option CallableShape
 catalogRowOf RawSource _ name = runtimeAbi name
 catalogRowOf _ "runtime" name = runtimeAbi name
 catalogRowOf _ _ _ = None
-
-externRecords : List Decl -> List ExternDecl
-externRecords [] = []
-externRecords ((DExtern ed) :: rest) = ed :: externRecords rest
-externRecords ((DAttrib _ inner) :: rest) = externRecords (inner :: rest)
-externRecords (_ :: rest) = externRecords rest
 
 export
 externSourceHeadRows : List ExternSource -> ExternHeadRows

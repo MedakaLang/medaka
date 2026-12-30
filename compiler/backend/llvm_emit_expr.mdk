@@ -42,8 +42,8 @@ import backend.llvm_emit_cells.{
 }
 import backend.llvm_emit_closures.{
   sibPlaceholderEnv, KnotCell(..), knotPatch, emitClosureAllocPatch, argNames,
-  emitClosureAlloc, emitConstClosure, removeStr, emitEtaClosure, etaArgEnv,
-  etaArgVars, closureParamDecls, etaParamDecls, loadCaptures, liftedAdapterType,
+  emitClosureAlloc, emitConstClosure, emitEtaClosure, etaArgEnv, etaArgVars,
+  closureParamDecls, etaParamDecls, loadCaptures, liftedAdapterType,
   exportClosure
 }
 import backend.llvm_emit_ctor_values.{emitCtorApp, emitCtorEtaClosure}
@@ -137,7 +137,7 @@ import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), emitterCall
 }
 import backend.trmc_analysis.{
-  flattenApp, lengthS, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
+  flattenApp, freeVars, bindNames, isCtorTail, isSelfSatApp, selfFree,
   consTailArgs, ctorTailName, ctorTailLeadFields, ctorTailSelfIdx,
   dispIsBaseLeaf, dispCallee, dispSaturates, lastStmtExpr
 }
@@ -184,7 +184,7 @@ emitExpr e env (CFieldAccess ex label _ ord) =
 emitExpr e env (CRecordUpdate name base updates) =
   emitRecordUpdate e env name base updates
 emitExpr e env (CVariantUpdate con base updates) =
-  emitVariantUpdate e env con base updates
+  emitRecordUpdate e env con base updates
 emitExpr e env (CMethod name ev) = emitMethodValue e env name ev
 emitExpr e env (CDict name routes) = emitDictValue e env name routes
 emitExpr e env (CArray es) = emitArrayCreate e env es
@@ -272,7 +272,7 @@ emitStrExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitStrExtern e env "stringLength" args = match emitArgs e env args
+emitStrExtern e env "stringLength" args = match emitOperandWords e env args
   [a] =>
     let p = freshReg e
     emit e "  \{p} = inttoptr i64 \{a} to ptr"
@@ -283,7 +283,7 @@ emitStrExtern e env "stringLength" args = match emitArgs e env args
     (tagInt e n, LTInt)
   _ => panic "llvm: stringLength takes one argument"
 -- INTRINSIC: load byte_len@8, tag it
-emitStrExtern e env "stringByteLength" args = match emitArgs e env args
+emitStrExtern e env "stringByteLength" args = match emitOperandWords e env args
   [a] =>
     let p = freshReg e
     emit e "  \{p} = inttoptr i64 \{a} to ptr"
@@ -302,7 +302,7 @@ emitNumExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitNumExtern e env "intToFloat" args = match emitArgs e env args
+emitNumExtern e env "intToFloat" args = match emitOperandWords e env args
   [a] =>
     let i = untagInt e a
     let r = freshReg e
@@ -355,7 +355,7 @@ emitPlannedNative e env name args = match emitterCall name
   Err fault => gapE e (display fault)
   Ok None => gapE e ("missing native call plan for " ++ name)
   Ok (Some plan) =>
-    if lengthS args /= plan.shape.loweredCoreArity then
+    if listLen args /= plan.shape.loweredCoreArity then
       gapE e ("native call arity mismatch for " ++ name)
     else
       let arguments = plannedOperands e env plan.arguments args
@@ -393,15 +393,16 @@ emitAbortExtern : Loc ->
   (String, LTy)
 -- panicAt (site, msg): `panic msg` reporting the packed site.  The lowering
 -- passes a trap-site literal, which is packed here straight to the immediate.
-emitAbortExtern _ e env "panicAt" [site, msg] = match emitArgs e env [msg]
-  [m] =>
-    let raw = match siteLiteralLoc site
-      Some l => siteImm e l
-      None => untagInt e (fst (emitExpr e env site))
-    emitTrapCall e "mdk_panic" [m] raw
-    ("1", LTUnit)
-  _ => panic "llvm: emitAbortExtern: panicAt takes a site and a message"
-emitAbortExtern loc e env name args = match emitArgs e env args
+emitAbortExtern _ e env "panicAt" [site, msg] =
+  match emitOperandWords e env [msg]
+    [m] =>
+      let raw = match siteLiteralLoc site
+        Some l => siteImm e l
+        None => untagInt e (fst (emitExpr e env site))
+      emitTrapCall e "mdk_panic" [m] raw
+      ("1", LTUnit)
+    _ => panic "llvm: emitAbortExtern: panicAt takes a site and a message"
+emitAbortExtern loc e env name args = match emitOperandWords e env args
   [a] =>
     if name == "indexError" then
       -- indexError carries its message into the coded E-INDEX-OOB abort
@@ -455,15 +456,15 @@ emitArrIntrinsic : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitArrIntrinsic e env "arrayLength" args = match emitArgs e env args
+emitArrIntrinsic e env "arrayLength" args = match emitOperandWords e env args
   [arr] => (tagInt e (loadTag e arr), LTInt)
   _ => panic "llvm: arrayLength takes one argument"
-emitArrIntrinsic e env "arrayGetUnsafe" args = match emitArgs e env args
+emitArrIntrinsic e env "arrayGetUnsafe" args = match emitOperandWords e env args
   [i, arr] =>
     let idx_raw = untagInt e i
     (loadFieldDyn e arr idx_raw, LTInt)
   _ => panic "llvm: arrayGetUnsafe takes two arguments"
-emitArrIntrinsic e env "arraySetUnsafe" args = match emitArgs e env args
+emitArrIntrinsic e env "arraySetUnsafe" args = match emitOperandWords e env args
   [i, x, arr] =>
     let idx_raw = untagInt e i
     storeFieldDyn e arr idx_raw x
@@ -480,7 +481,7 @@ emitCharExtern : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitCharExtern e env "charCode" args = match emitArgs e env args
+emitCharExtern e env "charCode" args = match emitOperandWords e env args
   [a] => (a, LTInt)
   _ => panic "llvm: charCode takes one argument"
 emitCharExtern e env name args = emitPlannedNative e env name args
@@ -494,10 +495,10 @@ emitNetExtern : Emit ->
   (String, LTy)
 -- A socket is the descriptor's tagged word (RUNTIME-DESIGN §8), so its number
 -- is the same word read as an Int.
-emitNetExtern e env "socketFd" args = match emitArgs e env args
+emitNetExtern e env "socketFd" args = match emitOperandWords e env args
   [s] => (s, LTInt)
   _ => panic "llvm: socketFd takes one argument"
-emitNetExtern e env "listenSocketFd" args = match emitArgs e env args
+emitNetExtern e env "listenSocketFd" args = match emitOperandWords e env args
   [s] => (s, LTInt)
   _ => panic "llvm: listenSocketFd takes one argument"
 emitNetExtern e env name args = emitPlannedNative e env name args
@@ -512,7 +513,7 @@ emitVmExtern e env name args =
     if length args /= arity then
       gapE e ("\{name} takes " ++ expected)
     else
-      let operands = emitArgs e env args
+      let operands = emitOperandWords e env args
       let result = freshReg e
       emit e (rtLine e result "i64" symbol (i64Ops operands))
       (result, LTCon)
@@ -551,7 +552,7 @@ emitBitBin : Emit ->
   String ->
   List CExpr ->
   (String, LTy)
-emitBitBin e env sym args = match emitArgs e env args
+emitBitBin e env sym args = match emitOperandWords e env args
   [a, b] =>
     let x = untagInt e a
     let y = untagInt e b
@@ -578,7 +579,7 @@ emitBitExtern e env name0 args = go name0
     go "intShiftLeft" = go "shiftLeft"
     go "intShiftRight" = go "shiftRight"
     go "intBitNot" = go "bitNot"
-    go "bitNot" = match emitArgs e env args
+    go "bitNot" = match emitOperandWords e env args
       [a] =>
         let x = untagInt e a
         let r = freshReg e
@@ -598,7 +599,7 @@ emitFixedWidthTruncate : Emit ->
   Int ->
   List CExpr ->
   (String, LTy)
-emitFixedWidthTruncate e env mask args = match emitArgs e env args
+emitFixedWidthTruncate e env mask args = match emitOperandWords e env args
   [a] =>
     let r = freshReg e
     let taggedMask = intToString (mask * 2 + 1)
@@ -634,7 +635,7 @@ emitFixedWidthToInt : Emit ->
   OrdMap (String, LTy) ->
   List CExpr ->
   (String, LTy)
-emitFixedWidthToInt e env args = match emitArgs e env args
+emitFixedWidthToInt e env args = match emitOperandWords e env args
   [a] => (a, LTInt)
   _ => panic "llvm: a fixed-width widening takes one argument"
 
@@ -695,10 +696,10 @@ emitU64RawApp : Emit ->
   (CExpr, List CExpr) ->
   String
 emitU64RawApp e env ex (CVar f _, args)
-  | isW64RawKernel (runtimeName e f) (lengthS args) && not (isLocal env f) =
+  | isW64RawKernel (runtimeName e f) (listLen args) && not (isLocal env f) =
     emitU64Kernel e env (runtimeName e f) args
   | isLocal env f = unboxU64 e (fst (emitExpr e env ex))
-  | otherwise = match rawWorkerReturning e f (lengthS args) RawU64
+  | otherwise = match rawWorkerReturning e f (listLen args) RawU64
     Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
     None => unboxU64 e (fst (emitExpr e env ex))
 emitU64RawApp e env ex _ = unboxU64 e (fst (emitExpr e env ex))
@@ -732,7 +733,7 @@ emitRawArgs : Emit ->
 emitRawArgs e env last kinds0 args0 = map ((ty, op) => if ty == "slot" then ("i64", loadBoxSlot e op) else (ty, op)) (go kinds0 args0)
   where
     handed = if last then boxesHandedOn env kinds0 args0 else []
-    once x = lengthS (filterList (== x) handed) == 1
+    once x = listLen (filterList (== x) handed) == 1
     go (RawF64B :: ks) ((CVar x _) :: rest)
       | once x =
         let reg = option "" fst (omLookup x env)
@@ -860,7 +861,7 @@ emitU32Raw e env ex = match flattenApp ex []
   (CVar f _, args) =>
     if isLocal env f then
       untagU32 e (fst (emitExpr e env ex))
-    else match rawWorkerReturning32 e f (lengthS args)
+    else match rawWorkerReturning32 e f (listLen args)
       Some (sym, w) => emitRawWorkerCall e NoTailCall env sym w args
       None => untagU32 e (fst (emitExpr e env ex))
   _ => untagU32 e (fst (emitExpr e env ex))
@@ -1121,7 +1122,7 @@ emitExternApplied loc e env symbol args =
   let site = siteImm e loc
   if fname == "stringSliceBytes" && site /= "0" then
     let r = freshReg e
-    let ops = emitArgs e env args ++ [siteOperand e site]
+    let ops = emitOperandWords e env args ++ [siteOperand e site]
     emit e (rtLine e r "i64" "mdk_string_slice_bytes_at" (i64Ops ops))
     (r, LTStr)
   else match llvmFamily fname
@@ -1142,13 +1143,13 @@ emitFfiCall : Emit ->
 emitFfiCall e env fname args = match ffiSigOf e fname
   None => gapE e ("not a user-declared extern: " ++ fname)
   Some (ptys, rty) =>
-    let argOps = emitArgs e env args
-    if lengthS argOps /= lengthS ptys then
+    let argOps = emitOperandWords e env args
+    if listLen argOps /= listLen ptys then
       -- Partial / over-application of a foreign symbol.  A C symbol has no arity
       -- cell to curry through, so this is LOUD rather than silently mis-called.
       gapE
         e
-        "foreign call '\{fname}' applied to \{intToString (lengthS argOps)} argument(s) but declared with \{intToString (lengthS ptys)} — partial application of an FFI extern is not supported"
+        "foreign call '\{fname}' applied to \{intToString (listLen argOps)} argument(s) but declared with \{intToString (listLen ptys)} — partial application of an FFI extern is not supported"
     else
       -- Marshal, call, THEN copy back (§2.4, #2164), then hand the result on.
       -- The order is the whole point: a copy-back emitted before the call would
@@ -1187,7 +1188,7 @@ emitConcatChain e env (first :: rest) =
   let (v0, t0) = emitExpr e env first
   match t0
     LTStr =>
-      if lengthS rest >= 2 then
+      if listLen rest >= 2 then
         emitStrConcatN e env v0 rest
       else
         concatFoldEmit e env v0 LTStr rest
@@ -1229,7 +1230,7 @@ emitStrConcatN : Emit ->
   (String, LTy)
 emitStrConcatN e env v0 rest =
   let ops = v0 :: emitOperandWords e env rest
-  let n = lengthS ops
+  let n = listLen ops
   let arr = freshReg e
   emit e "  \{arr} = alloca i64, i64 \{intToString n}"
   storeArgv e arr ops 0
@@ -1806,7 +1807,7 @@ emitKnotRun : Emit ->
   Option (OrdMap (String, LTy))
 emitKnotRun e env binds body =
   let run = takeFnRun binds
-  let after = drop (lengthS run) binds
+  let after = drop (listLen run) binds
   let runNames = bindNames run
   let withReads =
     map
@@ -1925,7 +1926,7 @@ knotAlloc e env0 cellEnv xs0 = go env0 xs0
       let captured = keepInEnv cellEnv reads
       emitGroupBindDefine e cellEnv lamName name arity clauses captured site
       let (cellPtr, cellWord) =
-        emitClosureAllocPatch e lamName arity (lengthS captured)
+        emitClosureAllocPatch e lamName arity (listLen captured)
       let (cells, env2) = go (omInsert name (cellWord, LTClosure) env) rest
       (KnotCell name cellPtr captured :: cells, env2)
 
@@ -1992,7 +1993,7 @@ emitAppBody e env app =
   let (hd, args, mode) = appParts app
   match hd
     CVar fname _ =>
-      if isRuntimeBoundHead fname then match emitArgs e env args
+      if isRuntimeBoundHead fname then match emitOperandWords e env args
         [grant, thunk] =>
           let r = freshReg e
           let mode = intToString (optionOr 0 (runtimeBoundKind fname))
@@ -2024,14 +2025,14 @@ emitAppBody e env app =
       else if isFfiExtern e fname && hasArgs args then
         emitFfiCall e env fname args
       else if isCtor e fname then
-        let argOps = emitArgs e env args
+        let argOps = emitOperandWords e env args
         emitCtorApp e fname argOps (ctorArity e fname)
       else
         let fname2 = canonFnName e fname
         if isKnownFn e fname2 && hasArgs args then
           emitKnownFnApp e env fname2 args mode
         else if isImplMethod e fname && hasArgs args then
-          let argOps = emitArgs e env args
+          let argOps = emitOperandWords e env args
           emitMethodArgDispatch
             e
             fname
@@ -2043,10 +2044,10 @@ emitAppBody e env app =
         else
           emitIndirect e env hd args mode (packageCallSite e app)
     CMethod name ev =>
-      let argOps = emitArgs e env args
+      let argOps = emitOperandWords e env args
       emitMethod e env name ev argOps mode
     CDict name routes =>
-      let argOps = emitArgs e env args
+      let argOps = emitOperandWords e env args
       emitDictApp e env name routes argOps mode
     _ => emitIndirect e env hd args mode (packageCallSite e app)
 
@@ -2059,7 +2060,7 @@ emitKnownFnApp : Emit ->
   CallMode ->
   (String, LTy)
 emitKnownFnApp e env fname args mode =
-  match rawWorkerCall e fname (lengthS args)
+  match rawWorkerCall e fname (listLen args)
     Some (sym, w) =>
       let res = emitRawWorkerCallW e env sym w args (fnRetTy e fname)
       recordFloatClosureResult e fname CallExact res
@@ -2073,7 +2074,7 @@ emitKnownFnCall : Emit ->
   CallMode ->
   (String, LTy)
 emitKnownFnCall e env fname args mode =
-  let argOps = emitArgs e env args
+  let argOps = emitOperandWords e env args
   let res =
     emitCallMode
       e
@@ -2099,8 +2100,8 @@ emitIndirect : Emit ->
   (String, LTy)
 emitIndirect e env hd args mode site =
   let (cw, _) = emitExpr e env hd
-  let argOps = emitArgs e env args
-  match directLamOf e cw (lengthS argOps)
+  let argOps = emitOperandWords e env args
+  match directLamOf e cw (listLen argOps)
     -- KNOWN-AT-EMIT head: this closure word is the cell of a let-group local
     -- function that `closureUses` proved is only ever applied to exactly its
     -- arity, and this application supplies exactly that many args.  The cell's
@@ -2117,15 +2118,6 @@ emitIndirect e env hd args mode site =
       (r, indirectRetTy e cw hd)
     None => emitIndirectMode e cw argOps hd mode site
 
--- emit each argument expression (left-to-right); collect the i64 operand words.
-emitArgs : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
-emitArgs e env args = go args
-  where
-    go [] = []
-    go (a :: rest) =
-      let (v, _) = emitExpr e env a
-      v :: go rest
-
 -- A tail call through a given dictionary applies its slot closure to the
 -- receiver, method witnesses and value arguments, in native ABI order.
 slotTailOperands : Emit ->
@@ -2138,7 +2130,7 @@ slotTailOperands e env ex =
     CMethod name (MethodEvidence iface _ dict _ methRoutes) if isGivenRooted
       dict => do
       (i, _) <- slotOf name (interfaceSlots e.methodTables iface) 0
-      let argOps = emitArgs e env args
+      let argOps = emitOperandWords e env args
       let dictPtr = dictWordOfRoute e env dict
       let methWords = dictWordsOf e env methRoutes
       let clos = loadSlot e iface name dictPtr i
@@ -2306,7 +2298,8 @@ emitRecLamGo : Emit ->
 emitRecLamGo e env f pats body =
   let lamName = generatedName e LN.GenLambda ""
   let pnames = flatMap patBinders pats
-  let captured = keepInEnv env (removeStr f (dedupS (freeVars pnames body)))
+  let captured =
+    keepInEnv env (filterList (/= f) (dedupS (freeVars pnames body)))
   let captureWords = capWords e env captured
   emitRecLamDefine e env lamName f pats captured body
   let (cw, clty) = emitClosureAlloc e lamName (listLen pats) captureWords
@@ -2326,7 +2319,8 @@ emitRecLamPat : Emit ->
 emitRecLamPat e env f pats body =
   let lamName = generatedName e LN.GenLambda ""
   let pnames = flatMap patBinders pats
-  let captured = keepInEnv env (removeStr f (dedupS (freeVars pnames body)))
+  let captured =
+    keepInEnv env (filterList (/= f) (dedupS (freeVars pnames body)))
   let captureWords = capWords e env captured
   emitPatLamDefine
     e
@@ -2403,7 +2397,7 @@ emitLiftedTransfer : Emit ->
 emitLiftedTransfer e callbacks env lamName pats captured body =
   let raw = LN.llvmName (LN.LVmBridge lamName)
   let worker = generatedName e LN.GenLambda "package"
-  let arity = lengthS pats
+  let arity = listLen pats
   let args = argNames arity
   let parameters = closureParamDecls pats
   let self = TailDefine lamName arity True RawWord
@@ -2877,8 +2871,8 @@ vmTailOperands e env (body@(CApp (CVar name _) args (CallSite mode _ _))) =
   match e.packageCallbacks
     Some callbacks if not (isLocal env name) =>
       if isExactCall mode
-        && omLookup name callbacks.targets == Some (lengthS args) then
-        Some (exportClosure e callbacks name, emitArgs e env args)
+        && omLookup name callbacks.targets == Some (listLen args) then
+        Some (exportClosure e callbacks name, emitOperandWords e env args)
       else
         None
     _ => closureTailOperands e env body
@@ -3202,11 +3196,11 @@ emitTrmcTailCall : Emit ->
 emitTrmcTailCall e env ex loopL pslots =
   let args = match flattenApp ex []
     (_, as_) => as_
-  let argOps = emitArgs e env args
+  let argOps = emitOperandWords e env args
   -- a dict-carrying (CDict-headed) self-call's args cover only the VALUE params;
   -- its leading dict slots are loop-invariant (identity-forwarded routes,
   -- trmc_analysis dictRoutesForwarded) — store into the LAST |args| slots only.
-  trmcStoreParamSlots e (drop (lengthS pslots - lengthS argOps) pslots) argOps
+  trmcStoreParamSlots e (drop (listLen pslots - listLen argOps) pslots) argOps
   emit e ("  br label %" ++ loopL)
 
 -- A constructor leaf: allocate the cell, store its other fields, link it into the
@@ -3227,11 +3221,16 @@ emitTrmcCtor : Emit ->
 emitTrmcCtor e _ "Some" _ _ _ _ _ _ =
   gapU e "a tail call under `Some`, which has no cell for it to fill"
 emitTrmcCtor e env ctor leadFields args selfIdx destSlot loopL pslots =
-  emitDestCell e destSlot (cellTag e ctor) (emitArgs e env leadFields) selfIdx
-  let argOps = emitArgs e env args
+  emitDestCell
+    e
+    destSlot
+    (cellTag e ctor)
+    (emitOperandWords e env leadFields)
+    selfIdx
+  let argOps = emitOperandWords e env args
   -- dict-carrying self-call: skip the loop-invariant leading dict slots (see
   -- emitTrmcTailCall); non-dict is |argOps| == |pslots| ⇒ drop 0.
-  trmcStoreParamSlots e (drop (lengthS pslots - lengthS argOps) pslots) argOps
+  trmcStoreParamSlots e (drop (listLen pslots - listLen argOps) pslots) argOps
   emit e ("  br label %" ++ loopL)
 
 -- base/other leaf: store the value into the current destination, branch to exit.
@@ -3346,7 +3345,7 @@ emitGDispCells e env xs0 destSlot = go xs0
   where
     go [] = ()
     go (h :: rest) =
-      let hv = emitArgs e env [h]
+      let hv = emitOperandWords e env [h]
       emitDestCell e destSlot (cellTag e "Cons") hv 1
       go rest
 
@@ -3364,7 +3363,7 @@ emitGDispEdge : Emit ->
   Unit
 emitGDispEdge e env f routes args uslots =
   let dictWords = dictWordsOf e env routes
-  let argOps = emitArgs e env args
+  let argOps = emitOperandWords e env args
   trmcStoreParamSlots e uslots (dictWords ++ argOps)
   emit e ("  br label %" ++ gDispLabel f)
 
@@ -3527,7 +3526,8 @@ emitWordTailLeaf e env self ex = match directCallOperands e env ex
         None => match closureTailOperands e env ex
           Some (cw, ops) => emitApplyAnyRet e (packageCallSite e ex) cw ops
           None => match fileBoundArgs ex
-            Some (mode, args) => emitFileBoundRet e mode (emitArgs e env args)
+            Some (mode, args) =>
+              emitFileBoundRet e mode (emitOperandWords e env args)
             None => emitValueRet e env ex
 
 -- Classify before emitting operands so the value fallback neither repeats
@@ -3545,12 +3545,12 @@ closureTailOperands e env ex =
         && name /= siteSentinelName
         && not (isRefCellName e name) then
         let (cw, _) = emitExpr e env hd
-        Some (cw, emitArgs e env args)
+        Some (cw, emitOperandWords e env args)
       else
         None
     CDict name routes =>
       if isLocal env name then
-        let ops = emitArgs e env args
+        let ops = emitOperandWords e env args
         let (cw, _) = lookupVarG e env name
         Some (cw, dictWordsOf e env routes ++ ops)
       else
@@ -3558,7 +3558,7 @@ closureTailOperands e env ex =
     CMethod _ _ => None
     _ =>
       let (cw, _) = emitExpr e env hd
-      Some (cw, emitArgs e env args)
+      Some (cw, emitOperandWords e env args)
 
 -- The callee symbol and operand words of an exact application whose head is
 -- statically known: a top-level function (one with no raw worker or `u64`
@@ -3586,7 +3586,7 @@ overCallOperands e env ex = match appParts ex
   (_, _, CallOver surplus) =>
     map
       ((sym, ops) =>
-        let arity = lengthS ops - surplus
+        let arity = listLen ops - surplus
         (sym, take arity ops, drop arity ops))
       (knownCallOperands e env ex)
   _ => None
@@ -3604,25 +3604,25 @@ knownCallOperands e env ex =
       if not (isLocal env fname0)
         && isKnownFn e fname
         && hasArgs args
-        && isNone (rawWorkerCall e fname (lengthS args)) then
-        Some (LN.llvmName (LN.LUserFunction fname), emitArgs e env args)
+        && isNone (rawWorkerCall e fname (listLen args)) then
+        Some (LN.llvmName (LN.LUserFunction fname), emitOperandWords e env args)
       else
         None
     CDict fname routes =>
       if not (isLocal env fname)
         && isKnownFn e fname
-        && listLen routes + lengthS args > 0 then
+        && listLen routes + listLen args > 0 then
         let dictWords = dictWordsOf e env routes
         Some (
           LN.llvmName (LN.LUserFunction fname),
-          dictWords ++ emitArgs e env args,
+          dictWords ++ emitOperandWords e env args,
         )
       else
         None
     CMethod name (MethodEvidence iface siteArity (route@(RKey _ tag _ _)) implRoutes methRoutes) =>
       if hasArgs args then do
         ent <- implForSite e name iface tag siteArity
-        let argOps = emitArgs e env args
+        let argOps = emitOperandWords e env args
         let dictRoutes =
           staticEntryDictRoutes
             e
@@ -3652,10 +3652,11 @@ ownClosureOperands e env (TailDefine _ _ True _) ex =
   if not (isExactCall mode) then
     None
   else match hd
-    CVar f _ => if isOwnClosure env f then Some (emitArgs e env args) else None
+    CVar f _ =>
+      if isOwnClosure env f then Some (emitOperandWords e env args) else None
     CDict f routes =>
       if isOwnClosure env f then
-        let argOps = emitArgs e env args
+        let argOps = emitOperandWords e env args
         Some (dictWordsOf e env routes ++ argOps)
       else
         None
@@ -3683,7 +3684,7 @@ emitValueRet e env ex =
 
 emitTuple : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitTuple e env es =
-  let words = emitArgs e env es
+  let words = emitOperandWords e env es
   if allConstWords words then
     (emitConstDataCell e (cellTag e "$tuple") words, LTCon)
   else
@@ -3728,18 +3729,6 @@ emitRecordUpdate e env recName base updates =
   let updatePairs = emitUpdatePairs e env updates
   let words = buildUpdateWords e bw (ctorArity e recName) updatePairs 0
   emitCtorAlloc e recName words
-
-emitVariantUpdate : Emit ->
-  OrdMap (String, LTy) ->
-  String ->
-  CExpr ->
-  List CField ->
-  (String, LTy)
-emitVariantUpdate e env con base updates =
-  let (bw, _) = emitExpr e env base
-  let updatePairs = emitUpdatePairs e env updates
-  let words = buildUpdateWords e bw (ctorArity e con) updatePairs 0
-  emitCtorAlloc e con words
 
 -- The `LlvmRefCell` family: `Ref` allocates a cell, `setRef` stores into one.
 emitRefCellExtern : Emit ->
@@ -3794,8 +3783,8 @@ emitUpdatePairs e env fields = go fields
 -- store them as fields, return the cell pointer word.
 emitArrayCreate : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitArrayCreate e env es =
-  let words = emitArgs e env es
-  emitArrayAlloc e (lengthS words) words
+  let words = emitOperandWords e env es
+  emitArrayAlloc e (listLen words) words
 
 -- CRangeArray lo hi incl: compute count, alloc, fill with alloca-counter loop.
 emitRangeArray : Emit ->
@@ -3905,18 +3894,8 @@ emitArrayMakeWith e _env _ = gapE e "arrayMakeWith takes two arguments"
 emitList : Emit -> OrdMap (String, LTy) -> List CExpr -> (String, LTy)
 emitList e _ [] = emitCtorAlloc e "Nil" []
 emitList e env xs =
-  let words = emitListWords e env xs
+  let words = emitOperandWords e env xs
   if allConstWords words then emitConstList e words else emitRtList e words
-
--- emit every element to its operand word, head-to-tail (same order as the original
--- recursive emitList's element emission).
-emitListWords : Emit -> OrdMap (String, LTy) -> List CExpr -> List String
-emitListWords e env exprs = go exprs
-  where
-    go [] = []
-    go (x :: xs) =
-      let (w, _) = emitExpr e env x
-      w :: go xs
 
 -- CRangeList lo hi incl: build an ascending list [lo…hi] (or [lo…<hi]) via a
 -- back-to-front alloca-counter loop.  An alloca i64 `acc` holds the current

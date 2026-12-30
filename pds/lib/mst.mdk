@@ -716,10 +716,7 @@ allEntryDepth ((DecodedEntry key _ _) :: rest) expected = match mstKeyDepth key
   Ok actual => actual == expected && allEntryDepth rest expected
 
 hasEntryChild : List DecodedEntry -> Bool
-hasEntryChild [] = False
-hasEntryChild (entry :: rest) = match entryChild entry
-  Some _ => True
-  None => hasEntryChild rest
+hasEntryChild entries = any (entry => isSome (entryChild entry)) entries
 
 hasOptionalCid : Option Cid -> Bool
 hasOptionalCid None = False

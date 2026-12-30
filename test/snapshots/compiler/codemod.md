@@ -1,5 +1,5 @@
 # META
-source_lines=343
+source_lines=333
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/codemod.mdk — `medaka codemod`: named rewrites of a file's
@@ -107,12 +107,7 @@ codemodWarnDecls (Codemod { warn, ... }) args decls = warn args decls
 
 export
 findCodemod : String -> Option Codemod
-findCodemod name = findCodemodGo name allCodemods
-
-findCodemodGo : String -> List Codemod -> Option Codemod
-findCodemodGo _ [] = None
-findCodemodGo name (c :: rest) =
-  if codemodName c == name then Some c else findCodemodGo name rest
+findCodemod name = find (c => codemodName c == name) allCodemods
 
 -- Registry listing for the bare `medaka codemod` invocation.
 export
@@ -266,12 +261,7 @@ atomKey a = effAtomSurface escStr a
 warnEffectLabels : List String -> List Decl -> List String
 warnEffectLabels args decls = match parseEffectArgs args []
   Err _ => []
-  Ok acts => declEffectWarns acts decls
-
-declEffectWarns : List (String, EffAction) -> List Decl -> List String
-declEffectWarns _ [] = []
-declEffectWarns acts (d :: ds) =
-  declEffectWarn acts d ++ declEffectWarns acts ds
+  Ok acts => flatMap (declEffectWarn acts) decls
 
 declEffectWarn : List (String, EffAction) -> Decl -> List String
 declEffectWarn acts (DEffect _ name _ _ _ _) = match lookupAssoc name acts
@@ -371,10 +361,7 @@ codemodFlagEq tok = do
 (DTypeSig true "codemodWarnDecls" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "codemodWarnDecls" ((PRec "Codemod" ((rf "warn" None)) true) (PVar "args") (PVar "decls")) (EApp (EApp (EVar "warn") (EVar "args")) (EVar "decls")))
 (DTypeSig true "findCodemod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Codemod"))))
-(DFunDef false "findCodemod" ((PVar "name")) (EApp (EApp (EVar "findCodemodGo") (EVar "name")) (EVar "allCodemods")))
-(DTypeSig false "findCodemodGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Codemod")) (TyApp (TyCon "Option") (TyCon "Codemod")))))
-(DFunDef false "findCodemodGo" (PWild (PList)) (EVar "None"))
-(DFunDef false "findCodemodGo" ((PVar "name") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "codemodName") (EVar "c")) (EVar "name")) (EApp (EVar "Some") (EVar "c")) (EApp (EApp (EVar "findCodemodGo") (EVar "name")) (EVar "rest"))))
+(DFunDef false "findCodemod" ((PVar "name")) (EApp (EApp (EVar "find") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "codemodName") (EVar "c")) (EVar "name")))) (EVar "allCodemods")))
 (DTypeSig true "codemodListing" (TyCon "String"))
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EVar "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
@@ -417,10 +404,7 @@ codemodFlagEq tok = do
 (DTypeSig false "atomKey" (TyFun (TyCon "EffAtomTy") (TyCon "String")))
 (DFunDef false "atomKey" ((PVar "a")) (EApp (EApp (EVar "effAtomSurface") (EVar "escStr")) (EVar "a")))
 (DTypeSig false "warnEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "warnEffectLabels" ((PVar "args") (PVar "decls")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "acts")) () (EApp (EApp (EVar "declEffectWarns") (EVar "acts")) (EVar "decls")))))
-(DTypeSig false "declEffectWarns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declEffectWarns" (PWild (PList)) (EListLit))
-(DFunDef false "declEffectWarns" ((PVar "acts") (PCons (PVar "d") (PVar "ds"))) (EBinOp "++" (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")) (EApp (EApp (EVar "declEffectWarns") (EVar "acts")) (EVar "ds"))))
+(DFunDef false "warnEffectLabels" ((PVar "args") (PVar "decls")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "acts")) () (EApp (EApp (EVar "flatMap") (EApp (EVar "declEffectWarn") (EVar "acts"))) (EVar "decls")))))
 (DTypeSig false "declEffectWarn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "acts")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is declared here but effect-labels targets "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "; the declaration is left untouched")))))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))
@@ -464,10 +448,7 @@ codemodFlagEq tok = do
 (DTypeSig true "codemodWarnDecls" (TyFun (TyCon "Codemod") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "codemodWarnDecls" ((PRec "Codemod" ((rf "warn" None)) true) (PVar "args") (PVar "decls")) (EApp (EApp (EVar "warn") (EVar "args")) (EVar "decls")))
 (DTypeSig true "findCodemod" (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyCon "Codemod"))))
-(DFunDef false "findCodemod" ((PVar "name")) (EApp (EApp (EVar "findCodemodGo") (EVar "name")) (EVar "allCodemods")))
-(DTypeSig false "findCodemodGo" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Codemod")) (TyApp (TyCon "Option") (TyCon "Codemod")))))
-(DFunDef false "findCodemodGo" (PWild (PList)) (EVar "None"))
-(DFunDef false "findCodemodGo" ((PVar "name") (PCons (PVar "c") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "codemodName") (EVar "c")) (EVar "name")) (EApp (EVar "Some") (EVar "c")) (EApp (EApp (EVar "findCodemodGo") (EVar "name")) (EVar "rest"))))
+(DFunDef false "findCodemod" ((PVar "name")) (EApp (EApp (EDictApp "find") (ELam ((PVar "c")) (EBinOp "==" (EApp (EVar "codemodName") (EVar "c")) (EVar "name")))) (EVar "allCodemods")))
 (DTypeSig true "codemodListing" (TyCon "String"))
 (DFunDef false "codemodListing" () (EApp (EVar "joinNl") (EApp (EApp (EMethodRef "map") (EVar "codemodListingLine")) (EVar "allCodemods"))))
 (DTypeSig false "codemodListingLine" (TyFun (TyCon "Codemod") (TyCon "String")))
@@ -510,10 +491,7 @@ codemodFlagEq tok = do
 (DTypeSig false "atomKey" (TyFun (TyCon "EffAtomTy") (TyCon "String")))
 (DFunDef false "atomKey" ((PVar "a")) (EApp (EApp (EVar "effAtomSurface") (EVar "escStr")) (EVar "a")))
 (DTypeSig false "warnEffectLabels" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "warnEffectLabels" ((PVar "args") (PVar "decls")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "acts")) () (EApp (EApp (EVar "declEffectWarns") (EVar "acts")) (EVar "decls")))))
-(DTypeSig false "declEffectWarns" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "declEffectWarns" (PWild (PList)) (EListLit))
-(DFunDef false "declEffectWarns" ((PVar "acts") (PCons (PVar "d") (PVar "ds"))) (EBinOp "++" (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")) (EApp (EApp (EVar "declEffectWarns") (EVar "acts")) (EVar "ds"))))
+(DFunDef false "warnEffectLabels" ((PVar "args") (PVar "decls")) (EMatch (EApp (EApp (EVar "parseEffectArgs") (EVar "args")) (EListLit)) (arm (PCon "Err" PWild) () (EListLit)) (arm (PCon "Ok" (PVar "acts")) () (EApp (EApp (EDictApp "flatMap") (EApp (EVar "declEffectWarn") (EVar "acts"))) (EVar "decls")))))
 (DTypeSig false "declEffectWarn" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "EffAction"))) (TyFun (TyCon "Decl") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DEffect" PWild (PVar "name") PWild PWild PWild PWild)) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "acts")) (arm (PCon "None") () (EListLit)) (arm (PCon "Some" PWild) () (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "'effect ")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "' is declared here but effect-labels targets "))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "; the declaration is left untouched")))))))
 (DFunDef false "declEffectWarn" ((PVar "acts") (PCon "DAttrib" PWild (PVar "d"))) (EApp (EApp (EVar "declEffectWarn") (EVar "acts")) (EVar "d")))

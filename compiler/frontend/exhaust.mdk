@@ -74,6 +74,7 @@ import support.ordmap.{
   omFromPairs,
 }
 import support.util.{
+  dedup,
   allList,
   anyList,
   listLen,
@@ -558,10 +559,7 @@ specConRow _ arity ((PWild | PVar _ _ _) :: rest) =
 specConRow _ _ _ = None
 
 specializeLit : Lit -> List (List Pat) -> List (List Pat)
-specializeLit _ [] = []
-specializeLit l (row :: rest) = match specLitRow l row
-  Some r => r :: specializeLit l rest
-  None => specializeLit l rest
+specializeLit l rows = filterMap (specLitRow l) rows
 
 specLitRow : Lit -> List Pat -> Option (List Pat)
 specLitRow _ [] = None
@@ -593,10 +591,7 @@ litEq (LI64 ah al) (LI64 bh bl) = ah == bh && al == bl
 litEq _ _ = False
 
 defaultMatrix : List (List Pat) -> List (List Pat)
-defaultMatrix [] = []
-defaultMatrix (row :: rest) = match defRow row
-  Some r => r :: defaultMatrix rest
-  None => defaultMatrix rest
+defaultMatrix rows = filterMap defRow rows
 
 defRow : List Pat -> Option (List Pat)
 defRow ((PWild | PVar _ _ _) :: rest) = Some rest
@@ -625,10 +620,7 @@ oGetCtorSiblings oracle c
   | otherwise = omLookup c oracle.ctorSiblings
 
 siblingsOfHeads : Oracle -> List String -> Option (List String)
-siblingsOfHeads _ [] = None
-siblingsOfHeads oracle (c :: cs) = match oGetCtorSiblings oracle c
-  Some names => Some names
-  None => siblingsOfHeads oracle cs
+siblingsOfHeads oracle cs = findMap (oGetCtorSiblings oracle) cs
 
 -- ── usefulness (the Maranget recursion) ───────────────────────────────────
 -- Whether some value matches [query] and no row of [pmat].  The recursion decides a
@@ -762,8 +754,7 @@ usefulBuckets oracle ctors pmat restQ buckets
 headBuckets : List (List Pat) ->
   OrdMap (List (List Pat)) ->
   OrdMap (List (List Pat))
-headBuckets [] acc = acc
-headBuckets (row :: rest) acc = headBuckets rest (headBucketRow row acc)
+headBuckets rows buckets = fold (acc row => headBucketRow row acc) buckets rows
 
 headBucketRow : List Pat -> OrdMap (List (List Pat)) -> OrdMap (List (List Pat))
 headBucketRow ((PCon c _ args) :: tl) acc =
@@ -1104,9 +1095,7 @@ missingCtorPat oracle ctors present = match firstMissing ctors present
   Some c => PCon c OriginUnresolved (replicate (oGetArity oracle c) PWild)
 
 firstMissing : List String -> OrdMap (List (List Pat)) -> Option String
-firstMissing [] _ = None
-firstMissing (c :: cs) present =
-  if omHasKey c present then firstMissing cs present else Some c
+firstMissing cs present = find (c => not (omHasKey c present)) cs
 
 -- ── witness → compact surface syntax ──────────────────────────────────────
 -- Render a witness pattern for the diagnostic message.  Witnesses only ever
@@ -1214,13 +1203,13 @@ plainParameter PWild = True
 plainParameter (PLoc _ p) = plainParameter p
 plainParameter _ = False
 
+-- One warning of this pass, before it is a diagnostic.
+public export data ExhaustWarning = ExhaustWarning DiagCode String (Option Loc)
+
 -- Each warning carries an optional per-group source location (recovered from the
 -- first clause body's `ELoc` wrapper), so the CLI can render `file:L:C:` like the
 -- `match`-path non-exhaustiveness warnings do.
-checkGroup : Oracle ->
-  String ->
-  List (List Pat, Expr) ->
-  List (DiagCode, String, Option Loc)
+checkGroup : Oracle -> String -> List (List Pat, Expr) -> List ExhaustWarning
 checkGroup _ _ [clause]
   | plainCatchAll clause = []
 checkGroup oracle0 name clauses
@@ -1240,7 +1229,7 @@ checkGroup oracle0 name clauses
 checkGroupCoverage : Oracle ->
   String ->
   List (List Pat, Expr) ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 checkGroupCoverage oracle name clauses
   -- A group with a *guarded partial* clause → the guard may fall through; keep
   -- the flat "guards may not be exhaustive" wording (guard gaps aren't named by a
@@ -1257,7 +1246,7 @@ checkGroupCoverage oracle name clauses
 unreachableClauses : Oracle ->
   String ->
   List (List Pat, Expr) ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 unreachableClauses oracle name clauses
   | groupArity clauses == 0 = []
   | otherwise = go [] (replicate (groupArity clauses) noHeadRows) clauses
@@ -1271,11 +1260,10 @@ unreachableClauses oracle name clauses
         clauseGuardsTotal oracle c && allList (coversWhatItMatches oracle) pats
       -- PERF: `useful` scans every row of [prec].
       if not (anyEscapes cols row || useful oracle None prec row) then
-        (
-            WUnreachableClause,
-            unreachableClauseMsg name,
-            clauseLoc (pats, body),
-          )
+        ExhaustWarning
+            WUnreachableClause
+            (unreachableClauseMsg name)
+            (clauseLoc (pats, body))
           :: go prec cols rest
       else if covers then
         go (row :: prec) (zipWith noteHeads row cols) rest
@@ -1317,9 +1305,7 @@ recFieldCtors (RecPatField _ _ _ mPat) = match mPat
   Some p => patRecCtors p
   None => []
 
-checkGroupCovered : Oracle ->
-  List (List Pat, Expr) ->
-  List (DiagCode, String, Option Loc)
+checkGroupCovered : Oracle -> List (List Pat, Expr) -> List ExhaustWarning
 checkGroupCovered oracle clauses =
   let arity = groupArity clauses
   let rows = totalClauseRows oracle clauses
@@ -1329,7 +1315,7 @@ checkGroupCovered oracle clauses =
     (Some (tabKeyOf NsType OriginBuiltin (tupleCtorName arity)))
     rows
     query then
-    [(WGuardInexhaustive, guardWarning, groupLoc clauses)]
+    [ExhaustWarning WGuardInexhaustive guardWarning (groupLoc clauses)]
   else
     []
 
@@ -1340,7 +1326,7 @@ checkGroupCovered oracle clauses =
 checkGroupClauses : Oracle ->
   String ->
   List (List Pat, Expr) ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 checkGroupClauses oracle name clauses =
   let arity = groupArity clauses
   let rows = totalClauseRows oracle clauses
@@ -1351,11 +1337,10 @@ checkGroupClauses oracle name clauses =
     rows
     query then
     [
-      (
-        WNonexhaustiveClauses,
-        nonExhaustiveClausesMsg oracle name arity rows,
-        groupLoc clauses,
-      ),
+      ExhaustWarning
+        WNonexhaustiveClauses
+        (nonExhaustiveClausesMsg oracle name arity rows)
+        (groupLoc clauses),
     ]
   else
     []
@@ -1469,11 +1454,14 @@ groupArity (c :: _) = listLen (clausePats c)
 
 -- one matrix row per non-falling-through clause (its params wrapped as a tuple)
 totalClauseRows : Oracle -> List (List Pat, Expr) -> List (List Pat)
-totalClauseRows _ [] = []
-totalClauseRows oracle (c :: rest)
-  | clauseGuardsTotal oracle c =
-    [desugarPat oracle (PTuple (clausePats c))] :: totalClauseRows oracle rest
-  | otherwise = totalClauseRows oracle rest
+totalClauseRows oracle clauses =
+  filterMap
+    (c =>
+      if clauseGuardsTotal oracle c then
+        Some [desugarPat oracle (PTuple (clausePats c))]
+      else
+        None)
+    clauses
 
 -- ── group same-name (name, clause) pairs, first-seen order ────────────────
 -- Keeps the group NAME (the constructor-coverage message names the function),
@@ -1489,7 +1477,7 @@ groupByName : List (String, (List Pat, Expr)) ->
   List (String, List (List Pat, Expr))
 groupByName items =
   let buckets = bucketClauses items omEmpty
-  map (n => (n, reverseL (bucketFor n buckets))) (firstSeenNames items omEmpty)
+  map (n => (n, reverseL (bucketFor n buckets))) (dedup (map fst items))
 
 -- A clause group keyed by function name (the bucket map groupByName folds into).
 type ClauseBuckets = OrdMap (List (List Pat, Expr))
@@ -1498,27 +1486,20 @@ type ClauseBuckets = OrdMap (List (List Pat, Expr))
 bucketClauses : List (String, (List Pat, Expr)) ->
   ClauseBuckets ->
   ClauseBuckets
-bucketClauses [] acc = acc
-bucketClauses ((n, c) :: rest) acc =
-  bucketClauses rest (omInsert n (c :: bucketFor n acc) acc)
+bucketClauses clauses buckets =
+  fold (acc (n, c) => omInsert n (c :: bucketFor n acc) acc) buckets clauses
 
 bucketFor : String -> ClauseBuckets -> List (List Pat, Expr)
 bucketFor n acc = match omLookup n acc
   Some cs => cs
   None => []
 
-firstSeenNames : List (String, (List Pat, Expr)) -> OrdMap Unit -> List String
-firstSeenNames [] _ = []
-firstSeenNames ((n, _) :: rest) seen
-  | omHasKey n seen = firstSeenNames rest seen
-  | otherwise = n :: firstSeenNames rest (omInsert n () seen)
-
 -- ── collect where-group (ELetGroup) clause groups from an expr tree ────────
-letGroupWarnings : Oracle -> Expr -> List (DiagCode, String, Option Loc)
+letGroupWarnings : Oracle -> Expr -> List ExhaustWarning
 letGroupWarnings oracle body =
   flatMap (checkLetBind oracle) (collectLetBinds body)
 
-checkLetBind : Oracle -> LetBind -> List (DiagCode, String, Option Loc)
+checkLetBind : Oracle -> LetBind -> List ExhaustWarning
 checkLetBind oracle (LetBind name funclauses site _) =
   map
     (locatedAt (_ => Some site))
@@ -1626,7 +1607,7 @@ checkGuardExhaustivenessWith : (Unit -> Bool) ->
   (String -> Bool) ->
   List Decl ->
   List Decl ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 checkGuardExhaustivenessWith bound rejected oracleDecls checkDecls =
   stageBump "exhaust.guards"
   let decls = checkDecls ++ oracleDecls
@@ -1667,13 +1648,10 @@ declRunName _ = [None]
 -- [warnings] of the group [name].  One whose clauses stand apart is two
 -- definitions, which is resolve's error, so none of them is an unreachable clause
 -- of the other.
-inOneRun : OrdMap Unit ->
-  String ->
-  List (DiagCode, String, Option Loc) ->
-  List (DiagCode, String, Option Loc)
+inOneRun : OrdMap Unit -> String -> List ExhaustWarning -> List ExhaustWarning
 inOneRun split name warnings
   | omHasKey name split =
-    filter ((code, _, _) => code /= WUnreachableClause) warnings
+    filter ((ExhaustWarning code _ _) => code /= WUnreachableClause) warnings
   | otherwise = warnings
 
 -- [oracle] reading a pattern's constructor by the spelling a decl of [decls] gives
@@ -1723,7 +1701,7 @@ keyedByName d = d
 -- A method's group.  Its clauses have no name token of their own to report at.
 checkNamedGroup : Oracle ->
   (String, List (List Pat, Expr)) ->
-  List (DiagCode, String, Option Loc)
+  List ExhaustWarning
 checkNamedGroup oracle (name, clauses) =
   map
     (locatedAt (_ => findMap clauseLoc clauses))
@@ -1743,8 +1721,8 @@ checkGuardExhaustiveness prog =
     warningMessage
     (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) prog prog)
 
-warningMessage : (DiagCode, String, Option Loc) -> String
-warningMessage (_, msg, _) = msg
+warningMessage : ExhaustWarning -> String
+warningMessage (ExhaustWarning _ msg _) = msg
 
 export
 topFunDefClauses : List Decl -> List (String, (List Pat, Expr))
@@ -1776,13 +1754,12 @@ bindingSite name (DLetGroup _ binds) =
 bindingSite _ _ = None
 
 -- [warning], at [site] when nothing in the clause it is about has a span.
-locatedAt : (Unit -> Option Loc) ->
-  (DiagCode, String, Option Loc) ->
-  (DiagCode, String, Option Loc)
-locatedAt site (code, msg, None) = (code, msg, site ())
+locatedAt : (Unit -> Option Loc) -> ExhaustWarning -> ExhaustWarning
+locatedAt site (ExhaustWarning code msg None) =
+  ExhaustWarning code msg (site ())
 locatedAt _ warning = warning
 
-declBodyWarnings : Oracle -> Decl -> List (DiagCode, String, Option Loc)
+declBodyWarnings : Oracle -> Decl -> List ExhaustWarning
 declBodyWarnings oracle (DFunDef _ _ _ body _ _) = letGroupWarnings oracle body
 declBodyWarnings oracle (DLetGroup _ binds) =
   flatMap (checkLetBind oracle) (flatMap collectLetBindInner binds)
@@ -1813,15 +1790,11 @@ ifaceDefaultClauses ((IfaceMethod n _ (Some (MethodDefault clauses)) _) :: rest)
   map (c => (n, funClauseToClause c)) clauses ++ ifaceDefaultClauses rest
 ifaceDefaultClauses (_ :: rest) = ifaceDefaultClauses rest
 
-implMethodBodyWarnings : Oracle ->
-  ImplMethod ->
-  List (DiagCode, String, Option Loc)
+implMethodBodyWarnings : Oracle -> ImplMethod -> List ExhaustWarning
 implMethodBodyWarnings oracle (ImplMethod _ _ body) =
   letGroupWarnings oracle body
 
-ifaceMethodWarnings : Oracle ->
-  IfaceMethod ->
-  List (DiagCode, String, Option Loc)
+ifaceMethodWarnings : Oracle -> IfaceMethod -> List ExhaustWarning
 ifaceMethodWarnings _ (IfaceMethod _ _ None _) = []
 ifaceMethodWarnings oracle (IfaceMethod _ _ (Some (MethodDefault clauses)) _) =
   flatMap (c => letGroupWarnings oracle (snd (funClauseToClause c))) clauses

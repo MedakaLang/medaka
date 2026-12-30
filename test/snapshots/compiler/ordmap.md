@@ -1,5 +1,5 @@
 # META
-source_lines=99
+source_lines=104
 stages=DESUGAR,MARK
 # SOURCE
 -- `OrdMap a` is a transparent alias for `Map String a` (stdlib/map.mdk).
@@ -54,12 +54,10 @@ omFromNames names m
   | otherwise = insertNames names m
 
 insertNames : List String -> OrdMap Unit -> OrdMap Unit
-insertNames [] m = m
-insertNames (x :: rest) m = insertNames rest (omInsert x () m)
+insertNames names m = fold (acc x => omInsert x () acc) m names
 
 unitPairs : List String -> List (String, Unit)
-unitPairs [] = []
-unitPairs (x :: rest) = (x, ()) :: unitPairs rest
+unitPairs names = map (x => (x, ())) names
 
 -- `fromList` sorts the whole list once and builds the tree from the sorted
 -- pairs, which allocates one node per key where an insert copies a path, and
@@ -86,8 +84,7 @@ omFromPairs pairs m
   | otherwise = insertPairs pairs m
 
 insertPairs : List (String, a) -> OrdMap a -> OrdMap a
-insertPairs [] m = m
-insertPairs ((k, v) :: rest) m = insertPairs rest (omInsert k v m)
+insertPairs pairs m = fold (acc (k, v) => omInsert k v acc) m pairs
 
 -- The entries of [m] whose key is in [ids].
 export
@@ -97,10 +94,18 @@ omRestrict ids m = omFromPairs (restrictedPairs ids m) omEmpty
 -- The entries of [m] for [ks], in the order of [ks], skipping a key it lacks.
 export
 restrictedPairs : List String -> OrdMap a -> List (String, a)
-restrictedPairs [] _ = []
-restrictedPairs (k :: ks) m = match omLookup k m
-  Some v => (k, v) :: restrictedPairs ks m
-  None => restrictedPairs ks m
+restrictedPairs ks m = filterMap (k => map (v => (k, v)) (omLookup k m)) ks
+
+-- Whether no name of [names] is in [seen] or repeats among them.
+export
+omDistinct : List String -> OrdMap Unit -> Bool
+omDistinct [] _ = True
+omDistinct (n :: ns) seen =
+  not (omHasKey n seen) && omDistinct ns (omInsert n () seen)
+
+export
+omDeleteAll : List String -> OrdMap a -> OrdMap a
+omDeleteAll names m = fold (acc n => omDelete n acc) m names
 # DESUGAR
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "has" false) (mem "insert" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false) (mem "fromList" false) (mem "union" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -122,11 +127,9 @@ restrictedPairs (k :: ks) m = match omLookup k m
 (DTypeSig true "omFromNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "omFromNames" ((PVar "names") (PVar "m")) (EIf (EApp (EVar "worthSorting") (EVar "names")) (EApp (EApp (EVar "union") (EApp (EVar "fromList") (EApp (EVar "unitPairs") (EVar "names")))) (EVar "m")) (EIf (EVar "otherwise") (EApp (EApp (EVar "insertNames") (EVar "names")) (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "insertNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "insertNames" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "insertNames" ((PCons (PVar "x") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "insertNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "m"))))
+(DFunDef false "insertNames" ((PVar "names") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "acc")))) (EVar "m")) (EVar "names")))
 (DTypeSig false "unitPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "unitPairs" ((PList)) (EListLit))
-(DFunDef false "unitPairs" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (ELit LUnit)) (EApp (EVar "unitPairs") (EVar "rest"))))
+(DFunDef false "unitPairs" ((PVar "names")) (EApp (EApp (EVar "map") (ELam ((PVar "x")) (ETuple (EVar "x") (ELit LUnit)))) (EVar "names")))
 (DTypeSig false "worthSorting" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "worthSorting" ((PCons PWild (PCons PWild (PCons PWild (PCons PWild (PCons PWild PWild)))))) (EVar "True"))
 (DFunDef false "worthSorting" (PWild) (EVar "False"))
@@ -135,13 +138,16 @@ restrictedPairs (k :: ks) m = match omLookup k m
 (DTypeSig true "omFromPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "omFromPairs" ((PVar "pairs") (PVar "m")) (EIf (EApp (EVar "worthSorting") (EVar "pairs")) (EApp (EApp (EVar "union") (EApp (EVar "fromList") (EVar "pairs"))) (EVar "m")) (EIf (EVar "otherwise") (EApp (EApp (EVar "insertPairs") (EVar "pairs")) (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "insertPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
-(DFunDef false "insertPairs" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "insertPairs" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "insertPairs") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))))
+(DFunDef false "insertPairs" ((PVar "pairs") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "acc")))) (EVar "m")) (EVar "pairs")))
 (DTypeSig true "omRestrict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "omRestrict" ((PVar "ids") (PVar "m")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "restrictedPairs") (EVar "ids")) (EVar "m"))) (EVar "omEmpty")))
 (DTypeSig true "restrictedPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "restrictedPairs" ((PList) PWild) (EListLit))
-(DFunDef false "restrictedPairs" ((PCons (PVar "k") (PVar "ks")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))))
+(DFunDef false "restrictedPairs" ((PVar "ks") (PVar "m")) (EApp (EApp (EVar "filterMap") (ELam ((PVar "k")) (EApp (EApp (EVar "map") (ELam ((PVar "v")) (ETuple (EVar "k") (EVar "v")))) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "ks")))
+(DTypeSig true "omDistinct" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "omDistinct" ((PList) PWild) (EVar "True"))
+(DFunDef false "omDistinct" ((PCons (PVar "n") (PVar "ns")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen"))) (EApp (EApp (EVar "omDistinct") (EVar "ns")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))
+(DTypeSig true "omDeleteAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
+(DFunDef false "omDeleteAll" ((PVar "names") (PVar "m")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EVar "omDelete") (EVar "n")) (EVar "acc")))) (EVar "m")) (EVar "names")))
 # MARK
 (DUse false (UseGroup ("map") ((mem "Map" false) (mem "get" false) (mem "has" false) (mem "insert" false) (mem "size" false) (mem "delete" false) (mem "keys" false) (mem "mapWithKey" false) (mem "fromList" false) (mem "union" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -163,11 +169,9 @@ restrictedPairs (k :: ks) m = match omLookup k m
 (DTypeSig true "omFromNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "omFromNames" ((PVar "names") (PVar "m")) (EIf (EApp (EVar "worthSorting") (EVar "names")) (EApp (EApp (EVar "union") (EApp (EVar "fromList") (EApp (EVar "unitPairs") (EVar "names")))) (EVar "m")) (EIf (EVar "otherwise") (EApp (EApp (EVar "insertNames") (EVar "names")) (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "insertNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "insertNames" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "insertNames" ((PCons (PVar "x") (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "insertNames") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "m"))))
+(DFunDef false "insertNames" ((PVar "names") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "acc")))) (EVar "m")) (EVar "names")))
 (DTypeSig false "unitPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Unit")))))
-(DFunDef false "unitPairs" ((PList)) (EListLit))
-(DFunDef false "unitPairs" ((PCons (PVar "x") (PVar "rest"))) (EBinOp "::" (ETuple (EVar "x") (ELit LUnit)) (EApp (EVar "unitPairs") (EVar "rest"))))
+(DFunDef false "unitPairs" ((PVar "names")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "x")) (ETuple (EVar "x") (ELit LUnit)))) (EVar "names")))
 (DTypeSig false "worthSorting" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Bool")))
 (DFunDef false "worthSorting" ((PCons PWild (PCons PWild (PCons PWild (PCons PWild (PCons PWild PWild)))))) (EVar "True"))
 (DFunDef false "worthSorting" (PWild) (EVar "False"))
@@ -176,10 +180,13 @@ restrictedPairs (k :: ks) m = match omLookup k m
 (DTypeSig true "omFromPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "omFromPairs" ((PVar "pairs") (PVar "m")) (EIf (EApp (EVar "worthSorting") (EVar "pairs")) (EApp (EApp (EVar "union") (EApp (EVar "fromList") (EVar "pairs"))) (EVar "m")) (EIf (EVar "otherwise") (EApp (EApp (EVar "insertPairs") (EVar "pairs")) (EVar "m")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "insertPairs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
-(DFunDef false "insertPairs" ((PList) (PVar "m")) (EVar "m"))
-(DFunDef false "insertPairs" ((PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest")) (PVar "m")) (EApp (EApp (EVar "insertPairs") (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "m"))))
+(DFunDef false "insertPairs" ((PVar "pairs") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PTuple (PVar "k") (PVar "v"))) (EApp (EApp (EApp (EVar "omInsert") (EVar "k")) (EVar "v")) (EVar "acc")))) (EVar "m")) (EVar "pairs")))
 (DTypeSig true "omRestrict" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
 (DFunDef false "omRestrict" ((PVar "ids") (PVar "m")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "restrictedPairs") (EVar "ids")) (EVar "m"))) (EVar "omEmpty")))
 (DTypeSig true "restrictedPairs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyVar "a"))))))
-(DFunDef false "restrictedPairs" ((PList) PWild) (EListLit))
-(DFunDef false "restrictedPairs" ((PCons (PVar "k") (PVar "ks")) (PVar "m")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m")) (arm (PCon "Some" (PVar "v")) () (EBinOp "::" (ETuple (EVar "k") (EVar "v")) (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))) (arm (PCon "None") () (EApp (EApp (EVar "restrictedPairs") (EVar "ks")) (EVar "m")))))
+(DFunDef false "restrictedPairs" ((PVar "ks") (PVar "m")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "k")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "v")) (ETuple (EVar "k") (EVar "v")))) (EApp (EApp (EVar "omLookup") (EVar "k")) (EVar "m"))))) (EVar "ks")))
+(DTypeSig true "omDistinct" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyCon "Bool"))))
+(DFunDef false "omDistinct" ((PList) PWild) (EVar "True"))
+(DFunDef false "omDistinct" ((PCons (PVar "n") (PVar "ns")) (PVar "seen")) (EBinOp "&&" (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EVar "n")) (EVar "seen"))) (EApp (EApp (EVar "omDistinct") (EVar "ns")) (EApp (EApp (EApp (EVar "omInsert") (EVar "n")) (ELit LUnit)) (EVar "seen")))))
+(DTypeSig true "omDeleteAll" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyVar "a")) (TyApp (TyCon "OrdMap") (TyVar "a")))))
+(DFunDef false "omDeleteAll" ((PVar "names") (PVar "m")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "n")) (EApp (EApp (EVar "omDelete") (EVar "n")) (EVar "acc")))) (EVar "m")) (EVar "names")))

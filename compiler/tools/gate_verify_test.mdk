@@ -1,6 +1,7 @@
 -- The violation classes of `medaka gate verify` over registries written here, and what
 -- `medaka gate list` prints of one.
 
+import list.{lookup}
 import tools.gate_verify.{
   duplicateBaselineKeyViolations, invalidPrepareViolations, verifyClasses
 }
@@ -162,11 +163,7 @@ test "verifyClasses reports the baselineKey class through the real entry point" 
       Ok classes =>
         expectEqual
           (Some [collisionMsg "a_native, a_shell"])
-          (lookupClass "duplicate baselineKeys" classes)
-
-lookupClass : String -> List (String, List String) -> Option (List String)
-lookupClass _ [] = None
-lookupClass t ((n, vs) :: rest) = if n == t then Some vs else lookupClass t rest
+          (lookup "duplicate baselineKeys" classes)
 
 noAnchorMsg : String -> String
 noAnchorMsg names =
@@ -290,8 +287,8 @@ readerClasses rows dir = do
   gates <- parseRegistry (joinNl rows)
   classes <- verifyClasses dir gates []
   Ok
-    (optionOr [] (lookupClass "gate inputs its row does not name" classes)
-      ++ optionOr [] (lookupClass "probes its row names no module of" classes))
+    (optionOr [] (lookup "gate inputs its row does not name" classes)
+      ++ optionOr [] (lookup "probes its row names no module of" classes))
 
 leftOut : String -> String -> String
 leftOut gate file =

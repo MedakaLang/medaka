@@ -35,16 +35,16 @@ import types.interface_sexp.{
   cDeclaredPrefixSExp, builtinClassesSExp, spellingPopSExp, spellingPopOfSExp,
   atomSExp, PreludeInterfaceFile(..), InterfaceSection(..),
   interfaceFormatVersion, cacheOfSections, encodeInterface, decodeInterface,
-  readInterface, readInterfaceGated, renderFault, monoNode, schemeNode,
-  paramNode, originNode, rooted, decMono, decScheme, decRow, decParam,
-  decOrigin, decClasses, Reader, atomUnder, effLabelUnder, monoUnder,
-  effRowUnder, authorityUnder, vecOblUnder, pubSchemeUnder, ifaceRefUnder,
-  bindingUnder, variantUnder, tabKeyUnder, dataVisUnder, recordInfoUnder,
-  predicateSlotUnder, methodPredicateSlotUnder, cDeclaredPrefixUnder,
-  FixedRoot(..), atomRoot, effLabelRoot, authorityRoot, vecOblRoot,
-  pubSchemeRoot, ifaceRefRoot, bindingRoot, decSurface, variantRoot, tabKeyRoot,
-  dataVisRoot, recordInfoRoot, predicateSlotRoot, methodPredicateSlotRoot,
-  cDeclaredPrefixRoot, decInvocationView
+  readInterface, readInterfaceGated, renderFault, schemeNode, paramNode,
+  originNode, rooted, decMono, decScheme, decRow, decParam, decOrigin,
+  decClasses, Reader, atomUnder, effLabelUnder, monoUnder, effRowUnder,
+  authorityUnder, vecOblUnder, pubSchemeUnder, ifaceRefUnder, bindingUnder,
+  variantUnder, tabKeyUnder, dataVisUnder, recordInfoUnder, predicateSlotUnder,
+  methodPredicateSlotUnder, cDeclaredPrefixUnder, FixedRoot(..), atomRoot,
+  effLabelRoot, authorityRoot, vecOblRoot, pubSchemeRoot, ifaceRefRoot,
+  bindingRoot, decSurface, variantRoot, tabKeyRoot, dataVisRoot, recordInfoRoot,
+  predicateSlotRoot, methodPredicateSlotRoot, cDeclaredPrefixRoot,
+  decInvocationView, monoSExp
 }
 import types.interface_frame.{sha256Hex, InterfaceFault}
 import types.prelude_interface.{
@@ -52,7 +52,7 @@ import types.prelude_interface.{
 }
 import types.publish.{
   PubScheme(..), TcReport(..), LiveCell(..), VarKind(..), ppPubScheme,
-  liveCells, emptyZonk, zonkMono, zonkScheme
+  liveCells, emptyZonk, zonkScheme
 }
 import types.registry.{
   SpellingPop, spRows, spFloor, spCollided, spInsert, spEmpty
@@ -127,9 +127,6 @@ cDeclaredPrefixOfSExp = readFixed cDeclaredPrefixRoot
 
 invocationViewOfSExp : SExp -> Result SexpError PublishedInvocationView
 invocationViewOfSExp = decInvocationView "invocation-view"
-
-monoSExp : Mono -> SExp
-monoSExp m = monoNode (snd (zonkMono emptyZonk m))
 
 schemeSExp : Scheme -> SExp
 schemeSExp s = schemeNode (snd (zonkScheme emptyZonk s))

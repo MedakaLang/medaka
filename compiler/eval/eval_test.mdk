@@ -43,7 +43,7 @@ import eval.eval.{
   recordCreateValue,
 }
 import eval.file_place.{heldElement, Held(..)}
-import list.{lookup}
+import list.{lookup, lookup}
 import string.{repeat}
 import ir.core_ir_eval.{cevalModulesOutputFacts}
 import frontend.parser.{parse}
@@ -87,12 +87,6 @@ implDecl iface origin count = DImpl {
   implSource = WrittenImpl None,
 }
 
-lookupCount : (String, String) -> List ((String, String), Int) -> Option Int
-lookupCount _ [] = None
-lookupCount wanted ((key, count) :: rest)
-  | wanted == key = Some count
-  | otherwise = lookupCount wanted rest
-
 test "method requires counts are keyed by the canonical route word only" =
   let numOrigin = OriginModule "core"
   let forgeOrigin = OriginModule "fixture"
@@ -106,10 +100,10 @@ test "method requires counts are keyed by the canonical route word only" =
     [
       -- A dictionary word names one instance row, so the type's bare word
       -- answers nothing: two interfaces' rows at one head stay apart.
-      expectEqual None (lookupCount ("fromInt", "fixture.Box") counts),
-      expectEqual (Some 1) (lookupCount ("fromInt", numKey) counts),
-      expectEqual (Some 2) (lookupCount ("fromInt", forgeKey) counts),
-      expectEqual None (lookupCount ("missing", numKey) counts),
+      expectEqual None (lookup ("fromInt", "fixture.Box") counts),
+      expectEqual (Some 1) (lookup ("fromInt", numKey) counts),
+      expectEqual (Some 2) (lookup ("fromInt", forgeKey) counts),
+      expectEqual None (lookup ("missing", numKey) counts),
     ]
 
 -- The REPL printer parenthesizes nested payloads the way `Debug`/`Display`

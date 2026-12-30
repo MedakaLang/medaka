@@ -4,7 +4,7 @@
 
 import frontend.ast.{isTaggedFixedHead}
 import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omKeys}
-import support.util.{reverseL, joinNl, dedup}
+import support.util.{reverseL, joinNl, dedup, filterList}
 import types.runtime_types.{RuntimeType(..)}
 
 -- map a scalar type-head NAME (a CBinPrim's stamped tag) to a definite scalar
@@ -197,9 +197,7 @@ isLTUnknown _ = False
 -- drop free names that resolve to top-level globals (known fns / ctors).
 export
 keepInEnv : OrdMap (String, LTy) -> List String -> List String
-keepInEnv _ [] = []
-keepInEnv env (k :: rest) =
-  if envHasKey env k then k :: keepInEnv env rest else keepInEnv env rest
+keepInEnv env ks = filterList (envHasKey env) ks
 
 envHasKey : OrdMap (String, LTy) -> String -> Bool
 envHasKey env k = omHasKey k env

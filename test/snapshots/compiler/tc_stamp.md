@@ -1,5 +1,5 @@
 # META
-source_lines=868
+source_lines=865
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_stamp: the graph-end stamp queue: enqueue a module's stamping context, drain it after the
@@ -136,10 +136,7 @@ resolveSites sx rpNames ((PendingEntry name tagRef resultMono encl kind loc scop
 -- overwrite a route another pass already set (a comparison op has a different
 -- node/ref; an arithmetic route starts RNone).
 resolveArithSites : List (Ref Route, Mono) -> Unit
-resolveArithSites [] = ()
-resolveArithSites ((dref, m) :: rest) =
-  resolveArithSite dref m
-  resolveArithSites rest
+resolveArithSites sites = each ((dref, m) => resolveArithSite dref m) sites
 
 -- EBinOp and EUnOp share ONE dict-route resolution family
 -- (resolveOpSites/resolveOpSite/stampOpRouteVal), selected by an `isBinop`
@@ -184,15 +181,15 @@ resolveOpSites sx isBinop ((PendingEntry method tagRef operandMono encl kind loc
 --     RNone (route never filled, e.g. unreachable position) falls to Int below.
 -- Reads numlitRefs (populated by inferNumLit during THIS run/module's inference).
 setNumlitFloatsGo : List (Mono, Ref (Option Float), Int, Ref Route) -> Unit
-setNumlitFloatsGo [] = ()
-setNumlitFloatsGo ((var, fref, n, dref) :: rest) =
-  match normalize var
-    TCon "Float" _ =>
-      fref := Some (intToFloat n)
-      dref := RNone
-    TCon "Int" _ => dref := RNone
-    _ => ()
-  setNumlitFloatsGo rest
+setNumlitFloatsGo literals =
+  each
+    ((var, fref, n, dref) => match normalize var
+      TCon "Float" _ =>
+        fref := Some (intToFloat n)
+        dref := RNone
+      TCon "Int" _ => dref := RNone
+      _ => ())
+    literals
 
 -- The verdict on the goals boundaries held for live roots, at the drain: every module has
 -- closed, so nothing is left to ground them, and each is judged as its boundary would have
@@ -905,14 +902,12 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
 (DTypeSig false "resolveArithSites" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))) (TyCon "Unit")))
-(DFunDef false "resolveArithSites" ((PList)) (ELit LUnit))
-(DFunDef false "resolveArithSites" ((PCons (PTuple (PVar "dref") (PVar "m")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m"))) (DoExpr (EApp (EVar "resolveArithSites") (EVar "rest")))))
+(DFunDef false "resolveArithSites" ((PVar "sites")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "dref") (PVar "m"))) (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m")))) (EVar "sites")))
 (DTypeSig false "resolveOpSites" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveOpSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveOpSites" ((PVar "sx") (PVar "isBinop") (PCons (PCon "PendingEntry" (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKOp") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveOpSite") (EVar "sx")) (EVar "isBinop")) (EVar "method")) (EVar "tagRef")) (EVar "operandMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKPredicateOp" (PVar "predicate")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolvePredicateOpSite") (EVar "sx")) (EVar "isBinop")) (EVar "method")) (EVar "tagRef")) (EVar "operandMono")) (EVar "predicate")) (EVar "encl")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "isBinop")) (EVar "rest")))))
 (DTypeSig false "setNumlitFloatsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "Unit")))
-(DFunDef false "setNumlitFloatsGo" ((PList)) (ELit LUnit))
-(DFunDef false "setNumlitFloatsGo" ((PCons (PTuple (PVar "var") (PVar "fref") (PVar "n") (PVar "dref")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "var")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fref")) (EApp (EVar "Some") (EApp (EVar "intToFloat") (EVar "n"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))))) (arm (PCon "TCon" (PLit (LString "Int")) PWild) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "setNumlitFloatsGo") (EVar "rest")))))
+(DFunDef false "setNumlitFloatsGo" ((PVar "literals")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "var") (PVar "fref") (PVar "n") (PVar "dref"))) (EMatch (EApp (EVar "normalize") (EVar "var")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fref")) (EApp (EVar "Some") (EApp (EVar "intToFloat") (EVar "n"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))))) (arm (PCon "TCon" (PLit (LString "Int")) PWild) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))) (arm PWild () (ELit LUnit))))) (EVar "literals")))
 (DTypeSig false "judgeLiveGoals" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyApp (TyCon "List") (TyCon "DrainFinding")))))
 (DFunDef false "judgeLiveGoals" ((PVar "saved") (PVar "ctxs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun")) (DoLet false false (PVar "goals") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "g") "liveGoals") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "liveGoals")) (EListLit))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "goals")) (EListLit) (EBlock (DoLet false false (PVar "byModule") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "map") (ELam ((PVar "c")) (ETuple (EFieldAccess (EVar "c") "scModule") (EVar "c")))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "reverseL") (EApp (EVar "fst") (EApp (EApp (EApp (EVar "fold") (EApp (EApp (EVar "judgeLiveGoal") (EVar "saved")) (EVar "byModule"))) (ETuple (EListLit) (EVar "omEmpty"))) (EVar "goals"))))))))))
 (DTypeSig false "judgeLiveGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "StampCtx")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "LiveGoal") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))
@@ -1082,14 +1077,12 @@ evValueOf (EvRoutes rs) = EvMany !rs
 (DFunDef false "resolveSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveSites" ((PVar "sx") (PVar "rpNames") (PCons (PCon "PendingEntry" (PVar "name") (PVar "tagRef") (PVar "resultMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKReturn" (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKAdmittedReturn" (PVar "ifaceRef") (PVar "implRef") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveAdmittedSite") (EVar "sx")) (EVar "name")) (EVar "ifaceRef")) (EVar "tagRef")) (EVar "implRef")) (EVar "fullMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKExactReturn" (PVar "implRef") (PVar "request")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveExactReturnSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "implRef")) (EVar "resultMono")) (EVar "request")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm (PCon "SKNumReturn" (PVar "predicate") (PVar "fullMono")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveNumLitSite") (EVar "sx")) (EVar "rpNames")) (EVar "name")) (EVar "tagRef")) (EVar "resultMono")) (EVar "fullMono")) (EVar "predicate")) (EVar "encl")) (EVar "loc")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveSites") (EVar "sx")) (EVar "rpNames")) (EVar "rest")))))
 (DTypeSig false "resolveArithSites" (TyFun (TyApp (TyCon "List") (TyTuple (TyApp (TyCon "Ref") (TyCon "Route")) (TyCon "Mono"))) (TyCon "Unit")))
-(DFunDef false "resolveArithSites" ((PList)) (ELit LUnit))
-(DFunDef false "resolveArithSites" ((PCons (PTuple (PVar "dref") (PVar "m")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m"))) (DoExpr (EApp (EVar "resolveArithSites") (EVar "rest")))))
+(DFunDef false "resolveArithSites" ((PVar "sites")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "dref") (PVar "m"))) (EApp (EApp (EVar "resolveArithSite") (EVar "dref")) (EVar "m")))) (EVar "sites")))
 (DTypeSig false "resolveOpSites" (TyFun (TyCon "SiteCtx") (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyCon "PendingEntry")) (TyCon "Unit")))))
 (DFunDef false "resolveOpSites" ((PVar "_sx") PWild (PList)) (ELit LUnit))
 (DFunDef false "resolveOpSites" ((PVar "sx") (PVar "isBinop") (PCons (PCon "PendingEntry" (PVar "method") (PVar "tagRef") (PVar "operandMono") (PVar "encl") (PVar "kind") (PVar "loc") (PVar "scope") PWild) (PVar "rest"))) (EBlock (DoLet false false (PVar "sx") (ERecordUpdate (EVar "sx") ((fa "sxSite" (EVar "loc"))))) (DoExpr (EMatch (EVar "kind") (arm (PCon "SKOp") () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolveOpSite") (EVar "sx")) (EVar "isBinop")) (EVar "method")) (EVar "tagRef")) (EVar "operandMono")) (EVar "encl")) (EVar "scope"))) (arm (PCon "SKPredicateOp" (PVar "predicate")) () (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "resolvePredicateOpSite") (EVar "sx")) (EVar "isBinop")) (EVar "method")) (EVar "tagRef")) (EVar "operandMono")) (EVar "predicate")) (EVar "encl")) (EVar "scope"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EApp (EApp (EVar "resolveOpSites") (EVar "sx")) (EVar "isBinop")) (EVar "rest")))))
 (DTypeSig false "setNumlitFloatsGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Mono") (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyCon "Float"))) (TyCon "Int") (TyApp (TyCon "Ref") (TyCon "Route")))) (TyCon "Unit")))
-(DFunDef false "setNumlitFloatsGo" ((PList)) (ELit LUnit))
-(DFunDef false "setNumlitFloatsGo" ((PCons (PTuple (PVar "var") (PVar "fref") (PVar "n") (PVar "dref")) (PVar "rest"))) (EBlock (DoExpr (EMatch (EApp (EVar "normalize") (EVar "var")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fref")) (EApp (EVar "Some") (EApp (EVar "intToFloat") (EVar "n"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))))) (arm (PCon "TCon" (PLit (LString "Int")) PWild) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))) (arm PWild () (ELit LUnit)))) (DoExpr (EApp (EVar "setNumlitFloatsGo") (EVar "rest")))))
+(DFunDef false "setNumlitFloatsGo" ((PVar "literals")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "var") (PVar "fref") (PVar "n") (PVar "dref"))) (EMatch (EApp (EVar "normalize") (EVar "var")) (arm (PCon "TCon" (PLit (LString "Float")) PWild) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "fref")) (EApp (EVar "Some") (EApp (EVar "intToFloat") (EVar "n"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))))) (arm (PCon "TCon" (PLit (LString "Int")) PWild) () (EApp (EApp (EVar "$setRef") (EVar "dref")) (EVar "RNone"))) (arm PWild () (ELit LUnit))))) (EVar "literals")))
 (DTypeSig false "judgeLiveGoals" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "StampCtx")) (TyApp (TyCon "List") (TyCon "DrainFinding")))))
 (DFunDef false "judgeLiveGoals" ((PVar "saved") (PVar "ctxs")) (EBlock (DoLet false false (PVar "g") (EFieldAccess (EFieldAccess (EVar "saved") "mcGraph") "graphRun")) (DoLet false false (PVar "goals") (EApp (EVar "reverseL") (EFieldAccess (EFieldAccess (EVar "g") "liveGoals") "value"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "g") "liveGoals")) (EListLit))) (DoExpr (EIf (EApp (EVar "isEmptyL") (EVar "goals")) (EListLit) (EBlock (DoLet false false (PVar "byModule") (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "map") (ELam ((PVar "c")) (ETuple (EFieldAccess (EVar "c") "scModule") (EVar "c")))) (EVar "ctxs"))) (EVar "omEmpty"))) (DoExpr (EApp (EVar "reverseL") (EApp (EVar "fst") (EApp (EApp (EApp (EMethodRef "fold") (EApp (EApp (EVar "judgeLiveGoal") (EVar "saved")) (EVar "byModule"))) (ETuple (EListLit) (EVar "omEmpty"))) (EVar "goals"))))))))))
 (DTypeSig false "judgeLiveGoal" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "OrdMap") (TyCon "StampCtx")) (TyFun (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))) (TyFun (TyCon "LiveGoal") (TyTuple (TyApp (TyCon "List") (TyCon "DrainFinding")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))))

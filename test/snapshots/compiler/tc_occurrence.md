@@ -1,5 +1,5 @@
 # META
-source_lines=2008
+source_lines=2004
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_occurrence: method and literal occurrence inference, operator dispatch-site recording,
@@ -62,6 +62,7 @@ import types.tc_types.{
   RecDictApp(..),
   TcEnv,
   ValueScheme,
+  MethodEntry(..),
 }
 import types.tc_mono.{
   locSpanKey,
@@ -139,7 +140,7 @@ import frontend.ast.{
 import types.effect_authority.{Authority}
 import types.effect_rows.{Effvar}
 import types.solver_contract.{ClassPredicate(..)}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), lookupAssocI}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..)}
 import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
@@ -152,8 +153,9 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
+  anyList,
 }
-import list.{get, zip}
+import list.{get, zip, zipWith, lookup}
 import support.char.{isUpper}
 import map as IdMap
 import types.scopes as Scopes
@@ -942,14 +944,11 @@ methodSlotSubst ids positions subst =
     None
 
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)
-zipMethodSlotSubst [] _ _ = []
-zipMethodSlotSubst _ [] _ = []
-zipMethodSlotSubst (id :: ids) (pos :: positions) vals =
-  (id, nthMethodMono pos vals) :: zipMethodSlotSubst ids positions vals
+zipMethodSlotSubst ids positions vals =
+  zipWith (id pos => (id, nthMethodMono pos vals)) ids positions
 
 allInRange : List Int -> Int -> Bool
-allInRange [] _ = True
-allInRange (p :: rest) n = p >= 0 && p < n && allInRange rest n
+allInRange positions n = allList (p => p >= 0 && p < n) positions
 
 nthMethodMono : Int -> List Mono -> Mono
 nthMethodMono _ [] = tconUnresolved "__missing_method_slot__"
@@ -1259,17 +1258,14 @@ pinUnboundIds mctx ids subst =
   subst
     ++ map
       (id => (id, freshVar mctx ()))
-      (filterList (id => isNone (lookupAssocI id subst)) ids)
+      (filterList (id => isNone (lookup id subst)) ids)
 
 -- True iff at least one of [ids] (the callee's registered constraint tyvar ids) is
 -- a key of the instantiation subst — i.e. instantiateTracked actually quantified it,
 -- so this is a normal generalized call.  False ⇒ the callee is a monomorphic
 -- placeholder (self/mutual recursion); subst can't carry its constraint occurrence.
 anyIdPinned : List Int -> List (Int, Mono) -> Bool
-anyIdPinned [] _ = False
-anyIdPinned (id :: rest) subst = match lookupAssocI id subst
-  Some _ => True
-  None => anyIdPinned rest subst
+anyIdPinned ids subst = anyList (id => isSome (lookup id subst)) ids
 
 -- pair each iface with its slot-parallel instantiated constraint mono, pushing onto
 -- pendingCallObligations.  Length-zips defensively (an iface list shorter than the
@@ -1718,7 +1714,7 @@ recordImplObligation mctx x mono subst omitted
     mono
   | otherwise = match methodEntryHere mctx x
     None => mono
-    Some (iface, typarams, mty, _) =>
+    Some (MethodEntry { meIface = iface, meTyparams = typarams, meType = mty }) =>
       -- The goal carries [iface]'s identity, not only its name: the class a method
       -- occurrence demands is the interface that declares the method it resolved to
       -- (DICT section 8 I4).  Two modules may each declare a `Same`, and a goal posed
@@ -2004,7 +2000,7 @@ methodOmittedVars mctx name = match (
   argDispatchOf mctx name,
   methodEntryHere mctx name,
 )
-  (Some _, Some (_, typarams, mty, _)) => omittedParamVars mctx typarams mty
+  (Some _, Some entry) => omittedParamVars mctx entry.meTyparams entry.meType
   _ => []
 
 export
@@ -2016,7 +2012,7 @@ evIdModule (EvId m _) = m
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false) (mem "MethodEntry" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
@@ -2032,12 +2028,12 @@ evIdModule (EvId m _) = m
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "anyList" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false) (mem "zipWith" false) (mem "lookup" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -2181,12 +2177,9 @@ evIdModule (EvId m _) = m
 (DTypeSig false "methodSlotSubst" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))
 (DFunDef false "methodSlotSubst" ((PVar "ids") (PVar "positions") (PVar "subst")) (EBlock (DoLet false false (PVar "vals") (EApp (EApp (EVar "map") (EVar "snd")) (EVar "subst"))) (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "subst"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "positions"))) (EApp (EApp (EVar "allInRange") (EVar "positions")) (EVar "n"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "zipMethodSlotSubst") (EVar "ids")) (EVar "positions")) (EVar "vals"))) (EVar "None")))))
 (DTypeSig false "zipMethodSlotSubst" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
-(DFunDef false "zipMethodSlotSubst" ((PList) PWild PWild) (EListLit))
-(DFunDef false "zipMethodSlotSubst" (PWild (PList) PWild) (EListLit))
-(DFunDef false "zipMethodSlotSubst" ((PCons (PVar "id") (PVar "ids")) (PCons (PVar "pos") (PVar "positions")) (PVar "vals")) (EBinOp "::" (ETuple (EVar "id") (EApp (EApp (EVar "nthMethodMono") (EVar "pos")) (EVar "vals"))) (EApp (EApp (EApp (EVar "zipMethodSlotSubst") (EVar "ids")) (EVar "positions")) (EVar "vals"))))
+(DFunDef false "zipMethodSlotSubst" ((PVar "ids") (PVar "positions") (PVar "vals")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "id") (PVar "pos")) (ETuple (EVar "id") (EApp (EApp (EVar "nthMethodMono") (EVar "pos")) (EVar "vals"))))) (EVar "ids")) (EVar "positions")))
 (DTypeSig false "allInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "allInRange" ((PList) PWild) (EVar "True"))
-(DFunDef false "allInRange" ((PCons (PVar "p") (PVar "rest")) (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "p") (ELit (LInt 0))) (EBinOp "<" (EVar "p") (EVar "n"))) (EApp (EApp (EVar "allInRange") (EVar "rest")) (EVar "n"))))
+(DFunDef false "allInRange" ((PVar "positions") (PVar "n")) (EApp (EApp (EVar "allList") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp ">=" (EVar "p") (ELit (LInt 0))) (EBinOp "<" (EVar "p") (EVar "n"))))) (EVar "positions")))
 (DTypeSig false "nthMethodMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "nthMethodMono" (PWild (PList)) (EApp (EVar "tconUnresolved") (ELit (LString "__missing_method_slot__"))))
 (DFunDef false "nthMethodMono" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EVar "x"))
@@ -2210,10 +2203,9 @@ evIdModule (EvId m _) = m
 (DTypeSig false "calleeIsGeneralized" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CSlot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Bool"))))))
 (DFunDef false "calleeIsGeneralized" ((PVar "mctx") (PVar "name") (PVar "q") (PVar "subst")) (EIf (EApp (EVar "isSome") (EVar "q")) (EVar "True") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "subst")) (EApp (EVar "isEmptyL") (EApp (EVar "tyVarNames") (EVar "ty"))))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pinUnboundIds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
-(DFunDef false "pinUnboundIds" ((PVar "mctx") (PVar "ids") (PVar "subst")) (EBinOp "++" (EVar "subst") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "id")) (EApp (EVar "isNone") (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst"))))) (EVar "ids")))))
+(DFunDef false "pinUnboundIds" ((PVar "mctx") (PVar "ids") (PVar "subst")) (EBinOp "++" (EVar "subst") (EApp (EApp (EVar "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "id")) (EApp (EVar "isNone") (EApp (EApp (EVar "lookup") (EVar "id")) (EVar "subst"))))) (EVar "ids")))))
 (DTypeSig false "anyIdPinned" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Bool"))))
-(DFunDef false "anyIdPinned" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyIdPinned" ((PCons (PVar "id") (PVar "rest")) (PVar "subst")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "anyIdPinned") (EVar "rest")) (EVar "subst")))))
+(DFunDef false "anyIdPinned" ((PVar "ids") (PVar "subst")) (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookup") (EVar "id")) (EVar "subst"))))) (EVar "ids")))
 (DTypeSig false "recordCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Unit"))))))
 (DFunDef false "recordCallObligations" ((PVar "_mctx") (PList) PWild PWild) (ELit LUnit))
 (DFunDef false "recordCallObligations" ((PVar "_mctx") PWild (PList) PWild) (ELit LUnit))
@@ -2251,7 +2243,7 @@ evIdModule (EvId m _) = m
 (DFunDef false "instantiateVarTrackedDeclared" ((PVar "env") (PVar "x") (PVar "id") (PVar "s") (PCon "None")) (EApp (EApp (EApp (EApp (EVar "instantiateLegacyVarTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "id")) (EVar "s")))
 (DFunDef false "instantiateVarTrackedDeclared" ((PVar "env") (PVar "x") PWild (PVar "s") (PCon "Some" (PVar "declared"))) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EApp (EApp (EVar "declaredRowsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EVar "declared"))) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))) (DoExpr (EVar "inst"))))
 (DTypeSig false "recordImplObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Mono")))))))
-(DFunDef false "recordImplObligation" ((PVar "mctx") (PVar "x") (PVar "mono") (PVar "subst") (PVar "omitted")) (EIf (EApp (EApp (EVar "standaloneValueHere") (EVar "mctx")) (EVar "x")) (EVar "mono") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "x"))) (ELit (LInt 2))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAdmittedOccObl") (EVar "mctx")) (EVar "x")) (EVar "mono"))) (DoExpr (EVar "mono"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "x")) (arm (PCon "None") () (EVar "mono")) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushPendingObl") (EVar "mctx")) (EVar "iface")) (EVar "typarams")) (EVar "mty")) (EVar "mono")) (EVar "omitted")) (EVar "PMethodOcc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EIf (EApp (EVar "hasMethodLevelConstraint") (EVar "mty")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "x")))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordInstantiatedMethodLevelSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))))) (ELit LUnit))) (DoExpr (EVar "mono"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "recordImplObligation" ((PVar "mctx") (PVar "x") (PVar "mono") (PVar "subst") (PVar "omitted")) (EIf (EApp (EApp (EVar "standaloneValueHere") (EVar "mctx")) (EVar "x")) (EVar "mono") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "x"))) (ELit (LInt 2))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAdmittedOccObl") (EVar "mctx")) (EVar "x")) (EVar "mono"))) (DoExpr (EVar "mono"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "x")) (arm (PCon "None") () (EVar "mono")) (arm (PCon "Some" (PRec "MethodEntry" ((rf "meIface" (PVar "iface")) (rf "meTyparams" (PVar "typarams")) (rf "meType" (PVar "mty"))) false)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushPendingObl") (EVar "mctx")) (EVar "iface")) (EVar "typarams")) (EVar "mty")) (EVar "mono")) (EVar "omitted")) (EVar "PMethodOcc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EIf (EApp (EVar "hasMethodLevelConstraint") (EVar "mty")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "x")))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordInstantiatedMethodLevelSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))))) (ELit LUnit))) (DoExpr (EVar "mono"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "pushAdmittedOccObl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "pushAdmittedOccObl" ((PVar "mctx") (PVar "name") (PVar "mono")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls")) (EBinOp "::" (ETuple (EVar "name") (EVar "mono") (EFieldAccess (EVar "mctx") "mcLoc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls") "value"))))
 (DTypeSig false "admittedSetOccurrence" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Bool")))))
@@ -2293,7 +2285,7 @@ evIdModule (EvId m _) = m
 (DTypeSig false "omittedParamVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "omittedParamVars" ((PVar "mctx") (PVar "typarams") (PVar "mty")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "tyVarNames") (EApp (EVar "stripTyConstraints") (EVar "mty")))) (DoExpr (EApp (EApp (EVar "map") (ELam ((PVar "tp")) (ETuple (EVar "tp") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "tp")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "tp")) (EVar "named"))))) (EVar "typarams"))))))
 (DTypeSig true "methodOmittedVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))
-(DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple PWild (PVar "typarams") (PVar "mty") PWild))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EVar "typarams")) (EVar "mty"))) (arm PWild () (EListLit))))
+(DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PVar "entry"))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EFieldAccess (EVar "entry") "meTyparams")) (EFieldAccess (EVar "entry") "meType"))) (arm PWild () (EListLit))))
 (DTypeSig true "evIdModule" (TyFun (TyCon "EvId") (TyCon "String")))
 (DFunDef false "evIdModule" ((PCon "EvId" (PVar "m") PWild)) (EVar "m"))
 # MARK
@@ -2302,7 +2294,7 @@ evIdModule (EvId m _) = m
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("types" "tc_diag") ((mem "pushTypeError" false))))
 (DUse false (UseGroup ("types" "tc_diag_text") ((mem "unboundVarMsg" false))))
-(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false))))
+(DUse false (UseGroup ("types" "tc_types") ((mem "DeclarationNote" true) (mem "TraceSink" true) (mem "DispatchTrace" true) (mem "methodPredicateSlotsFor" false) (mem "PredicateSlotIndex" false) (mem "predicateSlotIndexLookup" false) (mem "SiteKind" true) (mem "OblProjection" true) (mem "NumericPredicateTraceStage" true) (mem "MethodReturnTraceStage" true) (mem "GoalPayload" true) (mem "EvDest" true) (mem "BuiltinClass" true) (mem "EvCell" true) (mem "GoalKind" true) (mem "GraphCtx" true) (mem "LitLocs" true) (mem "MethodPredicateTemplate" true) (mem "MethodReturnRequest" true) (mem "Obligation" true) (mem "PendingDictApp" true) (mem "PendingMethodDict" true) (mem "Predicate" true) (mem "PredicateSlot" true) (mem "PredicateSlotArgs" true) (mem "Provenance" true) (mem "SiteCell" true) (mem "UObligation" true) (mem "CDeclared" false) (mem "CSlot" false) (mem "MethodInstantiationSubst" false) (mem "MethodPredicateSlot" false) (mem "MethodSchemeRow" false) (mem "MethodTrackedInstantiation" false) (mem "ModuleCtx" false) (mem "PendingEntry" true) (mem "RecDictApp" true) (mem "TcEnv" false) (mem "ValueScheme" false) (mem "MethodEntry" true))))
 (DUse false (UseGroup ("types" "tc_mono") ((mem "locSpanKey" false) (mem "argMentions" false) (mem "funArity" false) (mem "isMonoScheme" false) (mem "nthFunDomain" false) (mem "litLocList" false) (mem "rootIdOf" false) (mem "stripArrows" false) (mem "stripTyConstraints" false) (mem "substMono" false) (mem "tconBuiltin" false) (mem "tconUnresolved" false) (mem "tyVarNames" false))))
 (DUse false (UseGroup ("types" "tc_state") ((mem "currentScopeStore" false) (mem "wPush" false))))
 (DUse false (UseGroup ("types" "tc_env") ((mem "bindingDeclared" false) (mem "builtinIfaceRef" false) (mem "dispatchTyparams" false) (mem "hasImportDefiner" false) (mem "lookupLocalFlag" false) (mem "lookupMethodRow" false) (mem "lookupVar" false) (mem "methodArgs" false) (mem "methodSlotKey" false) (mem "originMethodName" false))))
@@ -2318,12 +2310,12 @@ evIdModule (EvId m _) = m
 (DUse false (UseGroup ("types" "effect_authority") ((mem "Authority" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "Effvar" false))))
 (DUse false (UseGroup ("types" "solver_contract") ((mem "ClassPredicate" true))))
-(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true) (mem "lookupAssocI" false))))
+(DUse false (UseGroup ("types" "repr") ((mem "IfaceRef" true) (mem "Mono" true) (mem "Scheme" true))))
 (DUse false (UseGroup ("types" "evidence_complete") ((mem "Inner" true) (mem "innerNone" false))))
 (DUse false (UseGroup ("types" "evidence") ((mem "ScopeId" true))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "omLookup" false))))
-(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false))))
-(DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false))))
+(DUse false (UseGroup ("support" "util") ((mem "allList" false) (mem "contains" false) (mem "filterList" false) (mem "isEmptyL" false) (mem "isNonEmptyL" false) (mem "listLen" false) (mem "anyList" false))))
+(DUse false (UseGroup ("list") ((mem "get" false) (mem "zip" false) (mem "zipWith" false) (mem "lookup" false))))
 (DUse false (UseGroup ("support" "char") ((mem "isUpper" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseAlias ("types" "scopes") "Scopes"))
@@ -2467,12 +2459,9 @@ evIdModule (EvId m _) = m
 (DTypeSig false "methodSlotSubst" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))))))))
 (DFunDef false "methodSlotSubst" ((PVar "ids") (PVar "positions") (PVar "subst")) (EBlock (DoLet false false (PVar "vals") (EApp (EApp (EMethodRef "map") (EVar "snd")) (EVar "subst"))) (DoLet false false (PVar "n") (EApp (EVar "listLen") (EVar "subst"))) (DoExpr (EIf (EBinOp "&&" (EBinOp "==" (EApp (EVar "listLen") (EVar "ids")) (EApp (EVar "listLen") (EVar "positions"))) (EApp (EApp (EVar "allInRange") (EVar "positions")) (EVar "n"))) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "zipMethodSlotSubst") (EVar "ids")) (EVar "positions")) (EVar "vals"))) (EVar "None")))))
 (DTypeSig false "zipMethodSlotSubst" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
-(DFunDef false "zipMethodSlotSubst" ((PList) PWild PWild) (EListLit))
-(DFunDef false "zipMethodSlotSubst" (PWild (PList) PWild) (EListLit))
-(DFunDef false "zipMethodSlotSubst" ((PCons (PVar "id") (PVar "ids")) (PCons (PVar "pos") (PVar "positions")) (PVar "vals")) (EBinOp "::" (ETuple (EVar "id") (EApp (EApp (EVar "nthMethodMono") (EVar "pos")) (EVar "vals"))) (EApp (EApp (EApp (EVar "zipMethodSlotSubst") (EVar "ids")) (EVar "positions")) (EVar "vals"))))
+(DFunDef false "zipMethodSlotSubst" ((PVar "ids") (PVar "positions") (PVar "vals")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PVar "id") (PVar "pos")) (ETuple (EVar "id") (EApp (EApp (EVar "nthMethodMono") (EVar "pos")) (EVar "vals"))))) (EVar "ids")) (EVar "positions")))
 (DTypeSig false "allInRange" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyCon "Int") (TyCon "Bool"))))
-(DFunDef false "allInRange" ((PList) PWild) (EVar "True"))
-(DFunDef false "allInRange" ((PCons (PVar "p") (PVar "rest")) (PVar "n")) (EBinOp "&&" (EBinOp "&&" (EBinOp ">=" (EVar "p") (ELit (LInt 0))) (EBinOp "<" (EVar "p") (EVar "n"))) (EApp (EApp (EVar "allInRange") (EVar "rest")) (EVar "n"))))
+(DFunDef false "allInRange" ((PVar "positions") (PVar "n")) (EApp (EApp (EVar "allList") (ELam ((PVar "p")) (EBinOp "&&" (EBinOp ">=" (EVar "p") (ELit (LInt 0))) (EBinOp "<" (EVar "p") (EVar "n"))))) (EVar "positions")))
 (DTypeSig false "nthMethodMono" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "Mono"))))
 (DFunDef false "nthMethodMono" (PWild (PList)) (EApp (EVar "tconUnresolved") (ELit (LString "__missing_method_slot__"))))
 (DFunDef false "nthMethodMono" ((PLit (LInt 0)) (PCons (PVar "x") PWild)) (EVar "x"))
@@ -2496,10 +2485,9 @@ evIdModule (EvId m _) = m
 (DTypeSig false "calleeIsGeneralized" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "CSlot"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Bool"))))))
 (DFunDef false "calleeIsGeneralized" ((PVar "mctx") (PVar "name") (PVar "q") (PVar "subst")) (EIf (EApp (EVar "isSome") (EVar "q")) (EVar "True") (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "sigTyMapRef") "value")) (arm (PCon "Some" (PVar "ty")) () (EBinOp "||" (EApp (EVar "isNonEmptyL") (EVar "subst")) (EApp (EVar "isEmptyL") (EApp (EVar "tyVarNames") (EVar "ty"))))) (arm (PCon "None") () (EVar "False"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig false "pinUnboundIds" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono")))))))
-(DFunDef false "pinUnboundIds" ((PVar "mctx") (PVar "ids") (PVar "subst")) (EBinOp "++" (EVar "subst") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "id")) (EApp (EVar "isNone") (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst"))))) (EVar "ids")))))
+(DFunDef false "pinUnboundIds" ((PVar "mctx") (PVar "ids") (PVar "subst")) (EBinOp "++" (EVar "subst") (EApp (EApp (EMethodRef "map") (ELam ((PVar "id")) (ETuple (EVar "id") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "id")) (EApp (EVar "isNone") (EApp (EApp (EVar "lookup") (EVar "id")) (EVar "subst"))))) (EVar "ids")))))
 (DTypeSig false "anyIdPinned" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Int") (TyCon "Mono"))) (TyCon "Bool"))))
-(DFunDef false "anyIdPinned" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyIdPinned" ((PCons (PVar "id") (PVar "rest")) (PVar "subst")) (EMatch (EApp (EApp (EVar "lookupAssocI") (EVar "id")) (EVar "subst")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EApp (EApp (EVar "anyIdPinned") (EVar "rest")) (EVar "subst")))))
+(DFunDef false "anyIdPinned" ((PVar "ids") (PVar "subst")) (EApp (EApp (EVar "anyList") (ELam ((PVar "id")) (EApp (EVar "isSome") (EApp (EApp (EVar "lookup") (EVar "id")) (EVar "subst"))))) (EVar "ids")))
 (DTypeSig false "recordCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "CSlot")) (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Mono"))) (TyCon "Unit"))))))
 (DFunDef false "recordCallObligations" ((PVar "_mctx") (PList) PWild PWild) (ELit LUnit))
 (DFunDef false "recordCallObligations" ((PVar "_mctx") PWild (PList) PWild) (ELit LUnit))
@@ -2537,7 +2525,7 @@ evIdModule (EvId m _) = m
 (DFunDef false "instantiateVarTrackedDeclared" ((PVar "env") (PVar "x") (PVar "id") (PVar "s") (PCon "None")) (EApp (EApp (EApp (EApp (EVar "instantiateLegacyVarTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "id")) (EVar "s")))
 (DFunDef false "instantiateVarTrackedDeclared" ((PVar "env") (PVar "x") PWild (PVar "s") (PCon "Some" (PVar "declared"))) (EBlock (DoLet false false (PVar "inst") (EApp (EApp (EApp (EVar "instantiateValueTracked") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EVar "x")) (EVar "s"))) (DoExpr (EApp (EApp (EApp (EVar "recordDeclaredBindingCall") (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule")) (EApp (EApp (EApp (EVar "declaredRowsAt") (EFieldAccess (EFieldAccess (EFieldAccess (EVar "env") "teDyn") "dcModule") "mcGraph")) (EVar "inst")) (EVar "declared"))) (EFieldAccess (EFieldAccess (EVar "inst") "mtiSubstitution") "misTypeSubst"))) (DoExpr (EVar "inst"))))
 (DTypeSig false "recordImplObligation" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyFun (TyCon "MethodInstantiationSubst") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))) (TyCon "Mono")))))))
-(DFunDef false "recordImplObligation" ((PVar "mctx") (PVar "x") (PVar "mono") (PVar "subst") (PVar "omitted")) (EIf (EApp (EApp (EVar "standaloneValueHere") (EVar "mctx")) (EVar "x")) (EVar "mono") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "x"))) (ELit (LInt 2))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAdmittedOccObl") (EVar "mctx")) (EVar "x")) (EVar "mono"))) (DoExpr (EVar "mono"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "x")) (arm (PCon "None") () (EVar "mono")) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "typarams") (PVar "mty") PWild)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushPendingObl") (EVar "mctx")) (EVar "iface")) (EVar "typarams")) (EVar "mty")) (EVar "mono")) (EVar "omitted")) (EVar "PMethodOcc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EIf (EApp (EVar "hasMethodLevelConstraint") (EVar "mty")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "x")))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordInstantiatedMethodLevelSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))))) (ELit LUnit))) (DoExpr (EVar "mono"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
+(DFunDef false "recordImplObligation" ((PVar "mctx") (PVar "x") (PVar "mono") (PVar "subst") (PVar "omitted")) (EIf (EApp (EApp (EVar "standaloneValueHere") (EVar "mctx")) (EVar "x")) (EVar "mono") (EIf (EBinOp ">=" (EApp (EVar "listLen") (EApp (EApp (EVar "methodAdmittedHere") (EVar "mctx")) (EVar "x"))) (ELit (LInt 2))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "pushAdmittedOccObl") (EVar "mctx")) (EVar "x")) (EVar "mono"))) (DoExpr (EVar "mono"))) (EIf (EVar "otherwise") (EMatch (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "x")) (arm (PCon "None") () (EVar "mono")) (arm (PCon "Some" (PRec "MethodEntry" ((rf "meIface" (PVar "iface")) (rf "meTyparams" (PVar "typarams")) (rf "meType" (PVar "mty"))) false)) () (EBlock (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "pushPendingObl") (EVar "mctx")) (EVar "iface")) (EVar "typarams")) (EVar "mty")) (EVar "mono")) (EVar "omitted")) (EVar "PMethodOcc")) (EFieldAccess (EVar "mctx") "mcLoc"))) (DoExpr (EIf (EApp (EVar "hasMethodLevelConstraint") (EVar "mty")) (EBlock (DoLet false false (PVar "key") (EApp (EApp (EVar "methodSlotKey") (EVar "iface")) (EApp (EApp (EVar "originMethodName") (EVar "mctx")) (EVar "x")))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "methodPredicateSlotsFor") (EFieldAccess (EVar "mctx") "mcCells")) (EVar "key")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "recordInstantiatedMethodLevelSlots") (EVar "mctx")) (EApp (EApp (EApp (EVar "instantiateMethodPredicateSlots") (EFieldAccess (EVar "mctx") "mcGraph")) (EVar "slots")) (EVar "subst"))) (EFieldAccess (EVar "mctx") "mcLoc")) (EApp (EApp (EVar "captureScope") (EVar "mctx")) (ELit LUnit))))) (ELit LUnit))) (DoExpr (EVar "mono"))))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig false "pushAdmittedOccObl" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyFun (TyCon "Mono") (TyCon "Unit")))))
 (DFunDef false "pushAdmittedOccObl" ((PVar "mctx") (PVar "name") (PVar "mono")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls")) (EBinOp "::" (ETuple (EVar "name") (EVar "mono") (EFieldAccess (EVar "mctx") "mcLoc")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "admittedOccObls") "value"))))
 (DTypeSig false "admittedSetOccurrence" (TyFun (TyCon "TcEnv") (TyFun (TyCon "String") (TyFun (TyCon "Scheme") (TyCon "Bool")))))
@@ -2579,6 +2567,6 @@ evIdModule (EvId m _) = m
 (DTypeSig false "omittedParamVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono")))))))
 (DFunDef false "omittedParamVars" ((PVar "mctx") (PVar "typarams") (PVar "mty")) (EBlock (DoLet false false (PVar "named") (EApp (EVar "tyVarNames") (EApp (EVar "stripTyConstraints") (EVar "mty")))) (DoExpr (EApp (EApp (EMethodRef "map") (ELam ((PVar "tp")) (ETuple (EVar "tp") (EApp (EApp (EVar "freshVar") (EVar "mctx")) (ELit LUnit))))) (EApp (EApp (EVar "filterList") (ELam ((PVar "tp")) (EApp (EVar "not") (EApp (EApp (EVar "contains") (EVar "tp")) (EVar "named"))))) (EVar "typarams"))))))
 (DTypeSig true "methodOmittedVars" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Mono"))))))
-(DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PTuple PWild (PVar "typarams") (PVar "mty") PWild))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EVar "typarams")) (EVar "mty"))) (arm PWild () (EListLit))))
+(DFunDef false "methodOmittedVars" ((PVar "mctx") (PVar "name")) (EMatch (ETuple (EApp (EApp (EVar "argDispatchOf") (EVar "mctx")) (EVar "name")) (EApp (EApp (EVar "methodEntryHere") (EVar "mctx")) (EVar "name"))) (arm (PTuple (PCon "Some" PWild) (PCon "Some" (PVar "entry"))) () (EApp (EApp (EApp (EVar "omittedParamVars") (EVar "mctx")) (EFieldAccess (EVar "entry") "meTyparams")) (EFieldAccess (EVar "entry") "meType"))) (arm PWild () (EListLit))))
 (DTypeSig true "evIdModule" (TyFun (TyCon "EvId") (TyCon "String")))
 (DFunDef false "evIdModule" ((PCon "EvId" (PVar "m") PWild)) (EVar "m"))

@@ -26,7 +26,6 @@ import backend.llvm_emit_types.{LTy(..)}
 import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{LlvmParam(..), LlvmSymbol(..)}
 import backend.llvm_text_coverage.{CallModifier(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{Pat(..), Route}
 import ir.core_ir.{CImplEntry, leadingDictParams, ifaceWordOfKey}
 import list.{drop}
@@ -240,7 +239,7 @@ emitSlotBody : Emit ->
   (String, LTy)
 emitSlotBody e iface slot callee g values =
   let args = slotGroupArguments e iface slot callee g values
-  if lengthS args == groupArity g then
+  if listLen args == groupArity g then
     let r = freshReg e
     let call =
       directCallWith
@@ -302,12 +301,12 @@ implReqCount _e _name ent = leadingDictParams (implPats ent)
 -- slot wrapper and false of this static RKey path, which is #1648.  Same formula, so
 -- the three now agree by construction: `implReqCount` counts the entry's own leading
 -- `$dict_*` patterns DIRECTLY (`leadingDictParams (implPats ent)`) — the define's own
--- leading parameters — of which the first `lengthS methRoutes` are the METHOD-level dicts,
+-- leading parameters — of which the first `listLen methRoutes` are the METHOD-level dicts,
 -- leaving this impl's own share.  (It was briefly a SUBTRACTION — clause pattern count
 -- less value arity — which is a DIFFERENT quantity for a POINT-FREE clause and reopened
 -- #1648 for exactly that shape; see `implReqCount`'s own comment.)  The `maxInt 0`
 -- below is vacuous for the count itself (a direct dict count is never negative) and
--- now only guards the `- lengthS methRoutes` subtraction.
+-- now only guards the `- listLen methRoutes` subtraction.
 -- An impl method that DOES read its
 -- dict declares the param, so `implReqCount` covers every stamped route and the list is
 -- returned whole: byte-identical for every impl outside this exact skew.
@@ -320,7 +319,7 @@ implRoutesForDefine : Emit ->
   List Route
 implRoutesForDefine e name ent methRoutes implRoutes =
   takeRoutes
-    (maxInt 0 (implReqCount e name ent - lengthS methRoutes))
+    (maxInt 0 (implReqCount e name ent - listLen methRoutes))
     implRoutes
 
 -- The first `n` routes ([] for n <= 0, all of a shorter list).  Exact peer of wasm_emit's

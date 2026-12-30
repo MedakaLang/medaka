@@ -30,7 +30,7 @@ import driver.errors_beside.{errorsBeside}
 import driver.parse_failures.{parseFailures}
 -- lint-disable-file rule-duplicate-body
 -- (A handful of small pure cursor/env helpers here — identifierAt/
---  prefixBefore/lookupSchemeL/jHover/… — are intentionally mirrored in
+--  prefixBefore/jHover/… — are intentionally mirrored in
 --  compiler/entries/playground_main.mdk, which cannot import this module: doing so
 --  drags tools.fmt + io into that entry's graph and trips a pre-existing
 --  multi-module flat-union conflation.  The duplication is deliberate; see the
@@ -60,9 +60,10 @@ import driver.interface_files.{
 }
 import driver.diagnostics.{
   Diag(..), DiagId(..), diagIdIsSyntax, eachPlace, Severity(..), mkDiag,
-  fileFront, FrontOutput(..), analyzeProjectKeyedSources, SourcesAnalysis(..),
-  loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr, ProjectLoad(..),
-  rootsOwnership, checkQuery, GraphId, graphIdSame, internalFrontWalk
+  fileFront, InternalExterns(..), FrontOutput(..), analyzeProjectKeyedSources,
+  SourcesAnalysis(..), loadErrorDiag, withOverrideNotes, projectEntryAnalysisOr,
+  ProjectLoad(..), rootsOwnership, checkQuery, GraphId, graphIdSame,
+  internalFrontWalk
 }
 import driver.stdlib_exports.{stdlibExportsReader}
 import driver.pass_cache.{clearProjectPassEntries}
@@ -96,8 +97,9 @@ import tools.lsp_signature.{signatureHelp}
 import tools.lsp_symbols.{workspaceSymbols}
 import tools.signature_site.{CallSite(..), callSiteAt}
 import tools.lsp_publish.{
-  Owner(..), Ledger, emptyLedger, withOwned, homing, closing, publications,
-  readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners, shownTo
+  notUnder, Owner(..), Ledger, emptyLedger, withOwned, homing, closing,
+  publications, readersOf, fileUri, uriLocalPath, uriSpellings, projectOwners,
+  shownTo
 }
 import support.source_index.{
   SourceIndex, indexSource, sourcePositionToOffset, offsetToSourcePosition,
@@ -174,7 +176,7 @@ import tools.completion_site.{
 }
 import list.{
   dropWhile, head, take, unique, zip, uniqueOn, maximumBy, partition, findMap,
-  reverse
+  reverse, lookup
 }
 import frontend.ast.{
   TyConOrigin(..),
@@ -237,8 +239,8 @@ docsPut uri src (Docs xs ledger kept versions generations next cache) = Docs ((
     uri,
     src,
   )
-  :: docsRemove uri xs) ledger kept versions ((uri, next)
-  :: docsRemove uri generations) (next + 1) { cache |
+  :: notUnder uri xs) ledger kept versions ((uri, next)
+  :: notUnder uri generations) (next + 1) { cache |
   ecSyntax = invalidateSyntax uri cache.ecSyntax,
 }
 
@@ -260,24 +262,18 @@ mcpDocumentKey path
 -- Replace what `uri`'s publish kept; `None` drops the previous entry.
 docsKeep : String -> Option Kept -> Docs -> Docs
 docsKeep uri k (Docs xs ledger kept versions generations next cache) =
-  let rest = docsRemove uri kept
+  let rest = notUnder uri kept
   let kept2 = match k
     Some v => (uri, v) :: rest
     None => rest
   Docs xs ledger kept2 versions generations next cache
 
 docsKept : String -> Docs -> Option Kept
-docsKept uri (Docs _ _ kept _ _ _ _) = docsLookup uri kept
-
-docsRemove : String -> List (String, a) -> List (String, a)
-docsRemove _ [] = []
-docsRemove uri ((k, v) :: rest)
-  | k == uri = docsRemove uri rest
-  | otherwise = (k, v) :: docsRemove uri rest
+docsKept uri (Docs _ _ kept _ _ _ _) = lookup uri kept
 
 docsVersion : String -> Docs -> Option Int
 docsVersion uri (Docs _ _ _ versions _ _ _) =
-  optionOr None (docsLookup uri versions)
+  optionOr None (lookup uri versions)
 
 docsSetVersion : String -> Option Int -> Docs -> Docs
 docsSetVersion uri version (Docs xs ledger kept versions generations next cache) =
@@ -285,7 +281,7 @@ docsSetVersion uri version (Docs xs ledger kept versions generations next cache)
     xs
     ledger
     kept
-    ((uri, version) :: docsRemove uri versions)
+    ((uri, version) :: notUnder uri versions)
     generations
     next
     cache
@@ -293,12 +289,12 @@ docsSetVersion uri version (Docs xs ledger kept versions generations next cache)
 docsSnapshot : String -> Docs -> Option SourceSnapshot
 docsSnapshot uri docs = match docs
   Docs _ _ _ _ generations _ _ => do
-    generation <- docsLookup uri generations
+    generation <- lookup uri generations
     map (makeSnapshot uri (docsVersion uri docs) generation) (docsGet uri docs)
 
 docsRevision : String -> Docs -> Option SourceRevision
 docsRevision uri (docs@(Docs _ _ _ _ generations _ _)) = do
-  generation <- docsLookup uri generations
+  generation <- lookup uri generations
   text <- docsGet uri docs
   Some (SourceRevision uri (docsVersion uri docs) generation text)
 
@@ -376,13 +372,7 @@ diagsToJson src diags =
 -- Look up an open document's source by uri.  Request handlers (formatting/
 -- documentSymbol/definition/highlight) read the buffer the client last sent.
 docsGet : String -> Docs -> Option String
-docsGet uri (Docs xs _ _ _ _ _ _) = docsLookup uri xs
-
-docsLookup : String -> List (String, a) -> Option a
-docsLookup _ [] = None
-docsLookup uri ((k, v) :: rest)
-  | k == uri = Some v
-  | otherwise = docsLookup uri rest
+docsGet uri (Docs xs _ _ _ _ _ _) = lookup uri xs
 
 docsLedger : Docs -> Ledger
 docsLedger (Docs _ ledger _ _ _ _ _) = ledger
@@ -537,12 +527,6 @@ hoverEnvOf schemes prelude pa = HoverEnv {
 
 -- Lookup a name's Scheme in the env (mirror repl.mdk lookupScheme / OCaml
 -- List.assoc_opt).
-lookupSchemeL : String -> List (String, a) -> Option a
-lookupSchemeL _ [] = None
-lookupSchemeL name ((n, s) :: rest)
-  | name == n = Some s
-  | otherwise = lookupSchemeL name rest
-
 -- ── textDocument/hover ──────────────────────────────────────────────────────
 -- A Markdown text: the name with its type, a top-level binding's or a local's, in a
 -- `medaka` block, and then the documentation of its declaration.  A name with no scheme,
@@ -851,7 +835,7 @@ hoverSchemeAt scopes env name = match name.wnQualified
   _ if isUpperName name.wnText =>
     if name.wnSort == SortConstructor then
       (env.heNames ()).snCtors
-        |> lookupSchemeL (optionOr name.wnText name.wnQualified)
+        |> lookup (optionOr name.wnText name.wnQualified)
         |> map EnvHit
     else
       None
@@ -862,10 +846,9 @@ hoverSchemeAt scopes env name = match name.wnQualified
 
 -- The env carries neither the import seed's names nor `runtime.mdk`'s externs.
 globalScheme : String -> HoverEnv -> Option HoverHit
-globalScheme name env =
-  match lookupSchemeL name (env.heSchemes ++ env.hePrelude)
-    Some p => Some (EnvHit p)
-    None => map SeedHit (lookupSchemeL name env.heSeed)
+globalScheme name env = match lookup name (env.heSchemes ++ env.hePrelude)
+  Some p => Some (EnvHit p)
+  None => map SeedHit (lookup name env.heSeed)
 
 localBinderAt : WrittenName -> FileScopes -> Option Binder
 localBinderAt name scopes = match binderOf scopes name.wnLoc
@@ -1827,7 +1810,7 @@ singleDocumentDiagnostics prelude placement decls =
       (stdlibExportsReader (placedRoots prelude.pnStdlibDir placement))
       (documentId prelude.pnStdlibDir placement)
       ofStdlib
-      trust.etTrusted
+      (if trust.etTrusted then InternalAllowed else InternalGuarded)
       trust.etClass
       prelude.pnRuntimeSrc
       prelude.pnCoreSrc
@@ -2354,7 +2337,7 @@ openDocumentAt : List (String, String) ->
   <FileRead> (String, Option String)
 openDocumentAt opens path =
   let key = ledgerKey path
-  (key, docsLookup key opens)
+  (key, lookup key opens)
 
 -- The open buffer of the file at [path], by the open document [opens] names it
 -- by.  A path under [stdlibDir] is read from disk without a lookup when no
@@ -2440,7 +2423,7 @@ handleWatchedFiles prelude params docs =
         uri <- fieldStr "uri" change
         kind <- asInt (fieldOr "type" change)
         Some (uri, documentKey uri, kind))
-      |> filter ((_, key, _) => isNone (docsLookup key table))
+      |> filter ((_, key, _) => isNone (lookup key table))
   let moves (uri, _, kind) = kind /= 2 || endsWith "/medaka.toml" uri
   let open = map fst xs
   let readers =
@@ -2479,12 +2462,12 @@ readersOfFile uri (Docs xs ledger _ _ _ _ _) =
 -- as what they read does not change, and none when no document is open under
 -- [uri].
 closeReaders : String -> Docs -> <IO> List String
-closeReaders uri (Docs xs ledger _ _ _ _ _) = match docsLookup uri xs
+closeReaders uri (Docs xs ledger _ _ _ _ _) = match lookup uri xs
   None => []
   buffer =>
     let unchanged =
       diskText uri == buffer
-        && readersText uri xs == readersText uri (docsRemove uri xs)
+        && readersText uri xs == readersText uri (notUnder uri xs)
     if unchanged then
       []
     else
@@ -2534,12 +2517,12 @@ publishEdit prelude uri text version docs =
 -- published.
 closedDocs : String -> Docs -> <IO> Docs
 closedDocs uri (Docs xs ledger kept versions generations next cache) =
-  let open = docsRemove uri xs
+  let open = notUnder uri xs
   let opens = openNames uri open
   let (shown, closed) = closing uri opens ledger
-  let docs = Docs open closed (docsRemove uri kept) (docsRemove
+  let docs = Docs open closed (notUnder uri kept) (notUnder
     uri
-    versions) (docsRemove uri generations) next { cache |
+    versions) (notUnder uri generations) next { cache |
     ecSyntax = invalidateSyntax uri cache.ecSyntax,
   }
   publishShown docs omEmpty shown

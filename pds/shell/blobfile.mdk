@@ -165,10 +165,10 @@ writeOne dir cid mimeType bytes = do
   fsync shard
 
 writeRows : (dir : String @FileWrite*) ->
-  List (Cid, String, Bytes) ->
+  List BlobRow ->
   <FileRead dir, FileWrite dir> Result String Unit
 writeRows _ [] = Ok ()
-writeRows dir ((cid, mimeType, bytes) :: rest) =
+writeRows dir ((BlobRow { cid, mimeType, bytes }) :: rest) =
   match writeOne dir cid mimeType bytes
     Err message => Err message
     Ok () => writeRows dir rest
@@ -183,7 +183,7 @@ writeRows dir ((cid, mimeType, bytes) :: rest) =
    `.staging`'s into `blobs/`. -}
 export
 blobFileWrite : DataDir d ->
-  List (Cid, String, Bytes) ->
+  List BlobRow ->
   <FileRead d, FileWrite d> Result String Unit
 blobFileWrite (DataDir root) rows = do
   let dir = "\{root}/blobs"
@@ -207,10 +207,17 @@ sidecarOk path leaf = match stripSuffix mimeSuffix leaf
   None => Err "blobfile: \{path}: not a MIME sidecar"
   Some base => map (_ => ()) (cidForName path base)
 
+-- | One blob as the directory holds it.
+public export data BlobRow = BlobRow {
+  cid : Cid,
+  mimeType : String,
+  bytes : Bytes,
+}
+
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->
-  List (Cid, String, Bytes) ->
-  <FileRead shardPath> Result String (List (Cid, String, Bytes))
+  List BlobRow ->
+  <FileRead shardPath> Result String (List BlobRow)
 readLeaves _ [] acc = Ok acc
 readLeaves shardPath (leaf :: rest) acc =
   let path = "\{shardPath}/\{leaf}"
@@ -233,12 +240,12 @@ readLeaves shardPath (leaf :: rest) acc =
           None =>
             Err "blobfile: \{path}: blob element outside byte range 0..255"
           Some bytes =>
-            readLeaves shardPath rest ((cid, mimeType, bytes) :: acc)
+            readLeaves shardPath rest (BlobRow { cid, mimeType, bytes } :: acc)
 
 readShards : (dir : String @FileRead*) ->
   List String ->
-  List (Cid, String, Bytes) ->
-  <FileRead dir> Result String (List (Cid, String, Bytes))
+  List BlobRow ->
+  <FileRead dir> Result String (List BlobRow)
 readShards _ [] acc = Ok acc
 readShards dir (shard :: rest) acc =
   let path = "\{dir}/\{shard}"
@@ -266,8 +273,7 @@ readShards dir (shard :: rest) acc =
    is what proves each row's bytes hash to that CID, and a tampered file fails
    there. -}
 export
-blobFileRead : DataDir d ->
-  <FileRead d> Result String (List (Cid, String, Bytes))
+blobFileRead : DataDir d -> <FileRead d> Result String (List BlobRow)
 blobFileRead (DataDir root) =
   let dir = "\{root}/blobs"
   if not (fileExists dir) then

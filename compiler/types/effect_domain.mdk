@@ -4,7 +4,8 @@
 
 import support.util.{
   listLen, filterList, joinWith, sortUniqS, startsWith, endsWith, contains,
-  allList, anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
+  allList, anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL,
+  lookupAssoc
 }
 import set as S
 
@@ -77,7 +78,7 @@ productOver : List (String, Param) -> List (String, Param) -> Param
 productOver schema written = productNorm (map (axisOver written) schema)
 
 axisOver : List (String, Param) -> (String, Param) -> (String, Param)
-axisOver written (name, top) = match lookupAxis name written
+axisOver written (name, top) = match lookupAssoc name written
   Some PUnit => (name, subTopOf top)
   Some v => (name, v)
   None => (name, subTopOf top)
@@ -250,12 +251,6 @@ climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
-
-export
-lookupAxis : String -> List (String, Param) -> Option Param
-lookupAxis _ [] = None
-lookupAxis name ((k, v) :: rest) =
-  if name == k then Some v else lookupAxis name rest
 
 export
 djoin : Param -> Param -> Param
@@ -578,7 +573,7 @@ otherAxes axis (PProduct ax) = filterList (a => fst a /= axis) ax
 otherAxes _ _ = []
 
 axisMembers : String -> Param -> Option (List String)
-axisMembers axis (PProduct ax) = match lookupAxis axis ax
+axisMembers axis (PProduct ax) = match lookupAssoc axis ax
   Some (PSet (Some xs)) => Some xs
   _ => None
 axisMembers _ _ = None
@@ -681,7 +676,7 @@ mergeBy le (x :: xs) (y :: ys) =
 
 -- One axis of a join of two elements of one schema.
 joinAxis : List (String, Param) -> (String, Param) -> (String, Param)
-joinAxis bx (name, pa) = match lookupAxis name bx
+joinAxis bx (name, pa) = match lookupAssoc name bx
   Some pb => (name, djoinN pa pb)
   None => (name, subTopOf pa)
 
@@ -789,7 +784,7 @@ dsubN (p@(PPrefix (Some _))) (q@(PProgram (Some b))) = match retagParam q p
   _ => False
 dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
-dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
+dsubN (PSet (Some a)) (PSet (Some b)) = allList (x => contains x b) a
 dsubN (PSet None) (PSet (Some _)) = False
 dsubN _ (PProduct []) = True
 -- A Product with every axis at its top is the label whole, as the other tops
@@ -837,13 +832,9 @@ axisSub : List (String, Param) -> (String, Param) -> Bool
 axisSub ax (name, bp) = dsubN (lookupAxisOrTop name ax bp) bp
 
 lookupAxisOrTop : String -> List (String, Param) -> Param -> Param
-lookupAxisOrTop name ax bp = match lookupAxis name ax
+lookupAxisOrTop name ax bp = match lookupAssoc name ax
   Some v => v
   None => subTopOf bp
-
-subsetStr : List String -> List String -> Bool
-subsetStr [] _ = True
-subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False
 
 -- ── Path elements ──────────────────────────────────────────────────────────
 -- A path label's runtime confines each call's path against that call's own

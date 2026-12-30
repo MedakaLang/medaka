@@ -43,17 +43,26 @@ stripMarkedLine : String -> List String -> Int -> ScanMode -> List String
 stripMarkedLine l ls depth mode =
   let cs = stringToChars l
   let indent = if mode == InTripleString then "  " else ""
-  match stripLine cs (arrayLength cs) depth mode
-    (kept, depth2, mode2) =>
-      "\{indent}\{fromChars kept}" :: stripLines ls depth2 mode2
+  let line = stripLine cs (arrayLength cs) depth mode
+  "\{indent}\{fromChars line.stKept}" :: stripLines ls line.stDepth line.stMode
+
+-- What is left of a line, and the comment depth and scan mode it ends in.
+data Stripped = Stripped {
+  stKept : List Char,
+  stDepth : Int,
+  stMode : ScanMode,
+}
 
 -- Only a triple-quoted string is still open at the end of a line.
-stripLine : Array Char -> Int -> Int -> ScanMode -> (List Char, Int, ScanMode)
+stripLine : Array Char -> Int -> Int -> ScanMode -> Stripped
 stripLine cs n depth0 mode0 = go 0 depth0 mode0
   where
     go i depth mode
-      | i >= n =
-        ([], depth, if mode == InTripleString then InTripleString else Code)
+      | i >= n = Stripped {
+        stKept = [],
+        stDepth = depth,
+        stMode = if mode == InTripleString then InTripleString else Code,
+      }
       | otherwise =
         let c = arrayGetUnsafe i cs
         let d = charAtOr cs n (i + 1)
@@ -80,16 +89,14 @@ stripLine cs n depth0 mode0 = go 0 depth0 mode0
         else if mode == InString then
           keepChars [c] (go (i + 1) depth InString)
         else if c == '-' && d == '-' then
-          ([], depth, Code)
+          Stripped { stKept = [], stDepth = depth, stMode = Code }
         else if c == '{' && d == '-' then
           go (i + 2) (depth + 1) Code
         else
           keepChars [c] (go (i + 1) depth Code)
 
-keepChars : List Char ->
-  (List Char, Int, ScanMode) ->
-  (List Char, Int, ScanMode)
-keepChars kept (cs, depth, mode) = (kept ++ cs, depth, mode)
+keepChars : List Char -> Stripped -> Stripped
+keepChars kept rest = { rest | stKept = kept ++ rest.stKept }
 
 -- The character at `i`, a space past the end.
 export
@@ -107,10 +114,7 @@ charAtOr cs n i = if i < n then arrayGetUnsafe i cs else ' '
    `test.oracle_support`, because the trailing `.{`/`.*` is what ends the id. -}
 export
 importedModules : List String -> List String
-importedModules [] = []
-importedModules (l :: ls) = match importModuleId l
-  Some m => m :: importedModules ls
-  None => importedModules ls
+importedModules ls = filterMap importModuleId ls
 
 importModuleId : String -> Option String
 importModuleId l =

@@ -130,7 +130,7 @@ wasmDemandOf externFacts jsBinds groups impls =
     jsBinds = jsBinds,
     externFacts = externFacts,
   }
-  let acc = walkEach (dImpl sc) (walkEach (dBind sc) start groups) impls
+  let acc = fold (dImpl sc) (fold (dBind sc) start groups) impls
   (
     WasmDemand {
       uses = reverseL acc.seenUses,
@@ -141,10 +141,6 @@ wasmDemandOf externFacts jsBinds groups impls =
     omKeys acc.seenKeys,
     filterMap (k => omLookup k acc.seenJs) (omKeys acc.seenJs),
   )
-
-walkEach : (DemandAcc -> a -> DemandAcc) -> DemandAcc -> List a -> DemandAcc
-walkEach _ acc [] = acc
-walkEach f acc (x :: xs) = walkEach f (f acc x) xs
 
 -- `seenUses` holds at most one entry per `WasmUse` constructor, so the scan is
 -- bounded.
@@ -185,12 +181,9 @@ noteName acc name
     let acc = match wasmFamily name
       Some WasmRefCell => noteRefBox acc
       _ => acc
-    walkEach
+    fold
       noteArity
-      (walkEach
-        noteKey
-        (walkEach noteUse acc (wasmUses name))
-        (wasmHostKeys name))
+      (fold noteKey (fold noteUse acc (wasmUses name)) (wasmHostKeys name))
       (wasmTupleArities name)
 
 -- a name the emitter lowers as an extern: a user `js` binding, else a catalog
@@ -211,7 +204,7 @@ noteExtern sc acc name = match omLookup name sc.jsBinds
         result = result,
       }
       noteJsResult
-        (walkEach
+        (fold
           noteJsParam
           { acc | seenJs = omInsert name imp acc.seenJs }
           params)
@@ -221,15 +214,15 @@ noteExtern sc acc name = match omLookup name sc.jsBinds
 -- `String` or `Array` crosses on the path channel, an `Array` comes back on the
 -- result channel, and a boxed head needs its type.
 noteJsParam : DemandAcc -> String -> DemandAcc
-noteJsParam acc "String" = walkEach noteKey (noteUse acc UseStr) jsPathKeys
+noteJsParam acc "String" = fold noteKey (noteUse acc UseStr) jsPathKeys
 noteJsParam acc "Array" =
-  walkEach noteKey (noteUse acc UseArray) (jsPathKeys ++ jsResultKeys)
+  fold noteKey (noteUse acc UseArray) (jsPathKeys ++ jsResultKeys)
 noteJsParam acc head = noteJsBoxed acc head
 
 -- What a `js` import's result head needs: a `String` comes back on the result
 -- channel.
 noteJsResult : DemandAcc -> String -> DemandAcc
-noteJsResult acc "String" = walkEach noteKey (noteUse acc UseStr) jsResultKeys
+noteJsResult acc "String" = fold noteKey (noteUse acc UseStr) jsResultKeys
 noteJsResult acc head = noteJsBoxed acc head
 
 noteJsBoxed : DemandAcc -> String -> DemandAcc
@@ -247,7 +240,7 @@ jsResultKeys = ["mdk_result_len", "mdk_result_word"]
 -- a declared bound pushes its grant, a cons list of $str elements
 noteFileBound : DemandAcc -> DemandAcc
 noteFileBound acc =
-  walkEach noteKey (noteUse (noteUse acc UseStr) UseList) fileBoundHostKeys
+  fold noteKey (noteUse (noteUse acc UseStr) UseList) fileBoundHostKeys
 
 noteTag : DemandAcc -> String -> DemandAcc
 noteTag acc "U64" = noteUse acc UseU64
@@ -292,36 +285,36 @@ dVar sc acc x =
     noteExtern sc acc x
 
 dBind : DemandScope -> DemandAcc -> CBind -> DemandAcc
-dBind sc acc (CBind _ clauses _ _) = walkEach (dClause sc) acc clauses
+dBind sc acc (CBind _ clauses _ _) = fold (dClause sc) acc clauses
 
 -- a clause's parameter patterns, then its body with them in scope
 dClause : DemandScope -> DemandAcc -> CClause -> DemandAcc
 dClause sc acc (CClause pats body) =
-  dExpr (bindIn sc pats) (walkEach dPat acc pats) body
+  dExpr (bindIn sc pats) (fold dPat acc pats) body
 
 dImpl : DemandScope -> DemandAcc -> CImplEntry -> DemandAcc
 dImpl sc acc (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats b)) =
-  dExpr (bindIn sc pats) (walkEach dPat acc pats) b
+  dExpr (bindIn sc pats) (fold dPat acc pats) b
 dImpl sc acc (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats b)) =
-  dExpr (bindIn sc pats) (walkEach dPat acc pats) b
+  dExpr (bindIn sc pats) (fold dPat acc pats) b
 
 dExpr : DemandScope -> DemandAcc -> CExpr -> DemandAcc
-dExpr sc acc (CList es) = walkEach (dExpr sc) (noteUse acc UseList) es
+dExpr sc acc (CList es) = fold (dExpr sc) (noteUse acc UseList) es
 dExpr sc acc (CRangeList lo hi _) =
   dExpr sc (dExpr sc (noteUse acc UseList) lo) hi
-dExpr sc acc (CTuple es) = walkEach (dExpr sc) (noteArity acc (listLen es)) es
-dExpr sc acc (CArray es) = walkEach (dExpr sc) (noteUse acc UseArray) es
+dExpr sc acc (CTuple es) = fold (dExpr sc) (noteArity acc (listLen es)) es
+dExpr sc acc (CArray es) = fold (dExpr sc) (noteUse acc UseArray) es
 dExpr sc acc (CRangeArray lo hi _) =
   dExpr sc (dExpr sc (noteUse acc UseArray) lo) hi
-dExpr sc acc (CRecord _ fields) = walkEach (dField sc) acc fields
+dExpr sc acc (CRecord _ fields) = fold (dField sc) acc fields
 dExpr sc acc (CFieldAccess ex _ _ _) = dExpr sc acc ex
 dExpr sc acc (CRecordUpdate _ base fields) =
-  walkEach (dField sc) (dExpr sc acc base) fields
+  fold (dField sc) (dExpr sc acc base) fields
 dExpr sc acc (CVariantUpdate _ base fields) =
-  walkEach (dField sc) (dExpr sc acc base) fields
+  fold (dField sc) (dExpr sc acc base) fields
 dExpr sc acc (app@(CApp _ _ _)) =
   let (hd, args) = flattenApp app []
-  walkEach (dExpr sc) (dAppHead sc acc hd) args
+  fold (dExpr sc) (dAppHead sc acc hd) args
 dExpr sc acc (CVar x _) = dVar sc acc x
 dExpr _ acc (CLit (LFloat _)) = noteUse acc UseFloat
 dExpr _ acc (CLit (LU64 _ _)) = noteUse acc UseU64
@@ -338,11 +331,11 @@ dExpr sc acc (CLet r pat a b) =
   dExpr inner (dExpr (if r then inner else sc) (dPat acc pat) a) b
 dExpr sc acc (CBlock stmts) = dStmts sc acc stmts
 dExpr sc acc (CDecision scrut arms tree) =
-  dTree (walkEach (dArm sc) (dExpr sc acc scrut) arms) tree
-dExpr sc acc (CMatch scrut arms) = walkEach (dArm sc) (dExpr sc acc scrut) arms
+  dTree (fold (dArm sc) (dExpr sc acc scrut) arms) tree
+dExpr sc acc (CMatch scrut arms) = fold (dArm sc) (dExpr sc acc scrut) arms
 dExpr sc acc (CLetGroup binds b) =
   let inner = { sc | locals = omFromNames (map bindName binds) sc.locals }
-  dExpr inner (walkEach (dBind inner) acc binds) b
+  dExpr inner (fold (dBind inner) acc binds) b
 dExpr _ acc (CLit _ | CMethod _ _ | CDict _ _) = acc
 dExpr sc acc (CStatic e) = dExpr sc acc e
 
@@ -393,9 +386,9 @@ dStmts sc acc ((CSAssign _ e) :: rest) = dStmts sc (dExpr sc acc e) rest
 -- pattern its arity
 dPat : DemandAcc -> Pat -> DemandAcc
 dPat acc (PCons h t) = dPat (dPat (noteUse acc UseList) h) t
-dPat acc (PList ps) = walkEach dPat (noteUse acc UseList) ps
-dPat acc (PTuple ps) = walkEach dPat (noteArity acc (listLen ps)) ps
-dPat acc (PCon _ _ args) = walkEach dPat acc args
+dPat acc (PList ps) = fold dPat (noteUse acc UseList) ps
+dPat acc (PTuple ps) = fold dPat (noteArity acc (listLen ps)) ps
+dPat acc (PCon _ _ args) = fold dPat acc args
 dPat acc (PAs _ _ _ p) = dPat acc p
 -- `PRec` of a declared record is rewritten to `PCon` (`rewriteProgramRecPats`),
 -- `POr` is expanded into arm candidates (`lowerOrArms`) and desugar lifts `PAnn`
@@ -407,7 +400,7 @@ dPat acc (PVar _ _ _ | PWild | PLit _ | PRng _ _ _ | PRec _ _ _ _ | POr _ | PAnn
 dTree : DemandAcc -> CTree -> DemandAcc
 dTree acc (CTGuard _ fail) = dTree acc fail
 dTree acc (CTDrop sub) = dTree acc sub
-dTree acc (CTSwitch branches dft) = dTree (walkEach dBranch acc branches) dft
+dTree acc (CTSwitch branches dft) = dTree (fold dBranch acc branches) dft
 dTree acc _ = acc
 
 dBranch : DemandAcc -> CTBranch -> DemandAcc
@@ -426,7 +419,7 @@ dSwitchHead acc _ = acc
 -- structurally over every clause body.
 -- Local spellings retain legacy mode eligibility; extern binding uses facts.
 programUsesStr : OrdMap ExternDeclFact -> List CBind -> Bool
-programUsesStr facts groups = anyBind (bindUsesStr facts) groups
+programUsesStr facts groups = anyList (bindUsesStr facts) groups
 
 bindUsesStr : OrdMap ExternDeclFact -> CBind -> Bool
 bindUsesStr facts (CBind _ clauses _ _) =
@@ -634,10 +627,6 @@ stmtHasDecision : CStmt -> Bool
 stmtHasDecision (CSExpr e) = exprHasDecision e
 stmtHasDecision (CSLet _ _ e) = exprHasDecision e
 stmtHasDecision _ = False
-
-anyBind : (CBind -> Bool) -> List CBind -> Bool
-anyBind _ [] = False
-anyBind p (b :: rest) = p b || anyBind p rest
 
 fnMemberIndexW : OrdMap Unit -> String -> Bool
 fnMemberIndexW names n = omHasKey n names
@@ -1128,7 +1117,7 @@ planWasmDemand constructors inputs (cp@(CProgram groups ctorArs _ impls _ facts)
       || hasUse source UseStr
       || hasUse source UseFloat
   let ctx = wasmTypeContext inputs.ctorFloatFields cp
-  let clos = anyBind (bindUsesClosures ctx.fnNames ctorArs) groups
+  let clos = anyList (bindUsesClosures ctx.fnNames ctorArs) groups
   let refMode =
     clos
       || programUsesAdt groups ctorArs

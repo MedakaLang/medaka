@@ -82,11 +82,6 @@ synthParams : Int -> List String
 synthParams n = map (i => "__wparg" ++ intToString i) (range 0 n)
 
 export
-zipPats : List Pat -> List WParam -> List (Pat, WParam)
-zipPats (p :: ps) (a :: bs) = (p, a) :: zipPats ps bs
-zipPats _ _ = []
-
-export
 allPlainParams : List Pat -> Bool
 allPlainParams pats = not (anyList (p => not (isPlainParam p)) pats)
 

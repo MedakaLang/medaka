@@ -1,5 +1,5 @@
 # META
-source_lines=577
+source_lines=595
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{
@@ -154,6 +154,23 @@ public export data SlotCallee = SlotCallee {
   inherited : Bool,
   declaredArity : Int,
 } deriving (Eq, Debug)
+
+-- the declaration word of the interface an impl entry implements (the `ifaceWordOf`
+-- word), which a `CMethod` occurrence carries too, so the two compare with `==`
+export
+implEntryIfaceWord : CImplEntry -> String
+implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
+implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
+  ifaceWord
+
+-- the entries of the interface an occurrence resolved to (`""`: none recorded, and
+-- nothing is narrowed), so two interfaces' same-spelled methods are never
+-- candidates for one another
+export
+narrowByIface : String -> List CImplEntry -> List CImplEntry
+narrowByIface "" entries = entries
+narrowByIface iface entries =
+  filterList (ent => implEntryIfaceWord ent == iface) entries
 
 -- the slots of interface [iface], in declaration order
 export
@@ -490,6 +507,7 @@ trmcImplKeys ctors impls groups =
         groups))
     omEmpty
 
+export
 indexImplEntries : List CImplEntry ->
   Int ->
   OrdMap CImplEntry ->
@@ -608,6 +626,12 @@ data DemandScope = DemandScope {
 (DData Public "SlotCallee" () ((variant "SlotCallee" (ConNamed (field "group" (TyCon "Int")) (field "inherited" (TyCon "Bool")) (field "declaredArity" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "SlotCallee")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "SlotCallee" ((rf "group" (PVar "$der$a0")) (rf "inherited" (PVar "$der$a1")) (rf "declaredArity" (PVar "$der$a2"))) false) (PRec "SlotCallee" ((rf "group" (PVar "$der$b0")) (rf "inherited" (PVar "$der$b1")) (rf "declaredArity" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "SlotCallee")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "SlotCallee" ((rf "group" (PVar "$der$a0")) (rf "inherited" (PVar "$der$a1")) (rf "declaredArity" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SlotCallee {")) (ELit (LString " group = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", inherited = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declaredArity = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "implEntryIfaceWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
+(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
+(DTypeSig true "narrowByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "narrowByIface" ((PLit (LString "")) (PVar "entries")) (EVar "entries"))
+(DFunDef false "narrowByIface" ((PVar "iface") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "entries")))
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
@@ -667,7 +691,7 @@ data DemandScope = DemandScope {
 (DFunDef false "implGroupKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
 (DTypeSig false "trmcImplKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "trmcImplKeys" ((PVar "ctors") (PVar "impls") (PVar "groups")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "g")) (EApp (EApp (EVar "implGroupKey") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "method")) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "flatMap") (ELam ((PVar "i")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "indexed")) (arm (PCon "Some" (PCon "CImplEntry" PWild PWild PWild (PVar "body"))) () (EListLit (EApp (EVar "snd") (EApp (EVar "implKeyClause") (EVar "body"))))) (arm (PCon "None") () (EListLit))))) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "indices"))) (DoExpr (EApp (EApp (EApp (EVar "clausesTrmc") (EVar "ctors")) (EApp (EApp (EApp (EVar "methodSelf") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "method")) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")) (EApp (EVar "firstPats") (EVar "clauses")))) (EVar "clauses")))))) (EVar "groups")))) (EVar "omEmpty")))))
-(DTypeSig false "indexImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
+(DTypeSig true "indexImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
 (DFunDef false "indexImplEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "indexImplEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig false "implKeyClause" (TyFun (TyCon "CImplBody") (TyTuple (TyCon "String") (TyCon "CClause"))))
@@ -715,6 +739,12 @@ data DemandScope = DemandScope {
 (DData Public "SlotCallee" () ((variant "SlotCallee" (ConNamed (field "group" (TyCon "Int")) (field "inherited" (TyCon "Bool")) (field "declaredArity" (TyCon "Int"))))) ())
 (DImpl true "Eq" ((TyCon "SlotCallee")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PRec "SlotCallee" ((rf "group" (PVar "$der$a0")) (rf "inherited" (PVar "$der$a1")) (rf "declaredArity" (PVar "$der$a2"))) false) (PRec "SlotCallee" ((rf "group" (PVar "$der$b0")) (rf "inherited" (PVar "$der$b1")) (rf "declaredArity" (PVar "$der$b2"))) false)) () (EBinOp "&&" (EBinOp "&&" (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0")) (EApp (EApp (EVar "$core.eq") (EVar "$der$a1")) (EVar "$der$b1"))) (EApp (EApp (EVar "$core.eq") (EVar "$der$a2")) (EVar "$der$b2"))))))))
 (DImpl true "Debug" ((TyCon "SlotCallee")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PRec "SlotCallee" ((rf "group" (PVar "$der$a0")) (rf "inherited" (PVar "$der$a1")) (rf "declaredArity" (PVar "$der$a2"))) false) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "SlotCallee {")) (ELit (LString " group = "))) (EApp (EVar "$core.debug") (EVar "$der$a0"))) (ELit (LString ", inherited = "))) (EApp (EVar "$core.debug") (EVar "$der$a1"))) (ELit (LString ", declaredArity = "))) (EApp (EVar "$core.debug") (EVar "$der$a2"))) (ELit (LString " }"))))))))
+(DTypeSig true "implEntryIfaceWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
+(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
+(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
+(DTypeSig true "narrowByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
+(DFunDef false "narrowByIface" ((PLit (LString "")) (PVar "entries")) (EVar "entries"))
+(DFunDef false "narrowByIface" ((PVar "iface") (PVar "entries")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "entries")))
 (DTypeSig true "interfaceSlots" (TyFun (TyCon "MethodTables") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "MethodSlot")))))
 (DFunDef false "interfaceSlots" ((PVar "tables") (PVar "iface")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "iface")) (EFieldAccess (EVar "tables") "slots"))))
 (DTypeSig false "planMethodTables" (TyFun (TyCon "CProgram") (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyCon "MethodTables"))))
@@ -774,7 +804,7 @@ data DemandScope = DemandScope {
 (DFunDef false "implGroupKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EApp (EVar "lenKey") (EVar "method")) (EVar "key")))
 (DTypeSig false "trmcImplKeys" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplClauseGroup")) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))))
 (DFunDef false "trmcImplKeys" ((PVar "ctors") (PVar "impls") (PVar "groups")) (EBlock (DoLet false false (PVar "indexed") (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "impls")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "g")) (EApp (EApp (EVar "implGroupKey") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "method")) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")))) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EDictApp "flatMap") (ELam ((PVar "i")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "indexed")) (arm (PCon "Some" (PCon "CImplEntry" PWild PWild PWild (PVar "body"))) () (EListLit (EApp (EVar "snd") (EApp (EVar "implKeyClause") (EVar "body"))))) (arm (PCon "None") () (EListLit))))) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "indices"))) (DoExpr (EApp (EApp (EApp (EVar "clausesTrmc") (EVar "ctors")) (EApp (EApp (EApp (EVar "methodSelf") (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "method")) (EFieldAccess (EAnnot (EVar "g") (TyCon "ImplClauseGroup")) "key")) (EApp (EVar "firstPats") (EVar "clauses")))) (EVar "clauses")))))) (EVar "groups")))) (EVar "omEmpty")))))
-(DTypeSig false "indexImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
+(DTypeSig true "indexImplEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
 (DFunDef false "indexImplEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "indexImplEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig false "implKeyClause" (TyFun (TyCon "CImplBody") (TyTuple (TyCon "String") (TyCon "CClause"))))

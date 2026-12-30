@@ -1,5 +1,5 @@
 # META
-source_lines=189
+source_lines=172
 stages=DESUGAR,MARK
 # SOURCE
 -- A build's private scratch directory: where it is made, how it is removed, and the sweep
@@ -106,14 +106,6 @@ withBuildScratch build = match makeTempDir ()
     cleanupTempDir tmpDir
     res
 
--- Best-effort removal of every entry the build staged in the scratch dir: the
--- flat files, and the directories a native probe stages (its shim package).
-removeEntries : String -> List String -> <IO> Unit
-removeEntries _ [] = ()
-removeEntries dir (n :: rest) =
-  removeEntry dir n
-  removeEntries dir rest
-
 -- One staged entry.  `removeFile` unlinks a file or a symbolic link itself and
 -- refuses a directory, so only a refused entry can be one, and it is entered
 -- (`cleanupTempDir`, the recursion) only when its real path is directly under
@@ -136,7 +128,9 @@ cleanupTempDir : String -> <IO> Unit
 cleanupTempDir dir = match listDir dir
   Err _ => ()
   Ok entries =>
-    removeEntries dir entries
+    -- The flat files, and the directories a native probe stages (its shim
+    -- package).
+    each (removeEntry dir) entries
     bestEffort
       "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"
       (removeDir dir)
@@ -155,7 +149,8 @@ cleanupTempDir dir = match listDir dir
 export
 sweepStaleTempDirs : Unit -> <IO> Unit
 sweepStaleTempDirs _ =
-  sweepEachRoot
+  each
+    sweepRoot
     (sweepRootsFrom
       (envOr "TMPDIR" "")
       (envOr "MEDAKA_SCRATCH" defaultScratchRoot))
@@ -164,12 +159,6 @@ sweepStaleTempDirs _ =
 sweepRootsFrom : String -> String -> List String
 sweepRootsFrom tmpdir scratch =
   if isExplicitScratch tmpdir then [tmpdir, "/tmp"] else [scratch, "/tmp"]
-
-sweepEachRoot : List String -> <IO> Unit
-sweepEachRoot [] = ()
-sweepEachRoot (r :: rest) =
-  sweepRoot r
-  sweepEachRoot rest
 
 -- `find` without `-H`: a `medaka_build_*` symlink is not a directory to it,
 -- so the sweep never follows one out of the root.
@@ -183,14 +172,8 @@ sweepRoot root = match listDir root
         map (joinPath root) built
           ++ ["-maxdepth", "0", "-type", "d", "-mmin", "+360"]
       match runCommand "find" findArgs
-        Ok (_, out, _) => sweepEachStale (filter (/= "") (split "\n" out))
+        Ok (_, out, _) => each cleanupTempDir (filter (/= "") (split "\n" out))
         Err _ => ()
-
-sweepEachStale : List String -> <IO> Unit
-sweepEachStale [] = ()
-sweepEachStale (d :: rest) =
-  cleanupTempDir d
-  sweepEachStale rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" true) (mem "buildErr" false))))
@@ -222,25 +205,16 @@ sweepEachStale (d :: rest) =
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))
 (DFunDef false "withBuildScratch" ((PVar "build")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EVar "build") (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))
-(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "removeEntry") (EVar "dir")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
 (DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntry" ((PVar "dir") (PVar "n")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))) (DoExpr (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "n"))) (EApp (EVar "cleanupTempDir") (EVar "path")) (ELit LUnit)))))))
 (DTypeSig true "cleanupTempDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
+(DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EVar "each") (EApp (EVar "removeEntry") (EVar "dir"))) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
 (DTypeSig true "sweepStaleTempDirs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepStaleTempDirs" (PWild) (EApp (EVar "sweepEachRoot") (EApp (EApp (EVar "sweepRootsFrom") (EApp (EApp (EVar "envOr") (ELit (LString "TMPDIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_SCRATCH"))) (EVar "defaultScratchRoot")))))
+(DFunDef false "sweepStaleTempDirs" (PWild) (EApp (EApp (EVar "each") (EVar "sweepRoot")) (EApp (EApp (EVar "sweepRootsFrom") (EApp (EApp (EVar "envOr") (ELit (LString "TMPDIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_SCRATCH"))) (EVar "defaultScratchRoot")))))
 (DTypeSig false "sweepRootsFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "sweepRootsFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir") (ELit (LString "/tmp"))) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
-(DTypeSig false "sweepEachRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepEachRoot" ((PList)) (ELit LUnit))
-(DFunDef false "sweepEachRoot" ((PCons (PVar "r") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "sweepRoot") (EVar "r"))) (DoExpr (EApp (EVar "sweepEachRoot") (EVar "rest")))))
 (DTypeSig false "sweepRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))
-(DTypeSig false "sweepEachStale" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepEachStale" ((PList)) (ELit LUnit))
-(DFunDef false "sweepEachStale" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "cleanupTempDir") (EVar "d"))) (DoExpr (EApp (EVar "sweepEachStale") (EVar "rest")))))
+(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EVar "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EVar "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EApp (EVar "each") (EVar "cleanupTempDir")) (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" true) (mem "buildErr" false))))
@@ -272,22 +246,13 @@ sweepEachStale (d :: rest) =
 (DFunDef false "scratchCandidatesFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir")) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
 (DTypeSig true "withBuildScratch" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))) (TyEffect ("IO") None (TyApp (TyApp (TyCon "Result") (TyCon "BuildReport")) (TyCon "BuildReport")))))
 (DFunDef false "withBuildScratch" ((PVar "build")) (EMatch (EApp (EVar "makeTempDir") (ELit LUnit)) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "buildErr") (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not create a scratch directory for the build: ")) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (arm (PCon "Ok" (PVar "tmpDir")) () (EBlock (DoLet false false (PVar "res") (EApp (EVar "build") (EVar "tmpDir"))) (DoExpr (EApp (EVar "cleanupTempDir") (EVar "tmpDir"))) (DoExpr (EVar "res"))))))
-(DTypeSig false "removeEntries" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "removeEntries" (PWild (PList)) (ELit LUnit))
-(DFunDef false "removeEntries" ((PVar "dir") (PCons (PVar "n") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "removeEntry") (EVar "dir")) (EVar "n"))) (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "rest")))))
 (DTypeSig false "removeEntry" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeEntry" ((PVar "dir") (PVar "n")) (EBlock (DoLet false false (PVar "path") (EApp (EApp (EVar "joinPath") (EVar "dir")) (EVar "n"))) (DoExpr (EMatch (EApp (EVar "removeFile") (EVar "path")) (arm (PCon "Ok" PWild) () (ELit LUnit)) (arm (PCon "Err" PWild) () (EIf (EBinOp "==" (EApp (EVar "canonicalOrSelf") (EVar "path")) (EApp (EApp (EVar "joinPath") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "n"))) (EApp (EVar "cleanupTempDir") (EVar "path")) (ELit LUnit)))))))
 (DTypeSig true "cleanupTempDir" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EVar "removeEntries") (EVar "dir")) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
+(DFunDef false "cleanupTempDir" ((PVar "dir")) (EMatch (EApp (EVar "listDir") (EVar "dir")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "entries")) () (EBlock (DoExpr (EApp (EApp (EDictApp "each") (EApp (EVar "removeEntry") (EVar "dir"))) (EVar "entries"))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "removing the emptied scratch dir at teardown; a leftover dir is swept by the next build's startup sweep"))) (EApp (EVar "removeDir") (EVar "dir"))))))))
 (DTypeSig true "sweepStaleTempDirs" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepStaleTempDirs" (PWild) (EApp (EVar "sweepEachRoot") (EApp (EApp (EVar "sweepRootsFrom") (EApp (EApp (EVar "envOr") (ELit (LString "TMPDIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_SCRATCH"))) (EVar "defaultScratchRoot")))))
+(DFunDef false "sweepStaleTempDirs" (PWild) (EApp (EApp (EDictApp "each") (EVar "sweepRoot")) (EApp (EApp (EVar "sweepRootsFrom") (EApp (EApp (EVar "envOr") (ELit (LString "TMPDIR"))) (ELit (LString "")))) (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_SCRATCH"))) (EVar "defaultScratchRoot")))))
 (DTypeSig false "sweepRootsFrom" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "sweepRootsFrom" ((PVar "tmpdir") (PVar "scratch")) (EIf (EApp (EVar "isExplicitScratch") (EVar "tmpdir")) (EListLit (EVar "tmpdir") (ELit (LString "/tmp"))) (EListLit (EVar "scratch") (ELit (LString "/tmp")))))
-(DTypeSig false "sweepEachRoot" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepEachRoot" ((PList)) (ELit LUnit))
-(DFunDef false "sweepEachRoot" ((PCons (PVar "r") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "sweepRoot") (EVar "r"))) (DoExpr (EApp (EVar "sweepEachRoot") (EVar "rest")))))
 (DTypeSig false "sweepRoot" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EVar "sweepEachStale") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))
-(DTypeSig false "sweepEachStale" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "sweepEachStale" ((PList)) (ELit LUnit))
-(DFunDef false "sweepEachStale" ((PCons (PVar "d") (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "cleanupTempDir") (EVar "d"))) (DoExpr (EApp (EVar "sweepEachStale") (EVar "rest")))))
+(DFunDef false "sweepRoot" ((PVar "root")) (EMatch (EApp (EVar "listDir") (EVar "root")) (arm (PCon "Err" PWild) () (ELit LUnit)) (arm (PCon "Ok" (PVar "names")) () (EMatch (EApp (EApp (EMethodRef "filter") (EApp (EVar "startsWith") (ELit (LString "medaka_build_")))) (EVar "names")) (arm (PList) () (ELit LUnit)) (arm (PVar "built") () (EBlock (DoLet false false (PVar "findArgs") (EBinOp "++" (EApp (EApp (EMethodRef "map") (EApp (EVar "joinPath") (EVar "root"))) (EVar "built")) (EListLit (ELit (LString "-maxdepth")) (ELit (LString "0")) (ELit (LString "-type")) (ELit (LString "d")) (ELit (LString "-mmin")) (ELit (LString "+360"))))) (DoExpr (EMatch (EApp (EApp (EVar "runCommand") (ELit (LString "find"))) (EVar "findArgs")) (arm (PCon "Ok" (PTuple PWild (PVar "out") PWild)) () (EApp (EApp (EDictApp "each") (EVar "cleanupTempDir")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString ""))))) (EApp (EApp (EVar "split") (ELit (LString "\n"))) (EVar "out"))))) (arm (PCon "Err" PWild) () (ELit LUnit))))))))))

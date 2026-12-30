@@ -16,7 +16,7 @@ import backend.llvm_emit_text.{unitLinkage}
 import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
 import backend.llvm_emit_unit_facts.{ForeignFn(..), UnitFacts, noUnitFacts}
 import backend.llvm_symbols.{SymbolDefect}
-import backend.trmc_analysis.{lengthS, bindName}
+import backend.trmc_analysis.{bindName}
 import frontend.ast.{Lit(..), noDeclLoc}
 import ir.core_ir.{
   CExpr(..), CBind(..), CClause(..), CProgram(..), CImplEntry(..),
@@ -26,7 +26,7 @@ import ir.core_locs.{mapEntryLocs}
 import ir.unit_rows.{binderlessEntry}
 import list.{head}
 import support.ordmap.{omInsert, omLookup, omHasKey, omEmpty}
-import support.util.{reverseL, contains}
+import support.util.{reverseL, contains, listLen}
 import types.runtime_types.{RuntimeType(..)}
 
 -- What the unit just emitted tells the units after it.
@@ -104,7 +104,7 @@ foreignSigOf e name = match sigLookup e name
   None => FnSig [] (runtimeLTy RTValue)
 
 bindClauseArity : CBind -> Int
-bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = lengthS pats
+bindClauseArity (CBind _ ((CClause pats _) :: _) _ _) = listLen pats
 bindClauseArity (CBind _ [] _ _) = 0
 
 -- An impl entry as the units after its own read it: no body, no binder and no

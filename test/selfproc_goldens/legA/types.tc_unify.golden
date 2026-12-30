@@ -12,7 +12,6 @@ atomBindersIn : (EffAtomTy -> List a) -> Ty -> List a
 atomHolding : EffLabel -> List Authority -> Option Atom
 atomNaming : String -> EffAtomTy -> List String
 atomsEscape : GraphCtx -> List Atom -> List Atom -> List Atom
-authElements : Authority -> List Authority
 authSlotNamesIn : ModuleCtx -> List (String, List Kind) -> (List Kind -> List Ty -> List a) -> Ty -> List a
 authorityFailureMsg : ModuleCtx -> String -> Option String -> Option String -> Authority -> Authority -> Option Authority -> String
 axesBesidePattern : Authority -> Authority -> Option (String, String)
@@ -94,6 +93,8 @@ indexRowEquate : ModuleCtx -> List Atom -> List Atom -> Unit
 ioJoinClause : GraphCtx -> List Atom -> List Atom -> String
 ioJoinIsNarrowed : GraphCtx -> Bool
 isCovariantPolarity : Polarity -> Bool
+isCovering : AuthorityDemand -> Bool
+isIndexHalf : AuthorityDemand -> Bool
 isOuterVariable : Int -> Mono -> Bool
 isPoisoned : ModuleCtx -> Int -> Bool
 isRigidCell : ModuleCtx -> Ref Effvar -> Bool
@@ -230,13 +231,13 @@ unifyIndexRowN : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowPlain : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
 unifyInto : DynCtx -> Bool -> Mono -> Mono -> Unit
-unifyIntoN : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
-unifyIntoOrd : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
-unifyIntoStep : DynCtx -> Bool -> Bool -> Mono -> Mono -> Unit
-unifyIntoUnseen : DynCtx -> Bool -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
+unifyIntoN : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoOrd : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoStep : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Unit
+unifyIntoUnseen : DynCtx -> OperandOrder -> Bool -> Mono -> Mono -> Mono -> Mono -> Unit
 unifyJoinRows : DynCtx -> Bool -> EffRow -> EffRow -> Unit
 unifyN : DynCtx -> Mono -> Mono -> Unit
-unifyOrdered : DynCtx -> Bool -> Mono -> Mono -> Unit
+unifyOrdered : DynCtx -> OperandOrder -> Mono -> Mono -> Unit
 unifyQualifiers : ModuleCtx -> Authority -> Authority -> Unit
 unifyRow : DynCtx -> EffRow -> EffRow -> Unit
 unifyRowN : DynCtx -> EffRow -> EffRow -> Unit
@@ -249,7 +250,7 @@ varDeeperThan : Int -> Mono -> Bool
 variableEscaped : Int -> Mono -> Bool
 wantAuthority : ModuleCtx -> Authority -> Authority -> Unit
 wantAuthorityFrom : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
-wantAuthorityOne : ModuleCtx -> Option String -> Option String -> Bool -> Bool -> Authority -> Authority -> Unit
+wantAuthorityOne : ModuleCtx -> Option String -> Option String -> AuthorityDemand -> Authority -> Authority -> Unit
 wantAuthorityWith : ModuleCtx -> Bool -> Authority -> Authority -> Unit
 wantIndexHalf : ModuleCtx -> Option String -> Bool -> Authority -> Authority -> Unit
 wantSlotAuthority : ModuleCtx -> Mono -> Authority -> Authority -> Unit

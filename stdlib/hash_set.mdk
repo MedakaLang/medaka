@@ -76,6 +76,8 @@ fromList xs =
 -- 8
 
 insertAll : (Eq a, Hashable a) => List a -> HashSet a -> Unit
+-- A closure per call costs what `hash_map`'s `insertAll` measured, 12%.
+-- lint-disable-next-line rule-list-recursion
 insertAll [] _ = ()
 insertAll (x :: rest) s =
   insertInPlace x s
@@ -307,10 +309,6 @@ foldrElems f z xs0 = go xs0
     go [] = z
     go (x :: rest) = f x (go rest)
 
-foldlElems : (b -> a -> <e> b) -> b -> List a -> <e> b
-foldlElems _ z [] = z
-foldlElems f z (x :: rest) = foldlElems f (f z x) rest
-
 -- ── Instances ───────────────────────────────────────────────────────────
 
 -- Walks one bucket from the element `x` on and returns the step's own
@@ -351,7 +349,7 @@ foldUntilBuckets f arr z0 = go z0 (arrayLength arr - 1)
    > length (fromList [3, 1, 2, 1])
    3 -}
 export impl Foldable HashSet where
-  fold f z s = foldlElems f z (elemList s)
+  fold f z s = fold f z (elemList s)
   foldRight f z s = foldrElems f z (elemList s)
   foldUntil f z (HashSet buckets _) = foldUntilBuckets f !buckets z
   toList s = elemList s
@@ -362,12 +360,16 @@ export impl Foldable HashSet where
 -- True
 
 noneIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
+-- As `allIn`.
+-- lint-disable-next-line rule-list-recursion
 noneIn [] _ = True
 noneIn (x :: rest) s
   | has x s = False
   | otherwise = noneIn rest s
 
 allIn : (Eq a, Hashable a) => List a -> HashSet a -> Bool
+-- A closure per call costs what `hash_map`'s `allEntriesIn` measured, 37%.
+-- lint-disable-next-line rule-list-recursion
 allIn [] _ = True
 allIn (x :: rest) s
   | has x s = allIn rest s

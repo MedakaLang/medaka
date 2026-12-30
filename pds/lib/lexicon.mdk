@@ -59,6 +59,7 @@ import string.{
 }
 import int
 import string.{byteLength}
+import lib.ascii.{alphaByte, alphaNumericByte, digitByte, lowerByte}
 import lib.atsyntax.{
   validateAtIdentifier,
   validateAtUri,
@@ -778,7 +779,7 @@ languageValid text =
       primary :: rest =>
         if isPrivateSingleton primary then
           privateUseTail rest
-        else if subtagOf 2 3 isLowerCode primary then
+        else if subtagOf 2 3 lowerByte primary then
           languageTail rest
         else
           False
@@ -786,8 +787,8 @@ languageValid text =
 
 languageTail : List String -> Bool
 languageTail subtags =
-  let afterExtlang = dropUpTo 3 (subtagOf 3 3 isAlphaCode) subtags
-  let afterScript = dropOne (subtagOf 4 4 isAlphaCode) afterExtlang
+  let afterExtlang = dropUpTo 3 (subtagOf 3 3 alphaByte) subtags
+  let afterScript = dropOne (subtagOf 4 4 alphaByte) afterExtlang
   let afterRegion = dropOne isRegion afterScript
   variantsTail (S.fromList []) afterRegion
 
@@ -833,23 +834,22 @@ startsExtension [] = False
 
 privateUseTail : List String -> Bool
 privateUseTail subtags =
-  not (C.isEmpty subtags) && all (subtagOf 1 8 isAlnumCode) subtags
+  not (C.isEmpty subtags) && all (subtagOf 1 8 alphaNumericByte) subtags
 
 isRegion : String -> Bool
-isRegion subtag =
-  subtagOf 2 2 isAlphaCode subtag || subtagOf 3 3 isDigitCode subtag
+isRegion subtag = subtagOf 2 2 alphaByte subtag || subtagOf 3 3 digitByte subtag
 
 isVariant : String -> Bool
 isVariant subtag =
-  subtagOf 5 8 isAlnumCode subtag
-    || subtagOf 4 4 isAlnumCode subtag && isDigitCode (firstCode subtag)
+  subtagOf 5 8 alphaNumericByte subtag
+    || subtagOf 4 4 alphaNumericByte subtag && digitByte (firstCode subtag)
 
 isExtensionSingleton : String -> Bool
 isExtensionSingleton subtag =
-  subtagOf 1 1 isAlnumCode subtag && not (isPrivateSingleton subtag)
+  subtagOf 1 1 alphaNumericByte subtag && not (isPrivateSingleton subtag)
 
 isExtensionPayload : String -> Bool
-isExtensionPayload = subtagOf 2 8 isAlnumCode
+isExtensionPayload = subtagOf 2 8 alphaNumericByte
 
 isPrivateSingleton : String -> Bool
 isPrivateSingleton subtag = subtag == "x" || subtag == "X"
@@ -865,18 +865,6 @@ firstCode : String -> Int
 firstCode subtag = match B.toArray (encodeUtf8 subtag)
   codes if arrayLength codes > 0 => codes[0]
   _ => 0
-
-isLowerCode : Int -> Bool
-isLowerCode c = c >= 97 && c <= 122
-
-isAlphaCode : Int -> Bool
-isAlphaCode c = isLowerCode c || c >= 65 && c <= 90
-
-isDigitCode : Int -> Bool
-isDigitCode c = c >= 48 && c <= 57
-
-isAlnumCode : Int -> Bool
-isAlnumCode c = isAlphaCode c || isDigitCode c
 
 -- ── uri and at-uri ──────────────────────────────────────────────────────────
 

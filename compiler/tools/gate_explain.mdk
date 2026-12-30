@@ -60,11 +60,12 @@ blastRadiusPrefixes : List String
 blastRadiusPrefixes =
   ["compiler/support/*", "compiler/entries/*", "stdlib/*", "runtime/*"]
 
+-- The first of `prefixes` that `path` matches.
 export
 blastHit : List String -> String -> Option String
-blastHit [] _ = None
-blastHit (p :: ps) path = if globMatch p path then Some p else blastHit ps path
+blastHit prefixes path = find (p => globMatch p path) prefixes
 
+export
 {- | Layer 1b: is this path PROSE?  The same allowlist
    `.github/workflows/ci.yml`'s `detect` job applies (its nondoc case), kept
    in the same order for the same reason its own comment gives: `test/**` is

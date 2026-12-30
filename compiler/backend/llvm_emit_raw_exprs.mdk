@@ -18,7 +18,7 @@ import backend.llvm_emit_types.{
 import backend.native_call_plan.{
   NativeArgument(..), NativeResult(..), NativeCall, emitterCall
 }
-import backend.trmc_analysis.{flattenApp, lengthS, freeVars, lastStmtExpr}
+import backend.trmc_analysis.{flattenApp, freeVars, lastStmtExpr}
 import frontend.ast.{
   Lit(..), Pat(..), BinderId(..), isU64Head, isI32Head, isBoxed64Head,
   isTaggedFixedHead
@@ -50,10 +50,10 @@ staticIsU64 e env ex0 = go ex0
       (CVar f _, args) =>
         if isLocal env f then
           False
-        else if isU64RawKernel (runtimeName e f) (lengthS args) then
+        else if isU64RawKernel (runtimeName e f) (listLen args) then
           True
         else
-          isSome (rawWorkerReturning e f (lengthS args) RawU64)
+          isSome (rawWorkerReturning e f (listLen args) RawU64)
       _ => False
 
 -- the heads computed as `i32`s.
@@ -106,11 +106,11 @@ static32Kind e env ex0 = go ex0
         if isLocal env f then
           RawWord
         else if isTruncate32 (runtimeName e f) then
-          if lengthS args == 1 then
+          if listLen args == 1 then
             if runtimeName e f == "i32Truncate" then RawI32 else RawU32
           else
             RawWord
-        else match rawWorkerReturning32 e f (lengthS args)
+        else match rawWorkerReturning32 e f (listLen args)
           Some (_, w) => rawWorkerRet w
           None => RawWord
       _ => RawWord
@@ -188,7 +188,7 @@ u64EscapesArgs e x xs0 xs1 = go xs0 xs1
 u64ArgRaw : Emit -> String -> List CExpr -> List Bool
 u64ArgRaw e f args =
   let key = runtimeName e f
-  let n = lengthS args
+  let n = listLen args
   if key == "u64TruncateToInt" && n == 1 then
     [True]
   else if isW64RawKernel key n then
@@ -214,15 +214,15 @@ u64Shaped _ (CBinPrim op _ _ tag _) = isU64Head tag && isArithOp op
 u64Shaped e (CIf _ t f) = u64Shaped e t && u64Shaped e f
 u64Shaped e ex = match flattenApp ex []
   (CVar f _, args) =>
-    if isU64RawKernel (runtimeName e f) (lengthS args) then
+    if isU64RawKernel (runtimeName e f) (listLen args) then
       True
     else
-      isSome (rawWorkerReturning e f (lengthS args) RawU64)
+      isSome (rawWorkerReturning e f (listLen args) RawU64)
   _ => False
 
 -- every free occurrence of `x` in `ex`.
 occurrencesOf : String -> CExpr -> Int
-occurrencesOf x ex = lengthS (filterList (== x) (freeVars [] ex))
+occurrencesOf x ex = listLen (filterList (== x) (freeVars [] ex))
 
 -- the kernels `emitU64Raw` computes on payloads whose result is a `U64`, at their
 -- full arity.
@@ -272,12 +272,12 @@ floatCallOf : Emit -> OrdMap (String, LTy) -> CExpr -> Option FloatCall
 floatCallOf e env ex = match appParts ex
   (CVar f _, args, _) if not (isLocal env f) => match (runtimeName e f, args)
     ("intToFloat", [a]) => Some (FromInt a)
-    (name, _) => match floatNative e f name (lengthS args)
+    (name, _) => match floatNative e f name (listLen args)
       Some plan => Some (FromNative plan args)
       None =>
         map
           ((sym, w) => FromWorker sym w args)
-          (rawWorkerReturning e f (lengthS args) RawF64B)
+          (rawWorkerReturning e f (listLen args) RawF64B)
   _ => None
 
 -- the native call plan of extern [f], runtime name [name], when it returns a

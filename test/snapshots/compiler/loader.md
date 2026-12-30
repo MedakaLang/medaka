@@ -1,5 +1,5 @@
 # META
-source_lines=3770
+source_lines=3759
 stages=DESUGAR,MARK
 # SOURCE
 -- The program an entry file reaches through its imports, its modules in dependency
@@ -81,7 +81,7 @@ import driver.package_graph.{
   shadowedBy,
 }
 import string as Str
-import list.{drop, dropEnd, head, last, sortOn, take}
+import list.{drop, dropEnd, head, last, sortOn, take, unique}
 import support.manifest.{
   ManifestLine(..),
   Opener(..),
@@ -401,11 +401,8 @@ dottedImportOf mid ((DAttrib _ d) :: rest) = dottedImportOf mid (d :: rest)
 dottedImportOf mid (_ :: rest) = dottedImportOf mid rest
 
 holdsModules : String -> List String -> <IO> Bool
-holdsModules _ [] = False
-holdsModules mid (root :: rest) =
-  match listDir "\{root}/\{joinSlash (Str.split "." mid)}"
-    Ok _ => True
-    Err _ => holdsModules mid rest
+holdsModules mid roots =
+  any (root => isOk (listDir "\{root}/\{joinSlash (Str.split "." mid)}")) roots
 
 -- The importable modules of the stdlib, sorted, for the "available modules"
 -- help of an unknown module: `crypto/hmac.mdk` is `crypto.hmac`, and `core` and
@@ -2890,7 +2887,7 @@ importNotes stdlib graph importer root (OtherPackage _ boundary) =
 importNotes _ _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
   inRoot = Some root,
-  inDeclares = uniqueNames (map (l => l.dlName) (readDepLines root)),
+  inDeclares = unique (map (l => l.dlName) (readDepLines root)),
 }
 importNotes _ _ _ _ (Found _ _) = noImportNotes
 
@@ -3043,11 +3040,6 @@ pathFromManifest dir l = match l.dlSource
       l.dlPath
     else
       relativeBetween (canonicalOrSelf dir) (canonicalOrSelf l.dlRoot)
-
--- [names] without repeats, each at its first place.
-uniqueNames : List String -> List String
-uniqueNames [] = []
-uniqueNames (n :: ns) = n :: uniqueNames (filter (/= n) ns)
 
 -- The directory of the package that holds the file [path]: that of the nearest
 -- `medaka.toml` above it, else its own directory.
@@ -3697,13 +3689,10 @@ export
 retainParsed : Ref (OrdMap (List Decl)) -> List String -> Unit
 retainParsed cacheRef srcs =
   let old = !cacheRef
-  cacheRef := omFromPairs (retainedEntries old srcs) omEmpty
-
-retainedEntries : OrdMap (List Decl) -> List String -> List (String, List Decl)
-retainedEntries _ [] = []
-retainedEntries old (src :: rest) = match omLookup src old
-  Some decls => (src, decls) :: retainedEntries old rest
-  None => retainedEntries old rest
+  cacheRef :=
+    omFromPairs
+      (filterMap (src => map (decls => (src, decls)) (omLookup src old)) srcs)
+      omEmpty
 
 -- `finishLoad` for a walk that parsed through the memo: the memo narrows to the
 -- sources the returned modules were parsed from.
@@ -3788,7 +3777,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "realPathsOf" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unnamed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isName" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "dropEnd" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "dropEnd" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
@@ -3869,8 +3858,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "dottedImportOf" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest")))
 (DTypeSig false "holdsModules" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "holdsModules" (PWild (PList)) (EVar "False"))
-(DFunDef false "holdsModules" ((PVar "mid") (PCons (PVar "root") (PVar "rest"))) (EMatch (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "rest")))))
+(DFunDef false "holdsModules" ((PVar "mid") (PVar "roots")) (EApp (EApp (EVar "any") (ELam ((PVar "root")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString ""))))))) (EVar "roots")))
 (DTypeSig true "availableModuleIds" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "availableModuleIds" ((PVar "stdlibDir")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit (ELit (LString "core")) (ELit (LString "runtime")))) (EVar "stdlibDir")) (ELit (LString "")))))
 (DTypeSig false "moduleIdsUnder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
@@ -4372,7 +4360,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "importNotes" (PWild PWild PWild PWild (PCon "NotInPackage" PWild (PVar "root"))) (ERecordUpdate (EVar "noImportNotes") ((fa "inModules" (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit)) (EVar "root")) (ELit (LString ""))))))))
 (DFunDef false "importNotes" (PWild (PVar "graph") (PVar "importer") (PVar "root") (PCon "Undeclared" (PVar "l"))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "importingPackageDir") (EVar "graph")) (EVar "importer")) (EVar "root"))) (DoExpr (ERecordUpdate (EApp (EVar "importerNotes") (EVar "dir")) ((fa "inDeclarer" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EFieldAccess (EVar "l") "dlManifest"))))) (fa "inPath" (EApp (EVar "Some") (EApp (EApp (EVar "pathFromManifest") (EVar "dir")) (EVar "l")))))))))
 (DFunDef false "importNotes" ((PVar "stdlib") (PVar "graph") (PVar "importer") (PVar "root") (PCon "OtherPackage" PWild (PVar "boundary"))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "importingPackageDir") (EVar "graph")) (EVar "importer")) (EVar "root"))) (DoLet false false (PVar "cBoundary") (EApp (EVar "canonicalOrSelf") (EVar "boundary"))) (DoLet false false (PVar "name") (EApp (EVar "packageNameIn") (EVar "boundary"))) (DoLet false false (PVar "isStdlib") (EBinOp "==" (EApp (EApp (EVar "map") (EVar "canonicalOrSelf")) (EVar "stdlib")) (EApp (EVar "Some") (EVar "cBoundary")))) (DoLet false false (PVar "reach") (ERecordCreate "ForeignReach" ((fa "stdlib" (EVar "stdlib")) (fa "graph" (EVar "graph")) (fa "root" (EVar "root")) (fa "dir" (EVar "dir")) (fa "boundary" (EVar "boundary")) (fa "name" (EVar "name"))))) (DoExpr (ERecordUpdate (EApp (EVar "importerNotes") (EVar "dir")) ((fa "inPath" (EApp (EVar "Some") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "cBoundary")))) (fa "inOwner" (EIf (EVar "isStdlib") (EVar "None") (EApp (EVar "Some") (EVar "name")))) (fa "inRename" (EIf (EVar "isStdlib") (EVar "None") (EApp (EVar "renameStep") (EVar "reach")))) (fa "inRemedy" (EIf (EVar "isStdlib") (EVar "NoRemedy") (EApp (EVar "otherRemedy") (EVar "reach")))))))))
-(DFunDef false "importNotes" (PWild PWild PWild (PVar "root") (PCon "NotFound")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "root")))) (fa "inRoot" (EApp (EVar "Some") (EVar "root"))) (fa "inDeclares" (EApp (EVar "uniqueNames") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlName"))) (EApp (EVar "readDepLines") (EVar "root"))))))))
+(DFunDef false "importNotes" (PWild PWild PWild (PVar "root") (PCon "NotFound")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "root")))) (fa "inRoot" (EApp (EVar "Some") (EVar "root"))) (fa "inDeclares" (EApp (EVar "unique") (EApp (EApp (EVar "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlName"))) (EApp (EVar "readDepLines") (EVar "root"))))))))
 (DFunDef false "importNotes" (PWild PWild PWild PWild (PCon "Found" PWild PWild)) (EVar "noImportNotes"))
 (DTypeSig false "importerNotes" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportNotes"))))
 (DFunDef false "importerNotes" ((PVar "dir")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "dir")))) (fa "inRootDir" (EApp (EVar "Some") (EVar "dir"))) (fa "inManifest" (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (fa "inHasManifest" (EApp (EVar "manifestThere") (EVar "dir"))))))
@@ -4397,9 +4385,6 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "keyAccepted" ((PVar "stdlib") (PVar "dir") (PVar "rootDir") (PVar "cBoundary") (PVar "name")) (EBinOp "&&" (EApp (EVar "isImportSegment") (EVar "name")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EApp (EApp (EVar "omFromNames") (EListLit (EVar "cBoundary"))) (EVar "omEmpty"))) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "name")))))
 (DTypeSig false "pathFromManifest" (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "pathFromManifest" ((PVar "dir") (PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "GitSource" PWild PWild) () (EFieldAccess (EVar "l") "dlPath")) (arm PWild () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EFieldAccess (EVar "l") "dlPath")) (EFieldAccess (EVar "l") "dlPath") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "l") "dlRoot")))))))
-(DTypeSig false "uniqueNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "uniqueNames" ((PList)) (EListLit))
-(DFunDef false "uniqueNames" ((PCons (PVar "n") (PVar "ns"))) (EBinOp "::" (EVar "n") (EApp (EVar "uniqueNames") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "n")))) (EVar "ns")))))
 (DTypeSig false "packageDirOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "packageDirOf" ((PVar "path")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "dir")) (EApp (EVar "findManifestDir") (EVar "dir"))))))
 (DTypeSig false "packageNameIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -4509,10 +4494,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "parseCachedWith" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "parseCachedWith" ((PVar "parseSource") (PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSource") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
 (DTypeSig true "retainParsed" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "srcs"))) (EVar "omEmpty"))))))
-(DTypeSig false "retainedEntries" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "retainedEntries" (PWild (PList)) (EListLit))
-(DFunDef false "retainedEntries" ((PVar "old") (PCons (PVar "src") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "rest")))))
+(DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "filterMap") (ELam ((PVar "src")) (EApp (EApp (EVar "map") (ELam ((PVar "decls")) (ETuple (EVar "src") (EVar "decls")))) (EApp (EApp (EVar "omLookup") (EVar "src")) (EVar "old"))))) (EVar "srcs"))) (EVar "omEmpty"))))))
 (DTypeSig false "finishCachedLoad" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))
 (DFunDef false "finishCachedLoad" ((PVar "parseCacheRef") (PCon "Ok" (PTuple (PVar "acc") (PVar "notes")))) (EBlock (DoExpr (EApp (EApp (EVar "retainParsed") (EVar "parseCacheRef")) (EApp (EVar "settleLoad") (EVar "acc")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishCachedLoad" (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))
@@ -4538,7 +4520,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DUse false (UseGroup ("support" "diag_codes") ((mem "DiagCode" true))))
 (DUse false (UseGroup ("driver" "package_graph") ((mem "DepLine" true) (mem "DepSource" true) (mem "FormFault" true) (mem "ImportTarget" true) (mem "PackageCtx" false) (mem "PackageError" true) (mem "PackageGraph" false) (mem "realPathsOf" false) (mem "ShadowKind" true) (mem "ShadowOwner" true) (mem "Shadowed" true) (mem "Unnamed" true) (mem "Unread" true) (mem "GraphReading" false) (mem "contextOf" false) (mem "declaredContext" false) (mem "declaredNamesOf" false) (mem "entryDirOf" false) (mem "entryDirOfRoots" false) (mem "faultManifests" false) (mem "findManifestDir" false) (mem "inDependency" false) (mem "isName" false) (mem "judgePackageGraphBy" false) (mem "packageCacheRoot" false) (mem "readDepLines" false) (mem "readPackageName" false) (mem "resolveImport" false) (mem "rootName" false) (mem "rootOverrides" false) (mem "rootPackageDir" false) (mem "shadowedBy" false))))
 (DUse false (UseAlias ("string") "Str"))
-(DUse false (UseGroup ("list") ((mem "drop" false) (mem "dropEnd" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false))))
+(DUse false (UseGroup ("list") ((mem "drop" false) (mem "dropEnd" false) (mem "head" false) (mem "last" false) (mem "sortOn" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("support" "manifest") ((mem "ManifestLine" true) (mem "Opener" true) (mem "codePointText" false) (mem "controlsEscaped" false) (mem "manifestThere" false) (mem "readManifestAt" false))))
 (DUse false (UseGroup ("driver" "manifest_keys") ((mem "KeyFault" true) (mem "allowsInternalOf" false) (mem "keyFaultText" false) (mem "lintInternalOf" false) (mem "siteRootOf" false))))
 (DUse false (UseGroup ("support" "util") ((mem "anyList" false) (mem "contains" false) (mem "orElseOpt" false) (mem "reverseL" false) (mem "startsWith" false) (mem "endsWith" false) (mem "joinDot" false) (mem "joinWith" false) (mem "lookupAssoc" false) (mem "sortUniqS" false) (mem "testFileSuffix" false))))
@@ -4619,8 +4601,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "dottedImportOf" ((PVar "mid") (PCons (PCon "DAttrib" PWild (PVar "d")) (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EBinOp "::" (EVar "d") (EVar "rest"))))
 (DFunDef false "dottedImportOf" ((PVar "mid") (PCons PWild (PVar "rest"))) (EApp (EApp (EVar "dottedImportOf") (EVar "mid")) (EVar "rest")))
 (DTypeSig false "holdsModules" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Bool")))))
-(DFunDef false "holdsModules" (PWild (PList)) (EVar "False"))
-(DFunDef false "holdsModules" ((PVar "mid") (PCons (PVar "root") (PVar "rest"))) (EMatch (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString "")))) (arm (PCon "Ok" PWild) () (EVar "True")) (arm (PCon "Err" PWild) () (EApp (EApp (EVar "holdsModules") (EVar "mid")) (EVar "rest")))))
+(DFunDef false "holdsModules" ((PVar "mid") (PVar "roots")) (EApp (EApp (EDictApp "any") (ELam ((PVar "root")) (EApp (EVar "isOk") (EApp (EVar "listDir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EApp (EVar "joinSlash") (EApp (EApp (EVar "Str.split") (ELit (LString "."))) (EVar "mid"))))) (ELit (LString ""))))))) (EVar "roots")))
 (DTypeSig true "availableModuleIds" (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "availableModuleIds" ((PVar "stdlibDir")) (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit (ELit (LString "core")) (ELit (LString "runtime")))) (EVar "stdlibDir")) (ELit (LString "")))))
 (DTypeSig false "moduleIdsUnder" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String")))))))
@@ -5122,7 +5103,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "importNotes" (PWild PWild PWild PWild (PCon "NotInPackage" PWild (PVar "root"))) (ERecordUpdate (EVar "noImportNotes") ((fa "inModules" (EApp (EVar "sortUniqS") (EApp (EApp (EApp (EVar "moduleIdsUnder") (EListLit)) (EVar "root")) (ELit (LString ""))))))))
 (DFunDef false "importNotes" (PWild (PVar "graph") (PVar "importer") (PVar "root") (PCon "Undeclared" (PVar "l"))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "importingPackageDir") (EVar "graph")) (EVar "importer")) (EVar "root"))) (DoExpr (ERecordUpdate (EApp (EVar "importerNotes") (EVar "dir")) ((fa "inDeclarer" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EApp (EVar "dirOf") (EFieldAccess (EVar "l") "dlManifest"))))) (fa "inPath" (EApp (EVar "Some") (EApp (EApp (EVar "pathFromManifest") (EVar "dir")) (EVar "l")))))))))
 (DFunDef false "importNotes" ((PVar "stdlib") (PVar "graph") (PVar "importer") (PVar "root") (PCon "OtherPackage" PWild (PVar "boundary"))) (EBlock (DoLet false false (PVar "dir") (EApp (EApp (EApp (EVar "importingPackageDir") (EVar "graph")) (EVar "importer")) (EVar "root"))) (DoLet false false (PVar "cBoundary") (EApp (EVar "canonicalOrSelf") (EVar "boundary"))) (DoLet false false (PVar "name") (EApp (EVar "packageNameIn") (EVar "boundary"))) (DoLet false false (PVar "isStdlib") (EBinOp "==" (EApp (EApp (EMethodRef "map") (EVar "canonicalOrSelf")) (EVar "stdlib")) (EApp (EVar "Some") (EVar "cBoundary")))) (DoLet false false (PVar "reach") (ERecordCreate "ForeignReach" ((fa "stdlib" (EVar "stdlib")) (fa "graph" (EVar "graph")) (fa "root" (EVar "root")) (fa "dir" (EVar "dir")) (fa "boundary" (EVar "boundary")) (fa "name" (EVar "name"))))) (DoExpr (ERecordUpdate (EApp (EVar "importerNotes") (EVar "dir")) ((fa "inPath" (EApp (EVar "Some") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EVar "cBoundary")))) (fa "inOwner" (EIf (EVar "isStdlib") (EVar "None") (EApp (EVar "Some") (EVar "name")))) (fa "inRename" (EIf (EVar "isStdlib") (EVar "None") (EApp (EVar "renameStep") (EVar "reach")))) (fa "inRemedy" (EIf (EVar "isStdlib") (EVar "NoRemedy") (EApp (EVar "otherRemedy") (EVar "reach")))))))))
-(DFunDef false "importNotes" (PWild PWild PWild (PVar "root") (PCon "NotFound")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "root")))) (fa "inRoot" (EApp (EVar "Some") (EVar "root"))) (fa "inDeclares" (EApp (EVar "uniqueNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlName"))) (EApp (EVar "readDepLines") (EVar "root"))))))))
+(DFunDef false "importNotes" (PWild PWild PWild (PVar "root") (PCon "NotFound")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "root")))) (fa "inRoot" (EApp (EVar "Some") (EVar "root"))) (fa "inDeclares" (EApp (EVar "unique") (EApp (EApp (EMethodRef "map") (ELam ((PVar "l")) (EFieldAccess (EVar "l") "dlName"))) (EApp (EVar "readDepLines") (EVar "root"))))))))
 (DFunDef false "importNotes" (PWild PWild PWild PWild (PCon "Found" PWild PWild)) (EVar "noImportNotes"))
 (DTypeSig false "importerNotes" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportNotes"))))
 (DFunDef false "importerNotes" ((PVar "dir")) (ERecordUpdate (EVar "noImportNotes") ((fa "inImporter" (EApp (EVar "Some") (EApp (EVar "packageNameIn") (EVar "dir")))) (fa "inRootDir" (EApp (EVar "Some") (EVar "dir"))) (fa "inManifest" (EApp (EVar "Some") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "dir"))) (ELit (LString "/medaka.toml"))))) (fa "inHasManifest" (EApp (EVar "manifestThere") (EVar "dir"))))))
@@ -5147,9 +5128,6 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DFunDef false "keyAccepted" ((PVar "stdlib") (PVar "dir") (PVar "rootDir") (PVar "cBoundary") (PVar "name")) (EBinOp "&&" (EApp (EVar "isImportSegment") (EVar "name")) (EApp (EVar "isNone") (EApp (EApp (EApp (EApp (EApp (EVar "shadowedBy") (EApp (EApp (EVar "omFromNames") (EListLit (EVar "cBoundary"))) (EVar "omEmpty"))) (EVar "dir")) (EVar "rootDir")) (EVar "stdlib")) (EVar "name")))))
 (DTypeSig false "pathFromManifest" (TyFun (TyCon "String") (TyFun (TyCon "DepLine") (TyEffect ("IO") None (TyCon "String")))))
 (DFunDef false "pathFromManifest" ((PVar "dir") (PVar "l")) (EMatch (EFieldAccess (EVar "l") "dlSource") (arm (PCon "GitSource" PWild PWild) () (EFieldAccess (EVar "l") "dlPath")) (arm PWild () (EIf (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EFieldAccess (EVar "l") "dlPath")) (EFieldAccess (EVar "l") "dlPath") (EApp (EApp (EVar "relativeBetween") (EApp (EVar "canonicalOrSelf") (EVar "dir"))) (EApp (EVar "canonicalOrSelf") (EFieldAccess (EVar "l") "dlRoot")))))))
-(DTypeSig false "uniqueNames" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))
-(DFunDef false "uniqueNames" ((PList)) (EListLit))
-(DFunDef false "uniqueNames" ((PCons (PVar "n") (PVar "ns"))) (EBinOp "::" (EVar "n") (EApp (EVar "uniqueNames") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (EVar "n")))) (EVar "ns")))))
 (DTypeSig false "packageDirOf" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
 (DFunDef false "packageDirOf" ((PVar "path")) (EBlock (DoLet false false (PVar "dir") (EApp (EVar "dirOf") (EVar "path"))) (DoExpr (EApp (EApp (EVar "optionOr") (EVar "dir")) (EApp (EVar "findManifestDir") (EVar "dir"))))))
 (DTypeSig false "packageNameIn" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "String"))))
@@ -5259,10 +5237,7 @@ loadProgramFilesLocatedCachedSourcesJudgedE parser parseCacheRef read entry root
 (DTypeSig false "parseCachedWith" (TyFun (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))) (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Result") (TyCon "ParseError")) (TyApp (TyCon "List") (TyCon "Decl"))))))))
 (DFunDef false "parseCachedWith" ((PVar "parseSource") (PVar "cacheRef") (PVar "src")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EUnOp "!" (EVar "cacheRef"))) (arm (PCon "Some" (PVar "decls")) () (EApp (EVar "Ok") (EVar "decls"))) (arm (PCon "None") () (EApp (EApp (EVar "$core.andThen") (EApp (EVar "parseSource") (EVar "src"))) (ELam ((PVar "decls")) (ELet false PWild (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EApp (EVar "omInsert") (EVar "src")) (EVar "decls")) (EUnOp "!" (EVar "cacheRef")))) (EApp (EVar "Ok") (EVar "decls"))))))))
 (DTypeSig true "retainParsed" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Unit"))))
-(DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "srcs"))) (EVar "omEmpty"))))))
-(DTypeSig false "retainedEntries" (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))))))
-(DFunDef false "retainedEntries" (PWild (PList)) (EListLit))
-(DFunDef false "retainedEntries" ((PVar "old") (PCons (PVar "src") (PVar "rest"))) (EMatch (EApp (EApp (EVar "omLookup") (EVar "src")) (EVar "old")) (arm (PCon "Some" (PVar "decls")) () (EBinOp "::" (ETuple (EVar "src") (EVar "decls")) (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "rest")))) (arm (PCon "None") () (EApp (EApp (EVar "retainedEntries") (EVar "old")) (EVar "rest")))))
+(DFunDef false "retainParsed" ((PVar "cacheRef") (PVar "srcs")) (EBlock (DoLet false false (PVar "old") (EUnOp "!" (EVar "cacheRef"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cacheRef")) (EApp (EApp (EVar "omFromPairs") (EApp (EApp (EMethodRef "filterMap") (ELam ((PVar "src")) (EApp (EApp (EMethodRef "map") (ELam ((PVar "decls")) (ETuple (EVar "src") (EVar "decls")))) (EApp (EApp (EVar "omLookup") (EVar "src")) (EVar "old"))))) (EVar "srcs"))) (EVar "omEmpty"))))))
 (DTypeSig false "finishCachedLoad" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))) (TyApp (TyApp (TyCon "Result") (TyCon "LoadError")) (TyTuple (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "OverrideNote")))))))
 (DFunDef false "finishCachedLoad" ((PVar "parseCacheRef") (PCon "Ok" (PTuple (PVar "acc") (PVar "notes")))) (EBlock (DoExpr (EApp (EApp (EVar "retainParsed") (EVar "parseCacheRef")) (EApp (EVar "settleLoad") (EVar "acc")))) (DoExpr (EApp (EVar "Ok") (ETuple (EVar "acc") (EVar "notes"))))))
 (DFunDef false "finishCachedLoad" (PWild (PCon "Err" (PVar "e"))) (EApp (EVar "Err") (EVar "e")))

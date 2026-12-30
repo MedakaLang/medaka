@@ -12,7 +12,6 @@ firstEffectName : Int -> TypeNames -> (Int, String)
 ifaceLabelAmong : List IfaceRef -> IfaceRef -> String
 isTextType : Mono -> Bool
 letters : String
-lookupAssocI : Int -> List (Int, a) -> Option a
 nameOf : Ref TypeNames -> Ref Int -> Int -> String
 nameTaken : String -> TypeNames -> Bool
 namesWithBounds : List AuthResidual -> TypeNames

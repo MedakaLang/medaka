@@ -58,6 +58,7 @@ import types.tc_types.{
   RecDictApp(..),
   TcEnv,
   ValueScheme,
+  MethodEntry(..),
 }
 import types.tc_mono.{
   locSpanKey,
@@ -135,7 +136,7 @@ import frontend.ast.{
 import types.effect_authority.{Authority}
 import types.effect_rows.{Effvar}
 import types.solver_contract.{ClassPredicate(..)}
-import types.repr.{IfaceRef(..), Mono(..), Scheme(..), lookupAssocI}
+import types.repr.{IfaceRef(..), Mono(..), Scheme(..)}
 import types.evidence_complete.{Inner(..), innerNone}
 import types.evidence.{
   ScopeId(..),
@@ -148,8 +149,9 @@ import support.util.{
   isEmptyL,
   isNonEmptyL,
   listLen,
+  anyList,
 }
-import list.{get, zip}
+import list.{get, zip, zipWith, lookup}
 import support.char.{isUpper}
 import map as IdMap
 import types.scopes as Scopes
@@ -938,14 +940,11 @@ methodSlotSubst ids positions subst =
     None
 
 zipMethodSlotSubst : List Int -> List Int -> List Mono -> List (Int, Mono)
-zipMethodSlotSubst [] _ _ = []
-zipMethodSlotSubst _ [] _ = []
-zipMethodSlotSubst (id :: ids) (pos :: positions) vals =
-  (id, nthMethodMono pos vals) :: zipMethodSlotSubst ids positions vals
+zipMethodSlotSubst ids positions vals =
+  zipWith (id pos => (id, nthMethodMono pos vals)) ids positions
 
 allInRange : List Int -> Int -> Bool
-allInRange [] _ = True
-allInRange (p :: rest) n = p >= 0 && p < n && allInRange rest n
+allInRange positions n = allList (p => p >= 0 && p < n) positions
 
 nthMethodMono : Int -> List Mono -> Mono
 nthMethodMono _ [] = tconUnresolved "__missing_method_slot__"
@@ -1255,17 +1254,14 @@ pinUnboundIds mctx ids subst =
   subst
     ++ map
       (id => (id, freshVar mctx ()))
-      (filterList (id => isNone (lookupAssocI id subst)) ids)
+      (filterList (id => isNone (lookup id subst)) ids)
 
 -- True iff at least one of [ids] (the callee's registered constraint tyvar ids) is
 -- a key of the instantiation subst — i.e. instantiateTracked actually quantified it,
 -- so this is a normal generalized call.  False ⇒ the callee is a monomorphic
 -- placeholder (self/mutual recursion); subst can't carry its constraint occurrence.
 anyIdPinned : List Int -> List (Int, Mono) -> Bool
-anyIdPinned [] _ = False
-anyIdPinned (id :: rest) subst = match lookupAssocI id subst
-  Some _ => True
-  None => anyIdPinned rest subst
+anyIdPinned ids subst = anyList (id => isSome (lookup id subst)) ids
 
 -- pair each iface with its slot-parallel instantiated constraint mono, pushing onto
 -- pendingCallObligations.  Length-zips defensively (an iface list shorter than the
@@ -1714,7 +1710,7 @@ recordImplObligation mctx x mono subst omitted
     mono
   | otherwise = match methodEntryHere mctx x
     None => mono
-    Some (iface, typarams, mty, _) =>
+    Some (MethodEntry { meIface = iface, meTyparams = typarams, meType = mty }) =>
       -- The goal carries [iface]'s identity, not only its name: the class a method
       -- occurrence demands is the interface that declares the method it resolved to
       -- (DICT section 8 I4).  Two modules may each declare a `Same`, and a goal posed
@@ -2000,7 +1996,7 @@ methodOmittedVars mctx name = match (
   argDispatchOf mctx name,
   methodEntryHere mctx name,
 )
-  (Some _, Some (_, typarams, mty, _)) => omittedParamVars mctx typarams mty
+  (Some _, Some entry) => omittedParamVars mctx entry.meTyparams entry.meType
   _ => []
 
 export

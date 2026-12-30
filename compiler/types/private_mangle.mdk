@@ -125,9 +125,12 @@ import frontend.ast.{
   ifaceIdentity,
   identOriginFold,
 }
-import frontend.ast.{SiblingPair(..)}
+import frontend.ast.{
+  SiblingPair(..),
+}
 import frontend.visibility.{
   ModuleExports(..),
+  TypeCtors(..),
   ValueDecl(..),
   valueDeclsByName,
   useModId,
@@ -181,8 +184,8 @@ mangleUnits : List Decl ->
   List (String, List Decl) ->
   (List Decl, List (String, List Decl))
 mangleUnits coreDecls modules =
-  let (coreOut, modsOut, _) = mangleUnitsEv coreDecls modules
-  (coreOut, modsOut)
+  let mangled = mangleUnitsEv coreDecls modules
+  (mangled.muCore, mangled.muModules)
 
 -- Local function, let-group and extern names can be indexed before any
 -- body in the unit needs its imports or lexical scope.
@@ -266,9 +269,8 @@ targetUnit entryMid exports (mid, decls) =
     scopeDecl = scoped,
   }
 
--- The entry unit is the LAST one: the loader hands modules dependency-first (the
--- invariant `driver/main_autoprint.entryPair` also reads), and a single-file
--- program is the sole module after core.
+-- The entry unit is the LAST one: the loader hands modules dependency-first, and a
+-- single-file program is the sole module after core.
 entryUnitMid : List (String, List Decl) -> String
 entryUnitMid units = match last units
   Some (mid, _) => mid
@@ -280,10 +282,16 @@ entryUnitMid units = match last units
 -- no route names a top-level function (`RKey` carries an impl head TYPE tag or a
 -- canonical impl key, `RDict`/`RDictFwd` a dict PARAMETER name `dictPass` minted
 -- locally, `RScalar` a scalar witness word), so the rename never changes it.
+-- A mangled graph: the prelude and the modules under their symbol names, with
+-- where each symbol came from.
+public export data MangledUnits = MangledUnits {
+  muCore : List Decl,
+  muModules : List (String, List Decl),
+  muOrigins : SymbolOrigins,
+}
+
 export
-mangleUnitsEv : List Decl ->
-  List (String, List Decl) ->
-  (List Decl, List (String, List Decl), SymbolOrigins)
+mangleUnitsEv : List Decl -> List (String, List Decl) -> MangledUnits
 mangleUnitsEv = mangleUnitsEvFor []
 
 -- `mangleUnitsEv` for a graph whose test sibling pairs are [siblings]: each sibling's unit reads its subject's full view, every other
@@ -292,7 +300,7 @@ export
 mangleUnitsEvFor : List SiblingPair ->
   List Decl ->
   List (String, List Decl) ->
-  (List Decl, List (String, List Decl), SymbolOrigins)
+  MangledUnits
 mangleUnitsEvFor siblings coreDecls modules =
   let allUnits = ("core", coreDecls) :: modules
   let entryMid = entryUnitMid allUnits
@@ -320,18 +328,18 @@ mangleUnitsEvFor siblings coreDecls modules =
       (acc (mid, (rm, decls)) => addUnitOrigins acc mid rm decls)
       emptyOrigins
       units
-  (coreOut, modsOut, origins)
+  MangledUnits { muCore = coreOut, muModules = modsOut, muOrigins = origins }
 
 -- Units with the same export view share the implicit prelude rename table.
 data ExportMaps = ExportMaps {
   functions : List (String, List (String, String)),
-  ctors : List (String, List (String, String, List String)),
+  ctors : List (String, List TypeCtors),
   externs : OrdMap (OrdMap String),
   prelude : OrdMap String,
 }
 
 exportMaps : List (String, List (String, String)) ->
-  List (String, List (String, String, List String)) ->
+  List (String, List TypeCtors) ->
   OrdMap (OrdMap String) ->
   ExportMaps
 exportMaps fns ctors externs = ExportMaps {
@@ -551,7 +559,7 @@ keepsTestSpelling (key, target) =
   (n == "Pass" || n == "Fail") && target == mangledName "test" n
 
 mangleCtorModule : OrdMap Unit ->
-  List (String, List (String, String, List String)) ->
+  List (String, List TypeCtors) ->
   (String, List Decl) ->
   (String, List Decl)
 mangleCtorModule renamed ctorExportsPerUnit (mid, decls) =
@@ -560,7 +568,7 @@ mangleCtorModule renamed ctorExportsPerUnit (mid, decls) =
 -- The constructor rename map, with the map filtered down to the renamed constructors
 -- and the function half omitted entirely.
 mangleCtorUnitU : OrdMap Unit ->
-  List (String, List (String, String, List String)) ->
+  List (String, List TypeCtors) ->
   (String, List Decl) ->
   List Decl
 mangleCtorUnitU renamed ctorExportsPerUnit (mid, decls) =
@@ -706,11 +714,6 @@ multiMapOf : List (String, a) -> OrdMap (List a)
 multiMapOf pairs =
   fold (m (k, v) => insertWith (++) k [v] m) omEmpty (reverseL pairs)
 
-lookupDefiner : String -> List (String, String) -> Option String
-lookupDefiner _ [] = None
-lookupDefiner k ((n, d) :: rest) =
-  if k == n then Some d else lookupDefiner k rest
-
 -- ── per-unit CONSTRUCTOR exports ──────────────────────────────────────────────
 -- (mid, [(typeName, definerMid, [ctorName])]) for the constructors the unit's
 -- surface offers an importer, its own and whatever its `export import`s carry.
@@ -733,8 +736,7 @@ lookupDefiner k ((n, d) :: rest) =
 -- carries the type `Tq` and the ctor `Tq` of `Sq`, and only the ctor is a
 -- constructor symbol here.  A type carried with no constructor adds no row of its own:
 -- no occurrence reads a constructor by its type.
-ctorExportsFrom : List (String, ModuleExports) ->
-  List (String, List (String, String, List String))
+ctorExportsFrom : List (String, ModuleExports) -> List (String, List TypeCtors)
 ctorExportsFrom surfaces =
   let newtypeCtors = omFromPairs (map surfaceNewtypeCtors surfaces) omEmpty
   map (unitCtorExports newtypeCtors) surfaces
@@ -745,9 +747,9 @@ surfaceNewtypeCtors (mid, exp) =
 
 unitCtorExports : OrdMap (OrdMap Unit) ->
   (String, ModuleExports) ->
-  (String, List (String, String, List String))
+  (String, List TypeCtors)
 unitCtorExports newtypeCtors (mid, exp) =
-  let typed = map (r => (r.tcType, r.tcModule, r.tcCtors)) exp.expTypeCtors
+  let typed = exp.expTypeCtors
   let covered = multiMapOf (flatMap rowCtorDefiners typed)
   let loose =
     dedupBy
@@ -764,22 +766,22 @@ unitCtorExports newtypeCtors (mid, exp) =
 definersOf : OrdMap (List String) -> String -> List String
 definersOf definers n = optionOr [] (omLookup n definers)
 
-rowCtorDefiners : (String, String, List String) -> List (String, String)
-rowCtorDefiners (_, d, cs) = map (c => (c, d)) cs
+rowCtorDefiners : TypeCtors -> List (String, String)
+rowCtorDefiners row = map (c => (c, row.tcModule)) row.tcCtors
 
-typeCtorRow : OrdMap (OrdMap Unit) ->
-  (String, String, List String) ->
-  (String, String, List String)
-typeCtorRow newtypeCtors (ty, definer, cs) =
-  (ty, definer, filterList (offeredCtor newtypeCtors definer) cs)
+typeCtorRow : OrdMap (OrdMap Unit) -> TypeCtors -> TypeCtors
+typeCtorRow newtypeCtors row =
+  let offered = filterList (offeredCtor newtypeCtors row.tcModule) row.tcCtors
+  { row | tcCtors = offered }
 
 -- A ctor carried without its type.  Its type field is `""`, which names no
 -- importable type: the surface's `T(..)` brings no such ctor.
-looseCtorRow : OrdMap (OrdMap Unit) ->
-  (String, String) ->
-  List (String, String, List String)
+looseCtorRow : OrdMap (OrdMap Unit) -> (String, String) -> List TypeCtors
 looseCtorRow newtypeCtors (c, definer) =
-  if offeredCtor newtypeCtors definer c then [("", definer, [c])] else []
+  if offeredCtor newtypeCtors definer c then
+    [TypeCtors { tcType = "", tcModule = definer, tcCtors = [c] }]
+  else
+    []
 
 -- The surface's constructors an importer may be offered, each with the module
 -- that declares it.  A reserved one (the emitter's fixed-tag set) is never
@@ -834,7 +836,7 @@ isReservedCtor n = match namedRuntimeCtor n
 -- bare ctor name; reserved ctors are excluded at the export step so they never
 -- enter the map.
 buildUnitCtorRenameMap : String ->
-  List (String, List (String, String, List String)) ->
+  List (String, List TypeCtors) ->
   List Decl ->
   List (String, String)
 buildUnitCtorRenameMap mid ctorExportsPerUnit decls =
@@ -863,17 +865,16 @@ localCtorRenameEntry mid n = [(n, mangledName mid n)]
 -- ctors as implicit prelude (`Rep`'s RCon/RInt/… — Ordering/Option/Result ctors are
 -- reserved and were never entered).  Local-first ordering already shadows these.
 ctorImportEntries : String ->
-  List (String, List (String, String, List String)) ->
+  List (String, List TypeCtors) ->
   List Decl ->
   List (String, String)
 ctorImportEntries _ ctorExportsPerUnit decls =
   flatMap (declCtorImportEntries ctorExportsPerUnit) decls
     ++ coreCtorImportEntries ctorExportsPerUnit
 
-coreCtorImportEntries : List (String, List (String, String, List String)) ->
-  List (String, String)
+coreCtorImportEntries : List (String, List TypeCtors) -> List (String, String)
 coreCtorImportEntries ctorExportsPerUnit =
-  match lookupCtorExports "core" ctorExportsPerUnit
+  match lookupAssoc "core" ctorExportsPerUnit
     Some entries => flatMap typeCtorEntries entries
     None => []
 
@@ -882,7 +883,7 @@ coreCtorImportEntries ctorExportsPerUnit =
 -- `R` without `(..)`) binds none (docs/spec/SYNTAX.md's import table), and
 -- resolve rejects the spelling `R` as a record head or any other constructor
 -- occurrence (`ctorOccurrenceErrs`), so it yields no entry here.
-declCtorImportEntries : List (String, List (String, String, List String)) ->
+declCtorImportEntries : List (String, List TypeCtors) ->
   Decl ->
   List (String, String)
 declCtorImportEntries ctorExportsPerUnit d0 = go d0
@@ -891,14 +892,14 @@ declCtorImportEntries ctorExportsPerUnit d0 = go d0
     go (DAttrib _ d) = go d
     go _ = []
 
-useCtorPathEntries : List (String, List (String, String, List String)) ->
+useCtorPathEntries : List (String, List TypeCtors) ->
   UsePath ->
   List (String, String)
 useCtorPathEntries ctorExportsPerUnit path =
   let mid = useModId path
   if mid == "core" then
     []
-  else match lookupCtorExports mid ctorExportsPerUnit
+  else match lookupAssoc mid ctorExportsPerUnit
     None => []
     Some typeEntries => match path
       UseGroup _ members => flatMap (ctorMemberEntry typeEntries) members
@@ -939,15 +940,13 @@ useCtorPathEntries ctorExportsPerUnit path =
 -- entry carries its own definer module (a re-exported entry's differs from the DUse
 -- target module), so the mangled name is built from that, never from the import
 -- path's own module id.
-ctorMemberEntry : List (String, String, List String) ->
-  UseMember ->
-  List (String, String)
+ctorMemberEntry : List TypeCtors -> UseMember -> List (String, String)
 ctorMemberEntry typeEntries (UseMember name wild _ _)
   | not wild = []
   | otherwise =
-    let named = filterList ((t, _, _) => t == name) typeEntries
+    let named = filterList (row => row.tcType == name) typeEntries
     let own = flatMap typeCtorEntries named
-    if any ((_, _, ctors) => contains name ctors) named then
+    if any (row => contains name row.tcCtors) named then
       own
     else
       bareCtorMemberEntry typeEntries name ++ own
@@ -955,36 +954,27 @@ ctorMemberEntry typeEntries (UseMember name wild _ _)
 -- `name` itself, iff M exports a CONSTRUCTOR so spelled.  Scans every type's ctor
 -- list because the question is about ctor-ness, not about which type owns it; the
 -- OWNING entry's definer module, not the DUse target, names the mangled origin.
-bareCtorMemberEntry : List (String, String, List String) ->
-  String ->
-  List (String, String)
+bareCtorMemberEntry : List TypeCtors -> String -> List (String, String)
 bareCtorMemberEntry [] _ = []
-bareCtorMemberEntry ((_, definer, ctors) :: rest) name =
-  if contains name ctors then
-    originCtorEntry definer name
+bareCtorMemberEntry (row :: rest) name =
+  if contains name row.tcCtors then
+    originCtorEntry row.tcModule name
   else
     bareCtorMemberEntry rest name
 
-typeCtorEntries : (String, String, List String) -> List (String, String)
-typeCtorEntries (_, definer, ctors) = flatMap (originCtorEntry definer) ctors
+typeCtorEntries : TypeCtors -> List (String, String)
+typeCtorEntries row = flatMap (originCtorEntry row.tcModule) row.tcCtors
 
 -- A type row's constructors keyed by identity, `<definer>::<ctor>`, a key no
 -- spelling can equal (`ifaceIdentity`).
-ctorIdentEntries : (String, String, List String) -> List (String, String)
-ctorIdentEntries (_, definer, ctors) = flatMap (identCtorEntry definer) ctors
+ctorIdentEntries : TypeCtors -> List (String, String)
+ctorIdentEntries row = flatMap (identCtorEntry row.tcModule) row.tcCtors
 
 identCtorEntry : String -> String -> List (String, String)
 identCtorEntry mid n = [(ifaceIdentity (OriginModule mid) n, mangledName mid n)]
 
 originCtorEntry : String -> String -> List (String, String)
 originCtorEntry mid n = [(n, mangledName mid n)]
-
-lookupCtorExports : String ->
-  List (String, List (String, String, List String)) ->
-  Option (List (String, String, List String))
-lookupCtorExports _ [] = None
-lookupCtorExports k ((m, es) :: rest) =
-  if k == m then Some es else lookupCtorExports k rest
 
 -- Locals and imported functions and externs precede the implicit prelude.
 -- Imported constructors are fallbacks. The entry keeps its bare
@@ -1117,7 +1107,10 @@ externPathEntries names (UseWild _) =
   flatMap (name => externMemberEntry names name name) (omKeys names)
 externPathEntries names (UseName parts) =
   if lenGt1 parts then
-    externMemberEntry names (lastOfPM parts) (lastOfPM parts)
+    externMemberEntry
+      names
+      (optionOr "" (last parts))
+      (optionOr "" (last parts))
   else
     []
 externPathEntries names (UseAlias _ alias) =
@@ -1158,7 +1151,7 @@ withImplicitNames implicit entries =
 -- core's bindings as implicit-prelude entries (`name → core__name`).
 coreImportEntries : List (String, List (String, String)) ->
   List (String, String)
-coreImportEntries exportsPerUnit = match lookupExports "core" exportsPerUnit
+coreImportEntries exportsPerUnit = match lookupAssoc "core" exportsPerUnit
   Some names => flatMap coreEntry names
   None => []
 
@@ -1195,12 +1188,12 @@ usePathEntries exportsPerUnit path =
   let mid = useModId path
   if mid == "core" then
     corePathEntries exportsPerUnit path
-  else match lookupExports mid exportsPerUnit
+  else match lookupAssoc mid exportsPerUnit
     None => []
     Some exports => match path
       UseGroup _ members => flatMap (memberEntry exports) members
       UseWild _ => flatMap originEntryPair exports
-      UseName ns => originEntry exports (lastOfPM ns)
+      UseName ns => originEntry exports (optionOr "" (last ns))
       UseAlias _ a => flatMap (aliasEntryPair a) exports
 
 -- The implicit prelude's BARE spellings are already entered for every unit by
@@ -1215,12 +1208,12 @@ usePathEntries exportsPerUnit path =
 corePathEntries : List (String, List (String, String)) ->
   UsePath ->
   List (String, String)
-corePathEntries exportsPerUnit path = match lookupExports "core" exportsPerUnit
+corePathEntries exportsPerUnit path = match lookupAssoc "core" exportsPerUnit
   None => []
   Some exports => match path
     UseAlias _ a => flatMap (aliasEntryPair a) exports
     UseGroup _ members => flatMap (memberEntry exports) members
-    UseName ns => originEntry exports (lastOfPM ns)
+    UseName ns => originEntry exports (optionOr "" (last ns))
     UseWild _ => []
 
 -- a UseGroup member → entry if its ORIGIN names an exported fn of the origin module;
@@ -1241,7 +1234,7 @@ originEntryAs : List (String, String) ->
   String ->
   String ->
   List (String, String)
-originEntryAs exports origin local = match lookupDefiner origin exports
+originEntryAs exports origin local = match lookupAssoc origin exports
   Some definer => [(local, mangledName definer origin)]
   None => []
 
@@ -1256,18 +1249,6 @@ aliasEntryPair a (n, definer) = [(qualifiedLocal a n, mangledName definer n)]
 lenGt1 : List a -> Bool
 lenGt1 (_ :: _ :: _) = True
 lenGt1 _ = False
-
-lastOfPM : List String -> String
-lastOfPM [] = ""
-lastOfPM [x] = x
-lastOfPM (_ :: rest) = lastOfPM rest
-
-lookupExports : String ->
-  List (String, List (String, String)) ->
-  Option (List (String, String))
-lookupExports _ [] = None
-lookupExports k ((m, ns) :: rest) =
-  if k == m then Some ns else lookupExports k rest
 
 -- ── collision-name detection (RETAINED — kept available, no longer the trigger) ──
 -- all top-level FUNCTION names defined in a unit (DFunDef + DLetGroup binders),
@@ -1516,16 +1497,8 @@ propParamNamesPM ps = map propParamNamePM ps
 propParamNamePM : PropParam -> String
 propParamNamePM (PropParam n _ _ _) = n
 
--- #1031: `bound` is an OrdMap-backed SET (name -> ()), not a `List String`
--- scanned by `contains` — see typecheck.mdk's `boundInsert`/`boundOfList`, which
--- this mirrors exactly (a private copy, per this file's own PM-suffix naming
--- convention for its scope helpers).
-boundInsertPM : List String -> OrdMap Unit -> OrdMap Unit
-boundInsertPM [] b = b
-boundInsertPM (n :: rest) b = boundInsertPM rest (omInsert n () b)
-
 boundOfListPM : List String -> OrdMap Unit
-boundOfListPM ns = boundInsertPM ns omEmpty
+boundOfListPM ns = omFromNames ns omEmpty
 
 -- ── the scope-threaded reference rewrite ──────────────────────────────────────
 -- `bound` holds source names. Bound occurrences follow the local rename;
@@ -1564,13 +1537,13 @@ renameScoped rm bound (EVarAt n addr)
 renameScoped rm bound (ELam ps body) =
   ELam
     (renamePatsPM rm ps)
-    (renameScoped rm (boundInsertPM (patVarsListPM ps) bound) body)
+    (renameScoped rm (omFromNames (patVarsListPM ps) bound) body)
 renameScoped rm bound (ELet m r p e1 e2) =
-  let after = boundInsertPM (patBoundNames p) bound
+  let after = omFromNames (patBoundNames p) bound
   let b1 = if r then after else bound
   ELet m r (renamePat rm p) (renameScoped rm b1 e1) (renameScoped rm after e2)
 renameScoped rm bound (ELetGroup binds e2) =
-  let bnd = boundInsertPM (letBindNamesPM binds) bound
+  let bnd = omFromNames (letBindNamesPM binds) bound
   ELetGroup (map (renameLetBind rm bnd) binds) (renameScoped rm bnd e2)
 renameScoped rm bound (EMatch e0 arms) =
   EMatch (renameScoped rm bound e0) (map (renameArm rm bound) arms)
@@ -1694,11 +1667,11 @@ renameFunClause : RenamePlan -> OrdMap Unit -> FunClause -> FunClause
 renameFunClause rm bound (FunClause ps body) =
   FunClause
     (renamePatsPM rm ps)
-    (renameScoped rm (boundInsertPM (patVarsListPM ps) bound) body)
+    (renameScoped rm (omFromNames (patVarsListPM ps) bound) body)
 
 renameArm : RenamePlan -> OrdMap Unit -> Arm -> Arm
 renameArm rm bound (Arm p gs body) =
-  let b0 = boundInsertPM (patBoundNames p) bound
+  let b0 = omFromNames (patBoundNames p) bound
   let (gs2, bnd) = renameGuards rm b0 gs
   Arm (renamePat rm p) gs2 (renameScoped rm bnd body)
 
@@ -1718,8 +1691,7 @@ renameGuards rm bound ((GBool e) :: rest) =
   (GBool e2 :: rest2, bnd)
 renameGuards rm bound ((GBind p e) :: rest) =
   let e2 = renameScoped rm bound e
-  let (rest2, bnd) =
-    renameGuards rm (boundInsertPM (patBoundNames p) bound) rest
+  let (rest2, bnd) = renameGuards rm (omFromNames (patBoundNames p) bound) rest
   (GBind (renamePat rm p) e2 :: rest2, bnd)
 
 renameStmts : RenamePlan -> OrdMap Unit -> List DoStmt -> List DoStmt
@@ -1728,9 +1700,9 @@ renameStmts rm bound ((DoExpr e) :: rest) =
   DoExpr (renameScoped rm bound e) :: renameStmts rm bound rest
 renameStmts rm bound ((DoBind p e) :: rest) =
   DoBind (renamePat rm p) (renameScoped rm bound e)
-    :: renameStmts rm (boundInsertPM (patBoundNames p) bound) rest
+    :: renameStmts rm (omFromNames (patBoundNames p) bound) rest
 renameStmts rm bound ((DoLet m r p e site) :: rest) =
-  let after = boundInsertPM (patBoundNames p) bound
+  let after = omFromNames (patBoundNames p) bound
   let b1 = if r then after else bound
   DoLet m r (renamePat rm p) (renameScoped rm b1 e) site
     :: renameStmts rm after rest

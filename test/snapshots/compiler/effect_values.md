@@ -1,10 +1,11 @@
 # META
-source_lines=273
+source_lines=276
 stages=DESUGAR,MARK
 # SOURCE
 -- Produced values join at positive positions. This is neither type equality
 -- nor a permission to widen an existing invariant container. Callers supply
 -- inference services and declaration-derived variance; rows are only collected.
+import list.{findMap}
 import types.repr.{Mono(..), Tyvar(..), normalize}
 import types.effect_rows.{EffRow}
 import types.effect_domain.{Param}
@@ -84,10 +85,12 @@ occursIn id value = match normalize value
   TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
 
 concreteWitness : List (c, Mono) -> Option Mono
-concreteWitness [] = None
-concreteWitness ((_, t) :: rest) = match normalize t
-  TVar _ => concreteWitness rest
-  value => Some value
+concreteWitness rows =
+  findMap
+    ((_, t) => match normalize t
+      TVar _ => None
+      value => Some value)
+    rows
 
 sameShape : Mono -> Mono -> Bool
 sameShape (TFun _ _ _) (TFun _ _ _) = True
@@ -276,6 +279,7 @@ qualAuth value = match normalize value
   TQual _ q => q
   _ => panic "qualified-value join projected a plain alternative"
 # DESUGAR
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
@@ -303,8 +307,7 @@ qualAuth value = match normalize value
 (DTypeSig false "occursIn" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "occursIn" ((PVar "id") (PVar "value")) (EMatch (EApp (EVar "normalize") (EVar "value")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" (PVar "other") PWild) () (EBinOp "==" (EVar "id") (EVar "other"))) (arm (PCon "Link" PWild) () (EVar "False")))) (arm (PCon "TFun" (PVar "domain") PWild (PVar "result")) () (EBinOp "||" (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "domain")) (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "result")))) (arm (PCon "TApp" (PVar "head") (PVar "argument")) () (EBinOp "||" (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "head")) (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "argument")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "inner"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "concreteWitness" (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "c") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono"))))
-(DFunDef false "concreteWitness" ((PList)) (EVar "None"))
-(DFunDef false "concreteWitness" ((PCons (PTuple PWild (PVar "t")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EApp (EVar "concreteWitness") (EVar "rest"))) (arm (PVar "value") () (EApp (EVar "Some") (EVar "value")))))
+(DFunDef false "concreteWitness" ((PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple PWild (PVar "t"))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EVar "None")) (arm (PVar "value") () (EApp (EVar "Some") (EVar "value")))))) (EVar "rows")))
 (DTypeSig false "sameShape" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "sameShape" ((PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "sameShape" ((PCon "TApp" PWild PWild) (PCon "TApp" PWild PWild)) (EVar "True"))
@@ -370,6 +373,7 @@ qualAuth value = match normalize value
 (DTypeSig false "qualAuth" (TyFun (TyCon "Mono") (TyCon "Authority")))
 (DFunDef false "qualAuth" ((PVar "value")) (EMatch (EApp (EVar "normalize") (EVar "value")) (arm (PCon "TQual" PWild (PVar "q")) () (EVar "q")) (arm PWild () (EApp (EVar "panic") (ELit (LString "qualified-value join projected a plain alternative"))))))
 # MARK
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("types" "repr") ((mem "Mono" true) (mem "Tyvar" true) (mem "normalize" false))))
 (DUse false (UseGroup ("types" "effect_rows") ((mem "EffRow" false))))
 (DUse false (UseGroup ("types" "effect_domain") ((mem "Param" false))))
@@ -397,8 +401,7 @@ qualAuth value = match normalize value
 (DTypeSig false "occursIn" (TyFun (TyCon "Int") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "occursIn" ((PVar "id") (PVar "value")) (EMatch (EApp (EVar "normalize") (EVar "value")) (arm (PCon "TVar" (PVar "cell")) () (EMatch (EFieldAccess (EVar "cell") "value") (arm (PCon "Unbound" (PVar "other") PWild) () (EBinOp "==" (EVar "id") (EVar "other"))) (arm (PCon "Link" PWild) () (EVar "False")))) (arm (PCon "TFun" (PVar "domain") PWild (PVar "result")) () (EBinOp "||" (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "domain")) (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "result")))) (arm (PCon "TApp" (PVar "head") (PVar "argument")) () (EBinOp "||" (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "head")) (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "argument")))) (arm (PCon "TQual" (PVar "inner") PWild) () (EApp (EApp (EVar "occursIn") (EVar "id")) (EVar "inner"))) (arm (POr (PCon "TCon" PWild PWild) (PCon "TRigid" PWild) (PCon "TEff" PWild) (PCon "TAuth" PWild)) () (EVar "False"))))
 (DTypeSig false "concreteWitness" (TyFun (TyApp (TyCon "List") (TyTuple (TyVar "c") (TyCon "Mono"))) (TyApp (TyCon "Option") (TyCon "Mono"))))
-(DFunDef false "concreteWitness" ((PList)) (EVar "None"))
-(DFunDef false "concreteWitness" ((PCons (PTuple PWild (PVar "t")) (PVar "rest"))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EApp (EVar "concreteWitness") (EVar "rest"))) (arm (PVar "value") () (EApp (EVar "Some") (EVar "value")))))
+(DFunDef false "concreteWitness" ((PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple PWild (PVar "t"))) (EMatch (EApp (EVar "normalize") (EVar "t")) (arm (PCon "TVar" PWild) () (EVar "None")) (arm (PVar "value") () (EApp (EVar "Some") (EVar "value")))))) (EVar "rows")))
 (DTypeSig false "sameShape" (TyFun (TyCon "Mono") (TyFun (TyCon "Mono") (TyCon "Bool"))))
 (DFunDef false "sameShape" ((PCon "TFun" PWild PWild PWild) (PCon "TFun" PWild PWild PWild)) (EVar "True"))
 (DFunDef false "sameShape" ((PCon "TApp" PWild PWild) (PCon "TApp" PWild PWild)) (EVar "True"))

@@ -145,7 +145,7 @@ dictWordIn e env built = routeOnce built go
         emitDictCell e (hashName key) fieldWords
     go (RDict d) = dictOperand e env d
     go (RDictFwd d) = dictOperand e env d
-    go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
+    go (RProj r path) = fold (loadField e) (go r) (receiverPath e r path)
     go RNone = "0"
     -- an operator's operand type, which selects no dictionary
     go (RScalar _) = "0"
@@ -163,12 +163,6 @@ receiverIndex e d i = match !e.defaultReceiver
   Some (recv, supers, slots) =>
     if d == recv && i >= supers then i + slots else i
   None => i
-
--- the super dictionary at [path] below the dictionary word [w]: a super index i is
--- cell field i
-loadSuperPath : Emit -> String -> List Int -> String
-loadSuperPath _ w [] = w
-loadSuperPath e w (i :: rest) = loadSuperPath e (loadField e w i) rest
 
 -- Allocate a dictionary cell: the instance's tag, then its words.
 emitDictCell : Emit -> Int -> List String -> String

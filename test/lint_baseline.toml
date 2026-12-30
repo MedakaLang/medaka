@@ -27,8 +27,18 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/backend/bc_emit_match.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/backend/bc_emit_pattern.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "compiler/backend/bc_emit_prim.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
@@ -47,6 +57,11 @@ rule = "rule-param-clump"
 count = 3
 
 [[entry]]
+file = "compiler/backend/llvm_emit_impls.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/backend/llvm_emit_tail_call_test.mdk"
 rule = "rule-param-clump"
 count = 1
@@ -57,8 +72,18 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/backend/llvm_text_coverage.mdk"
+rule = "rule-tuple-result"
+count = 2
+
+[[entry]]
 file = "compiler/backend/trmc_analysis.mdk"
 rule = "rule-param-clump"
+count = 2
+
+[[entry]]
+file = "compiler/backend/wasm_demand.mdk"
+rule = "rule-adjacent-bools"
 count = 2
 
 [[entry]]
@@ -67,8 +92,33 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/backend/wasm_emit_pattern.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/driver/cc_version.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/driver/diag_report.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/driver/diagnostics.mdk"
+rule = "rule-tuple-result"
+count = 2
+
+[[entry]]
 file = "compiler/driver/loader.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "compiler/driver/loader.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
@@ -77,14 +127,39 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/driver/vm_probe.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/entries/fuzz_gen_main.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "compiler/entries/playground_main.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "compiler/frontend/ast.mdk"
+rule = "rule-adjacent-bools"
+count = 1
+
+[[entry]]
+file = "compiler/frontend/desugar.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
 file = "compiler/frontend/lex_layout.mdk"
 rule = "rule-param-clump"
 count = 2
+
+[[entry]]
+file = "compiler/frontend/lex_layout.mdk"
+rule = "rule-tuple-result"
+count = 1
 
 [[entry]]
 file = "compiler/frontend/lex_literal.mdk"
@@ -97,6 +172,16 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/frontend/parse_hints.mdk"
+rule = "rule-adjacent-bools"
+count = 3
+
+[[entry]]
+file = "compiler/frontend/parser.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/frontend/resolve_refs.mdk"
 rule = "rule-param-clump"
 count = 1
@@ -105,6 +190,11 @@ count = 1
 file = "compiler/frontend/visibility.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "compiler/frontend/visibility_test.mdk"
+rule = "rule-adjacent-bools"
+count = 2
 
 [[entry]]
 file = "compiler/ir/core_opt_inline.mdk"
@@ -123,7 +213,37 @@ count = 2
 
 [[entry]]
 file = "compiler/support/util.mdk"
+rule = "rule-list-recursion"
+count = 7
+
+[[entry]]
+file = "compiler/support/util.mdk"
 rule = "rule-stdlib-reimpl"
+count = 1
+
+[[entry]]
+file = "compiler/tools/agent_symbols.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/check_policy.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/import_edit.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/lint_cmd.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/lint_walk.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
@@ -152,6 +272,16 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/tools/printer.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/probe_backend.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/tools/prop_runner.mdk"
 rule = "rule-param-clump"
 count = 2
@@ -162,6 +292,11 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/tools/refindex.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/tools/repl.mdk"
 rule = "rule-stdlib-reimpl"
 count = 1
@@ -169,6 +304,16 @@ count = 1
 [[entry]]
 file = "compiler/tools/repl_vm.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "compiler/tools/run_cmd.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/run_finish_test.mdk"
+rule = "rule-adjacent-bools"
 count = 1
 
 [[entry]]
@@ -187,6 +332,26 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/tools/test_decls.mdk"
+rule = "rule-tuple-result"
+count = 3
+
+[[entry]]
+file = "compiler/tools/test_selection.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/tools/text_edits.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/types/dispatch_keys.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/types/tc_decls_types.mdk"
 rule = "rule-param-clump"
 count = 1
@@ -202,14 +367,44 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/types/tc_env.mdk"
+rule = "rule-tuple-result"
+count = 2
+
+[[entry]]
+file = "compiler/types/tc_error_causes.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/types/tc_global.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "compiler/types/tc_global.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
 file = "compiler/types/tc_infer.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "compiler/types/tc_infer_records.mdk"
+rule = "rule-tuple-result"
+count = 2
+
+[[entry]]
+file = "compiler/types/tc_module.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "compiler/types/tc_mono.mdk"
+rule = "rule-tuple-result"
+count = 2
 
 [[entry]]
 file = "compiler/types/tc_occurrence.mdk"
@@ -222,9 +417,19 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "compiler/types/tc_scope.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
 file = "compiler/types/tc_solve_check.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "compiler/types/tc_solve_check.mdk"
+rule = "rule-tuple-result"
+count = 3
 
 [[entry]]
 file = "compiler/types/tc_solve_entail.mdk"
@@ -240,6 +445,11 @@ count = 1
 file = "compiler/types/typecheck.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "compiler/types/typecheck.mdk"
+rule = "rule-tuple-result"
+count = 5
 
 [[entry]]
 file = "gzip/lib/container.mdk"
@@ -314,6 +524,11 @@ count = 2
 [[entry]]
 file = "pds/lib/scalar.mdk"
 rule = "rule-comment-shout"
+count = 1
+
+[[entry]]
+file = "pds/lib/store.mdk"
+rule = "rule-list-recursion"
 count = 1
 
 [[entry]]
@@ -437,6 +652,16 @@ rule = "rule-param-clump"
 count = 1
 
 [[entry]]
+file = "pds/test/vector_runner.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "sqlite/demo_support.mdk"
+rule = "rule-list-recursion"
+count = 4
+
+[[entry]]
 file = "sqlite/dml_probe.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -457,6 +682,11 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
+file = "sqlite/index_read_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "sqlite/index_types_demo.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -472,6 +702,26 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
+file = "sqlite/inmem_arith_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/inmem_join_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/inmem_leftjoin_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/inmem_orderby_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "sqlite/inmem_sqlparse_probe.mdk"
 rule = "rule-comment-history"
 count = 2
@@ -482,9 +732,24 @@ rule = "rule-comment-shout"
 count = 1
 
 [[entry]]
+file = "sqlite/inmem_sqlparse_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "sqlite/inmem_tablecase_probe.mdk"
 rule = "rule-comment-history"
 count = 1
+
+[[entry]]
+file = "sqlite/join_demo.mdk"
+rule = "rule-list-recursion"
+count = 2
+
+[[entry]]
+file = "sqlite/left_join_demo.mdk"
+rule = "rule-list-recursion"
+count = 2
 
 [[entry]]
 file = "sqlite/lib/aggregate.mdk"
@@ -495,6 +760,16 @@ count = 2
 file = "sqlite/lib/aggregate.mdk"
 rule = "rule-comment-shout"
 count = 4
+
+[[entry]]
+file = "sqlite/lib/aggregate.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/lib/btree.mdk"
+rule = "rule-list-recursion"
+count = 1
 
 [[entry]]
 file = "sqlite/lib/btree.mdk"
@@ -512,6 +787,16 @@ rule = "rule-comment-shout"
 count = 3
 
 [[entry]]
+file = "sqlite/lib/dbwriter.mdk"
+rule = "rule-list-recursion"
+count = 2
+
+[[entry]]
+file = "sqlite/lib/dbwriter.mdk"
+rule = "rule-tuple-result"
+count = 2
+
+[[entry]]
 file = "sqlite/lib/indexlookup.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -520,6 +805,16 @@ count = 1
 file = "sqlite/lib/mutate.mdk"
 rule = "rule-comment-shout"
 count = 5
+
+[[entry]]
+file = "sqlite/lib/mutate.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/lib/mutate.mdk"
+rule = "rule-tuple-result"
+count = 1
 
 [[entry]]
 file = "sqlite/lib/query.mdk"
@@ -532,6 +827,11 @@ rule = "rule-comment-emoji"
 count = 1
 
 [[entry]]
+file = "sqlite/lib/rowtype.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "sqlite/lib/schemadef.mdk"
 rule = "rule-comment-emoji"
 count = 1
@@ -540,6 +840,11 @@ count = 1
 file = "sqlite/lib/schemadef.mdk"
 rule = "rule-comment-shout"
 count = 14
+
+[[entry]]
+file = "sqlite/lib/schemadef.mdk"
+rule = "rule-list-recursion"
+count = 1
 
 [[entry]]
 file = "sqlite/lib/select.mdk"
@@ -558,8 +863,23 @@ count = 14
 
 [[entry]]
 file = "sqlite/lib/select.mdk"
+rule = "rule-list-recursion"
+count = 5
+
+[[entry]]
+file = "sqlite/lib/select.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "sqlite/lib/select.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "sqlite/lib/sqlite.mdk"
+rule = "rule-adjacent-bools"
+count = 4
 
 [[entry]]
 file = "sqlite/lib/sqlite.mdk"
@@ -592,6 +912,16 @@ rule = "rule-comment-shout"
 count = 6
 
 [[entry]]
+file = "sqlite/lib/writer.mdk"
+rule = "rule-tuple-result"
+count = 3
+
+[[entry]]
+file = "sqlite/main.mdk"
+rule = "rule-list-recursion"
+count = 3
+
+[[entry]]
 file = "sqlite/multipage_write_demo.mdk"
 rule = "rule-comment-shout"
 count = 1
@@ -607,13 +937,43 @@ rule = "rule-comment-shout"
 count = 2
 
 [[entry]]
+file = "sqlite/query_demo.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/rowid_roundtrip_demo.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "sqlite/select_demo.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "sqlite/sql_probe.mdk"
 rule = "rule-comment-shout"
 count = 4
 
 [[entry]]
+file = "sqlite/sql_probe.mdk"
+rule = "rule-list-recursion"
+count = 2
+
+[[entry]]
 file = "sqlite/sqlparse_probe.mdk"
 rule = "rule-comment-shout"
+count = 1
+
+[[entry]]
+file = "sqlite/sqlparse_probe.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
+file = "sqlite/subquery_demo.mdk"
+rule = "rule-list-recursion"
 count = 1
 
 [[entry]]
@@ -672,8 +1032,28 @@ rule = "rule-comment-ruling"
 count = 1
 
 [[entry]]
+file = "stdlib/async.mdk"
+rule = "rule-list-recursion"
+count = 1
+
+[[entry]]
 file = "stdlib/byte_parser.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "stdlib/core.mdk"
+rule = "rule-list-recursion"
+count = 3
+
+[[entry]]
+file = "stdlib/core.mdk"
+rule = "rule-tuple-result"
+count = 1
+
+[[entry]]
+file = "stdlib/crypto/sha256.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]
@@ -685,6 +1065,11 @@ count = 2
 file = "stdlib/json.mdk"
 rule = "rule-param-clump"
 count = 1
+
+[[entry]]
+file = "stdlib/list.mdk"
+rule = "rule-list-recursion"
+count = 2
 
 [[entry]]
 file = "stdlib/net_async.mdk"
@@ -699,6 +1084,11 @@ count = 1
 [[entry]]
 file = "stdlib/regex.mdk"
 rule = "rule-param-clump"
+count = 1
+
+[[entry]]
+file = "stdlib/test_process.mdk"
+rule = "rule-tuple-result"
 count = 1
 
 [[entry]]

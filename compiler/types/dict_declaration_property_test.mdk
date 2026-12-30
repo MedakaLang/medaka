@@ -732,16 +732,29 @@ operatorProgram op user ats operand =
    here only at `Int`. A program class spelled the same captures nothing,
    whatever instances it has (qualification 2). With no prelude declaration
    of the class the operator imposes no class constraint (qualification 4). -}
-operatorModel : Op -> Bool -> Operand -> Verdict
+operatorModel : Op -> PreludeDecl -> Operand -> Verdict
 operatorModel op declared operand =
-  if (declared || op == OpAdd) && operand /= OInt then Rejected else Accepted
+  let demanded = match declared
+    PreludeDeclares => True
+    PreludeOmits => op == OpAdd
+  if demanded && operand /= OInt then Rejected else Accepted
 
-operatorCodes : Op -> Bool -> Bool -> List Operand -> Operand -> List String
+-- Whether the checked program's prelude declares the operator's class.
+data PreludeDecl = PreludeDeclares | PreludeOmits
+
+operatorCodes : Op ->
+  PreludeDecl ->
+  Bool ->
+  List Operand ->
+  Operand ->
+  List String
 operatorCodes op declared user ats operand =
-  let extra = if declared then preludeClass op else ""
+  let extra = match declared
+    PreludeDeclares => preludeClass op
+    PreludeOmits => ""
   map fst (flatDiagnosticsWith extra (operatorProgram op user ats operand))
 
-operatorAgrees : Op -> Bool -> Bool -> List Operand -> Operand -> Bool
+operatorAgrees : Op -> PreludeDecl -> Bool -> List Operand -> Operand -> Bool
 operatorAgrees op declared user ats operand =
   let codes = operatorCodes op declared user ats operand
   match operatorModel op declared operand
@@ -749,16 +762,16 @@ operatorAgrees op declared user ats operand =
     Rejected => hasCode "T-NO-IMPL" codes
 
 prop "an operator demands the prelude's class and no program class of that spelling" (op : Op) (user : Bool) (ats : List Operand) (operand : Operand) =
-  operatorAgrees op True user ats operand
+  operatorAgrees op PreludeDeclares user ats operand
 
 -- Qualification 4 with no program class present.
 prop "with no prelude class an operator imposes no class constraint" (op : Op) (operand : Operand) =
-  operatorAgrees op False False [] operand
+  operatorAgrees op PreludeOmits False [] operand
 
 -- Qualification 4 with a program class of the operator's spelling and no
 -- prelude class: that program class must not gate the operator (#3961).
 prop "a program class of an operator's spelling gates nothing without the prelude class" (op : Op) (ats : List Operand) (operand : Operand) =
-  operatorAgrees op False True ats operand
+  operatorAgrees op PreludeOmits True ats operand
 
 -- Self-tests: each family's comparison rejects a hand-built wrong case, and
 -- one fixed program per family is checked against its model.
@@ -946,7 +959,7 @@ test "census: the operator laws see both verdicts and both qualifications" =
           (ats => map (operand => (op, ats, operand)) [OInt, OStr])
           [[], [OInt], [OStr], [OInt, OStr]])
       [OpEq, OpOrd, OpAppend, OpAdd]
-  let verdict = (op, _, operand) => operatorModel op True operand
+  let verdict = (op, _, operand) => operatorModel op PreludeDeclares operand
   let bare =
     flatMap
       (op => map (t => (op, t)) [OInt, OStr])
@@ -964,13 +977,16 @@ test "census: the operator laws see both verdicts and both qualifications" =
     expectAtLeast
       3
       (countWhere
-        ((op, t) => t == OStr && operatorModel op False t == Accepted)
+        ((op, t) => t == OStr && operatorModel op PreludeOmits t == Accepted)
         bare),
   ]
 
 test "a program class spelled Eq captures no operator and an absent prelude class gates none" = expectAll
   [
-    expectTrue (hasCode "T-NO-IMPL" (operatorCodes OpEq True True [OStr] OStr)),
-    expectEqual [] (operatorCodes OpEq False False [] OStr),
-    expectEqual [] (operatorCodes OpEq True True [OStr] OInt),
+    expectTrue
+      (hasCode
+        "T-NO-IMPL"
+        (operatorCodes OpEq PreludeDeclares True [OStr] OStr)),
+    expectEqual [] (operatorCodes OpEq PreludeOmits False [] OStr),
+    expectEqual [] (operatorCodes OpEq PreludeDeclares True [OStr] OInt),
   ]

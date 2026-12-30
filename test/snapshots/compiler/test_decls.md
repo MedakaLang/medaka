@@ -1,5 +1,5 @@
 # META
-source_lines=206
+source_lines=207
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_decls.mdk — the `test "…"` phase: a file's declarations with
@@ -205,9 +205,10 @@ workerTestRows (EvalWorkerRows _ tests) = tests
 export
 testRowsForPins : List (Engine, String, Int, ExResult) ->
   List (String, String, Int, ExResult)
-testRowsForPins [] = []
-testRowsForPins ((engine, name, line, result) :: rest) =
-  (engineName engine, name, line, result) :: testRowsForPins rest
+testRowsForPins rows =
+  map
+    ((engine, name, line, result) => (engineName engine, name, line, result))
+    rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
@@ -257,8 +258,7 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
 (DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PList)) (EListLit))
-(DFunDef false "testRowsForPins" ((PCons (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")) (EApp (EVar "testRowsForPins") (EVar "rest"))))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EVar "map") (ELam ((PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" false) (mem "Expr" false))))
@@ -308,5 +308,4 @@ testRowsForPins ((engine, name, line, result) :: rest) =
 (DTypeSig false "workerTestRows" (TyFun (TyCon "EvalWorkerRows") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
 (DFunDef false "workerTestRows" ((PCon "EvalWorkerRows" PWild (PVar "tests"))) (EVar "tests"))
 (DTypeSig true "testRowsForPins" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "Engine") (TyCon "String") (TyCon "Int") (TyCon "ExResult"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "Int") (TyCon "ExResult")))))
-(DFunDef false "testRowsForPins" ((PList)) (EListLit))
-(DFunDef false "testRowsForPins" ((PCons (PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result")) (PVar "rest"))) (EBinOp "::" (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")) (EApp (EVar "testRowsForPins") (EVar "rest"))))
+(DFunDef false "testRowsForPins" ((PVar "rows")) (EApp (EApp (EMethodRef "map") (ELam ((PTuple (PVar "engine") (PVar "name") (PVar "line") (PVar "result"))) (ETuple (EApp (EVar "engineName") (EVar "engine")) (EVar "name") (EVar "line") (EVar "result")))) (EVar "rows")))

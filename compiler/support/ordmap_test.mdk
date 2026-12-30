@@ -12,19 +12,12 @@ import support.ordmap.{
   omFromPairs,
 }
 import map.{wellFormed}
-import list.{sort, reverse}
+import list.{sort, reverse, lookup}
 import test.{expectAll, expectEqual, expectNone, expectTrue}
 
 -- The small list model deliberately shares no tree operations with OrdMap.
-modelGet : String -> List (String, Int) -> Option Int
-modelGet _ [] = None
-modelGet k ((key, value) :: rest) =
-  if k == key then Some value else modelGet k rest
-
 modelDelete : String -> List (String, Int) -> List (String, Int)
-modelDelete _ [] = []
-modelDelete k ((key, value) :: rest) =
-  if k == key then modelDelete k rest else (key, value) :: modelDelete k rest
+modelDelete k pairs = filter ((key, _) => k /= key) pairs
 
 modelKeys : List (String, Int) -> List String
 modelKeys rows = sort (map fst rows)
@@ -55,7 +48,7 @@ runOperations ((raw, value, insert) :: rest) tree rows =
   let nextTree = if insert then omInsert key value tree else omDelete key tree
   agrees nextTree nextRows
     && agrees tree rows
-    && omLookup key nextTree == modelGet key nextRows
+    && omLookup key nextTree == lookup key nextRows
     && runOperations rest nextTree nextRows
 
 prop "OrdMap mixed operations match a list model at every prefix and preserve old versions" (ops : List (Int, Int, Bool)) =
@@ -86,7 +79,7 @@ prop "OrdMap deletion is idempotent and preserves every other binding" (rows : L
 prop "OrdMap pair construction uses the last duplicate value" (rows : List (String, Int)) =
   let bounded = map ((k, v) => (intToString (stringLength k % 4), v)) rows
   let tree = omFromPairs bounded omEmpty
-  all ((k, _) => omLookup k tree == modelGet k (reverse bounded)) bounded
+  all ((k, _) => omLookup k tree == lookup k (reverse bounded)) bounded
     && wellFormed tree
 
 -- Five or more pairs take the sorted build and fewer the inserts; both must

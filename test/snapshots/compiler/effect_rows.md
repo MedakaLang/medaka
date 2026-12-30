@@ -1,5 +1,5 @@
 # META
-source_lines=587
+source_lines=580
 stages=DESUGAR,MARK
 # SOURCE
 -- Effect atoms and rows. An atom is a resolved label refined by an authority
@@ -335,8 +335,7 @@ atomsDiffIndexed (x :: xs) index acc = match omLookup (sortKey x) index
 -- The atom whose label has identity key [k], by first occurrence.
 export
 findAtom : String -> List Atom -> Option Atom
-findAtom _ [] = None
-findAtom k (y :: ys) = if k == atomKey y then Some y else findAtom k ys
+findAtom k atoms = find (y => k == atomKey y) atoms
 
 -- ── rows ──────────────────────────────────────────────────────────────────
 
@@ -521,9 +520,8 @@ pushMembers : List (Ref Effvar) -> List EffRow -> List EffRow
 pushMembers members pending = pushMembersRev (reverseL members) pending
 
 pushMembersRev : List (Ref Effvar) -> List EffRow -> List EffRow
-pushMembersRev [] pending = pending
-pushMembersRev (member :: members) pending =
-  pushMembersRev members (EffRow [] (Some member) :: pending)
+pushMembersRev members pending =
+  fold (acc member => EffRow [] (Some member) :: acc) pending members
 
 addLabels : List Atom -> List (List Atom) -> List (List Atom)
 addLabels [] chunks = chunks
@@ -533,16 +531,11 @@ addLabels labels chunks = labels :: chunks
 -- original chunk restores exact left-to-right atom input without any repeated
 -- list append; atomsUnion normalises just once at the end.
 flattenChunks : List (List Atom) -> List Atom -> List Atom
-flattenChunks [] acc = acc
-flattenChunks (chunk :: chunks) acc =
-  flattenChunks chunks (prependChunk chunk acc)
+flattenChunks chunks acc =
+  fold (rest chunk => prependChunk chunk rest) acc chunks
 
 prependChunk : List Atom -> List Atom -> List Atom
-prependChunk chunk acc = prependChunkRev (reverseL chunk) acc
-
-prependChunkRev : List Atom -> List Atom -> List Atom
-prependChunkRev [] acc = acc
-prependChunkRev (atom :: atoms) acc = prependChunkRev atoms (atom :: acc)
+prependChunk chunk acc = fold (rest atom => atom :: rest) acc (reverseL chunk)
 
 rowFlatGo : List EffRow ->
   Seen ->
@@ -710,8 +703,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomsDiffIndexed" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "atomsDiffIndexed" ((PCons (PVar "x") (PVar "xs")) (PVar "index") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "sortKey") (EVar "x"))) (EVar "index")) (arm (PCon "Some" (PVar "y")) () (EIf (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y"))) (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EVar "index")) (EVar "acc")) (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EVar "index")) (EBinOp "::" (EVar "x") (EVar "acc"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EVar "index")) (EBinOp "::" (EVar "x") (EVar "acc"))))))
 (DTypeSig true "findAtom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "Atom")))))
-(DFunDef false "findAtom" (PWild (PList)) (EVar "None"))
-(DFunDef false "findAtom" ((PVar "k") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "k") (EApp (EVar "atomKey") (EVar "y"))) (EApp (EVar "Some") (EVar "y")) (EApp (EApp (EVar "findAtom") (EVar "k")) (EVar "ys"))))
+(DFunDef false "findAtom" ((PVar "k") (PVar "atoms")) (EApp (EApp (EVar "find") (ELam ((PVar "y")) (EBinOp "==" (EVar "k") (EApp (EVar "atomKey") (EVar "y"))))) (EVar "atoms")))
 (DData Public "EffRow" () ((variant "EffRow" (ConPos (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Effvar")))))) ())
 (DTypeSig true "pureRow" (TyCon "EffRow"))
 (DFunDef false "pureRow" () (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None")))
@@ -766,19 +758,14 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig false "pushMembers" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyApp (TyCon "List") (TyCon "EffRow")))))
 (DFunDef false "pushMembers" ((PVar "members") (PVar "pending")) (EApp (EApp (EVar "pushMembersRev") (EApp (EVar "reverseL") (EVar "members"))) (EVar "pending")))
 (DTypeSig false "pushMembersRev" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyApp (TyCon "List") (TyCon "EffRow")))))
-(DFunDef false "pushMembersRev" ((PList) (PVar "pending")) (EVar "pending"))
-(DFunDef false "pushMembersRev" ((PCons (PVar "member") (PVar "members")) (PVar "pending")) (EApp (EApp (EVar "pushMembersRev") (EVar "members")) (EBinOp "::" (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "member"))) (EVar "pending"))))
+(DFunDef false "pushMembersRev" ((PVar "members") (PVar "pending")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "member")) (EBinOp "::" (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "member"))) (EVar "acc")))) (EVar "pending")) (EVar "members")))
 (DTypeSig false "addLabels" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "addLabels" ((PList) (PVar "chunks")) (EVar "chunks"))
 (DFunDef false "addLabels" ((PVar "labels") (PVar "chunks")) (EBinOp "::" (EVar "labels") (EVar "chunks")))
 (DTypeSig false "flattenChunks" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "flattenChunks" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "flattenChunks" ((PCons (PVar "chunk") (PVar "chunks")) (PVar "acc")) (EApp (EApp (EVar "flattenChunks") (EVar "chunks")) (EApp (EApp (EVar "prependChunk") (EVar "chunk")) (EVar "acc"))))
+(DFunDef false "flattenChunks" ((PVar "chunks") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "rest") (PVar "chunk")) (EApp (EApp (EVar "prependChunk") (EVar "chunk")) (EVar "rest")))) (EVar "acc")) (EVar "chunks")))
 (DTypeSig false "prependChunk" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "prependChunk" ((PVar "chunk") (PVar "acc")) (EApp (EApp (EVar "prependChunkRev") (EApp (EVar "reverseL") (EVar "chunk"))) (EVar "acc")))
-(DTypeSig false "prependChunkRev" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "prependChunkRev" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependChunkRev" ((PCons (PVar "atom") (PVar "atoms")) (PVar "acc")) (EApp (EApp (EVar "prependChunkRev") (EVar "atoms")) (EBinOp "::" (EVar "atom") (EVar "acc"))))
+(DFunDef false "prependChunk" ((PVar "chunk") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "rest") (PVar "atom")) (EBinOp "::" (EVar "atom") (EVar "rest")))) (EVar "acc")) (EApp (EVar "reverseL") (EVar "chunk"))))
 (DTypeSig false "rowFlatGo" (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyFun (TyCon "Seen") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))))
 (DFunDef false "rowFlatGo" ((PList) PWild (PVar "chunks") (PVar "cells")) (ETuple (EApp (EVar "finishChunks") (EVar "chunks")) (EApp (EVar "reverseL") (EVar "cells"))))
 (DFunDef false "rowFlatGo" ((PCons (PCon "EffRow" (PVar "labels") (PVar "tail")) (PVar "pending")) (PVar "seen") (PVar "chunks") (PVar "cells")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "chunks2") (EApp (EApp (EVar "addLabels") (EVar "labels")) (EVar "chunks"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells"))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "seenUnbound") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EApp (EApp (EVar "markUnbound") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EBinOp "::" (EVar "cell") (EVar "cells"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EIf (EApp (EApp (EVar "seenUnbound") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EApp (EApp (EVar "markUnbound") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EBinOp "::" (EVar "cell") (EVar "cells"))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EIf (EApp (EApp (EVar "seenJoin") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "compressLink") (EVar "cell")) (EVar "row")) (EVar "pending"))) (EApp (EApp (EVar "markJoin") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EVar "cells")))) (arm (PCon "EJoin" (PVar "id") PWild (PVar "members")) () (EIf (EApp (EApp (EVar "seenJoin") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EApp (EApp (EVar "pushMembers") (EVar "members")) (EVar "pending"))) (EApp (EApp (EVar "markJoin") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EVar "cells"))))))))))
@@ -907,8 +894,7 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DFunDef false "atomsDiffIndexed" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "atomsDiffIndexed" ((PCons (PVar "x") (PVar "xs")) (PVar "index") (PVar "acc")) (EMatch (EApp (EApp (EVar "omLookup") (EApp (EVar "sortKey") (EVar "x"))) (EMethodRef "index")) (arm (PCon "Some" (PVar "y")) () (EIf (EApp (EApp (EVar "authSub") (EApp (EVar "atomAuth") (EVar "x"))) (EApp (EVar "atomAuth") (EVar "y"))) (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EMethodRef "index")) (EVar "acc")) (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EMethodRef "index")) (EBinOp "::" (EVar "x") (EVar "acc"))))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "atomsDiffIndexed") (EVar "xs")) (EMethodRef "index")) (EBinOp "::" (EVar "x") (EVar "acc"))))))
 (DTypeSig true "findAtom" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyCon "Atom")))))
-(DFunDef false "findAtom" (PWild (PList)) (EVar "None"))
-(DFunDef false "findAtom" ((PVar "k") (PCons (PVar "y") (PVar "ys"))) (EIf (EBinOp "==" (EVar "k") (EApp (EVar "atomKey") (EVar "y"))) (EApp (EVar "Some") (EVar "y")) (EApp (EApp (EVar "findAtom") (EVar "k")) (EVar "ys"))))
+(DFunDef false "findAtom" ((PVar "k") (PVar "atoms")) (EApp (EApp (EDictApp "find") (ELam ((PVar "y")) (EBinOp "==" (EVar "k") (EApp (EVar "atomKey") (EVar "y"))))) (EVar "atoms")))
 (DData Public "EffRow" () ((variant "EffRow" (ConPos (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "Option") (TyApp (TyCon "Ref") (TyCon "Effvar")))))) ())
 (DTypeSig true "pureRow" (TyCon "EffRow"))
 (DFunDef false "pureRow" () (EApp (EApp (EVar "EffRow") (EListLit)) (EVar "None")))
@@ -963,19 +949,14 @@ finishChunks chunks = atomsUnion [] (flattenChunks chunks [])
 (DTypeSig false "pushMembers" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyApp (TyCon "List") (TyCon "EffRow")))))
 (DFunDef false "pushMembers" ((PVar "members") (PVar "pending")) (EApp (EApp (EVar "pushMembersRev") (EApp (EVar "reverseL") (EVar "members"))) (EVar "pending")))
 (DTypeSig false "pushMembersRev" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyApp (TyCon "List") (TyCon "EffRow")))))
-(DFunDef false "pushMembersRev" ((PList) (PVar "pending")) (EVar "pending"))
-(DFunDef false "pushMembersRev" ((PCons (PVar "member") (PVar "members")) (PVar "pending")) (EApp (EApp (EVar "pushMembersRev") (EVar "members")) (EBinOp "::" (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "member"))) (EVar "pending"))))
+(DFunDef false "pushMembersRev" ((PVar "members") (PVar "pending")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "member")) (EBinOp "::" (EApp (EApp (EVar "EffRow") (EListLit)) (EApp (EVar "Some") (EVar "member"))) (EVar "acc")))) (EVar "pending")) (EVar "members")))
 (DTypeSig false "addLabels" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))))))
 (DFunDef false "addLabels" ((PList) (PVar "chunks")) (EVar "chunks"))
 (DFunDef false "addLabels" ((PVar "labels") (PVar "chunks")) (EBinOp "::" (EVar "labels") (EVar "chunks")))
 (DTypeSig false "flattenChunks" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "flattenChunks" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "flattenChunks" ((PCons (PVar "chunk") (PVar "chunks")) (PVar "acc")) (EApp (EApp (EVar "flattenChunks") (EVar "chunks")) (EApp (EApp (EVar "prependChunk") (EVar "chunk")) (EVar "acc"))))
+(DFunDef false "flattenChunks" ((PVar "chunks") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "rest") (PVar "chunk")) (EApp (EApp (EVar "prependChunk") (EVar "chunk")) (EVar "rest")))) (EVar "acc")) (EVar "chunks")))
 (DTypeSig false "prependChunk" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "prependChunk" ((PVar "chunk") (PVar "acc")) (EApp (EApp (EVar "prependChunkRev") (EApp (EVar "reverseL") (EVar "chunk"))) (EVar "acc")))
-(DTypeSig false "prependChunkRev" (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyFun (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyCon "Atom")))))
-(DFunDef false "prependChunkRev" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependChunkRev" ((PCons (PVar "atom") (PVar "atoms")) (PVar "acc")) (EApp (EApp (EVar "prependChunkRev") (EVar "atoms")) (EBinOp "::" (EVar "atom") (EVar "acc"))))
+(DFunDef false "prependChunk" ((PVar "chunk") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "rest") (PVar "atom")) (EBinOp "::" (EVar "atom") (EVar "rest")))) (EVar "acc")) (EApp (EVar "reverseL") (EVar "chunk"))))
 (DTypeSig false "rowFlatGo" (TyFun (TyApp (TyCon "List") (TyCon "EffRow")) (TyFun (TyCon "Seen") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyCon "Atom"))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar"))) (TyTuple (TyApp (TyCon "List") (TyCon "Atom")) (TyApp (TyCon "List") (TyApp (TyCon "Ref") (TyCon "Effvar")))))))))
 (DFunDef false "rowFlatGo" ((PList) PWild (PVar "chunks") (PVar "cells")) (ETuple (EApp (EVar "finishChunks") (EVar "chunks")) (EApp (EVar "reverseL") (EVar "cells"))))
 (DFunDef false "rowFlatGo" ((PCons (PCon "EffRow" (PVar "labels") (PVar "tail")) (PVar "pending")) (PVar "seen") (PVar "chunks") (PVar "cells")) (EBlock (DoExpr (EApp (EVar "opBump") (ELit LUnit))) (DoLet false false (PVar "chunks2") (EApp (EApp (EVar "addLabels") (EVar "labels")) (EVar "chunks"))) (DoExpr (EMatch (EVar "tail") (arm (PCon "None") () (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells"))) (arm (PCon "Some" (PVar "cell")) () (EMatch (EUnOp "!" (EVar "cell")) (arm (PCon "EUnbound" (PVar "id") PWild) () (EIf (EApp (EApp (EVar "seenUnbound") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EApp (EApp (EVar "markUnbound") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EBinOp "::" (EVar "cell") (EVar "cells"))))) (arm (PCon "ESummary" (PVar "id") PWild PWild) () (EIf (EApp (EApp (EVar "seenUnbound") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EApp (EApp (EVar "markUnbound") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EBinOp "::" (EVar "cell") (EVar "cells"))))) (arm (PCon "ELink" (PVar "id") (PVar "row")) () (EIf (EApp (EApp (EVar "seenJoin") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EBinOp "::" (EApp (EApp (EVar "compressLink") (EVar "cell")) (EVar "row")) (EVar "pending"))) (EApp (EApp (EVar "markJoin") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EVar "cells")))) (arm (PCon "EJoin" (PVar "id") PWild (PVar "members")) () (EIf (EApp (EApp (EVar "seenJoin") (EVar "id")) (EVar "seen")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EVar "pending")) (EVar "seen")) (EVar "chunks2")) (EVar "cells")) (EApp (EApp (EApp (EApp (EVar "rowFlatGo") (EApp (EApp (EVar "pushMembers") (EVar "members")) (EVar "pending"))) (EApp (EApp (EVar "markJoin") (EVar "id")) (EVar "seen"))) (EVar "chunks2")) (EVar "cells"))))))))))

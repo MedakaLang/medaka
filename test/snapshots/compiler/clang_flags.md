@@ -1,5 +1,5 @@
 # META
-source_lines=206
+source_lines=209
 stages=DESUGAR,MARK
 # SOURCE
 -- The C compiler of a native build and the flags its version and the platform call for.
@@ -103,19 +103,22 @@ plainLinker (Some _) _ = []
 plainLinker None cc = match ccVersion cc
   Ok (0, out, _) =>
     plainLinkFlags
-      (envOr "MEDAKA_NO_LLD" "" /= "")
+      (if envOr "MEDAKA_NO_LLD" "" /= "" then SystemLinker else LldWhereBeside)
       (contains "clang" out && lldBeside out)
       onDarwin
   -- fail-open-by-design: a compiler that cannot report its version links as
   -- it did before lld was asked for.
   _ => []
 
--- `plainLinker`, given whether the system's linker is asked for, whether an
+-- Which linker a link that is not ThinLTO's is asked to take.
+public export data LinkerChoice = SystemLinker | LldWhereBeside deriving (Eq)
+
+-- `plainLinker`, given which linker is asked for, whether an
 -- lld stands beside the clang, and the host's answer on being Darwin, asked
 -- only when the first two leave lld.
-plainLinkFlags : Bool -> Bool -> (Unit -> <e> Bool) -> <e> List String
-plainLinkFlags kept beside darwin =
-  if kept || not beside || darwin () then [] else lldLinkFlags
+plainLinkFlags : LinkerChoice -> Bool -> (Unit -> <e> Bool) -> <e> List String
+plainLinkFlags choice beside darwin =
+  if choice == SystemLinker || not beside || darwin () then [] else lldLinkFlags
 
 -- The compile flag every ThinLTO input takes.
 export
@@ -235,9 +238,11 @@ resolveProfile profile =
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainLinker" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "plainLinker" ((PCon "Some" PWild) PWild) (EListLit))
-(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
-(DTypeSig false "plainLinkFlags" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "plainLinkFlags" ((PVar "kept") (PVar "beside") (PVar "darwin")) (EIf (EBinOp "||" (EBinOp "||" (EVar "kept") (EApp (EVar "not") (EVar "beside"))) (EApp (EVar "darwin") (ELit LUnit))) (EListLit) (EVar "lldLinkFlags")))
+(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
+(DData Public "LinkerChoice" () ((variant "SystemLinker" (ConPos)) (variant "LldWhereBeside" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "LinkerChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SystemLinker") (PCon "SystemLinker")) () (EVar "True")) (arm (PTuple (PCon "LldWhereBeside") (PCon "LldWhereBeside")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "plainLinkFlags" (TyFun (TyCon "LinkerChoice") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "plainLinkFlags" ((PVar "choice") (PVar "beside") (PVar "darwin")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "choice") (EVar "SystemLinker")) (EApp (EVar "not") (EVar "beside"))) (EApp (EVar "darwin") (ELit LUnit))) (EListLit) (EVar "lldLinkFlags")))
 (DTypeSig true "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))
@@ -286,9 +291,11 @@ resolveProfile profile =
 (DFunDef false "lldFlags" ((PVar "cc")) (EMatch (EApp (EApp (EVar "runCommand") (EVar "cc")) (EListLit (ELit (LString "-print-prog-name=ld.lld")))) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EBlock (DoLet false false (PVar "path") (EApp (EVar "trimAscii") (EVar "out"))) (DoExpr (EIf (EBinOp "&&" (EApp (EApp (EVar "startsWith") (ELit (LString "/"))) (EVar "path")) (EApp (EVar "fileExists") (EVar "path"))) (EApp (EVar "Some") (EVar "lldLinkFlags")) (EVar "None"))))) (arm PWild () (EVar "None"))))
 (DTypeSig true "plainLinker" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "plainLinker" ((PCon "Some" PWild) PWild) (EListLit))
-(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString "")))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
-(DTypeSig false "plainLinkFlags" (TyFun (TyCon "Bool") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
-(DFunDef false "plainLinkFlags" ((PVar "kept") (PVar "beside") (PVar "darwin")) (EIf (EBinOp "||" (EBinOp "||" (EVar "kept") (EApp (EVar "not") (EVar "beside"))) (EApp (EVar "darwin") (ELit LUnit))) (EListLit) (EVar "lldLinkFlags")))
+(DFunDef false "plainLinker" ((PCon "None") (PVar "cc")) (EMatch (EApp (EVar "ccVersion") (EVar "cc")) (arm (PCon "Ok" (PTuple (PLit (LInt 0)) (PVar "out") PWild)) () (EApp (EApp (EApp (EVar "plainLinkFlags") (EIf (EBinOp "/=" (EApp (EApp (EVar "envOr") (ELit (LString "MEDAKA_NO_LLD"))) (ELit (LString ""))) (ELit (LString ""))) (EVar "SystemLinker") (EVar "LldWhereBeside"))) (EBinOp "&&" (EApp (EApp (EVar "contains") (ELit (LString "clang"))) (EVar "out")) (EApp (EVar "lldBeside") (EVar "out")))) (EVar "onDarwin"))) (arm PWild () (EListLit))))
+(DData Public "LinkerChoice" () ((variant "SystemLinker" (ConPos)) (variant "LldWhereBeside" (ConPos))) ())
+(DImpl true "Eq" ((TyCon "LinkerChoice")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "SystemLinker") (PCon "SystemLinker")) () (EVar "True")) (arm (PTuple (PCon "LldWhereBeside") (PCon "LldWhereBeside")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
+(DTypeSig false "plainLinkFlags" (TyFun (TyCon "LinkerChoice") (TyFun (TyCon "Bool") (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyCon "Bool"))) (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))))
+(DFunDef false "plainLinkFlags" ((PVar "choice") (PVar "beside") (PVar "darwin")) (EIf (EBinOp "||" (EBinOp "||" (EBinOp "==" (EVar "choice") (EVar "SystemLinker")) (EApp (EVar "not") (EVar "beside"))) (EApp (EVar "darwin") (ELit LUnit))) (EListLit) (EVar "lldLinkFlags")))
 (DTypeSig true "ltoCflags" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "ltoCflags" ((PCon "None")) (EListLit))
 (DFunDef false "ltoCflags" ((PCon "Some" PWild)) (EListLit (ELit (LString "-flto=thin"))))

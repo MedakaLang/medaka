@@ -12,6 +12,7 @@ import bytes as B
 import bytes.{Bytes, decodeUtf8, encodeUtf8, fromU8Array}
 import hex as Hex
 import u8 as U8
+import list.{findMap}
 import lib.cid.{cidForRaw, cidToString}
 import lib.credential.{
   credentialDigest,
@@ -37,7 +38,7 @@ import int
 import time.{sleep}
 import time.duration.{Duration, millis, seconds, toMillis, toSecondsFloat}
 import time.instant.{Instant}
-import test.request_support.{deleteBody}
+import test.request_support.{deleteBody, loginJson, updateHandleJson}
 import test.response_support.{
   closeAll, findHeaderEnd, recvChunks, report, textOrHex
 }
@@ -112,15 +113,29 @@ recvAtLeast : Connection * -> Bytes -> Int -> <Net> Result String Bytes
 recvAtLeast conn buf need =
   recvChunks "serve_client" conn [buf] (B.length buf) need
 
+-- One response with its declared media type, and the bytes read past it.
+data TypedReply = TypedReply {
+  status : Int,
+  mediaType : String,
+  body : Bytes,
+  rest : Bytes,
+}
+
+-- One response with its whole header block as text, and the bytes read past it.
+data HeaderReply = HeaderReply {
+  status : Int,
+  headerText : String,
+  body : Bytes,
+  rest : Bytes,
+}
+
 {- | Reads one complete HTTP response starting at the front of `pending`
    (bytes already buffered from a previous read, `empty` for a fresh
    connection), receiving more as needed. Returns the status code, the
    declared media type, the body bytes, and whatever bytes were buffered past
    the end of this response — the next pipelined response's bytes, on a
    connection that has one. -}
-readTypedResponse : Connection * ->
-  Bytes ->
-  <Net> Result String (Int, String, Bytes, Bytes)
+readTypedResponse : Connection * -> Bytes -> <Net> Result String TypedReply
 readTypedResponse conn pending = match findHeaderEnd pending 0
   Some headerEnd => do
     let bodyStart = headerEnd + 4
@@ -128,12 +143,12 @@ readTypedResponse conn pending = match findHeaderEnd pending 0
       (B.sliceClamped 0 headerEnd pending)
     let need = bodyStart + len
     full <- recvAtLeast conn pending need
-    Ok (
-      status,
-      mediaType,
-      B.sliceClamped bodyStart need full,
-      B.sliceClamped need (B.length full) full,
-    )
+    Ok TypedReply {
+      status = status,
+      mediaType = mediaType,
+      body = B.sliceClamped bodyStart need full,
+      rest = B.sliceClamped need (B.length full) full,
+    }
   None => match recv conn 4096
     Err message => Err message
     Ok chunk =>
@@ -148,9 +163,7 @@ readTypedResponse conn pending = match findHeaderEnd pending 0
    instead of parsing only the status and content type out of it — for the
    rate-limit cases, which must assert directly on the `ratelimit-*`
    response headers no other reader keeps. -}
-readHeaderResponse : Connection * ->
-  Bytes ->
-  <Net> Result String (Int, String, Bytes, Bytes)
+readHeaderResponse : Connection * -> Bytes -> <Net> Result String HeaderReply
 readHeaderResponse conn pending = match findHeaderEnd pending 0
   Some headerEnd => do
     let bodyStart = headerEnd + 4
@@ -159,12 +172,12 @@ readHeaderResponse conn pending = match findHeaderEnd pending 0
     (status, _, len) <- parseHeaderBlock headerBlock
     let need = bodyStart + len
     full <- recvAtLeast conn pending need
-    Ok (
-      status,
-      headerText,
-      B.sliceClamped bodyStart need full,
-      B.sliceClamped need (B.length full) full,
-    )
+    Ok HeaderReply {
+      status = status,
+      headerText = headerText,
+      body = B.sliceClamped bodyStart need full,
+      rest = B.sliceClamped need (B.length full) full,
+    }
   None => match recv conn 4096
     Err message => Err message
     Ok chunk =>
@@ -179,7 +192,7 @@ readHeaderResponse conn pending = match findHeaderEnd pending 0
 readResponse : Connection * -> Bytes -> <Net> Result String (Int, Bytes, Bytes)
 readResponse conn pending =
   map
-    ((status, _, body, rest) => (status, body, rest))
+    (reply => (reply.status, reply.body, reply.rest))
     (readTypedResponse conn pending)
 
 mustConnect : Int -> <Net> Connection *
@@ -344,14 +357,6 @@ deepRecordJson did collection rkey depth =
       ("validate", JBool False),
     ])
 
-createSessionJson : String -> String -> String
-createSessionJson identifier password =
-  render
-    (jObject [
-      ("identifier", JString identifier),
-      ("password", JString password),
-    ])
-
 xrpcPath : String -> String
 xrpcPath nsid = "/xrpc/\{nsid}"
 
@@ -360,9 +365,6 @@ createRecordPath = xrpcPath "com.atproto.repo.createRecord"
 
 updateHandlePath : String
 updateHandlePath = xrpcPath "com.atproto.identity.updateHandle"
-
-updateHandleJson : String -> String
-updateHandleJson handle = render (jObject [("handle", JString handle)])
 
 getRecordPath : String -> String -> String -> String
 getRecordPath did collection rkey =
@@ -599,7 +601,7 @@ runMalformed port =
   let result = readHeaderResponse conn empty
   let () = match result
     Err message => report "MALFORMED" False message
-    Ok (status, headerText, _, _) =>
+    Ok (HeaderReply { status, headerText, ... }) =>
       corsVerdict "MALFORMED" 400 status headerText
   ignoreResult (close conn)
 
@@ -625,7 +627,8 @@ runOvercap port =
   let sent = sendAll conn request
   let result = readHeaderResponse conn empty
   let () = match result
-    Ok (got, headerText, _, _) => corsVerdict "OVERCAP" 413 got headerText
+    Ok (HeaderReply { status = got, headerText, ... }) =>
+      corsVerdict "OVERCAP" 413 got headerText
     Err message => match sent
       Err sendMessage =>
         report
@@ -856,7 +859,7 @@ runLogin port identifier password =
   let () =
     mustSend
       conn
-      (postRequest "" createSessionPath (createSessionJson identifier password))
+      (postRequest "" createSessionPath (loginJson identifier password))
   let out = match readResponse conn empty
     Err message => panic "serve_client: createSession failed: \{message}"
     Ok (200, body, _) =>
@@ -874,7 +877,7 @@ runLoginRefused port identifier password =
   let () =
     mustSend
       conn
-      (postRequest "" createSessionPath (createSessionJson identifier password))
+      (postRequest "" createSessionPath (loginJson identifier password))
   let result = readResponse conn empty
   let () = expectStatus "LOGINREFUSED" 401 result
   let () = match result
@@ -1009,7 +1012,7 @@ runPutPreferencesCors port token want =
   let () = ignoreResult (close conn)
   match result
     Err message => report "PUTPREFSCORS" False message
-    Ok (status, headerText, _, _) =>
+    Ok (HeaderReply { status, headerText, ... }) =>
       corsVerdict "PUTPREFSCORS" want status headerText
 
 {- | A `putPreferences` body this server must refuse 400: either an item with
@@ -1087,7 +1090,7 @@ runWriteStatus port token did collection rkey want =
 -- | One request/response round trip over an existing connection, using
 -- whatever bytes `readHeaderResponse` already buffered past the previous
 -- response.
-floodStep : Connection * -> Bytes -> Bytes -> <Net> (Int, String, Bytes, Bytes)
+floodStep : Connection * -> Bytes -> Bytes -> <Net> HeaderReply
 floodStep conn pending requestBytes =
   let () = mustSend conn requestBytes
   match readHeaderResponse conn pending
@@ -1098,7 +1101,7 @@ floodStep conn pending requestBytes =
 -- built from its 1-based index, so a write case can hand every request a
 -- distinct record key — and reports only the LAST response, the one that
 -- observes the class's ceiling if `count` exceeds it.
-floodLoop : Connection * -> Int -> (Int -> Bytes) -> <Net> (Int, String, Bytes)
+floodLoop : Connection * -> Int -> (Int -> Bytes) -> <Net> HeaderReply
 floodLoop conn count buildRequest = floodLoopGo conn count buildRequest 1 empty
 
 floodLoopGo : Connection * ->
@@ -1106,29 +1109,27 @@ floodLoopGo : Connection * ->
   (Int -> Bytes) ->
   Int ->
   Bytes ->
-  <Net> (Int, String, Bytes)
+  <Net> HeaderReply
 floodLoopGo conn count buildRequest i0 pending0 = go i0 pending0
   where
     go i pending =
-      let (status, headerText, body, rest) =
-        floodStep conn pending (buildRequest i)
-      if i >= count then (status, headerText, body) else go (i + 1) rest
+      let reply = floodStep conn pending (buildRequest i)
+      if i >= count then reply else go (i + 1) reply.rest
 
 -- | The connections-class case needs a NEW connection each time — that class
 -- is charged once per connection, on its first request, never on a reused
 -- one — so it cannot share `floodLoop`'s single-connection shape.
-floodConnections : Int -> String -> Int -> <Net> (Int, String, Bytes)
+floodConnections : Int -> String -> Int -> <Net> HeaderReply
 floodConnections port xff count = floodConnectionsGo port xff count 1
 
-floodConnectionsGo : Int -> String -> Int -> Int -> <Net> (Int, String, Bytes)
+floodConnectionsGo : Int -> String -> Int -> Int -> <Net> HeaderReply
 floodConnectionsGo port xff count i0 = go i0
   where
     go i =
       let conn = mustConnect port
-      let (status, headerText, body, _) =
-        floodStep conn empty (getRequestXff xff atprotoDidPath)
+      let reply = floodStep conn empty (getRequestXff xff atprotoDidPath)
       let () = ignoreResult (close conn)
-      if i >= count then (status, headerText, body) else go (i + 1)
+      if i >= count then reply else go (i + 1)
 
 -- | Grades one rate-limit case's last response against `want`. A 429 must
 -- also carry all three `RateLimit-*` headers and the `RateLimitExceeded`
@@ -1159,13 +1160,14 @@ reportRateLimit label want status headerText body =
 
 runRateLimitConn : Int -> String -> Int -> Int -> <IO, Net> Unit
 runRateLimitConn port xff count want =
-  let (status, headerText, body) = floodConnections port xff count
+  let HeaderReply { status, headerText, body, ... } =
+    floodConnections port xff count
   reportRateLimit "RLCONN" want status headerText body
 
 runRateLimitReq : Int -> String -> Int -> Int -> <IO, Net> Unit
 runRateLimitReq port xff count want =
   let conn = mustConnect port
-  let (status, headerText, body) =
+  let HeaderReply { status, headerText, body, ... } =
     floodLoop conn count (_ => getRequestXff xff atprotoDidPath)
   let () = ignoreResult (close conn)
   reportRateLimit "RLREQ" want status headerText body
@@ -1177,7 +1179,7 @@ runRateLimitReq port xff count want =
 runRateLimitRepo : Int -> String -> Int -> Int -> String -> <IO, Net> Unit
 runRateLimitRepo port xff count want did =
   let conn = mustConnect port
-  let (status, headerText, body) =
+  let HeaderReply { status, headerText, body, ... } =
     floodLoop conn count (_ => getRequestXff xff (getRepoPath did))
   let () = ignoreResult (close conn)
   reportRateLimit "RLREPO" want status headerText body
@@ -1195,22 +1197,22 @@ malformedRequest "framed" =
 malformedRequest "unframed" = encodeUtf8 "THIS IS NOT AN HTTP REQUEST\r\n\r\n"
 malformedRequest shape = panic "serve_client: unknown malformed shape \{shape}"
 
-floodMalformed : Int -> String -> Int -> <Net> (Int, String, Bytes)
+floodMalformed : Int -> String -> Int -> <Net> HeaderReply
 floodMalformed port shape count = floodMalformedGo port shape count 1
 
-floodMalformedGo : Int -> String -> Int -> Int -> <Net> (Int, String, Bytes)
+floodMalformedGo : Int -> String -> Int -> Int -> <Net> HeaderReply
 floodMalformedGo port shape count i0 = go i0
   where
     go i =
       let conn = mustConnect port
-      let (status, headerText, body, _) =
-        floodStep conn empty (malformedRequest shape)
+      let reply = floodStep conn empty (malformedRequest shape)
       let () = ignoreResult (close conn)
-      if i >= count then (status, headerText, body) else go (i + 1)
+      if i >= count then reply else go (i + 1)
 
 runRateLimitMalformed : Int -> String -> Int -> Int -> <IO, Net> Unit
 runRateLimitMalformed port shape count want =
-  let (status, headerText, body) = floodMalformed port shape count
+  let HeaderReply { status, headerText, body, ... } =
+    floodMalformed port shape count
   reportRateLimit "RLMALFORMED" want status headerText body
 
 -- | `rkeyPrefix` keeps two identities' record keys from colliding when both
@@ -1228,7 +1230,7 @@ runRateLimitWrite : Int ->
   <IO, Net> Unit
 runRateLimitWrite port xff count want token did collection rkeyPrefix =
   let conn = mustConnect port
-  let (status, headerText, body) = floodLoop conn count (i =>
+  let HeaderReply { status, headerText, body, ... } = floodLoop conn count (i =>
     postRequestXff
       xff
       token
@@ -1250,7 +1252,7 @@ runRateLimitHandleUpdate : Int ->
   <IO, Net> Unit
 runRateLimitHandleUpdate port xff count want token handle =
   let conn = mustConnect port
-  let (status, headerText, body) = floodLoop conn count (_ =>
+  let HeaderReply { status, headerText, body, ... } = floodLoop conn count (_ =>
     postRequestXff xff token updateHandlePath (updateHandleJson handle))
   let () = ignoreResult (close conn)
   reportRateLimit "RLHANDLE" want status headerText body
@@ -1275,7 +1277,7 @@ runUpdateHandleCell port xff token bodyJson want errorName fragment =
   let () = mustSend conn (postRequestXff xff token updateHandlePath bodyJson)
   let () = match readHeaderResponse conn empty
     Err message => report "UPDATEHANDLE" False message
-    Ok (status, _, body, _) =>
+    Ok (HeaderReply { status, body, ... }) =>
       let text = textOrHex body
       report
         "UPDATEHANDLE"
@@ -1294,12 +1296,8 @@ runRateLimitSession : Int ->
   <IO, Net> Unit
 runRateLimitSession port xff count want identifier password =
   let conn = mustConnect port
-  let (status, headerText, body) = floodLoop conn count (_ =>
-    postRequestXff
-      xff
-      ""
-      createSessionPath
-      (createSessionJson identifier password))
+  let HeaderReply { status, headerText, body, ... } = floodLoop conn count (_ =>
+    postRequestXff xff "" createSessionPath (loginJson identifier password))
   let () = ignoreResult (close conn)
   reportRateLimit "RLSESSION" want status headerText body
 
@@ -1545,7 +1543,7 @@ runProxyWrite port token service path body want marker field =
   let () = ignoreResult (close conn)
   match result
     Err message => report "PROXYWRITE" False message
-    Ok (status, headerText, responseBody, _) =>
+    Ok (HeaderReply { status, headerText, body = responseBody, ... }) =>
       let bodyText = textOrHex responseBody
       if status /= want then
         report
@@ -1626,12 +1624,6 @@ openProxyCalls port token service path remaining0 acc0 = go remaining0 acc0
         let conn = mustConnect port
         let () = mustSend conn (proxyRequest "" token service path)
         go (remaining - 1) (conn :: acc)
-
-closeProxyCalls : List (Connection *) -> <Net> Unit
-closeProxyCalls [] = ()
-closeProxyCalls (conn :: rest) =
-  let () = ignoreResult (close conn)
-  closeProxyCalls rest
 
 -- | What one fan-out answer was. `FanoutUnexpected` covers a read that failed
 -- and any status that is neither the upstream's own answer nor the refusal the
@@ -1781,7 +1773,7 @@ runProxyOverload port token service path held probes maxMs =
       "PROXYOVERLOAD"
       ok
       "held=\{intToString held} probes:\{detail} (each wanted 503 ProxyLimitExceeded within \{intToString maxMs}ms)"
-  closeProxyCalls conns
+  closeAll conns
 
 -- | The same proxied read, graded on the allow-origin header instead of the
 -- body — the one response `lib.server_core`'s `handle` never sees, so it is
@@ -1794,7 +1786,7 @@ runProxyReadCors port token service path want =
   let () = ignoreResult (close conn)
   match result
     Err message => report "PROXYREADCORS" False message
-    Ok (status, headerText, _, _) =>
+    Ok (HeaderReply { status, headerText, ... }) =>
       corsVerdict "PROXYREADCORS" want status headerText
 
 {- | The `Access-Control-Request-Headers` value a preflight case sends, named
@@ -1847,9 +1839,10 @@ wantedAllowHeaders "-" = ""
 wantedAllowHeaders value = value
 
 missingField : String -> List String -> Option String
-missingField _ [] = None
-missingField headerText (field :: rest) =
-  if contains field headerText then missingField headerText rest else Some field
+missingField headerText fields =
+  findMap
+    (field => if contains field headerText then None else Some field)
+    fields
 
 {- | A CORS preflight over the real socket, graded on the status, the five
    answer headers, and the exact `Access-Control-Allow-Headers` value.
@@ -1876,7 +1869,7 @@ runPreflight port path named want wantAllowed =
   let wantedField = "access-control-allow-headers: \{allowed}\r\n"
   match result
     Err message => report "PREFLIGHT" False message
-    Ok (status, headerText, _, _) =>
+    Ok (HeaderReply { status, headerText, ... }) =>
       -- The read stops AT the blank line, so the last field carries no CRLF of
       -- its own; the needle above ends in one, so restore it before searching.
       let terminated = "\{headerText}\r\n"
@@ -1918,7 +1911,8 @@ runCorsGet label port token path want =
   let () = ignoreResult (close conn)
   match result
     Err message => report label False message
-    Ok (status, headerText, _, _) => corsVerdict label want status headerText
+    Ok (HeaderReply { status, headerText, ... }) =>
+      corsVerdict label want status headerText
 
 {- | Ask this server for a service credential, then SPEND it on the service it
    was minted for.
@@ -2019,7 +2013,7 @@ runProxyFlood : Int ->
   <IO, Net> Unit
 runProxyFlood port xff token service path count want =
   let conn = mustConnect port
-  let (status, headerText, body) =
+  let HeaderReply { status, headerText, body, ... } =
     floodLoop conn count (_ => proxyRequest xff token service path)
   let () = ignoreResult (close conn)
   reportRateLimit "RLPROXY" want status headerText body
@@ -2046,7 +2040,7 @@ sendLogin port identifier password =
   let () =
     mustSend
       conn
-      (postRequest "" createSessionPath (createSessionJson identifier password))
+      (postRequest "" createSessionPath (loginJson identifier password))
   conn
 
 -- | `sendLogin`, carrying a forwarded-for identity instead of a bearer
@@ -2058,11 +2052,7 @@ sendLoginXff port xff identifier password =
   let () =
     mustSend
       conn
-      (postRequestXff
-        xff
-        ""
-        createSessionPath
-        (createSessionJson identifier password))
+      (postRequestXff xff "" createSessionPath (loginJson identifier password))
   conn
 
 statusOnly : Result String (Int, Bytes, Bytes) -> Int
@@ -2590,7 +2580,7 @@ runGetBlob port did cid mimeType text =
   let () = mustSend conn (getRequest (getBlobPath did cid))
   let () = match readTypedResponse conn empty
     Err message => report "GETBLOB" False message
-    Ok (status, mediaType, body, _) =>
+    Ok (TypedReply { status, mediaType, body, ... }) =>
       let bodyText = textOrHex body
       report
         "GETBLOB"
@@ -2640,7 +2630,7 @@ runGetBlobFile port did cid mimeType file =
   let () = mustSend conn (getRequest (getBlobPath did cid))
   let () = match readTypedResponse conn empty
     Err message => report "GETBLOBFILE" False message
-    Ok (status, mediaType, body, _) =>
+    Ok (TypedReply { status, mediaType, body, ... }) =>
       match writeFileBytes "\{file}.got" (B.toArray body)
         Err message =>
           report "GETBLOBFILE" False "could not write \{file}.got: \{message}"
@@ -2687,7 +2677,7 @@ runGetBlobNotLive port did cid =
   let () = mustSend conn (getRequest (getBlobPath did cid))
   let () = match readHeaderResponse conn empty
     Err message => report "GETBLOBNOTLIVE" False message
-    Ok (status, headerText, _, _) =>
+    Ok (HeaderReply { status, headerText, ... }) =>
       report
         "GETBLOBNOTLIVE"
         (status == 200
@@ -2757,7 +2747,7 @@ runSyncGetRecord port did collection rkey text =
   let () = mustSend conn (getRequest (syncGetRecordPath did collection rkey))
   let () = match readTypedResponse conn empty
     Err message => report "SYNCGETRECORD" False message
-    Ok (status, mediaType, body, _) =>
+    Ok (TypedReply { status, mediaType, body, ... }) =>
       let bodyHex = hexOf body
       report
         "SYNCGETRECORD"
@@ -2786,7 +2776,7 @@ runSyncGetRecordAbsent port did collection rkey text =
   let () = mustSend conn (getRequest (syncGetRecordPath did collection rkey))
   let () = match readTypedResponse conn empty
     Err message => report "SYNCGETRECORDABSENT" False message
-    Ok (status, mediaType, body, _) =>
+    Ok (TypedReply { status, mediaType, body, ... }) =>
       let bodyHex = hexOf body
       report
         "SYNCGETRECORDABSENT"
@@ -2812,7 +2802,7 @@ runSyncGetBlocks port did text =
   let () = mustSend conn (getRequest (syncGetBlocksPath did [cid]))
   let () = match readTypedResponse conn empty
     Err message => report "SYNCGETBLOCKS" False message
-    Ok (status, mediaType, body, _) =>
+    Ok (TypedReply { status, mediaType, body, ... }) =>
       let bodyHex = hexOf body
       report
         "SYNCGETBLOCKS"

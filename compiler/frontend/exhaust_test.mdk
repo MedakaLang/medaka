@@ -11,6 +11,7 @@ import frontend.ast.{
   noBinderId, noDeclLoc, tabKeyName
 }
 import frontend.exhaust.{
+  ExhaustWarning(..),
   DeadAlt(..),
   Oracle,
   buildOracle,
@@ -177,7 +178,7 @@ let rec go x = inner x
 warningStarts : String -> List (Option (Int, Int))
 warningStarts src =
   map
-    ((_, _, loc) => map ((Loc _ l c _ _) => (l, c)) loc)
+    ((ExhaustWarning _ _ loc) => map ((Loc _ l c _ _) => (l, c)) loc)
     (checkGuardExhaustivenessWith
       otherwiseUnbound
       (_ => False)
@@ -731,7 +732,7 @@ main =
 deadClauses : String -> List Int
 deadClauses src =
   flatMap
-    ((code, _, loc) => match (code, loc)
+    ((ExhaustWarning code _ loc) => match (code, loc)
       (WUnreachableClause, Some (Loc _ l _ _ _)) => [l]
       _ => [])
     (checkGuardExhaustivenessWith
@@ -852,7 +853,7 @@ test "an unreachable clause is reported at its own body" = expectEach [
 guardWarnings : String -> List String
 guardWarnings src =
   map
-    ((_, msg, _) => msg)
+    ((ExhaustWarning _ msg _) => msg)
     (checkGuardExhaustivenessWith otherwiseUnbound (_ => False) [] (parse src))
 
 -- `Shape` has two constructors with fields, `Box` one constructor.
@@ -948,7 +949,7 @@ test "a guard above a `where` can fall through" = expectAll [
   expectEqual
     ["Warning: guards may not be exhaustive"]
     (map
-      ((_, msg, _) => msg)
+      ((ExhaustWarning _ msg _) => msg)
       (checkGuardExhaustivenessWith
         otherwiseUnbound
         (_ => False)

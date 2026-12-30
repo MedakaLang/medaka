@@ -1,5 +1,5 @@
 # META
-source_lines=172
+source_lines=168
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.ast.{Pat(..)}
@@ -81,12 +81,8 @@ ubBump sc x =
   else
     sc
 
-ubBumpAll : OrdMap Int -> List String -> OrdMap Int
-ubBumpAll sc [] = sc
-ubBumpAll sc (x :: xs) = ubBumpAll (ubBump sc x) xs
-
 ubExtend : OrdMap Int -> List Pat -> OrdMap Int
-ubExtend sc pats = ubBumpAll sc (flatMap patBinders pats)
+ubExtend sc pats = fold ubBump sc (flatMap patBinders pats)
 
 ubPat : OrdMap Int -> Pat -> Pat
 ubPat sc (PVar x l bid) = PVar (ubNew sc x) l bid
@@ -121,7 +117,7 @@ ubExpr sc (CLet r pat e1 e2) =
   let sc2 = ubExtend sc [pat]
   CLet r (ubPat sc pat) (ubExpr (if r then sc2 else sc) e1) (ubExpr sc2 e2)
 ubExpr sc (CLetGroup binds body) =
-  let sc2 = ubBumpAll sc (map bindName binds)
+  let sc2 = fold ubBump sc (map bindName binds)
   CLetGroup (map (b => ubBind sc2 (ubRenameBind sc b)) binds) (ubExpr sc2 body)
 ubExpr sc (CMatch scrut arms) = CMatch (ubExpr sc scrut) (map (ubArm sc) arms)
 ubExpr sc (CDecision scrut arms tree) =
@@ -195,11 +191,8 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubRef" ((PVar "sc") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EIf (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (ELit (LString ""))) (EVar "x"))) (arm (PCon "None") () (EVar "x"))))
 (DTypeSig false "ubBump" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "ubBump" ((PVar "sc") (PVar "x")) (EIf (EApp (EVar "ubShadowable") (EVar "x")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 1))))) (EVar "sc")) (EVar "sc")))
-(DTypeSig false "ubBumpAll" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "ubBumpAll" ((PVar "sc") (PList)) (EVar "sc"))
-(DFunDef false "ubBumpAll" ((PVar "sc") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "ubBumpAll") (EApp (EApp (EVar "ubBump") (EVar "sc")) (EVar "x"))) (EVar "xs")))
 (DTypeSig false "ubExtend" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "ubExtend" ((PVar "sc") (PVar "pats")) (EApp (EApp (EVar "ubBumpAll") (EVar "sc")) (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))))
+(DFunDef false "ubExtend" ((PVar "sc") (PVar "pats")) (EApp (EApp (EApp (EVar "fold") (EVar "ubBump")) (EVar "sc")) (EApp (EApp (EVar "flatMap") (EVar "patBinders")) (EVar "pats"))))
 (DTypeSig false "ubPat" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "ubPat" ((PVar "sc") (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EApp (EApp (EVar "ubNew") (EVar "sc")) (EVar "x"))) (EVar "l")) (EVar "bid")))
 (DFunDef false "ubPat" ((PVar "sc") (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EVar "map") (EApp (EVar "ubPat") (EVar "sc"))) (EVar "ps"))))
@@ -221,7 +214,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CApp" (PVar "f") (PVar "args") (PVar "cs"))) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))) (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "args"))) (EVar "cs")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CLam" (PVar "pats") (PVar "b"))) (EApp (EApp (EVar "CLam") (EApp (EApp (EVar "map") (EApp (EVar "ubPat") (EVar "sc"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "sc")) (EVar "pats"))) (EVar "b"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CLet" (PVar "r") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EVar "ubExtend") (EVar "sc")) (EListLit (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "r")) (EApp (EApp (EVar "ubPat") (EVar "sc")) (EVar "pat"))) (EApp (EApp (EVar "ubExpr") (EIf (EVar "r") (EVar "sc2") (EVar "sc"))) (EVar "e1"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "e2"))))))
-(DFunDef false "ubExpr" ((PVar "sc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EVar "ubBumpAll") (EVar "sc")) (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")))) (DoExpr (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "ubBind") (EVar "sc2")) (EApp (EApp (EVar "ubRenameBind") (EVar "sc")) (EVar "b"))))) (EVar "binds"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "body"))))))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EApp (EVar "fold") (EVar "ubBump")) (EVar "sc")) (EApp (EApp (EVar "map") (EVar "bindName")) (EVar "binds")))) (DoExpr (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EVar "map") (ELam ((PVar "b")) (EApp (EApp (EVar "ubBind") (EVar "sc2")) (EApp (EApp (EVar "ubRenameBind") (EVar "sc")) (EVar "b"))))) (EVar "binds"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "body"))))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EVar "CMatch") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EVar "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EVar "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "c"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "t"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))))
@@ -274,11 +267,8 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubRef" ((PVar "sc") (PVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EIf (EBinOp ">" (EVar "n") (ELit (LInt 1))) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "x"))) (ELit (LString "$"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EBinOp "-" (EVar "n") (ELit (LInt 1)))))) (ELit (LString ""))) (EVar "x"))) (arm (PCon "None") () (EVar "x"))))
 (DTypeSig false "ubBump" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "String") (TyApp (TyCon "OrdMap") (TyCon "Int")))))
 (DFunDef false "ubBump" ((PVar "sc") (PVar "x")) (EIf (EApp (EVar "ubShadowable") (EVar "x")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (EMatch (EApp (EApp (EVar "omLookup") (EVar "x")) (EVar "sc")) (arm (PCon "Some" (PVar "n")) () (EBinOp "+" (EVar "n") (ELit (LInt 1)))) (arm (PCon "None") () (ELit (LInt 1))))) (EVar "sc")) (EVar "sc")))
-(DTypeSig false "ubBumpAll" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "ubBumpAll" ((PVar "sc") (PList)) (EVar "sc"))
-(DFunDef false "ubBumpAll" ((PVar "sc") (PCons (PVar "x") (PVar "xs"))) (EApp (EApp (EVar "ubBumpAll") (EApp (EApp (EVar "ubBump") (EVar "sc")) (EVar "x"))) (EVar "xs")))
 (DTypeSig false "ubExtend" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyApp (TyCon "OrdMap") (TyCon "Int")))))
-(DFunDef false "ubExtend" ((PVar "sc") (PVar "pats")) (EApp (EApp (EVar "ubBumpAll") (EVar "sc")) (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))))
+(DFunDef false "ubExtend" ((PVar "sc") (PVar "pats")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "ubBump")) (EVar "sc")) (EApp (EApp (EDictApp "flatMap") (EVar "patBinders")) (EVar "pats"))))
 (DTypeSig false "ubPat" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Int")) (TyFun (TyCon "Pat") (TyCon "Pat"))))
 (DFunDef false "ubPat" ((PVar "sc") (PCon "PVar" (PVar "x") (PVar "l") (PVar "bid"))) (EApp (EApp (EApp (EVar "PVar") (EApp (EApp (EVar "ubNew") (EVar "sc")) (EVar "x"))) (EVar "l")) (EVar "bid")))
 (DFunDef false "ubPat" ((PVar "sc") (PCon "PCon" (PVar "c") (PVar "org") (PVar "ps"))) (EApp (EApp (EApp (EVar "PCon") (EVar "c")) (EVar "org")) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubPat") (EVar "sc"))) (EVar "ps"))))
@@ -300,7 +290,7 @@ ubGuards sc ((CGBind p e) :: rest) =
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CApp" (PVar "f") (PVar "args") (PVar "cs"))) (EApp (EApp (EApp (EVar "CApp") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))) (EApp (EApp (EVar "ubExprs") (EVar "sc")) (EVar "args"))) (EVar "cs")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CLam" (PVar "pats") (PVar "b"))) (EApp (EApp (EVar "CLam") (EApp (EApp (EMethodRef "map") (EApp (EVar "ubPat") (EVar "sc"))) (EVar "pats"))) (EApp (EApp (EVar "ubExpr") (EApp (EApp (EVar "ubExtend") (EVar "sc")) (EVar "pats"))) (EVar "b"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CLet" (PVar "r") (PVar "pat") (PVar "e1") (PVar "e2"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EVar "ubExtend") (EVar "sc")) (EListLit (EVar "pat")))) (DoExpr (EApp (EApp (EApp (EApp (EVar "CLet") (EVar "r")) (EApp (EApp (EVar "ubPat") (EVar "sc")) (EVar "pat"))) (EApp (EApp (EVar "ubExpr") (EIf (EVar "r") (EVar "sc2") (EVar "sc"))) (EVar "e1"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "e2"))))))
-(DFunDef false "ubExpr" ((PVar "sc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EVar "ubBumpAll") (EVar "sc")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")))) (DoExpr (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "ubBind") (EVar "sc2")) (EApp (EApp (EVar "ubRenameBind") (EVar "sc")) (EVar "b"))))) (EVar "binds"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "body"))))))
+(DFunDef false "ubExpr" ((PVar "sc") (PCon "CLetGroup" (PVar "binds") (PVar "body"))) (EBlock (DoLet false false (PVar "sc2") (EApp (EApp (EApp (EMethodRef "fold") (EVar "ubBump")) (EVar "sc")) (EApp (EApp (EMethodRef "map") (EVar "bindName")) (EVar "binds")))) (DoExpr (EApp (EApp (EVar "CLetGroup") (EApp (EApp (EMethodRef "map") (ELam ((PVar "b")) (EApp (EApp (EVar "ubBind") (EVar "sc2")) (EApp (EApp (EVar "ubRenameBind") (EVar "sc")) (EVar "b"))))) (EVar "binds"))) (EApp (EApp (EVar "ubExpr") (EVar "sc2")) (EVar "body"))))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CMatch" (PVar "scrut") (PVar "arms"))) (EApp (EApp (EVar "CMatch") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CDecision" (PVar "scrut") (PVar "arms") (PVar "tree"))) (EApp (EApp (EApp (EVar "CDecision") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "scrut"))) (EApp (EApp (EMethodRef "map") (EApp (EVar "ubArm") (EVar "sc"))) (EVar "arms"))) (EVar "tree")))
 (DFunDef false "ubExpr" ((PVar "sc") (PCon "CIf" (PVar "c") (PVar "t") (PVar "f"))) (EApp (EApp (EApp (EVar "CIf") (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "c"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "t"))) (EApp (EApp (EVar "ubExpr") (EVar "sc")) (EVar "f"))))

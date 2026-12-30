@@ -40,6 +40,7 @@ import int
 import time.{sleep}
 import time.duration.{Duration, millis, seconds, toMicros, toSecondsFloat}
 import time.instant.{Instant}
+import test.request_support.{loginJson}
 import test.response_support.{findHeaderEnd, recvChunks}
 
 -- # The corpus this client reads
@@ -252,26 +253,26 @@ recvAtLeast : Connection * -> Bytes -> Int -> <Net> Result String Bytes
 recvAtLeast conn buf need =
   recvChunks "load_client" conn [buf] (B.length buf) need
 
+data Reply = Reply { status : Int, body : Bytes, rest : Bytes }
+
 {- | Reads one complete response: status, body, and bytes buffered past it.
 
    The writer needs the login body for its access token; GET callers discard
    their bodies. `pds/lib/httpclient.mdk`'s `parseResponse` refuses input
    carrying bytes after the framed response, so it cannot frame this
    keep-alive stream. -}
-readOneResponse : Connection * ->
-  Bytes ->
-  <Net> Result String (Int, Bytes, Bytes)
+readOneResponse : Connection * -> Bytes -> <Net> Result String Reply
 readOneResponse conn pending = match findHeaderEnd pending 0
   Some headerEnd => do
     let bodyStart = headerEnd + 4
     (status, len) <- parseHeaderBlock (B.sliceClamped 0 headerEnd pending)
     let bodyEnd = bodyStart + len
     full <- recvAtLeast conn pending bodyEnd
-    Ok (
-      status,
-      B.sliceClamped bodyStart bodyEnd full,
-      B.sliceClamped bodyEnd (B.length full) full,
-    )
+    Ok Reply {
+      status = status,
+      body = B.sliceClamped bodyStart bodyEnd full,
+      rest = B.sliceClamped bodyEnd (B.length full) full,
+    }
   None => match recv conn 65536
     Err message => Err message
     Ok chunk =>
@@ -317,7 +318,7 @@ timedRequest conn pending request =
   do
     _ <- sendAll conn request
     map
-      ((status, _, rest) => (status, rest, microsSince t0))
+      (reply => (reply.status, reply.rest, microsSince t0))
       (readOneResponse conn pending)
 
 -- # Authenticated write workload
@@ -328,14 +329,6 @@ postJsonRequest xff authorization nsid bodyText =
   encodeUtf8
       "POST /xrpc/\{nsid} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Forwarded-For: \{xff}\r\n\{authorization}Content-Type: application/json\r\nContent-Length: \{intToString (B.length body)}\r\n\r\n"
     ++ body
-
-loginBody : String -> String -> String
-loginBody did password =
-  render
-    (jObject [
-      ("identifier", JString did),
-      ("password", JString password),
-    ])
 
 accessTokenFrom : Bytes -> String
 accessTokenFrom body = match map parse (decodeUtf8 body)
@@ -382,10 +375,7 @@ writeGap = millis (rateLimitWindowSeconds * 1000 * 6 / (maxWritesPerWindow * 5))
 writePause : Int -> Duration
 writePause intervalMs = max writeGap (millis intervalMs)
 
-responseRoundTrip : Connection * ->
-  Bytes ->
-  Bytes ->
-  <Net> Result String (Int, Bytes, Bytes)
+responseRoundTrip : Connection * -> Bytes -> Bytes -> <Net> Result String Reply
 responseRoundTrip conn pending request = do
   _ <- sendAll conn request
   readOneResponse conn pending
@@ -422,8 +412,8 @@ login run conn pending =
       (identityFor identityBlockSize run.clientId 0)
       ""
       "com.atproto.server.createSession"
-      (loginBody run.did run.password)
-  let (status, body, rest) =
+      (loginJson run.did run.password)
+  let Reply { status, body, rest } =
     resultOrPanic
       "load_client: createSession transport failed"
       (responseRoundTrip conn pending request)
@@ -438,7 +428,7 @@ createRecord : WriteRun ->
   String ->
   String ->
   Int ->
-  <Net> Result String (Int, Bytes, Bytes)
+  <Net> Result String Reply
 createRecord run conn pending token rkey i =
   responseRoundTrip
     conn
@@ -473,19 +463,26 @@ writeLoop run conn pending token i tally =
   else
     let rkey = "soak-\{intToString run.clientId}-\{intToString i}"
     match createRecord run conn pending token rkey i
-      Ok (401, _, rest) =>
+      Ok (Reply { status = 401, rest, ... }) =>
         let (fresh, afterLogin) = login run conn rest
         let relogged = { tally |
           requests = tally.requests + 2,
           logins = tally.logins + 1,
         }
         match createRecord run conn afterLogin fresh rkey i
-          Ok (200, _, retried) =>
+          Ok (Reply { status = 200, rest = retried, ... }) =>
             nextWrite run conn retried fresh rkey i relogged
           answer => stopWriting conn answer relogged
-      Ok (200, _, rest) => nextWrite run conn rest token rkey i { tally |
-        requests = tally.requests + 1,
-      }
+      Ok (Reply { status = 200, rest, ... }) => nextWrite
+        run
+        conn
+        rest
+        token
+        rkey
+        i
+        { tally |
+          requests = tally.requests + 1,
+        }
       answer =>
         stopWriting conn answer { tally | requests = tally.requests + 1 }
 
@@ -508,7 +505,7 @@ nextWrite run conn rest token rkey i tally =
     writeLoop run conn rest token (i + 1) written
 
 stopWriting : Connection * ->
-  Result String (Int, Bytes, Bytes) ->
+  Result String Reply ->
   WriteTally ->
   <Net> WriteTally
 stopWriting conn answer tally =
@@ -702,13 +699,20 @@ readFailure message =
 {- | One request on an open connection, recorded. A transport error closes
    the connection and answers `None`, so the next request to this target opens
    a new one. -}
+-- A target's connection, its unread bytes and the samples so far.
+data Sampled = Sampled {
+  held : Option (Connection *),
+  pending : Bytes,
+  samples : List Sample,
+}
+
 sampleOn : Connection * ->
   Bytes ->
   String ->
   String ->
   Bytes ->
   List Sample ->
-  <Clock, Net> (Option (Connection *), Bytes, List Sample)
+  <Clock, Net> Sampled
 sampleOn conn pending target route request acc =
   let t0 = Instant.now ()
   let outcome = match sendAll conn request
@@ -717,9 +721,16 @@ sampleOn conn pending target route request acc =
   match outcome
     Err kind =>
       let () = ignoreResult (close conn)
-      (None, empty, Sample target route 0 0 kind :: acc)
-    Ok (status, _, rest) =>
-      (Some conn, rest, Sample target route (microsSince t0) status "" :: acc)
+      Sampled {
+        held = None,
+        pending = empty,
+        samples = Sample target route 0 0 kind :: acc,
+      }
+    Ok (Reply { status, rest, ... }) => Sampled {
+      held = Some conn,
+      pending = rest,
+      samples = Sample target route (microsSince t0) status "" :: acc,
+    }
 
 {- | One request against one target, recorded, over `held` or, when the last
    request to this target failed, a connection opened for it now.
@@ -744,13 +755,17 @@ sampleOne : Int ->
   Plan ->
   Int ->
   List Sample ->
-  <Clock, Net> (Option (Connection *), Bytes, List Sample)
+  <Clock, Net> Sampled
 sampleOne port held pending target plan i acc =
   let (route, request) = planRequest plan samplerClientId i
   match held
     Some conn => sampleOn conn pending target route request acc
     None => match connect "127.0.0.1" port
-      Err _ => (None, empty, Sample target route 0 0 "connect" :: acc)
+      Err _ => Sampled {
+        held = None,
+        pending = empty,
+        samples = Sample target route 0 0 "connect" :: acc,
+      }
       Ok conn =>
         let () =
           resultOrPanic
@@ -782,23 +797,23 @@ sampleTick : Int ->
   <Clock, IO, Net> (Option (Connection *), Option (Connection *), Bytes, Bytes, List Sample)
 sampleTick port controlPort loaded control loadedPending controlPending plan i acc =
   if controlPort == 0 then
-    let (loadedNext, loadedRest, afterLoaded) =
+    let Sampled { held = loadedNext, pending = loadedRest, samples } =
       sampleOne port loaded loadedPending "loaded" plan i acc
-    (loadedNext, None, loadedRest, empty, afterLoaded)
+    (loadedNext, None, loadedRest, empty, samples)
   else if isEven i then
     let () = eprintln "tick i=\{intToString i} first=loaded"
-    let (loadedNext, loadedRest, afterLoaded) =
+    let Sampled { held = loadedNext, pending = loadedRest, samples = afterLoaded } =
       sampleOne port loaded loadedPending "loaded" plan i acc
-    let (controlNext, controlRest, afterControl) =
+    let Sampled { held = controlNext, pending = controlRest, samples } =
       sampleOne controlPort control controlPending "control" plan i afterLoaded
-    (loadedNext, controlNext, loadedRest, controlRest, afterControl)
+    (loadedNext, controlNext, loadedRest, controlRest, samples)
   else
     let () = eprintln "tick i=\{intToString i} first=control"
-    let (controlNext, controlRest, afterControl) =
+    let Sampled { held = controlNext, pending = controlRest, samples = afterControl } =
       sampleOne controlPort control controlPending "control" plan i acc
-    let (loadedNext, loadedRest, afterLoaded) =
+    let Sampled { held = loadedNext, pending = loadedRest, samples } =
       sampleOne port loaded loadedPending "loaded" plan i afterControl
-    (loadedNext, controlNext, loadedRest, controlRest, afterLoaded)
+    (loadedNext, controlNext, loadedRest, controlRest, samples)
 
 closeHeld : Option (Connection *) -> <Net> Unit
 closeHeld None = ()

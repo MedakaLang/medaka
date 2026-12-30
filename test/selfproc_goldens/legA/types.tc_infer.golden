@@ -8,7 +8,7 @@ appendOp : DynCtx -> Mono -> Mono -> Mono
 applicationRow : TcEnv -> Expr -> Mono -> Mono -> Mono -> EffRow
 argumentAgainst : TcEnv -> Expr -> Mono -> Mono
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
 armIsUnguarded : List Guard -> Bool
 armUnreachable : Oracle -> Option TabKey -> Option (Option Int) -> List (List Pat) -> HeadRows -> Pat -> Bool
 armsOf : CheckedArms -> List Arm

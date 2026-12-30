@@ -32,7 +32,7 @@ import types.typecheck.{
   defaultDriveInputs,
   elaborateModulesWithReport,
 }
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import ir.core_ir_lower.{lowerProgramEmitChecked}
 import ir.method_facts.{ctorFieldTypeNames, validateFfiExternTypeNames}
@@ -165,7 +165,8 @@ runEmit config runtimeDecls preludeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let mangled = coreD ++ flatMap snd modules2
   let _ =
     validateFfiExternTypeNames

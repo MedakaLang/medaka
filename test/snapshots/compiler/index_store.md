@@ -1,5 +1,5 @@
 # META
-source_lines=320
+source_lines=315
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/index_store.mdk — the symbol index's entries, kept in a directory
@@ -50,7 +50,7 @@ import tools.index_entry.{Extra, decodeEntry, encodeEntry}
 import tools.index_maker.{makerOf}
 import tools.index_wire.{markedBelow}
 import tools.refindex.{Held}
-import tools.run_cache.{binaryIdentity}
+import tools.run_cache.{binaryIdentity, modifiedAt}
 
 -- [stDir] holds the entries, and [stScope] is what each of them says it is for;
 -- [stView] is the directory [stDir] is in, beside those of other scopes.  [stMade]
@@ -300,11 +300,6 @@ removeScope view name =
   bestEffort "a directory with a file of another kind stays" (removeDir dir)
 
 -- When the file [path] was last written, or zero for none.
-modifiedAt : String -> <IO> Float
-modifiedAt path = match statFile path
-  Ok (_, _, _, at) => at
-  Err _ => 0.0
-
 -- Whether [name] is one `scopeName` gives: the directories a view holds beside
 -- those are not the store's to remove.
 isScopeName : String -> Bool
@@ -336,7 +331,7 @@ removeFiles dir gone =
 (DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "markedBelow" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
-(DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false))))
+(DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false) (mem "modifiedAt" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stTop" (TyCon "String")) (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "storeFloor" (TyCon "Int"))
 (DFunDef false "storeFloor" () (ELit (LInt 32)))
@@ -386,8 +381,6 @@ removeFiles dir gone =
 (DFunDef false "otherScopes" ((PVar "store")) (EApp (EApp (EVar "filter") (ELam ((PVar "name")) (EBinOp "&&" (EBinOp "/=" (EVar "name") (EApp (EVar "scopeName") (EFieldAccess (EVar "store") "stScope"))) (EApp (EVar "isScopeName") (EVar "name"))))) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EVar "listDir") (EFieldAccess (EVar "store") "stView")))))
 (DTypeSig false "removeScope" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeScope" ((PVar "view") (PVar "name")) (EBlock (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "removeFiles") (EVar "dir")) (ELam ((PVar "file")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (EVar "entrySuffix")) (EVar "file")) (EApp (EApp (EVar "endsWith") (EVar "stageSuffix")) (EVar "file"))) (EBinOp "==" (EVar "file") (EVar "stampFile")))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a directory with a file of another kind stays"))) (EApp (EVar "removeDir") (EVar "dir"))))))
-(DTypeSig false "modifiedAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))))
-(DFunDef false "modifiedAt" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild PWild (PVar "at"))) () (EVar "at")) (arm (PCon "Err" PWild) () (ELit (LFloat 0.0)))))
 (DTypeSig false "isScopeName" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isScopeName" ((PVar "name")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "name")) (EApp (EVar "stringLength") (EApp (EVar "scopeName") (ELit (LString ""))))) (EApp (EApp (EVar "all") (EVar "isHexDigit")) (EApp (EVar "stringToChars") (EVar "name")))))
 (DTypeSig false "removeFiles" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))) (TyEffect ("IO") None (TyCon "Unit")))))
@@ -406,7 +399,7 @@ removeFiles dir gone =
 (DUse false (UseGroup ("tools" "index_maker") ((mem "makerOf" false))))
 (DUse false (UseGroup ("tools" "index_wire") ((mem "markedBelow" false))))
 (DUse false (UseGroup ("tools" "refindex") ((mem "Held" false))))
-(DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false))))
+(DUse false (UseGroup ("tools" "run_cache") ((mem "binaryIdentity" false) (mem "modifiedAt" false))))
 (DData Abstract "Store" () ((variant "Store" (ConNamed (field "stTop" (TyCon "String")) (field "stView" (TyCon "String")) (field "stDir" (TyCon "String")) (field "stScope" (TyCon "String")) (field "stMade" (TyApp (TyCon "Ref") (TyCon "Bool")))))) ())
 (DTypeSig true "storeFloor" (TyCon "Int"))
 (DFunDef false "storeFloor" () (ELit (LInt 32)))
@@ -456,8 +449,6 @@ removeFiles dir gone =
 (DFunDef false "otherScopes" ((PVar "store")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "name")) (EBinOp "&&" (EBinOp "/=" (EVar "name") (EApp (EVar "scopeName") (EFieldAccess (EVar "store") "stScope"))) (EApp (EVar "isScopeName") (EVar "name"))))) (EApp (EApp (EVar "resultOr") (EListLit)) (EApp (EVar "listDir") (EFieldAccess (EVar "store") "stView")))))
 (DTypeSig false "removeScope" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit")))))
 (DFunDef false "removeScope" ((PVar "view") (PVar "name")) (EBlock (DoLet false false (PVar "dir") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "view"))) (ELit (LString "/"))) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString "")))) (DoExpr (EApp (EApp (EVar "removeFiles") (EVar "dir")) (ELam ((PVar "file")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "endsWith") (EVar "entrySuffix")) (EVar "file")) (EApp (EApp (EVar "endsWith") (EVar "stageSuffix")) (EVar "file"))) (EBinOp "==" (EVar "file") (EVar "stampFile")))))) (DoExpr (EApp (EApp (EVar "bestEffort") (ELit (LString "a directory with a file of another kind stays"))) (EApp (EVar "removeDir") (EVar "dir"))))))
-(DTypeSig false "modifiedAt" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Float"))))
-(DFunDef false "modifiedAt" ((PVar "path")) (EMatch (EApp (EVar "statFile") (EVar "path")) (arm (PCon "Ok" (PTuple PWild PWild PWild (PVar "at"))) () (EVar "at")) (arm (PCon "Err" PWild) () (ELit (LFloat 0.0)))))
 (DTypeSig false "isScopeName" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "isScopeName" ((PVar "name")) (EBinOp "&&" (EBinOp "==" (EApp (EVar "stringLength") (EVar "name")) (EApp (EVar "stringLength") (EApp (EVar "scopeName") (ELit (LString ""))))) (EApp (EApp (EDictApp "all") (EVar "isHexDigit")) (EApp (EVar "stringToChars") (EVar "name")))))
 (DTypeSig false "removeFiles" (TyFun (TyCon "String") (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Bool"))) (TyEffect ("IO") None (TyCon "Unit")))))

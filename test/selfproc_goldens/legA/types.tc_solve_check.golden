@@ -73,7 +73,6 @@ holdReachedRow : Below -> SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List
 holdReducedGoal : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> Unit
 holdRowContext : SiteCtx -> ImplUniverse -> ReqWalk -> IfaceRef -> List Mono -> Option Loc -> ScopeId -> ImplRow -> Unit
 holdRowHead : SiteCtx -> Option Loc -> IfaceRef -> List Mono -> ImplRow -> Unit
-idSetOf : List Int -> Map Int Unit -> Map Int Unit
 implRowId : ImplRow -> Int
 inferredPredicatePair : (IfaceRef, Int, List Mono) -> List (CSlot, List Mono)
 inferredPredicateSlots : List (IfaceRef, Int, List Mono) -> List PredicateSlot
@@ -147,7 +146,7 @@ reportUndeterminedGoal : ModuleCtx -> Map String Unit -> GoalWindow -> IfaceRef 
 reportUndeterminedNoImpl : ModuleCtx -> IfaceRef -> List Mono -> Option Loc -> Unit
 reqObligationsFor : HeadUse -> SiteCtx -> ImplUniverse -> IfaceRef -> List Mono -> List (IfaceRef, List Mono)
 reqWalkReported : ModuleCtx -> Option Loc -> ReqStep -> Option ReqWalk
-requireSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
+requirePredicateSlot : ModuleCtx -> SigVars -> List (String, Mono) -> Require -> PredicateSlot
 requiresCycleMsg : ModuleCtx -> IfaceRef -> List Mono -> IfaceRef -> List Mono -> String
 requiresDepthMsg : IfaceRef -> List Mono -> String
 requiringImplLabel : ModuleCtx -> IfaceRef -> List Mono -> String

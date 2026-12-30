@@ -1,5 +1,5 @@
 # META
-source_lines=180
+source_lines=177
 stages=DESUGAR,MARK
 # SOURCE
 -- What a program's `main` prints: whether its value is a Unit, and the call that
@@ -10,7 +10,9 @@ import backend.wasm_demand.{appHead, envEmpty}
 import ir.core_walk.{patBinders}
 import ir.core_ir.{CArm(..), CBind(..), CClause(..), CExpr(..), CStmt(..)}
 import types.runtime_types.{RuntimeType(..)}
-import support.ordmap.{OrdMap, omDelete, omEmpty, omFromPairs, omLookup}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omFromPairs, omLookup, omDeleteAll
+}
 import support.util.{contains}
 import backend.wasm_emit_prog.{Prog(..), cexprStamp, returnStamp, varStamp}
 import backend.wasm_emit_gaps.{gapLP, missLP}
@@ -67,7 +69,7 @@ mainBodyIsUnit prog cafs (CVar fn _) =
     None => False
 mainBodyIsUnit prog _ (CDict fn _) = returnStamp prog envEmpty fn == RTUnit
 mainBodyIsUnit prog cafs (CLet _ pat _ b) =
-  mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) b
+  mainBodyIsUnit prog (omDeleteAll (patBinders pat) cafs) b
 -- a `main` with no stamp: Unit where every leaf of the match is
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
@@ -86,7 +88,7 @@ allArmsUnitGo prog cafs xs0 = go xs0
   where
     go [] = True
     go ((CArm pat _ body) :: rest) =
-      if mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) body then
+      if mainBodyIsUnit prog (omDeleteAll (patBinders pat) cafs) body then
         go rest
       else
         False
@@ -96,7 +98,7 @@ blockTailIsUnit : Prog -> OrdMap CExpr -> List CStmt -> Bool
 blockTailIsUnit _ _ [] = False
 blockTailIsUnit prog cafs [CSExpr e] = mainBodyIsUnit prog cafs e
 blockTailIsUnit prog cafs ((CSLet _ pat _) :: rest) =
-  blockTailIsUnit prog (shadowCafs (patBinders pat) cafs) rest
+  blockTailIsUnit prog (omDeleteAll (patBinders pat) cafs) rest
 blockTailIsUnit prog cafs (_ :: rest) = blockTailIsUnit prog cafs rest
 
 -- The top-level nullary value bindings, name -> body (`isValBind`: never `main`).
@@ -109,11 +111,6 @@ cafBodyRows [] = []
 cafBodyRows ((CBind name [CClause [] body] _ _) :: rest) =
   if name == "main" then cafBodyRows rest else (name, body) :: cafBodyRows rest
 cafBodyRows (_ :: rest) = cafBodyRows rest
-
--- A local binder of the same name hides a top-level CAF below it.
-shadowCafs : List String -> OrdMap CExpr -> OrdMap CExpr
-shadowCafs [] cafs = cafs
-shadowCafs (x :: xs) cafs = shadowCafs xs (omDelete x cafs)
 
 -- The stamp of `main` itself: the type of the value it holds.
 export
@@ -188,7 +185,7 @@ refPrintFor prog WRef =
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CStmt" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false) (mem "omDeleteAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_prog") ((mem "Prog" true) (mem "cexprStamp" false) (mem "returnStamp" false) (mem "varStamp" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_gaps") ((mem "gapLP" false) (mem "missLP" false))))
@@ -211,7 +208,7 @@ refPrintFor prog WRef =
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") PWild (PCon "CApp" (PVar "f") PWild PWild)) (EMatch (EApp (EVar "appHead") (EVar "f")) (arm (PCon "CVar" (PVar "fn") PWild) () (EBinOp "||" (EApp (EVar "isUnitExtern") (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "fn"))) (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")))) (arm (PCon "CDict" (PVar "fn") PWild) () (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit"))) (arm PWild () (EVar "False"))))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CVar" (PVar "fn") PWild)) (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")) (EVar "True") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "cafs")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDelete") (EVar "fn")) (EVar "cafs"))) (EVar "body"))) (arm (PCon "None") () (EVar "False")))))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") PWild (PCon "CDict" (PVar "fn") PWild)) (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")))
-(DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CLet" PWild (PVar "pat") PWild (PVar "b"))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "b")))
+(DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CLet" PWild (PVar "pat") PWild (PVar "b"))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "b")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "allArmsUnit") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CMatch" PWild (PVar "arms"))) (EApp (EApp (EApp (EVar "allArmsUnit") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "stmts")))
@@ -221,11 +218,11 @@ refPrintFor prog WRef =
 (DFunDef false "allArmsUnit" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "allArmsUnit" ((PVar "prog") (PVar "cafs") (PVar "arms")) (EApp (EApp (EApp (EVar "allArmsUnitGo") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DTypeSig false "allArmsUnitGo" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))
-(DFunDef false "allArmsUnitGo" ((PVar "prog") (PVar "cafs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")) (EVar "False"))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "allArmsUnitGo" ((PVar "prog") (PVar "cafs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")) (EVar "False"))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "blockTailIsUnit" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
 (DFunDef false "blockTailIsUnit" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PList (PCon "CSExpr" (PVar "e")))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "e")))
-(DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "rest")))
+(DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "rest")))
 (DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "rest")))
 (DTypeSig true "cafBodies" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CExpr"))))
 (DFunDef false "cafBodies" ((PVar "groups")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "cafBodyRows") (EVar "groups"))) (EVar "omEmpty")))
@@ -233,9 +230,6 @@ refPrintFor prog WRef =
 (DFunDef false "cafBodyRows" ((PList)) (EListLit))
 (DFunDef false "cafBodyRows" ((PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "cafBodyRows") (EVar "rest")) (EBinOp "::" (ETuple (EVar "name") (EVar "body")) (EApp (EVar "cafBodyRows") (EVar "rest")))))
 (DFunDef false "cafBodyRows" ((PCons PWild (PVar "rest"))) (EApp (EVar "cafBodyRows") (EVar "rest")))
-(DTypeSig false "shadowCafs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyApp (TyCon "OrdMap") (TyCon "CExpr")))))
-(DFunDef false "shadowCafs" ((PList) (PVar "cafs")) (EVar "cafs"))
-(DFunDef false "shadowCafs" ((PCons (PVar "x") (PVar "xs")) (PVar "cafs")) (EApp (EApp (EVar "shadowCafs") (EVar "xs")) (EApp (EApp (EVar "omDelete") (EVar "x")) (EVar "cafs"))))
 (DTypeSig true "mainStamp" (TyFun (TyCon "Prog") (TyCon "RuntimeType")))
 (DFunDef false "mainStamp" ((PVar "prog")) (EApp (EApp (EApp (EVar "varStamp") (EVar "prog")) (EVar "envEmpty")) (ELit (LString "main"))))
 (DTypeSig true "mainPrintStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyCon "RuntimeType"))))
@@ -270,7 +264,7 @@ refPrintFor prog WRef =
 (DUse false (UseGroup ("ir" "core_walk") ((mem "patBinders" false))))
 (DUse false (UseGroup ("ir" "core_ir") ((mem "CArm" true) (mem "CBind" true) (mem "CClause" true) (mem "CExpr" true) (mem "CStmt" true))))
 (DUse false (UseGroup ("types" "runtime_types") ((mem "RuntimeType" true))))
-(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false))))
+(DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omDelete" false) (mem "omEmpty" false) (mem "omFromPairs" false) (mem "omLookup" false) (mem "omDeleteAll" false))))
 (DUse false (UseGroup ("support" "util") ((mem "contains" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_prog") ((mem "Prog" true) (mem "cexprStamp" false) (mem "returnStamp" false) (mem "varStamp" false))))
 (DUse false (UseGroup ("backend" "wasm_emit_gaps") ((mem "gapLP" false) (mem "missLP" false))))
@@ -293,7 +287,7 @@ refPrintFor prog WRef =
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") PWild (PCon "CApp" (PVar "f") PWild PWild)) (EMatch (EApp (EVar "appHead") (EVar "f")) (arm (PCon "CVar" (PVar "fn") PWild) () (EBinOp "||" (EApp (EVar "isUnitExtern") (EApp (EApp (EVar "runtimeNameW") (EVar "prog")) (EVar "fn"))) (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")))) (arm (PCon "CDict" (PVar "fn") PWild) () (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit"))) (arm PWild () (EVar "False"))))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CVar" (PVar "fn") PWild)) (EIf (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")) (EVar "True") (EMatch (EApp (EApp (EVar "omLookup") (EVar "fn")) (EVar "cafs")) (arm (PCon "Some" (PVar "body")) () (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDelete") (EVar "fn")) (EVar "cafs"))) (EVar "body"))) (arm (PCon "None") () (EVar "False")))))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") PWild (PCon "CDict" (PVar "fn") PWild)) (EBinOp "==" (EApp (EApp (EApp (EVar "returnStamp") (EVar "prog")) (EVar "envEmpty")) (EVar "fn")) (EVar "RTUnit")))
-(DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CLet" PWild (PVar "pat") PWild (PVar "b"))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "b")))
+(DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CLet" PWild (PVar "pat") PWild (PVar "b"))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "b")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CDecision" PWild (PVar "arms") PWild)) (EApp (EApp (EApp (EVar "allArmsUnit") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CMatch" PWild (PVar "arms"))) (EApp (EApp (EApp (EVar "allArmsUnit") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DFunDef false "mainBodyIsUnit" ((PVar "prog") (PVar "cafs") (PCon "CBlock" (PVar "stmts"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "stmts")))
@@ -303,11 +297,11 @@ refPrintFor prog WRef =
 (DFunDef false "allArmsUnit" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "allArmsUnit" ((PVar "prog") (PVar "cafs") (PVar "arms")) (EApp (EApp (EApp (EVar "allArmsUnitGo") (EVar "prog")) (EVar "cafs")) (EVar "arms")))
 (DTypeSig false "allArmsUnitGo" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "CArm")) (TyCon "Bool")))))
-(DFunDef false "allArmsUnitGo" ((PVar "prog") (PVar "cafs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")) (EVar "False"))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
+(DFunDef false "allArmsUnitGo" ((PVar "prog") (PVar "cafs") (PVar "xs0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "True")) (clause ((PCons (PCon "CArm" (PVar "pat") PWild (PVar "body")) (PVar "rest"))) (EIf (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "body")) (EApp (EVar "go") (EVar "rest")) (EVar "False"))) (clause ((PCons (PCon "CArmAlt" PWild PWild PWild) (PVar "rest"))) (EApp (EVar "go") (EVar "rest"))))) (EApp (EVar "go") (EVar "xs0"))))
 (DTypeSig false "blockTailIsUnit" (TyFun (TyCon "Prog") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "CStmt")) (TyCon "Bool")))))
 (DFunDef false "blockTailIsUnit" (PWild PWild (PList)) (EVar "False"))
 (DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PList (PCon "CSExpr" (PVar "e")))) (EApp (EApp (EApp (EVar "mainBodyIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "e")))
-(DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EApp (EApp (EVar "shadowCafs") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "rest")))
+(DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons (PCon "CSLet" PWild (PVar "pat") PWild) (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EApp (EApp (EVar "omDeleteAll") (EApp (EVar "patBinders") (EVar "pat"))) (EVar "cafs"))) (EVar "rest")))
 (DFunDef false "blockTailIsUnit" ((PVar "prog") (PVar "cafs") (PCons PWild (PVar "rest"))) (EApp (EApp (EApp (EVar "blockTailIsUnit") (EVar "prog")) (EVar "cafs")) (EVar "rest")))
 (DTypeSig true "cafBodies" (TyFun (TyApp (TyCon "List") (TyCon "CBind")) (TyApp (TyCon "OrdMap") (TyCon "CExpr"))))
 (DFunDef false "cafBodies" ((PVar "groups")) (EApp (EApp (EVar "omFromPairs") (EApp (EVar "cafBodyRows") (EVar "groups"))) (EVar "omEmpty")))
@@ -315,9 +309,6 @@ refPrintFor prog WRef =
 (DFunDef false "cafBodyRows" ((PList)) (EListLit))
 (DFunDef false "cafBodyRows" ((PCons (PCon "CBind" (PVar "name") (PList (PCon "CClause" (PList) (PVar "body"))) PWild PWild) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (ELit (LString "main"))) (EApp (EVar "cafBodyRows") (EVar "rest")) (EBinOp "::" (ETuple (EVar "name") (EVar "body")) (EApp (EVar "cafBodyRows") (EVar "rest")))))
 (DFunDef false "cafBodyRows" ((PCons PWild (PVar "rest"))) (EApp (EVar "cafBodyRows") (EVar "rest")))
-(DTypeSig false "shadowCafs" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "CExpr")) (TyApp (TyCon "OrdMap") (TyCon "CExpr")))))
-(DFunDef false "shadowCafs" ((PList) (PVar "cafs")) (EVar "cafs"))
-(DFunDef false "shadowCafs" ((PCons (PVar "x") (PVar "xs")) (PVar "cafs")) (EApp (EApp (EVar "shadowCafs") (EVar "xs")) (EApp (EApp (EVar "omDelete") (EVar "x")) (EVar "cafs"))))
 (DTypeSig true "mainStamp" (TyFun (TyCon "Prog") (TyCon "RuntimeType")))
 (DFunDef false "mainStamp" ((PVar "prog")) (EApp (EApp (EApp (EVar "varStamp") (EVar "prog")) (EVar "envEmpty")) (ELit (LString "main"))))
 (DTypeSig true "mainPrintStamp" (TyFun (TyCon "Prog") (TyFun (TyCon "CExpr") (TyCon "RuntimeType"))))

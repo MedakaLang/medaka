@@ -61,13 +61,12 @@ markerFor : List Decl -> List Decl -> List Decl
 patsBindName : String -> List Pat -> Bool
 preludePlainFnNames : List Decl -> List String
 preludeStandaloneSet : List Decl -> Map String Unit
-preludeStandaloneShadows : List Decl -> List Decl -> List (String, String, Option Loc)
-preludeStandaloneShadowsWith : Map String Unit -> List Decl -> List (String, String, Option Loc)
+preludeStandaloneShadows : List Decl -> List Decl -> List ShadowedMethod
+preludeStandaloneShadowsWith : Map String Unit -> List Decl -> List ShadowedMethod
 renameDecl : List String -> Decl -> Decl
 renameVar : List String -> Expr -> Expr
 shadowRename : List String -> List Decl -> List Decl
 shadowRenames : List String -> List Decl -> List String
-shadowedMethodsOf : Map String Unit -> String -> List IfaceMethod -> List (String, String, Option Loc)
+shadowedMethodsOf : Map String Unit -> String -> List IfaceMethod -> List ShadowedMethod
 stmtBinds : String -> DoStmt -> Bool
 subName : List String -> String -> String
-userValueNames : List Decl -> List String

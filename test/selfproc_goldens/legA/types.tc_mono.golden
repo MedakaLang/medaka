@@ -1,9 +1,7 @@
-abstractSlotIds : List Mono -> List Int
 allArrowEffs : Mono -> List EffRow
 allConcreteHeads : List Mono -> Bool
 anyConcreteHead : List Mono -> Bool
 anyContainsI : List Int -> List Int -> Bool
-anyListM : (a -> Bool) -> List a -> Bool
 anyMember : List String -> List String -> Bool
 applyParams : Mono -> List Mono -> Mono
 argKeyWith : (Int -> String) -> (EffRow -> String) -> (Authority -> String) -> (Authority -> String) -> Mono -> String
@@ -83,6 +81,7 @@ headTyconTy : Ty -> Option HeadKey
 headVarRootOf : Mono -> Option HeadVarRoot
 headsClash : Mono -> Mono -> Bool
 headsUnifier : GraphCtx -> Map String Unit -> List Mono -> List Mono -> Option (Ref (List (Int, Mono)))
+idSetInsertAll : List Int -> Map Int Unit -> Map Int Unit
 idsInEveryMember : List Mono -> List Int -> List Int
 implDeclWithReqs : Decl -> List (IfaceRef, List Ty, List Require)
 implDeclsWithReqs : List Decl -> List (IfaceRef, List Ty, List Require)
@@ -90,11 +89,9 @@ indexDebts : Mono -> Mono -> List QualifierDebt
 instantiateFields : GraphCtx -> List Mono -> (List Mono, List Mono) -> List Mono
 instantiateNamedMonos : GraphCtx -> List (String, Mono) -> List (Int, Mono) -> List (String, Mono)
 invocationHeadKey : Mono -> String
-isBareTyvarMono : Mono -> Bool
 isMonoScheme : Scheme -> Bool
 isPreludeOrigin : TyConOrigin -> Bool
 isUnboundTvar : Mono -> Bool
-isUnshaped : Mono -> Bool
 joinCellOf : GraphCtx -> List (Ref Effvar) -> Ref Effvar
 keepIdsIn : List Int -> Mono -> List Int
 litLocList : LitLocs -> List Loc
@@ -216,7 +213,6 @@ tconTupleHead : Int -> Mono
 tconUnresolved : String -> Mono
 testExpectation : Mono
 tupleMono : List Mono -> Mono
-tupleSpineOf : Mono -> List Mono -> Mono
 tyAppSpine : Ty -> (Ty, List Ty)
 tyAppSpineOnto : Ty -> List Ty -> (Ty, List Ty)
 tyArrowCount : Ty -> Int

@@ -1,5 +1,5 @@
 # META
-source_lines=267
+source_lines=266
 stages=DESUGAR,MARK
 # SOURCE
 -- The state of one emission: what its plan demands and what its bodies have made so
@@ -14,7 +14,6 @@ import backend.extern_catalog.{WasmUse(..)}
 import support.ordmap.{OrdMap, omEmpty}
 import support.util.{reverseL}
 import backend.emit_plan.{EmitPlan(..)}
-import backend.emit_support.{forEachU}
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmSymbol(..), emptyRegistry
 }
@@ -201,7 +200,7 @@ export
 seedPhysicalW : WasmEmit -> WasmDemandPlan -> Unit
 seedPhysicalW emit physical =
   seedDemandW emit physical.representation
-  forEachU
+  each
     ((name, cell) => cell := hasWasmHelper physical name)
     [
       ("strLeafRuntimeLines", emit.useStrLeaf),
@@ -235,7 +234,7 @@ freshLamId emit =
 -- what the plan's demand asks of the module, before any body is emitted
 seedDemandW : WasmEmit -> WasmDemand -> Unit
 seedDemandW emit d =
-  forEachU (u => noteWasmUse emit u) d.uses
+  each (u => noteWasmUse emit u) d.uses
   if d.refBox then emit.useRefBox := True
   if d.divGuard then emit.useDivGuard := True
   emit.tupleArities := reverseL d.tupleArities
@@ -279,7 +278,6 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "WasmSymbol" true) (mem "emptyRegistry" false))))
 (DUse false (UseGroup ("backend" "wasm_text_coverage") ((mem "CallCoverage" false) (mem "emptyCoverage" false))))
 (DData Public "WGapMode" () ((variant "WGapStrict" (ConPos)) (variant "WGapRecord" (ConPos))) ())
@@ -292,13 +290,13 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DTypeSig true "emitDemandW" (TyFun (TyCon "WasmEmit") (TyCon "WasmDemandPlan")))
 (DFunDef false "emitDemandW" ((PVar "emit")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "internal error: missing-wasm-demand-plan"))) (EFieldAccess (EVar "emit") "physical")))
 (DTypeSig true "seedPhysicalW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemandPlan") (TyCon "Unit"))))
-(DFunDef false "seedPhysicalW" ((PVar "emit") (PVar "physical")) (EBlock (DoExpr (EApp (EApp (EVar "seedDemandW") (EVar "emit")) (EFieldAccess (EVar "physical") "representation"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PTuple (PVar "name") (PVar "cell"))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "hasWasmHelper") (EVar "physical")) (EVar "name"))))) (EListLit (ETuple (ELit (LString "strLeafRuntimeLines")) (EFieldAccess (EVar "emit") "useStrLeaf")) (ETuple (ELit (LString "strSearchRuntimeLines")) (EFieldAccess (EVar "emit") "useStrSearch")) (ETuple (ELit (LString "valueEqRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmp")) (ETuple (ELit (LString "valueCmpNumRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmpNum")) (ETuple (ELit (LString "valueAddRuntimeLines")) (EFieldAccess (EVar "emit") "useValueAdd")) (ETuple (ELit (LString "valueSubRuntimeLines")) (EFieldAccess (EVar "emit") "useValueSub")) (ETuple (ELit (LString "valueMulRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMul")) (ETuple (ELit (LString "valueDivRuntimeLines")) (EFieldAccess (EVar "emit") "useValueDiv")) (ETuple (ELit (LString "valueModRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMod")) (ETuple (ELit (LString "floatRuntimeLines")) (EFieldAccess (EVar "emit") "useFloat")) (ETuple (ELit (LString "stderrByteImportLines")) (EFieldAccess (EVar "emit") "trapImportNeeded")) (ETuple (ELit (LString "trapIntRuntimeLines")) (EFieldAccess (EVar "emit") "trapIntNeeded"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "intRtUsed")) (EFieldAccess (EVar "physical") "intHelpers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteRtUsed")) (EFieldAccess (EVar "physical") "siteRuntime"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteNonexhUsed")) (EFieldAccess (EVar "physical") "nonexhaustiveRuntime")))))
+(DFunDef false "seedPhysicalW" ((PVar "emit") (PVar "physical")) (EBlock (DoExpr (EApp (EApp (EVar "seedDemandW") (EVar "emit")) (EFieldAccess (EVar "physical") "representation"))) (DoExpr (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "name") (PVar "cell"))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "hasWasmHelper") (EVar "physical")) (EVar "name"))))) (EListLit (ETuple (ELit (LString "strLeafRuntimeLines")) (EFieldAccess (EVar "emit") "useStrLeaf")) (ETuple (ELit (LString "strSearchRuntimeLines")) (EFieldAccess (EVar "emit") "useStrSearch")) (ETuple (ELit (LString "valueEqRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmp")) (ETuple (ELit (LString "valueCmpNumRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmpNum")) (ETuple (ELit (LString "valueAddRuntimeLines")) (EFieldAccess (EVar "emit") "useValueAdd")) (ETuple (ELit (LString "valueSubRuntimeLines")) (EFieldAccess (EVar "emit") "useValueSub")) (ETuple (ELit (LString "valueMulRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMul")) (ETuple (ELit (LString "valueDivRuntimeLines")) (EFieldAccess (EVar "emit") "useValueDiv")) (ETuple (ELit (LString "valueModRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMod")) (ETuple (ELit (LString "floatRuntimeLines")) (EFieldAccess (EVar "emit") "useFloat")) (ETuple (ELit (LString "stderrByteImportLines")) (EFieldAccess (EVar "emit") "trapImportNeeded")) (ETuple (ELit (LString "trapIntRuntimeLines")) (EFieldAccess (EVar "emit") "trapIntNeeded"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "intRtUsed")) (EFieldAccess (EVar "physical") "intHelpers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteRtUsed")) (EFieldAccess (EVar "physical") "siteRuntime"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteNonexhUsed")) (EFieldAccess (EVar "physical") "nonexhaustiveRuntime")))))
 (DTypeSig true "gapEventsOfW" (TyFun (TyCon "WasmEmit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "gapEventsOfW" ((PVar "emit")) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "gapLog"))))
 (DTypeSig true "freshLamId" (TyFun (TyCon "WasmEmit") (TyCon "Int")))
 (DFunDef false "freshLamId" ((PVar "emit")) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EFieldAccess (EVar "emit") "nextLambdaId"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "nextLambdaId")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig false "seedDemandW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemand") (TyCon "Unit"))))
-(DFunDef false "seedDemandW" ((PVar "emit") (PVar "d")) (EBlock (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "u")) (EApp (EApp (EVar "noteWasmUse") (EVar "emit")) (EVar "u")))) (EFieldAccess (EVar "d") "uses"))) (DoExpr (EIf (EFieldAccess (EVar "d") "refBox") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")) (ELit LUnit))) (DoExpr (EIf (EFieldAccess (EVar "d") "divGuard") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useDivGuard")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "tupleArities")) (EApp (EVar "reverseL") (EFieldAccess (EVar "d") "tupleArities"))))))
+(DFunDef false "seedDemandW" ((PVar "emit") (PVar "d")) (EBlock (DoExpr (EApp (EApp (EVar "each") (ELam ((PVar "u")) (EApp (EApp (EVar "noteWasmUse") (EVar "emit")) (EVar "u")))) (EFieldAccess (EVar "d") "uses"))) (DoExpr (EIf (EFieldAccess (EVar "d") "refBox") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")) (ELit LUnit))) (DoExpr (EIf (EFieldAccess (EVar "d") "divGuard") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useDivGuard")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "tupleArities")) (EApp (EVar "reverseL") (EFieldAccess (EVar "d") "tupleArities"))))))
 (DTypeSig false "noteWasmUse" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmUse") (TyCon "Unit"))))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStr")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStr")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrLeaf")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrLeaf")) (EVar "True")))
@@ -336,7 +334,6 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "EmitPlan" true))))
-(DUse false (UseGroup ("backend" "emit_support") ((mem "forEachU" false))))
 (DUse false (UseGroup ("backend" "wasm_symbols") ((mem "SymbolDefect" false) (mem "SymbolRegistry" false) (mem "WasmSymbol" true) (mem "emptyRegistry" false))))
 (DUse false (UseGroup ("backend" "wasm_text_coverage") ((mem "CallCoverage" false) (mem "emptyCoverage" false))))
 (DData Public "WGapMode" () ((variant "WGapStrict" (ConPos)) (variant "WGapRecord" (ConPos))) ())
@@ -349,13 +346,13 @@ noteWasmUse emit UseStrJoin = emit.useStrJoin := True
 (DTypeSig true "emitDemandW" (TyFun (TyCon "WasmEmit") (TyCon "WasmDemandPlan")))
 (DFunDef false "emitDemandW" ((PVar "emit")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "internal error: missing-wasm-demand-plan"))) (EFieldAccess (EVar "emit") "physical")))
 (DTypeSig true "seedPhysicalW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemandPlan") (TyCon "Unit"))))
-(DFunDef false "seedPhysicalW" ((PVar "emit") (PVar "physical")) (EBlock (DoExpr (EApp (EApp (EVar "seedDemandW") (EVar "emit")) (EFieldAccess (EVar "physical") "representation"))) (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PTuple (PVar "name") (PVar "cell"))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "hasWasmHelper") (EVar "physical")) (EVar "name"))))) (EListLit (ETuple (ELit (LString "strLeafRuntimeLines")) (EFieldAccess (EVar "emit") "useStrLeaf")) (ETuple (ELit (LString "strSearchRuntimeLines")) (EFieldAccess (EVar "emit") "useStrSearch")) (ETuple (ELit (LString "valueEqRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmp")) (ETuple (ELit (LString "valueCmpNumRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmpNum")) (ETuple (ELit (LString "valueAddRuntimeLines")) (EFieldAccess (EVar "emit") "useValueAdd")) (ETuple (ELit (LString "valueSubRuntimeLines")) (EFieldAccess (EVar "emit") "useValueSub")) (ETuple (ELit (LString "valueMulRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMul")) (ETuple (ELit (LString "valueDivRuntimeLines")) (EFieldAccess (EVar "emit") "useValueDiv")) (ETuple (ELit (LString "valueModRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMod")) (ETuple (ELit (LString "floatRuntimeLines")) (EFieldAccess (EVar "emit") "useFloat")) (ETuple (ELit (LString "stderrByteImportLines")) (EFieldAccess (EVar "emit") "trapImportNeeded")) (ETuple (ELit (LString "trapIntRuntimeLines")) (EFieldAccess (EVar "emit") "trapIntNeeded"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "intRtUsed")) (EFieldAccess (EVar "physical") "intHelpers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteRtUsed")) (EFieldAccess (EVar "physical") "siteRuntime"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteNonexhUsed")) (EFieldAccess (EVar "physical") "nonexhaustiveRuntime")))))
+(DFunDef false "seedPhysicalW" ((PVar "emit") (PVar "physical")) (EBlock (DoExpr (EApp (EApp (EVar "seedDemandW") (EVar "emit")) (EFieldAccess (EVar "physical") "representation"))) (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "name") (PVar "cell"))) (EApp (EApp (EVar "$setRef") (EVar "cell")) (EApp (EApp (EVar "hasWasmHelper") (EVar "physical")) (EVar "name"))))) (EListLit (ETuple (ELit (LString "strLeafRuntimeLines")) (EFieldAccess (EVar "emit") "useStrLeaf")) (ETuple (ELit (LString "strSearchRuntimeLines")) (EFieldAccess (EVar "emit") "useStrSearch")) (ETuple (ELit (LString "valueEqRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmp")) (ETuple (ELit (LString "valueCmpNumRuntimeLines")) (EFieldAccess (EVar "emit") "useValueCmpNum")) (ETuple (ELit (LString "valueAddRuntimeLines")) (EFieldAccess (EVar "emit") "useValueAdd")) (ETuple (ELit (LString "valueSubRuntimeLines")) (EFieldAccess (EVar "emit") "useValueSub")) (ETuple (ELit (LString "valueMulRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMul")) (ETuple (ELit (LString "valueDivRuntimeLines")) (EFieldAccess (EVar "emit") "useValueDiv")) (ETuple (ELit (LString "valueModRuntimeLines")) (EFieldAccess (EVar "emit") "useValueMod")) (ETuple (ELit (LString "floatRuntimeLines")) (EFieldAccess (EVar "emit") "useFloat")) (ETuple (ELit (LString "stderrByteImportLines")) (EFieldAccess (EVar "emit") "trapImportNeeded")) (ETuple (ELit (LString "trapIntRuntimeLines")) (EFieldAccess (EVar "emit") "trapIntNeeded"))))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "intRtUsed")) (EFieldAccess (EVar "physical") "intHelpers"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteRtUsed")) (EFieldAccess (EVar "physical") "siteRuntime"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "siteNonexhUsed")) (EFieldAccess (EVar "physical") "nonexhaustiveRuntime")))))
 (DTypeSig true "gapEventsOfW" (TyFun (TyCon "WasmEmit") (TyApp (TyCon "List") (TyCon "String"))))
 (DFunDef false "gapEventsOfW" ((PVar "emit")) (EApp (EVar "reverseL") (EUnOp "!" (EFieldAccess (EVar "emit") "gapLog"))))
 (DTypeSig true "freshLamId" (TyFun (TyCon "WasmEmit") (TyCon "Int")))
 (DFunDef false "freshLamId" ((PVar "emit")) (EBlock (DoLet false false (PVar "n") (EUnOp "!" (EFieldAccess (EVar "emit") "nextLambdaId"))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "nextLambdaId")) (EBinOp "+" (EVar "n") (ELit (LInt 1))))) (DoExpr (EVar "n"))))
 (DTypeSig false "seedDemandW" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmDemand") (TyCon "Unit"))))
-(DFunDef false "seedDemandW" ((PVar "emit") (PVar "d")) (EBlock (DoExpr (EApp (EApp (EVar "forEachU") (ELam ((PVar "u")) (EApp (EApp (EVar "noteWasmUse") (EVar "emit")) (EVar "u")))) (EFieldAccess (EVar "d") "uses"))) (DoExpr (EIf (EFieldAccess (EVar "d") "refBox") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")) (ELit LUnit))) (DoExpr (EIf (EFieldAccess (EVar "d") "divGuard") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useDivGuard")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "tupleArities")) (EApp (EVar "reverseL") (EFieldAccess (EVar "d") "tupleArities"))))))
+(DFunDef false "seedDemandW" ((PVar "emit") (PVar "d")) (EBlock (DoExpr (EApp (EApp (EDictApp "each") (ELam ((PVar "u")) (EApp (EApp (EVar "noteWasmUse") (EVar "emit")) (EVar "u")))) (EFieldAccess (EVar "d") "uses"))) (DoExpr (EIf (EFieldAccess (EVar "d") "refBox") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useRefBox")) (EVar "True")) (ELit LUnit))) (DoExpr (EIf (EFieldAccess (EVar "d") "divGuard") (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useDivGuard")) (EVar "True")) (ELit LUnit))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "tupleArities")) (EApp (EVar "reverseL") (EFieldAccess (EVar "d") "tupleArities"))))))
 (DTypeSig false "noteWasmUse" (TyFun (TyCon "WasmEmit") (TyFun (TyCon "WasmUse") (TyCon "Unit"))))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStr")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStr")) (EVar "True")))
 (DFunDef false "noteWasmUse" ((PVar "emit") (PCon "UseStrLeaf")) (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "emit") "useStrLeaf")) (EVar "True")))

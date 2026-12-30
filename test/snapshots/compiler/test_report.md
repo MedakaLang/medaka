@@ -1,5 +1,5 @@
 # META
-source_lines=516
+source_lines=509
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_report.mdk — the graded rows of a run and the human report
@@ -491,19 +491,14 @@ erroredText target told msg = match toldLine told msg
 
 export
 cliCountPassedGradedProps : List GradedProp -> Int
-cliCountPassedGradedProps [] = 0
-cliCountPassedGradedProps (row :: rest) =
-  (if propResultPassed (gradedPropRaw row) && gradedPropPassed row then
-      1
-    else
-      0)
-    + cliCountPassedGradedProps rest
+cliCountPassedGradedProps rows =
+  count
+    (row => propResultPassed (gradedPropRaw row) && gradedPropPassed row)
+    rows
 
 export
 cliCountFailedGradedProps : List GradedProp -> Int
-cliCountFailedGradedProps [] = 0
-cliCountFailedGradedProps (row :: rest) =
-  (if gradedPropPassed row then 0 else 1) + cliCountFailedGradedProps rest
+cliCountFailedGradedProps rows = count (row => not (gradedPropPassed row)) rows
 
 export
 cliCountPassedGradedTests : List GradedTest -> Int
@@ -515,9 +510,7 @@ cliCountPassedGradedTests (row :: rest) =
 
 export
 cliCountFailedGradedTests : List GradedTest -> Int
-cliCountFailedGradedTests [] = 0
-cliCountFailedGradedTests (row :: rest) =
-  (if gradedTestPassed row then 0 else 1) + cliCountFailedGradedTests rest
+cliCountFailedGradedTests rows = count (row => not (gradedTestPassed row)) rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" false) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
@@ -640,17 +633,14 @@ cliCountFailedGradedTests (row :: rest) =
 (DTypeSig false "erroredText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "erroredText" ((PVar "target") (PVar "told") (PVar "msg")) (EMatch (EApp (EApp (EVar "toldLine") (EVar "told")) (EVar "msg")) (arm (PCon "Some" (PVar "first")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the same error as ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "first")))) (ELit (LString ", above")))) (arm (PCon "None") () (EVar "msg"))))
 (DTypeSig true "cliCountPassedGradedProps" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Int")))
-(DFunDef false "cliCountPassedGradedProps" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountPassedGradedProps" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EBinOp "&&" (EApp (EVar "propResultPassed") (EApp (EVar "gradedPropRaw") (EVar "row"))) (EApp (EVar "gradedPropPassed") (EVar "row"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "cliCountPassedGradedProps") (EVar "rest"))))
+(DFunDef false "cliCountPassedGradedProps" ((PVar "rows")) (EApp (EApp (EVar "count") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EVar "propResultPassed") (EApp (EVar "gradedPropRaw") (EVar "row"))) (EApp (EVar "gradedPropPassed") (EVar "row"))))) (EVar "rows")))
 (DTypeSig true "cliCountFailedGradedProps" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Int")))
-(DFunDef false "cliCountFailedGradedProps" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountFailedGradedProps" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EApp (EVar "gradedPropPassed") (EVar "row")) (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "cliCountFailedGradedProps") (EVar "rest"))))
+(DFunDef false "cliCountFailedGradedProps" ((PVar "rows")) (EApp (EApp (EVar "count") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "gradedPropPassed") (EVar "row"))))) (EVar "rows")))
 (DTypeSig true "cliCountPassedGradedTests" (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyCon "Int")))
 (DFunDef false "cliCountPassedGradedTests" ((PList)) (ELit (LInt 0)))
 (DFunDef false "cliCountPassedGradedTests" ((PCons (PVar "row") (PVar "rest"))) (EBlock (DoLet false false (PTuple PWild PWild PWild (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoExpr (EBinOp "+" (EIf (EBinOp "&&" (EApp (EVar "rawTestPassed") (EVar "raw")) (EApp (EVar "gradedTestPassed") (EVar "row"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "cliCountPassedGradedTests") (EVar "rest"))))))
 (DTypeSig true "cliCountFailedGradedTests" (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyCon "Int")))
-(DFunDef false "cliCountFailedGradedTests" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountFailedGradedTests" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EApp (EVar "gradedTestPassed") (EVar "row")) (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "cliCountFailedGradedTests") (EVar "rest"))))
+(DFunDef false "cliCountFailedGradedTests" ((PVar "rows")) (EApp (EApp (EVar "count") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "gradedTestPassed") (EVar "row"))))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Example" false) (mem "ExResult" true) (mem "NotRun" false) (mem "withoutPrinted" false) (mem "RunResult" false) (mem "Engine" false) (mem "engineName" false) (mem "doctestFailSuffix" false) (mem "printDoctestDetails" false) (mem "runDetails" false) (mem "runPassed" false) (mem "runFailed" false) (mem "runErrors" false))))
@@ -773,14 +763,11 @@ cliCountFailedGradedTests (row :: rest) =
 (DTypeSig false "erroredText" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyCon "Int"))) (TyFun (TyCon "String") (TyCon "String")))))
 (DFunDef false "erroredText" ((PVar "target") (PVar "told") (PVar "msg")) (EMatch (EApp (EApp (EVar "toldLine") (EVar "told")) (EVar "msg")) (arm (PCon "Some" (PVar "first")) () (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "the same error as ")) (EApp (EVar "$core.display") (EVar "target"))) (ELit (LString ":"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "first")))) (ELit (LString ", above")))) (arm (PCon "None") () (EVar "msg"))))
 (DTypeSig true "cliCountPassedGradedProps" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Int")))
-(DFunDef false "cliCountPassedGradedProps" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountPassedGradedProps" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EBinOp "&&" (EApp (EVar "propResultPassed") (EApp (EVar "gradedPropRaw") (EVar "row"))) (EApp (EVar "gradedPropPassed") (EVar "row"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "cliCountPassedGradedProps") (EVar "rest"))))
+(DFunDef false "cliCountPassedGradedProps" ((PVar "rows")) (EApp (EApp (EDictApp "count") (ELam ((PVar "row")) (EBinOp "&&" (EApp (EVar "propResultPassed") (EApp (EVar "gradedPropRaw") (EVar "row"))) (EApp (EVar "gradedPropPassed") (EVar "row"))))) (EVar "rows")))
 (DTypeSig true "cliCountFailedGradedProps" (TyFun (TyApp (TyCon "List") (TyCon "GradedProp")) (TyCon "Int")))
-(DFunDef false "cliCountFailedGradedProps" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountFailedGradedProps" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EApp (EVar "gradedPropPassed") (EVar "row")) (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "cliCountFailedGradedProps") (EVar "rest"))))
+(DFunDef false "cliCountFailedGradedProps" ((PVar "rows")) (EApp (EApp (EDictApp "count") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "gradedPropPassed") (EVar "row"))))) (EVar "rows")))
 (DTypeSig true "cliCountPassedGradedTests" (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyCon "Int")))
 (DFunDef false "cliCountPassedGradedTests" ((PList)) (ELit (LInt 0)))
 (DFunDef false "cliCountPassedGradedTests" ((PCons (PVar "row") (PVar "rest"))) (EBlock (DoLet false false (PTuple PWild PWild PWild (PVar "raw")) (EApp (EVar "gradedTestRaw") (EVar "row"))) (DoExpr (EBinOp "+" (EIf (EBinOp "&&" (EApp (EVar "rawTestPassed") (EVar "raw")) (EApp (EVar "gradedTestPassed") (EVar "row"))) (ELit (LInt 1)) (ELit (LInt 0))) (EApp (EVar "cliCountPassedGradedTests") (EVar "rest"))))))
 (DTypeSig true "cliCountFailedGradedTests" (TyFun (TyApp (TyCon "List") (TyCon "GradedTest")) (TyCon "Int")))
-(DFunDef false "cliCountFailedGradedTests" ((PList)) (ELit (LInt 0)))
-(DFunDef false "cliCountFailedGradedTests" ((PCons (PVar "row") (PVar "rest"))) (EBinOp "+" (EIf (EApp (EVar "gradedTestPassed") (EVar "row")) (ELit (LInt 0)) (ELit (LInt 1))) (EApp (EVar "cliCountFailedGradedTests") (EVar "rest"))))
+(DFunDef false "cliCountFailedGradedTests" ((PVar "rows")) (EApp (EApp (EDictApp "count") (ELam ((PVar "row")) (EApp (EVar "not") (EApp (EVar "gradedTestPassed") (EVar "row"))))) (EVar "rows")))

@@ -221,6 +221,13 @@ eventLogDecodeEntry text = match split "\t" text
     Err
       "eventlog: entry has \{intToString (length fields)} tab-separated fields, expected 4"
 
+-- | A promoted entry's file name, with the sequence and time it spells.
+public export data EntryName = EntryName {
+  seq : Int,
+  timeSeconds : Int,
+  name : String,
+}
+
 {- | Split parsed entry names into the ones the window has dropped and the
    ones it still admits, each in sequence order.
 
@@ -230,21 +237,15 @@ eventLogDecodeEntry text = match split "\t" text
 export
 eventLogPartitionExpired : Int ->
   Int ->
-  List (Int, Int, String) ->
-  (List (Int, Int, String), List (Int, Int, String))
+  List EntryName ->
+  (List EntryName, List EntryName)
 eventLogPartitionExpired retentionSeconds nowSeconds rows =
-  let ordered = sortBy (l r => compare (rowSeq l) (rowSeq r)) rows
+  let ordered = sortBy (l r => compare l.seq r.seq) rows
   (
     filter
-      (row => eventLogExpired retentionSeconds nowSeconds (rowTime row))
+      (row => eventLogExpired retentionSeconds nowSeconds row.timeSeconds)
       ordered,
     filter
-      (row => not (eventLogExpired retentionSeconds nowSeconds (rowTime row)))
+      (row => not (eventLogExpired retentionSeconds nowSeconds row.timeSeconds))
       ordered,
   )
-
-rowSeq : (Int, Int, String) -> Int
-rowSeq (seq, _, _) = seq
-
-rowTime : (Int, Int, String) -> Int
-rowTime (_, timeSeconds, _) = timeSeconds

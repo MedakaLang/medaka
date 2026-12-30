@@ -1,5 +1,5 @@
 # META
-source_lines=939
+source_lines=940
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/frontend/parse_types.mdk - the grammar of types: written types and
@@ -138,7 +138,7 @@ constrainedTy cs t = TyConstrained cs t
 
 extractConstraints : Ty -> List Constraint
 extractConstraints (TyApp f a) = match tyAppSpine (TyApp f a)
-  Some (iface, args, loc) => [constraintUnresolved iface args loc]
+  Some (TySpine iface args loc) => [constraintUnresolved iface args loc]
   None => []
 extractConstraints (TyCon { tyConName = iface, tyConLoc = loc }) =
   [constraintUnresolved iface [] loc]
@@ -152,21 +152,23 @@ extractConstraints _ = []
 -- whose constraints do not exist, which typecheck then never enforced and the
 -- printer rendered as `() => ty`, source that does not parse (#604).  Recurse the
 -- whole spine rather than adding a 2-arg arm: that is the same trap one width over.
-tyAppSpine : Ty -> Option (String, List Ty, Option Loc)
+-- a type application flattened: its head name, arguments and location
+data TySpine = TySpine String (List Ty) (Option Loc)
+
+tyAppSpine : Ty -> Option TySpine
 tyAppSpine t = tyAppSpineAcc t []
 
 -- descends the spine outermost-first, prepending each argument, so the accumulator
 -- arrives in source order at the TyCon head (`Ix a i` -> ("Ix", [a, i])).
-tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty, Option Loc)
+tyAppSpineAcc : Ty -> List Ty -> Option TySpine
 tyAppSpineAcc (TyCon { tyConName = iface, tyConLoc = loc }) acc =
-  Some (iface, acc, loc)
+  Some (TySpine iface acc loc)
 tyAppSpineAcc (TyApp f a) acc = tyAppSpineAcc f (a :: acc)
 tyAppSpineAcc (TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   None
 
 concatMapC : List Ty -> List Constraint
-concatMapC [] = []
-concatMapC (t :: rest) = extractConstraints t ++ concatMapC rest
+concatMapC tys = flatMap extractConstraints tys
 
 parseTyFun : Parser Ty
 parseTyFun = defer
@@ -586,8 +588,7 @@ authJoinTailFor TPipe = defer
 authJoinTailFor _ = deferPure []
 
 tyApplyAll : Ty -> List Ty -> Ty
-tyApplyAll head [] = head
-tyApplyAll head (a :: rest) = tyApplyAll (TyApp head a) rest
+tyApplyAll head args = fold TyApp head args
 
 -- Shares the invocation depth/`maxNestDepth` with `parseAtom` above — see
 -- the comment on `parsePatAtom`'s own wrapper for why a shared counter, and
@@ -981,19 +982,19 @@ kindAtomEmit k = defer
 (DFunDef false "constrainedTy" ((PVar "cs") (PCon "TyConstrained" (PVar "inner") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EBinOp "++" (EVar "cs") (EVar "inner"))) (EVar "t")))
 (DFunDef false "constrainedTy" ((PVar "cs") (PVar "t")) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t")))
 (DTypeSig false "extractConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
-(DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PCon "TySpine" (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "extractConstraints" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false)) (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EListLit)) (EVar "loc"))))
 (DFunDef false "extractConstraints" ((PCon "TyTuple" (PVar "cs"))) (EApp (EVar "concatMapC") (EVar "cs")))
 (DFunDef false "extractConstraints" (PWild) (EListLit))
-(DTypeSig false "tyAppSpine" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DData Private "TySpine" () ((variant "TySpine" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DTypeSig false "tyAppSpine" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "TySpine"))))
 (DFunDef false "tyAppSpine" ((PVar "t")) (EApp (EApp (EVar "tyAppSpineAcc") (EVar "t")) (EListLit)))
-(DTypeSig false "tyAppSpineAcc" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "tyAppSpineAcc" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "acc")) (EApp (EVar "Some") (ETuple (EVar "iface") (EVar "acc") (EVar "loc"))))
+(DTypeSig false "tyAppSpineAcc" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "TySpine")))))
+(DFunDef false "tyAppSpineAcc" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "acc")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "TySpine") (EVar "iface")) (EVar "acc")) (EVar "loc"))))
 (DFunDef false "tyAppSpineAcc" ((PCon "TyApp" (PVar "f") (PVar "a")) (PVar "acc")) (EApp (EApp (EVar "tyAppSpineAcc") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "acc"))))
 (DFunDef false "tyAppSpineAcc" ((POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EVar "None"))
 (DTypeSig false "concatMapC" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Constraint"))))
-(DFunDef false "concatMapC" ((PList)) (EListLit))
-(DFunDef false "concatMapC" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EVar "extractConstraints") (EVar "t")) (EApp (EVar "concatMapC") (EVar "rest"))))
+(DFunDef false "concatMapC" ((PVar "tys")) (EApp (EApp (EVar "flatMap") (EVar "extractConstraints")) (EVar "tys")))
 (DTypeSig false "parseTyFun" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTyFun" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "tyFor") (EVar "t")))))
 (DTypeSig false "tyFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))
@@ -1124,8 +1125,7 @@ kindAtomEmit k = defer
 (DFunDef false "authJoinTailFor" ((PCon "TPipe")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "authJoinTail")) (ELam ((PVar "rest")) (EApp (EVar "deferPure") (EBinOp "::" (EVar "p") (EVar "rest"))))))))))
 (DFunDef false "authJoinTailFor" (PWild) (EApp (EVar "deferPure") (EListLit)))
 (DTypeSig false "tyApplyAll" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
-(DFunDef false "tyApplyAll" ((PVar "head") (PList)) (EVar "head"))
-(DFunDef false "tyApplyAll" ((PVar "head") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EVar "tyApplyAll") (EApp (EApp (EVar "TyApp") (EVar "head")) (EVar "a"))) (EVar "rest")))
+(DFunDef false "tyApplyAll" ((PVar "head") (PVar "args")) (EApp (EApp (EApp (EVar "fold") (EVar "TyApp")) (EVar "head")) (EVar "args")))
 (DTypeSig true "parseTyAtom" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTyAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parseTyAtomRaw"))) (EVar "pos")))))
 (DTypeSig false "parseTyAtomRaw" (TyApp (TyCon "Parser") (TyCon "Ty")))
@@ -1257,19 +1257,19 @@ kindAtomEmit k = defer
 (DFunDef false "constrainedTy" ((PVar "cs") (PCon "TyConstrained" (PVar "inner") (PVar "t"))) (EApp (EApp (EVar "TyConstrained") (EBinOp "++" (EVar "cs") (EVar "inner"))) (EVar "t")))
 (DFunDef false "constrainedTy" ((PVar "cs") (PVar "t")) (EApp (EApp (EVar "TyConstrained") (EVar "cs")) (EVar "t")))
 (DTypeSig false "extractConstraints" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Constraint"))))
-(DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PTuple (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
+(DFunDef false "extractConstraints" ((PCon "TyApp" (PVar "f") (PVar "a"))) (EMatch (EApp (EVar "tyAppSpine") (EApp (EApp (EVar "TyApp") (EVar "f")) (EVar "a"))) (arm (PCon "Some" (PCon "TySpine" (PVar "iface") (PVar "args") (PVar "loc"))) () (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EVar "args")) (EVar "loc")))) (arm (PCon "None") () (EListLit))))
 (DFunDef false "extractConstraints" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false)) (EListLit (EApp (EApp (EApp (EVar "constraintUnresolved") (EVar "iface")) (EListLit)) (EVar "loc"))))
 (DFunDef false "extractConstraints" ((PCon "TyTuple" (PVar "cs"))) (EApp (EVar "concatMapC") (EVar "cs")))
 (DFunDef false "extractConstraints" (PWild) (EListLit))
-(DTypeSig false "tyAppSpine" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))))
+(DData Private "TySpine" () ((variant "TySpine" (ConPos (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc"))))) ())
+(DTypeSig false "tyAppSpine" (TyFun (TyCon "Ty") (TyApp (TyCon "Option") (TyCon "TySpine"))))
 (DFunDef false "tyAppSpine" ((PVar "t")) (EApp (EApp (EVar "tyAppSpineAcc") (EVar "t")) (EListLit)))
-(DTypeSig false "tyAppSpineAcc" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "Loc")))))))
-(DFunDef false "tyAppSpineAcc" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "acc")) (EApp (EVar "Some") (ETuple (EVar "iface") (EVar "acc") (EVar "loc"))))
+(DTypeSig false "tyAppSpineAcc" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "Option") (TyCon "TySpine")))))
+(DFunDef false "tyAppSpineAcc" ((PRec "TyCon" ((rf "tyConName" (PVar "iface")) (rf "tyConLoc" (PVar "loc"))) false) (PVar "acc")) (EApp (EVar "Some") (EApp (EApp (EApp (EVar "TySpine") (EVar "iface")) (EVar "acc")) (EVar "loc"))))
 (DFunDef false "tyAppSpineAcc" ((PCon "TyApp" (PVar "f") (PVar "a")) (PVar "acc")) (EApp (EApp (EVar "tyAppSpineAcc") (EVar "f")) (EBinOp "::" (EVar "a") (EVar "acc"))))
 (DFunDef false "tyAppSpineAcc" ((POr (PCon "TyVar" PWild) (PCon "TyFun" PWild PWild) (PCon "TyTuple" PWild) (PCon "TyEffect" PWild PWild PWild) (PCon "TyConstrained" PWild PWild) (PCon "TyNamed" PWild PWild PWild) (PCon "TyQual" PWild PWild PWild) (PCon "TyRow" PWild PWild PWild) (PCon "TyAuth" PWild PWild)) PWild) (EVar "None"))
 (DTypeSig false "concatMapC" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyApp (TyCon "List") (TyCon "Constraint"))))
-(DFunDef false "concatMapC" ((PList)) (EListLit))
-(DFunDef false "concatMapC" ((PCons (PVar "t") (PVar "rest"))) (EBinOp "++" (EApp (EVar "extractConstraints") (EVar "t")) (EApp (EVar "concatMapC") (EVar "rest"))))
+(DFunDef false "concatMapC" ((PVar "tys")) (EApp (EApp (EDictApp "flatMap") (EVar "extractConstraints")) (EVar "tys")))
 (DTypeSig false "parseTyFun" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTyFun" () (EApp (EApp (EVar "$core.deferThen") (EVar "peekP")) (ELam ((PVar "t")) (EApp (EVar "tyFor") (EVar "t")))))
 (DTypeSig false "tyFor" (TyFun (TyCon "Token") (TyApp (TyCon "Parser") (TyCon "Ty"))))
@@ -1400,8 +1400,7 @@ kindAtomEmit k = defer
 (DFunDef false "authJoinTailFor" ((PCon "TPipe")) (EApp (EApp (EVar "$core.deferThen") (EVar "advance")) (ELam (PWild) (EApp (EApp (EVar "$core.deferThen") (EVar "authTermP")) (ELam ((PVar "p")) (EApp (EApp (EVar "$core.deferThen") (EVar "authJoinTail")) (ELam ((PVar "rest")) (EApp (EMethodRef "deferPure") (EBinOp "::" (EVar "p") (EVar "rest"))))))))))
 (DFunDef false "authJoinTailFor" (PWild) (EApp (EMethodRef "deferPure") (EListLit)))
 (DTypeSig false "tyApplyAll" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Ty"))))
-(DFunDef false "tyApplyAll" ((PVar "head") (PList)) (EVar "head"))
-(DFunDef false "tyApplyAll" ((PVar "head") (PCons (PVar "a") (PVar "rest"))) (EApp (EApp (EVar "tyApplyAll") (EApp (EApp (EVar "TyApp") (EVar "head")) (EVar "a"))) (EVar "rest")))
+(DFunDef false "tyApplyAll" ((PVar "head") (PVar "args")) (EApp (EApp (EApp (EMethodRef "fold") (EVar "TyApp")) (EVar "head")) (EVar "args")))
 (DTypeSig true "parseTyAtom" (TyApp (TyCon "Parser") (TyCon "Ty")))
 (DFunDef false "parseTyAtom" () (EApp (EVar "ParserE") (ELam ((PVar "ctx") (PVar "pos")) (EApp (EApp (EApp (EVar "runPWith") (EVar "ctx")) (EApp (EApp (EApp (EVar "withDepth") (EVar "maxNestDepth")) (EApp (EVar "FailMsg") (EVar "nestTooDeepMsg"))) (EVar "parseTyAtomRaw"))) (EVar "pos")))))
 (DTypeSig false "parseTyAtomRaw" (TyApp (TyCon "Parser") (TyCon "Ty")))

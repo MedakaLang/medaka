@@ -1012,9 +1012,8 @@ carrierImportOwners (TyRow _ _ _) owners = owners
 carrierImportOwners (TyAuth _ _) owners = owners
 
 carrierImportOwnersMany : List Ty -> OrdMap Unit -> OrdMap Unit
-carrierImportOwnersMany [] owners = owners
-carrierImportOwnersMany (ty :: rest) owners =
-  carrierImportOwnersMany rest (carrierImportOwners ty owners)
+carrierImportOwnersMany tys owners =
+  fold (acc ty => carrierImportOwners ty acc) owners tys
 
 -- An owner with no spelling belongs to no planned law (`unimportableOwner`
 -- turned each such law into a capability result).
@@ -1448,11 +1447,6 @@ softWeightPositive SoftNever = False
 softWeightPositive (SoftFixed weight) = weight > 0
 softWeightPositive (SoftDecaying _) = True
 
-anySoftWeightPositive : List SoftWeight -> Bool
-anySoftWeightPositive [] = False
-anySoftWeightPositive (weight :: rest) =
-  softWeightPositive weight || anySoftWeightPositive rest
-
 softWeightExpr : SoftWeight -> String
 softWeightExpr SoftNever = "0"
 softWeightExpr (SoftFixed weight) = intToString weight
@@ -1487,7 +1481,7 @@ graphCtorChoice : String ->
 graphCtorChoice _ _ _ _ _ _ _ [] _ =
   "panic \"native property runner: no finite constructor\""
 graphCtorChoice nonce modules env graph prefix plan owner ctors weights =
-  if not (anySoftWeightPositive weights) then
+  if not (any softWeightPositive weights) then
     "panic \"native property runner: no finite constructor\""
   else
     let picked = generatedName nonce "ctor_choice"
@@ -1513,7 +1507,7 @@ graphCtorChoiceAt nonce modules env graph prefix plan owner xs0 xs1 picked0 = go
       else
         let here = graphCtorValue nonce modules env graph prefix plan owner ctor
         let tail = go rest weights "(\{picked} - \{softWeightExpr weight})"
-        if not (anySoftWeightPositive weights) then
+        if not (any softWeightPositive weights) then
           here
         else
           "if \{picked} < \{softWeightExpr weight} then \{here} else \{tail}"

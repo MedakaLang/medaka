@@ -1,10 +1,11 @@
 # META
-source_lines=156
+source_lines=159
 stages=DESUGAR,MARK
 # SOURCE
 -- Puts what a build made at the path it was asked for: the refusals of a path a build must
 -- not take, and files placed whole.
 
+import list.{findMap}
 import driver.build_report.{BuildReport(..), buildOk, buildErr}
 import support.path.{hostTextAt, dirOf, baseOf, joinPath, canonicalOrSelf}
 import fs.{isDir}
@@ -154,12 +155,15 @@ couldNotWrite what e = "error: could not write \{what}: \{hostTextAt what e}"
 
 export
 firstWriteError : List (String, String) -> <IO> Option String
-firstWriteError [] = None
-firstWriteError ((path, text) :: rest) = match writeOutput path text
+firstWriteError outputs = findMap writeFailure outputs
+
+writeFailure : (String, String) -> <IO> Option String
+writeFailure (path, text) = match writeOutput path text
   Err e => Some (couldNotWrite path e)
-  Ok _ => firstWriteError rest
+  Ok _ => None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" true) (mem "buildOk" false) (mem "buildErr" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "isDir" false))))
@@ -192,10 +196,12 @@ firstWriteError ((path, text) :: rest) = match writeOutput path text
 (DTypeSig true "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "couldNotWrite" ((PVar "what") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "what")) (EVar "e")))) (ELit (LString ""))))
 (DTypeSig true "firstWriteError" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "firstWriteError" ((PList)) (EVar "None"))
-(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
+(DFunDef false "firstWriteError" ((PVar "outputs")) (EApp (EApp (EVar "findMap") (EVar "writeFailure")) (EVar "outputs")))
+(DTypeSig false "writeFailure" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "writeFailure" ((PTuple (PVar "path") (PVar "text"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("driver" "build_report") ((mem "BuildReport" true) (mem "buildOk" false) (mem "buildErr" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "baseOf" false) (mem "joinPath" false) (mem "canonicalOrSelf" false))))
 (DUse false (UseGroup ("fs") ((mem "isDir" false))))
@@ -228,5 +234,6 @@ firstWriteError ((path, text) :: rest) = match writeOutput path text
 (DTypeSig true "couldNotWrite" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "couldNotWrite" ((PVar "what") (PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "error: could not write ")) (EApp (EVar "$core.display") (EVar "what"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EApp (EApp (EVar "hostTextAt") (EVar "what")) (EVar "e")))) (ELit (LString ""))))
 (DTypeSig true "firstWriteError" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
-(DFunDef false "firstWriteError" ((PList)) (EVar "None"))
-(DFunDef false "firstWriteError" ((PCons (PTuple (PVar "path") (PVar "text")) (PVar "rest"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EApp (EVar "firstWriteError") (EVar "rest")))))
+(DFunDef false "firstWriteError" ((PVar "outputs")) (EApp (EApp (EVar "findMap") (EVar "writeFailure")) (EVar "outputs")))
+(DTypeSig false "writeFailure" (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyEffect ("IO") None (TyApp (TyCon "Option") (TyCon "String")))))
+(DFunDef false "writeFailure" ((PTuple (PVar "path") (PVar "text"))) (EMatch (EApp (EApp (EVar "writeOutput") (EVar "path")) (EVar "text")) (arm (PCon "Err" (PVar "e")) () (EApp (EVar "Some") (EApp (EApp (EVar "couldNotWrite") (EVar "path")) (EVar "e")))) (arm (PCon "Ok" PWild) () (EVar "None"))))

@@ -356,10 +356,7 @@ normLitZero f = if f == 0.0 then 0.0 else f
 filterMapRows : ((List Pat, Int) -> Option (List Pat, Int)) ->
   List (List Pat, Int) ->
   List (List Pat, Int)
-filterMapRows _ [] = []
-filterMapRows f (r :: rest) = match f r
-  Some r2 => r2 :: filterMapRows f rest
-  None => filterMapRows f rest
+filterMapRows f rows = filterMap f rows
 
 -- ── bucketing the rows of a matrix by head ────────────────────────────────
 -- One pass puts each row in its head's bucket, and each branch then reads its own

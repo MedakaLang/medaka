@@ -15,7 +15,7 @@ import frontend.visibility.{
   declExportsCtors, declExportsIn, directIn, nsTypes, nsValues
 }
 import frontend.import_qualifier.{derivedQualifier, usedQualifiers}
-import list.{reverse}
+import list.{reverse, zip}
 import string.{join}
 import support.char.{isLower, isUpper}
 import support.ordmap.{
@@ -82,7 +82,7 @@ keptDecls among mid decls =
   let observed =
     filterMap
       (observedDecl signed plain)
-      (zipDecls decls (declHeads (_ => True) decls))
+      (zip decls (declHeads (_ => True) decls))
   if readWhole among mid then observed else readByImporters observed
 
 -- [decls] with each import that is not re-exported listing, of the names it
@@ -584,11 +584,6 @@ valueNames decl = match bareDecl decl
   DFunDef _ name _ _ _ _ => [name]
   DLetGroup _ binds => map ((LetBind name _ _ _) => name) binds
   _ => []
-
-zipDecls : List Decl -> List Decl -> List (Decl, Decl)
-zipDecls (whole :: wholes) (headed :: headeds) =
-  (whole, headed) :: zipDecls wholes headeds
-zipDecls _ _ = []
 
 -- What is read of a declaration, given it whole and as `declHeads` leaves it
 -- with every function kept.  [signed] are the names with a signature and

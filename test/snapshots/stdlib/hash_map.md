@@ -1,5 +1,5 @@
 # META
-source_lines=707
+source_lines=711
 stages=DESUGAR,MARK
 # SOURCE
 {- | A mutable hash table from keys to values.
@@ -98,6 +98,8 @@ fromListWith f pairs =
   m
 
 insertAll : (Eq k, Hashable k) => List (k, v) -> HashMap k v -> Unit
+-- `each` with a closure costs 12% more instructions over a whole `fromList`.
+-- lint-disable-next-line rule-list-recursion
 insertAll [] _ = ()
 insertAll ((k, v) :: rest) m =
   insertInPlace k v m
@@ -622,6 +624,8 @@ export impl Foldable (HashMap k) where
   length m = size m
 
 allEntriesIn : (Eq k, Eq v, Hashable k) => List (k, v) -> HashMap k v -> Bool
+-- `all` with a closure costs 37% more instructions over a whole comparison.
+-- lint-disable-next-line rule-list-recursion
 allEntriesIn [] _ = True
 allEntriesIn ((k, v) :: rest) m
   | get k m == Some v = allEntriesIn rest m

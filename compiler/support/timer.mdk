@@ -17,6 +17,8 @@
 -- IS stderr (its stdout belongs to the user program), so for that single verb
 -- this module's premise inverts and stderr is what must stay undisturbed.
 
+import support.util.{listLen, reverseL}
+
 -- ── the `run --json` routing sink (C4, docs/ops/CLI-CONFORMANCE.md §4) ──────
 -- When ARMED, every `[perf]`/`[stats]` line this module would have written to
 -- stderr is BUFFERED instead, and `medaka run --json` folds the buffer into its
@@ -54,15 +56,11 @@ takePerfSink : Unit -> <e> List String
 takePerfSink _ =
   let ls = !perfSinkLines
   perfSinkLines := []
-  revLines ls []
+  reverseL ls
 
 export
 peekPerfSink : Unit -> <e> List String
-peekPerfSink _ = revLines !perfSinkLines []
-
-revLines : List String -> List String -> List String
-revLines [] acc = acc
-revLines (x :: xs) acc = revLines xs (x :: acc)
+peekPerfSink _ = reverseL !perfSinkLines
 
 -- Drain the sink to stderr as prose — `flushStaleNoticeProse`'s
 -- (`medaka_cli.mdk`) sibling for the OTHER deferred `run --json` notice, and
@@ -83,10 +81,7 @@ flushPerfSinkProse : Unit -> <IO> Unit
 flushPerfSinkProse _ = putTimerLines (takePerfSink ())
 
 putTimerLines : List String -> <IO> Unit
-putTimerLines [] = ()
-putTimerLines (l :: ls) =
-  ePutStrLn l
-  putTimerLines ls
+putTimerLines ls = each ePutStrLn ls
 
 -- True when MEDAKA_PERF is set to any value in the environment.
 export
@@ -119,10 +114,7 @@ emitStat True label count =
 -- on = False.
 export
 emitStats : Bool -> List (String, Int) -> <IO> Unit
-emitStats _ [] = ()
-emitStats on ((label, count) :: rest) =
-  emitStat on label count
-  emitStats on rest
+emitStats on stats = each ((label, count) => emitStat on label count) stats
 
 -- Whether MEDAKA_PERF_WASM is set to anything but the empty string, so that
 -- `MEDAKA_PERF_WASM="$flag"` with an unset flag is off.  (`perfEnabled` counts an
@@ -188,12 +180,7 @@ emitTotal True elapsed =
 -- Used by drivers as a cheap proxy for "work units" without modifying stages.
 export
 totalDecls : List (String, List a) -> Int
-totalDecls [] = 0
-totalDecls ((_, ds) :: rest) = countList ds + totalDecls rest
-
-countList : List a -> Int
-countList [] = 0
-countList (_ :: xs) = 1 + countList xs
+totalDecls modules = sum (map ((_, ds) => listLen ds) modules)
 
 -- GC-backed allocation snapshot: total bytes allocated since process start.
 -- Use paired snapshots to measure per-stage byte allocations.

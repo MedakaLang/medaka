@@ -17,6 +17,7 @@
    deliberately: a mistyped pattern that silently selects nothing is how a
    shard certifies coverage of a gate that never ran. -}
 
+import list.{reverse}
 import toml.{Toml, parse, getString, getArray, getBool, tableEntries}
 import json.{Json(..), jArray, jObject, render}
 import tools.gate_cost.{baselineKey}
@@ -180,14 +181,10 @@ readGateEntry i e = do
 readGatesFrom : List Toml -> Result String (List Gate)
 readGatesFrom entries = go 0 entries []
   where
-    go _ [] acc = Ok (reverseGates acc [])
+    go _ [] acc = Ok (reverse acc)
     go i (e :: rest) acc = match readGateEntry i e
       Err m => Err m
       Ok g => go (i + 1) rest (g :: acc)
-
-reverseGates : List Gate -> List Gate -> List Gate
-reverseGates [] acc = acc
-reverseGates (g :: gs) acc = reverseGates gs (g :: acc)
 
 {- | Parse a registry's TOML source into its gate entries, in file order.
    An empty registry is an error: an unreadable or empty `gates.toml` must not
@@ -282,14 +279,10 @@ readShardEntry i e = do
 readShardsFrom : List Toml -> Result String (List Shard)
 readShardsFrom entries = go 0 entries []
   where
-    go _ [] acc = Ok (reverseShards acc [])
+    go _ [] acc = Ok (reverse acc)
     go i (e :: rest) acc = match readShardEntry i e
       Err m => Err m
       Ok sh => go (i + 1) rest (sh :: acc)
-
-reverseShards : List Shard -> List Shard -> List Shard
-reverseShards [] acc = acc
-reverseShards (s :: ss) acc = reverseShards ss (s :: acc)
 
 {- | Parse a registry's `[[shard]]` rows, in file order.  A registry with no
    rows is an error for the same reason one with no gates is: "the repo
@@ -490,16 +483,12 @@ modePartOf tok =
 
 -- Conjunction: a gate must satisfy EVERY selector given.
 matchesAll : List Selector -> Gate -> Bool
-matchesAll [] _ = True
-matchesAll (s :: ss) g = matchesSelector s g && matchesAll ss g
+matchesAll sels g = all (s => matchesSelector s g) sels
 
 {- | Select the gates matching every selector, preserving registry order. -}
 export
 selectGates : List Selector -> List Gate -> List Gate
-selectGates _ [] = []
-selectGates sels (g :: gs)
-  | matchesAll sels g = g :: selectGates sels gs
-  | otherwise = selectGates sels gs
+selectGates sels gs = filter (matchesAll sels) gs
 
 -- ── Rendering ───────────────────────────────────────────────────────────────
 
@@ -512,8 +501,7 @@ joinSpace (x :: xs) = "\{x} \{joinSpace xs}"
 
 export
 renderNames : List Gate -> String
-renderNames [] = ""
-renderNames (g :: gs) = "\{g.name}\n" ++ renderNames gs
+renderNames gs = foldMap (g => "\{g.name}\n") gs
 
 gateJson : Gate -> Json
 gateJson g = jObject (gateFields g ++ shareField g)
@@ -571,10 +559,11 @@ boolWord b = if b then "true" else "false"
    read by people checking a row against ci.yml, and by `grep`. -}
 export
 renderShards : List Shard -> String
-renderShards [] = ""
-renderShards (sh :: shs) =
+renderShards shs = foldMap renderShard shs
+
+renderShard : Shard -> String
+renderShard sh =
   "\{sh.name}: full_cores=\{boolWord sh.fullCores} wasm_arm=\{boolWord sh.wasmArm} oracle_job=\{boolWord sh.oracleJob} rationale=\{sh.rationale} pinned_gates=[\{joinSpace sh.pinned}]\n"
-    ++ renderShards shs
 
 -- ── Properties ──────────────────────────────────────────────────────────────
 

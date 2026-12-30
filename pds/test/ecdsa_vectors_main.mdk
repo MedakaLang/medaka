@@ -23,6 +23,7 @@ import lib.sign.{
 }
 import crypto.sha256
 import array as A
+import test.vector_support.{bump}
 import bytes as B
 import bytes.{Bytes}
 import u8 as U8
@@ -49,9 +50,6 @@ scalar value =
 tcId : String -> Int
 tcId value =
   optionOrPanic "ecdsa_vectors: invalid tcId: \{value}" (Int.parse value)
-
-bump : Array Int -> Int -> Unit
-bump counts i = A.setInPlace i (counts[i] + 1) counts
 
 compactOf : Bytes -> Bytes -> Bytes
 compactOf r s = B.concat [r, s]

@@ -23,7 +23,7 @@
 --
 -- No argv and no verb names live here; flag vocabulary stays with each verb.
 
-import support.path.{hostTextAt, dirOf, canonicalOrSelf}
+import support.path.{hostTextAt, canonicalOrSelf, parentDir}
 import string.{lines, stripPrefix, trim}
 import support.ordmap.{OrdMap, omEmpty, omFromNames, omHasKey}
 
@@ -87,12 +87,6 @@ listVerdict target canon dir =
         Some (pinnedMessage target)
       else
         None
-
--- `dirOf "/x"` is "", which stands for the root.
-parentDir : String -> String
-parentDir p = match dirOf p
-  "" => "/"
-  d => d
 
 rootPrefix : String -> String
 rootPrefix root = if root == "/" then "/" else "\{root}/"

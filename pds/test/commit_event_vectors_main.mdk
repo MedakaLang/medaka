@@ -267,10 +267,12 @@ syncOpOf op observed = match (op.action, op.recordCid, observed)
     panic "commit_event: \{op.action} row is missing the CIDs its shape needs"
 
 addedRecordsOf : List Op -> List (Cid, Bytes)
-addedRecordsOf [] = []
-addedRecordsOf (op :: rest) = match (op.recordCid, op.recordBytes)
-  (Some cid, Some bytes) => (cid, bytes) :: addedRecordsOf rest
-  _ => addedRecordsOf rest
+addedRecordsOf ops =
+  filterMap
+    (op => match (op.recordCid, op.recordBytes)
+      (Some cid, Some bytes) => Some (cid, bytes)
+      _ => None)
+    ops
 
 cidKeys : List (Cid, a) -> List String
 cidKeys blocks = map ((cid, _) => cidToString cid) blocks

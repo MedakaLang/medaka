@@ -1,5 +1,5 @@
 # META
-source_lines=426
+source_lines=424
 stages=DESUGAR,MARK
 # SOURCE
 -- Core IR -> textual LLVM IR, the native backend: the driver of one emission.  It
@@ -424,10 +424,8 @@ validatedExterns input plan cp =
 -- fallthrough for such a name then records nothing (`unprovidedExtern`).
 export
 noteUnprovidedExterns : Emit -> List ExternFinding -> Unit
-noteUnprovidedExterns _ [] = ()
-noteUnprovidedExterns e (f :: rest) =
-  noteGapAt e (findingBinding f) (renderExternFinding f)
-  noteUnprovidedExterns e rest
+noteUnprovidedExterns e found =
+  each (f => noteGapAt e (findingBinding f) (renderExternFinding f)) found
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "ExternFinding" false) (mem "findingBinding" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false) (mem "externFindingsOf" false))))
@@ -499,8 +497,7 @@ noteUnprovidedExterns e (f :: rest) =
 (DTypeSig false "validatedExterns" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "ExternFinding"))))))
 (DFunDef false "validatedExterns" ((PVar "input") (PVar "plan") (PVar "cp")) (EBlock (DoLet false false (PVar "validation") (EApp (EApp (EApp (EApp (EApp (EVar "validateForEmission") (EVar "LlvmBackend")) (EFieldAccess (EVar "input") "runtimeExterns")) (EFieldAccess (EVar "input") "manifestRequirement")) (EVar "plan")) (EVar "cp"))) (DoExpr (EMatch (EFieldAccess (EVar "validation") "defects") (arm (PCons (PVar "bad") PWild) () (EApp (EVar "panic") (EApp (EVar "coreDefectMessage") (EVar "bad")))) (arm (PList) () (EFieldAccess (EVar "validation") "externFindings"))))))
 (DTypeSig true "noteUnprovidedExterns" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "ExternFinding")) (TyCon "Unit"))))
-(DFunDef false "noteUnprovidedExterns" (PWild (PList)) (ELit LUnit))
-(DFunDef false "noteUnprovidedExterns" ((PVar "e") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "noteGapAt") (EVar "e")) (EApp (EVar "findingBinding") (EVar "f"))) (EApp (EVar "renderExternFinding") (EVar "f")))) (DoExpr (EApp (EApp (EVar "noteUnprovidedExterns") (EVar "e")) (EVar "rest")))))
+(DFunDef false "noteUnprovidedExterns" ((PVar "e") (PVar "found")) (EApp (EApp (EVar "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "noteGapAt") (EVar "e")) (EApp (EVar "findingBinding") (EVar "f"))) (EApp (EVar "renderExternFinding") (EVar "f"))))) (EVar "found")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("backend" "core_validate") ((mem "ExternFinding" false) (mem "findingBinding" false) (mem "renderExternFinding" false) (mem "renderExternRefusal" false) (mem "validateForEmission" false) (mem "coreDefectMessage" false) (mem "externFindingsOf" false))))
@@ -572,5 +569,4 @@ noteUnprovidedExterns e (f :: rest) =
 (DTypeSig false "validatedExterns" (TyFun (TyCon "EmitInput") (TyFun (TyCon "EmitPlan") (TyFun (TyCon "CProgram") (TyApp (TyCon "List") (TyCon "ExternFinding"))))))
 (DFunDef false "validatedExterns" ((PVar "input") (PVar "plan") (PVar "cp")) (EBlock (DoLet false false (PVar "validation") (EApp (EApp (EApp (EApp (EApp (EVar "validateForEmission") (EVar "LlvmBackend")) (EFieldAccess (EVar "input") "runtimeExterns")) (EFieldAccess (EVar "input") "manifestRequirement")) (EVar "plan")) (EVar "cp"))) (DoExpr (EMatch (EFieldAccess (EVar "validation") "defects") (arm (PCons (PVar "bad") PWild) () (EApp (EVar "panic") (EApp (EVar "coreDefectMessage") (EVar "bad")))) (arm (PList) () (EFieldAccess (EVar "validation") "externFindings"))))))
 (DTypeSig true "noteUnprovidedExterns" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyCon "ExternFinding")) (TyCon "Unit"))))
-(DFunDef false "noteUnprovidedExterns" (PWild (PList)) (ELit LUnit))
-(DFunDef false "noteUnprovidedExterns" ((PVar "e") (PCons (PVar "f") (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "noteGapAt") (EVar "e")) (EApp (EVar "findingBinding") (EVar "f"))) (EApp (EVar "renderExternFinding") (EVar "f")))) (DoExpr (EApp (EApp (EVar "noteUnprovidedExterns") (EVar "e")) (EVar "rest")))))
+(DFunDef false "noteUnprovidedExterns" ((PVar "e") (PVar "found")) (EApp (EApp (EDictApp "each") (ELam ((PVar "f")) (EApp (EApp (EApp (EVar "noteGapAt") (EVar "e")) (EApp (EVar "findingBinding") (EVar "f"))) (EApp (EVar "renderExternFinding") (EVar "f"))))) (EVar "found")))

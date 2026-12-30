@@ -43,7 +43,9 @@ import hash_map.{
   HashMap, entries as hmEntries, get as hmGet, insertInPlace as hmSet,
   keys as hmKeys, new as hmNew, deleteInPlace as hmRemove, values as hmValues
 }
-import list.{findMap, head, indexed, last, reverse, sort, sortOn, take, unique}
+import list.{
+  findMap, head, indexed, last, reverse, sort, sortOn, take, unique, zip
+}
 import string.{
   contains, endsWith, join, lines as textLines, split, startsWith, stripPrefix,
   toLower, trim
@@ -2162,13 +2164,9 @@ detailsOf docsAbove snap symbols =
       let texts = docsAbove (textOf snap path) (map docLine sites)
       each
         (((s, site), doc) => hmSet s.syOrdinal (detail snap s site doc) docs)
-        (zipDocs sites texts))
+        (zip sites texts))
     paths
   filterMap (s => hmGet s.syOrdinal docs) symbols
-
-zipDocs : List a -> List String -> List (a, String)
-zipDocs (a :: as') (d :: ds) = (a, d) :: zipDocs as' ds
-zipDocs _ _ = []
 
 isMemberKind : SymbolKind -> Bool
 isMemberKind k = k == KindConstructor || k == KindField || k == KindMethod

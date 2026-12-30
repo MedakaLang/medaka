@@ -1,5 +1,5 @@
 # META
-source_lines=224
+source_lines=211
 stages=DESUGAR,MARK
 # SOURCE
 -- Per-stage wall-clock timing helpers for the self-hosted pipeline.
@@ -20,6 +20,8 @@ stages=DESUGAR,MARK
 -- documented exception, the sink below: `medaka run --json`'s machine channel
 -- IS stderr (its stdout belongs to the user program), so for that single verb
 -- this module's premise inverts and stderr is what must stay undisturbed.
+
+import support.util.{listLen, reverseL}
 
 -- ── the `run --json` routing sink (C4, docs/ops/CLI-CONFORMANCE.md §4) ──────
 -- When ARMED, every `[perf]`/`[stats]` line this module would have written to
@@ -58,15 +60,11 @@ takePerfSink : Unit -> <e> List String
 takePerfSink _ =
   let ls = !perfSinkLines
   perfSinkLines := []
-  revLines ls []
+  reverseL ls
 
 export
 peekPerfSink : Unit -> <e> List String
-peekPerfSink _ = revLines !perfSinkLines []
-
-revLines : List String -> List String -> List String
-revLines [] acc = acc
-revLines (x :: xs) acc = revLines xs (x :: acc)
+peekPerfSink _ = reverseL !perfSinkLines
 
 -- Drain the sink to stderr as prose — `flushStaleNoticeProse`'s
 -- (`medaka_cli.mdk`) sibling for the OTHER deferred `run --json` notice, and
@@ -87,10 +85,7 @@ flushPerfSinkProse : Unit -> <IO> Unit
 flushPerfSinkProse _ = putTimerLines (takePerfSink ())
 
 putTimerLines : List String -> <IO> Unit
-putTimerLines [] = ()
-putTimerLines (l :: ls) =
-  ePutStrLn l
-  putTimerLines ls
+putTimerLines ls = each ePutStrLn ls
 
 -- True when MEDAKA_PERF is set to any value in the environment.
 export
@@ -123,10 +118,7 @@ emitStat True label count =
 -- on = False.
 export
 emitStats : Bool -> List (String, Int) -> <IO> Unit
-emitStats _ [] = ()
-emitStats on ((label, count) :: rest) =
-  emitStat on label count
-  emitStats on rest
+emitStats on stats = each ((label, count) => emitStat on label count) stats
 
 -- Whether MEDAKA_PERF_WASM is set to anything but the empty string, so that
 -- `MEDAKA_PERF_WASM="$flag"` with an unset flag is off.  (`perfEnabled` counts an
@@ -192,12 +184,7 @@ emitTotal True elapsed =
 -- Used by drivers as a cheap proxy for "work units" without modifying stages.
 export
 totalDecls : List (String, List a) -> Int
-totalDecls [] = 0
-totalDecls ((_, ds) :: rest) = countList ds + totalDecls rest
-
-countList : List a -> Int
-countList [] = 0
-countList (_ :: xs) = 1 + countList xs
+totalDecls modules = sum (map ((_, ds) => listLen ds) modules)
 
 -- GC-backed allocation snapshot: total bytes allocated since process start.
 -- Use paired snapshots to measure per-stage byte allocations.
@@ -228,6 +215,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
     "[perf] \{label}\t\{floatToString elapsed}s\t\{floatToString (allocDelta / 1048576.0)}MB\t\{ops}\t\{intToString opDelta}"
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "perfSinkOn" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "perfSinkOn" () (EApp (EVar "Ref") (EVar "False")))
 (DTypeSig false "perfSinkLines" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -235,17 +223,13 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DTypeSig false "emitTimerLine" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitTimerLine" ((PVar "line")) (EIf (EUnOp "!" (EVar "perfSinkOn")) (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EVar "perfSinkLines")))) (EApp (EVar "ePutStrLn") (EVar "line"))))
 (DTypeSig true "takePerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "revLines") (EVar "ls")) (EListLit)))))
+(DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EVar "reverseL") (EVar "ls")))))
 (DTypeSig true "peekPerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "peekPerfSink" (PWild) (EApp (EApp (EVar "revLines") (EUnOp "!" (EVar "perfSinkLines"))) (EListLit)))
-(DTypeSig false "revLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "revLines" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "revLines" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "revLines") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))
+(DFunDef false "peekPerfSink" (PWild) (EApp (EVar "reverseL") (EUnOp "!" (EVar "perfSinkLines"))))
 (DTypeSig true "flushPerfSinkProse" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "flushPerfSinkProse" (PWild) (EApp (EVar "putTimerLines") (EApp (EVar "takePerfSink") (ELit LUnit))))
 (DTypeSig false "putTimerLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "putTimerLines" ((PList)) (ELit LUnit))
-(DFunDef false "putTimerLines" ((PCons (PVar "l") (PVar "ls"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "l"))) (DoExpr (EApp (EVar "putTimerLines") (EVar "ls")))))
+(DFunDef false "putTimerLines" ((PVar "ls")) (EApp (EApp (EVar "each") (EVar "ePutStrLn")) (EVar "ls")))
 (DTypeSig true "perfEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "perfEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))))
 (DTypeSig true "statsEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -254,8 +238,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitStat" ((PCon "False") PWild PWild) (ELit LUnit))
 (DFunDef false "emitStat" ((PCon "True") (PVar "label") (PVar "count")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[stats] ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "count")))) (ELit (LString "")))))
 (DTypeSig true "emitStats" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "emitStats" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitStats" ((PVar "on") (PCons (PTuple (PVar "label") (PVar "count")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitStat") (EVar "on")) (EVar "label")) (EVar "count"))) (DoExpr (EApp (EApp (EVar "emitStats") (EVar "on")) (EVar "rest")))))
+(DFunDef false "emitStats" ((PVar "on") (PVar "stats")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "label") (PVar "count"))) (EApp (EApp (EApp (EVar "emitStat") (EVar "on")) (EVar "label")) (EVar "count")))) (EVar "stats")))
 (DTypeSig true "perfWasmEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "perfWasmEnabled" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF_WASM"))) (arm (PCon "Some" (PLit (LString ""))) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "now" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
@@ -273,11 +256,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitTotal" ((PCon "False") PWild) (ELit LUnit))
 (DFunDef false "emitTotal" ((PCon "True") (PVar "elapsed")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (ELit (LString "[perf] total\t")) (EApp (EVar "floatToString") (EVar "elapsed"))) (ELit (LString "s")))))
 (DTypeSig true "totalDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyVar "a")))) (TyCon "Int")))
-(DFunDef false "totalDecls" ((PList)) (ELit (LInt 0)))
-(DFunDef false "totalDecls" ((PCons (PTuple PWild (PVar "ds")) (PVar "rest"))) (EBinOp "+" (EApp (EVar "countList") (EVar "ds")) (EApp (EVar "totalDecls") (EVar "rest"))))
-(DTypeSig false "countList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
-(DFunDef false "countList" ((PList)) (ELit (LInt 0)))
-(DFunDef false "countList" ((PCons PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countList") (EVar "xs"))))
+(DFunDef false "totalDecls" ((PVar "modules")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EVar "listLen") (EVar "ds")))) (EVar "modules"))))
 (DTypeSig true "allocSnap" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
 (DFunDef false "allocSnap" ((PLit LUnit)) (EApp (EVar "allocBytes") (ELit LUnit)))
 (DTypeSig true "emitTotalA" (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyEffect ("IO") None (TyCon "Unit"))))))
@@ -288,6 +267,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitPhaseAO" ((PCon "True") (PVar "label") (PVar "elapsed") (PVar "allocDelta") (PVar "ops") (PVar "opDelta")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[perf] ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "floatToString") (EVar "elapsed")))) (ELit (LString "s\t"))) (EApp (EVar "$core.display") (EApp (EVar "floatToString") (EBinOp "/" (EVar "allocDelta") (ELit (LFloat 1048576.0)))))) (ELit (LString "MB\t"))) (EApp (EVar "$core.display") (EVar "ops"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "opDelta")))) (ELit (LString "")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "reverseL" false))))
 (DTypeSig true "perfSinkOn" (TyApp (TyCon "Ref") (TyCon "Bool")))
 (DFunDef false "perfSinkOn" () (EApp (EVar "Ref") (EVar "False")))
 (DTypeSig false "perfSinkLines" (TyApp (TyCon "Ref") (TyApp (TyCon "List") (TyCon "String"))))
@@ -295,17 +275,13 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DTypeSig false "emitTimerLine" (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "emitTimerLine" ((PVar "line")) (EIf (EUnOp "!" (EVar "perfSinkOn")) (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EBinOp "::" (EVar "line") (EUnOp "!" (EVar "perfSinkLines")))) (EApp (EVar "ePutStrLn") (EVar "line"))))
 (DTypeSig true "takePerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EApp (EVar "revLines") (EVar "ls")) (EListLit)))))
+(DFunDef false "takePerfSink" (PWild) (EBlock (DoLet false false (PVar "ls") (EUnOp "!" (EVar "perfSinkLines"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "perfSinkLines")) (EListLit))) (DoExpr (EApp (EVar "reverseL") (EVar "ls")))))
 (DTypeSig true "peekPerfSink" (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "peekPerfSink" (PWild) (EApp (EApp (EVar "revLines") (EUnOp "!" (EVar "perfSinkLines"))) (EListLit)))
-(DTypeSig false "revLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
-(DFunDef false "revLines" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "revLines" ((PCons (PVar "x") (PVar "xs")) (PVar "acc")) (EApp (EApp (EVar "revLines") (EVar "xs")) (EBinOp "::" (EVar "x") (EVar "acc"))))
+(DFunDef false "peekPerfSink" (PWild) (EApp (EVar "reverseL") (EUnOp "!" (EVar "perfSinkLines"))))
 (DTypeSig true "flushPerfSinkProse" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Unit"))))
 (DFunDef false "flushPerfSinkProse" (PWild) (EApp (EVar "putTimerLines") (EApp (EVar "takePerfSink") (ELit LUnit))))
 (DTypeSig false "putTimerLines" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyEffect ("IO") None (TyCon "Unit"))))
-(DFunDef false "putTimerLines" ((PList)) (ELit LUnit))
-(DFunDef false "putTimerLines" ((PCons (PVar "l") (PVar "ls"))) (EBlock (DoExpr (EApp (EVar "ePutStrLn") (EVar "l"))) (DoExpr (EApp (EVar "putTimerLines") (EVar "ls")))))
+(DFunDef false "putTimerLines" ((PVar "ls")) (EApp (EApp (EDictApp "each") (EVar "ePutStrLn")) (EVar "ls")))
 (DTypeSig true "perfEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "perfEnabled" ((PLit LUnit)) (EApp (EVar "isSome") (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF")))))
 (DTypeSig true "statsEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
@@ -314,8 +290,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitStat" ((PCon "False") PWild PWild) (ELit LUnit))
 (DFunDef false "emitStat" ((PCon "True") (PVar "label") (PVar "count")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "[stats] ")) (EApp (EVar "$core.display") (EVar "label"))) (ELit (LString "\t"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EDictApp "count")))) (ELit (LString "")))))
 (DTypeSig true "emitStats" (TyFun (TyCon "Bool") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Int"))) (TyEffect ("IO") None (TyCon "Unit")))))
-(DFunDef false "emitStats" (PWild (PList)) (ELit LUnit))
-(DFunDef false "emitStats" ((PVar "on") (PCons (PTuple (PVar "label") (PVar "count")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EApp (EVar "emitStat") (EVar "on")) (EVar "label")) (EDictApp "count"))) (DoExpr (EApp (EApp (EVar "emitStats") (EVar "on")) (EVar "rest")))))
+(DFunDef false "emitStats" ((PVar "on") (PVar "stats")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "label") (PVar "count"))) (EApp (EApp (EApp (EVar "emitStat") (EVar "on")) (EVar "label")) (EDictApp "count")))) (EVar "stats")))
 (DTypeSig true "perfWasmEnabled" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Bool"))))
 (DFunDef false "perfWasmEnabled" ((PLit LUnit)) (EMatch (EApp (EVar "getEnv") (ELit (LString "MEDAKA_PERF_WASM"))) (arm (PCon "Some" (PLit (LString ""))) () (EVar "False")) (arm (PCon "Some" PWild) () (EVar "True")) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "now" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
@@ -333,11 +308,7 @@ emitPhaseAO True label elapsed allocDelta ops opDelta =
 (DFunDef false "emitTotal" ((PCon "False") PWild) (ELit LUnit))
 (DFunDef false "emitTotal" ((PCon "True") (PVar "elapsed")) (EApp (EVar "emitTimerLine") (EBinOp "++" (EBinOp "++" (ELit (LString "[perf] total\t")) (EApp (EVar "floatToString") (EVar "elapsed"))) (ELit (LString "s")))))
 (DTypeSig true "totalDecls" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyVar "a")))) (TyCon "Int")))
-(DFunDef false "totalDecls" ((PList)) (ELit (LInt 0)))
-(DFunDef false "totalDecls" ((PCons (PTuple PWild (PVar "ds")) (PVar "rest"))) (EBinOp "+" (EApp (EVar "countList") (EVar "ds")) (EApp (EVar "totalDecls") (EVar "rest"))))
-(DTypeSig false "countList" (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyCon "Int")))
-(DFunDef false "countList" ((PList)) (ELit (LInt 0)))
-(DFunDef false "countList" ((PCons PWild (PVar "xs"))) (EBinOp "+" (ELit (LInt 1)) (EApp (EVar "countList") (EVar "xs"))))
+(DFunDef false "totalDecls" ((PVar "modules")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (ELam ((PTuple PWild (PVar "ds"))) (EApp (EVar "listLen") (EVar "ds")))) (EVar "modules"))))
 (DTypeSig true "allocSnap" (TyFun (TyCon "Unit") (TyEffect ("IO") None (TyCon "Float"))))
 (DFunDef false "allocSnap" ((PLit LUnit)) (EApp (EVar "allocBytes") (ELit LUnit)))
 (DTypeSig true "emitTotalA" (TyFun (TyCon "Bool") (TyFun (TyCon "Float") (TyFun (TyCon "Float") (TyEffect ("IO") None (TyCon "Unit"))))))

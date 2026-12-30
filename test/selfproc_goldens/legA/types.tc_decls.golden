@@ -17,7 +17,7 @@ aliasesNamingAliases : List (TabKey, (List String, Ty)) -> List (TabKey, (List S
 ambigRowsOf : String -> Map String (List (String, String)) -> List String -> List (String, List String)
 ambiguousExportRows : String -> Map String (List (String, String)) -> List (String, List String)
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
-astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
+astTypeFreshTbl : ModuleCtx -> Ty -> ConvertedTy
 atSignature : ModuleCtx -> Ty -> (ModuleCtx -> a) -> a
 authorityParamLabel : (String, Option KindAnn) -> List (String, (EffLabel, Bool))
 binderIsPattern : GraphCtx -> List (String, Option EffAtomTy) -> List String -> String -> Bool
@@ -63,7 +63,6 @@ declEnvVariantOwnerModules : String -> List Variant -> Map String (List String) 
 declKindEntry : GraphCtx -> Decl -> Option (TyConOrigin, String, List Kind)
 declaredVarMonos : List (String, Mono) -> SigVars -> List (String, Mono)
 declaresAlias : String -> Decl -> Bool
-dedupBinders : List (String, Param) -> List (String, Param) -> List (String, Param)
 definerPairsOf : String -> Map String (List (String, String)) -> List (String, String)
 directIfaceSchemeRows : ModuleCtx -> Decl -> List MethodSchemeRow
 directInterfaceDecls : List Decl -> List Decl
@@ -72,7 +71,7 @@ emitCyclicAliasErrors : ModuleCtx -> List Decl -> List (TabKey, (List String, Ty
 existentialCells : ModuleCtx -> List (String, KindAnn) -> List (String, Ref Authvar)
 fieldNameOf : Field -> String
 firstRowPerName : Map String Unit -> List (String, (String, String)) -> List (String, (String, String))
-freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) -> ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
+freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) -> ModuleCtx -> Ty -> ConvertedTy
 graphAliasLabels : Decl -> List (TabKey, List (String, (EffLabel, Bool)))
 graphAliasRow : Decl -> List (TabKey, (List String, Ty))
 graphAliases : List Decl -> GraphAliases
@@ -152,8 +151,8 @@ settledDefinerRows : String -> Map String (List (String, String)) -> List (Strin
 settledPairs : String -> List (String, String) -> List (String, String)
 siblingDepEnv : ModuleCtx -> String -> (Map String (List (String, ExportBinding)), Map String (List (String, ExportBinding))) -> Map String (List (String, ExportBinding))
 sigToScheme : ModuleCtx -> Ty -> Scheme
-sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
-sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvs : ModuleCtx -> Ty -> SigScheme
+sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> SigScheme
 sigTyVarNames : Ty -> List String -> List String -> List String
 sigVarsForWith : ModuleCtx -> List (String, List Kind) -> Ty -> List String -> List (String, Param) -> SigVars
 sigVarsIn : Map Int Unit -> Map Int Unit -> SigVars -> SigVars

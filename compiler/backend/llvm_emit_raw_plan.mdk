@@ -23,7 +23,7 @@ import backend.llvm_emit_types.{
   isRawWord, isRawF64, sameRawKind, rawWorkerKey
 }
 import backend.trmc_analysis.{isTrmcFn}
-import backend.trmc_analysis.{lengthS, bindName, dispGroupOf, lastStmtExpr}
+import backend.trmc_analysis.{bindName, dispGroupOf, lastStmtExpr}
 import frontend.ast.{Lit(..), Pat(..)}
 import ir.core_ir.{
   CExpr(..), isRuntimeBoundHead, CBind(..), CClause(..), CArm(..),
@@ -34,7 +34,7 @@ import list.{drop, mapWithIndex, zip}
 import support.ordmap.{
   OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omEmpty
 }
-import support.util.{reverseL, filterList, allList}
+import support.util.{reverseL, filterList, allList, listLen}
 import types.runtime_types.{RuntimeType(..)}
 
 -- The functions that return a closure whose result is a Float (`mkAdd base = (x => x
@@ -71,7 +71,7 @@ rawWorkerOf : Emit -> Bool -> CBind -> Option RawWorker
 rawWorkerOf e refine (CBind name [CClause pats body] _ bid) =
   let row = stampRow e bid
   if row.brSigned then
-    let arity = lengthS pats
+    let arity = listLen pats
     let ret = optionOr RTValue row.brReturns
     let rk = rawKindOfStamp ret
     let paramStamps = map (patStamp e) pats
@@ -137,10 +137,10 @@ refineRawWorkers e binds prevKey0 fuel0 = go prevKey0 fuel0
 rawRetOk : Emit -> String -> List Pat -> RawKind -> CExpr -> Bool
 rawRetOk e self pats k body = allTailLeaves e ok (patsLocals pats omEmpty) body
   where
-    arity = lengthS pats
+    arity = listLen pats
     ok env (CApp (CVar f _) args _) =
       let name = canonFnName e f
-      let n = lengthS args
+      let n = listLen args
       if isLocal env f then
         False
       else if name == self then
@@ -398,7 +398,7 @@ transfers e env leaf = match appParts leaf
     else if isAnyExtern e f || isFfiExtern e f || isCtor e f then
       False
     else
-      isNone (rawWorkerReturning e f (lengthS args) RawF64B)
+      isNone (rawWorkerReturning e f (listLen args) RawF64B)
   _ => True
 
 -- Whether some leaf of [fn] that is not its own call computes a double.
@@ -476,7 +476,7 @@ recomputes e fn i pats body =
           (CVar f _, args, _) =>
             not (omHasKey f locals)
               && canonFnName e f == fn.ffnName
-              && lengthS args == fn.ffnArity
+              && listLen args == fn.ffnArity
               && floatComputes e omEmpty (nthArg args i)
           _ => False))
     (omFromNames (flatMap patBinders pats) omEmpty)

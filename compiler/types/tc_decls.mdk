@@ -138,7 +138,7 @@ import types.tc_decls_types.{
   qualifiedKindScope, recFieldMono, checkBinderDomains, reportBinderDomains,
   reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
   sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
-  writtenBindingForce, reportMixedVariables
+  writtenBindingForce, reportMixedVariables, dedupByName
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
@@ -217,7 +217,9 @@ import support.util.{
 }
 import list.{elemIndex, filterMap, head}
 import types.registry.{spInsert, regKeyOfTab, regKeyRender}
-import frontend.ast.{SiblingPair(..)}
+import frontend.ast.{
+  SiblingPair(..),
+}
 import frontend.visibility.{
   ExportView(..), useModId, carriedPaths, carriedRows, namesWritten,
   directUnder, nsIfaceMethods, nsValues, subjectOf, valueNamesUnder, viewFor
@@ -584,9 +586,11 @@ fieldNameOf (Field fn _) = fn
 declEnvOwnerModules : List DeclEnvModule ->
   OrdMap (List String) ->
   OrdMap (List String)
-declEnvOwnerModules [] acc = acc
-declEnvOwnerModules (m :: rest) acc =
-  declEnvOwnerModules rest (declEnvDeclOwnerModules m.demId m.demDecls acc)
+declEnvOwnerModules modules acc =
+  fold
+    (owners m => declEnvDeclOwnerModules m.demId m.demDecls owners)
+    acc
+    modules
 
 declEnvDeclOwnerModules : String ->
   List Decl ->
@@ -685,15 +689,13 @@ dataEnvFinish env = DataEnv { env |
 }
 
 dataEnvFromRowsGo : List DeclEnvModule -> DataEnv -> DataEnv
-dataEnvFromRowsGo [] acc = acc
-dataEnvFromRowsGo (m :: rest) acc =
-  dataEnvFromRowsGo rest (dataEnvFromDeclsGo m.demOrd m.demDecls acc)
+dataEnvFromRowsGo modules acc =
+  fold (env m => dataEnvFromDeclsGo m.demOrd m.demDecls env) acc modules
 
 export
 dataEnvFromDeclsGo : Int -> List Decl -> DataEnv -> DataEnv
-dataEnvFromDeclsGo _ [] acc = acc
-dataEnvFromDeclsGo ord (d :: rest) acc =
-  dataEnvFromDeclsGo ord rest (dataEnvAddDecl ord d acc)
+dataEnvFromDeclsGo ord decls acc =
+  fold (env d => dataEnvAddDecl ord d env) acc decls
 
 -- One decl into the index, an attributed one as the declaration it wraps.
 dataEnvAddDecl : Int -> Decl -> DataEnv -> DataEnv
@@ -1033,8 +1035,24 @@ aliasesNamingAliases table =
 -- An annotation is a written type (EFFECTS-SEMANTICS §6.2), judged where it
 -- converts: its kind error is reported here, and what the judgement rejects
 -- converts as a variable (`recoveredScope`).
+-- A written type converted with fresh variables: the type, the variable each
+-- written name got, and its row variables and authority binders.
+public export data ConvertedTy = ConvertedTy {
+  ctMono : Mono,
+  ctVars : List (String, Mono),
+  ctSigVars : SigVars,
+}
+
+-- A signature as a scheme, with the variable each written name got and its row
+-- variables and authority binders.
+public export data SigScheme = SigScheme {
+  ssScheme : Scheme,
+  ssVars : List (String, Mono),
+  ssSigVars : SigVars,
+}
+
 export
-astTypeFreshTbl : ModuleCtx -> Ty -> (Mono, List (String, Mono), SigVars)
+astTypeFreshTbl : ModuleCtx -> Ty -> ConvertedTy
 astTypeFreshTbl mctx ty =
   reportMixedVariables mctx [] None [ty]
   reportWrittenKinds mctx (kindScopeOf mctx) [] None [(Some KType, ty)]
@@ -1046,7 +1064,7 @@ astTypeFreshTbl mctx ty =
 freshTblWith : (ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))) ->
   ModuleCtx ->
   Ty ->
-  (Mono, List (String, Mono), SigVars)
+  ConvertedTy
 freshTblWith written outer ty = atSignature
   outer
   ty
@@ -1059,7 +1077,7 @@ freshTblWith written outer ty = atSignature
     -- The type converts while its binders still carry what they write.
     let mono = fromAstTypeE mctx etbl scope converted
     each (wantBinderBound mctx) etbl.svAuths
-    (mono, tvs, etbl))
+    ConvertedTy { ctMono = mono, ctVars = tvs, ctSigVars = etbl })
 
 -- An annotation declares no variable: its binder is one inference solves, so a
 -- bound written on it is an obligation of the annotated expression, and the
@@ -1087,9 +1105,7 @@ headAnnotTy mctx ty = match tyAppSpine ty
   _ => writtenMono mctx ty
 
 writtenMono : ModuleCtx -> Ty -> Mono
-writtenMono mctx ty =
-  let (mono, _, _) = freshTblWith asWritten mctx ty
-  mono
+writtenMono mctx ty = (freshTblWith asWritten mctx ty).ctMono
 
 asWritten : ModuleCtx -> List (String, Mono) -> Ty -> (Ty, List (String, Mono))
 asWritten _ tvs ty = (ty, tvs)
@@ -1102,9 +1118,7 @@ atSignature mctx ty body = body (mctxAtIfSome (firstTyLoc ty) mctx)
 -- a signature → a scheme quantifying its free tyvars
 export
 sigToScheme : ModuleCtx -> Ty -> Scheme
-sigToScheme mctx ty =
-  let (scheme, _, _) = sigToSchemeTvs mctx ty
-  scheme
+sigToScheme mctx ty = (sigToSchemeTvs mctx ty).ssScheme
 
 -- like sigToScheme but also returns the variables it built: the name→tyvar map,
 -- and the row variables and authority binders.  A `=>` context is part of the
@@ -1112,16 +1126,13 @@ sigToScheme mctx ty =
 -- it writes is the variable the signature's body writes.  The returned scheme
 -- carries those same ids, so a call-site instantiation's subst maps them.
 export
-sigToSchemeTvs : ModuleCtx -> Ty -> (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvs : ModuleCtx -> Ty -> SigScheme
 sigToSchemeTvs mctx ty = sigToSchemeTvsIn mctx [] ty
 
 -- Interface methods contribute their enclosing declaration's kinds; qualified
 -- signatures additionally obtain kinds from their resolved predicates.
 export
-sigToSchemeTvsIn : ModuleCtx ->
-  List (String, List Kind) ->
-  Ty ->
-  (Scheme, List (String, Mono), SigVars)
+sigToSchemeTvsIn : ModuleCtx -> List (String, List Kind) -> Ty -> SigScheme
 sigToSchemeTvsIn outer scope ty = atSignature
   outer
   ty
@@ -1137,17 +1148,15 @@ sigToSchemeTvsIn outer scope ty = atSignature
     let body = fromAstTypeE mctx etbl quantified written
     let binders =
       IdMap.fromList (map (b => (authvarIdOf b, snd b)) etbl.svAuths)
-    (
+    let scheme =
       Forall
         (map (snd >> monoTyvarId) quantified)
         (map effvarIdOf etbl.svRows)
         (map authvarIdOf etbl.svAuths)
         (sourcesBeside force body binders ++ boundsOf (map snd etbl.svAuths))
         force
-        body,
-      tvs,
-      etbl,
-    ))
+        body
+    SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = etbl })
 
 -- An impl head elaborated as the declaration it is (EFFECTS-SEMANTICS §6):
 -- every name it writes is a variable of the instance, a type variable in the
@@ -1160,7 +1169,7 @@ implHeadScope : ModuleCtx ->
   List Ty ->
   (List (String, Mono), SigVars, List Mono)
 implHeadScope mctx tys =
-  let auths = dedupBinders (flatMap (authArgBindersIn mctx []) tys) []
+  let auths = dedupByName (flatMap (authArgBindersIn mctx []) tys) []
   let pats = flatMap (patternSlotNamesIn mctx []) tys
   let rows = dedup (flatMap (ty => effTailNames ty ++ rowArgNames mctx ty) tys)
   let tvMap =
@@ -1246,7 +1255,7 @@ sigVarsForWith mctx kinds ty rowNames auths =
               (freshAuthBinderRanged mctx (ranged (fst b)) b)))
         (filterList
           (b => authorityBinderBound named authNames (fst b))
-          (dedupBinders uses [])),
+          (dedupByName uses [])),
     svKinds = kinds,
     svAlias = None,
   }
@@ -1284,18 +1293,6 @@ binderIsPattern gctx domains pats n = match lookupAssoc n domains
     rangedOver gctx (EffLabel d.eatLabel d.eatOrigin) d.eatPattern
   Some None => False
   None => contains n pats
-
-dedupBinders : List (String, Param) ->
-  List (String, Param) ->
-  List (String, Param)
-dedupBinders [] acc = reverseL acc
-dedupBinders ((n, top) :: rest) acc =
-  -- Bound: the input is the authority binders one signature or impl head writes.
-  -- lint-disable-next-line rule-list-as-set
-  if isSome (lookupAssoc n acc) then
-    dedupBinders rest acc
-  else
-    dedupBinders rest ((n, top) :: acc)
 
 -- ── #2110: `rowArgNamesIn` with the head'S declared atom guarantee ────────
 -- Structurally identical to `rowArgNamesIn` (`tc_decls_types`) — same arms, same spine
@@ -1573,9 +1570,11 @@ addFieldOwners : String ->
   List String ->
   OrdMap (List String) ->
   OrdMap (List String)
-addFieldOwners _ [] m = m
-addFieldOwners key (fn :: rest) m =
-  addFieldOwners key rest (omInsert fn (key :: optionOr [] (omLookup fn m)) m)
+addFieldOwners key fields m =
+  fold
+    (owners fn => omInsert fn (key :: optionOr [] (omLookup fn owners)) owners)
+    m
+    fields
 
 -- DECLARATION MINT (#1110).  This head Mono becomes every constructor's scheme
 -- RETURN type, so it is the head `headTyconMono` reads at every dispatch goal —
@@ -2100,7 +2099,8 @@ methodSchemeRows mctx scope iface typarams xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx scope mty
+      let SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = sigVars } =
+        sigToSchemeTvsIn mctx scope mty
       let slots =
         methodPredicateSlotsOfType mctx mty tvs sigVars (schemeIds scheme)
       installMethodPredicateSlots mctx (methodSlotKey iface mname) slots
@@ -2147,9 +2147,8 @@ vecOblAt iface args = VecObl {
 methodInterfacePredicateTemplate : List String ->
   List (String, Mono) ->
   List (Option Mono)
-methodInterfacePredicateTemplate [] _ = []
-methodInterfacePredicateTemplate (param :: rest) tvs =
-  lookupAssoc param tvs :: methodInterfacePredicateTemplate rest tvs
+methodInterfacePredicateTemplate params tvs =
+  map (param => lookupAssoc param tvs) params
 
 -- ── #259 / DICT §8 I7 (literals): the numeric literal's anchor ──────────────────
 --
@@ -2211,8 +2210,7 @@ methodSchemesPure mctx scope xs0 = go xs0
   where
     go [] = []
     go ((IfaceMethod mname mty _ _) :: rest) =
-      let (scheme, _, _) = sigToSchemeTvsIn mctx scope mty
-      (mname, scheme) :: go rest
+      (mname, (sigToSchemeTvsIn mctx scope mty).ssScheme) :: go rest
 
 -- Install the precomputed row slots through the historical first-write guard.  Empty
 -- method contexts remain absent, and the preserved Flat second row construction cannot
@@ -2468,10 +2466,7 @@ instantiateSigTracked outer ty = atSignature outer ty (mctx =>
 
 export
 constraintNameMonos : List String -> List (String, Mono) -> List Mono
-constraintNameMonos [] _ = []
-constraintNameMonos (n :: rest) tvMap = match lookupAssoc n tvMap
-  Some mono => mono :: constraintNameMonos rest tvMap
-  None => constraintNameMonos rest tvMap
+constraintNameMonos names tvMap = filterMap (n => lookupAssoc n tvMap) names
 
 -- #154 PR-A: grow the persistent DATA-universe by [pubDecls] (THIS module's public data).
 -- `registerData` / `registerVariants` hardcode the working table refs, so grow by
@@ -2642,9 +2637,8 @@ withSiblingOrd siblings rows =
     rows
 
 declEnvOrdIndex : OrdMap Int -> List DeclEnvModule -> OrdMap Int
-declEnvOrdIndex acc [] = acc
-declEnvOrdIndex acc (m :: rest) =
-  declEnvOrdIndex (omInsert m.demId m.demOrd acc) rest
+declEnvOrdIndex acc modules =
+  fold (index m => omInsert m.demId m.demOrd index) acc modules
 
 -- The visibility rows share a dependency’s transitive import set wherever
 -- possible. Each row also includes its reader and the implicit prelude.
@@ -2713,19 +2707,19 @@ declEnvReachGo : OrdMap (List String) ->
   List DeclEnvModule ->
   OrdMap (OrdMap Unit) ->
   OrdMap (OrdMap Unit)
-declEnvReachGo _ [] acc = acc
-declEnvReachGo edges (m :: rest) acc =
-  declEnvReachGo
-    edges
-    rest
-    (omInsert
-      m.demId
-      (declEnvImportClosure
-        edges
-        acc
+declEnvReachGo edges modules acc =
+  fold
+    (reach m =>
+      omInsert
         m.demId
-        (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
-      acc)
+        (declEnvImportClosure
+          edges
+          reach
+          m.demId
+          (omInsert m.demId () (omInsert preludeModuleId () omEmpty)))
+        reach)
+    acc
+    modules
 
 -- ── the per-graph derivation of `deDefiners`, built once by `buildDeclEnvs` ────────────
 --

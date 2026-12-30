@@ -11,6 +11,7 @@ import bytes.{Bytes, encodeUtf8}
 import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import string.{contains, indexOf, split, take, byteLength}
 import u8 as U8
+import lib.ascii.{alphaByte, alphaNumericByte, lowerByte}
 import lib.nsid.{nsidErrorMessage, validateNsid}
 
 -- | The DID portion of a DID URL or service identifier.
@@ -25,21 +26,6 @@ stripDidFragment value = match indexOf "#" value
 -- Each rule below reports its own diagnostic, so the patterns cover only the
 -- character-set scans; the length, hyphen and first-byte rules stay separate,
 -- and a one-byte test stays a predicate.
-
-lowerByte : Int -> Bool
-lowerByte byte = byte >= 97 && byte <= 122
-
-upperByte : Int -> Bool
-upperByte byte = byte >= 65 && byte <= 90
-
-digitByte : Int -> Bool
-digitByte byte = byte >= 48 && byte <= 57
-
-alphaByte : Int -> Bool
-alphaByte byte = lowerByte byte || upperByte byte
-
-alphaNumericByte : Int -> Bool
-alphaNumericByte byte = alphaByte byte || digitByte byte
 
 byteAt : Bytes -> Int -> Int
 byteAt bytes i = U8.toInt bytes[i]

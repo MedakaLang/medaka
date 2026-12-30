@@ -1,5 +1,5 @@
 # META
-source_lines=1221
+source_lines=1215
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_navigation.mdk — the MCP server's navigation tools: their input
@@ -14,7 +14,7 @@ stages=DESUGAR,MARK
 -- (`incomplete`), so an array is never a partial result.
 
 import frontend.ast.{Loc(..)}
-import json.{Json(..), asInt, get, jArray, jObject}
+import json.{Json(..), get, jArray, jObject}
 import list.{drop, last, lookup, sortOn, span, take, unique}
 import char.{toUpperAscii}
 import string.{
@@ -25,7 +25,7 @@ import support.path.{hostTextAt}
 import support.source_index.{
   SourceIndex, indexSource, offsetToUtf16Position, sourcePositionToOffset
 }
-import tools.mcp_summary.{incompleteLines}
+import tools.mcp_summary.{incompleteLines, intField}
 import tools.agent_symbols.{
   Answer(..), Coverage(..), Detail(..), Filter(..), HandleError(..),
   Implementation(..), References(..), Scope(..), Session, Site(..), Snapshot,
@@ -103,12 +103,6 @@ findSchema =
     []
 
 -- ── arguments ────────────────────────────────────────────────────────────────
-
-export
-intField : String -> Json -> Option Int
-intField key args = do
-  v <- get key args
-  asInt v
 
 export
 boolField : String -> Bool -> Json -> Bool
@@ -1226,13 +1220,13 @@ symbolFields snap uri s site =
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "lookup" false) (mem "sortOn" false) (mem "span" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("char") ((mem "toUpperAscii" false))))
 (DUse false (UseGroup ("string") ((mem "capitalize" false) (mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false) (mem "intField" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "codeTokens" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "implementations" false) (mem "implSubjects" false) (mem "isUnaccounted" false) (mem "manifests" false) (mem "kindName" false) (mem "lineAt" false) (mem "named" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "symbolKinds" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false) (mem "unaccounted" false) (mem "allSymbols" false) (mem "hasIdentifier" false) (mem "othersWith" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
@@ -1245,8 +1239,6 @@ symbolFields snap uri s site =
 (DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
 (DTypeSig true "findSchema" (TyCon "Json"))
 (DFunDef false "findSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "what"))) (ELit (LString "string"))) (ELit (LString "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\". With a `file` alone, \"uses\": how much other files use each of its exports."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Instead of `name`: part of a name, in any case, to list declarations; `module.name` narrows to a module; empty lists all. Several words, or a type, find the declarations whose name, signature or doc comment holds each word: `join strings separator`, `List a -> Int -> Option a`."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With `query`: value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With `query`: \"project\" (default for a part of a name), \"library\" or \"all\" (default for several words)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With `query`: include the source text."))) (EApp (EVar "limitProperty") (ELit (LString "1000 uses, 50 declarations"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "With `query`: the `nextCursor` of the page before.")))))) (EListLit)))
-(DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
 (DTypeSig true "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
 (DFunDef false "boolField" ((PVar "key") (PVar "fallback") (PVar "args")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "fallback"))))
 (DTypeSig true "textField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))
@@ -1418,13 +1410,13 @@ symbolFields snap uri s site =
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Loc" true))))
-(DUse false (UseGroup ("json") ((mem "Json" true) (mem "asInt" false) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
+(DUse false (UseGroup ("json") ((mem "Json" true) (mem "get" false) (mem "jArray" false) (mem "jObject" false))))
 (DUse false (UseGroup ("list") ((mem "drop" false) (mem "last" false) (mem "lookup" false) (mem "sortOn" false) (mem "span" false) (mem "take" false) (mem "unique" false))))
 (DUse false (UseGroup ("char") ((mem "toUpperAscii" false))))
 (DUse false (UseGroup ("string") ((mem "capitalize" false) (mem "chars" false) (mem "contains" false) (mem "fromChars" false) (mem "join" false) (mem "lines" false) (mem "split" false) (mem "stripSuffix" false) (mem "toLower" false) (mem "trim" false))))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false))))
 (DUse false (UseGroup ("support" "source_index") ((mem "SourceIndex" false) (mem "indexSource" false) (mem "offsetToUtf16Position" false) (mem "sourcePositionToOffset" false))))
-(DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "incompleteLines" false) (mem "intField" false))))
 (DUse false (UseGroup ("tools" "agent_symbols") ((mem "Answer" true) (mem "Coverage" true) (mem "Detail" true) (mem "Filter" true) (mem "HandleError" true) (mem "Implementation" true) (mem "References" true) (mem "Scope" true) (mem "Session" false) (mem "Site" true) (mem "Snapshot" false) (mem "Symbol" true) (mem "SymbolKind" true) (mem "Target" true) (mem "Tok" true) (mem "coverageOf" false) (mem "declarationText" false) (mem "codeTokens" false) (mem "definitionSite" false) (mem "detailsOf" false) (mem "handleOf" false) (mem "implementations" false) (mem "implSubjects" false) (mem "isUnaccounted" false) (mem "manifests" false) (mem "kindName" false) (mem "lineAt" false) (mem "named" false) (mem "openSnapshot" false) (mem "pathInSnapshot" false) (mem "references" false) (mem "resolveHandle" false) (mem "search" false) (mem "siteOrder" false) (mem "snapshotId" false) (mem "snapshotRoot" false) (mem "sourceText" false) (mem "symbolKinds" false) (mem "targetAt" false) (mem "tokenAt" false) (mem "tokensOnLine" false) (mem "unaccounted" false) (mem "allSymbols" false) (mem "hasIdentifier" false) (mem "othersWith" false))))
 (DUse false (UseGroup ("tools" "doc") ((mem "docsAbove" false))))
 (DUse false (UseGroup ("tools" "lsp") ((mem "fieldStr" false) (mem "mcpDocumentKey" false) (mem "uriOfPath" false))))
@@ -1437,8 +1429,6 @@ symbolFields snap uri s site =
 (DFunDef false "limitProperty" ((PVar "fallback")) (EApp (EApp (EApp (EVar "property") (ELit (LString "limit"))) (ELit (LString "integer"))) (EBinOp "++" (EBinOp "++" (ELit (LString "Most rows to return (default ")) (EApp (EVar "$core.display") (EVar "fallback"))) (ELit (LString ").")))))
 (DTypeSig true "findSchema" (TyCon "Json"))
 (DFunDef false "findSchema" () (EApp (EApp (EVar "objectSchema") (EBinOp "++" (EVar "placeProperties") (EListLit (EApp (EApp (EApp (EVar "property") (ELit (LString "what"))) (ELit (LString "string"))) (ELit (LString "With a name or a place: \"uses\" (default, the declaration among them), \"definition\" or \"impls\". With a `file` alone, \"uses\": how much other files use each of its exports."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "query"))) (ELit (LString "string"))) (ELit (LString "Instead of `name`: part of a name, in any case, to list declarations; `module.name` narrows to a module; empty lists all. Several words, or a type, find the declarations whose name, signature or doc comment holds each word: `join strings separator`, `List a -> Int -> Option a`."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "kind"))) (ELit (LString "string"))) (ELit (LString "With `query`: value, type, interface, constructor, field, method or effect."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "scope"))) (ELit (LString "string"))) (ELit (LString "With `query`: \"project\" (default for a part of a name), \"library\" or \"all\" (default for several words)."))) (EApp (EApp (EApp (EVar "property") (ELit (LString "body"))) (ELit (LString "boolean"))) (ELit (LString "With `query`: include the source text."))) (EApp (EVar "limitProperty") (ELit (LString "1000 uses, 50 declarations"))) (EApp (EApp (EApp (EVar "property") (ELit (LString "cursor"))) (ELit (LString "string"))) (ELit (LString "With `query`: the `nextCursor` of the page before.")))))) (EListLit)))
-(DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (ELam ((PVar "v")) (EApp (EVar "asInt") (EVar "v")))))
 (DTypeSig true "boolField" (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Json") (TyCon "Bool")))))
 (DFunDef false "boolField" ((PVar "key") (PVar "fallback") (PVar "args")) (EMatch (EApp (EApp (EVar "get") (EVar "key")) (EVar "args")) (arm (PCon "Some" (PCon "JBool" (PVar "b"))) () (EVar "b")) (arm PWild () (EVar "fallback"))))
 (DTypeSig true "textField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "String")))))

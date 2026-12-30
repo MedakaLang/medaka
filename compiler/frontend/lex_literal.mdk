@@ -76,8 +76,7 @@ indentOfGo cs n i0 = go i0
       | otherwise = i
 
 minIndentGo : List String -> Int -> Int
-minIndentGo [] acc = acc
-minIndentGo (l :: rest) acc = minIndentGo rest (min acc (indentOf l))
+minIndentGo lines start = fold (acc l => min acc (indentOf l)) start lines
 
 normalizeMin : Int -> Int
 normalizeMin m = if m == indentSentinel then 0 else m

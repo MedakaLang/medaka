@@ -1,5 +1,5 @@
 # META
-source_lines=736
+source_lines=730
 stages=DESUGAR,MARK
 # SOURCE
 -- Whether a native gate reads the exit code and output of every process it starts, judged
@@ -86,10 +86,6 @@ gradeEvidenceMarkers = [
   "expectEqual 0 code",
   "expectEqual 1 code",
 ]
-
-anyMarker : List String -> String -> Bool
-anyMarker [] _ = False
-anyMarker (m :: ms) src = strContains m src || anyMarker ms src
 
 {- | Structural grading evidence: a chunk whose text contains a match arm
    of the shape `Ok (<int literal>, ...) =>` — a spawn result tuple
@@ -280,7 +276,7 @@ textAt cs i width = stringFromChars (sliceClamped i (i + width) cs)
 -- registers can never drift apart between them.
 hasGradingEvidence : String -> Bool
 hasGradingEvidence text =
-  anyMarker gradeEvidenceMarkers text
+  any (m => strContains m text) gradeEvidenceMarkers
     || hasOkIntTuple text
     || gradesExitName text
 
@@ -735,9 +731,7 @@ gradeViolations resolve name file src =
 
 export
 nativeGradeViolations : String -> List Gate -> <IO> List String
-nativeGradeViolations _ [] = []
-nativeGradeViolations root (g :: gs) =
-  nativeGradeErrors root g ++ nativeGradeViolations root gs
+nativeGradeViolations root gates = flatMap (nativeGradeErrors root) gates
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false))))
@@ -756,9 +750,6 @@ nativeGradeViolations root (g :: gs) =
 (DFunDef false "rawSpawnMarkers" () (EListLit (ELit (LString "runVerb")) (ELit (LString "runCommandOk")) (ELit (LString "boundedVerb")) (ELit (LString "boundedVerbSeconds")) (ELit (LString "boundedInTree")) (ELit (LString "runMedaka")) (ELit (LString "checkRunBuild"))))
 (DTypeSig false "gradeEvidenceMarkers" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "gradeEvidenceMarkers" () (EListLit (ELit (LString "binaryRanClean")) (ELit (LString "verdictOf")) (ELit (LString "expectCheckAccept")) (ELit (LString "expectCheckReject")) (ELit (LString "expectVerbExitStartsWith")) (ELit (LString "expectSpawnFails")) (ELit (LString "expectSpawnOk")) (ELit (LString "processFailure")) (ELit (LString "Code /=")) (ELit (LString "Code ==")) (ELit (LString "code /=")) (ELit (LString "code ==")) (ELit (LString "Code}")) (ELit (LString "code}")) (ELit (LString "expectEqual 0 code")) (ELit (LString "expectEqual 1 code"))))
-(DTypeSig false "anyMarker" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "anyMarker" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyMarker" ((PCons (PVar "m") (PVar "ms")) (PVar "src")) (EBinOp "||" (EApp (EApp (EVar "strContains") (EVar "m")) (EVar "src")) (EApp (EApp (EVar "anyMarker") (EVar "ms")) (EVar "src"))))
 (DTypeSig false "hasOkIntTuple" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasOkIntTuple" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoExpr (EApp (EApp (EApp (EVar "okIntTupleAt") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "okIntTupleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -794,7 +785,7 @@ nativeGradeViolations root (g :: gs) =
 (DTypeSig false "textAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "textAt" ((PVar "cs") (PVar "i") (PVar "width")) (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "i")) (EBinOp "+" (EVar "i") (EVar "width"))) (EVar "cs"))))
 (DTypeSig false "hasGradingEvidence" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyMarker") (EVar "gradeEvidenceMarkers")) (EVar "text")) (EApp (EVar "hasOkIntTuple") (EVar "text"))) (EApp (EVar "gradesExitName") (EVar "text"))))
+(DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "any") (ELam ((PVar "m")) (EApp (EApp (EVar "strContains") (EVar "m")) (EVar "text")))) (EVar "gradeEvidenceMarkers")) (EApp (EVar "hasOkIntTuple") (EVar "text"))) (EApp (EVar "gradesExitName") (EVar "text"))))
 (DData Private "GateChunk" () ((variant "GateChunk" (ConNamed (field "file" (TyCon "String")) (field "name" (TyCon "String")) (field "callName" (TyApp (TyCon "Option") (TyCon "String"))) (field "line" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
@@ -871,8 +862,7 @@ nativeGradeViolations root (g :: gs) =
 (DTypeSig false "gradeViolations" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EVar "ls"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "ls")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EVar "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EVar "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
 (DTypeSig true "nativeGradeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "nativeGradeViolations" (PWild (PList)) (EListLit))
-(DFunDef false "nativeGradeViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EVar "nativeGradeErrors") (EVar "root")) (EVar "g")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gs"))))
+(DFunDef false "nativeGradeViolations" ((PVar "root") (PVar "gates")) (EApp (EApp (EVar "flatMap") (EApp (EVar "nativeGradeErrors") (EVar "root"))) (EVar "gates")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("support" "path") ((mem "hostTextAt" false) (mem "dirOf" false) (mem "joinPath" false))))
@@ -891,9 +881,6 @@ nativeGradeViolations root (g :: gs) =
 (DFunDef false "rawSpawnMarkers" () (EListLit (ELit (LString "runVerb")) (ELit (LString "runCommandOk")) (ELit (LString "boundedVerb")) (ELit (LString "boundedVerbSeconds")) (ELit (LString "boundedInTree")) (ELit (LString "runMedaka")) (ELit (LString "checkRunBuild"))))
 (DTypeSig false "gradeEvidenceMarkers" (TyApp (TyCon "List") (TyCon "String")))
 (DFunDef false "gradeEvidenceMarkers" () (EListLit (ELit (LString "binaryRanClean")) (ELit (LString "verdictOf")) (ELit (LString "expectCheckAccept")) (ELit (LString "expectCheckReject")) (ELit (LString "expectVerbExitStartsWith")) (ELit (LString "expectSpawnFails")) (ELit (LString "expectSpawnOk")) (ELit (LString "processFailure")) (ELit (LString "Code /=")) (ELit (LString "Code ==")) (ELit (LString "code /=")) (ELit (LString "code ==")) (ELit (LString "Code}")) (ELit (LString "code}")) (ELit (LString "expectEqual 0 code")) (ELit (LString "expectEqual 1 code"))))
-(DTypeSig false "anyMarker" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "String") (TyCon "Bool"))))
-(DFunDef false "anyMarker" ((PList) PWild) (EVar "False"))
-(DFunDef false "anyMarker" ((PCons (PVar "m") (PVar "ms")) (PVar "src")) (EBinOp "||" (EApp (EApp (EVar "strContains") (EVar "m")) (EVar "src")) (EApp (EApp (EVar "anyMarker") (EVar "ms")) (EVar "src"))))
 (DTypeSig false "hasOkIntTuple" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasOkIntTuple" ((PVar "text")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "text"))) (DoExpr (EApp (EApp (EApp (EVar "okIntTupleAt") (EVar "cs")) (EApp (EVar "arrayLength") (EVar "cs"))) (ELit (LInt 0))))))
 (DTypeSig false "okIntTupleAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Bool")))))
@@ -929,7 +916,7 @@ nativeGradeViolations root (g :: gs) =
 (DTypeSig false "textAt" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "String")))))
 (DFunDef false "textAt" ((PVar "cs") (PVar "i") (PVar "width")) (EApp (EVar "stringFromChars") (EApp (EApp (EApp (EVar "sliceClamped") (EVar "i")) (EBinOp "+" (EVar "i") (EVar "width"))) (EVar "cs"))))
 (DTypeSig false "hasGradingEvidence" (TyFun (TyCon "String") (TyCon "Bool")))
-(DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EVar "anyMarker") (EVar "gradeEvidenceMarkers")) (EVar "text")) (EApp (EVar "hasOkIntTuple") (EVar "text"))) (EApp (EVar "gradesExitName") (EVar "text"))))
+(DFunDef false "hasGradingEvidence" ((PVar "text")) (EBinOp "||" (EBinOp "||" (EApp (EApp (EDictApp "any") (ELam ((PVar "m")) (EApp (EApp (EVar "strContains") (EVar "m")) (EVar "text")))) (EVar "gradeEvidenceMarkers")) (EApp (EVar "hasOkIntTuple") (EVar "text"))) (EApp (EVar "gradesExitName") (EVar "text"))))
 (DData Private "GateChunk" () ((variant "GateChunk" (ConNamed (field "file" (TyCon "String")) (field "name" (TyCon "String")) (field "callName" (TyApp (TyCon "Option") (TyCon "String"))) (field "line" (TyCon "Int")) (field "text" (TyCon "String"))))) ())
 (DTypeSig false "startsChunk" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "startsChunk" ((PVar "l")) (EBlock (DoLet false false (PVar "cs") (EApp (EVar "stringToChars") (EVar "l"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "arrayLength") (EVar "cs")) (ELit (LInt 0))) (EVar "False") (EBlock (DoLet false false (PVar "c") (EApp (EApp (EVar "arrayGetUnsafe") (ELit (LInt 0))) (EVar "cs"))) (DoExpr (EBinOp "||" (EApp (EVar "isAlphaAscii") (EVar "c")) (EBinOp "==" (EVar "c") (ELit (LChar "_"))))))))))
@@ -1006,5 +993,4 @@ nativeGradeViolations root (g :: gs) =
 (DTypeSig false "gradeViolations" (TyFun (TyFun (TyCon "String") (TyEffect ("IO") None (TyCon "ImportTarget"))) (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))))
 (DFunDef false "gradeViolations" ((PVar "resolve") (PVar "name") (PVar "file") (PVar "src")) (EBlock (DoLet false false (PVar "ls") (EApp (EVar "stripComments") (EVar "src"))) (DoLet false false (PVar "gateText") (EApp (EVar "joinNl") (EVar "ls"))) (DoExpr (EMatch (EApp (EApp (EApp (EVar "gradeChunks") (EVar "resolve")) (EVar "file")) (EVar "ls")) (arm (PTuple (PVar "errs") (PVar "cs")) () (EBinOp "++" (EApp (EApp (EMethodRef "map") (ELam ((PVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "name"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "file"))) (ELit (LString ": "))) (EApp (EVar "$core.display") (EVar "e"))) (ELit (LString ""))))) (EVar "errs")) (EApp (EApp (EMethodRef "map") (EApp (EVar "siteError") (EVar "name"))) (EApp (EApp (EApp (EVar "ungradedSpawnSites") (EVar "file")) (EVar "gateText")) (EVar "cs")))))))))
 (DTypeSig true "nativeGradeViolations" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Gate")) (TyEffect ("IO") None (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "nativeGradeViolations" (PWild (PList)) (EListLit))
-(DFunDef false "nativeGradeViolations" ((PVar "root") (PCons (PVar "g") (PVar "gs"))) (EBinOp "++" (EApp (EApp (EVar "nativeGradeErrors") (EVar "root")) (EVar "g")) (EApp (EApp (EVar "nativeGradeViolations") (EVar "root")) (EVar "gs"))))
+(DFunDef false "nativeGradeViolations" ((PVar "root") (PVar "gates")) (EApp (EApp (EDictApp "flatMap") (EApp (EVar "nativeGradeErrors") (EVar "root"))) (EVar "gates")))

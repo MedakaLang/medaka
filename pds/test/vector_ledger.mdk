@@ -80,12 +80,8 @@ validateEach root stanzas xs0 = go xs0
         map (p :: _) (go rest)
 
 findStanzaForFile : String -> List Stanza -> Option Stanza
-findStanzaForFile _ [] = None
-findStanzaForFile path (s :: rest) =
-  if s.kind == "vector" && fieldValue "file" s == Some path then
-    Some s
-  else
-    findStanzaForFile path rest
+findStanzaForFile path stanzas =
+  find (s => s.kind == "vector" && fieldValue "file" s == Some path) stanzas
 
 loadStanzas : String -> <FileRead> Result String (List Stanza)
 loadStanzas root =
@@ -143,11 +139,7 @@ splitColon line =
     (stringIndexOf ":" line)
 
 fieldValue : String -> Stanza -> Option String
-fieldValue key stanza = findValue key stanza.fields
-
-findValue : String -> List (String, String) -> Option String
-findValue _ [] = None
-findValue key ((k, v) :: rest) = if k == key then Some v else findValue key rest
+fieldValue key stanza = lookup key stanza.fields
 
 -- A `[vector]` stanza whose `consumer:` value's FIRST whitespace-delimited
 -- token equals `consumer`.

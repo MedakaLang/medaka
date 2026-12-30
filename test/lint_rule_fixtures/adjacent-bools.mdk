@@ -1,0 +1,36 @@
+-- Fixture for rule-adjacent-bools: a top-level signature with two `Bool` parameters
+-- side by side.
+
+-- POSITIVE: first, in the middle, named, and three in a row (one finding).
+-- expect-next-line rule-adjacent-bools
+linkFlags : Bool -> Bool -> String -> List String
+linkFlags static stripped name = if static && stripped then [name] else []
+
+-- expect-next-line rule-adjacent-bools
+operand : Int -> Bool -> Bool -> Int -> Int
+operand a b c d = if b || c then a else d
+
+-- expect-next-line rule-adjacent-bools
+emit : (quiet : Bool) -> (raw : Bool) -> String -> <Stdout> Unit
+emit quiet raw line = if quiet || raw then () else println line
+
+-- expect-next-line rule-adjacent-bools
+judge : Bool -> Bool -> Bool -> Int -> Int
+judge a b c n = if a && b && c then n else 0
+
+-- NEGATIVE: one `Bool`, and two that stand apart.
+single : Bool -> Int -> Int
+single b n = if b then n else 0
+
+apart : Bool -> Int -> Bool -> Int
+apart b n c = if b && c then n else 0
+
+-- NEGATIVE: the parameters of a parameter.
+combine : (Bool -> Bool -> Bool) -> List Int -> Bool
+combine f xs = f (isEmpty xs) True
+
+-- NEGATIVE: an operation on truth values takes nothing else.
+xor : Bool -> Bool -> Bool
+xor a b = a /= b
+
+main = println (xor True False)

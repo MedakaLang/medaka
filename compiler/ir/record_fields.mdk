@@ -163,17 +163,18 @@ recOrdersOf fo =
 recLabelOwners : List (String, List String) ->
   OrdMap (String, List String) ->
   OrdMap (String, List String)
-recLabelOwners [] acc = acc
-recLabelOwners ((name, labels) :: rest) acc =
-  recLabelOwners rest (insertOwner (name, labels) labels acc)
+recLabelOwners records owners =
+  fold
+    (acc (name, labels) => insertOwner (name, labels) labels acc)
+    owners
+    records
 
 insertOwner : (String, List String) ->
   List String ->
   OrdMap (String, List String) ->
   OrdMap (String, List String)
-insertOwner _ [] acc = acc
-insertOwner owner (l :: rest) acc =
-  insertOwner owner rest (omInsert l owner acc)
+insertOwner owner labels owners =
+  fold (acc l => omInsert l owner acc) owners labels
 
 recLabelsOf : RecOrders -> String -> Option (List String)
 recLabelsOf (RecOrders byName _) name = omLookup name byName

@@ -41,6 +41,9 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
 | [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
+| [`rule-list-recursion`](#rule-list-recursion) | universal | complexity | baselined | not-fixable | file |
+| [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | baselined | not-fixable | file |
+| [`rule-adjacent-bools`](#rule-adjacent-bools) | internal | complexity | baselined | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |
@@ -582,6 +585,58 @@ Before:
   go (x :: xs) = f x :: go xs
 After:
   map f
+```
+
+## rule-list-recursion
+
+recursion over a list is a library function (`filter`, `any`, `find`, `each`, `zip`, …). Call it
+
+A top-level function with one clause for the empty list and one for `x :: xs`, whose self-call changes nothing but the list, is a library function with its argument written into the body. The library's name says what the loop does before a reader has checked the recursion. The names found are `filter`, `filterMap`, `flatMap`, `fold`, `each`, `any`, `all`, `elem`, `find`, `findMap`, `lookup`, `count`, `sum`, `length`, `reverse`, `foldMap`, `zip` and `zipWith`; `rule-clause-map` finds a `map` whose step is one call on the element (`f x :: go xs`), and this rule finds the others. `sum` with an expression for each element is `sum (map f xs)`.
+
+A function is not reported when its step clause matches only some elements, when the self-call changes another argument besides the list (except the one accumulator of a `fold`), when the tail is used outside the self-call, when a branch does two self-calls, or when the module itself defines the function that would be suggested. A local `go` is not looked at.
+
+```
+Before:
+  openGates _ [] = []
+  openGates rows (g :: gs)
+    | isClosed g rows = openGates rows gs
+    | otherwise = g :: openGates rows gs
+After:
+  openGates rows gs = filter (g => not (isClosed g rows)) gs
+```
+
+## rule-tuple-result
+
+two or more signatures of the module return the same tuple of three or more fields. Return a record
+
+A tuple of three fields or more names none of them, so each reader has to look up which place holds what, and a field added later changes every pattern that takes it apart. When two or more top-level signatures of a module return the same one, it is a concept of the module: declare a record for it and return that.
+
+The tuple may stand inside another type of the result, such as `Option` or `List`. A tuple of a function's parameters does not count, nor does one with a type variable among its fields, whose fields mean nothing the module could name. One finding is reported per tuple type, on the first signature that returns it. A `*_test.mdk` file is not looked at.
+
+```
+Before:
+  tableRefs : Query -> List (String, String, Int)
+  infoLookup : String -> Option (String, String, Int)
+After:
+  data TableRef = TableRef { table : String, alias : String, column : Int }
+  tableRefs : Query -> List TableRef
+  infoLookup : String -> Option TableRef
+```
+
+## rule-adjacent-bools
+
+signature takes two or more `Bool` parameters side by side. Give each its own type, or both a record
+
+A call `emit True False line` does not say what is true and what is false, and swapping the two still typechecks. Declare a small sum type for each choice, or a record whose fields name them.
+
+Only the declared parameters of a top-level signature count. A `Bool` parameter that the signature names, as in `(quiet : Bool)`, counts too, since a call does not show the name. The parameters of a function that is itself a parameter do not count: a comparison of two `Bool`s is a `Bool -> Bool -> Bool`. Neither does a signature all of whose parameters are `Bool`, which is an operation on truth values.
+
+```
+Before:
+  plainLinkFlags : Bool -> Bool -> String -> List String
+After:
+  data LinkMode = LinkMode { static : Bool, stripped : Bool }
+  plainLinkFlags : LinkMode -> String -> List String
 ```
 
 ## rule-duplicate-body

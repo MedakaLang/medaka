@@ -27,7 +27,6 @@ importedIfaceMethods : Map String ModuleExports -> List Decl -> List (String, Li
 importedModuleValueSets : Map String ModuleExports -> List Decl -> List (String, List String)
 importedNamesMM : (String -> Option ModuleExports) -> UsePath -> ModuleExports -> (List Spelling, List ResError)
 importerSubject : List SiblingPair -> List (String, List Decl) -> String -> Option (String, List Decl)
-lastOf : List String -> String
 mergeAdds : ImportAdds -> ImportAdds -> ImportAdds
 modulesBehind : Map String ModuleExports -> List Decl -> String -> List String
 notExported : ModuleExports -> String -> Option Loc -> ResError

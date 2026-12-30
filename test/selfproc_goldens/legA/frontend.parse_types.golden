@@ -76,8 +76,8 @@ tupleCtorTailFor : Int -> Int -> Token -> ParserE <> Ty
 tupleCtorTyName : Int -> String
 tupleCtorTyOfArity : Option Loc -> Int -> ParserE <> Ty
 tyAfterApp : Ty -> ParserE <> Ty
-tyAppSpine : Ty -> Option (String, List Ty, Option Loc)
-tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty, Option Loc)
+tyAppSpine : Ty -> Option TySpine
+tyAppSpineAcc : Ty -> List Ty -> Option TySpine
 tyApplyAll : Ty -> List Ty -> Ty
 tyArrowSkipLayout : Token -> ParserE <> Bool
 tyArrowTail : Ty -> ParserE <> Ty

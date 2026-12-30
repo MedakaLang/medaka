@@ -95,6 +95,7 @@ import frontend.ast_walk.{
   mapDeclBodies,
 }
 import string.{endsWith, startsWith, stripPrefix}
+import list.{findMap, lookup, zipWith}
 
 -- ── Bottom-up traversal engine (mirror of map_expr / map_decl) ────────────
 -- `mapExpr f e` rewrites every subexpression of `e` with `f`, post-order: the
@@ -599,8 +600,7 @@ concatStrings [x] = x
 concatStrings (first :: rest) = concatLeft first rest
 
 concatLeft : Expr -> List Expr -> Expr
-concatLeft acc [] = acc
-concatLeft acc (e :: rest) = concatLeft (binOp "++" acc e) rest
+concatLeft acc es = fold (binOp "++") acc es
 
 -- ── Pass: lower_do_blocks (do-notation → andThen/pure chains) ─────────────
 -- Only EDo is lowered; bare
@@ -656,10 +656,7 @@ wrapDoOrigin stmts lowered = match firstDoStmtLoc stmts
   None => lowered
 
 firstDoStmtLoc : List DoStmt -> Option Loc
-firstDoStmtLoc [] = None
-firstDoStmtLoc (s :: rest) = match doStmtLoc s
-  Some l => Some l
-  None => firstDoStmtLoc rest
+firstDoStmtLoc stmts = findMap doStmtLoc stmts
 
 doStmtLoc : DoStmt -> Option Loc
 doStmtLoc (DoExpr e) = exprLoc e
@@ -724,8 +721,7 @@ joinLocs [] = None
 joinLocs (l :: ls) = Some (widenLocs l ls)
 
 widenLocs : Loc -> List Loc -> Loc
-widenLocs acc [] = acc
-widenLocs acc (l :: ls) = widenLocs (widenLoc acc l) ls
+widenLocs acc locs = fold widenLoc acc locs
 
 widenLoc : Loc -> Loc -> Loc
 widenLoc (Loc f sl sc el ec) (Loc _ sl2 sc2 el2 ec2) =
@@ -865,10 +861,7 @@ dataDerivers name params kinds variants = [
 
 -- Force the deriver `iface` selects, or None when no deriver claims the name.
 lookupDeriver : String -> List (String, Unit -> Decl) -> Option Decl
-lookupDeriver _ [] = None
-lookupDeriver n ((k, f) :: rest)
-  | n == k = Some (f ())
-  | otherwise = lookupDeriver n rest
+lookupDeriver n derivers = map (derive => derive ()) (lookup n derivers)
 
 deriveForData : String ->
   List String ->
@@ -1015,8 +1008,7 @@ appliedHead : String -> List String -> Ty
 appliedHead name params = appliedHeadGo (tyConUnresolved name None) params
 
 appliedHeadGo : Ty -> List String -> Ty
-appliedHeadGo acc [] = acc
-appliedHeadGo acc (p :: ps) = appliedHeadGo (TyApp acc (TyVar p)) ps
+appliedHeadGo head params = fold (acc p => TyApp acc (TyVar p)) head params
 
 paramRequires : String -> List String -> List Require
 paramRequires iface params = map (paramReq iface) params
@@ -1159,18 +1151,14 @@ eqBody 0 _ _ = EVar "True"
 eqBody _ avars bvars = andAll (zipEqCalls avars bvars)
 
 zipEqCalls : List String -> List String -> List Expr
-zipEqCalls [] _ = []
-zipEqCalls _ [] = []
-zipEqCalls (a :: arest) (b :: brest) =
-  callPrelude "eq" (EVar a) (EVar b) :: zipEqCalls arest brest
+zipEqCalls xs ys = zipWith (a b => callPrelude "eq" (EVar a) (EVar b)) xs ys
 
 andAll : List Expr -> Expr
 andAll [] = EVar "True"
 andAll (first :: rest) = andLeft first rest
 
 andLeft : Expr -> List Expr -> Expr
-andLeft acc [] = acc
-andLeft acc (e :: rest) = andLeft (binOp "&&" acc e) rest
+andLeft acc es = fold (binOp "&&") acc es
 
 -- Ord: values of one constructor compare their fields lexicographically, and
 -- values of different constructors compare by declaration order.  A type of few
@@ -1236,10 +1224,7 @@ ordBody i j avars bvars
   | otherwise = lexCompareExprs (zipExprPairs avars bvars)
 
 zipExprPairs : List String -> List String -> List (Expr, Expr)
-zipExprPairs [] _ = []
-zipExprPairs _ [] = []
-zipExprPairs (a :: arest) (b :: brest) =
-  (EVar a, EVar b) :: zipExprPairs arest brest
+zipExprPairs xs ys = zipWith (a b => (EVar a, EVar b)) xs ys
 
 -- Lexicographic chain: `compare a b` per pair, short-circuiting on the first
 -- non-Eq result.
@@ -1280,13 +1265,14 @@ hashArm (i, v) =
 -- `derivedHashStep acc (hash field)` per field, left-to-right.  A field-less
 -- constructor hashes to its bare ordinal (matching core.mdk's `hash None = 1`).
 hashFold : Expr -> List String -> Expr
-hashFold acc [] = acc
-hashFold acc (v :: vs) =
-  hashFold
-    (EApp
-      (EApp (preludeRef "derivedHashStep") acc)
-      (EApp (preludeRef "hash") (EVar v)))
-    vs
+hashFold start vars =
+  fold
+    (acc v =>
+      EApp
+        (EApp (preludeRef "derivedHashStep") acc)
+        (EApp (preludeRef "hash") (EVar v)))
+    start
+    vars
 
 -- Generic: one arm per constructor → RCon name [toRep a0, …]
 deriveGenericData : String -> List Variant -> Decl
@@ -1539,8 +1525,7 @@ pinType : String -> List Ty -> Ty
 pinType name args = pinTypeGo (tyConUnresolved name None) args
 
 pinTypeGo : Ty -> List Ty -> Ty
-pinTypeGo acc [] = acc
-pinTypeGo acc (t :: ts) = pinTypeGo (TyApp acc t) ts
+pinTypeGo head args = fold TyApp head args
 
 -- ── Import aliasing: a qualified reference `A.name` → the flat name `A.name` ──
 -- `import m as A` makes every value m exports available as `A.name`.  The grammar has

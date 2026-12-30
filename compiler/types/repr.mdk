@@ -161,14 +161,6 @@ vecOblTypes o = match o.voArgs
   [] => map (id => TVar (Ref (Unbound id 0))) o.voIds
   args => args
 
--- ── small helpers ─────────────────────────────────────────────────────────
-export
-lookupAssocI : Int -> List (Int, b) -> Option b
-lookupAssocI _ [] = None
-lookupAssocI k ((k2, v) :: rest)
-  | k == k2 = Some v
-  | otherwise = lookupAssocI k rest
-
 -- ── union-find core ───────────────────────────────────────────────────────
 -- PERF (issue #115): this is a union-find FIND, and it PATH-COMPRESSES.  Without
 -- compression it was the compiler's worst performance defect: `unifyVars` links the

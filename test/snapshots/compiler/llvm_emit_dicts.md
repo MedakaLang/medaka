@@ -1,5 +1,5 @@
 # META
-source_lines=193
+source_lines=187
 stages=DESUGAR,MARK
 # SOURCE
 -- Dictionary words: the dictionary of a route, a cell built from others, and the
@@ -149,7 +149,7 @@ dictWordIn e env built = routeOnce built go
         emitDictCell e (hashName key) fieldWords
     go (RDict d) = dictOperand e env d
     go (RDictFwd d) = dictOperand e env d
-    go (RProj r path) = loadSuperPath e (go r) (receiverPath e r path)
+    go (RProj r path) = fold (loadField e) (go r) (receiverPath e r path)
     go RNone = "0"
     -- an operator's operand type, which selects no dictionary
     go (RScalar _) = "0"
@@ -167,12 +167,6 @@ receiverIndex e d i = match !e.defaultReceiver
   Some (recv, supers, slots) =>
     if d == recv && i >= supers then i + slots else i
   None => i
-
--- the super dictionary at [path] below the dictionary word [w]: a super index i is
--- cell field i
-loadSuperPath : Emit -> String -> List Int -> String
-loadSuperPath _ w [] = w
-loadSuperPath e w (i :: rest) = loadSuperPath e (loadField e w i) rest
 
 -- Allocate a dictionary cell: the instance's tag, then its words.
 emitDictCell : Emit -> Int -> List String -> String
@@ -230,16 +224,13 @@ dictOperand e env d = match omLookup d env
 (DTypeSig true "dictWordOfRoute" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "Route") (TyCon "String")))))
 (DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "route")) (EApp (EApp (EApp (EApp (EVar "dictWordIn") (EVar "e")) (EVar "env")) (EApp (EVar "routeMemo") (ELit LUnit))) (EVar "route")))
 (DTypeSig false "dictWordIn" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "RouteMemo") (TyCon "String")) (TyFun (TyCon "Route") (TyCon "String"))))))
-(DFunDef false "dictWordIn" ((PVar "e") (PVar "env") (PVar "built")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RScalar" PWild)) (ELit (LString "0"))))) (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "go"))))
+(DFunDef false "dictWordIn" ((PVar "e") (PVar "env") (PVar "built")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "fold") (EApp (EVar "loadField") (EVar "e"))) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RScalar" PWild)) (ELit (LString "0"))))) (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "go"))))
 (DTypeSig false "receiverPath" (TyFun (TyCon "Emit") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDictFwd" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" (PWild PWild (PVar "path")) (EVar "path"))
 (DTypeSig false "receiverIndex" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "receiverIndex" ((PVar "e") (PVar "d") (PVar "i")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "defaultReceiver")) (arm (PCon "Some" (PTuple (PVar "recv") (PVar "supers") (PVar "slots"))) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "d") (EVar "recv")) (EBinOp ">=" (EVar "i") (EVar "supers"))) (EBinOp "+" (EVar "i") (EVar "slots")) (EVar "i"))) (arm (PCon "None") () (EVar "i"))))
-(DTypeSig false "loadSuperPath" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))))
-(DFunDef false "loadSuperPath" (PWild (PVar "w") (PList)) (EVar "w"))
-(DFunDef false "loadSuperPath" ((PVar "e") (PVar "w") (PCons (PVar "i") (PVar "rest"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "w")) (EVar "i"))) (EVar "rest")))
 (DTypeSig false "emitDictCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "emitDictCell" ((PVar "e") (PVar "headTag") (PVar "words")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "allocCell") (EVar "e")) (EVar "headTag")) (EVar "words"))))
 (DTypeSig false "emitConstDictCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
@@ -281,16 +272,13 @@ dictOperand e env d = match omLookup d env
 (DTypeSig true "dictWordOfRoute" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyCon "Route") (TyCon "String")))))
 (DFunDef false "dictWordOfRoute" ((PVar "e") (PVar "env") (PVar "route")) (EApp (EApp (EApp (EApp (EVar "dictWordIn") (EVar "e")) (EVar "env")) (EApp (EVar "routeMemo") (ELit LUnit))) (EVar "route")))
 (DTypeSig false "dictWordIn" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyTuple (TyCon "String") (TyCon "LTy"))) (TyFun (TyApp (TyCon "RouteMemo") (TyCon "String")) (TyFun (TyCon "Route") (TyCon "String"))))))
-(DFunDef false "dictWordIn" ((PVar "e") (PVar "env") (PVar "built")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RScalar" PWild)) (ELit (LString "0"))))) (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "go"))))
+(DFunDef false "dictWordIn" ((PVar "e") (PVar "env") (PVar "built")) (ELetGroup ((lgb "go" (clause ((PCon "RKey" PWild (PVar "key") (PVar "reqs") (PVar "sups"))) (EBlock (DoLet false false (PVar "supWords") (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "sups"))) (DoLet false false (PVar "slots") (EApp (EApp (EVar "slotWords") (EVar "e")) (EVar "key"))) (DoLet false false (PVar "fieldWords") (EBinOp "++" (EBinOp "++" (EVar "supWords") (EVar "slots")) (EApp (EApp (EApp (EApp (EVar "dictWordsIn") (EVar "e")) (EVar "env")) (EVar "built")) (EVar "reqs")))) (DoExpr (EIf (EApp (EVar "allConstWords") (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitConstDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")) (EApp (EApp (EApp (EVar "emitDictCell") (EVar "e")) (EApp (EVar "hashName") (EVar "key"))) (EVar "fieldWords")))))) (clause ((PCon "RDict" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RDictFwd" (PVar "d"))) (EApp (EApp (EApp (EVar "dictOperand") (EVar "e")) (EVar "env")) (EVar "d"))) (clause ((PCon "RProj" (PVar "r") (PVar "path"))) (EApp (EApp (EApp (EMethodRef "fold") (EApp (EVar "loadField") (EVar "e"))) (EApp (EVar "go") (EVar "r"))) (EApp (EApp (EApp (EVar "receiverPath") (EVar "e")) (EVar "r")) (EVar "path")))) (clause ((PCon "RNone")) (ELit (LString "0"))) (clause ((PCon "RScalar" PWild)) (ELit (LString "0"))))) (EApp (EApp (EVar "routeOnce") (EVar "built")) (EVar "go"))))
 (DTypeSig false "receiverPath" (TyFun (TyCon "Emit") (TyFun (TyCon "Route") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDict" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" ((PVar "e") (PCon "RDictFwd" (PVar "d")) (PCons (PVar "i") (PVar "rest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "receiverIndex") (EVar "e")) (EVar "d")) (EVar "i")) (EVar "rest")))
 (DFunDef false "receiverPath" (PWild PWild (PVar "path")) (EVar "path"))
 (DTypeSig false "receiverIndex" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "receiverIndex" ((PVar "e") (PVar "d") (PVar "i")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "defaultReceiver")) (arm (PCon "Some" (PTuple (PVar "recv") (PVar "supers") (PVar "slots"))) () (EIf (EBinOp "&&" (EBinOp "==" (EVar "d") (EVar "recv")) (EBinOp ">=" (EVar "i") (EVar "supers"))) (EBinOp "+" (EVar "i") (EVar "slots")) (EVar "i"))) (arm (PCon "None") () (EVar "i"))))
-(DTypeSig false "loadSuperPath" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "String")))))
-(DFunDef false "loadSuperPath" (PWild (PVar "w") (PList)) (EVar "w"))
-(DFunDef false "loadSuperPath" ((PVar "e") (PVar "w") (PCons (PVar "i") (PVar "rest"))) (EApp (EApp (EApp (EVar "loadSuperPath") (EVar "e")) (EApp (EApp (EApp (EVar "loadField") (EVar "e")) (EVar "w")) (EVar "i"))) (EVar "rest")))
 (DTypeSig false "emitDictCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))
 (DFunDef false "emitDictCell" ((PVar "e") (PVar "headTag") (PVar "words")) (EApp (EVar "snd") (EApp (EApp (EApp (EVar "allocCell") (EVar "e")) (EVar "headTag")) (EVar "words"))))
 (DTypeSig false "emitConstDictCell" (TyFun (TyCon "Emit") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))))

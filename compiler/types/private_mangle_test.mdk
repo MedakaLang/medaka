@@ -3,6 +3,7 @@
 -- exported `mangleUnits` over parsed module sources and reads back the symbol an
 -- importing unit's reference was rewritten to.
 
+import support.util.{lookupAssoc}
 import test.{expectAll, expectEach, expectEqual, expectFalse, expectTrue}
 import eval.eval.{evalMain}
 import frontend.ast.{
@@ -77,13 +78,9 @@ mangled : List (String, String) -> List (String, List Decl)
 mangled units = snd (mangleUnits [] (parseUnits units))
 
 declsOf : String -> List (String, List Decl) -> List Decl
-declsOf mid units = match lookupUnit mid units
+declsOf mid units = match lookupAssoc mid units
   Some ds => ds
   None => []
-
-lookupUnit : String -> List (String, List Decl) -> Option (List Decl)
-lookupUnit _ [] = None
-lookupUnit k ((m, ds) :: rest) = if k == m then Some ds else lookupUnit k rest
 
 -- the name a zero-argument binding `fname = <var>` refers to, after the rewrite
 refName : String -> List Decl -> Option String

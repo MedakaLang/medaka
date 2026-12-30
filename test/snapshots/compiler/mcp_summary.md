@@ -1,5 +1,5 @@
 # META
-source_lines=638
+source_lines=639
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_summary.mdk — an MCP tool's JSON answer as text.
@@ -23,6 +23,7 @@ textField key j = andThen (get key j) asString
 textOr : String -> String -> Json -> String
 textOr absent key j = optionOr absent (textField key j)
 
+export
 intField : String -> Json -> Option Int
 intField key j = andThen (get key j) asInt
 
@@ -650,7 +651,7 @@ referenceLines (uses@(first :: _)) =
 (DFunDef false "textField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asString")))
 (DTypeSig false "textOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "String")))))
 (DFunDef false "textOr" ((PVar "absent") (PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (EVar "absent")) (EApp (EApp (EVar "textField") (EVar "key")) (EVar "j"))))
-(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "intField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asInt")))
 (DTypeSig false "countField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Int"))))
 (DFunDef false "countField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "intField") (EVar "key")) (EVar "j"))))
@@ -801,7 +802,7 @@ referenceLines (uses@(first :: _)) =
 (DFunDef false "textField" ((PVar "key") (PVar "j")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asString")))
 (DTypeSig false "textOr" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "String")))))
 (DFunDef false "textOr" ((PVar "absent") (PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (EVar "absent")) (EApp (EApp (EVar "textField") (EVar "key")) (EVar "j"))))
-(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
+(DTypeSig true "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
 (DFunDef false "intField" ((PVar "key") (PVar "j")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "j"))) (EVar "asInt")))
 (DTypeSig false "countField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyCon "Int"))))
 (DFunDef false "countField" ((PVar "key") (PVar "j")) (EApp (EApp (EVar "optionOr") (ELit (LInt 0))) (EApp (EApp (EVar "intField") (EVar "key")) (EVar "j"))))

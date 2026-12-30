@@ -50,8 +50,7 @@ import driver.diagnostics.{Severity(..)}
 import path.{dirname}
 import u64 as U64
 import tools.lint_core.{
-  Finding(..), Directive(..), DirScope(..), Summary(..), TwinCall(..),
-  TwinFun(..), noFix
+  Finding(..), Directive(..), DirScope(..), Summary(..), noFix
 }
 import tools.lint_index.{
   Answer(..), makeStagingDir, stageAndRename, lintCacheBaseOf
@@ -129,7 +128,7 @@ mergeRanked (x :: xs) (y :: ys) =
 -- a miss, so bumping is always safe and never needs a cache purge.  Shards from
 -- before the sexp codec (version 2, JSON) fail at the first byte.
 cacheFormatVersion : Int
-cacheFormatVersion = 6
+cacheFormatVersion = 7
 
 -- ── content hashing ──────────────────────────────────────────────────────────
 -- The key on which a hit is decided: the 64-bit word-wide digest of the source
@@ -256,28 +255,13 @@ encNamedSummary (rule, summary) = "(\{atomText rule} \{encSummary summary})"
 encSummary : Summary -> String
 encSummary (DupOccs occs) =
   "(\{summaryTag (DupOccs occs)} \{listText encOcc occs})"
-encSummary (TwinFuns canon funs) =
-  "(\{summaryTag (TwinFuns canon funs)} \{atomText canon} \{listText encTwinFun funs})"
 
 summaryTag : Summary -> String
 summaryTag (DupOccs _) = "d"
-summaryTag (TwinFuns _ _) = "t"
 
 encOcc : (Int, String, String) -> String
 encOcc (line, name, key) =
   "(\{intToString line} \{atomText name} \{atomText key})"
-
-encTwinFun : TwinFun -> String
-encTwinFun f =
-  "(\{atomText f.tfName} \{intToString f.tfLine} \{atomText f.tfShape} \{atomText f.tfTypes} \{atomText f.tfLocals} \{listText encTwinCall f.tfCalls} \{encFlag f.tfPlain} \{encFlag f.tfExported})"
-
-encTwinCall : TwinCall -> String
-encTwinCall (CallsOwn name) = "(o \{atomText name})"
-encTwinCall (CallsImport modName name) =
-  "(i \{atomText modName} \{atomText name})"
-
-encFlag : Bool -> String
-encFlag flag = if flag then "1" else "0"
 
 encDirective : Directive -> String
 encDirective (Directive line scope names) =
@@ -432,8 +416,6 @@ readSummary cur =
   let summary =
     if tag == 100 then
       DupOccs (cursorList readOcc cur)
-    else if tag == 116 then
-      readTwinFuns cur
     else
       cursorFail cur (DupOccs [])
   cursorClose cur
@@ -447,53 +429,6 @@ readOcc cur =
   let key = cursorAtom cur
   cursorClose cur
   (line, name, key)
-
-readTwinFuns : SexpCursor -> Summary
-readTwinFuns cur =
-  let canon = cursorAtom cur
-  TwinFuns canon (cursorList readTwinFun cur)
-
-readTwinFun : SexpCursor -> TwinFun
-readTwinFun cur =
-  cursorOpen cur
-  let name = cursorAtom cur
-  let line = cursorInt cur
-  let shape = cursorAtom cur
-  let types = cursorAtom cur
-  let locals = cursorAtom cur
-  let calls = cursorList readTwinCall cur
-  let plain = cursorInt cur == 1
-  let exported = cursorInt cur == 1
-  cursorClose cur
-  TwinFun {
-    tfName = name,
-    tfLine = line,
-    tfShape = shape,
-    tfTypes = types,
-    tfLocals = locals,
-    tfCalls = calls,
-    tfPlain = plain,
-    tfExported = exported,
-  }
-
-readTwinCall : SexpCursor -> TwinCall
-readTwinCall cur =
-  cursorOpen cur
-  let tag = cursorChar cur
-  let call =
-    if tag == 111 then
-      CallsOwn (cursorAtom cur)
-    else if tag == 105 then
-      readImportCall cur
-    else
-      cursorFail cur (CallsOwn "")
-  cursorClose cur
-  call
-
-readImportCall : SexpCursor -> TwinCall
-readImportCall cur =
-  let modName = cursorAtom cur
-  CallsImport modName (cursorAtom cur)
 
 readSpan : SexpCursor -> DirScope
 readSpan cur =

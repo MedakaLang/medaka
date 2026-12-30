@@ -599,10 +599,7 @@ wRestore w snap =
 -- the per-module inference path (compiler/AGENTS.md's hot-helper rule).
 export
 wPushAll : Windowed a -> List a -> Unit
-wPushAll _ [] = ()
-wPushAll w (x :: rest) =
-  wPush w x
-  wPushAll w rest
+wPushAll w xs = each (x => wPush w x) xs
 
 -- #11 soundness (native obligation hole, ALWAYS-ON, independent of the dict-
 -- elaboration machinery): per top-level binding, the deferred impl obligations it

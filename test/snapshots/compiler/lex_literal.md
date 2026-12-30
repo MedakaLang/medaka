@@ -1,5 +1,5 @@
 # META
-source_lines=676
+source_lines=675
 stages=DESUGAR,MARK
 # SOURCE
 import frontend.parse_diagnostic.{ParseDiagnosticKind(..), UnicodeProblem(..)}
@@ -80,8 +80,7 @@ indentOfGo cs n i0 = go i0
       | otherwise = i
 
 minIndentGo : List String -> Int -> Int
-minIndentGo [] acc = acc
-minIndentGo (l :: rest) acc = minIndentGo rest (min acc (indentOf l))
+minIndentGo lines start = fold (acc l => min acc (indentOf l)) start lines
 
 normalizeMin : Int -> Int
 normalizeMin m = if m == indentSentinel then 0 else m
@@ -713,8 +712,7 @@ rawTripleGo src len open p0 = go p0
 (DTypeSig false "indentOfGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "indentOfGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "indentSentinel") (EIf (EBinOp "==" (EApp (EApp (EVar "at") (EVar "cs")) (EVar "i")) (ELit (LChar " "))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "minIndentGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "minIndentGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "minIndentGo" ((PCons (PVar "l") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "minIndentGo") (EVar "rest")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "indentOf") (EVar "l")))))
+(DFunDef false "minIndentGo" ((PVar "lines") (PVar "start")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "l")) (EApp (EApp (EVar "min") (EVar "acc")) (EApp (EVar "indentOf") (EVar "l"))))) (EVar "start")) (EVar "lines")))
 (DTypeSig false "normalizeMin" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "normalizeMin" ((PVar "m")) (EIf (EBinOp "==" (EVar "m") (EVar "indentSentinel")) (ELit (LInt 0)) (EVar "m")))
 (DTypeSig false "stripLines" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))
@@ -915,8 +913,7 @@ rawTripleGo src len open p0 = go p0
 (DTypeSig false "indentOfGo" (TyFun (TyApp (TyCon "Array") (TyCon "Char")) (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyCon "Int")))))
 (DFunDef false "indentOfGo" ((PVar "cs") (PVar "n") (PVar "i0")) (ELetGroup ((lgb "go" (clause ((PVar "i")) (EIf (EBinOp ">=" (EVar "i") (EVar "n")) (EVar "indentSentinel") (EIf (EBinOp "==" (EApp (EApp (EVar "at") (EVar "cs")) (EVar "i")) (ELit (LChar " "))) (EApp (EVar "go") (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EIf (EVar "otherwise") (EVar "i") (EApp (EVar "$fallthrough") (ELit LUnit)))))))) (EApp (EVar "go") (EVar "i0"))))
 (DTypeSig false "minIndentGo" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "minIndentGo" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "minIndentGo" ((PCons (PVar "l") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "minIndentGo") (EVar "rest")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "indentOf") (EVar "l")))))
+(DFunDef false "minIndentGo" ((PVar "lines") (PVar "start")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "l")) (EApp (EApp (EMethodRef "min") (EVar "acc")) (EApp (EVar "indentOf") (EVar "l"))))) (EVar "start")) (EVar "lines")))
 (DTypeSig false "normalizeMin" (TyFun (TyCon "Int") (TyCon "Int")))
 (DFunDef false "normalizeMin" ((PVar "m")) (EIf (EBinOp "==" (EVar "m") (EVar "indentSentinel")) (ELit (LInt 0)) (EVar "m")))
 (DTypeSig false "stripLines" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String")))))

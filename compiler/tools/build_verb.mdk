@@ -159,50 +159,51 @@ runBuildPlainCmd a =
   let perfT0 = now ()
   match parseBuildArgs a
     Err msg => dieMsg msg
-    Ok (input, outOpt, _) => match buildInputFault "build" input
-      Some why => dieMsg why
-      None =>
-        let target = buildTargetOrDie a input
-        perfArm perfT0
-        let root = installedRoot ()
-        let medaka = envOr "MEDAKA" "medaka"
-        let cc = buildCc ()
-        let inputAbs = input
-        let allowInternal = flag "--allow-internal" a
-        let keepIrCli = flag "--keep-ir" a
-        let stampBuild = flag "--stamp-build" a
-        let outPath = asArgument (match outOpt
-          Some o => o
-          None => defaultOutPath target input)
-        match readPreludeSources (root ++ "/stdlib")
-          Err msg => dieMsg msg
-          Ok prelude =>
-            nativeTreesReport target prelude
-            match (runBuild
-              target
-              BuildPaths {
-                bpRoot = root,
-                bpMedaka = medaka,
-                bpCc = cc,
-                bpInput = inputAbs,
-                bpOut = outPath,
-              }
-              { defaultBuildOptions |
-                boKeepIr = keepIrCli,
-                boStamp = stampBuild,
-                boConfine = not (flag "--no-confine" a),
-                boRegionFunctions = buildRegionFunctions dieMsg target a input,
-              }
-              (Some GateAsk {
-                askAllowInternal = allowInternal,
-                askDiagJson = False,
-              }))
-              Ok rep =>
-                let perfTEmit = now ()
-                emitPhase perfOn "emit" (perfTEmit - perfT0) input
-                emitTotal perfOn (perfTEmit - perfT0)
-                println (ppBuildReport rep)
-              Err rep => dieMsg (ppBuildReport rep)
+    Ok (BuildRequest { brInput = input, brOutput = outOpt }) =>
+      match buildInputFault "build" input
+        Some why => dieMsg why
+        None =>
+          let target = buildTargetOrDie a input
+          perfArm perfT0
+          let root = installedRoot ()
+          let medaka = envOr "MEDAKA" "medaka"
+          let cc = buildCc ()
+          let inputAbs = input
+          let allowInternal = flag "--allow-internal" a
+          let keepIrCli = flag "--keep-ir" a
+          let stampBuild = flag "--stamp-build" a
+          let outPath = asArgument (match outOpt
+            Some o => o
+            None => defaultOutPath target input)
+          match readPreludeSources (root ++ "/stdlib")
+            Err msg => dieMsg msg
+            Ok prelude =>
+              nativeTreesReport target prelude
+              match (runBuild
+                target
+                BuildPaths {
+                  bpRoot = root,
+                  bpMedaka = medaka,
+                  bpCc = cc,
+                  bpInput = inputAbs,
+                  bpOut = outPath,
+                }
+                { defaultBuildOptions |
+                  boKeepIr = keepIrCli,
+                  boStamp = stampBuild,
+                  boConfine = not (flag "--no-confine" a),
+                  boRegionFunctions = buildRegionFunctions dieMsg target a input,
+                }
+                (Some GateAsk {
+                  askAllowInternal = allowInternal,
+                  askDiagJson = False,
+                }))
+                Ok rep =>
+                  let perfTEmit = now ()
+                  emitPhase perfOn "emit" (perfTEmit - perfT0) input
+                  emitTotal perfOn (perfTEmit - perfT0)
+                  println (ppBuildReport rep)
+                Err rep => dieMsg (ppBuildReport rep)
 
 -- Why [input] cannot be the program the verb [verb] builds.
 export
@@ -231,15 +232,16 @@ runBuildJsonEntry a = match parseBuildArgs a
   Err msg =>
     println (cjBuildFailedJson "" msg)
     stageExit 1
-  Ok (input, outOpt, _) => match selectBuildProfile a input
-    Err msg =>
-      println (cjBuildFailedJson "" msg)
-      stageExit 1
-    Ok target =>
-      let root = installedRoot ()
-      let stdlibDir = root ++ "/stdlib"
-      let allowInternal = flag "--allow-internal" a
-      runBuildJsonCmd a allowInternal root stdlibDir input outOpt target
+  Ok (BuildRequest { brInput = input, brOutput = outOpt }) =>
+    match selectBuildProfile a input
+      Err msg =>
+        println (cjBuildFailedJson "" msg)
+        stageExit 1
+      Ok target =>
+        let root = installedRoot ()
+        let stdlibDir = root ++ "/stdlib"
+        let allowInternal = flag "--allow-internal" a
+        runBuildJsonCmd a allowInternal root stdlibDir input outOpt target
 
 -- `medaka build --help` / `-h`: a subcommand-local usage, since the global
 -- `usage()` (only matched when --help/-h is argv[0]) never sees this — dispatch
@@ -345,7 +347,7 @@ defaultOutPath TWasm input = chopExt (baseOf input) ++ ".wasm"
 -- `--json` are read separately by their own call sites and are simply not
 -- positionals any more, which is what the old "strip it here so it doesn't
 -- fall through to finishBuildArgs" arms existed to arrange (#1078).
-parseBuildArgs : Args -> Result String (String, Option String, BuildTarget)
+parseBuildArgs : Args -> Result String BuildRequest
 parseBuildArgs a = do
   target <- buildTargetOf (lastValue "--target" a)
   finishBuildArgs a.positionals (lastValue "-o" a) target
@@ -424,13 +426,24 @@ buildTargetOrDie a input = match selectBuildProfile a input
     dieMsg msg
     TNative
 
+-- The one file a build compiles, the `-o` it was given and the backend.
+data BuildRequest = BuildRequest {
+  brInput : String,
+  brOutput : Option String,
+  brTarget : BuildTarget,
+}
+
 finishBuildArgs : List String ->
   Option String ->
   BuildTarget ->
-  Result String (String, Option String, BuildTarget)
+  Result String BuildRequest
 finishBuildArgs [] _ _ =
   Err "usage: medaka build [--target <profile>] <file.mdk> [-o <out>]"
-finishBuildArgs [input] out target = Ok (typedFile input, out, target)
+finishBuildArgs [input] out target = Ok BuildRequest {
+  brInput = typedFile input,
+  brOutput = out,
+  brTarget = target,
+}
 finishBuildArgs _ _ _ = Err "error: medaka build takes exactly one input file"
 
 -- #1078: `medaka build --json`'s envelope for a build-STAGE failure — the

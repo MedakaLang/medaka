@@ -32,11 +32,10 @@ import backend.llvm_vm_bridge.{VmBridge, clauseReturnsCallback}
 import backend.package_plan.{
   PackageBinding, PackageBindingKind(..), PackageInstance
 }
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{noDeclLoc}
 import list.{sortOn, zip}
 import support.ordmap.{omLookup, omHasKey, omFromPairs, omEmpty}
-import support.util.{isNonEmptyL, isEmptyL, joinWith}
+import support.util.{isNonEmptyL, isEmptyL, joinWith, listLen}
 
 export
 packageInitSymbol : Int -> String
@@ -53,7 +52,7 @@ emitExportTable : Emit ->
 emitExportTable e libs rows instances plan bridges =
   if isEmptyL bridges && isNonEmptyL instances then emitVmBridgeDecls e
   let rowTy = "{ ptr, ptr, i32, ptr, i64, ptr, ptr, i32, i32, i32 }"
-  let count = lengthS rows + lengthS instances
+  let count = listLen rows + listLen instances
   let tableTy = "[\{intToString count} x \{rowTy}]"
   -- The loader searches the rows by module and name.
   let entries =
@@ -123,13 +122,13 @@ emitInstanceRow e rowTy row =
   setScope e scopeProgram
   let words = slotWords e row.key
   let raw = instanceSlotEntries e row.key
-  let ty = "[\{intToString (lengthS words)} x i64]"
+  let ty = "[\{intToString (listLen words)} x i64]"
   let sym = generatedName e LN.GenDictCell ""
   registerGlobal e False sym ty
   emitGlobal
     e
     "@\{symRef e sym} = internal constant \{ty} [\{joinWith ", " (map ("i64 " ++ _) words)}]"
-  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr \{raw}, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (lengthS words)} }"
+  "\{rowTy} { ptr \{emitCString e row.owner}, ptr \{emitCString e row.key}, i32 0, ptr \{raw}, i64 0, ptr null, ptr @\{symRef e sym}, i32 \{intToString row.supers}, i32 \{intToString row.requirements}, i32 \{intToString (listLen words)} }"
 
 instanceSlotEntries : Emit -> String -> String
 instanceSlotEntries e key = match omLookup key e.methodTables.instances
@@ -145,7 +144,7 @@ instanceSlotEntries e key = match omLookup key e.methodTables.instances
       "null"
     else
       let sym = generatedName e LN.GenDictCell ""
-      let ty = "[\{intToString (lengthS rows)} x ptr]"
+      let ty = "[\{intToString (listLen rows)} x ptr]"
       registerGlobal e False sym ty
       emitGlobal
         e

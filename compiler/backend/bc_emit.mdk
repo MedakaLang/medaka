@@ -1,6 +1,6 @@
 import backend.bc_emit_state.*
 import backend.bc_native_exports.{
-  partitionNativeBindings, reserveNativeReferences, NativeSelection(..)
+  partitionNativeBindings, reserveNativeReference, NativeSelection(..)
 }
 import backend.bc_emit_dicts.{
   Apply(..), Operands(..), emitConstrained, emitMethod, noOperands
@@ -1024,7 +1024,7 @@ emitObjectWith whole sites selectNatives importedKeys requirement moduleName (cp
             map
               (unit => reference state (BytecodeFunction unit.index))
               (orderedUnits state)
-          let _ = reserveNativeReferences state natives
+          let _ = each (reserveNativeReference state) natives
           let _ = reserveGlobalValues state facts
           identity <- match plan.identity
             Ok identity => Ok identity

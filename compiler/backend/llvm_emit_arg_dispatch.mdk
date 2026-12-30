@@ -13,9 +13,8 @@ import backend.llvm_emit_shapes.{nthStr}
 import backend.llvm_emit_state.{gapE, gapStr, Emit, ImplGroup}
 import backend.llvm_emit_text.{freshLocal, freshReg, emit}
 import backend.llvm_emit_types.{LTy(..)}
-import backend.trmc_analysis.{lengthS}
 import support.ordmap.{OrdMap, omInsert, omHasKey, omEmpty}
-import support.util.{reverseL, contains, isEmptyL}
+import support.util.{reverseL, contains, isEmptyL, listLen}
 
 -- ── arg-position (arg-tag) dispatch at a call site ─────────────────
 -- A method occurrence with no route (RNone), or a bare CVar naming an impl method,
@@ -104,7 +103,7 @@ emitArgTagDispatch : Emit ->
   List String ->
   (String, LTy)
 emitArgTagDispatch e method groups argOps colliding
-  | headPos (groupPositionsOf (headGroup groups)) >= lengthS argOps =
+  | headPos (groupPositionsOf (headGroup groups)) >= listLen argOps =
     gapE
       e
       ("arg-tag dispatch for method '"

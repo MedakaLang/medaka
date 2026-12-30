@@ -1,5 +1,5 @@
 # META
-source_lines=1183
+source_lines=1181
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/mcp_dispatch.mdk — the MCP tool `medaka_explain`: its input
@@ -7,6 +7,7 @@ stages=DESUGAR,MARK
 -- belongs to and what may be said of it is `tools/agent_explain.mdk`'s.
 import driver.diagnostics.{CheckDrive(..), Diag(..), diagIsError, eachPlace}
 import driver.diag_json.{cjFileEntry}
+import tools.mcp_summary.{intField}
 import driver.interface_files.{PreludeInputs(..)}
 import driver.check_json.{
   CheckFiles(..), CheckJson(..), checkJsonFileParts, sourceCheckFiles
@@ -125,9 +126,6 @@ atOf args = match (intField "col" args, fieldStr "symbol" args)
   _ =>
     Err
       "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"
-
-intField : String -> Json -> Option Int
-intField key args = andThen (get key args) asInt
 
 -- ── tokens ───────────────────────────────────────────────────────────────────
 
@@ -1189,6 +1187,7 @@ implJson sources facts =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "Diag" true) (mem "diagIsError" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "intField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "CheckJson" true) (mem "checkJsonFileParts" false) (mem "sourceCheckFiles" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ImplSource" true) (mem "Loc" true) (mem "bareDecl" false))))
@@ -1219,8 +1218,6 @@ implJson sources facts =
 (DData Private "At" () ((variant "ByColumn" (ConPos (TyCon "Int"))) (variant "BySymbol" (ConPos (TyCon "String"))) (variant "Nearest" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "atOf" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At"))))
 (DFunDef false "atOf" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "col")) (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EApp (EVar "Ok") (EApp (EVar "ByColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "token"))) ((GBool (EBinOp "/=" (EVar "token") (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EVar "BySymbol") (EVar "token")))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "Some" (PVar "token"))) () (EApp (EVar "Ok") (EApp (EApp (EVar "Nearest") (EVar "token")) (EVar "col")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"))))))
-(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EVar "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (EVar "asInt")))
 (DData Private "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkStart" (TyCon "Int")) (field "tkEnd" (TyCon "Int"))))) ())
 (DTypeSig false "tokensOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "tokensOf" ((PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "spans")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "start") (PVar "end"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkStart" (EVar "start")) (fa "tkEnd" (EVar "end")))))))))) (EVar "spans")))))
@@ -1424,6 +1421,7 @@ implJson sources facts =
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "CheckDrive" true) (mem "Diag" true) (mem "diagIsError" false) (mem "eachPlace" false))))
 (DUse false (UseGroup ("driver" "diag_json") ((mem "cjFileEntry" false))))
+(DUse false (UseGroup ("tools" "mcp_summary") ((mem "intField" false))))
 (DUse false (UseGroup ("driver" "interface_files") ((mem "PreludeInputs" true))))
 (DUse false (UseGroup ("driver" "check_json") ((mem "CheckFiles" true) (mem "CheckJson" true) (mem "checkJsonFileParts" false) (mem "sourceCheckFiles" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "ImplSource" true) (mem "Loc" true) (mem "bareDecl" false))))
@@ -1454,8 +1452,6 @@ implJson sources facts =
 (DData Private "At" () ((variant "ByColumn" (ConPos (TyCon "Int"))) (variant "BySymbol" (ConPos (TyCon "String"))) (variant "Nearest" (ConPos (TyCon "String") (TyCon "Int")))) ())
 (DTypeSig false "atOf" (TyFun (TyCon "Json") (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "At"))))
 (DFunDef false "atOf" ((PVar "args")) (EMatch (ETuple (EApp (EApp (EVar "intField") (ELit (LString "col"))) (EVar "args")) (EApp (EApp (EVar "fieldStr") (ELit (LString "symbol"))) (EVar "args"))) (arm (PTuple (PCon "Some" (PVar "col")) (POr (PCon "None") (PCon "Some" (PLit (LString ""))))) () (EApp (EVar "Ok") (EApp (EVar "ByColumn") (EVar "col")))) (arm (PTuple (PCon "None") (PCon "Some" (PVar "token"))) ((GBool (EBinOp "/=" (EVar "token") (ELit (LString ""))))) (EApp (EVar "Ok") (EApp (EVar "BySymbol") (EVar "token")))) (arm (PTuple (PCon "Some" (PVar "col")) (PCon "Some" (PVar "token"))) () (EApp (EVar "Ok") (EApp (EApp (EVar "Nearest") (EVar "token")) (EVar "col")))) (arm PWild () (EApp (EVar "Err") (ELit (LString "medaka_explain: provide exactly one of 'col' (integer) or 'symbol' (string)"))))))
-(DTypeSig false "intField" (TyFun (TyCon "String") (TyFun (TyCon "Json") (TyApp (TyCon "Option") (TyCon "Int")))))
-(DFunDef false "intField" ((PVar "key") (PVar "args")) (EApp (EApp (EMethodRef "andThen") (EApp (EApp (EVar "get") (EVar "key")) (EVar "args"))) (EVar "asInt")))
 (DData Private "Tok" () ((variant "Tok" (ConNamed (field "tkText" (TyCon "String")) (field "tkStart" (TyCon "Int")) (field "tkEnd" (TyCon "Int"))))) ())
 (DTypeSig false "tokensOf" (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "Tok"))))
 (DFunDef false "tokensOf" ((PVar "src")) (EBlock (DoLet false false (PTuple PWild (PVar "spans")) (EApp (EVar "tokenizeWithOffsetPairs") (EVar "src"))) (DoExpr (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "start") (PVar "end"))) (EBlock (DoLet false false (PVar "text") (EApp (EApp (EApp (EVar "stringSlice") (EVar "start")) (EVar "end")) (EVar "src"))) (DoExpr (EIf (EBinOp "==" (EApp (EVar "trim") (EVar "text")) (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (ERecordCreate "Tok" ((fa "tkText" (EVar "text")) (fa "tkStart" (EVar "start")) (fa "tkEnd" (EVar "end")))))))))) (EVar "spans")))))

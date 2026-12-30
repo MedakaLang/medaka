@@ -90,9 +90,9 @@ import types.tc_types.{
 -- The pool includes one row an accumulator over strictly earlier modules would not: the
 -- READER'S OWN module.  `declEnvVisibleTo` admits it, privately, because `entryOrd == cur`
 -- short-circuits the publicity conjunct.  That is the ruled predicate and it is
--- deliberately not special-cased away here.  Its reach is bounded: `ownedType`/`ownedCtor`
+-- deliberately not special-cased away here.  Its reach is bounded: `ocOwnedType`/`ocOwnedCtor`
 -- are scoped by `declOwnedBy mid` where `mid` comes from a `DUse` path, and no module
--- imports itself, so an own-module decl can only ever fill the `bareType` fallback — LAST
+-- imports itself, so an own-module decl can only ever fill the `ocBareType` fallback — LAST
 -- in a FIRST-wins walk, so it can only add a candidate where every earlier row supplied
 -- none, never displace one.
 -- The order of the result decides nothing: every table that reads it keys a
@@ -193,20 +193,40 @@ findOverlayDecl : String ->
   OrdMap (List OverlayHit) ->
   Option Decl
 findOverlayDecl mid n ctors cur idx =
-  match (overlayHits
-    mid
-    n
+  overlayChoice
     ctors
-    cur
-    (None, None, None)
-    (optionOr [] (omLookup n idx)))
-    (ownedType, ownedCtor, bareType) =>
-      if ctors then
-        orElseOpt (orElseOpt ownedType ownedCtor) bareType
-      else
-        ownedCtor
+    (overlayHits
+      mid
+      n
+      ctors
+      cur
+      noOverlayCandidates
+      (optionOr [] (omLookup n idx)))
 
--- The three first-wins candidates, in the precedence order `findOverlayDecl`
+-- The declaration a member names, among the candidates for it.
+export
+overlayChoice : Bool -> OverlayCandidates -> Option Decl
+overlayChoice ctors found =
+  if ctors then
+    orElseOpt (orElseOpt found.ocOwnedType found.ocOwnedCtor) found.ocBareType
+  else
+    found.ocOwnedCtor
+
+public export data OverlayCandidates = OverlayCandidates {
+  ocOwnedType : Option Decl,
+  ocOwnedCtor : Option Decl,
+  ocBareType : Option Decl,
+}
+
+export
+noOverlayCandidates : OverlayCandidates
+noOverlayCandidates = OverlayCandidates {
+  ocOwnedType = None,
+  ocOwnedCtor = None,
+  ocBareType = None,
+}
+
+-- The three first-wins candidates, in the precedence order `overlayChoice`
 -- applies:
 --
 --   ownedType — first decl DECLARED BY `mid` whose TYPE name is `n`   (the `(..)` rule)
@@ -217,16 +237,16 @@ findOverlayDecl mid n ctors cur idx =
 --
 -- Each is recorded independently, so a decl can fill two of them at once (a
 -- record's sole variant carries the type's own name).  The fold stops once the
--- candidate `findOverlayDecl` reads is filled: `ownedType` with `(..)`, `ownedCtor`
+-- candidate `findOverlayDecl` reads is filled: `ocOwnedType` with `(..)`, `ocOwnedCtor`
 -- without.  A hit counts only where `declEnvRowVisible` would show its decl to the
 -- reader at `cur`.
 overlayHits : String ->
   String ->
   Bool ->
   Int ->
-  (Option Decl, Option Decl, Option Decl) ->
+  OverlayCandidates ->
   List OverlayHit ->
-  (Option Decl, Option Decl, Option Decl)
+  OverlayCandidates
 overlayHits mid n ctors cur acc0 hits0 = go acc0 hits0
   where
     go acc [] = acc
@@ -248,15 +268,15 @@ overlayHitVisible cur h =
     || declEnvSiblingSees cur m
     || declEnvVisibleTo cur m.demOrd True && h.ohPublic
 
-overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
-overlayDecided ctors (ownedType, ownedCtor, _) =
-  if ctors then isSome ownedType else isSome ownedCtor
+overlayDecided : Bool -> OverlayCandidates -> Bool
+overlayDecided ctors found =
+  if ctors then isSome found.ocOwnedType else isSome found.ocOwnedCtor
 
 overlayScanOne : String ->
   String ->
-  (Option Decl, Option Decl, Option Decl) ->
+  OverlayCandidates ->
   Decl ->
-  (Option Decl, Option Decl, Option Decl)
+  OverlayCandidates
 overlayScanOne mid n acc decl0 = go decl0
   where
     go (DAttrib _ d) = go d
@@ -276,21 +296,29 @@ overlayNote : String ->
   String ->
   TyConOrigin ->
   Decl ->
-  (Option Decl, Option Decl, Option Decl) ->
-  (Option Decl, Option Decl, Option Decl)
-overlayNote mid n tn o d acc = match acc
-  (ownedType, ownedCtor, bareType) =>
-    let hitType = tn == n
-    let hitCtor = declCtorNamed n d
-    if hitType || hitCtor then
-      let owned = declOwnedBy mid tn o
-      (
-        if hitType && owned then orElseOpt ownedType (Some d) else ownedType,
-        if hitCtor && owned then orElseOpt ownedCtor (Some d) else ownedCtor,
-        if hitType then orElseOpt bareType (Some d) else bareType,
-      )
-    else
-      acc
+  OverlayCandidates ->
+  OverlayCandidates
+overlayNote mid n tn o d acc =
+  let hitType = tn == n
+  let hitCtor = declCtorNamed n d
+  if hitType || hitCtor then
+    let owned = declOwnedBy mid tn o
+    OverlayCandidates {
+      ocOwnedType =
+        if hitType && owned then
+          orElseOpt acc.ocOwnedType (Some d)
+        else
+          acc.ocOwnedType,
+      ocOwnedCtor =
+        if hitCtor && owned then
+          orElseOpt acc.ocOwnedCtor (Some d)
+        else
+          acc.ocOwnedCtor,
+      ocBareType =
+        if hitType then orElseOpt acc.ocBareType (Some d) else acc.ocBareType,
+    }
+  else
+    acc
 
 -- Does this decl's DECLARATION identity name module `mid`?  Both sides go through
 -- `mkIdent`, so an ABSENT identity matches NOTHING — not even another absence.  That

@@ -275,8 +275,7 @@ scopedFaults binders sc loc body acc =
   walk (insertBinders binders sc) loc body (sharedFaults binders loc acc)
 
 insertBinders : List (String, BinderId) -> Scope -> Scope
-insertBinders [] sc = sc
-insertBinders (nb :: rest) sc = insertBinders rest (bindIn nb sc)
+insertBinders binders scope = fold (acc nb => bindIn nb acc) scope binders
 
 -- One fault per binder that repeats an earlier binder's id.
 sharedFaults : List (String, BinderId) ->

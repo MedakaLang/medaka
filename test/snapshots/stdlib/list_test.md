@@ -1,5 +1,5 @@
 # META
-source_lines=678
+source_lines=674
 stages=DESUGAR,MARK
 # SOURCE
 -- Tests for `Down`, `unsnoc`, `isSortedBy`, `isSorted`, `sortBy`, `unique`,
@@ -109,11 +109,7 @@ modelInsert cmp x ys0 = go ys0
       _ => y :: go ys
 
 modelSort : (a -> a -> Ordering) -> List a -> List a
-modelSort cmp xs = modelFrom cmp [] xs
-
-modelFrom : (a -> a -> Ordering) -> List a -> List a -> List a
-modelFrom _ acc [] = acc
-modelFrom cmp acc (x :: rest) = modelFrom cmp (modelInsert cmp x acc) rest
+modelSort cmp xs = fold (acc x => modelInsert cmp x acc) [] xs
 
 -- `n` pseudo-random Ints in `[0, range)` from a linear congruential generator.
 randomInts : Int -> Int -> Int -> List Int
@@ -705,10 +701,7 @@ test "partition asks the predicate of the elements from first to last" =
 (DTypeSig false "modelInsert" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "modelInsert" ((PVar "cmp") (PVar "x") (PVar "ys0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (EVar "x"))) (clause ((PCons (PVar "y") (PVar "ys"))) (EMatch (EApp (EApp (EVar "cmp") (EVar "y")) (EVar "x")) (arm (PCon "Gt") () (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys")))) (arm PWild () (EBinOp "::" (EVar "y") (EApp (EVar "go") (EVar "ys")))))))) (EApp (EVar "go") (EVar "ys0"))))
 (DTypeSig false "modelSort" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "modelSort" ((PVar "cmp") (PVar "xs")) (EApp (EApp (EApp (EVar "modelFrom") (EVar "cmp")) (EListLit)) (EVar "xs")))
-(DTypeSig false "modelFrom" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "modelFrom" (PWild (PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "modelFrom" ((PVar "cmp") (PVar "acc") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "modelFrom") (EVar "cmp")) (EApp (EApp (EApp (EVar "modelInsert") (EVar "cmp")) (EVar "x")) (EVar "acc"))) (EVar "rest")))
+(DFunDef false "modelSort" ((PVar "cmp") (PVar "xs")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EApp (EVar "modelInsert") (EVar "cmp")) (EVar "x")) (EVar "acc")))) (EListLit)) (EVar "xs")))
 (DTypeSig false "randomInts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "randomInts" ((PVar "n") (PVar "seed") (PVar "range")) (ELetGroup ((lgb "go" (clause ((PVar "k") (PVar "s") (PVar "acc")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "acc") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "%" (EBinOp "+" (EBinOp "*" (EVar "s") (ELit (LInt 1103515245))) (ELit (LInt 12345))) (ELit (LInt 2147483648)))) (EBinOp "::" (EBinOp "%" (EBinOp "/" (EVar "s") (ELit (LInt 65536))) (EVar "range")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "seed")) (EListLit))))
 (DTypeSig false "sortLengths" (TyApp (TyCon "List") (TyCon "Int")))
@@ -834,10 +827,7 @@ test "partition asks the predicate of the elements from first to last" =
 (DTypeSig false "modelInsert" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyVar "a") (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
 (DFunDef false "modelInsert" ((PVar "cmp") (PVar "x") (PVar "ys0")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (EVar "x"))) (clause ((PCons (PVar "y") (PVar "ys"))) (EMatch (EApp (EApp (EVar "cmp") (EVar "y")) (EVar "x")) (arm (PCon "Gt") () (EBinOp "::" (EVar "x") (EBinOp "::" (EVar "y") (EVar "ys")))) (arm PWild () (EBinOp "::" (EVar "y") (EApp (EVar "go") (EVar "ys")))))))) (EApp (EVar "go") (EVar "ys0"))))
 (DTypeSig false "modelSort" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a")))))
-(DFunDef false "modelSort" ((PVar "cmp") (PVar "xs")) (EApp (EApp (EApp (EVar "modelFrom") (EVar "cmp")) (EListLit)) (EVar "xs")))
-(DTypeSig false "modelFrom" (TyFun (TyFun (TyVar "a") (TyFun (TyVar "a") (TyCon "Ordering"))) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyFun (TyApp (TyCon "List") (TyVar "a")) (TyApp (TyCon "List") (TyVar "a"))))))
-(DFunDef false "modelFrom" (PWild (PVar "acc") (PList)) (EVar "acc"))
-(DFunDef false "modelFrom" ((PVar "cmp") (PVar "acc") (PCons (PVar "x") (PVar "rest"))) (EApp (EApp (EApp (EVar "modelFrom") (EVar "cmp")) (EApp (EApp (EApp (EVar "modelInsert") (EVar "cmp")) (EVar "x")) (EVar "acc"))) (EVar "rest")))
+(DFunDef false "modelSort" ((PVar "cmp") (PVar "xs")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "x")) (EApp (EApp (EApp (EVar "modelInsert") (EVar "cmp")) (EVar "x")) (EVar "acc")))) (EListLit)) (EVar "xs")))
 (DTypeSig false "randomInts" (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "Int"))))))
 (DFunDef false "randomInts" ((PVar "n") (PVar "seed") (PVar "range")) (ELetGroup ((lgb "go" (clause ((PVar "k") (PVar "s") (PVar "acc")) (EIf (EBinOp "<=" (EVar "k") (ELit (LInt 0))) (EVar "acc") (EApp (EApp (EApp (EVar "go") (EBinOp "-" (EVar "k") (ELit (LInt 1)))) (EBinOp "%" (EBinOp "+" (EBinOp "*" (EVar "s") (ELit (LInt 1103515245))) (ELit (LInt 12345))) (ELit (LInt 2147483648)))) (EBinOp "::" (EBinOp "%" (EBinOp "/" (EVar "s") (ELit (LInt 65536))) (EVar "range")) (EVar "acc"))))))) (EApp (EApp (EApp (EVar "go") (EVar "n")) (EVar "seed")) (EListLit))))
 (DTypeSig false "sortLengths" (TyApp (TyCon "List") (TyCon "Int")))

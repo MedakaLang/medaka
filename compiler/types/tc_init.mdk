@@ -87,6 +87,7 @@ import types.tc_types.{
   ModuleBindings(..),
   ModuleCtx(..),
   ModuleSeed(..),
+  CeMethod(..),
 }
 
 -- What the graph is built from, projected from the module's check by `initInputsAt`.
@@ -651,10 +652,7 @@ dispatchClosureOf envs mid =
         addSteps
           (refKey (ceRowIface row))
           (map (s => ifaceIdentity s.superOrigin s.superHead) (ceRowSupers row)
-            ++ flatMap
-              (m => match m
-                (_, ty, _) => tyConstraintKeys ty [])
-              (ceRowMethods row))
+            ++ flatMap (m => tyConstraintKeys m.cmType []) (ceRowMethods row))
           acc)
       omEmpty
       (filterList (r => reachesOrd mid envs (ceRowOrd r)) envs.deIfaces.ceRows)

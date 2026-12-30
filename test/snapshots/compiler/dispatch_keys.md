@@ -1,5 +1,5 @@
 # META
-source_lines=167
+source_lines=163
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/types/dispatch_keys.mdk — the pure projections of a declaration list
@@ -62,7 +62,7 @@ countTyvars (TyVar _) = 1
 countTyvars (TyCon { tyConName = _ }) = 0
 countTyvars (TyApp a b) = countTyvars a + countTyvars b
 countTyvars (TyFun a b) = countTyvars a + countTyvars b
-countTyvars (TyTuple ts) = sumInts (map countTyvars ts)
+countTyvars (TyTuple ts) = sum (map countTyvars ts)
 countTyvars (TyEffect _ _ t) = countTyvars t
 countTyvars (TyConstrained _ t) = countTyvars t
 countTyvars (TyRow _ _ _) = 0
@@ -70,13 +70,9 @@ countTyvars (TyAuth _ _) = 0
 countTyvars (TyNamed _ t _) = countTyvars t
 countTyvars (TyQual t _ _) = countTyvars t
 
-sumInts : List Int -> Int
-sumInts [] = 0
-sumInts (x :: xs) = x + sumInts xs
-
 export
 tyvarsInArgs : List Ty -> Int
-tyvarsInArgs ts = sumInts (map countTyvars ts)
+tyvarsInArgs ts = sum (map countTyvars ts)
 
 -- ── dispatch positions ──────────────────────────────────────────────────────
 -- Arg positions of a method type that mention an interface type parameter.
@@ -192,18 +188,15 @@ ctorTypeEntries _ = []
 (DFunDef false "countTyvars" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "+" (EApp (EVar "countTyvars") (EVar "a")) (EApp (EVar "countTyvars") (EVar "b"))))
 (DFunDef false "countTyvars" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "+" (EApp (EVar "countTyvars") (EVar "a")) (EApp (EVar "countTyvars") (EVar "b"))))
-(DFunDef false "countTyvars" ((PCon "TyTuple" (PVar "ts"))) (EApp (EVar "sumInts") (EApp (EApp (EVar "map") (EVar "countTyvars")) (EVar "ts"))))
+(DFunDef false "countTyvars" ((PCon "TyTuple" (PVar "ts"))) (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "countTyvars")) (EVar "ts"))))
 (DFunDef false "countTyvars" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyRow" PWild PWild PWild)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyAuth" PWild PWild)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "countTyvars") (EVar "t")))
-(DTypeSig false "sumInts" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
-(DFunDef false "sumInts" ((PList)) (ELit (LInt 0)))
-(DFunDef false "sumInts" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "+" (EVar "x") (EApp (EVar "sumInts") (EVar "xs"))))
 (DTypeSig true "tyvarsInArgs" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Int")))
-(DFunDef false "tyvarsInArgs" ((PVar "ts")) (EApp (EVar "sumInts") (EApp (EApp (EVar "map") (EVar "countTyvars")) (EVar "ts"))))
+(DFunDef false "tyvarsInArgs" ((PVar "ts")) (EApp (EVar "sum") (EApp (EApp (EVar "map") (EVar "countTyvars")) (EVar "ts"))))
 (DTypeSig false "dispatchPositionsOf" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "dispatchPositionsOf" ((PVar "mty") (PVar "params")) (EApp (EApp (EApp (EVar "filterMentions") (ELit (LInt 0))) (EApp (EVar "argsOfTy") (EVar "mty"))) (EVar "params")))
 (DTypeSig false "argsOfTy" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))
@@ -268,18 +261,15 @@ ctorTypeEntries _ = []
 (DFunDef false "countTyvars" ((PRec "TyCon" ((rf "tyConName" PWild)) false)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyApp" (PVar "a") (PVar "b"))) (EBinOp "+" (EApp (EVar "countTyvars") (EVar "a")) (EApp (EVar "countTyvars") (EVar "b"))))
 (DFunDef false "countTyvars" ((PCon "TyFun" (PVar "a") (PVar "b"))) (EBinOp "+" (EApp (EVar "countTyvars") (EVar "a")) (EApp (EVar "countTyvars") (EVar "b"))))
-(DFunDef false "countTyvars" ((PCon "TyTuple" (PVar "ts"))) (EApp (EVar "sumInts") (EApp (EApp (EMethodRef "map") (EVar "countTyvars")) (EVar "ts"))))
+(DFunDef false "countTyvars" ((PCon "TyTuple" (PVar "ts"))) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "countTyvars")) (EVar "ts"))))
 (DFunDef false "countTyvars" ((PCon "TyEffect" PWild PWild (PVar "t"))) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyConstrained" PWild (PVar "t"))) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyRow" PWild PWild PWild)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyAuth" PWild PWild)) (ELit (LInt 0)))
 (DFunDef false "countTyvars" ((PCon "TyNamed" PWild (PVar "t") PWild)) (EApp (EVar "countTyvars") (EVar "t")))
 (DFunDef false "countTyvars" ((PCon "TyQual" (PVar "t") PWild PWild)) (EApp (EVar "countTyvars") (EVar "t")))
-(DTypeSig false "sumInts" (TyFun (TyApp (TyCon "List") (TyCon "Int")) (TyCon "Int")))
-(DFunDef false "sumInts" ((PList)) (ELit (LInt 0)))
-(DFunDef false "sumInts" ((PCons (PVar "x") (PVar "xs"))) (EBinOp "+" (EVar "x") (EApp (EVar "sumInts") (EVar "xs"))))
 (DTypeSig true "tyvarsInArgs" (TyFun (TyApp (TyCon "List") (TyCon "Ty")) (TyCon "Int")))
-(DFunDef false "tyvarsInArgs" ((PVar "ts")) (EApp (EVar "sumInts") (EApp (EApp (EMethodRef "map") (EVar "countTyvars")) (EVar "ts"))))
+(DFunDef false "tyvarsInArgs" ((PVar "ts")) (EApp (EDictApp "sum") (EApp (EApp (EMethodRef "map") (EVar "countTyvars")) (EVar "ts"))))
 (DTypeSig false "dispatchPositionsOf" (TyFun (TyCon "Ty") (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "Int")))))
 (DFunDef false "dispatchPositionsOf" ((PVar "mty") (PVar "params")) (EApp (EApp (EApp (EVar "filterMentions") (ELit (LInt 0))) (EApp (EVar "argsOfTy") (EVar "mty"))) (EVar "params")))
 (DTypeSig false "argsOfTy" (TyFun (TyCon "Ty") (TyApp (TyCon "List") (TyCon "Ty"))))

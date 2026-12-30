@@ -399,10 +399,7 @@ public export data ModuleExports = ModuleExports {
 -- would be quadratic per module on an `export import m.*` chain.
 export
 filterInSet : OrdMap Unit -> List String -> List String
-filterInSet _ [] = []
-filterInSet domain (n :: rest)
-  | omHasKey n domain = n :: filterInSet domain rest
-  | otherwise = filterInSet domain rest
+filterInSet domain names = filterList (n => omHasKey n domain) names
 
 -- #926: `known` is now a Map keyed by module id (was a `List ModuleExports`
 -- scanned linearly, O(N) per import → O(N^2) on a star import that resolves N
@@ -2040,9 +2037,8 @@ reexportOrigins : UsePath -> ModuleExports -> List String
 reexportOrigins path src = map fst (reexportBindings path src)
 
 ifaceMethodPairs : ModuleExports -> List String -> List (String, List String)
-ifaceMethodPairs _ [] = []
-ifaceMethodPairs src (i :: rest) =
-  (i, ifaceMethodsOf i src.expIfaceMethods) :: ifaceMethodPairs src rest
+ifaceMethodPairs src ifaces =
+  map (i => (i, ifaceMethodsOf i src.expIfaceMethods)) ifaces
 
 -- The surface a carried use-path reads, `None` for an unknown module.
 --

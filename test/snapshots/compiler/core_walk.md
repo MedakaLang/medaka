@@ -1,5 +1,5 @@
 # META
-source_lines=705
+source_lines=704
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/ir/core_walk.mdk — exhaustive traversal of Core IR: a bottom-up
@@ -324,8 +324,7 @@ fieldExpr (CField _ _ e) = e
 -- The scope extended with every name the patterns bind.
 export
 bindPats : List Pat -> OrdMap Unit -> OrdMap Unit
-bindPats [] scope = scope
-bindPats (p :: rest) scope = bindPats rest (bindPat p scope)
+bindPats pats scope = fold (acc p => bindPat p acc) scope pats
 
 -- The scope extended with every name [p] binds.  A variable and a wildcard,
 -- which most patterns of a Core program are, build no list of names.
@@ -850,8 +849,7 @@ spineOf e = (e, [])
 (DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "bindPats" ((PList) (PVar "scope")) (EVar "scope"))
-(DFunDef false "bindPats" ((PCons (PVar "p") (PVar "rest")) (PVar "scope")) (EApp (EApp (EVar "bindPats") (EVar "rest")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "scope"))))
+(DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "acc")))) (EVar "scope")) (EVar "pats")))
 (DTypeSig true "bindPat" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "bindPat" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "scope")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope")))
 (DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))
@@ -1158,8 +1156,7 @@ spineOf e = (e, [])
 (DTypeSig true "fieldExpr" (TyFun (TyCon "CField") (TyCon "CExpr")))
 (DFunDef false "fieldExpr" ((PCon "CField" PWild PWild (PVar "e"))) (EVar "e"))
 (DTypeSig true "bindPats" (TyFun (TyApp (TyCon "List") (TyCon "Pat")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
-(DFunDef false "bindPats" ((PList) (PVar "scope")) (EVar "scope"))
-(DFunDef false "bindPats" ((PCons (PVar "p") (PVar "rest")) (PVar "scope")) (EApp (EApp (EVar "bindPats") (EVar "rest")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "scope"))))
+(DFunDef false "bindPats" ((PVar "pats") (PVar "scope")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "acc") (PVar "p")) (EApp (EApp (EVar "bindPat") (EVar "p")) (EVar "acc")))) (EVar "scope")) (EVar "pats")))
 (DTypeSig true "bindPat" (TyFun (TyCon "Pat") (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "OrdMap") (TyCon "Unit")))))
 (DFunDef false "bindPat" ((PCon "PVar" (PVar "x") PWild PWild) (PVar "scope")) (EApp (EApp (EApp (EVar "omInsert") (EVar "x")) (ELit LUnit)) (EVar "scope")))
 (DFunDef false "bindPat" ((PCon "PWild") (PVar "scope")) (EVar "scope"))

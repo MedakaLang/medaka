@@ -1,5 +1,5 @@
 # META
-source_lines=1488
+source_lines=1484
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/lint_shared.mdk — helpers used by more than one lint module:
@@ -60,10 +60,6 @@ ruleNameStdlibReimpl = "rule-stdlib-reimpl"
 export
 ruleNameDuplicateBody : String
 ruleNameDuplicateBody = "rule-duplicate-body"
-
-export
-ruleNameRenamedTwin : String
-ruleNameRenamedTwin = "rule-renamed-twin"
 
 export
 ruleNameListRecursion : String
@@ -1520,8 +1516,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameStdlibReimpl" () (ELit (LString "rule-stdlib-reimpl")))
 (DTypeSig true "ruleNameDuplicateBody" (TyCon "String"))
 (DFunDef false "ruleNameDuplicateBody" () (ELit (LString "rule-duplicate-body")))
-(DTypeSig true "ruleNameRenamedTwin" (TyCon "String"))
-(DFunDef false "ruleNameRenamedTwin" () (ELit (LString "rule-renamed-twin")))
 (DTypeSig true "ruleNameListRecursion" (TyCon "String"))
 (DFunDef false "ruleNameListRecursion" () (ELit (LString "rule-list-recursion")))
 (DTypeSig true "ruleNameTupleResult" (TyCon "String"))
@@ -2002,8 +1996,6 @@ isCodeText l = not (trim l == "" || startsWith "--" (trim l))
 (DFunDef false "ruleNameStdlibReimpl" () (ELit (LString "rule-stdlib-reimpl")))
 (DTypeSig true "ruleNameDuplicateBody" (TyCon "String"))
 (DFunDef false "ruleNameDuplicateBody" () (ELit (LString "rule-duplicate-body")))
-(DTypeSig true "ruleNameRenamedTwin" (TyCon "String"))
-(DFunDef false "ruleNameRenamedTwin" () (ELit (LString "rule-renamed-twin")))
 (DTypeSig true "ruleNameListRecursion" (TyCon "String"))
 (DFunDef false "ruleNameListRecursion" () (ELit (LString "rule-list-recursion")))
 (DTypeSig true "ruleNameTupleResult" (TyCon "String"))

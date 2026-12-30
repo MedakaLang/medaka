@@ -1,5 +1,5 @@
 # META
-source_lines=637
+source_lines=635
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_scheme: type schemes at both ends: the quantification of a type at a binding boundary
@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
 -- Placement: declarations are placed by R1-R6 of the Phase 4 module table,
 -- compiler/ARCHITECTURE-PLAYBOOK.md section 6.
 
-import list.{head}
+import list.{head, findMap}
 import map as IdMap
 import map.{Map}
 import support.ordmap.{omHasKey, omLookup}
@@ -535,10 +535,10 @@ qualSchemeOblsFor mctx name =
 -- (`voArgs = []` ⇒ the historical ids-only path), so a slot past the args prefix — a
 -- module with no args row — is byte-identically unchanged.
 vecOblsOfSlotVecs : List (CSlot, List Mono) -> List VecObl
-vecOblsOfSlotVecs [] = []
-vecOblsOfSlotVecs ((s, v) :: rest)
-  | s.csIface.irName == "" = vecOblsOfSlotVecs rest
-  | otherwise = xmodVecObl s v :: vecOblsOfSlotVecs rest
+vecOblsOfSlotVecs slotVecs =
+  filterMap
+    ((s, v) => if s.csIface.irName == "" then None else Some (xmodVecObl s v))
+    slotVecs
 
 -- ONE cross-module slot's obligation.  The admission rule is `declaredOblMixed`'S,
 -- Deliberately and argument-FOR-ARGUMENT — this is the same fact for an IMPORTED callee
@@ -635,13 +635,11 @@ lookupSchemeObls x id table0 = go table0
 lookupSchemeOblsByName : String ->
   List ((String, Int), List VecObl) ->
   Option (List VecObl)
-lookupSchemeOblsByName _ [] = None
-lookupSchemeOblsByName x (((n2, _), v) :: rest)
-  | n2 == x = Some v
-  | otherwise = lookupSchemeOblsByName x rest
+lookupSchemeOblsByName x rows =
+  findMap (((n2, _), v) => if n2 == x then Some v else None) rows
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "head" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "findMap" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -734,8 +732,7 @@ lookupSchemeOblsByName x (((n2, _), v) :: rest)
 (DTypeSig false "qualSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "qualSchemeOblsFor" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "importedSchemeOblsRef") "value")))
 (DTypeSig false "vecOblsOfSlotVecs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "CSlot") (TyApp (TyCon "List") (TyCon "Mono")))) (TyApp (TyCon "List") (TyCon "VecObl"))))
-(DFunDef false "vecOblsOfSlotVecs" ((PList)) (EListLit))
-(DFunDef false "vecOblsOfSlotVecs" ((PCons (PTuple (PVar "s") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "vecOblsOfSlotVecs" ((PVar "slotVecs")) (EApp (EApp (EVar "filterMap") (ELam ((PTuple (PVar "s") (PVar "v"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")))))) (EVar "slotVecs")))
 (DTypeSig false "xmodVecObl" (TyFun (TyCon "CSlot") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "VecObl"))))
 (DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "csId") (ELit (LInt 0))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit)) (fa "voArgs" (EVar "v")))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EVar "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "recordSchemeCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "MethodInstantiationSubst") (TyCon "Unit"))))))
@@ -746,11 +743,10 @@ lookupSchemeOblsByName x (((n2, _), v) :: rest)
 (DFunDef false "lookupSchemeObls" ((PVar "x") (PLit (LInt 0)) (PVar "table")) (EApp (EApp (EVar "lookupSchemeOblsByName") (EVar "x")) (EVar "table")))
 (DFunDef false "lookupSchemeObls" ((PVar "x") (PVar "id") (PVar "table0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PTuple (PVar "n2") (PVar "i2")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "i2") (EVar "id")) (EBinOp "==" (EVar "n2") (EVar "x"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "table0"))))
 (DTypeSig false "lookupSchemeOblsByName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
-(DFunDef false "lookupSchemeOblsByName" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupSchemeOblsByName" ((PVar "x") (PCons (PTuple (PTuple (PVar "n2") PWild) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n2") (EVar "x")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupSchemeOblsByName") (EVar "x")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupSchemeOblsByName" ((PVar "x") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PTuple (PVar "n2") PWild) (PVar "v"))) (EIf (EBinOp "==" (EVar "n2") (EVar "x")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("list") ((mem "head" false))))
+(DUse false (UseGroup ("list") ((mem "head" false) (mem "findMap" false))))
 (DUse false (UseAlias ("map") "IdMap"))
 (DUse false (UseGroup ("map") ((mem "Map" false))))
 (DUse false (UseAlias ("map") "Map"))
@@ -843,8 +839,7 @@ lookupSchemeOblsByName x (((n2, _), v) :: rest)
 (DTypeSig false "qualSchemeOblsFor" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "String") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
 (DFunDef false "qualSchemeOblsFor" ((PVar "mctx") (PVar "name")) (EApp (EApp (EVar "omLookup") (EVar "name")) (EFieldAccess (EFieldAccess (EFieldAccess (EVar "mctx") "mcCells") "importedSchemeOblsRef") "value")))
 (DTypeSig false "vecOblsOfSlotVecs" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "CSlot") (TyApp (TyCon "List") (TyCon "Mono")))) (TyApp (TyCon "List") (TyCon "VecObl"))))
-(DFunDef false "vecOblsOfSlotVecs" ((PList)) (EListLit))
-(DFunDef false "vecOblsOfSlotVecs" ((PCons (PTuple (PVar "s") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")) (EApp (EVar "vecOblsOfSlotVecs") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "vecOblsOfSlotVecs" ((PVar "slotVecs")) (EApp (EApp (EMethodRef "filterMap") (ELam ((PTuple (PVar "s") (PVar "v"))) (EIf (EBinOp "==" (EFieldAccess (EFieldAccess (EVar "s") "csIface") "irName") (ELit (LString ""))) (EVar "None") (EApp (EVar "Some") (EApp (EApp (EVar "xmodVecObl") (EVar "s")) (EVar "v")))))) (EVar "slotVecs")))
 (DTypeSig false "xmodVecObl" (TyFun (TyCon "CSlot") (TyFun (TyApp (TyCon "List") (TyCon "Mono")) (TyCon "VecObl"))))
 (DFunDef false "xmodVecObl" ((PVar "s") (PVar "v")) (EIf (EBinOp "==" (EFieldAccess (EVar "s") "csId") (ELit (LInt 0))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit)) (fa "voArgs" (EVar "v")))) (EIf (EBinOp "||" (EApp (EVar "isEmptyL") (EVar "v")) (EApp (EVar "isEmptyL") (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v")))) (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EListLit (EFieldAccess (EVar "s") "csId"))) (fa "voArgs" (EListLit)))) (EIf (EVar "otherwise") (ERecordCreate "VecObl" ((fa "voIface" (EFieldAccess (EVar "s") "csIface")) (fa "voIds" (EApp (EApp (EDictApp "flatMap") (EVar "xmodOblArgId")) (EVar "v"))) (fa "voArgs" (EVar "v")))) (EApp (EVar "$fallthrough") (ELit LUnit))))))
 (DTypeSig true "recordSchemeCallObligations" (TyFun (TyCon "ModuleCtx") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "VecObl")) (TyFun (TyCon "MethodInstantiationSubst") (TyCon "Unit"))))))
@@ -855,5 +850,4 @@ lookupSchemeOblsByName x (((n2, _), v) :: rest)
 (DFunDef false "lookupSchemeObls" ((PVar "x") (PLit (LInt 0)) (PVar "table")) (EApp (EApp (EVar "lookupSchemeOblsByName") (EVar "x")) (EVar "table")))
 (DFunDef false "lookupSchemeObls" ((PVar "x") (PVar "id") (PVar "table0")) (ELetGroup ((lgb "go" (clause ((PList)) (EVar "None")) (clause ((PCons (PTuple (PTuple (PVar "n2") (PVar "i2")) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "&&" (EBinOp "==" (EVar "i2") (EVar "id")) (EBinOp "==" (EVar "n2") (EVar "x"))) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EVar "go") (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EApp (EVar "go") (EVar "table0"))))
 (DTypeSig false "lookupSchemeOblsByName" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyTuple (TyCon "String") (TyCon "Int")) (TyApp (TyCon "List") (TyCon "VecObl")))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "VecObl"))))))
-(DFunDef false "lookupSchemeOblsByName" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupSchemeOblsByName" ((PVar "x") (PCons (PTuple (PTuple (PVar "n2") PWild) (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "n2") (EVar "x")) (EApp (EVar "Some") (EVar "v")) (EIf (EVar "otherwise") (EApp (EApp (EVar "lookupSchemeOblsByName") (EVar "x")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "lookupSchemeOblsByName" ((PVar "x") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PTuple (PVar "n2") PWild) (PVar "v"))) (EIf (EBinOp "==" (EVar "n2") (EVar "x")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))

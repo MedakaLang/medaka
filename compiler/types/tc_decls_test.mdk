@@ -80,7 +80,12 @@ import frontend.ast.{
   TyConOrigin(..),
 }
 import frontend.name_scope_test.{declRef, refsOf}
-import types.tc_types.{DeclEnvSeedAcc(..), DriveInputs, GraphCtx, Kind(..)}
+import types.tc_types.{
+  DeclEnvSeedAcc(..),
+  DriveInputs,
+  GraphCtx,
+  Kind(..),
+}
 import frontend.ast.{
   Field(..), Ident(..), TabKey(..), Variant(..), noBinderId, noDeclLoc,
   tyConBuiltin
@@ -1406,9 +1411,7 @@ deRecordOrderEnv gctx = buildDataEnv [
 ]
 
 deRecordIdentTyNames : List (Ident, String, List Field) -> List String
-deRecordIdentTyNames [] = []
-deRecordIdentTyNames ((_, tyName, _) :: rest) =
-  tyName :: deRecordIdentTyNames rest
+deRecordIdentTyNames rows = map ((_, tyName, _) => tyName) rows
 
 -- ── the definer table across re-export hops ───────────────────────────────
 

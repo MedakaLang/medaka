@@ -1,5 +1,5 @@
 # META
-source_lines=542
+source_lines=531
 stages=DESUGAR,MARK
 # SOURCE
 -- compiler/tools/test_props.mdk — the property phase: planning a file's
@@ -10,7 +10,7 @@ stages=DESUGAR,MARK
 -- which plans with the functions here.
 
 import frontend.ast.{Decl(..), Loc(..), PropParam(..), Ty}
-import list.{findMap, zipWith}
+import list.{findMap, reverse, zipWith}
 import tools.target_parse.{TestTarget}
 import types.publish.{TcDiag(..), eachReport, tcLoc}
 import tools.doctest.{Engine(..), engineName}
@@ -178,12 +178,8 @@ preparedPlans rows = preparedPlansGo rows []
 preparedPlansGo : List PreparedPropRequest -> List GenPlan -> List GenPlan
 preparedPlansGo [] acc = reverseL acc
 preparedPlansGo ((PreparedRun _ _ plans) :: rest) acc =
-  preparedPlansGo rest (prependPlans plans acc)
+  preparedPlansGo rest (reverse plans ++ acc)
 preparedPlansGo (_ :: rest) acc = preparedPlansGo rest acc
-
-prependPlans : List GenPlan -> List GenPlan -> List GenPlan
-prependPlans [] acc = acc
-prependPlans (plan :: rest) acc = prependPlans rest (plan :: acc)
 
 -- Elaborates the program of [trees] with the bridges [plans] need, dropping the
 -- plans of each bridge the typechecker rejects until the rest elaborate.  The
@@ -237,10 +233,8 @@ helperDiagIndex (diag :: rest) =
   omInsert (tcDiagGoalKey diag) () (helperDiagIndex rest)
 
 helperDiagDelta : OrdMap Unit -> List (String, TcDiag) -> List (String, TcDiag)
-helperDiagDelta _ [] = []
-helperDiagDelta baseline (diag :: rest)
-  | omHasKey (tcDiagGoalKey diag) baseline = helperDiagDelta baseline rest
-  | otherwise = diag :: helperDiagDelta baseline rest
+helperDiagDelta baseline diags =
+  filter (diag => not (omHasKey (tcDiagGoalKey diag) baseline)) diags
 
 helperFileIndex : List PropHelper -> Int -> OrdMap String -> OrdMap String
 helperFileIndex [] _ acc = acc
@@ -529,16 +523,11 @@ propResultForEngine engine (PropResult _ name status kind detail seed cases) =
 planModules : ProgramTrees -> List PlanModule
 planModules trees =
   PlanModule "core" trees.written.core trees.core
-    :: planModulesGo trees.written.modules trees.modules
-
-planModulesGo : List (String, List Decl) ->
-  List (String, List Decl) ->
-  List PlanModule
-planModulesGo [] [] = []
-planModulesGo ((_rawId, rawDecls) :: rawRest) ((runtimeId, runtimeDecls) :: runtimeRest) =
-  PlanModule runtimeId rawDecls runtimeDecls
-    :: planModulesGo rawRest runtimeRest
-planModulesGo _ _ = []
+    :: zipWith
+      ((_, rawDecls) (runtimeId, runtimeDecls) =>
+        PlanModule runtimeId rawDecls runtimeDecls)
+      trees.written.modules
+      trees.modules
 
 rootPlanModuleId : List (String, List Decl) -> String -> String
 rootPlanModuleId [] fallback = fallback
@@ -547,7 +536,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false) (mem "tcLoc" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
@@ -589,19 +578,15 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "preparedPlans" ((PVar "rows")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rows")) (EListLit)))
 (DTypeSig false "preparedPlansGo" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
 (DFunDef false "preparedPlansGo" ((PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
-(DFunDef false "preparedPlansGo" ((PCons (PCon "PreparedRun" PWild PWild (PVar "plans")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EApp (EApp (EVar "prependPlans") (EVar "plans")) (EVar "acc"))))
+(DFunDef false "preparedPlansGo" ((PCons (PCon "PreparedRun" PWild PWild (PVar "plans")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EBinOp "++" (EApp (EVar "reverse") (EVar "plans")) (EVar "acc"))))
 (DFunDef false "preparedPlansGo" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EVar "acc")))
-(DTypeSig false "prependPlans" (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
-(DFunDef false "prependPlans" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependPlans" ((PCons (PVar "plan") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependPlans") (EVar "rest")) (EBinOp "::" (EVar "plan") (EVar "acc"))))
 (DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect ("IO") None (TyCon "HelperValidation"))))))
 (DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "trees") (PVar "plans0")) (ELetGroup ((lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "known") (PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "bridged") (PVar "diags")) (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "bridged") (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EVar "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "bridged")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "known")) (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EApp (EVar "go") (EApp (EVar "helperDiagIndex") (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "own") (ELit LUnit)))) (EVar "plans0")) (EVar "omEmpty"))))
 (DTypeSig false "helperDiagIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "helperDiagIndex" ((PList)) (EVar "omEmpty"))
 (DFunDef false "helperDiagIndex" ((PCons (PVar "diag") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (ELit LUnit)) (EApp (EVar "helperDiagIndex") (EVar "rest"))))
 (DTypeSig false "helperDiagDelta" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
-(DFunDef false "helperDiagDelta" (PWild (PList)) (EListLit))
-(DFunDef false "helperDiagDelta" ((PVar "baseline") (PCons (PVar "diag") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (EVar "baseline")) (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "diag") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "helperDiagDelta" ((PVar "baseline") (PVar "diags")) (EApp (EApp (EVar "filter") (ELam ((PVar "diag")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (EVar "baseline"))))) (EVar "diags")))
 (DTypeSig false "helperFileIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
@@ -665,11 +650,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "propResultForEngine" (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "PropResult"))))
 (DFunDef false "propResultForEngine" ((PVar "engine") (PCon "PropResult" PWild (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EVar "detail")) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "planModules" (TyFun (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyCon "PlanModule"))))
-(DFunDef false "planModules" ((PVar "trees")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "core")) (EFieldAccess (EVar "trees") "core")) (EApp (EApp (EVar "planModulesGo") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "trees") "modules"))))
-(DTypeSig false "planModulesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))
-(DFunDef false "planModulesGo" ((PList) (PList)) (EListLit))
-(DFunDef false "planModulesGo" ((PCons (PTuple (PVar "_rawId") (PVar "rawDecls")) (PVar "rawRest")) (PCons (PTuple (PVar "runtimeId") (PVar "runtimeDecls")) (PVar "runtimeRest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (EVar "runtimeId")) (EVar "rawDecls")) (EVar "runtimeDecls")) (EApp (EApp (EVar "planModulesGo") (EVar "rawRest")) (EVar "runtimeRest"))))
-(DFunDef false "planModulesGo" (PWild PWild) (EListLit))
+(DFunDef false "planModules" ((PVar "trees")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "core")) (EFieldAccess (EVar "trees") "core")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PTuple PWild (PVar "rawDecls")) (PTuple (PVar "runtimeId") (PVar "runtimeDecls"))) (EApp (EApp (EApp (EVar "PlanModule") (EVar "runtimeId")) (EVar "rawDecls")) (EVar "runtimeDecls")))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "trees") "modules"))))
 (DTypeSig false "rootPlanModuleId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rootPlanModuleId" ((PList) (PVar "fallback")) (EVar "fallback"))
 (DFunDef false "rootPlanModuleId" ((PList (PTuple (PVar "moduleId") PWild)) PWild) (EVar "moduleId"))
@@ -677,7 +658,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 # MARK
 (DUse false (UseAlias ("core") "$core"))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Decl" true) (mem "Loc" true) (mem "PropParam" true) (mem "Ty" false))))
-(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "zipWith" false))))
+(DUse false (UseGroup ("list") ((mem "findMap" false) (mem "reverse" false) (mem "zipWith" false))))
 (DUse false (UseGroup ("tools" "target_parse") ((mem "TestTarget" false))))
 (DUse false (UseGroup ("types" "publish") ((mem "TcDiag" true) (mem "eachReport" false) (mem "tcLoc" false))))
 (DUse false (UseGroup ("tools" "doctest") ((mem "Engine" true) (mem "engineName" false))))
@@ -719,19 +700,15 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DFunDef false "preparedPlans" ((PVar "rows")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rows")) (EListLit)))
 (DTypeSig false "preparedPlansGo" (TyFun (TyApp (TyCon "List") (TyCon "PreparedPropRequest")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
 (DFunDef false "preparedPlansGo" ((PList) (PVar "acc")) (EApp (EVar "reverseL") (EVar "acc")))
-(DFunDef false "preparedPlansGo" ((PCons (PCon "PreparedRun" PWild PWild (PVar "plans")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EApp (EApp (EVar "prependPlans") (EVar "plans")) (EVar "acc"))))
+(DFunDef false "preparedPlansGo" ((PCons (PCon "PreparedRun" PWild PWild (PVar "plans")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EBinOp "++" (EApp (EVar "reverse") (EVar "plans")) (EVar "acc"))))
 (DFunDef false "preparedPlansGo" ((PCons PWild (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "preparedPlansGo") (EVar "rest")) (EVar "acc")))
-(DTypeSig false "prependPlans" (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyApp (TyCon "List") (TyCon "GenPlan")))))
-(DFunDef false "prependPlans" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "prependPlans" ((PCons (PVar "plan") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "prependPlans") (EVar "rest")) (EBinOp "::" (EVar "plan") (EVar "acc"))))
 (DTypeSig true "validateHelperPlans" (TyFun (TyCon "PlanEnv") (TyFun (TyCon "ProgramTrees") (TyFun (TyApp (TyCon "List") (TyCon "GenPlan")) (TyEffect ("IO") None (TyCon "HelperValidation"))))))
 (DFunDef false "validateHelperPlans" ((PVar "planEnv") (PVar "trees") (PVar "plans0")) (ELetGroup ((lgb "withoutHelpers" (clause ((PVar "rejected") (PVar "fault")) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "trees")) (fa "helpers" (EListLit)) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "fault")))))) (lgb "go" (clause ((PVar "known") (PVar "plans") (PVar "rejected")) (EBlock (DoLet false false (PCon "PropHelpers" (PVar "helpers") (PVar "decls")) (EApp (EApp (EVar "propHelpersForPlans") (EVar "planEnv")) (EVar "plans"))) (DoExpr (EMatch (EVar "helpers") (arm (PList) () (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EVar "None"))) (arm PWild () (EBlock (DoLet false false (PTuple (PVar "bridged") (PVar "diags")) (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "bridged") (EVar "decls"))) (DoLet false false (PVar "delta") (EApp (EApp (EVar "helperDiagDelta") (EVar "known")) (EVar "diags"))) (DoLet false false (PVar "helperFiles") (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "helpers")) (ELit (LInt 0))) (EVar "omEmpty"))) (DoLet false false (PTuple (PVar "bad") (PVar "unexpected")) (EApp (EApp (EApp (EApp (EVar "helperDiagFailures") (EVar "helperFiles")) (EVar "delta")) (EVar "omEmpty")) (EVar "False"))) (DoExpr (EIf (EApp (EMethodRef "isEmpty") (EApp (EVar "omKeys") (EVar "bad"))) (EIf (EVar "unexpected") (EApp (EApp (EVar "withoutHelpers") (EVar "rejected")) (EApp (EVar "Some") (ELit (LString "property helper elaboration produced an unattributed diagnostic")))) (ERecordCreate "HelperValidation" ((fa "trees" (EVar "bridged")) (fa "helpers" (EVar "helpers")) (fa "rejected" (EVar "rejected")) (fa "fault" (EVar "None"))))) (EBlock (DoLet false false (PVar "merged") (EApp (EApp (EVar "mergeHelperFailures") (EVar "rejected")) (EVar "bad"))) (DoExpr (EApp (EApp (EApp (EVar "go") (EVar "known")) (EApp (EApp (EApp (EVar "filterHelperPlans") (EVar "planEnv")) (EVar "merged")) (EVar "plans"))) (EVar "merged")))))))))))))) (EApp (EApp (EApp (EVar "go") (EApp (EVar "helperDiagIndex") (EApp (EFieldAccess (EFieldAccess (EVar "trees") "helperDrive") "own") (ELit LUnit)))) (EVar "plans0")) (EVar "omEmpty"))))
 (DTypeSig false "helperDiagIndex" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "OrdMap") (TyCon "Unit"))))
 (DFunDef false "helperDiagIndex" ((PList)) (EVar "omEmpty"))
 (DFunDef false "helperDiagIndex" ((PCons (PVar "diag") (PVar "rest"))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (ELit LUnit)) (EApp (EVar "helperDiagIndex") (EVar "rest"))))
 (DTypeSig false "helperDiagDelta" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "TcDiag"))))))
-(DFunDef false "helperDiagDelta" (PWild (PList)) (EListLit))
-(DFunDef false "helperDiagDelta" ((PVar "baseline") (PCons (PVar "diag") (PVar "rest"))) (EIf (EApp (EApp (EVar "omHasKey") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (EVar "baseline")) (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (EVar "diag") (EApp (EApp (EVar "helperDiagDelta") (EVar "baseline")) (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit)))))
+(DFunDef false "helperDiagDelta" ((PVar "baseline") (PVar "diags")) (EApp (EApp (EMethodRef "filter") (ELam ((PVar "diag")) (EApp (EVar "not") (EApp (EApp (EVar "omHasKey") (EApp (EVar "tcDiagGoalKey") (EVar "diag"))) (EVar "baseline"))))) (EVar "diags")))
 (DTypeSig false "helperFileIndex" (TyFun (TyApp (TyCon "List") (TyCon "PropHelper")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "String")) (TyApp (TyCon "OrdMap") (TyCon "String"))))))
 (DFunDef false "helperFileIndex" ((PList) PWild (PVar "acc")) (EVar "acc"))
 (DFunDef false "helperFileIndex" ((PCons (PCon "PropHelper" (PVar "word") PWild PWild) (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "helperFileIndex") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EBinOp "++" (EBinOp "++" (ELit (LString "<property-helper:")) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EVar "i")))) (ELit (LString ">")))) (EVar "word")) (EVar "acc"))))
@@ -795,11 +772,7 @@ rootPlanModuleId (_ :: rest) fallback = rootPlanModuleId rest fallback
 (DTypeSig false "propResultForEngine" (TyFun (TyCon "String") (TyFun (TyCon "PropResult") (TyCon "PropResult"))))
 (DFunDef false "propResultForEngine" ((PVar "engine") (PCon "PropResult" PWild (PVar "name") (PVar "status") (PVar "kind") (PVar "detail") (PVar "seed") (PVar "cases"))) (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "PropResult") (EVar "engine")) (EVar "name")) (EVar "status")) (EVar "kind")) (EVar "detail")) (EVar "seed")) (EVar "cases")))
 (DTypeSig false "planModules" (TyFun (TyCon "ProgramTrees") (TyApp (TyCon "List") (TyCon "PlanModule"))))
-(DFunDef false "planModules" ((PVar "trees")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "core")) (EFieldAccess (EVar "trees") "core")) (EApp (EApp (EVar "planModulesGo") (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "trees") "modules"))))
-(DTypeSig false "planModulesGo" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyApp (TyCon "List") (TyCon "PlanModule")))))
-(DFunDef false "planModulesGo" ((PList) (PList)) (EListLit))
-(DFunDef false "planModulesGo" ((PCons (PTuple (PVar "_rawId") (PVar "rawDecls")) (PVar "rawRest")) (PCons (PTuple (PVar "runtimeId") (PVar "runtimeDecls")) (PVar "runtimeRest"))) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (EVar "runtimeId")) (EVar "rawDecls")) (EVar "runtimeDecls")) (EApp (EApp (EVar "planModulesGo") (EVar "rawRest")) (EVar "runtimeRest"))))
-(DFunDef false "planModulesGo" (PWild PWild) (EListLit))
+(DFunDef false "planModules" ((PVar "trees")) (EBinOp "::" (EApp (EApp (EApp (EVar "PlanModule") (ELit (LString "core"))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "core")) (EFieldAccess (EVar "trees") "core")) (EApp (EApp (EApp (EVar "zipWith") (ELam ((PTuple PWild (PVar "rawDecls")) (PTuple (PVar "runtimeId") (PVar "runtimeDecls"))) (EApp (EApp (EApp (EVar "PlanModule") (EVar "runtimeId")) (EVar "rawDecls")) (EVar "runtimeDecls")))) (EFieldAccess (EFieldAccess (EVar "trees") "written") "modules")) (EFieldAccess (EVar "trees") "modules"))))
 (DTypeSig false "rootPlanModuleId" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "rootPlanModuleId" ((PList) (PVar "fallback")) (EVar "fallback"))
 (DFunDef false "rootPlanModuleId" ((PList (PTuple (PVar "moduleId") PWild)) PWild) (EVar "moduleId"))

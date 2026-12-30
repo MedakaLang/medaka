@@ -1,5 +1,5 @@
 # META
-source_lines=374
+source_lines=373
 stages=DESUGAR,MARK
 # SOURCE
 -- Identity keys, and the tables the typechecker keys by them.
@@ -21,6 +21,7 @@ stages=DESUGAR,MARK
 --
 -- `TabKey` lives in `frontend/ast.mdk` because `frontend/exhaust.mdk` keys on it too, and
 -- `frontend` may not import `types`.
+import list.{findMap}
 import frontend.ast.{
   Ns(..), Ident(..), IdentOrigin, TyConOrigin(..), identOriginFold, TabKey(..),
   tabKeyOf, tabKeyName, tabKeyEq
@@ -126,8 +127,7 @@ regKeyHash : RegKey -> Int
 regKeyHash (RegKey keys) = tabKeysHash keys 0
 
 tabKeysHash : List TabKey -> Int -> Int
-tabKeysHash [] acc = acc
-tabKeysHash (k :: rest) acc = tabKeysHash rest (hashStep acc (tabKeyHash k))
+tabKeysHash keys acc = fold (hash k => hashStep hash (tabKeyHash k)) acc keys
 
 bucketsGet : RegKey -> Buckets a -> Option a
 bucketsGet k table = do
@@ -135,9 +135,8 @@ bucketsGet k table = do
   lookupReg k bucket
 
 lookupReg : RegKey -> List (RegKey, v) -> Option v
-lookupReg _ [] = None
-lookupReg k ((k2, v) :: rest) =
-  if regKeyEq k k2 then Some v else lookupReg k rest
+lookupReg k rows =
+  findMap ((k2, v) => if regKeyEq k k2 then Some v else None) rows
 
 -- The value at [k] becomes [f] of what was there.
 bucketsUpdate : RegKey -> (Option a -> a) -> Buckets a -> Buckets a
@@ -378,6 +377,7 @@ headKeyIdent (HkDecl (TkBare _ _)) = None
 headKeyIdent (HkRigid _) = None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "Ident" true) (mem "IdentOrigin" false) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "tabKeyEq" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
@@ -433,13 +433,11 @@ headKeyIdent (HkRigid _) = None
 (DTypeSig false "regKeyHash" (TyFun (TyCon "RegKey") (TyCon "Int")))
 (DFunDef false "regKeyHash" ((PCon "RegKey" (PVar "keys"))) (EApp (EApp (EVar "tabKeysHash") (EVar "keys")) (ELit (LInt 0))))
 (DTypeSig false "tabKeysHash" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "tabKeysHash" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "tabKeysHash" ((PCons (PVar "k") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tabKeysHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EApp (EVar "tabKeyHash") (EVar "k")))))
+(DFunDef false "tabKeysHash" ((PVar "keys") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "hash") (PVar "k")) (EApp (EApp (EVar "hashStep") (EVar "hash")) (EApp (EVar "tabKeyHash") (EVar "k"))))) (EVar "acc")) (EVar "keys")))
 (DTypeSig false "bucketsGet" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "bucketsGet" ((PVar "k") (PVar "table")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EApp (EVar "regKeyHash") (EVar "k"))) (EVar "table"))) (ELam ((PVar "bucket")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "bucket")))))
 (DTypeSig false "lookupReg" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "lookupReg" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupReg" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "rest"))))
+(DFunDef false "lookupReg" ((PVar "k") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "k2") (PVar "v"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 (DTypeSig false "bucketsUpdate" (TyFun (TyCon "RegKey") (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a"))))))
 (DFunDef false "bucketsUpdate" ((PVar "k") (PVar "f") (PVar "table")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (clause ((PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "f") (EApp (EVar "Some") (EVar "v")))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EApp (EVar "go") (EVar "bucket"))) (EVar "table"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (EVar "table"))))))))
 (DTypeSig false "bucketsUnordered" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))
@@ -508,6 +506,7 @@ headKeyIdent (HkRigid _) = None
 (DFunDef false "headKeyIdent" ((PCon "HkRigid" PWild)) (EVar "None"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
+(DUse false (UseGroup ("list") ((mem "findMap" false))))
 (DUse false (UseGroup ("frontend" "ast") ((mem "Ns" true) (mem "Ident" true) (mem "IdentOrigin" false) (mem "TyConOrigin" true) (mem "identOriginFold" false) (mem "TabKey" true) (mem "tabKeyOf" false) (mem "tabKeyName" false) (mem "tabKeyEq" false))))
 (DUse false (UseGroup ("support" "ordmap") ((mem "OrdMap" false) (mem "omEmpty" false) (mem "omInsert" false) (mem "omLookup" false))))
 (DUse false (UseGroup ("support" "util") ((mem "lenKey" false) (mem "lenKey4" false) (mem "listLen" false) (mem "joinWith" false) (mem "filterList" false) (mem "contains" false))))
@@ -563,13 +562,11 @@ headKeyIdent (HkRigid _) = None
 (DTypeSig false "regKeyHash" (TyFun (TyCon "RegKey") (TyCon "Int")))
 (DFunDef false "regKeyHash" ((PCon "RegKey" (PVar "keys"))) (EApp (EApp (EVar "tabKeysHash") (EVar "keys")) (ELit (LInt 0))))
 (DTypeSig false "tabKeysHash" (TyFun (TyApp (TyCon "List") (TyCon "TabKey")) (TyFun (TyCon "Int") (TyCon "Int"))))
-(DFunDef false "tabKeysHash" ((PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "tabKeysHash" ((PCons (PVar "k") (PVar "rest")) (PVar "acc")) (EApp (EApp (EVar "tabKeysHash") (EVar "rest")) (EApp (EApp (EVar "hashStep") (EVar "acc")) (EApp (EVar "tabKeyHash") (EVar "k")))))
+(DFunDef false "tabKeysHash" ((PVar "keys") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "hash") (PVar "k")) (EApp (EApp (EVar "hashStep") (EMethodRef "hash")) (EApp (EVar "tabKeyHash") (EVar "k"))))) (EVar "acc")) (EVar "keys")))
 (DTypeSig false "bucketsGet" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
 (DFunDef false "bucketsGet" ((PVar "k") (PVar "table")) (EApp (EApp (EVar "$core.andThen") (EApp (EApp (EVar "get") (EApp (EVar "regKeyHash") (EVar "k"))) (EVar "table"))) (ELam ((PVar "bucket")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "bucket")))))
 (DTypeSig false "lookupReg" (TyFun (TyCon "RegKey") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "v"))) (TyApp (TyCon "Option") (TyVar "v")))))
-(DFunDef false "lookupReg" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupReg" ((PVar "k") (PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupReg") (EVar "k")) (EVar "rest"))))
+(DFunDef false "lookupReg" ((PVar "k") (PVar "rows")) (EApp (EApp (EVar "findMap") (ELam ((PTuple (PVar "k2") (PVar "v"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EApp (EVar "Some") (EVar "v")) (EVar "None")))) (EVar "rows")))
 (DTypeSig false "bucketsUpdate" (TyFun (TyCon "RegKey") (TyFun (TyFun (TyApp (TyCon "Option") (TyVar "a")) (TyVar "a")) (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "Buckets") (TyVar "a"))))))
 (DFunDef false "bucketsUpdate" ((PVar "k") (PVar "f") (PVar "table")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (clause ((PCons (PTuple (PVar "k2") (PVar "v")) (PVar "rest"))) (EIf (EApp (EApp (EVar "regKeyEq") (EVar "k")) (EVar "k2")) (EBinOp "::" (ETuple (EVar "k") (EApp (EVar "f") (EApp (EVar "Some") (EVar "v")))) (EVar "rest")) (EIf (EVar "otherwise") (EBinOp "::" (ETuple (EVar "k2") (EVar "v")) (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "$fallthrough") (ELit LUnit))))))) (EBlock (DoLet false false (PVar "h") (EApp (EVar "regKeyHash") (EVar "k"))) (DoExpr (EMatch (EApp (EApp (EVar "get") (EVar "h")) (EVar "table")) (arm (PCon "Some" (PVar "bucket")) () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EApp (EVar "go") (EVar "bucket"))) (EVar "table"))) (arm (PCon "None") () (EApp (EApp (EApp (EVar "insert") (EVar "h")) (EListLit (ETuple (EVar "k") (EApp (EVar "f") (EVar "None"))))) (EVar "table"))))))))
 (DTypeSig false "bucketsUnordered" (TyFun (TyApp (TyCon "Buckets") (TyVar "a")) (TyApp (TyCon "List") (TyTuple (TyCon "RegKey") (TyVar "a")))))

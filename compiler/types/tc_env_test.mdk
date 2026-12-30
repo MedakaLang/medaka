@@ -50,10 +50,15 @@ import types.tc_types.{
   BuiltinClass(..),
   ModuleCtx(..),
   ModuleCells(..),
+  CeMethod(..),
 }
 import support.ordmap.{omEmpty, omFromNames, omFromPairs, omInsert}
 import types.tc_types.{
-  CeRow(..), ImplRow, ImplScope(..), ImplUniverse(..), Kind(..)
+  CeRow(..),
+  ImplRow,
+  ImplScope(..),
+  ImplUniverse(..),
+  Kind(..),
 }
 import types.registry.{HeadKey(..), MultiRegistry, mregLookupK, regKeyNTab}
 import types.tc_env.{
@@ -62,19 +67,31 @@ import types.tc_env.{
   tabNameIndex, tabNameIndexOnto, tabNameLookup
 }
 import frontend.ast.{
-  KindAnn(..), Ns(..), Require(..), Super(..), TabKey(..), lookupTab
+  KindAnn(..),
+  Ns(..),
+  Require(..),
+  Super(..),
+  TabKey(..),
+  lookupTab,
 }
 import types.tc_diag_text.{kindName}
 import support.util.{listLen}
 import types.repr.{ppTy}
-import frontend.ast.{Ident(..), UsePath(..), identOriginFold, mkIdent}
+import frontend.ast.{
+  Ident(..),
+  UsePath(..),
+  identOriginFold,
+  mkIdent,
+}
 import frontend.parser.{parse}
 import frontend.visibility.{pubUsePaths, useModId}
 import list.{drop, take, zipWith}
 import support.ordmap.{omLookup}
 import support.util.{joinWith, lookupAssoc, reverseL}
 import types.tc_env.{ifaceNamedMethodRows, methodEnvGo, reexportedMethodNames}
-import types.tc_types.{MethodEnv(..)}
+import types.tc_types.{
+  MethodEnv(..),
+}
 
 -- The impl env of a bare declaration list, for a probe that has no envelope to hand
 -- `buildImplEnv`.  The list is one scope: every row takes ordinal 0 and [mid], and the
@@ -873,8 +890,8 @@ ceProbeKey m = regKeyOfTab (ifaceTabKey (OriginModule m) "Same")
 -- that replaced every method's `Ty` with a bogus constant while leaving names
 -- correct would be invisible to `ceRowMethodNames` alone and must not be
 -- invisible here too.
-ceMethodTyStr : (String, Ty, List (String, List Kind)) -> String
-ceMethodTyStr (_, ty, _) = ppTy ty
+ceMethodTyStr : CeMethod -> String
+ceMethodTyStr m = ppTy m.cmType
 
 ceSuperHead : Super -> String
 ceSuperHead (Super { superHead = h, ... }) = h

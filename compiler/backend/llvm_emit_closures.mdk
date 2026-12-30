@@ -31,9 +31,8 @@ import support.ordmap.{OrdMap, omInsert, omLookup, omHasKey, omEmpty}
 -- enclosing scope, matching the old `sibEnv ++ env` first-match-wins concat.
 export
 sibPlaceholderEnv : List String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
-sibPlaceholderEnv [] env = env
-sibPlaceholderEnv (n :: rest) env =
-  sibPlaceholderEnv rest (omInsert n ("0", LTClosure) env)
+sibPlaceholderEnv names env =
+  fold (acc n => omInsert n ("0", LTClosure) acc) env names
 
 -- a knot cell records the binding name, its allocated cell POINTER (for stores),
 -- and its ordered capture-name list (matching the lifted define's field layout).
@@ -184,13 +183,6 @@ export
 emitConstClosure : Emit -> String -> Int -> (String, LTy)
 emitConstClosure e lamName arity =
   (emitConstClosureCell e lamName arity, LTClosure)
-
--- drop every occurrence of a name from a list (the recursive-closure self name is
--- removed from its own free-variable set before computing the capture set).
-export
-removeStr : String -> List String -> List String
-removeStr _ [] = []
-removeStr x (y :: ys) = if x == y then removeStr x ys else y :: removeStr x ys
 
 -- eta-wrap a NAMED top-level function used as a value into a captureless static
 -- closure whose lifted body forwards every argument to `@mdk_<fname>`.  The arity

@@ -155,26 +155,30 @@ keyDigest key =
 -- A directory that exists is the ordinary case, and one that cannot be made
 -- shows as the failed write below it.
 ensureDirs : List String -> <IO> Unit
-ensureDirs [] = ()
-ensureDirs (d :: rest) =
-  bestEffort "the directory may exist" (makeDir d)
-  ensureDirs rest
+ensureDirs dirs =
+  each (d => bestEffort "the directory may exist" (makeDir d)) dirs
+
+-- Whether a failed store write is printed.
+data OnFailure = SayFailure | KeepQuiet deriving (Eq)
 
 -- Write [files] when [writable], and answer whether the store can still be
 -- written.  A store that cannot be written costs the next build its time and
 -- nothing else, so the first failure is said and the caller stops trying;
 -- [files] is a thunk so that nothing is encoded after that.
 storeWrite : Bool -> (Unit -> List (String, String)) -> <IO> Bool
-storeWrite writable files = storeWriteSaying True writable files
+storeWrite writable files = storeWriteSaying SayFailure writable files
 
 -- `storeWrite`, the failure said only when [said].
-storeWriteSaying : Bool -> Bool -> (Unit -> List (String, String)) -> <IO> Bool
+storeWriteSaying : OnFailure ->
+  Bool ->
+  (Unit -> List (String, String)) ->
+  <IO> Bool
 storeWriteSaying said writable files =
   storeWriteCounted "modstore.write" said writable files
 
 -- `storeWriteSaying`, a write counted as the stage [stage].
 storeWriteCounted : String ->
-  Bool ->
+  OnFailure ->
   Bool ->
   (Unit -> List (String, String)) ->
   <IO> Bool
@@ -186,7 +190,7 @@ storeWriteCounted stage said writable files =
       stageBump stage
       True
     Err e =>
-      if said then ePutStrLn "module store: \{e}"
+      if said == SayFailure then ePutStrLn "module store: \{e}"
       False
 
 -- ── parsed declarations ──────────────────────────────────────────────────────
@@ -536,7 +540,7 @@ persistStore rows pending =
         if fileExists file then
           ok
         else
-          storeWriteCounted "modstore.observed.write" True ok (_ => [
+          storeWriteCounted "modstore.observed.write" SayFailure ok (_ => [
             (file, "\{digest}\n"),
           ]))
       parsed
@@ -801,7 +805,7 @@ persistChecked pending rows =
   let found = foundIn recorded rows
   let kept = keptModules found pending.cpGraph
   let versions = joinPath store.stDir "checked"
-  let said = envOr checkStoreEnv "" /= ""
+  let said = if envOr checkStoreEnv "" /= "" then SayFailure else KeepQuiet
   ensureDirs [dirOf store.stDir, store.stDir, versions]
   let join = driveJoin ()
   let _ =
@@ -826,7 +830,7 @@ persistChecked pending rows =
 export
 keepHeads : ModuleStore -> List (String, List Decl) -> <IO> Unit
 keepHeads store parsed =
-  let said = envOr checkStoreEnv "" /= ""
+  let said = if envOr checkStoreEnv "" /= "" then SayFailure else KeepQuiet
   let dir = joinPath store.stDir "heads"
   if isEmpty parsed then
     ()
@@ -873,7 +877,7 @@ persistBodies pending inputs rows asks =
         || (match omLookup mid recorded
           Some mi => mi.miContent /= ""
           None => False))
-  let said = envOr checkStoreEnv "" /= ""
+  let said = if envOr checkStoreEnv "" /= "" then SayFailure else KeepQuiet
   let bases =
     omFromPairs (map ((m, _, base) => (m.lmId, base)) pending.cpModules) omEmpty
   let identity mid = match omLookup mid recorded
@@ -1031,7 +1035,7 @@ keptIdentity content mi = match (
       mi.miKey.mkImports
   _ => mi.miContent
 
-persistFacts : Bool ->
+persistFacts : OnFailure ->
   List Atom ->
   OrdMap ModuleInterface ->
   CheckPending ->

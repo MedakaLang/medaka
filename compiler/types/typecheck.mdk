@@ -722,8 +722,7 @@ checkedFfiExternTypeNamesModule o (mid, decls) =
 -- Render accumulated type errors as `TYPE ERROR: <msg>` lines (in order of
 -- occurrence — typeErrors accumulates newest-first, so reverse).
 typeErrorLines : List String -> List String
-typeErrorLines [] = []
-typeErrorLines (e :: rest) = "TYPE ERROR: " ++ e :: typeErrorLines rest
+typeErrorLines errors = map ("TYPE ERROR: " ++ _) errors
 
 -- The first row for a name wins, unless a second import on the same rung
 -- supplies a different declaration of the same name: then the occurrence is the

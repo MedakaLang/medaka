@@ -315,11 +315,7 @@ canonical f = match f.names
    ["--json", "--release", "-r"] -}
 export
 rosterOf : ArgSpec -> List String
-rosterOf sp = rosterGo sp.flags
-
-rosterGo : List FlagSpec -> List String
-rosterGo [] = []
-rosterGo (f :: rest) = f.names ++ rosterGo rest
+rosterOf sp = flatMap (f => f.names) sp.flags
 
 {- | The name a specification's messages start with.
 
@@ -424,10 +420,7 @@ flagLabel f =
     FloatValue m => "\{ns} <\{m}>"
 
 publicFlags : List FlagSpec -> List FlagSpec
-publicFlags [] = []
-publicFlags (f :: rest) = match f.visibility
-  Public => f :: publicFlags rest
-  Internal => publicFlags rest
+publicFlags flags = filter (f => f.visibility == Public) flags
 
 labelWidth : List FlagSpec -> Int -> Int
 labelWidth [] acc = acc
@@ -711,7 +704,7 @@ scanUnclaimed sp t rest = match sp.unknown
 
 checkValue : ArgSpec -> String -> Arity -> String -> Result String Unit
 checkValue sp flg (OneOf ms _) v =
-  if hasName v ms then Ok () else Err (invalidValueMessage sp flg v)
+  if elem v ms then Ok () else Err (invalidValueMessage sp flg v)
 checkValue sp flg (IntValue _) v = match Int.parse v
   Some _ => Ok ()
   None => Err (invalidValueMessage sp flg v)
@@ -730,14 +723,7 @@ integerShaped text = match chars text
   digits => all isDigit digits
 
 findFlag : String -> List FlagSpec -> Option FlagSpec
-findFlag _ [] = None
-findFlag nm (f :: rest)
-  | hasName nm f.names = Some f
-  | otherwise = findFlag nm rest
-
-hasName : String -> List String -> Bool
-hasName _ [] = False
-hasName nm (n :: rest) = n == nm || hasName nm rest
+findFlag nm flags = find (f => elem nm f.names) flags
 
 -- `--flag=v` → `("--flag", "v")`.  An `=` at position 0 is not a split.
 splitEq : String -> Option (String, String)
@@ -865,11 +851,9 @@ canonicalIn a nm = go a.aliases
    Ok False -}
 export
 flag : String -> Args -> Bool
-flag nm a = hasKey (canonicalIn a nm) a.given
-
-hasKey : String -> List (String, Option String) -> Bool
-hasKey _ [] = False
-hasKey nm ((k, _) :: rest) = k == nm || hasKey nm rest
+flag nm a =
+  let canonical = canonicalIn a nm
+  any ((k, _) => k == canonical) a.given
 
 {- | The value of the flag's first occurrence, or `None`.
 

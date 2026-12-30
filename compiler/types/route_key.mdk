@@ -425,15 +425,26 @@ siteHeadResultIn idx ev
 -- publishes every one of them, so an id with no entry can only mean the index
 -- held is not the one this node's elaboration published, surfaced instead of
 -- answered with an unrouted dispatch.
+public export data MethodAnswer = MethodAnswer {
+  maIface : String,
+  maArity : Int,
+  maRoute : Route,
+  maImplRoutes : List Route,
+  maMethodRoutes : List Route,
+}
+
 export
-evMethodRoutesIn : EvIndex ->
-  EvId ->
-  (String, Int, Route, List Route, List Route)
+evMethodRoutesIn : EvIndex -> EvId -> MethodAnswer
 evMethodRoutesIn idx ev = evMethodOf (answerIn idx "method occurrence" ev)
 
-evMethodOf : EvVal -> (String, Int, Route, List Route, List Route)
-evMethodOf (EvMethod iface arity r impls meths) =
-  (iface, arity, r, impls, meths)
+evMethodOf : EvVal -> MethodAnswer
+evMethodOf (EvMethod iface arity r impls meths) = MethodAnswer {
+  maIface = iface,
+  maArity = arity,
+  maRoute = r,
+  maImplRoutes = impls,
+  maMethodRoutes = meths,
+}
 evMethodOf _ =
   panic
     "evidence table: a method occurrence answered by a dictionary application"

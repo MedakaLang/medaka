@@ -1,5 +1,5 @@
 # META
-source_lines=321
+source_lines=322
 stages=DESUGAR,MARK
 # SOURCE
 -- A library package, lowered and emitted from its modules alone: no entry, no
@@ -27,7 +27,7 @@ import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
 import driver.diag_text.{reportErrorMessages}
-import types.private_mangle.{mangleUnitsEvFor}
+import types.private_mangle.{mangleUnitsEvFor, MangledUnits(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
@@ -84,7 +84,8 @@ packageDecls : ProgramFacts ->
   List (String, List Decl) ->
   (List Decl, ProgramFacts)
 packageDecls facts core modules =
-  let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
+  let MangledUnits { muCore = coreD, muModules = modulesD, muOrigins = origins } =
+    mangleUnitsEvFor facts.pfSibling core modules
   (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
 
 -- The modules of [loaded] (module id, path) read from outside [root], as
@@ -337,7 +338,7 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false) (mem "MangledUnits" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
@@ -361,7 +362,7 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EVar "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EVar "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
-(DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
+(DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PRec "MangledUnits" ((rf "muCore" (PVar "coreD")) (rf "muModules" (PVar "modulesD")) (rf "muOrigins" (PVar "origins"))) false) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EVar "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
 (DTypeSig true "packageStrays" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "packageStrays" ((PVar "root") (PVar "loaded")) (EApp (EApp (EVar "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path"))) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path")) (EBinOp "==" (EVar "path") (EVar "stdinEntry"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))))) (EVar "loaded")))
 (DTypeSig true "buildPackageAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))
@@ -399,7 +400,7 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DUse false (UseGroup ("driver" "loader") ((mem "loadProgramFilesLocatedE" false) (mem "loadErrorMessage" false) (mem "stdinEntry" false) (mem "stdinReadOverride" false) (mem "stdlibOwnership" false) (mem "modIdToPath" false) (mem "dropPathTriple" false) (mem "loadedSourceOf" false))))
 (DUse false (UseGroup ("driver" "diagnostics") ((mem "siblingPairsOf" false) (mem "preludeDriveInputs" false) (mem "internalFrontWalk" false))))
 (DUse false (UseGroup ("driver" "diag_text") ((mem "reportErrorMessages" false))))
-(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false))))
+(DUse false (UseGroup ("types" "private_mangle") ((mem "mangleUnitsEvFor" false) (mem "MangledUnits" true))))
 (DUse false (UseGroup ("types" "capability_manifest") ((mem "ManifestRequirement" true))))
 (DUse false (UseGroup ("backend" "emit_plan") ((mem "buildEmitPlanWithIdentity" false))))
 (DUse false (UseGroup ("backend" "emit_target") ((mem "Backend" true))))
@@ -423,7 +424,7 @@ isPlain c = isAlphaNumAscii c || c == '_' || c == '.'
 (DTypeSig true "packageEntrySource" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "String")))
 (DFunDef false "packageEntrySource" ((PVar "ids")) (EBinOp "++" (EApp (EApp (EVar "join") (ELit (LString "\n"))) (EApp (EApp (EMethodRef "map") (ELam ((PVar "pair")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "import ")) (EApp (EVar "$core.display") (EApp (EVar "snd") (EVar "pair")))) (ELit (LString " as P"))) (EApp (EVar "$core.display") (EApp (EVar "intToString") (EApp (EVar "fst") (EVar "pair"))))) (ELit (LString ""))))) (EApp (EVar "indexed") (EApp (EApp (EMethodRef "filter") (ELam ((PVar "$sec$s")) (EBinOp "/=" (EVar "$sec$s") (ELit (LString "core"))))) (EVar "ids"))))) (ELit (LString "\n"))))
 (DTypeSig false "packageDecls" (TyFun (TyCon "ProgramFacts") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "List") (TyCon "Decl")))) (TyTuple (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "ProgramFacts"))))))
-(DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PTuple (PVar "coreD") (PVar "modulesD") (PVar "origins")) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
+(DFunDef false "packageDecls" ((PVar "facts") (PVar "core") (PVar "modules")) (EBlock (DoLet false false (PRec "MangledUnits" ((rf "muCore" (PVar "coreD")) (rf "muModules" (PVar "modulesD")) (rf "muOrigins" (PVar "origins"))) false) (EApp (EApp (EApp (EVar "mangleUnitsEvFor") (EFieldAccess (EVar "facts") "pfSibling")) (EVar "core")) (EVar "modules"))) (DoExpr (ETuple (EBinOp "++" (EVar "coreD") (EApp (EApp (EDictApp "flatMap") (EVar "snd")) (EVar "modulesD"))) (EApp (EApp (EVar "withSymbolOrigins") (EVar "origins")) (EVar "facts"))))))
 (DTypeSig true "packageStrays" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "packageStrays" ((PVar "root") (PVar "loaded")) (EApp (EApp (EDictApp "flatMap") (ELam ((PTuple (PVar "mid") (PVar "path"))) (EIf (EBinOp "||" (EApp (EApp (EVar "startsWith") (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "root"))) (ELit (LString "/")))) (EVar "path")) (EBinOp "==" (EVar "path") (EVar "stdinEntry"))) (EListLit) (EListLit (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "mid"))) (ELit (LString " from "))) (EApp (EVar "$core.display") (EVar "path"))) (ELit (LString ""))))))) (EVar "loaded")))
 (DTypeSig true "buildPackageAt" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyEffect ("IO" "FileRead") None (TyApp (TyApp (TyCon "Result") (TyCon "String")) (TyCon "PackageArtifact")))))))

@@ -1,5 +1,5 @@
 # META
-source_lines=419
+source_lines=422
 stages=DESUGAR,MARK
 # SOURCE
 -- A call of a C function a program declared: marshalling each argument to its C
@@ -144,7 +144,7 @@ ffiMarshalOut : Emit ->
 ffiMarshalOut _ _ [] _ = ([], [])
 ffiMarshalOut _ _ _ [] = ([], [])
 -- §2.6: marshals to nothing.  The argument EXPRESSION was already emitted (by
--- `emitArgs`, above) so its effects still happen; only the operand is dropped.
+-- `emitOperandWords`, above) so its effects still happen; only the operand is dropped.
 ffiMarshalOut e outs ("Unit" :: ts) (_ :: rest) = ffiMarshalOut e outs ts rest
 -- §2.2: the C side receives the unboxed `double`, never the `{header, double}`
 -- cell pointer — boxing is a backend-internal representation choice that must not
@@ -243,10 +243,13 @@ ffiSharedBuffer e v found (a, buf) =
 -- outbound buffer and the program sees its array unchanged.
 export
 ffiArrayCopyBack : Emit -> List (String, String) -> Unit
-ffiArrayCopyBack _ [] = ()
-ffiArrayCopyBack e ((a, buf) :: rest) =
-  emit e (rtLine e "" "void" "mdk_ffi_array_int_in" [("i64", a), ("ptr", buf)])
-  ffiArrayCopyBack e rest
+ffiArrayCopyBack e bufs =
+  each
+    ((a, buf) =>
+      emit
+        e
+        (rtLine e "" "void" "mdk_ffi_array_int_in" [("i64", a), ("ptr", buf)]))
+    bufs
 
 -- C → Medaka (FFI-ABI.md §2, inbound half) + the call instruction itself.
 export
@@ -486,8 +489,7 @@ ffiCheckInt e fname r =
 (DTypeSig false "ffiSharedBuffer" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "ffiSharedBuffer" ((PVar "e") (PVar "v") (PVar "found") (PTuple (PVar "a") (PVar "buf"))) (EBlock (DoLet false false (PVar "same") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "same"))) (ELit (LString " = icmp eq i64 "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))) (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "same"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "buf"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))))) (DoExpr (EVar "p"))))
 (DTypeSig true "ffiArrayCopyBack" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))
-(DFunDef false "ffiArrayCopyBack" (PWild (PList)) (ELit LUnit))
-(DFunDef false "ffiArrayCopyBack" ((PVar "e") (PCons (PTuple (PVar "a") (PVar "buf")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_ffi_array_int_in"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "a")) (ETuple (ELit (LString "ptr")) (EVar "buf")))))) (DoExpr (EApp (EApp (EVar "ffiArrayCopyBack") (EVar "e")) (EVar "rest")))))
+(DFunDef false "ffiArrayCopyBack" ((PVar "e") (PVar "bufs")) (EApp (EApp (EVar "each") (ELam ((PTuple (PVar "a") (PVar "buf"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_ffi_array_int_in"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "a")) (ETuple (ELit (LString "ptr")) (EVar "buf"))))))) (EVar "bufs")))
 (DTypeSig true "ffiEmitCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Unit")) (PVar "cargs")) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Float")) (PVar "cargs")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "d")) (ELit (LString "double"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "d")) (EVar "LTFloat")))))
@@ -566,8 +568,7 @@ ffiCheckInt e fname r =
 (DTypeSig false "ffiSharedBuffer" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyCon "String") (TyCon "String")) (TyCon "String"))))))
 (DFunDef false "ffiSharedBuffer" ((PVar "e") (PVar "v") (PVar "found") (PTuple (PVar "a") (PVar "buf"))) (EBlock (DoLet false false (PVar "same") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "same"))) (ELit (LString " = icmp eq i64 "))) (EApp (EVar "$core.display") (EVar "v"))) (ELit (LString ", "))) (EApp (EVar "$core.display") (EVar "a"))) (ELit (LString ""))))) (DoLet false false (PVar "p") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "  ")) (EApp (EVar "$core.display") (EVar "p"))) (ELit (LString " = select i1 "))) (EApp (EVar "$core.display") (EVar "same"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "buf"))) (ELit (LString ", ptr "))) (EApp (EVar "$core.display") (EVar "found"))) (ELit (LString ""))))) (DoExpr (EVar "p"))))
 (DTypeSig true "ffiArrayCopyBack" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyCon "Unit"))))
-(DFunDef false "ffiArrayCopyBack" (PWild (PList)) (ELit LUnit))
-(DFunDef false "ffiArrayCopyBack" ((PVar "e") (PCons (PTuple (PVar "a") (PVar "buf")) (PVar "rest"))) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_ffi_array_int_in"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "a")) (ETuple (ELit (LString "ptr")) (EVar "buf")))))) (DoExpr (EApp (EApp (EVar "ffiArrayCopyBack") (EVar "e")) (EVar "rest")))))
+(DFunDef false "ffiArrayCopyBack" ((PVar "e") (PVar "bufs")) (EApp (EApp (EDictApp "each") (ELam ((PTuple (PVar "a") (PVar "buf"))) (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (ELit (LString "mdk_ffi_array_int_in"))) (EListLit (ETuple (ELit (LString "i64")) (EVar "a")) (ETuple (ELit (LString "ptr")) (EVar "buf"))))))) (EVar "bufs")))
 (DTypeSig true "ffiEmitCall" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String"))) (TyTuple (TyCon "String") (TyCon "LTy")))))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Unit")) (PVar "cargs")) (EBlock (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (ELit (LString ""))) (ELit (LString "void"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (ELit (LString "1")) (EVar "LTUnit")))))
 (DFunDef false "ffiEmitCall" ((PVar "e") (PVar "fname") (PLit (LString "Float")) (PVar "cargs")) (EBlock (DoLet false false (PVar "d") (EApp (EVar "freshReg") (EVar "e"))) (DoExpr (EApp (EApp (EVar "emit") (EVar "e")) (EApp (EApp (EApp (EApp (EApp (EVar "rtLine") (EVar "e")) (EVar "d")) (ELit (LString "double"))) (EVar "fname")) (EVar "cargs")))) (DoExpr (ETuple (EApp (EApp (EVar "boxFloat") (EVar "e")) (EVar "d")) (EVar "LTFloat")))))

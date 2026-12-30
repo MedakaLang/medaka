@@ -1,5 +1,5 @@
 # META
-source_lines=1298
+source_lines=1289
 stages=DESUGAR,MARK
 # SOURCE
 -- Concrete authority domains: the lattice each effect label's parameter is
@@ -8,7 +8,8 @@ stages=DESUGAR,MARK
 
 import support.util.{
   listLen, filterList, joinWith, sortUniqS, startsWith, endsWith, contains,
-  allList, anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL
+  allList, anyList, reverseL, lenKey, escStr, splitOnChar, splitLast, isEmptyL,
+  lookupAssoc
 }
 import set as S
 
@@ -81,7 +82,7 @@ productOver : List (String, Param) -> List (String, Param) -> Param
 productOver schema written = productNorm (map (axisOver written) schema)
 
 axisOver : List (String, Param) -> (String, Param) -> (String, Param)
-axisOver written (name, top) = match lookupAxis name written
+axisOver written (name, top) = match lookupAssoc name written
   Some PUnit => (name, subTopOf top)
   Some v => (name, v)
   None => (name, subTopOf top)
@@ -254,12 +255,6 @@ climbsBack suffix = contains ".." (splitOnChar '/' suffix)
 
 hasSlash : String -> Bool
 hasSlash s = listLen (splitOnChar '/' s) > 1
-
-export
-lookupAxis : String -> List (String, Param) -> Option Param
-lookupAxis _ [] = None
-lookupAxis name ((k, v) :: rest) =
-  if name == k then Some v else lookupAxis name rest
 
 export
 djoin : Param -> Param -> Param
@@ -582,7 +577,7 @@ otherAxes axis (PProduct ax) = filterList (a => fst a /= axis) ax
 otherAxes _ _ = []
 
 axisMembers : String -> Param -> Option (List String)
-axisMembers axis (PProduct ax) = match lookupAxis axis ax
+axisMembers axis (PProduct ax) = match lookupAssoc axis ax
   Some (PSet (Some xs)) => Some xs
   _ => None
 axisMembers _ _ = None
@@ -685,7 +680,7 @@ mergeBy le (x :: xs) (y :: ys) =
 
 -- One axis of a join of two elements of one schema.
 joinAxis : List (String, Param) -> (String, Param) -> (String, Param)
-joinAxis bx (name, pa) = match lookupAxis name bx
+joinAxis bx (name, pa) = match lookupAssoc name bx
   Some pb => (name, djoinN pa pb)
   None => (name, subTopOf pa)
 
@@ -793,7 +788,7 @@ dsubN (p@(PPrefix (Some _))) (q@(PProgram (Some b))) = match retagParam q p
   _ => False
 dsubN (PProgram (Some _)) (PPrefix (Some _)) = False
 dsubN _ (PSet None) = True
-dsubN (PSet (Some a)) (PSet (Some b)) = subsetStr a b
+dsubN (PSet (Some a)) (PSet (Some b)) = allList (x => contains x b) a
 dsubN (PSet None) (PSet (Some _)) = False
 dsubN _ (PProduct []) = True
 -- A Product with every axis at its top is the label whole, as the other tops
@@ -841,13 +836,9 @@ axisSub : List (String, Param) -> (String, Param) -> Bool
 axisSub ax (name, bp) = dsubN (lookupAxisOrTop name ax bp) bp
 
 lookupAxisOrTop : String -> List (String, Param) -> Param -> Param
-lookupAxisOrTop name ax bp = match lookupAxis name ax
+lookupAxisOrTop name ax bp = match lookupAssoc name ax
   Some v => v
   None => subTopOf bp
-
-subsetStr : List String -> List String -> Bool
-subsetStr [] _ = True
-subsetStr (x :: xs) b = if contains x b then subsetStr xs b else False
 
 -- ── Path elements ──────────────────────────────────────────────────────────
 -- A path label's runtime confines each call's path against that call's own
@@ -1302,7 +1293,7 @@ retagParam (PProgram _) (PPrefix (Some s))
 retagParam _ p = p
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "endsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "endsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false) (mem "lookupAssoc" false))))
 (DUse false (UseAlias ("set") "S"))
 (DData Public "Param" () ((variant "PUnit" (ConPos)) (variant "PPrefix" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PPath" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PProgram" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PSet" (ConPos (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (variant "PProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig true "canonParam" (TyFun (TyCon "Param") (TyCon "Param")))
@@ -1324,7 +1315,7 @@ retagParam _ p = p
 (DTypeSig true "productOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
 (DFunDef false "productOver" ((PVar "schema") (PVar "written")) (EApp (EVar "productNorm") (EApp (EApp (EVar "map") (EApp (EVar "axisOver") (EVar "written"))) (EVar "schema"))))
 (DTypeSig false "axisOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
+(DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "extendClosedParam" (TyFun (TyCon "Param") (TyCon "Param")))
@@ -1357,9 +1348,6 @@ retagParam _ p = p
 (DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
 (DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
-(DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
-(DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))
 (DTypeSig true "djoin" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "djoin" ((PVar "p1") (PVar "p2")) (EApp (EApp (EVar "djoinN") (EApp (EVar "canonParam") (EVar "p1"))) (EApp (EVar "canonParam") (EVar "p2"))))
 (DTypeSig true "djoinN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
@@ -1457,7 +1445,7 @@ retagParam _ p = p
 (DFunDef false "otherAxes" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "/=" (EApp (EVar "fst") (EVar "a")) (EVar "axis")))) (EVar "ax")))
 (DFunDef false "otherAxes" (PWild PWild) (EListLit))
 (DTypeSig false "axisMembers" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "axisMembers" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "axis")) (EVar "ax")) (arm (PCon "Some" (PCon "PSet" (PCon "Some" (PVar "xs")))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
+(DFunDef false "axisMembers" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "ax")) (arm (PCon "Some" (PCon "PSet" (PCon "Some" (PVar "xs")))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
 (DFunDef false "axisMembers" (PWild PWild) (EVar "None"))
 (DTypeSig false "unionMembers" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "unionMembers" ((PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EBinOp "++" (EVar "a") (EVar "b")))))
@@ -1503,7 +1491,7 @@ retagParam _ p = p
 (DFunDef false "mergeBy" (PWild (PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeBy" ((PVar "le") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EVar "le") (EVar "x")) (EVar "y")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "mergeBy") (EVar "le")) (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "mergeBy") (EVar "le")) (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys")))))
 (DTypeSig false "joinAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "joinAxis" ((PVar "bx") (PTuple (PVar "name") (PVar "pa"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "bx")) (arm (PCon "Some" (PVar "pb")) () (ETuple (EVar "name") (EApp (EApp (EVar "djoinN") (EVar "pa")) (EVar "pb")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "pa"))))))
+(DFunDef false "joinAxis" ((PVar "bx") (PTuple (PVar "name") (PVar "pa"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "bx")) (arm (PCon "Some" (PVar "pb")) () (ETuple (EVar "name") (EApp (EApp (EVar "djoinN") (EVar "pa")) (EVar "pb")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "pa"))))))
 (DTypeSig true "productNorm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param")))
 (DFunDef false "productNorm" ((PVar "axes")) (EApp (EVar "PProduct") (EApp (EApp (EVar "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "canonParam") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))))
 (DTypeSig true "isSubTop" (TyFun (TyCon "Param") (TyCon "Bool")))
@@ -1561,7 +1549,7 @@ retagParam _ p = p
 (DFunDef false "dsubN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" (PVar "b"))))) (EMatch (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p")) (arm (PCon "PProgram" (PCon "Some" (PVar "a"))) () (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b")))) (arm PWild () (EVar "False"))))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
-(DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
+(DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")))) (EVar "a")))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "None")) (PCon "PSet" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProduct" (PList))) (EVar "True"))
 (DFunDef false "dsubN" (PWild (PAs "q" (PCon "PProduct" (PCons PWild PWild)))) (EIf (EApp (EVar "isSubTop") (EVar "q")) (EVar "True") (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -1579,10 +1567,7 @@ retagParam _ p = p
 (DTypeSig false "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "axisSub" ((PVar "ax") (PTuple (PVar "name") (PVar "bp"))) (EApp (EApp (EVar "dsubN") (EApp (EApp (EApp (EVar "lookupAxisOrTop") (EVar "name")) (EVar "ax")) (EVar "bp"))) (EVar "bp")))
 (DTypeSig false "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
-(DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
-(DTypeSig false "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "subsetStr" ((PList) PWild) (EVar "True"))
-(DFunDef false "subsetStr" ((PCons (PVar "x") (PVar "xs")) (PVar "b")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")) (EApp (EApp (EVar "subsetStr") (EVar "xs")) (EVar "b")) (EVar "False")))
+(DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
 (DData Private "PathKey" () ((variant "KAll" (ConPos)) (variant "KExact" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")))) (variant "KPattern" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (variant "KPopped" (ConPos (TyCon "PathKey")))) ())
 (DData Private "Root" () ((variant "Absolute" (ConPos)) (variant "Working" (ConPos)) (variant "Search" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Root")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Absolute") (PCon "Absolute")) () (EVar "True")) (arm (PTuple (PCon "Working") (PCon "Working")) () (EVar "True")) (arm (PTuple (PCon "Search") (PCon "Search")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
@@ -1719,7 +1704,7 @@ retagParam _ p = p
 (DFunDef false "retagParam" (PWild (PVar "p")) (EVar "p"))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "endsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false))))
+(DUse false (UseGroup ("support" "util") ((mem "listLen" false) (mem "filterList" false) (mem "joinWith" false) (mem "sortUniqS" false) (mem "startsWith" false) (mem "endsWith" false) (mem "contains" false) (mem "allList" false) (mem "anyList" false) (mem "reverseL" false) (mem "lenKey" false) (mem "escStr" false) (mem "splitOnChar" false) (mem "splitLast" false) (mem "isEmptyL" false) (mem "lookupAssoc" false))))
 (DUse false (UseAlias ("set") "S"))
 (DData Public "Param" () ((variant "PUnit" (ConPos)) (variant "PPrefix" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PPath" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PProgram" (ConPos (TyApp (TyCon "Option") (TyCon "String")))) (variant "PSet" (ConPos (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))) (variant "PProduct" (ConPos (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param")))))) ())
 (DTypeSig true "canonParam" (TyFun (TyCon "Param") (TyCon "Param")))
@@ -1741,7 +1726,7 @@ retagParam _ p = p
 (DTypeSig true "productOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param"))))
 (DFunDef false "productOver" ((PVar "schema") (PVar "written")) (EApp (EVar "productNorm") (EApp (EApp (EMethodRef "map") (EApp (EVar "axisOver") (EVar "written"))) (EVar "schema"))))
 (DTypeSig false "axisOver" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
+(DFunDef false "axisOver" ((PVar "written") (PTuple (PVar "name") (PVar "top"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "written")) (arm (PCon "Some" (PCon "PUnit")) () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top")))) (arm (PCon "Some" (PVar "v")) () (ETuple (EVar "name") (EVar "v"))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "top"))))))
 (DTypeSig true "extendParam" (TyFun (TyCon "Param") (TyCon "Param")))
 (DFunDef false "extendParam" ((PVar "p")) (EMatch (EApp (EVar "canonParam") (EVar "p")) (arm (PCon "PPrefix" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "PPrefix") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*"))))))) (arm (PCon "PPath" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PPath") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PPath") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProgram" (PCon "Some" (PVar "s"))) () (EIf (EApp (EVar "isPrefixPattern") (EVar "s")) (EApp (EVar "PProgram") (EApp (EVar "Some") (EVar "s"))) (EApp (EVar "canonParam") (EApp (EVar "PProgram") (EApp (EVar "Some") (EBinOp "++" (EVar "s") (ELit (LString "*")))))))) (arm (PCon "PProduct" (PCons (PTuple (PVar "name") (PVar "v")) (PVar "rest"))) () (EApp (EVar "productNorm") (EBinOp "::" (ETuple (EVar "name") (EApp (EVar "extendParam") (EVar "v"))) (EVar "rest")))) (arm (PVar "q") () (EApp (EVar "subTopOf") (EVar "q")))))
 (DTypeSig true "extendClosedParam" (TyFun (TyCon "Param") (TyCon "Param")))
@@ -1774,9 +1759,6 @@ retagParam _ p = p
 (DFunDef false "climbsBack" ((PVar "suffix")) (EApp (EApp (EVar "contains") (ELit (LString ".."))) (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "suffix"))))
 (DTypeSig false "hasSlash" (TyFun (TyCon "String") (TyCon "Bool")))
 (DFunDef false "hasSlash" ((PVar "s")) (EBinOp ">" (EApp (EVar "listLen") (EApp (EApp (EVar "splitOnChar") (ELit (LChar "/"))) (EVar "s"))) (ELit (LInt 1))))
-(DTypeSig true "lookupAxis" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyApp (TyCon "Option") (TyCon "Param")))))
-(DFunDef false "lookupAxis" (PWild (PList)) (EVar "None"))
-(DFunDef false "lookupAxis" ((PVar "name") (PCons (PTuple (PVar "k") (PVar "v")) (PVar "rest"))) (EIf (EBinOp "==" (EVar "name") (EVar "k")) (EApp (EVar "Some") (EVar "v")) (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "rest"))))
 (DTypeSig true "djoin" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
 (DFunDef false "djoin" ((PVar "p1") (PVar "p2")) (EApp (EApp (EVar "djoinN") (EApp (EVar "canonParam") (EVar "p1"))) (EApp (EVar "canonParam") (EVar "p2"))))
 (DTypeSig true "djoinN" (TyFun (TyCon "Param") (TyFun (TyCon "Param") (TyCon "Param"))))
@@ -1874,7 +1856,7 @@ retagParam _ p = p
 (DFunDef false "otherAxes" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EApp (EApp (EVar "filterList") (ELam ((PVar "a")) (EBinOp "/=" (EApp (EVar "fst") (EVar "a")) (EVar "axis")))) (EVar "ax")))
 (DFunDef false "otherAxes" (PWild PWild) (EListLit))
 (DTypeSig false "axisMembers" (TyFun (TyCon "String") (TyFun (TyCon "Param") (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "axisMembers" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "axis")) (EVar "ax")) (arm (PCon "Some" (PCon "PSet" (PCon "Some" (PVar "xs")))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
+(DFunDef false "axisMembers" ((PVar "axis") (PCon "PProduct" (PVar "ax"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "axis")) (EVar "ax")) (arm (PCon "Some" (PCon "PSet" (PCon "Some" (PVar "xs")))) () (EApp (EVar "Some") (EVar "xs"))) (arm PWild () (EVar "None"))))
 (DFunDef false "axisMembers" (PWild PWild) (EVar "None"))
 (DTypeSig false "unionMembers" (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyFun (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))) (TyApp (TyCon "Option") (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "unionMembers" ((PCon "Some" (PVar "a")) (PCon "Some" (PVar "b"))) (EApp (EVar "Some") (EApp (EVar "sortUniqS") (EBinOp "++" (EVar "a") (EVar "b")))))
@@ -1920,7 +1902,7 @@ retagParam _ p = p
 (DFunDef false "mergeBy" (PWild (PVar "xs") (PList)) (EVar "xs"))
 (DFunDef false "mergeBy" ((PVar "le") (PCons (PVar "x") (PVar "xs")) (PCons (PVar "y") (PVar "ys"))) (EIf (EApp (EApp (EVar "le") (EVar "x")) (EVar "y")) (EBinOp "::" (EVar "x") (EApp (EApp (EApp (EVar "mergeBy") (EVar "le")) (EVar "xs")) (EBinOp "::" (EVar "y") (EVar "ys")))) (EBinOp "::" (EVar "y") (EApp (EApp (EApp (EVar "mergeBy") (EVar "le")) (EBinOp "::" (EVar "x") (EVar "xs"))) (EVar "ys")))))
 (DTypeSig false "joinAxis" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyTuple (TyCon "String") (TyCon "Param")))))
-(DFunDef false "joinAxis" ((PVar "bx") (PTuple (PVar "name") (PVar "pa"))) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "bx")) (arm (PCon "Some" (PVar "pb")) () (ETuple (EVar "name") (EApp (EApp (EVar "djoinN") (EVar "pa")) (EVar "pb")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "pa"))))))
+(DFunDef false "joinAxis" ((PVar "bx") (PTuple (PVar "name") (PVar "pa"))) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "bx")) (arm (PCon "Some" (PVar "pb")) () (ETuple (EVar "name") (EApp (EApp (EVar "djoinN") (EVar "pa")) (EVar "pb")))) (arm (PCon "None") () (ETuple (EVar "name") (EApp (EVar "subTopOf") (EVar "pa"))))))
 (DTypeSig true "productNorm" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyCon "Param")))
 (DFunDef false "productNorm" ((PVar "axes")) (EApp (EVar "PProduct") (EApp (EApp (EMethodRef "map") (ELam ((PVar "a")) (ETuple (EApp (EVar "fst") (EVar "a")) (EApp (EVar "canonParam") (EApp (EVar "snd") (EVar "a")))))) (EVar "axes"))))
 (DTypeSig true "isSubTop" (TyFun (TyCon "Param") (TyCon "Bool")))
@@ -1978,7 +1960,7 @@ retagParam _ p = p
 (DFunDef false "dsubN" ((PAs "p" (PCon "PPrefix" (PCon "Some" PWild))) (PAs "q" (PCon "PProgram" (PCon "Some" (PVar "b"))))) (EMatch (EApp (EApp (EVar "retagParam") (EVar "q")) (EVar "p")) (arm (PCon "PProgram" (PCon "Some" (PVar "a"))) () (EApp (EApp (EVar "pathSub") (EApp (EVar "programKey") (EVar "a"))) (EApp (EVar "programKey") (EVar "b")))) (arm PWild () (EVar "False"))))
 (DFunDef false "dsubN" ((PCon "PProgram" (PCon "Some" PWild)) (PCon "PPrefix" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PSet" (PCon "None"))) (EVar "True"))
-(DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "subsetStr") (EVar "a")) (EVar "b")))
+(DFunDef false "dsubN" ((PCon "PSet" (PCon "Some" (PVar "a"))) (PCon "PSet" (PCon "Some" (PVar "b")))) (EApp (EApp (EVar "allList") (ELam ((PVar "x")) (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")))) (EVar "a")))
 (DFunDef false "dsubN" ((PCon "PSet" (PCon "None")) (PCon "PSet" (PCon "Some" PWild))) (EVar "False"))
 (DFunDef false "dsubN" (PWild (PCon "PProduct" (PList))) (EVar "True"))
 (DFunDef false "dsubN" (PWild (PAs "q" (PCon "PProduct" (PCons PWild PWild)))) (EIf (EApp (EVar "isSubTop") (EVar "q")) (EVar "True") (EApp (EVar "$fallthrough") (ELit LUnit))))
@@ -1996,10 +1978,7 @@ retagParam _ p = p
 (DTypeSig false "axisSub" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyTuple (TyCon "String") (TyCon "Param")) (TyCon "Bool"))))
 (DFunDef false "axisSub" ((PVar "ax") (PTuple (PVar "name") (PVar "bp"))) (EApp (EApp (EVar "dsubN") (EApp (EApp (EApp (EVar "lookupAxisOrTop") (EVar "name")) (EVar "ax")) (EVar "bp"))) (EVar "bp")))
 (DTypeSig false "lookupAxisOrTop" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "Param"))) (TyFun (TyCon "Param") (TyCon "Param")))))
-(DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAxis") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
-(DTypeSig false "subsetStr" (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyCon "Bool"))))
-(DFunDef false "subsetStr" ((PList) PWild) (EVar "True"))
-(DFunDef false "subsetStr" ((PCons (PVar "x") (PVar "xs")) (PVar "b")) (EIf (EApp (EApp (EVar "contains") (EVar "x")) (EVar "b")) (EApp (EApp (EVar "subsetStr") (EVar "xs")) (EVar "b")) (EVar "False")))
+(DFunDef false "lookupAxisOrTop" ((PVar "name") (PVar "ax") (PVar "bp")) (EMatch (EApp (EApp (EVar "lookupAssoc") (EVar "name")) (EVar "ax")) (arm (PCon "Some" (PVar "v")) () (EVar "v")) (arm (PCon "None") () (EApp (EVar "subTopOf") (EVar "bp")))))
 (DData Private "PathKey" () ((variant "KAll" (ConPos)) (variant "KExact" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")))) (variant "KPattern" (ConPos (TyCon "Root") (TyApp (TyCon "List") (TyCon "String")) (TyCon "String"))) (variant "KPopped" (ConPos (TyCon "PathKey")))) ())
 (DData Private "Root" () ((variant "Absolute" (ConPos)) (variant "Working" (ConPos)) (variant "Search" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Root")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Absolute") (PCon "Absolute")) () (EVar "True")) (arm (PTuple (PCon "Working") (PCon "Working")) () (EVar "True")) (arm (PTuple (PCon "Search") (PCon "Search")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))

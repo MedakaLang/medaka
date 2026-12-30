@@ -9,10 +9,10 @@ import backend.llvm_emit_state.{GapMode(..), Emit}
 import backend.llvm_emit_text.{runtimeName}
 import backend.llvm_emit_types.{LTy(..)}
 import backend.native_call_plan.{NativeArgument(..)}
-import backend.trmc_analysis.{lengthS}
 import frontend.ast.{hostSymbol}
 import support.ordmap.{omLookup}
 import types.extern_source.{ExternBindingKind(..)}
+import support.util.{listLen}
 
 -- The fallthrough for a runtime extern llvm does not lower.  The extern check
 -- (`unprovidedExterns`) has already refused it in strict mode and
@@ -92,7 +92,7 @@ isFfiExtern e name = isSome (ffiSigOf e name)
 export
 ffiExternArity : Emit -> String -> Int
 ffiExternArity e name = match ffiSigOf e name
-  Some (ptys, _) => lengthS ptys
+  Some (ptys, _) => listLen ptys
   None => 0
 
 -- Grant parameters are already present in Core; eta wrappers forward them once.

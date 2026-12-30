@@ -1,5 +1,5 @@
 # META
-source_lines=1827
+source_lines=1826
 stages=DESUGAR,MARK
 # SOURCE
 import backend.package_identity.{validateIdentityPlan, renderIdentityDefect}
@@ -1586,8 +1586,7 @@ isPartialCall (CallPartial _) = True
 isPartialCall _ = False
 
 tailList : String -> List CExpr -> List String -> List String
-tailList _ [] acc = acc
-tailList b (e :: rest) acc = tailList b rest (tailE b False e acc)
+tailList b es acc = fold (found e => tailE b False e found) acc es
 
 tailFields : String -> List CField -> List String -> List String
 tailFields _ [] acc = acc
@@ -2256,8 +2255,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "isPartialCall" ((PCon "CallPartial" PWild)) (EVar "True"))
 (DFunDef false "isPartialCall" (PWild) (EVar "False"))
 (DTypeSig false "tailList" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "tailList" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "tailList" ((PVar "b") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "acc"))))
+(DFunDef false "tailList" ((PVar "b") (PVar "es") (PVar "acc")) (EApp (EApp (EApp (EVar "fold") (ELam ((PVar "found") (PVar "e")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "found")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "tailFields" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "tailFields" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "tailFields" ((PVar "b") (PCons (PCon "CField" PWild PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailFields") (EVar "b")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "acc"))))
@@ -2758,8 +2756,7 @@ validatePhysicalDemand _ _ _ = []
 (DFunDef false "isPartialCall" ((PCon "CallPartial" PWild)) (EVar "True"))
 (DFunDef false "isPartialCall" (PWild) (EVar "False"))
 (DTypeSig false "tailList" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CExpr")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
-(DFunDef false "tailList" (PWild (PList) (PVar "acc")) (EVar "acc"))
-(DFunDef false "tailList" ((PVar "b") (PCons (PVar "e") (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailList") (EVar "b")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "acc"))))
+(DFunDef false "tailList" ((PVar "b") (PVar "es") (PVar "acc")) (EApp (EApp (EApp (EMethodRef "fold") (ELam ((PVar "found") (PVar "e")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "found")))) (EVar "acc")) (EVar "es")))
 (DTypeSig false "tailFields" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CField")) (TyFun (TyApp (TyCon "List") (TyCon "String")) (TyApp (TyCon "List") (TyCon "String"))))))
 (DFunDef false "tailFields" (PWild (PList) (PVar "acc")) (EVar "acc"))
 (DFunDef false "tailFields" ((PVar "b") (PCons (PCon "CField" PWild PWild (PVar "e")) (PVar "rest")) (PVar "acc")) (EApp (EApp (EApp (EVar "tailFields") (EVar "b")) (EVar "rest")) (EApp (EApp (EApp (EApp (EVar "tailE") (EVar "b")) (EVar "False")) (EVar "e")) (EVar "acc"))))

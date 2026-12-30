@@ -1,5 +1,5 @@
 # META
-source_lines=635
+source_lines=663
 stages=DESUGAR,MARK
 # SOURCE
 -- tc_imports: what a module's import declarations bring into its check: the declarations whose
@@ -94,9 +94,9 @@ import types.tc_types.{
 -- The pool includes one row an accumulator over strictly earlier modules would not: the
 -- READER'S OWN module.  `declEnvVisibleTo` admits it, privately, because `entryOrd == cur`
 -- short-circuits the publicity conjunct.  That is the ruled predicate and it is
--- deliberately not special-cased away here.  Its reach is bounded: `ownedType`/`ownedCtor`
+-- deliberately not special-cased away here.  Its reach is bounded: `ocOwnedType`/`ocOwnedCtor`
 -- are scoped by `declOwnedBy mid` where `mid` comes from a `DUse` path, and no module
--- imports itself, so an own-module decl can only ever fill the `bareType` fallback — LAST
+-- imports itself, so an own-module decl can only ever fill the `ocBareType` fallback — LAST
 -- in a FIRST-wins walk, so it can only add a candidate where every earlier row supplied
 -- none, never displace one.
 -- The order of the result decides nothing: every table that reads it keys a
@@ -197,20 +197,40 @@ findOverlayDecl : String ->
   OrdMap (List OverlayHit) ->
   Option Decl
 findOverlayDecl mid n ctors cur idx =
-  match (overlayHits
-    mid
-    n
+  overlayChoice
     ctors
-    cur
-    (None, None, None)
-    (optionOr [] (omLookup n idx)))
-    (ownedType, ownedCtor, bareType) =>
-      if ctors then
-        orElseOpt (orElseOpt ownedType ownedCtor) bareType
-      else
-        ownedCtor
+    (overlayHits
+      mid
+      n
+      ctors
+      cur
+      noOverlayCandidates
+      (optionOr [] (omLookup n idx)))
 
--- The three first-wins candidates, in the precedence order `findOverlayDecl`
+-- The declaration a member names, among the candidates for it.
+export
+overlayChoice : Bool -> OverlayCandidates -> Option Decl
+overlayChoice ctors found =
+  if ctors then
+    orElseOpt (orElseOpt found.ocOwnedType found.ocOwnedCtor) found.ocBareType
+  else
+    found.ocOwnedCtor
+
+public export data OverlayCandidates = OverlayCandidates {
+  ocOwnedType : Option Decl,
+  ocOwnedCtor : Option Decl,
+  ocBareType : Option Decl,
+}
+
+export
+noOverlayCandidates : OverlayCandidates
+noOverlayCandidates = OverlayCandidates {
+  ocOwnedType = None,
+  ocOwnedCtor = None,
+  ocBareType = None,
+}
+
+-- The three first-wins candidates, in the precedence order `overlayChoice`
 -- applies:
 --
 --   ownedType — first decl DECLARED BY `mid` whose TYPE name is `n`   (the `(..)` rule)
@@ -221,16 +241,16 @@ findOverlayDecl mid n ctors cur idx =
 --
 -- Each is recorded independently, so a decl can fill two of them at once (a
 -- record's sole variant carries the type's own name).  The fold stops once the
--- candidate `findOverlayDecl` reads is filled: `ownedType` with `(..)`, `ownedCtor`
+-- candidate `findOverlayDecl` reads is filled: `ocOwnedType` with `(..)`, `ocOwnedCtor`
 -- without.  A hit counts only where `declEnvRowVisible` would show its decl to the
 -- reader at `cur`.
 overlayHits : String ->
   String ->
   Bool ->
   Int ->
-  (Option Decl, Option Decl, Option Decl) ->
+  OverlayCandidates ->
   List OverlayHit ->
-  (Option Decl, Option Decl, Option Decl)
+  OverlayCandidates
 overlayHits mid n ctors cur acc0 hits0 = go acc0 hits0
   where
     go acc [] = acc
@@ -252,15 +272,15 @@ overlayHitVisible cur h =
     || declEnvSiblingSees cur m
     || declEnvVisibleTo cur m.demOrd True && h.ohPublic
 
-overlayDecided : Bool -> (Option Decl, Option Decl, Option Decl) -> Bool
-overlayDecided ctors (ownedType, ownedCtor, _) =
-  if ctors then isSome ownedType else isSome ownedCtor
+overlayDecided : Bool -> OverlayCandidates -> Bool
+overlayDecided ctors found =
+  if ctors then isSome found.ocOwnedType else isSome found.ocOwnedCtor
 
 overlayScanOne : String ->
   String ->
-  (Option Decl, Option Decl, Option Decl) ->
+  OverlayCandidates ->
   Decl ->
-  (Option Decl, Option Decl, Option Decl)
+  OverlayCandidates
 overlayScanOne mid n acc decl0 = go decl0
   where
     go (DAttrib _ d) = go d
@@ -280,21 +300,29 @@ overlayNote : String ->
   String ->
   TyConOrigin ->
   Decl ->
-  (Option Decl, Option Decl, Option Decl) ->
-  (Option Decl, Option Decl, Option Decl)
-overlayNote mid n tn o d acc = match acc
-  (ownedType, ownedCtor, bareType) =>
-    let hitType = tn == n
-    let hitCtor = declCtorNamed n d
-    if hitType || hitCtor then
-      let owned = declOwnedBy mid tn o
-      (
-        if hitType && owned then orElseOpt ownedType (Some d) else ownedType,
-        if hitCtor && owned then orElseOpt ownedCtor (Some d) else ownedCtor,
-        if hitType then orElseOpt bareType (Some d) else bareType,
-      )
-    else
-      acc
+  OverlayCandidates ->
+  OverlayCandidates
+overlayNote mid n tn o d acc =
+  let hitType = tn == n
+  let hitCtor = declCtorNamed n d
+  if hitType || hitCtor then
+    let owned = declOwnedBy mid tn o
+    OverlayCandidates {
+      ocOwnedType =
+        if hitType && owned then
+          orElseOpt acc.ocOwnedType (Some d)
+        else
+          acc.ocOwnedType,
+      ocOwnedCtor =
+        if hitCtor && owned then
+          orElseOpt acc.ocOwnedCtor (Some d)
+        else
+          acc.ocOwnedCtor,
+      ocBareType =
+        if hitType then orElseOpt acc.ocBareType (Some d) else acc.ocBareType,
+    }
+  else
+    acc
 
 -- Does this decl's DECLARATION identity name module `mid`?  Both sides go through
 -- `mkIdent`, so an ABSENT identity matches NOTHING — not even another absence.  That
@@ -661,17 +689,22 @@ importedContextRows _ _ = []
 (DTypeSig false "memberOverlayDecl" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "memberOverlayDecl" ((PVar "cur") (PVar "idx") (PVar "mid") (PCon "UseMember" (PVar "n") (PVar "ctors") PWild PWild)) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findOverlayDecl") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "idx")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "findOverlayDecl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
-(DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (ETuple (EVar "None") (EVar "None") (EVar "None"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx")))) (arm (PTuple (PVar "ownedType") (PVar "ownedCtor") (PVar "bareType")) () (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EVar "ownedType")) (EVar "ownedCtor"))) (EVar "bareType")) (EVar "ownedCtor")))))
-(DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))))
+(DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EApp (EApp (EVar "overlayChoice") (EVar "ctors")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "noOverlayCandidates")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx"))))))
+(DTypeSig true "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
+(DFunDef false "overlayChoice" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "found") "ocOwnedType")) (EFieldAccess (EVar "found") "ocOwnedCtor"))) (EFieldAccess (EVar "found") "ocBareType")) (EFieldAccess (EVar "found") "ocOwnedCtor")))
+(DData Public "OverlayCandidates" () ((variant "OverlayCandidates" (ConNamed (field "ocOwnedType" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocOwnedCtor" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocBareType" (TyApp (TyCon "Option") (TyCon "Decl")))))) ())
+(DTypeSig true "noOverlayCandidates" (TyCon "OverlayCandidates"))
+(DFunDef false "noOverlayCandidates" () (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EVar "None")) (fa "ocOwnedCtor" (EVar "None")) (fa "ocBareType" (EVar "None")))))
+(DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "OverlayCandidates") (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyCon "OverlayCandidates"))))))))
 (DFunDef false "overlayHits" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "acc0") (PVar "hits0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "h") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EApp (EApp (EVar "overlayHitVisible") (EVar "cur")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "overlayScanOne") (EVar "mid")) (EVar "n")) (EVar "acc")) (EFieldAccess (EVar "h") "ohDecl")) (EVar "acc"))) (DoExpr (EIf (EApp (EApp (EVar "overlayDecided") (EVar "ctors")) (EVar "acc2")) (EVar "acc2") (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "hits0"))))
 (DTypeSig false "overlayHitVisible" (TyFun (TyCon "Int") (TyFun (TyCon "OverlayHit") (TyCon "Bool"))))
 (DFunDef false "overlayHitVisible" ((PVar "cur") (PVar "h")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "h") "ohRow")) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EBinOp "&&" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "h") "ohPublic"))))))
-(DTypeSig false "overlayDecided" (TyFun (TyCon "Bool") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyCon "Bool"))))
-(DFunDef false "overlayDecided" ((PVar "ctors") (PTuple (PVar "ownedType") (PVar "ownedCtor") PWild)) (EIf (EVar "ctors") (EApp (EVar "isSome") (EVar "ownedType")) (EApp (EVar "isSome") (EVar "ownedCtor"))))
-(DTypeSig false "overlayScanOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyCon "Decl") (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
+(DTypeSig false "overlayDecided" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyCon "Bool"))))
+(DFunDef false "overlayDecided" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EVar "isSome") (EFieldAccess (EVar "found") "ocOwnedType")) (EApp (EVar "isSome") (EFieldAccess (EVar "found") "ocOwnedCtor"))))
+(DTypeSig false "overlayScanOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "OverlayCandidates") (TyFun (TyCon "Decl") (TyCon "OverlayCandidates"))))))
 (DFunDef false "overlayScanOne" ((PVar "mid") (PVar "n") (PVar "acc") (PVar "decl0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "tn")) (rf "dataOrigin" (PVar "o"))) false))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayNote") (EVar "mid")) (EVar "n")) (EVar "tn")) (EVar "o")) (EVar "d")) (EVar "acc"))) (clause ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "tn")) (rf "newtypeOrigin" (PVar "o"))) false))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayNote") (EVar "mid")) (EVar "n")) (EVar "tn")) (EVar "o")) (EVar "d")) (EVar "acc"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "decl0"))))
-(DTypeSig false "overlayNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Decl") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))))
-(DFunDef false "overlayNote" ((PVar "mid") (PVar "n") (PVar "tn") (PVar "o") (PVar "d") (PVar "acc")) (EMatch (EVar "acc") (arm (PTuple (PVar "ownedType") (PVar "ownedCtor") (PVar "bareType")) () (EBlock (DoLet false false (PVar "hitType") (EBinOp "==" (EVar "tn") (EVar "n"))) (DoLet false false (PVar "hitCtor") (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EVar "hitType") (EVar "hitCtor")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EVar "declOwnedBy") (EVar "mid")) (EVar "tn")) (EVar "o"))) (DoExpr (ETuple (EIf (EBinOp "&&" (EVar "hitType") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EVar "ownedType")) (EApp (EVar "Some") (EVar "d"))) (EVar "ownedType")) (EIf (EBinOp "&&" (EVar "hitCtor") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EVar "ownedCtor")) (EApp (EVar "Some") (EVar "d"))) (EVar "ownedCtor")) (EIf (EVar "hitType") (EApp (EApp (EVar "orElseOpt") (EVar "bareType")) (EApp (EVar "Some") (EVar "d"))) (EVar "bareType"))))) (EVar "acc")))))))
+(DTypeSig false "overlayNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Decl") (TyFun (TyCon "OverlayCandidates") (TyCon "OverlayCandidates"))))))))
+(DFunDef false "overlayNote" ((PVar "mid") (PVar "n") (PVar "tn") (PVar "o") (PVar "d") (PVar "acc")) (EBlock (DoLet false false (PVar "hitType") (EBinOp "==" (EVar "tn") (EVar "n"))) (DoLet false false (PVar "hitCtor") (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EVar "hitType") (EVar "hitCtor")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EVar "declOwnedBy") (EVar "mid")) (EVar "tn")) (EVar "o"))) (DoExpr (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EIf (EBinOp "&&" (EVar "hitType") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocOwnedType")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocOwnedType"))) (fa "ocOwnedCtor" (EIf (EBinOp "&&" (EVar "hitCtor") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocOwnedCtor")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocOwnedCtor"))) (fa "ocBareType" (EIf (EVar "hitType") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocBareType")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocBareType"))))))) (EVar "acc")))))
 (DTypeSig false "declOwnedBy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))))
 (DFunDef false "declOwnedBy" ((PVar "mid") (PVar "tyName") (PVar "o")) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsType")) (EApp (EVar "OriginModule") (EVar "mid"))) (EVar "tyName")) (arm (PCon "Some" (PVar "want")) () (EBinOp "==" (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsType")) (EVar "o")) (EVar "tyName")) (EApp (EVar "Some") (EVar "want")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "registerImportOverlay" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TcEnv")))))
@@ -734,17 +767,22 @@ importedContextRows _ _ = []
 (DTypeSig false "memberOverlayDecl" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyFun (TyCon "String") (TyFun (TyCon "UseMember") (TyApp (TyCon "List") (TyCon "Decl")))))))
 (DFunDef false "memberOverlayDecl" ((PVar "cur") (PVar "idx") (PVar "mid") (PCon "UseMember" (PVar "n") (PVar "ctors") PWild PWild)) (EMatch (EApp (EApp (EApp (EApp (EApp (EVar "findOverlayDecl") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "idx")) (arm (PCon "Some" (PVar "d")) () (EListLit (EVar "d"))) (arm (PCon "None") () (EListLit))))
 (DTypeSig false "findOverlayDecl" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyApp (TyCon "List") (TyCon "OverlayHit"))) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
-(DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EMatch (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (ETuple (EVar "None") (EVar "None") (EVar "None"))) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx")))) (arm (PTuple (PVar "ownedType") (PVar "ownedCtor") (PVar "bareType")) () (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EVar "ownedType")) (EVar "ownedCtor"))) (EVar "bareType")) (EVar "ownedCtor")))))
-(DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))))
+(DFunDef false "findOverlayDecl" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "idx")) (EApp (EApp (EVar "overlayChoice") (EVar "ctors")) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayHits") (EVar "mid")) (EVar "n")) (EVar "ctors")) (EVar "cur")) (EVar "noOverlayCandidates")) (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "n")) (EVar "idx"))))))
+(DTypeSig true "overlayChoice" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyApp (TyCon "Option") (TyCon "Decl")))))
+(DFunDef false "overlayChoice" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EApp (EVar "orElseOpt") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "found") "ocOwnedType")) (EFieldAccess (EVar "found") "ocOwnedCtor"))) (EFieldAccess (EVar "found") "ocBareType")) (EFieldAccess (EVar "found") "ocOwnedCtor")))
+(DData Public "OverlayCandidates" () ((variant "OverlayCandidates" (ConNamed (field "ocOwnedType" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocOwnedCtor" (TyApp (TyCon "Option") (TyCon "Decl"))) (field "ocBareType" (TyApp (TyCon "Option") (TyCon "Decl")))))) ())
+(DTypeSig true "noOverlayCandidates" (TyCon "OverlayCandidates"))
+(DFunDef false "noOverlayCandidates" () (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EVar "None")) (fa "ocOwnedCtor" (EVar "None")) (fa "ocBareType" (EVar "None")))))
+(DTypeSig false "overlayHits" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Bool") (TyFun (TyCon "Int") (TyFun (TyCon "OverlayCandidates") (TyFun (TyApp (TyCon "List") (TyCon "OverlayHit")) (TyCon "OverlayCandidates"))))))))
 (DFunDef false "overlayHits" ((PVar "mid") (PVar "n") (PVar "ctors") (PVar "cur") (PVar "acc0") (PVar "hits0")) (ELetGroup ((lgb "go" (clause ((PVar "acc") (PList)) (EVar "acc")) (clause ((PVar "acc") (PCons (PVar "h") (PVar "rest"))) (EBlock (DoLet false false (PVar "acc2") (EIf (EApp (EApp (EVar "overlayHitVisible") (EVar "cur")) (EVar "h")) (EApp (EApp (EApp (EApp (EVar "overlayScanOne") (EVar "mid")) (EVar "n")) (EVar "acc")) (EFieldAccess (EVar "h") "ohDecl")) (EVar "acc"))) (DoExpr (EIf (EApp (EApp (EVar "overlayDecided") (EVar "ctors")) (EVar "acc2")) (EVar "acc2") (EApp (EApp (EVar "go") (EVar "acc2")) (EVar "rest")))))))) (EApp (EApp (EVar "go") (EVar "acc0")) (EVar "hits0"))))
 (DTypeSig false "overlayHitVisible" (TyFun (TyCon "Int") (TyFun (TyCon "OverlayHit") (TyCon "Bool"))))
 (DFunDef false "overlayHitVisible" ((PVar "cur") (PVar "h")) (EBlock (DoLet false false (PVar "m") (EFieldAccess (EVar "h") "ohRow")) (DoExpr (EBinOp "||" (EBinOp "||" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "False")) (EApp (EApp (EVar "declEnvSiblingSees") (EVar "cur")) (EVar "m"))) (EBinOp "&&" (EApp (EApp (EApp (EVar "declEnvVisibleTo") (EVar "cur")) (EFieldAccess (EVar "m") "demOrd")) (EVar "True")) (EFieldAccess (EVar "h") "ohPublic"))))))
-(DTypeSig false "overlayDecided" (TyFun (TyCon "Bool") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyCon "Bool"))))
-(DFunDef false "overlayDecided" ((PVar "ctors") (PTuple (PVar "ownedType") (PVar "ownedCtor") PWild)) (EIf (EVar "ctors") (EApp (EVar "isSome") (EVar "ownedType")) (EApp (EVar "isSome") (EVar "ownedCtor"))))
-(DTypeSig false "overlayScanOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyFun (TyCon "Decl") (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))
+(DTypeSig false "overlayDecided" (TyFun (TyCon "Bool") (TyFun (TyCon "OverlayCandidates") (TyCon "Bool"))))
+(DFunDef false "overlayDecided" ((PVar "ctors") (PVar "found")) (EIf (EVar "ctors") (EApp (EVar "isSome") (EFieldAccess (EVar "found") "ocOwnedType")) (EApp (EVar "isSome") (EFieldAccess (EVar "found") "ocOwnedCtor"))))
+(DTypeSig false "overlayScanOne" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "OverlayCandidates") (TyFun (TyCon "Decl") (TyCon "OverlayCandidates"))))))
 (DFunDef false "overlayScanOne" ((PVar "mid") (PVar "n") (PVar "acc") (PVar "decl0")) (ELetGroup ((lgb "go" (clause ((PCon "DAttrib" PWild (PVar "d"))) (EApp (EVar "go") (EVar "d"))) (clause ((PAs "d" (PRec "DData" ((rf "dataName" (PVar "tn")) (rf "dataOrigin" (PVar "o"))) false))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayNote") (EVar "mid")) (EVar "n")) (EVar "tn")) (EVar "o")) (EVar "d")) (EVar "acc"))) (clause ((PAs "d" (PRec "DNewtype" ((rf "newtypeName" (PVar "tn")) (rf "newtypeOrigin" (PVar "o"))) false))) (EApp (EApp (EApp (EApp (EApp (EApp (EVar "overlayNote") (EVar "mid")) (EVar "n")) (EVar "tn")) (EVar "o")) (EVar "d")) (EVar "acc"))) (clause (PWild) (EVar "acc")))) (EApp (EVar "go") (EVar "decl0"))))
-(DTypeSig false "overlayNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Decl") (TyFun (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))) (TyTuple (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl")) (TyApp (TyCon "Option") (TyCon "Decl"))))))))))
-(DFunDef false "overlayNote" ((PVar "mid") (PVar "n") (PVar "tn") (PVar "o") (PVar "d") (PVar "acc")) (EMatch (EVar "acc") (arm (PTuple (PVar "ownedType") (PVar "ownedCtor") (PVar "bareType")) () (EBlock (DoLet false false (PVar "hitType") (EBinOp "==" (EVar "tn") (EVar "n"))) (DoLet false false (PVar "hitCtor") (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EVar "hitType") (EVar "hitCtor")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EVar "declOwnedBy") (EVar "mid")) (EVar "tn")) (EVar "o"))) (DoExpr (ETuple (EIf (EBinOp "&&" (EVar "hitType") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EVar "ownedType")) (EApp (EVar "Some") (EVar "d"))) (EVar "ownedType")) (EIf (EBinOp "&&" (EVar "hitCtor") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EVar "ownedCtor")) (EApp (EVar "Some") (EVar "d"))) (EVar "ownedCtor")) (EIf (EVar "hitType") (EApp (EApp (EVar "orElseOpt") (EVar "bareType")) (EApp (EVar "Some") (EVar "d"))) (EVar "bareType"))))) (EVar "acc")))))))
+(DTypeSig false "overlayNote" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyFun (TyCon "Decl") (TyFun (TyCon "OverlayCandidates") (TyCon "OverlayCandidates"))))))))
+(DFunDef false "overlayNote" ((PVar "mid") (PVar "n") (PVar "tn") (PVar "o") (PVar "d") (PVar "acc")) (EBlock (DoLet false false (PVar "hitType") (EBinOp "==" (EVar "tn") (EVar "n"))) (DoLet false false (PVar "hitCtor") (EApp (EApp (EVar "declCtorNamed") (EVar "n")) (EVar "d"))) (DoExpr (EIf (EBinOp "||" (EVar "hitType") (EVar "hitCtor")) (EBlock (DoLet false false (PVar "owned") (EApp (EApp (EApp (EVar "declOwnedBy") (EVar "mid")) (EVar "tn")) (EVar "o"))) (DoExpr (ERecordCreate "OverlayCandidates" ((fa "ocOwnedType" (EIf (EBinOp "&&" (EVar "hitType") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocOwnedType")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocOwnedType"))) (fa "ocOwnedCtor" (EIf (EBinOp "&&" (EVar "hitCtor") (EVar "owned")) (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocOwnedCtor")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocOwnedCtor"))) (fa "ocBareType" (EIf (EVar "hitType") (EApp (EApp (EVar "orElseOpt") (EFieldAccess (EVar "acc") "ocBareType")) (EApp (EVar "Some") (EVar "d"))) (EFieldAccess (EVar "acc") "ocBareType"))))))) (EVar "acc")))))
 (DTypeSig false "declOwnedBy" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "TyConOrigin") (TyCon "Bool")))))
 (DFunDef false "declOwnedBy" ((PVar "mid") (PVar "tyName") (PVar "o")) (EMatch (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsType")) (EApp (EVar "OriginModule") (EVar "mid"))) (EVar "tyName")) (arm (PCon "Some" (PVar "want")) () (EBinOp "==" (EApp (EApp (EApp (EVar "mkIdent") (EVar "NsType")) (EVar "o")) (EVar "tyName")) (EApp (EVar "Some") (EVar "want")))) (arm (PCon "None") () (EVar "False"))))
 (DTypeSig true "registerImportOverlay" (TyFun (TyCon "TcEnv") (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyCon "TcEnv")))))

@@ -523,23 +523,14 @@ ARROW
 UPPER "Int"
 NEWLINE
 IDENT "minIndentGo"
-LBRACKET
-RBRACKET
-IDENT "acc"
+IDENT "lines"
+IDENT "start"
 EQUAL
-IDENT "acc"
-NEWLINE
-IDENT "minIndentGo"
+IDENT "fold"
 LPAREN
+IDENT "acc"
 IDENT "l"
-CONS
-IDENT "rest"
-RPAREN
-IDENT "acc"
-EQUAL
-IDENT "minIndentGo"
-IDENT "rest"
-LPAREN
+FAT_ARROW
 IDENT "min"
 IDENT "acc"
 LPAREN
@@ -547,6 +538,8 @@ IDENT "indentOf"
 IDENT "l"
 RPAREN
 RPAREN
+IDENT "start"
+IDENT "lines"
 NEWLINE
 IDENT "normalizeMin"
 COLON

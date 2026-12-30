@@ -1,6 +1,6 @@
 -- Tests of `types.tc_mono`'s own API: the builtin tycon mints, variable ids, substitution,
 -- one-sided matching and overlap, the arrow/head projections, and the signature-slot and
--- obligation-argument readings (`abstractSlotIds`, `declaredOblArgOk`, `oblArgKey`).  Properties run over a
+-- obligation-argument readings (`sigTvarIds`, `declaredOblArgOk`, `oblArgKey`).  Properties run over a
 -- model type language (`MTy`) whose reading as a `Mono` is the generator; the expected
 -- answer of each law is computed on the model, never read back from the module under test.
 
@@ -27,7 +27,7 @@ import types.effect_authority.{Authority(..), Authvar(..)}
 import types.effect_domain.{Param(..)}
 import types.repr.{Mono(..), Tyvar(..), ppMono, tupleSpine}
 import types.tc_mono.{
-  abstractSlotIds,
+  sigTvarIds,
   patVarsTc,
   tyAppSpine,
   tyVarNames,
@@ -375,10 +375,10 @@ test "nthFunDomain reads the k-th curried domain and is None past the arrow spin
     expectTrue (isNone (nthFunDomain 0 int)),
   ]
 
-test "abstractSlotIds lists the variables of a vector in order and skips solved positions" =
+test "sigTvarIds lists the variables of a vector in order and skips solved positions" =
   expectEqual
     [3, 9]
-    (abstractSlotIds [
+    (sigTvarIds [
       toMono (MVar 3),
       tconBuiltin "Int",
       toMono (MVar 9),
@@ -387,7 +387,7 @@ test "abstractSlotIds lists the variables of a vector in order and skips solved 
 
 test "a variable bound to a type is no longer abstract" =
   let bound = TVar (Ref (Link (tconBuiltin "Int")))
-  expectEqual [9] (abstractSlotIds [bound, toMono (MVar 9)])
+  expectEqual [9] (sigTvarIds [bound, toMono (MVar 9)])
 
 test "a declared obligation argument is admitted when its variables are all bound" =
   let box = tconFrom (OriginModule "probe") "Box"

@@ -1,5 +1,5 @@
 # META
-source_lines=412
+source_lines=378
 stages=DESUGAR,MARK
 # SOURCE
 -- The impl entries of the program: grouping by method, narrowing to the entry a
@@ -24,6 +24,8 @@ import support.ordmap.{
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{reverseL, filterList, anyList, startsWith, dedupBy}
+import ir.instance_symbols.{ImplHead(..)}
+import backend.emit_plan.{narrowByIface}
 
 -- The declared arity of a method named by a bare head (a `CVar` naming an interface
 -- method, which arg-tag dispatch serves): the declared arity its impl entries carry.
@@ -32,16 +34,6 @@ bareMethodDeclaredArity : Emit -> String -> Int
 bareMethodDeclaredArity e method = match (methodImpls e method).inOrder
   ent :: _ => implEntryDeclaredArity ent
   [] => 0
-
--- the DECLARATION word of the interface an impl entry implements: the qualified
--- `ifaceWordOf` word both entry kinds carry.  It is also
--- the word a `CMethod` occurrence carries for the interface it resolved to, so the
--- two compare with `==` (`narrowImplsByIface`).
-export
-implEntryIfaceWord : CImplEntry -> String
-implEntryIfaceWord (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-implEntryIfaceWord (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
-  ifaceWord
 
 noMethodImpls : MethodImpls
 noMethodImpls = MethodImpls { inOrder = [], byKey = omEmpty }
@@ -75,15 +67,6 @@ methodImpls e method = match !e.implsByMethod
   Some m => optionOr noMethodImpls (omLookup method m)
   None => panic "llvm: implsByMethod read before install (internal error)"
 
--- the candidates of the interface a `CMethod` resolved to (`""`: no interface was
--- recorded, and nothing is narrowed).  Two interfaces' same-spelled methods at one
--- head (#1265), or a same-spelled interface beside an inherited default (#1619), are
--- never candidates for one another.
-narrowImplsByIface : String -> List CImplEntry -> List CImplEntry
-narrowImplsByIface "" impls = impls
-narrowImplsByIface iface impls =
-  filterList (ent => implEntryIfaceWord ent == iface) impls
-
 -- #1852: keep only the candidates whose OWN declared arity is the arity the call
 -- site was resolved at.  Two unrelated interfaces may declare the same-spelled
 -- method at DIFFERENT arity on the SAME receiver head
@@ -109,7 +92,7 @@ export
 implForSite : Emit -> String -> String -> String -> Int -> Option CImplEntry
 implForSite e method iface tag siteArity =
   let atKey = optionOr [] (omLookup tag (methodImpls e method).byKey)
-  head (narrowImplsByArity (narrowImplsByIface iface atKey) siteArity)
+  head (narrowImplsByArity (narrowByIface iface atKey) siteArity)
 
 -- the lifted LLVM name of an inherited default's per-instance body:
 -- `mdk_default_<iface>_<method>_<instance key>`.  It is keyed by the interface that
@@ -143,15 +126,12 @@ export
 -- PRELUDE instance -- the table lowered alone still lists the program's instances
 -- as inheritors of a prelude interface's default, and those entries are the
 -- program's to define.
-preludeImplSymbols : List (String, String, String, String) ->
+preludeImplSymbols : List ImplHead ->
   List CImplEntry ->
   List (String, String, String)
 preludeImplSymbols ownImpls entries =
-  let own = omFromNames (map (row => implHeadRowKey row) ownImpls) omEmpty
+  let own = omFromNames (map (row => row.headKey) ownImpls) omEmpty
   preludeImplSymbolsGo own entries omEmpty
-
-implHeadRowKey : (String, String, String, String) -> String
-implHeadRowKey (_, _, _, key) = key
 
 preludeImplSymbolsGo : OrdMap Unit ->
   List CImplEntry ->
@@ -261,7 +241,7 @@ implEntryPositions (CImplEntry _ _ _ (CImplDefault _ _ _ _ positions _ _)) =
 siteImpls : Emit -> String -> String -> Int -> List CImplEntry
 siteImpls e name iface siteArity =
   narrowImplsByArity
-    (narrowImplsByIface iface (methodImpls e name).inOrder)
+    (narrowByIface iface (methodImpls e name).inOrder)
     siteArity
 
 export
@@ -283,7 +263,8 @@ hasPreludeImpl e method key = isSome (preludeImplSym e method key)
 
 -- the impl groups of one method, in program order.
 implGroupsForMethod : Emit -> String -> List ImplGroup
-implGroupsForMethod e method = filterGroupsByMethod method !e.implGroups
+implGroupsForMethod e method =
+  filterList (g => groupMethodOf g == method) !e.implGroups
 
 export
 implGroupsForMethodArity : Emit -> String -> String -> Int -> List ImplGroup
@@ -306,12 +287,6 @@ filterGroupsForEntries e method entries groups = go groups
         g :: go rest
       else
         go rest
-
-filterGroupsByMethod : String -> List ImplGroup -> List ImplGroup
-filterGroupsByMethod _ [] = []
-filterGroupsByMethod method (g :: rest)
-  | groupMethodOf g == method = g :: filterGroupsByMethod method rest
-  | otherwise = filterGroupsByMethod method rest
 
 export
 groupTag : ImplGroup -> String
@@ -377,15 +352,6 @@ implGroupOrigin g =
   SymbolOrigin "impl \{groupMethodOf g} for \{groupTag g}" "" 0 0
 
 export
-indexImplGroupEntries : List CImplEntry ->
-  Int ->
-  OrdMap CImplEntry ->
-  OrdMap CImplEntry
-indexImplGroupEntries [] _ acc = acc
-indexImplGroupEntries (entry :: rest) i acc =
-  indexImplGroupEntries rest (i + 1) (omInsert (intToString i) entry acc)
-
-export
 resolveImplGroup : Emit -> OrdMap CImplEntry -> ImplClauseGroup -> ImplGroup
 resolveImplGroup e index group =
   let entries =
@@ -428,11 +394,10 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("ir" "instance_symbols") ((mem "ImplHead" true))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "narrowByIface" false))))
 (DTypeSig true "bareMethodDeclaredArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "bareMethodDeclaredArity" ((PVar "e") (PVar "method")) (EMatch (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "inOrder") (arm (PCons (PVar "ent") PWild) () (EApp (EVar "implEntryDeclaredArity") (EVar "ent"))) (arm (PList) () (ELit (LInt 0)))))
-(DTypeSig true "implEntryIfaceWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
 (DTypeSig false "noMethodImpls" (TyCon "MethodImpls"))
 (DFunDef false "noMethodImpls" () (ERecordCreate "MethodImpls" ((fa "inOrder" (EListLit)) (fa "byKey" (EVar "omEmpty")))))
 (DTypeSig false "methodImplsOf" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "MethodImpls")))
@@ -443,23 +408,18 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "installImplIndex" ((PVar "e") (PVar "entries")) (EBlock (DoLet false false (PVar "newestFirst") (EApp (EVar "groupReversed") (EApp (EApp (EVar "map") (ELam ((PVar "ent")) (ETuple (EApp (EVar "entryMethod") (EVar "ent")) (EVar "ent")))) (EVar "entries")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "implsByMethod")) (EApp (EVar "Some") (EApp (EApp (EVar "omMapValues") (EVar "methodImplsOf")) (EVar "newestFirst")))))))
 (DTypeSig false "methodImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "MethodImpls"))))
 (DFunDef false "methodImpls" ((PVar "e") (PVar "method")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "implsByMethod")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "optionOr") (EVar "noMethodImpls")) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "llvm: implsByMethod read before install (internal error)"))))))
-(DTypeSig false "narrowImplsByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "narrowImplsByIface" ((PLit (LString "")) (PVar "impls")) (EVar "impls"))
-(DFunDef false "narrowImplsByIface" ((PVar "iface") (PVar "impls")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "impls")))
 (DTypeSig false "narrowImplsByArity" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "narrowImplsByArity" ((PVar "impls") (PVar "siteArity")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "ent")) (EVar "siteArity")))) (EVar "impls")))
 (DTypeSig true "implForSite" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForSite" ((PVar "e") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EBlock (DoLet false false (PVar "atKey") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "byKey")))) (DoExpr (EApp (EVar "head") (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EVar "atKey"))) (EVar "siteArity"))))))
+(DFunDef false "implForSite" ((PVar "e") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EBlock (DoLet false false (PVar "atKey") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "byKey")))) (DoExpr (EApp (EVar "head") (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EVar "atKey"))) (EVar "siteArity"))))))
 (DTypeSig false "implDefaultFnName" (TyFun (TyCon "ImplSym") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implDefaultFnName" ((PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EApp (EVar "LN.LDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))
 (DTypeSig false "defaultFnPrefix" (TyCon "String"))
 (DFunDef false "defaultFnPrefix" () (ELit (LString "mdk.default.")))
 (DTypeSig false "implFnName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnName" ((PVar "tag") (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "method"))))
-(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EApp (EVar "implHeadRowKey") (EVar "row")))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
-(DTypeSig false "implHeadRowKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String")) (TyCon "String")))
-(DFunDef false "implHeadRowKey" ((PTuple PWild PWild PWild (PVar "key"))) (EVar "key"))
+(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
+(DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EVar "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "headKey"))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
 (DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
 (DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
@@ -489,7 +449,7 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DTypeSig false "siteImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))))
-(DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "name")) "inOrder"))) (EVar "siteArity")))
+(DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "name")) "inOrder"))) (EVar "siteArity")))
 (DTypeSig true "foreignImplKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignImplKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))
 (DTypeSig true "foreignImplGroup" (TyFun (TyCon "Emit") (TyFun (TyCon "ImplGroup") (TyCon "Bool"))))
@@ -499,14 +459,11 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DTypeSig false "hasPreludeImpl" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "hasPreludeImpl" ((PVar "e") (PVar "method") (PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "preludeImplSym") (EVar "e")) (EVar "method")) (EVar "key"))))
 (DTypeSig false "implGroupsForMethod" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ImplGroup")))))
-(DFunDef false "implGroupsForMethod" ((PVar "e") (PVar "method")) (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EUnOp "!" (EFieldAccess (EVar "e") "implGroups"))))
+(DFunDef false "implGroupsForMethod" ((PVar "e") (PVar "method")) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EBinOp "==" (EApp (EVar "groupMethodOf") (EVar "g")) (EVar "method")))) (EUnOp "!" (EFieldAccess (EVar "e") "implGroups"))))
 (DTypeSig true "implGroupsForMethodArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "ImplGroup")))))))
 (DFunDef false "implGroupsForMethodArity" ((PVar "e") (PVar "method") (PVar "iface") (PVar "siteArity")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EVar "siteImpls") (EVar "e")) (EVar "method")) (EVar "iface")) (EVar "siteArity"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "filterGroupsForEntries") (EVar "e")) (EVar "method")) (EVar "entries")) (EApp (EApp (EVar "implGroupsForMethod") (EVar "e")) (EVar "method"))))))
 (DTypeSig false "filterGroupsForEntries" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyCon "ImplGroup")))))))
 (DFunDef false "filterGroupsForEntries" ((PVar "e") (PVar "method") (PVar "entries") (PVar "groups")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EVar "method")) (EVar "entry")) (EApp (EVar "groupFnName") (EVar "g"))))) (EVar "entries")) (EBinOp "::" (EVar "g") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "groups"))))
-(DTypeSig false "filterGroupsByMethod" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyCon "ImplGroup")))))
-(DFunDef false "filterGroupsByMethod" (PWild (PList)) (EListLit))
-(DFunDef false "filterGroupsByMethod" ((PVar "method") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "groupMethodOf") (EVar "g")) (EVar "method")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "groupTag" (TyFun (TyCon "ImplGroup") (TyCon "String")))
 (DFunDef false "groupTag" ((PCon "ImplGroup" PWild (PVar "tag") PWild PWild PWild PWild PWild PWild)) (EVar "tag"))
 (DTypeSig true "groupFnName" (TyFun (TyCon "ImplGroup") (TyCon "String")))
@@ -533,9 +490,6 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "implGroupScope" ((PCon "ImplGroup" (PVar "method") PWild (PVar "key") PWild PWild PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DTypeSig true "implGroupOrigin" (TyFun (TyCon "ImplGroup") (TyCon "SymbolOrigin")))
 (DFunDef false "implGroupOrigin" ((PVar "g")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "groupMethodOf") (EVar "g")))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "groupTag") (EVar "g")))) (ELit (LString "")))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
-(DTypeSig true "indexImplGroupEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
-(DFunDef false "indexImplGroupEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "indexImplGroupEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig true "resolveImplGroup" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplGroup")))))
 (DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EVar "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EVar "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EVar "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "entryBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
 (DTypeSig true "numberGroups" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplGroup"))))))
@@ -555,11 +509,10 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DUse false (UseGroup ("support" "symbol_encoding") ((mem "encodeComponent" false))))
 (DUse false (UseGroup ("support" "symbol_origin") ((mem "SymbolOrigin" true))))
 (DUse false (UseGroup ("support" "util") ((mem "reverseL" false) (mem "filterList" false) (mem "anyList" false) (mem "startsWith" false) (mem "dedupBy" false))))
+(DUse false (UseGroup ("ir" "instance_symbols") ((mem "ImplHead" true))))
+(DUse false (UseGroup ("backend" "emit_plan") ((mem "narrowByIface" false))))
 (DTypeSig true "bareMethodDeclaredArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "Int"))))
 (DFunDef false "bareMethodDeclaredArity" ((PVar "e") (PVar "method")) (EMatch (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "inOrder") (arm (PCons (PVar "ent") PWild) () (EApp (EVar "implEntryDeclaredArity") (EVar "ent"))) (arm (PList) () (ELit (LInt 0)))))
-(DTypeSig true "implEntryIfaceWord" (TyFun (TyCon "CImplEntry") (TyCon "String")))
-(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild (PVar "iface") PWild PWild PWild PWild))) (EVar "iface"))
-(DFunDef false "implEntryIfaceWord" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" (PVar "ifaceWord") PWild PWild PWild PWild PWild PWild))) (EVar "ifaceWord"))
 (DTypeSig false "noMethodImpls" (TyCon "MethodImpls"))
 (DFunDef false "noMethodImpls" () (ERecordCreate "MethodImpls" ((fa "inOrder" (EListLit)) (fa "byKey" (EVar "omEmpty")))))
 (DTypeSig false "methodImplsOf" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyCon "MethodImpls")))
@@ -570,23 +523,18 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "installImplIndex" ((PVar "e") (PVar "entries")) (EBlock (DoLet false false (PVar "newestFirst") (EApp (EVar "groupReversed") (EApp (EApp (EMethodRef "map") (ELam ((PVar "ent")) (ETuple (EApp (EVar "entryMethod") (EVar "ent")) (EVar "ent")))) (EVar "entries")))) (DoExpr (EApp (EApp (EVar "$setRef") (EFieldAccess (EVar "e") "implsByMethod")) (EApp (EVar "Some") (EApp (EApp (EVar "omMapValues") (EVar "methodImplsOf")) (EVar "newestFirst")))))))
 (DTypeSig false "methodImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyCon "MethodImpls"))))
 (DFunDef false "methodImpls" ((PVar "e") (PVar "method")) (EMatch (EUnOp "!" (EFieldAccess (EVar "e") "implsByMethod")) (arm (PCon "Some" (PVar "m")) () (EApp (EApp (EVar "optionOr") (EVar "noMethodImpls")) (EApp (EApp (EVar "omLookup") (EVar "method")) (EVar "m")))) (arm (PCon "None") () (EApp (EVar "panic") (ELit (LString "llvm: implsByMethod read before install (internal error)"))))))
-(DTypeSig false "narrowImplsByIface" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyCon "CImplEntry")))))
-(DFunDef false "narrowImplsByIface" ((PLit (LString "")) (PVar "impls")) (EVar "impls"))
-(DFunDef false "narrowImplsByIface" ((PVar "iface") (PVar "impls")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryIfaceWord") (EVar "ent")) (EVar "iface")))) (EVar "impls")))
 (DTypeSig false "narrowImplsByArity" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))
 (DFunDef false "narrowImplsByArity" ((PVar "impls") (PVar "siteArity")) (EApp (EApp (EVar "filterList") (ELam ((PVar "ent")) (EBinOp "==" (EApp (EVar "implEntryDeclaredArity") (EVar "ent")) (EVar "siteArity")))) (EVar "impls")))
 (DTypeSig true "implForSite" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "Option") (TyCon "CImplEntry"))))))))
-(DFunDef false "implForSite" ((PVar "e") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EBlock (DoLet false false (PVar "atKey") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "byKey")))) (DoExpr (EApp (EVar "head") (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EVar "atKey"))) (EVar "siteArity"))))))
+(DFunDef false "implForSite" ((PVar "e") (PVar "method") (PVar "iface") (PVar "tag") (PVar "siteArity")) (EBlock (DoLet false false (PVar "atKey") (EApp (EApp (EVar "optionOr") (EListLit)) (EApp (EApp (EVar "omLookup") (EVar "tag")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "method")) "byKey")))) (DoExpr (EApp (EVar "head") (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EVar "atKey"))) (EVar "siteArity"))))))
 (DTypeSig false "implDefaultFnName" (TyFun (TyCon "ImplSym") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implDefaultFnName" ((PCon "ImplSym" PWild (PVar "ifaceTag") (PVar "keyTag")) (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EApp (EVar "LN.LDefaultMethod") (EVar "ifaceTag")) (EVar "method")) (EVar "keyTag"))))
 (DTypeSig false "defaultFnPrefix" (TyCon "String"))
 (DFunDef false "defaultFnPrefix" () (ELit (LString "mdk.default.")))
 (DTypeSig false "implFnName" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "implFnName" ((PVar "tag") (PVar "method")) (EApp (EVar "LN.llvmName") (EApp (EApp (EVar "LN.LImplMethod") (EVar "tag")) (EVar "method"))))
-(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String"))) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
-(DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EApp (EVar "implHeadRowKey") (EVar "row")))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
-(DTypeSig false "implHeadRowKey" (TyFun (TyTuple (TyCon "String") (TyCon "String") (TyCon "String") (TyCon "String")) (TyCon "String")))
-(DFunDef false "implHeadRowKey" ((PTuple PWild PWild PWild (PVar "key"))) (EVar "key"))
+(DTypeSig true "preludeImplSymbols" (TyFun (TyApp (TyCon "List") (TyCon "ImplHead")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String"))))))
+(DFunDef false "preludeImplSymbols" ((PVar "ownImpls") (PVar "entries")) (EBlock (DoLet false false (PVar "own") (EApp (EApp (EVar "omFromNames") (EApp (EApp (EMethodRef "map") (ELam ((PVar "row")) (EFieldAccess (EVar "row") "headKey"))) (EVar "ownImpls"))) (EVar "omEmpty"))) (DoExpr (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "entries")) (EVar "omEmpty")))))
 (DTypeSig false "preludeImplSymbolsGo" (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "OrdMap") (TyCon "Unit")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "String") (TyCon "String")))))))
 (DFunDef false "preludeImplSymbolsGo" (PWild (PList) PWild) (EListLit))
 (DFunDef false "preludeImplSymbolsGo" ((PVar "own") (PCons (PVar "ent") (PVar "rest")) (PVar "seen")) (EBlock (DoLet false false (PVar "method") (EApp (EVar "entryMethod") (EVar "ent"))) (DoLet false false (PVar "key") (EApp (EVar "entryKey") (EVar "ent"))) (DoLet false false (PVar "implKey") (EApp (EApp (EVar "preludeImplPairKey") (EVar "method")) (EVar "key"))) (DoExpr (EIf (EBinOp "||" (EApp (EApp (EVar "omHasKey") (EVar "implKey")) (EVar "seen")) (EApp (EVar "not") (EApp (EApp (EVar "preludeOwnsEntry") (EVar "own")) (EVar "ent")))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EVar "seen")) (EBinOp "::" (ETuple (EVar "method") (EVar "key") (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EApp (EApp (EVar "preludeImplSymbolsGo") (EVar "own")) (EVar "rest")) (EApp (EApp (EApp (EVar "omInsert") (EVar "implKey")) (ELit LUnit)) (EVar "seen"))))))))
@@ -616,7 +564,7 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplTagged" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DFunDef false "implEntryPositions" ((PCon "CImplEntry" PWild PWild PWild (PCon "CImplDefault" PWild PWild PWild PWild (PVar "positions") PWild PWild))) (EVar "positions"))
 (DTypeSig false "siteImpls" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "CImplEntry")))))))
-(DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowImplsByIface") (EVar "iface")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "name")) "inOrder"))) (EVar "siteArity")))
+(DFunDef false "siteImpls" ((PVar "e") (PVar "name") (PVar "iface") (PVar "siteArity")) (EApp (EApp (EVar "narrowImplsByArity") (EApp (EApp (EVar "narrowByIface") (EVar "iface")) (EFieldAccess (EApp (EApp (EVar "methodImpls") (EVar "e")) (EVar "name")) "inOrder"))) (EVar "siteArity")))
 (DTypeSig true "foreignImplKey" (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "String"))))
 (DFunDef false "foreignImplKey" ((PVar "method") (PVar "key")) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "")) (EApp (EVar "$core.display") (EVar "method"))) (ELit (LString "\n"))) (EApp (EVar "$core.display") (EVar "key"))) (ELit (LString ""))))
 (DTypeSig true "foreignImplGroup" (TyFun (TyCon "Emit") (TyFun (TyCon "ImplGroup") (TyCon "Bool"))))
@@ -626,14 +574,11 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DTypeSig false "hasPreludeImpl" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyCon "Bool")))))
 (DFunDef false "hasPreludeImpl" ((PVar "e") (PVar "method") (PVar "key")) (EApp (EVar "isSome") (EApp (EApp (EApp (EVar "preludeImplSym") (EVar "e")) (EVar "method")) (EVar "key"))))
 (DTypeSig false "implGroupsForMethod" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyApp (TyCon "List") (TyCon "ImplGroup")))))
-(DFunDef false "implGroupsForMethod" ((PVar "e") (PVar "method")) (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EUnOp "!" (EFieldAccess (EVar "e") "implGroups"))))
+(DFunDef false "implGroupsForMethod" ((PVar "e") (PVar "method")) (EApp (EApp (EVar "filterList") (ELam ((PVar "g")) (EBinOp "==" (EApp (EVar "groupMethodOf") (EVar "g")) (EVar "method")))) (EUnOp "!" (EFieldAccess (EVar "e") "implGroups"))))
 (DTypeSig true "implGroupsForMethodArity" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyCon "String") (TyFun (TyCon "Int") (TyApp (TyCon "List") (TyCon "ImplGroup")))))))
 (DFunDef false "implGroupsForMethodArity" ((PVar "e") (PVar "method") (PVar "iface") (PVar "siteArity")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EApp (EApp (EVar "siteImpls") (EVar "e")) (EVar "method")) (EVar "iface")) (EVar "siteArity"))) (DoExpr (EApp (EApp (EApp (EApp (EVar "filterGroupsForEntries") (EVar "e")) (EVar "method")) (EVar "entries")) (EApp (EApp (EVar "implGroupsForMethod") (EVar "e")) (EVar "method"))))))
 (DTypeSig false "filterGroupsForEntries" (TyFun (TyCon "Emit") (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyCon "ImplGroup")))))))
 (DFunDef false "filterGroupsForEntries" ((PVar "e") (PVar "method") (PVar "entries") (PVar "groups")) (ELetGroup ((lgb "go" (clause ((PList)) (EListLit)) (clause ((PCons (PVar "g") (PVar "rest"))) (EIf (EApp (EApp (EVar "anyList") (ELam ((PVar "entry")) (EBinOp "==" (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EVar "method")) (EVar "entry")) (EApp (EVar "groupFnName") (EVar "g"))))) (EVar "entries")) (EBinOp "::" (EVar "g") (EApp (EVar "go") (EVar "rest"))) (EApp (EVar "go") (EVar "rest")))))) (EApp (EVar "go") (EVar "groups"))))
-(DTypeSig false "filterGroupsByMethod" (TyFun (TyCon "String") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyCon "ImplGroup")))))
-(DFunDef false "filterGroupsByMethod" (PWild (PList)) (EListLit))
-(DFunDef false "filterGroupsByMethod" ((PVar "method") (PCons (PVar "g") (PVar "rest"))) (EIf (EBinOp "==" (EApp (EVar "groupMethodOf") (EVar "g")) (EVar "method")) (EBinOp "::" (EVar "g") (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EVar "rest"))) (EIf (EVar "otherwise") (EApp (EApp (EVar "filterGroupsByMethod") (EVar "method")) (EVar "rest")) (EApp (EVar "$fallthrough") (ELit LUnit)))))
 (DTypeSig true "groupTag" (TyFun (TyCon "ImplGroup") (TyCon "String")))
 (DFunDef false "groupTag" ((PCon "ImplGroup" PWild (PVar "tag") PWild PWild PWild PWild PWild PWild)) (EVar "tag"))
 (DTypeSig true "groupFnName" (TyFun (TyCon "ImplGroup") (TyCon "String")))
@@ -660,9 +605,6 @@ numberGroups i (g :: rest) = (intToString i, g) :: numberGroups (i + 1) rest
 (DFunDef false "implGroupScope" ((PCon "ImplGroup" (PVar "method") PWild (PVar "key") PWild PWild PWild PWild PWild)) (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl.")) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "key")))) (ELit (LString "."))) (EApp (EVar "$core.display") (EApp (EVar "encodeComponent") (EVar "method")))) (ELit (LString ""))))
 (DTypeSig true "implGroupOrigin" (TyFun (TyCon "ImplGroup") (TyCon "SymbolOrigin")))
 (DFunDef false "implGroupOrigin" ((PVar "g")) (EApp (EApp (EApp (EApp (EVar "SymbolOrigin") (EBinOp "++" (EBinOp "++" (EBinOp "++" (EBinOp "++" (ELit (LString "impl ")) (EApp (EVar "$core.display") (EApp (EVar "groupMethodOf") (EVar "g")))) (ELit (LString " for "))) (EApp (EVar "$core.display") (EApp (EVar "groupTag") (EVar "g")))) (ELit (LString "")))) (ELit (LString ""))) (ELit (LInt 0))) (ELit (LInt 0))))
-(DTypeSig true "indexImplGroupEntries" (TyFun (TyApp (TyCon "List") (TyCon "CImplEntry")) (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyApp (TyCon "OrdMap") (TyCon "CImplEntry"))))))
-(DFunDef false "indexImplGroupEntries" ((PList) PWild (PVar "acc")) (EVar "acc"))
-(DFunDef false "indexImplGroupEntries" ((PCons (PVar "entry") (PVar "rest")) (PVar "i") (PVar "acc")) (EApp (EApp (EApp (EVar "indexImplGroupEntries") (EVar "rest")) (EBinOp "+" (EVar "i") (ELit (LInt 1)))) (EApp (EApp (EApp (EVar "omInsert") (EApp (EVar "intToString") (EVar "i"))) (EVar "entry")) (EVar "acc"))))
 (DTypeSig true "resolveImplGroup" (TyFun (TyCon "Emit") (TyFun (TyApp (TyCon "OrdMap") (TyCon "CImplEntry")) (TyFun (TyCon "ImplClauseGroup") (TyCon "ImplGroup")))))
 (DFunDef false "resolveImplGroup" ((PVar "e") (PVar "index") (PVar "group")) (EBlock (DoLet false false (PVar "entries") (EApp (EApp (EMethodRef "map") (ELam ((PVar "i")) (EApp (EApp (EVar "optionOrPanic") (ELit (LString "llvm: invalid impl group ordinal"))) (EApp (EApp (EVar "omLookup") (EApp (EVar "intToString") (EVar "i"))) (EMethodRef "index"))))) (EFieldAccess (EVar "group") "indices"))) (DoExpr (EMatch (EVar "entries") (arm (PCons (PVar "ent") PWild) () (EBlock (DoLet false false (PVar "clauses") (EApp (EApp (EMethodRef "map") (ELam ((PVar "entry")) (ETuple (EApp (EVar "implPats") (EVar "entry")) (EApp (EVar "entryBody") (EVar "entry"))))) (EVar "entries"))) (DoExpr (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EApp (EVar "ImplGroup") (EFieldAccess (EVar "group") "method")) (EApp (EVar "entryTag") (EVar "ent"))) (EFieldAccess (EVar "group") "key")) (EApp (EVar "implEntrySymTag") (EVar "ent"))) (EApp (EVar "implEntryPositions") (EVar "ent"))) (EApp (EVar "clauseArity") (EVar "clauses"))) (EVar "clauses")) (EApp (EApp (EApp (EVar "implEntryFnName") (EVar "e")) (EFieldAccess (EVar "group") "method")) (EVar "ent")))))) (arm (PList) () (EApp (EVar "panic") (ELit (LString "llvm: empty impl group"))))))))
 (DTypeSig true "numberGroups" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "List") (TyCon "ImplGroup")) (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyCon "ImplGroup"))))))

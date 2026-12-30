@@ -11,13 +11,12 @@ import tools.gate_cost.{
   GateCost(..), OracleCost(..), parseCostBaseline, parseOracleCosts
 }
 import tools.gate_registry.{
-  Gate,
   parseRegistry,
   parseShards,
   renderShards,
 }
 import string.{contains}
-import tools.gate_pack.{balNewText}
+import tools.gate_pack.{balNewText, balShardOfGate}
 import support.util.{joinNl, joinWith, listLen}
 
 -- ── oracle build cost in the baseline (#2209) ───────────────────────────────
@@ -150,13 +149,7 @@ packRunMc mc reg base orcs = balNewText "reg.toml" reg base orcs packEntries mc
 shardIn : String -> String -> Option String
 shardIn name regText = match parseRegistry regText
   Err _ => None
-  Ok gs => shardOfGate name gs
-
-shardOfGate : String -> List Gate -> Option String
-shardOfGate _ [] = None
-shardOfGate name (g :: gs)
-  | g.name == name = Some g.shard
-  | otherwise = shardOfGate name gs
+  Ok gs => balShardOfGate name gs
 
 -- gA reads ox, gB reads oy, gC reads ox.  After gA lands on a and gB on b,
 -- a carries 100s of gates and b 90s, so gate-only LPT moves gC to b; with

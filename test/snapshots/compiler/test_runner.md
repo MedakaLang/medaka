@@ -1,5 +1,5 @@
 # META
-source_lines=196
+source_lines=194
 stages=DESUGAR,MARK
 # SOURCE
 -- Self-hosted `test "…" = <expr>` runner (Phase 127 restored 2026-07-11).
@@ -141,10 +141,8 @@ boundFrameNameSet frames =
 insertFrameNames : List (List (String, Ref (Value e))) ->
   HashMap String Unit ->
   Unit
-insertFrameNames [] _ = ()
-insertFrameNames (frame :: rest) names =
-  insertNames (map fst frame) names
-  insertFrameNames rest names
+insertFrameNames frames names =
+  each (frame => insertNames (map fst frame) names) frames
 
 -- Every `extern` the corpus declares that the environment does not bind, in
 -- declaration order and without duplicates.
@@ -232,8 +230,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "boundFrameNameSet" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "boundFrameNameSet" ((PVar "frames")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "frames")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "insertFrameNames" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertFrameNames" ((PCons (PVar "frame") (PVar "rest")) (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "frame"))) (EVar "names"))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "rest")) (EVar "names")))))
+(DFunDef false "insertFrameNames" ((PVar "frames") (PVar "names")) (EApp (EApp (EVar "each") (ELam ((PVar "frame")) (EApp (EApp (EVar "insertNames") (EApp (EApp (EVar "map") (EVar "fst")) (EVar "frame"))) (EVar "names")))) (EVar "frames")))
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
@@ -281,8 +278,7 @@ refGraphInto (_ :: rest) g = refGraphInto rest g
 (DTypeSig false "boundFrameNameSet" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit"))))
 (DFunDef false "boundFrameNameSet" ((PVar "frames")) (EBlock (DoLet false false (PVar "s") (EApp (EVar "new") (ELit LUnit))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "frames")) (EVar "s"))) (DoExpr (EVar "s"))))
 (DTypeSig false "insertFrameNames" (TyFun (TyApp (TyCon "List") (TyApp (TyCon "List") (TyTuple (TyCon "String") (TyApp (TyCon "Ref") (TyApp (TyCon "Value") (TyVar "e")))))) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyCon "Unit"))))
-(DFunDef false "insertFrameNames" ((PList) PWild) (ELit LUnit))
-(DFunDef false "insertFrameNames" ((PCons (PVar "frame") (PVar "rest")) (PVar "names")) (EBlock (DoExpr (EApp (EApp (EVar "insertNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "frame"))) (EVar "names"))) (DoExpr (EApp (EApp (EVar "insertFrameNames") (EVar "rest")) (EVar "names")))))
+(DFunDef false "insertFrameNames" ((PVar "frames") (PVar "names")) (EApp (EApp (EDictApp "each") (ELam ((PVar "frame")) (EApp (EApp (EVar "insertNames") (EApp (EApp (EMethodRef "map") (EVar "fst")) (EVar "frame"))) (EVar "names")))) (EVar "frames")))
 (DTypeSig false "unboundExternNames" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String")))))
 (DFunDef false "unboundExternNames" ((PVar "corpus") (PVar "bound")) (EApp (EApp (EApp (EVar "externScan") (EVar "corpus")) (EVar "bound")) (EApp (EVar "new") (ELit LUnit))))
 (DTypeSig false "externScan" (TyFun (TyApp (TyCon "List") (TyCon "Decl")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyFun (TyApp (TyApp (TyCon "HashMap") (TyCon "String")) (TyCon "Unit")) (TyApp (TyCon "List") (TyCon "String"))))))
