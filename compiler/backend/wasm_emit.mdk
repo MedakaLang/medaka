@@ -95,8 +95,7 @@ import backend.wasm_symbols.{
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
-  CoveragePolicy(..), checkCheckedFragment, checkedCall, finishCheckedText,
-  isCheckedCall
+  CoveragePolicy(..), checkCheckedFragment, finishCheckedText, isCheckedCall
 }
 import backend.wasm_preamble.{
   closTypeLines, jsCrossableHead, jsffiWrapperId, jsffiWrapperLines,
@@ -113,9 +112,9 @@ import backend.wasm_emit_impl_entries.{
 }
 import backend.wasm_emit_params.{
   WParam(..), allPlainParams, capLoadAt, closArgW, closWrapperLines,
-  codeFuncLines, codeHeadW, codeOperandsW, codeParamLoadsW, codeParamLocalsW,
-  codeShapeW, selfClosureW, sourceParams, synthParams, synthWParams,
-  syntheticEnv, wParamDecl, wParamId, zipPats
+  codeFuncLines, codeHeadW, codeParamLoadsW, codeParamLocalsW, codeShapeW,
+  selfClosureW, sourceParams, synthParams, synthWParams, syntheticEnv,
+  wParamDecl, wParamId, zipPats
 }
 import backend.wasm_emit_state.{
   ConstCell(..), WGapMode(..), WasmEmit(..), emitDemandW, freshLamId,
@@ -140,6 +139,10 @@ import backend.wasm_emit_gaps.{
 import backend.wasm_emit_registry.{
   declareClosuresW, defineFnW, globalW, noteClosureMadeW, noteFuncRef, refFuncW,
   registerW, seedSymbolsW, symbolDefectsW, typeNameW
+}
+import backend.wasm_emit_calls.{
+  CallEndW(..), applyLocalW, applyPackedW, applyW, boxIntW, callFnAtW, callFnW,
+  callOrJumpW, endValueW, rtCallW, selfLoopBodyW, unboxIntW
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -170,15 +173,6 @@ inputCtorFloatFieldsW (WasmEmitInputData fields _ _) = fields
 
 inputManifestRequirementW : WasmEmitInput -> ManifestRequirement
 inputManifestRequirementW (WasmEmitInputData _ _ requirement) = requirement
-
--- the body [lines] of the function [prog] emits, in the loop its self calls jump to
-selfLoopBodyW : Prog -> List String -> List String
-selfLoopBodyW prog lines = match (progFnCtx prog).selfLoop
-  Some loop if !loop.jumped =>
-    ["loop " ++ labelName WN.WTmcLoop 0]
-      ++ indent lines
-      ++ ["end", "unreachable"]
-  _ => lines
 
 -- #2076: the wasm peer of `llvm_emit.mdk`'s `ffiSigOf`/`isFfiExtern` — the host
 -- bindings of `name` when it is a USER-declared FFI extern.  Built from
@@ -432,96 +426,6 @@ closNewW prog lamName arity captures =
 -- The low 63 bits of the i64 on the stack, bit 62 the sign: the `Int` it is.
 lowIntBitsW : List String
 lowIntBitsW = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
-
--- Applies the closure [x] names, under [n] operands on the stack, to them: a local
--- function given all its parameters is called itself.
-applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
-applyLocalW prog env x end n = match WD.envLookup x env
-  WD.LocalFunction _ symbol arity if arity == n =>
-    let packed =
-      if WC.isDirectArity n then
-        []
-      else
-        ["array.new_fixed $argarr " ++ intToString n]
-    optionOr
-      (packed ++ [callFnW prog end symbol (codeOperandsW n)])
-      (selfJumpW prog end symbol)
-  _ => applyW prog end n
-
--- Applies the closure under [n] operands on the stack to them, whatever its arity.
-applyW : Prog -> CallEndW -> Int -> List String
-applyW prog end n =
-  if WC.isDirectArity n then
-    let emit = progEmit prog
-    let use = !emit.closureUse
-    if not (elem n use.applied) then
-      emit.closureUse := { use | applied = n :: use.applied }
-    [callFnW prog end "mdk_ap\{n}" (n + 1)]
-  else
-    ["array.new_fixed $argarr " ++ intToString n, applyPackedW prog end n]
-
--- the call that applies a closure to the array of [n] operands on top of it
-applyPackedW : Prog -> CallEndW -> Int -> String
-applyPackedW prog end n =
-  let emit = progEmit prog
-  let use = !emit.closureUse
-  if not (elem n use.packed) then
-    emit.closureUse := { use | packed = n :: use.packed }
-  callFnW prog end "__mdk_apply" 2
-
--- the instruction that calls `$<target>` with [operands] operands
-callFnW : Prog -> CallEndW -> String -> Int -> String
-callFnW prog end target operands =
-  callFnAtW (progEmit prog) (progFnCtx prog).origin end target operands
-
--- `callFnW` of a function that may be the one [prog] emits
-callOrJumpW : Prog -> CallEndW -> String -> Int -> List String
-callOrJumpW prog end target operands =
-  optionOr [callFnW prog end target operands] (selfJumpW prog end target)
-
--- The jump a tail call of [target] is when [target] is the function being emitted: its
--- operands, all evaluated and on the stack, become the parameters.
-selfJumpW : Prog -> CallEndW -> String -> Option (List String)
-selfJumpW _ CallValueW _ = None
-selfJumpW prog CallTailW target = match (progFnCtx prog).selfLoop
-  Some loop if loop.symbol == target =>
-    loop.jumped := True
-    Some
-      (map ("local.set $" ++ _) (reverseL loop.params)
-        ++ (if loop.takesClosure then ["drop"] else [])
-        ++ ["br " ++ labelName WN.WTmcLoop 0])
-  _ => None
-
--- `callFnW` for code no binding's body owns, its uses attributed to [origin]
-callFnAtW : WasmEmit -> SymbolOrigin -> CallEndW -> String -> Int -> String
-callFnAtW emit origin end target operands =
-  match (checkedCall
-    !emit.symbols
-    (end == CallTailW)
-    target
-    operands
-    origin
-    !emit.callCoverage)
-    Ok (reg, coverage, text) =>
-      emit.symbols := reg
-      emit.callCoverage := coverage
-      text
-    Err d =>
-      emit.symbolDefects := d :: !emit.symbolDefects
-      ""
-
--- `call $<name>` of a runtime helper or host import, with [operands] operands
-rtCallW : Prog -> String -> Int -> String
-rtCallW prog name operands = callFnW prog CallValueW name operands
-
--- the Int box seam's two calls
-unboxIntW : Prog -> String
-unboxIntW prog = rtCallW prog "mdk_unbox_int" 1
-
--- A box is given an i64 that is an `Int` already, bit 62 its sign: a reader of the raw
--- value leaves the box out (`emitIntRawW`), and what the box would drop with it.
-boxIntW : Prog -> String
-boxIntW prog = rtCallW prog "mdk_box_int" 1
 
 -- the uses of code emitted outside any binding: coded traps and their helpers
 trapOriginW : SymbolOrigin
@@ -6102,15 +6006,6 @@ emitLateHeadApp prog env d head args end =
       "ref.as_non_null",
       applyPackedW prog end (listLen args),
     ]
-
--- How an application's final call is made: for its value, which the code after it
--- consumes, or as the tail call that replaces the enclosing function's frame.
-data CallEndW = CallValueW | CallTailW deriving (Eq)
-
--- what follows a value an application computes without a call to end on
-endValueW : CallEndW -> List String
-endValueW CallValueW = []
-endValueW CallTailW = ["return"]
 
 -- build an $argarr holding the emitted args, in order.  `array.new_fixed` takes the
 -- element values from the stack — so emit all args (each leaves a (ref eq)) then one
