@@ -59,12 +59,10 @@ import ir.extern_types.{ExternDeclFact(..)}
 import ir.extern_lower.{externRuntimeKey}
 import ir.core_ir.{
   CArm(..), CBind(..), CClause(..), CExpr(..), CField(..), CGuard(..),
-  CHead(..), CImplBody(..), CImplEntry(..), CProgram(..), CStmt(..),
-  CTBranch(..), CTree(..), CallMode(..), CallSite(..), FailSite(..),
-  ImplSym(..), MethodEvidence(..), entryTag, i31Bound, ifaceWordOfKey,
-  instanceWord, intNumKey, intNumTestName, isRuntimeBoundHead,
-  leadingDictParams, noDeclFacts, receiverEvidence, runtimeBoundKind,
-  siteSentinelName
+  CHead(..), CImplEntry(..), CProgram(..), CStmt(..), CTBranch(..), CTree(..),
+  CallMode(..), CallSite(..), FailSite(..), MethodEvidence(..), i31Bound,
+  ifaceWordOfKey, instanceWord, intNumKey, intNumTestName, isRuntimeBoundHead,
+  noDeclFacts, receiverEvidence, runtimeBoundKind, siteSentinelName
 }
 import list.{chunks, drop, get, indexed, partition, range, replicate, zip}
 import map.{values}
@@ -78,18 +76,17 @@ import backend.core_validate.{
 }
 import support.ordmap.{
   OrdMap, omDelete, omEmpty, omFromNames, omFromPairs, omHasKey, omInsert,
-  omLookup, omMapValues, omSize
+  omLookup, omSize
 }
 import support.util.{
   allList, anyList, contains, dedup, filterList, isEmptyL, joinNl, joinWith,
-  lenKey, listLen, lookupAssoc, maxI, minI, reverseL, setRefName, startsWith,
+  listLen, lookupAssoc, maxI, minI, reverseL, setRefName, startsWith,
   u64HalvesHex
 }
 import ir.core_ir_lower.{
   ArityEnv, callModeFor, definedArityOf, isPartialMode, programArities
 }
 import types.private_mangle.{dictTag}
-import backend.impl_groups.{ImplClauseGroup(..)}
 import backend.emit_plan.{
   EmitPlan(..), MethodSlot(..), MethodTables(..), SlotCallee(..),
   interfaceSlots, planEntryMainIsFloat, planEntryMainIsUnit
@@ -118,6 +115,11 @@ import types.capability_manifest.{ManifestRequirement}
 import backend.wasm_emit_lines.{
   gname, indent, indentBy, labelBranch, labelName, moduleInitW, symNameW,
   syntheticLocalName, userFnW, userGlobalW, wrapperW
+}
+import backend.wasm_emit_impl_entries.{
+  ImplG(..), groupImplsBySiteW, implEntryAnswersW, implEntrySymW, implSiteKeyW,
+  leadingDictsW, narrowByIfaceW, orEmptyEntriesW, ownValuesW,
+  resolveImplGroupsW, staticEntryDictRoutesW
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -535,36 +537,6 @@ progWithFnCtx prog fn = { prog | fn = fn }
 progTrmcW : Prog -> TrmcVerdicts
 progTrmcW prog = (progIndex prog).trmc
 
--- ── declaration-derived semantic input readers ────────────────────────────────
--- the DECLARATION word of the interface an impl entry implements (mirror of
--- llvm_emit's `implEntryIfaceWord`): a supplied method carries it as the first field
--- of its route key, an inherited default directly as `CImplDefault`'s first field —
--- the same `ifaceWordOf` word a `CMethod` occurrence carries (`narrowByIfaceW`).
-implEntryIfaceWordW : CImplEntry -> String
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
-  ifaceWord
-
-implEntryKeyW : CImplEntry -> String
-implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
-implEntryKeyW (CImplEntry _ _ _ (CImplDefault _ _ k _ _ _ _)) = k
-
-implEntryPatsW : CImplEntry -> List Pat
-implEntryPatsW (CImplEntry _ _ _ (CImplTagged _ _ _ _ _ pats _)) = pats
-implEntryPatsW (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats _)) = pats
-
--- does [entry] answer to the route word [word]?  A word names exactly one instance.
-implEntryAnswersW : String -> CImplEntry -> Bool
-implEntryAnswersW word entry = implEntryKeyW entry == word
-
--- the entries of the interface an occurrence resolved to (`""`: none recorded, and
--- nothing is narrowed), so two interfaces' same-spelled methods are never candidates
--- for one another (#1265, #1619)
-narrowByIfaceW : String -> List CImplEntry -> List CImplEntry
-narrowByIfaceW "" entries = entries
-narrowByIfaceW iface entries =
-  filterList (ent => implEntryIfaceWordW ent == iface) entries
-
 -- #2076: the wasm peer of `llvm_emit.mdk`'s `ffiSigOf`/`isFfiExtern` — the host
 -- bindings of `name` when it is a USER-declared FFI extern.  Built from
 -- `makeWasmEmitInput`'s rows (empty for every caller of `makeWasmEmitInput`).
@@ -724,25 +696,6 @@ progFnMemberW prog n = omHasKey n (progIndex prog).fnNames
 progValMemberW : Prog -> String -> Bool
 progValMemberW prog x = omHasKey x (progIndex prog).valNames
 
--- ── impl index by method and instance (`implSiteKeyW`) ─────────────────────
--- A dispatch site reads its bucket of this index, which preserves input order.
--- The separate plan partition supplies the emitted physical groups.
--- method name of an impl entry (field 1 — the interface method it implements).
-implEntryMethod : CImplEntry -> String
-implEntryMethod (CImplEntry n _ _ _) = n
-
-orEmptyEntriesW : Option (List CImplEntry) -> List CImplEntry
-orEmptyEntriesW (Some xs) = xs
-orEmptyEntriesW None = []
-
--- one LEFT fold prepending each entry to its bucket (O(1) per entry), then
--- `omMapValues reverseL` restores original order in each bucket — total O(entries).
--- (A right-append build would be O(bucket²); prepend+reverse is
--- linear, the same discipline the fn-index / ctor tables use.)
-groupImplsBySiteW : List CImplEntry -> OrdMap (List CImplEntry)
-groupImplsBySiteW entries =
-  omMapValues reverseL (foldImplsBySiteW entries omEmpty)
-
 -- The program [cp] planned by [plan], for the emission [emit].
 makeProg : WasmEmit -> EmitPlan -> CProgram -> Prog
 makeProg emit plan (cp@(CProgram _ _ _ impls _ _)) = Prog {
@@ -770,19 +723,6 @@ makeWasmProgramIndex plan (cp@(CProgram groups _ _ impls _ facts)) =
     ctor = plan.constructorFacts,
     typeContext = wasmTypeContext plan.wasmInputs.ctorFloatFields cp,
   }
-
-foldImplsBySiteW : List CImplEntry ->
-  OrdMap (List CImplEntry) ->
-  OrdMap (List CImplEntry)
-foldImplsBySiteW [] m = m
-foldImplsBySiteW (e :: rest) m =
-  let k = implSiteKeyW (implEntryMethod e) (implEntryKeyW e)
-  foldImplsBySiteW rest (omInsert k (e :: orEmptyEntriesW (omLookup k m)) m)
-
--- What an impl bucket is keyed by: a method and the instance key a site has for
--- it (`implEntryAnswersW`).
-implSiteKeyW : String -> String -> String
-implSiteKeyW method tag = lenKey method ++ tag
 
 -- The impl entries of [method] in the instance [tag], in original order.
 siteEntriesW : Prog -> String -> String -> List CImplEntry
@@ -3387,24 +3327,6 @@ emitMethodRKeyCallRef prog env d name iface siteArity route implRoutes methRoute
           "wasm layer-15: no impl of method '\{name}' for instance '\{tag}'"
         ++ endValueW end
 
--- The leading dictionaries a static call to [ent] passes after its method-level
--- ones (llvm_emit's `staticEntryDictRoutes`): a supplied method's kept `requires`,
--- or an inherited default's RECEIVER, the selected instance's dictionary built from
--- the site's word, `requires` routes and the supers the route carries for this case.
-staticEntryDictRoutesW : CImplEntry -> MethodEvidence -> List Route
-staticEntryDictRoutesW ent ev =
-  if isInheritedEntryW ent then
-    ev.meContext ++ [receiverEvidence ev]
-  else
-    takeRoutesW
-      (implLeadingDictCountOfEntryW ent)
-      (ev.meContext ++ ev.mePrereqs)
-
--- an inherited default's per-instance entry
-isInheritedEntryW : CImplEntry -> Bool
-isInheritedEntryW (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ _ _)) = True
-isInheritedEntryW _ = False
-
 -- A dictionary-routed call of [name] with [args], through [name]'s slot of the
 -- dictionary in local [dpar], given the dictionary, the method-level dictionaries
 -- and the values.  Arguments that fill the slot's declared value arity call the slot's
@@ -3488,16 +3410,6 @@ projLocalName _ path = "$proj$p\{projPathWord path}"
 
 projPathWord : List Int -> String
 projPathWord path = joinWith "_" (map intToString path)
-
-implLeadingDictCountOfEntryW : CImplEntry -> Int
-implLeadingDictCountOfEntryW ent = leadingDictParams (implEntryPatsW ent)
-
--- `take n` for a route list (no stdlib `take` in scope here).
-takeRoutesW : Int -> List Route -> List Route
-takeRoutesW n _
-  | n <= 0 = []
-takeRoutesW _ [] = []
-takeRoutesW n (r :: rest) = r :: takeRoutesW (n - 1) rest
 
 -- The dictionaries of one site.  It builds each once: a closed one that occurs again
 -- is a global every occurrence names, an open one a local the later occurrences read.
@@ -3794,22 +3706,6 @@ slotOperandW slot i =
   else
     ["local.get $sa\{intToString (i - 1 - slot.contextDicts)}"]
 
--- the leading dictionaries impl group [g]'s define takes for [slot]: the
--- method-level ones, then an inherited default's receiver or the instance's
--- `requires`
-leadingDictsW : MethodSlot -> SlotCallee -> ImplG -> Int
-leadingDictsW slot callee (ImplG _ _ _ _ clauses _) =
-  let leading = match clauses
-    (CClause pats _) :: _ => leadingDictParams pats
-    [] => 0
-  slot.contextDicts
-    + (if callee.inherited then 1 else maxI 0 (leading - slot.contextDicts))
-
--- the number of values impl group [g]'s define takes
-ownValuesW : MethodSlot -> SlotCallee -> ImplG -> Int
-ownValuesW slot callee (g@(ImplG _ _ _ total _ _)) =
-  maxI 0 (total - leadingDictsW slot callee g)
-
 -- The body applying impl group [g]'s define, of interface [iface], to what
 -- [operand] reads: operand 0 is the dictionary, then come the method-level
 -- dictionaries, then [values] values.  A define taking fewer values (an eta-short
@@ -4036,19 +3932,6 @@ stampedAppW prog hd args =
   let mode = callModeFor (definedArityW prog hd) (listLen args)
   CApp hd args (CallSite mode (not (isPartialMode mode)) noDeclLoc)
 
--- The function symbol of one exact entry, composed from its stamp
--- (`core_ir_lower.stampImplSymbols`): a supplied method's `mdk_impl_<symTag>_<method>`,
--- or an inherited default's per-instance `mdk_default_<iface>_<method>_<key>`.
-implEntrySymW : String -> CImplEntry -> String
-implEntrySymW method (CImplEntry _ _ _ (CImplTagged _ _ _ (ImplSym tag _ _) _ _ _)) =
-  implFnSymOfTag tag method
-implEntrySymW method (CImplEntry _ _ _ (CImplDefault _ _ _ (ImplSym _ ifaceTag keyTag) _ _ _)) =
-  WN.wasmName (WN.WDefaultMethod ifaceTag method keyTag)
-
--- build the symbol from an entry's stamped symbol tag
-implFnSymOfTag : String -> String -> String
-implFnSymOfTag symTag method = WN.wasmName (WN.WImplMethod symTag method)
-
 -- ── §W5 impl-function emission ───────────────────────────────────────────────
 -- Coalesce the CImplEntry list (one entry per clause) by (method, symTag) into
 -- per-impl clause groups, then emit each as a wasm function $mdk_impl_<tag>_<m>
@@ -4057,67 +3940,8 @@ implFnSymOfTag symTag method = WN.wasmName (WN.WImplMethod symTag method)
 emitImplFns : Prog -> List String
 emitImplFns prog = flatMap (emitImplGroup prog) (progImplGroups prog)
 
--- (method, tag, arity, clauses) per distinct impl key, in first-seen order.
--- (method, headTag, key, arity, clauses) per distinct canonical impl key.  #324:
--- headTag drives dispatch/self-recursion/Float-param decisions (mirror of llvm_emit's
--- ImplGroup `tag`), while [key] drives the SYMBOL (via the stamp) and clause selection
--- (mirror of `symTag`/`key`).  For a sole impl per head the two coincide in effect
--- (a sole impl's symbol tag is its head tag), so existing output is byte-identical.
-data ImplG = ImplG String String String Int (List CClause) String
-
 progImplGroups : Prog -> List ImplG
 progImplGroups prog = prog.implGroups
-
-indexImplGroupEntriesW : List CImplEntry ->
-  Int ->
-  OrdMap CImplEntry ->
-  OrdMap CImplEntry
-indexImplGroupEntriesW [] _ acc = acc
-indexImplGroupEntriesW (entry :: rest) i acc =
-  indexImplGroupEntriesW rest (i + 1) (omInsert (intToString i) entry acc)
-
-resolveImplGroupsW : List CImplEntry -> List ImplClauseGroup -> List ImplG
-resolveImplGroupsW entries groups =
-  let index = indexImplGroupEntriesW entries 0 omEmpty
-  map (resolveImplGroupW index) groups
-
-resolveImplGroupW : OrdMap CImplEntry -> ImplClauseGroup -> ImplG
-resolveImplGroupW index group =
-  let entries =
-    map
-      (i =>
-        optionOrPanic
-          "wasm: invalid impl group ordinal"
-          (omLookup (intToString i) index))
-      group.indices
-  match entries
-    ent :: _ =>
-      let clauses =
-        map
-          (entry =>
-            CClause
-              (implEntryPatsW entry)
-              (implBodyExprW (implEntryBodyW entry)))
-          entries
-      ImplG
-        group.method
-        (entryTag ent)
-        group.key
-        (implGroupArity clauses)
-        clauses
-        (implEntrySymW group.method ent)
-    [] => panic "wasm: empty impl group"
-
-implBodyExprW : CImplBody -> CExpr
-implBodyExprW (CImplTagged _ _ _ _ _ _ e) = e
-implBodyExprW (CImplDefault _ _ _ _ _ _ e) = e
-
-implEntryBodyW : CImplEntry -> CImplBody
-implEntryBodyW (CImplEntry _ _ _ body) = body
-
-implGroupArity : List CClause -> Int
-implGroupArity ((CClause pats _) :: _) = listLen pats
-implGroupArity [] = 0
 
 emitImplGroup : Prog -> ImplG -> List String
 emitImplGroup outer (ImplG method _headTag key arity clauses fnName) =
