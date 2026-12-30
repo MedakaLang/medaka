@@ -101,7 +101,7 @@ ruleStdlibReimpl idx path facts _ prog =
   -- key set on every call, and the signature map is one pass over the file.
   let ownMod = stdlibModuleOfFile facts path
   let stem = stringToLower (P.stem path)
-  let names = stdlibIndexNames idx
+  let names = stdNamesOf idx
   let sigs = sigTyMapOf prog
   -- the types, interfaces and effects this file declares (`localTyNamesL`)
   let locals = nameSetOf (flatMap localTyNamesL prog)
@@ -196,7 +196,7 @@ mentionsLocalTy locals ty = anyList (n => has n locals) (tyNamesOf ty)
 reimplHit : StdlibIndex ->
   Option String ->
   String ->
-  List String ->
+  List StdName ->
   HashMap String Ty ->
   HashMap String Unit ->
   Source ->
@@ -214,7 +214,7 @@ reimplHit idx ownMod stem names sigs locals source (name, loc) =
         stem
         name
         (tyCanon ty)
-        (filterList (relaxesOnto name) names))
+        (relaxedNames name names))
         None => []
         Some (modName, stdName) =>
           if isDelegationOf source name modName stdName
@@ -349,16 +349,29 @@ localNameForStdlibInPath _ _ _ = None
 -- relaxes onto it (unescape onto `escape`, prefixes onto `prefix`).  The
 -- `>= 4` floor is the noise gate: without it `map`, `id`, `at`, `abs`, `not`
 -- match half the tree by accident (mapValues, idle, absPath).
-relaxesOnto : String -> String -> Bool
-relaxesOnto user std =
-  let s = stringToLower std
-  let u = stringToLower user
+relaxedNames : String -> List StdName -> List String
+relaxedNames user names =
+  let lowerUser = stringToLower user
+  names |> filterList (relaxesOnto user lowerUser) |> map (std => std.written)
+
+relaxesOnto : String -> String -> StdName -> Bool
+relaxesOnto user lowerUser std =
+  let s = std.lower
   let k = stringLength s
   let n = stringLength user
-  k >= 4
-    && (u == s
-      || n > k && startsWith s u && wordStart (charAt k user)
-      || n > k && endsWith s u && isUpperAscii (charAt (n - k) user))
+  lowerUser == s
+    || n > k && startsWith s lowerUser && wordStart (charAt k user)
+    || n > k && endsWith s lowerUser && isUpperAscii (charAt (n - k) user)
+
+-- A stdlib name long enough to relax onto, and its lower-case form: every function
+-- of a file is compared with every name.
+data StdName = StdName { written : String, lower : String }
+
+stdNamesOf : StdlibIndex -> List StdName
+stdNamesOf idx =
+  stdlibIndexNames idx
+    |> filterList (n => stringLength n >= 4)
+    |> map (n => StdName { written = n, lower = stringToLower n })
 
 -- A prefix match ends where an upper-case letter or a digit begins.
 wordStart : Char -> Bool
