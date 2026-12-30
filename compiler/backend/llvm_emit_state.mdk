@@ -1,0 +1,535 @@
+-- The state of one LLVM emission (`Emit`) and the contexts it carries while a body
+-- is emitted, the questions its settings answer, and what an unsupported construct
+-- does: panic in `Strict` mode, log a gap in `Record` mode.
+
+import backend.emit_plan.{MethodTables, lookupMethodResult}
+import backend.llvm_emit_input.{EmitInput, foreignFacts}
+import backend.llvm_emit_types.{LTy(..), FnSig, RawKind, RawWorker, DiscRep}
+import backend.llvm_emit_unit_facts.{ForeignFn(..), pickedRows}
+import backend.llvm_symbols.{
+  LlvmSymbol, Prototype, SymbolDefect, SymbolRegistry
+}
+import backend.llvm_text_coverage.{CallCoverage, CallModifier}
+import backend.package_identity.{PackageSiteMap, IdentityPlan, IdentityDefect}
+import backend.trmc_analysis.{SelfRef, DispGroup}
+import backend.trmc_analysis.{TrmcVerdicts}
+import frontend.ast.{Pat}
+import ir.constructor_facts.{ConstructorFacts}
+import ir.core_ir.{CExpr, CBind, MethodResultFact, CImplEntry}
+import ir.core_ir_lower.{ArityEnv}
+import ir.extern_types.{ExternDeclFact}
+import map as BM
+import support.ordmap.{OrdMap, omLookup, omHasKey}
+import support.symbol_origin.{SymbolOrigin(..)}
+import support.util.{contains}
+import types.runtime_types.{BinderRow}
+import types.symbol_origins.{CoreSymbolOrigins}
+
+-- ── D4 emitter-completeness inventory (record-and-skip) ──────────────────────
+-- A MEASUREMENT scaffold for STAGE D4 (compiler/EMITTER-GAPS.md). Strict by default:
+-- every gap site below still `panic`s, exactly as
+-- before, so normal emit output and all four diff_compiler_* gates stay
+-- byte-identical. A D4 gaps probe emits in Record mode to COLLECT every gap
+-- in one pass instead of aborting on the first: each gap is
+-- recorded as "<binding>\t<reason>" and the offending construct returns a benign
+-- placeholder so emission of the rest of the program proceeds.  The placeholder
+-- poisons only that one sub-expression's output (which the probe discards — it
+-- never compiles/links the .ll), so it surfaces ALL gaps rather than one. Gap state
+-- belongs to an individual emission, never the module process.
+public export data GapMode = Strict | Record
+
+-- ── TRMC (tail-recursion-modulo-cons) context (PLAN #56, TRMC-DESIGN.md) ─────
+-- When a top-level NON-DICT self-recursive define is `trmcEligible` — its tail
+-- leaves are `head :: self-call` cons-tails (`upto`/`replicate`/a list `map`) — it is
+-- emitted in destination-passing form: an O(1)-stack loop with a MUTABLE
+-- destination slot (`%trmc_dest`, an `alloca ptr` holding the address of the i64
+-- to fill next).  A cons leaf allocates the cell, links it into `*dest`, advances
+-- the destination pointer to the cell's tail slot, recomputes the recursion args into the param
+-- slots, and branches back to the loop head; a base leaf stores its value into
+-- `*dest` and branches to the exit, which loads `%trmc_hole` (the final list head)
+-- and rets.  The self-call is NEVER emitted as a `call` — only its arg
+-- recomputation feeds the loop, which is what removes the stack-growing call.
+--
+-- The per-emission context carries the active context so the decision-tree leaf
+-- (emitLeaf) and the single-clause CIf-tail descent (emitTrmcBody) both route into
+-- it without threading it through every emit arm.  (The fallthrough label was once
+-- carried the same way; it is now a plain emitTree parameter — issue #354.  This Ref
+-- is NOT analogous: it is saved+restored around a nested match, never NULLED-then-read
+-- as a jump target, so it cannot silently erase one.)
+-- TrmcOff = ordinary (non-TRMC) codegen; TrmcOn self arity destSlot loopL exitL
+-- paramSlots = the live context.  `self` is the SelfRef the loop recurses on (a
+-- top-level CVar name, or a dispatched CMethod method+tag — Phase 2 B-dispatch);
+-- destSlot is the `alloca ptr` register (the mutable destination); loopL/exitL the
+-- loop-head / exit blocks; paramSlots the mutable `alloca i64` param slots the cons
+-- leaf recomputes the recursion args into.
+public export data TrmcCtx =
+  | TrmcOff
+  | TrmcOn SelfRef Int String String String (List String)
+
+-- ── dispatch-graph (b′) TMC context (TMC-parity arc; TRMC-DESIGN §Phase 3) ────
+-- The active group context during a member-body emit: `GDispOn root members
+-- uslots destSlot exitL` — root/member names (the leaf redirect recognizes
+-- sanctioned tail edges), the U shared `alloca i64` param slots, the mutable
+-- destination slot (the SAME local-alloca protocol as TrmcOn — dest seeded to
+-- &hole, no globals), and the group define's shared exit label.  GDispOff =
+-- ordinary codegen.  Mirrors `e.trmcCtx` (saved+cleared by emitDecision for an
+-- expression-position match; kept LIVE across a tail-position CDecision).
+public export data GDispCtx =
+  | GDispOff
+  | GDispOn String (List String) (List String) String String
+
+-- set the binding name attributed to subsequent gaps (the probe sets this per
+-- top-level binding / impl entry before emitting it).
+export
+setGapBind : Emit -> String -> Unit
+setGapBind e name = e.curGapBind := name
+
+noteGap : Emit -> String -> Unit
+noteGap e reason = noteGapAt e !e.curGapBind reason
+
+export
+noteGapAt : Emit -> String -> String -> Unit
+noteGapAt e binding reason = e.gapLog := "\{binding}\t\{reason}" :: !e.gapLog
+
+-- The plan holds signature facts lowered once, before emitter construction.
+export
+methodReturnsSelf : Emit -> String -> String -> Bool
+methodReturnsSelf e iface method =
+  match lookupMethodResult e.methodResults iface method
+    Some row => row.returnsHead
+    None => panic "llvm: missing validated method result fact"
+
+export
+selfFnParamPositions : Emit -> String -> String -> List Int
+selfFnParamPositions e iface method =
+  match lookupMethodResult e.methodResults iface method
+    Some row => row.callbackPositions
+    None => panic "llvm: missing validated method result fact"
+
+-- the impl currently being emitted: its type-head tag, and the NAMES of its
+-- params that are self-returning function callbacks (set in emitGroupBody).
+-- set the current-impl context for self-returning-fn-param typing; cleared after
+-- the group body so a following top-level fn body isn't mis-typed.
+export
+setCurImplSelfFns : Emit -> String -> List String -> Unit
+setCurImplSelfFns e tag names =
+  let _ = e.curImplTag := tag in e.curSelfFnParams := names
+
+export
+clearCurImplSelfFns : Emit -> Unit
+clearCurImplSelfFns e = let _ = e.curImplTag := "" in e.curSelfFnParams := []
+
+-- is `name` a self-returning function param of the impl currently being emitted?
+export
+isCurSelfFnParam : Emit -> String -> Bool
+isCurSelfFnParam e name = contains name !e.curSelfFnParams
+
+-- gap helpers: when recording is on, log the reason + return a placeholder so
+-- emission continues; otherwise `panic` (the unchanged normal-path behaviour).
+-- One per return shape the panic sites need.
+export
+gapE : Emit -> String -> (String, LTy)
+gapE e reason = match e.gapMode
+  Record => let _ = noteGap e reason in ("0", LTInt)
+  Strict => panic reason
+
+export
+gapU : Emit -> String -> Unit
+gapU e reason = match e.gapMode
+  Record => noteGap e reason
+  Strict => panic reason
+
+-- gap that returns the unchanged emit env (the bindPattern accumulator).
+export
+gapEnv : Emit -> String -> OrdMap (String, LTy) -> OrdMap (String, LTy)
+gapEnv e reason env = match e.gapMode
+  Record => let _ = noteGap e reason in env
+  Strict => panic reason
+
+-- gap that returns a placeholder operand word (an unbound dict witness).
+export
+gapStr : Emit -> String -> String
+gapStr e reason = match e.gapMode
+  Record => let _ = noteGap e reason in "0"
+  Strict => panic reason
+
+-- A define whose body is emitted in tail position: its emitted symbol (`mdk_…`),
+-- how many words it takes after its closure word, and whether it takes its own
+-- closure word `%clos` first.  A tail call of it is a `musttail call` exactly when
+-- its operands fill those parameters, which the emitter checks from this record.
+-- The last field is the kind its result is returned as.
+public export data TailDefine = TailDefine String Int Bool RawKind
+
+public export data ClauseReturn =
+  | JoinValue
+  -- the arms join with a value of this kind, held raw, in the result slot
+  | JoinRaw RawKind
+  | NativeTail TailDefine
+  | VmTransfer
+  | PackageTail TailDefine
+
+public export data PackageCallbacks = PackageCallbacks {
+  targets : OrdMap Int,
+  closures : Ref (OrdMap String),
+  lifted : Ref (List String),
+}
+
+public export data Emit = Emit {
+  input : EmitInput,
+  implNames : Ref (OrdMap (OrdMap String)),
+  defaultNames : Ref (OrdMap (OrdMap (OrdMap String))),
+  -- the gensym id every per-scope counter starts from (`EmitStateConfig.counter0`
+  -- — 0 for the prelude half, `programHalfIdBase` for the program half).
+  counter0 : Int,
+  -- the plan's self-recursive TRMC verdict (`EmitPlan.trmc`)
+  trmc : TrmcVerdicts,
+  methodResults : OrdMap (OrdMap MethodResultFact),
+  -- the scope every lifted name minted right now is attributed to, and the value
+  -- the `; mdk-module` marker carries: a module id, an impl
+  -- group's own key (`impl:List_eq`), or `program`.
+  curModule : Ref String,
+  -- the define head of the binding being emitted, when a unit gives it one of
+  -- its own (`unitLinkage`)
+  bindLinkage : Ref String,
+  -- one gensym counter PER scope, keyed by `curModule`'s word.
+  counters : Ref (OrdMap Int),
+  buf : Ref (List String),
+  fnNames : Ref (List String),
+  -- what every binder of the program holds (`DeclFacts.factBinders`), keyed by
+  -- the ordinal of the row's id
+  binderRows : BM.Map Int BinderRow,
+  symbolOrigins : Option CoreSymbolOrigins,
+  externFacts : OrdMap ExternDeclFact,
+  nativePrototypes : List ExternDeclFact,
+  -- the super count of each interface word (`DeclFacts.factSupers`); a word
+  -- absent from it has no supers
+  superCounts : OrdMap Int,
+  -- each top-level value binding's stamped type, by name
+  globalTys : OrdMap LTy,
+  lams : Ref (List String),
+  entryAllocas : Ref (List String),
+  implEntries : Ref (List CImplEntry),
+  implGroups : Ref (List ImplGroup),
+  -- the defined arity of every top-level binding, constructor and impl entry of
+  -- the program being emitted (`core_ir_lower.programArities`)
+  arities : ArityEnv,
+  globalsReg : Ref (OrdMap (Bool, LTy)),
+  gapMode : GapMode,
+  gapLog : Ref (List String),
+  curGapBind : Ref String,
+  defineCounter : Ref Int,
+  closureRetTy : Ref (List (String, LTy)),
+  directFn : Ref (List (String, (String, Int))),
+  trmcCtx : Ref TrmcCtx,
+  gDispCtx : Ref GDispCtx,
+  -- The define whose match leaves are in function tail position (a clause chain,
+  -- or a body-level match `emitFnBody` reached): a leaf flagged as the tail call
+  -- returns its result straight from the leaf (`emitArmBody`).  Saved and cleared
+  -- at the same places as `trmcCtx`, and read after it and `gDispCtx`.
+  clauseReturn : Ref ClauseReturn,
+  nativeCallModifier : Ref CallModifier,
+  gDispGroups : Ref (List DispGroup),
+  gDispBinds : Ref (List CBind),
+  gDispBindMap : Ref (OrdMap CBind),
+  curImplTag : Ref String,
+  curSelfFnParams : Ref (List String),
+  knownFnMap : Ref (Option (OrdMap Unit)),
+  constructorFacts : ConstructorFacts,
+  -- what `typeRoster` answered for each type asked about
+  typeRosters : Ref (OrdMap (Option Roster)),
+  sigMap : Ref (Option (OrdMap FnSig)),
+  implsByMethod : Ref (Option (OrdMap MethodImpls)),
+  implMethodSet : Ref (Option (OrdMap Unit)),
+  identity : Result (List IdentityDefect) IdentityPlan,
+  -- the program's method tables (`EmitPlan.methodTables`)
+  methodTables : MethodTables,
+  -- every impl group, keyed by its position in `EmitPlan.implGroups`
+  implGroupAt : Ref (OrdMap ImplGroup),
+  -- the slot closures emitted so far, keyed by instance key and slot index
+  slotCache : Ref (OrdMap String),
+  -- while an inherited default's body is emitted: its receiver parameter and its
+  -- interface's super and slot counts (`receiverIndex`)
+  defaultReceiver : Ref (Option (String, Int, Int)),
+  -- the `@mdk.supers.*` constants written so far (`superCountGlobal`)
+  superCountGlobals : Ref (OrdMap Unit),
+  -- Slot and vector adapters are shared by arity within each emission.
+  sharedCallHelpers : Ref (OrdMap Unit),
+  vectorArities : Ref (List Int),
+  -- constant dict / closure cells already emitted, keyed by `constCellKey`
+  -- (scope word + initializer text), so a cell is deduped only WITHIN the scope
+  -- that minted it — see `constCellKey`.
+  dictConstCache : Ref (OrdMap String),
+  staticCells : Option (Ref (List (String, Int))),
+  -- String-literal cells already emitted, keyed by `constCellKey` (scope word +
+  -- literal text) and mapping to the minted global's name — see `emitLit`.
+  strLitCache : Ref (OrdMap String),
+  closConstCache : Ref (OrdMap String),
+  floatClosureFns : Ref (List String),
+  -- the functions with a raw worker (`rawWorkerOf`, `floatFnOf`), by name; built once per
+  -- program, since a call site can precede its callee's define.
+  rawWorkers : Ref (OrdMap RawWorker),
+  -- the trap entries called with a site (`emitTrapCall`), in first-call order,
+  -- reversed; each one's `_at` declare is emitted once.
+  packageSites : Option (Ref PackageSiteMap),
+  packageCallbacks : Option PackageCallbacks,
+  siteTraps : Ref (List String),
+  -- the symbol of each site table of another unit this unit's text loads from
+  siteRefs : Ref (OrdMap Unit),
+  -- A bytecode host reserves the package's file-id range and keeps the
+  -- writable site-table symbol expected by earlier ABI-compatible runtimes.
+  loadsObjects : Ref Bool,
+  -- the module's physical symbols (backend/llvm_symbols.mdk), the defects found
+  -- registering them, latest first, and the binding whose emission is running
+  symbols : Ref SymbolRegistry,
+  coverage : Ref CallCoverage,
+  excusedCalls : Ref (List LlvmSymbol),
+  symbolDefects : Ref (List SymbolDefect),
+  symOrigin : Ref SymbolOrigin,
+  -- inside `emitAsDeclares`: the top-level defines its walk wrote, latest first
+  hiddenDefines : Ref (Option (List (String, Prototype))),
+  -- each `define internal` header written, by name: its prototype
+  internalDefines : Ref (OrdMap Prototype),
+  -- a unit's defines and globals with external linkage, by symbol
+  exported : Ref (OrdMap Prototype),
+  -- those of them written for a binding the unit hides (`UnitInput.unitHidden`)
+  keptSymbols : Ref (OrdMap Prototype),
+  -- the symbols of other units the unit's text declares (`declareForeign`),
+  -- last first
+  declaredForeign : Ref (List String),
+  -- the constructors of each type a dispatch chain tested a tag against,
+  -- which it reads by the type and not by a constructor the program names
+  -- (`emitArgDispatchChain`)
+  rostersAsked : Ref (List String),
+  -- the impl entries of other units, by `foreignImplKey`
+  foreignImpls : OrdMap Unit,
+  -- the or-pattern join blocks of the decision tree being emitted (`emitTreeShared`)
+  orScope : Ref (Option OrScope),
+}
+
+-- the main output buffer ref (needed for the save/restore swap that
+-- redirects emission of a lifted lambda's `define` into the side buffer).
+export
+bufRef : Emit -> Ref (List String)
+bufRef e = e.buf
+
+-- the side buffer holding lifted-lambda `define`s, in REVERSE order (newest
+-- first): each append prepends its chunk (O(chunk), amortized O(total)) instead
+-- of the old O(N²) `acc ++ forward`; the consumer `reverseL`s it once at module
+-- end.
+export
+lamsRef : Emit -> Ref (List String)
+lamsRef e = e.lams
+
+-- ── impl table ────────────────────────────────────────────────────
+-- The program's impl entries of one method: all of them in program order, and the
+-- same ones by instance key.  A site whose route names an instance (`implForSite`)
+-- reads only that key's entries, so a site costs the same however many instances
+-- its method has.
+--
+-- #126: a method's entries can carry literal duplicates (same tag, same key, same
+-- iface, e.g. one impl reachable via more than one re-export path).  Each is
+-- dropped but the last in program order.
+public export data MethodImpls = MethodImpls {
+  inOrder : List CImplEntry,
+  byKey : OrdMap (List CImplEntry),
+}
+
+export
+identityOf : Emit -> IdentityPlan
+identityOf e = match e.identity
+  Ok identity => identity
+  Err _ => panic "llvm: invalid identity plan"
+
+-- ── issue #118 step 3: the shared prelude object (MEDAKA_PRELUDE_OBJ) ────────
+-- 88% of a small program's emitted IR is the PRELUDE (270 of 281 defines, 9,935
+-- of 11,841 lines on `test/wasm/fixtures/adt_enum_nullary.mdk` — a NINE-line
+-- program), and `clang -O2` re-optimises all of it on every single build.  The fix
+-- mirrors MEDAKA_RT_OBJ one level up: compile the prelude ONCE to `prelude.o`, and
+-- per program emit only the program's own code plus `declare`s for what it uses.
+--
+-- This is possible because a dictionary-routed call names its slot, not the impl: a
+-- program's own `impl` decls are never INLINED into prelude function bodies, so one
+-- object serves two programs.  Prelude bodies are program-independent — verified by
+-- emitting two programs differing only by an `impl Eq Color` and comparing all 249
+-- shared prelude defines: ZERO structural differences (only the module-global
+-- gensym counter shifts the `@mdk_lamN`/`@mdk_etac_*_N` names).
+--
+-- THREE MODES, selected by MEDAKA_EMIT_HALF (read by the emit driver):
+--
+--   0 WHOLE   (unset — every ordinary `medaka build`).  One module holds all the
+--             Medaka code in the link, so its functions are `internal`
+--             (defineHead).
+--
+--   1 PRELUDE (`medaka build --emit-prelude-obj <path>`).  Emit core.mdk ALONE, as
+--             a library: no `@mdk_program_main`, the prelude's `@mdk_g_*` globals
+--             defined and initialised by `mdk.init.core`, and the
+--             per-program slot wrappers DECLARED, not defined.  (An
+--             inherited default's `@mdk_default_*` body belongs to the instance
+--             that inherits it, so a prelude instance's is ordinary prelude code
+--             and a program instance's is program code.)
+--
+--   2 PROGRAM (a build with MEDAKA_PRELUDE_OBJ set).  Emit the whole program, but
+--             replace every PRELUDE define's BODY with a `declare` (emitAsDeclares).
+--             The prelude's bodies are still WALKED — that is what registers the
+--             wrappers `prelude.o` declares — their text is just dropped.  The same
+--             holds for `mdk.init.core`, which `@mdk_program_main` calls first.
+--
+-- ⚠️ DCE MUST BE OFF in modes 1 and 2 (the emit driver does this).  Source DCE is
+-- per-program, so an on-DCE prelude.o would ship only what the STUB reached; and an
+-- on-DCE program half would walk fewer prelude bodies than prelude.o was built from
+-- and so fail to define a wrapper it declares.  The LINKER's `--gc-sections`
+-- (already in the link line, issue #120) recovers the size, from the real
+-- relocation graph rather than source reachability.
+export
+emitHalfWhole : Int
+emitHalfWhole = 0
+
+export
+emitHalfPrelude : Int
+emitHalfPrelude = 1
+
+export
+emitHalfProgram : Int
+emitHalfProgram = 2
+
+-- Whether the module is a library package: it has no `main`, and defines every
+-- symbol internally.
+export
+packageMode : EmitInput -> Bool
+packageMode input = input.noMain
+
+-- Whether the module is a library half, which defines no program entry: the
+-- prelude half or a library package.
+export
+libraryHalf : EmitInput -> Bool
+libraryHalf input =
+  input.emitHalf == emitHalfPrelude || packageMode input || unitLibrary input
+
+-- Whether the unit tells the units after it of its binding [name].
+export
+toldBinding : EmitInput -> String -> Bool
+toldBinding input name = match input.unitInput
+  Some unit => not (omHasKey name unit.unitHidden)
+  None => False
+
+-- Whether the unit tells the units after it of a symbol written for [origin].
+export
+toldOrigin : EmitInput -> SymbolOrigin -> Bool
+toldOrigin input (SymbolOrigin binding _ _ _) = toldBinding input binding
+
+export
+unitMode : EmitInput -> Bool
+unitMode input = isSome input.unitInput
+
+-- a unit other than the entry's, which defines no program entry
+unitLibrary : EmitInput -> Bool
+unitLibrary input = match input.unitInput
+  Some unit => not unit.unitEntry
+  None => False
+
+-- [own] and the raw workers of other units' functions.
+export
+withForeignRaw : Emit -> OrdMap RawWorker -> OrdMap RawWorker
+withForeignRaw e own =
+  BM.union
+    (pickedRows
+      ((fn : ForeignFn) => fn.ffRaw)
+      (foreignFacts e.input).ufFunctions)
+    own
+
+-- The PRELUDE-owned symbols, installed by the emit driver in PROGRAM-half mode
+-- (mode 2 only — in mode 1 every decl in the program IS the prelude).  Derived by
+-- lowering core.mdk's decls on their own, so the classification comes from where a
+-- decl was DEFINED, not from guessing at its emitted name.
+-- Is this top-level bind / impl group one whose define lives in `prelude.o`?
+-- Only ever True in mode 2.
+export
+hiddenBind : Emit -> String -> Bool
+hiddenBind e name =
+  e.input.emitHalf == emitHalfProgram && contains name e.input.preludeBinds
+
+-- ── impl method definitions ─────────────────────────────────────────────────
+-- Each typeclass impl method lowers to ONE top-level `@mdk_impl_<tag>_<method>`,
+-- emitted alongside the ordinary function defines (before @main); an inherited
+-- default's per-instance body (`CImplDefault`) is emitted the same way under
+-- `implDefaultFnName`.
+--
+-- SLICE 7 — multi-clause / arg-position impl methods.  The Core IR carries one
+-- CImplEntry PER CLAUSE (eval coalesces same-named candidates into a VMulti that
+-- falls through arg-by-arg, leftmost clause winning — exactly Maranget column
+-- specialization, see ceval/applyOpt/collectPartials).  So same-`(method,tag)`
+-- entries are COALESCED here into a single lifted fn whose body is a decision
+-- tree built by the SAME `compileTree` the match lowering uses (Axis-1: shared
+-- backend-neutral pass).  By arity:
+--   • 0 (slice-6 nullary return-position `zero`/`def`): the body is emitted in
+--     TAIL position (emitFnBody), byte-for-byte the old single-clause path.
+--   • 1: the lone param `%arg0` is the scrutinee; the clauses' single patterns
+--     are the match arms.
+--   • ≥2: the params are wrapped in a synthetic tuple `(a0, a1, …)` so the
+--     multi-param match reduces to a single scrutinee — letting emitDecision /
+--     emitTree / bindPattern be reused VERBATIM (note (o); one extra `$tuple`
+--     cell alloc per call, acceptable for the spike).
+
+-- a coalesced impl group: method, type-head tag, canonical impl key, the SYMBOL
+-- tag (= the standalone prelude tag for an owned row; otherwise head tag when
+-- this is the sole impl at that head, else the encoded canonical key — C7), the
+-- dispatch positions, arity, and the clauses (patterns + body) in source order
+-- (leftmost-first — the priority the decision tree preserves).
+public export data ImplGroup =
+  ImplGroup String String String String (List Int) Int (List (List Pat, CExpr)) String
+
+-- ── one body block for an arm of several leaves ────────────────────────────
+-- Several leaves can select one arm: an or-pattern arm reaches the tree as several
+-- candidate arms (`CArm` then `CArmAlt`s naming it), and an arm with a wildcard over
+-- a column an earlier arm tests has a leaf under each head of it.  A leaf of a
+-- shared arm (`sharedArms`) binds its own variables, then branches to the arm's one
+-- join block through an edge block of its own; the join block takes each variable as
+-- a `phi` over those edges and emits the body once.  The join blocks are emitted
+-- after the whole tree, when every edge is known.  A tree with no shared arm keeps
+-- no scope.
+public export data OrScope = OrScope {
+  -- the arms whose body is shared
+  osOwners : OrdMap Unit,
+  -- the join blocks opened so far, in the order they opened
+  osJoins : List OrJoin,
+}
+
+-- one arm's join block: its label, the variables it receives with their static
+-- types, the env the tree was entered with, the body, and the edges into it,
+-- latest first, each with the variables' operands in `ojNames` order
+public export data OrJoin = OrJoin {
+  ojOwner : Int,
+  ojLabel : String,
+  ojNames : List String,
+  ojTys : List LTy,
+  ojEnv : OrdMap (String, LTy),
+  ojBody : CExpr,
+  ojEdges : List (String, List String),
+}
+
+-- A type's constructors, the same as a set, and the representation they give its
+-- values.
+public export data Roster = Roster {
+  roNames : List String,
+  roSet : OrdMap Unit,
+  roRep : DiscRep,
+}
+
+export
+isOwnClosure : OrdMap (String, LTy) -> String -> Bool
+isOwnClosure env f = match omLookup f env
+  Some (w, _) => w == "%clos"
+  None => False
+
+export
+tailDefineSym : TailDefine -> String
+tailDefineSym (TailDefine sym _ _ _) = sym
+
+export
+tailDefineRet : TailDefine -> RawKind
+tailDefineRet (TailDefine _ _ _ ret) = ret
+
+public export data VmRegistration =
+  | NoRegistration
+  | RegisterCells
+  | RegisterExports
