@@ -1,0 +1,506 @@
+-- Tests for `stdlib/async/scope.mdk` and for `async.race`, which is built on
+-- a scope.
+--
+-- A region is cut here by an event that a task sets after a number of steps,
+-- so no test depends on the clock.
+
+import async.{
+  Async,
+  awaitAny,
+  bracket,
+  concurrent,
+  finally,
+  liftIO,
+  newEvent,
+  race,
+  run,
+  setEventInPlace,
+  shield,
+  spawn,
+  until,
+  waitEvent,
+  yield,
+}
+import async.scope.{Scope, scope}
+import async.task
+import list.{head, last, reverse, sort}
+import test.{expectEqual}
+
+-- Held twice, for the reason `idle` below is.
+-- lint-disable-next-line rule-duplicate-body
+note : Ref (List String) -> String -> Async e Unit
+note log s = liftIO (_ => log := s :: !log)
+
+-- `n` steps that do nothing, none of them a place where a task is cancelled.
+-- The cancellation tests of `async` hold this helper too: one shared copy
+-- would need a new stdlib export, because no module both files import can
+-- hold it.
+-- lint-disable-next-line rule-duplicate-body
+idle : Int -> Async e Unit
+idle n =
+  if n <= 0 then deferPure () else deferThen (deferPure ()) (_ => idle (n - 1))
+
+-- `n` yields.  Each is a place where a cancelled task ends.
+-- Held twice, for the reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
+yields : Int -> Async e Unit
+yields n = fold (done _ => deferThen done (_ => yield)) (deferPure ()) [1..=n]
+
+-- Parks on an event nothing sets.
+-- Held twice, for the reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
+forever : Unit -> Async e Unit
+forever _ =
+  deferThen (liftIO (_ => newEvent ())) (never => awaitAny [waitEvent never])
+
+-- `s` in the log after a few steps: a finalizer that takes its time.
+slowly : Ref (List String) -> String -> Async e Unit
+slowly log s = deferThen (idle 5) (_ => note log s)
+
+-- `body` in a region that another task cuts after `n` steps.
+cutAfter : Int -> Async e a -> Async e (Option a)
+cutAfter n body = scope (owner => defer
+  stop <- liftIO (_ => newEvent ())
+  Scope.spawn
+    owner
+    (deferThen (idle n) (_ => liftIO (_ => setEventInPlace stop)))
+  until (waitEvent stop) body)
+
+-- `operation` begun by a task that is already cancelled.
+-- Held twice, for the reason `idle` is.
+-- lint-disable-next-line rule-duplicate-body
+cancelledBefore : Async e a -> Async e (Option a)
+cancelledBefore operation = defer
+  stop <- liftIO (_ => newEvent ())
+  until (waitEvent stop) (defer
+    liftIO (_ => setEventInPlace stop)
+    idle 6
+    operation)
+
+-- `task`, then `s` in the log, then the value of `task`.
+thenNote : Ref (List String) -> String -> Async e a -> Async e a
+thenNote log s task =
+  deferThen task (a => deferThen (note log s) (_ => deferPure a))
+
+test "a scope answers after the tasks spawned through it have ended, though its body finished first" =
+  let log = Ref []
+  let got =
+    run
+      (thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn owner (deferThen (idle 6) (_ => note log "task ended"))
+          note log "body ended"
+          deferPure 7)))
+  expectEqual
+    (7, ["body ended", "task ended", "scope answered"])
+    (got, reverse !log)
+
+test "a scope stays open for its tasks to spawn through after its body has finished" =
+  let log = Ref []
+  let second = deferThen (idle 6) (_ => note log "second ended")
+  run
+    (thenNote
+      log
+      "scope answered"
+      (scope (owner => Scope.spawn owner (defer
+        idle 3
+        Scope.spawn owner second
+        note log "first ended"))))
+  expectEqual ["first ended", "second ended", "scope answered"] (reverse !log)
+
+test "the tasks of a scope are cancelled with the task that opened it, and the scope does not answer" =
+  let log = Ref []
+  let got =
+    run
+      (thenNote
+        log
+        "region answered"
+        (cutAfter
+          6
+          (scope (owner => defer
+            Scope.spawn
+              owner
+              (finally (forever ()) (slowly log "task released"))
+            forever ()
+            note log "after the wait"
+            deferPure 7))))
+  expectEqual (None, ["task released", "region answered"]) (got, reverse !log)
+
+test "a scope whose body had finished is cut with its tasks, and the region around it answers None" =
+  let log = Ref []
+  let got =
+    run
+      (cutAfter
+        6
+        (thenNote
+          log
+          "after the scope"
+          (scope (owner => defer
+            Scope.spawn
+              owner
+              (finally (forever ()) (slowly log "task released"))
+            note log "body ended"
+            deferPure 7))))
+  expectEqual (None, ["body ended", "task released"]) (got, reverse !log)
+
+test "Scope.cancel cancels the tasks and not the body, which goes on to its value" =
+  let log = Ref []
+  let got =
+    run
+      (thenNote
+        log
+        "scope answered"
+        (scope (owner => defer
+          Scope.spawn owner (finally (forever ()) (slowly log "task released"))
+          idle 2
+          Scope.cancel owner
+          note log "body went on"
+          deferPure 7)))
+  expectEqual
+    (
+      7,
+      Some "scope answered",
+      ["body went on", "scope answered", "task released"],
+    )
+    (got, head !log, sort !log)
+
+-- With the tasks of a scope in the region around it, the cancellation would
+-- reach the body at its yields, and the region would answer `None`.
+test "Scope.cancel in a region that goes on cancels the tasks of the scope and nothing around them" =
+  let got =
+    run
+      (cutAfter
+        200
+        (scope (owner => defer
+          Scope.spawn owner (forever ())
+          Scope.cancel owner
+          yields 2
+          deferPure 7)))
+  expectEqual (Some 7) got
+
+test "a task spawned through a cancelled scope ends at its first wait" =
+  let log = Ref []
+  let got =
+    run
+      (scope (owner => defer
+        Scope.cancel owner
+        late <- Scope.spawnTask owner (defer
+          note log "started"
+          yield
+          note log "went on"
+          deferPure 1)
+        Task.join late))
+  expectEqual (None, ["started"]) (got, reverse !log)
+
+test "Scope.join waits for the tasks, and the scope takes more afterwards" =
+  let log = Ref []
+  let work = s => deferThen (idle 5) (_ => note log s)
+  run
+    (thenNote
+      log
+      "scope answered"
+      (scope (owner => defer
+        Scope.spawn owner (work "first")
+        Scope.join owner
+        note log "joined"
+        Scope.spawn owner (work "second")
+        Scope.join owner
+        note log "joined again"
+        Scope.spawn owner (work "third"))))
+  expectEqual
+    ["first", "joined", "second", "joined again", "third", "scope answered"]
+    (reverse !log)
+
+test "a scope begun by a cancelled task does not start" =
+  let log = Ref []
+  let got = run (cancelledBefore (scope (_ => note log "body ran")))
+  expectEqual (None, []) (got, !log)
+
+-- No task of the scope is running, so the join would answer at once.
+test "Scope.join begun by a cancelled task ends there" =
+  let log = Ref []
+  let stop = newEvent ()
+  let got =
+    run
+      (until
+        (waitEvent stop)
+        (scope (owner => defer
+          liftIO (_ => setEventInPlace stop)
+          idle 6
+          Scope.join owner
+          note log "after the join")))
+  expectEqual (None, []) (got, !log)
+
+test "a task that a task of a scope starts with spawn is not the scope's, which does not wait for it" =
+  let log = Ref []
+  let free = deferThen (idle 8) (_ => note log "free task ended")
+  run
+    (thenNote
+      log
+      "scope answered"
+      (scope (owner => Scope.spawn owner (spawn free))))
+  expectEqual ["scope answered", "free task ended"] (reverse !log)
+
+-- The task the element starts is the region's, as it was before `concurrent`
+-- was a scope: the region waits for it.
+test "a task that an element of concurrent starts with spawn belongs to the region around the concurrent" =
+  let log = Ref []
+  let free = deferThen (idle 30) (_ => note log "free task ended")
+  let got =
+    run
+      (thenNote
+        log
+        "region answered"
+        (until (waitEvent (newEvent ())) (concurrent [spawn free])))
+  expectEqual
+    (Some [()], ["free task ended", "region answered"])
+    (got, reverse !log)
+
+-- The scope's one task says `gone` and takes `k` more steps.  A task outside
+-- the scope spawns through it on hearing that.
+outsideSpawn : Int -> List String
+outsideSpawn k =
+  let log = Ref []
+  let gone = newEvent ()
+  let late = deferThen (idle 9) (_ => note log "late task ended")
+  run
+    (thenNote
+      log
+      "scope answered"
+      (scope (owner => defer
+        Scope.spawn
+          owner
+          (deferThen (liftIO (_ => setEventInPlace gone)) (_ => idle k))
+        spawn
+          (deferThen (awaitAny [waitEvent gone]) (_ =>
+            Scope.spawn owner late)))))
+  reverse !log
+
+-- At the smallest `k` here the spawn falls between the end of the scope's
+-- task, which wakes the scope, and the scope's look at what is left.  One step
+-- earlier the scope has ended, and the spawn panics.
+test "a task spawned through a scope from outside as its last task ends is waited for" =
+  expectEqual
+    []
+    (filter
+      (k => outsideSpawn k /= ["late task ended", "scope answered"])
+      [3..=8])
+
+-- The scope's one task takes six steps.  A task outside the scope spawns
+-- through it after `n`, and the body joins the scope.
+joinedLate : Int -> List String
+joinedLate n =
+  let log = Ref []
+  let late = deferThen (idle 9) (_ => note log "late task ended")
+  run
+    (thenNote
+      log
+      "scope answered"
+      (scope (owner => defer
+        Scope.spawn owner (idle 6)
+        spawn (deferThen (idle n) (_ => Scope.spawn owner late))
+        Scope.join owner
+        note log "joined")))
+  reverse !log
+
+-- From the fourth `n` on, the scope's task has ended by the time of the spawn,
+-- which woke the join, and the join has not yet looked again.
+test "Scope.join waits for a task spawned from outside before the join has looked again" =
+  expectEqual
+    []
+    (filter
+      (n => joinedLate n /= ["late task ended", "joined", "scope answered"])
+      [0..=6])
+
+test "cancelling a scope cancels the tasks of a scope that one of its tasks opened" =
+  let log = Ref []
+  let inner = scope (owner => defer
+    Scope.spawn owner (finally (forever ()) (note log "inner task released"))
+    forever ()
+    note log "inner body went on")
+  let got =
+    run
+      (scope (owner => defer
+        Scope.spawn owner inner
+        idle 4
+        Scope.cancel owner
+        deferPure 7))
+  expectEqual (7, ["inner task released"]) (got, !log)
+
+test "a scope under shield keeps its tasks through the cancellation around it" =
+  let log = Ref []
+  let work =
+    finally
+      (deferThen (yields 12) (_ => note log "task finished"))
+      (note log "task released")
+  let got =
+    run
+      (cutAfter
+        4
+        (shield
+          (scope (owner => defer
+            Scope.spawn owner work
+            deferPure 7))))
+  expectEqual (Some 7, ["task finished", "task released"]) (got, reverse !log)
+
+test "Scope.cancel ends the tasks of a scope under shield" =
+  let log = Ref []
+  let got =
+    run
+      (shield
+        (scope (owner => defer
+          Scope.spawn owner (finally (forever ()) (slowly log "task released"))
+          idle 2
+          Scope.cancel owner
+          deferPure 7)))
+  expectEqual (7, ["task released"]) (got, !log)
+
+-- A task that takes something, holds it through `work`, and takes five
+-- steps to give it back.
+holder : Ref (List String) -> Int -> Async e Unit -> Async e Unit
+holder log i work =
+  bracket
+    (note log "took \{debug i}")
+    (_ => slowly log "gave \{debug i}")
+    (_ => work)
+
+-- A scope that starts four tasks, each holding something, three through some
+-- yields and one for good, in a region cut after `cut` steps: the log, with
+-- the answer of the region last.  Only the cut ends the fourth, and nothing
+-- given back is given back in the turn of the cut.
+held : Int -> Int -> List String
+held cut pause =
+  let log = Ref []
+  run
+    (deferThen (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn owner (holder log 3 (forever ()))
+        Scope.spawn owner (holder log 0 (yields pause))
+        idle 3
+        Scope.spawn owner (holder log 1 (yields (pause + 1)))
+        yields pause
+        Scope.spawn owner (holder log 2 (yields (pause + 2)))))) (_ =>
+      note log "answered"))
+  reverse !log
+
+-- Whether everything taken in `log` was given back, once, before the answer.
+settled : List String -> Bool
+settled log =
+  all
+      (i =>
+        count (== "took \{debug i}") log == count (== "gave \{debug i}") log)
+      [0, 1, 2, 3]
+    && last log == Some "answered"
+
+test "a scope cut at any step gives back all its tasks took, before the region answers" =
+  let turns = flatMap (cut => map (pause => (cut, pause)) [0..=6]) [0..=30]
+  expectEqual [] (filter ((cut, pause) => not (settled (held cut pause))) turns)
+
+test "race answers the first to finish, after the loser has been cancelled and released" =
+  let log = Ref []
+  let slow =
+    finally
+      (deferThen (forever ()) (_ =>
+        thenNote log "slow went on" (deferPure "slow")))
+      (slowly log "slow released")
+  let fast = deferThen (idle 4) (_ => deferPure "fast")
+  let got = run (thenNote log "race answered" (race [slow, fast]))
+  expectEqual
+    (Some "fast", ["slow released", "race answered"])
+    (got, reverse !log)
+
+-- The body cancels its task, which takes twelve steps to let go, and has its
+-- value 1; the region around the scope is cut after `cut` steps.
+dismissing : Int -> Option Int
+dismissing cut =
+  run
+    (cutAfter
+      cut
+      (scope (owner => defer
+        Scope.spawn owner (finally (forever ()) (idle 12))
+        idle 2
+        Scope.cancel owner
+        deferPure 1)))
+
+-- From the sixth step on the body has cancelled its task, and the cut finds
+-- the scope waiting for it or gone: the task was the scope's to dismiss.
+test "a scope that cancelled its tasks answers its value though its opener is cancelled while they end" =
+  expectEqual
+    (None, [])
+    (dismissing 0, filter (cut => dismissing cut /= Some 1) [6..=30])
+
+test "a scope whose opener is cancelled answers its value when every task ran to its end" =
+  let got =
+    run
+      (cutAfter
+        6
+        (scope (owner => defer
+          Scope.spawn owner (shield (idle 40))
+          deferPure 7)))
+  expectEqual (Some 7) got
+
+-- One racer has the value 1 after three steps; the other waits for good and
+-- takes twelve steps to let go.  The region around the race is cut after
+-- `cut` steps.
+decided : Int -> Option (Option Int)
+decided cut =
+  run
+    (cutAfter
+      cut
+      (race [
+        deferThen (idle 3) (_ => deferPure 1),
+        finally (deferThen (forever ()) (_ => deferPure 2)) (idle 12),
+      ]))
+
+test "a race that has its first value answers it though it is cut while the other racer ends" =
+  expectEqual
+    (None, [])
+    (decided 0, filter (cut => decided cut /= Some (Some 1)) [10..=34])
+
+-- The next number of a counter.
+next : Ref Int -> Int
+next n =
+  n := !n + 1
+  !n
+
+test "one race run twice is two races" =
+  let n = Ref 0
+  let once = race [liftIO (_ => next n)]
+  expectEqual
+    (Some 1, Some 2)
+    (run (deferThen once (a => deferMap (b => (a, b)) once)))
+
+test "race of nothing is None, of one task its value, and of two that finish in one round the one listed first" =
+  expectEqual
+    (None, Some 7, Some 1)
+    (
+      run (race ([] : List (Async <> Int))),
+      run (race [deferPure 7]),
+      run (race [deferPure 1, deferPure 2]),
+    )
+
+test "a race of nothing begun by a cancelled task ends there" =
+  let log = Ref []
+  let nothing = race ([] : List (Async <> Int))
+  let got = run (cancelledBefore (deferThen nothing (_ => note log "went on")))
+  expectEqual (None, []) (got, !log)
+
+test "a race cut from outside cancels every racer and does not answer" =
+  let log = Ref []
+  let racer =
+    s => finally (deferThen (forever ()) (_ => deferPure s)) (note log s)
+  let got =
+    run
+      (cutAfter
+        6
+        (thenNote
+          log
+          "race answered"
+          (race [
+            racer "a released",
+            racer "b released",
+          ])))
+  expectEqual (None, ["a released", "b released"]) (got, sort !log)

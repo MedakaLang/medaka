@@ -170,7 +170,9 @@ The end of `main` does three things in order, and the order matters.
    server.
 2. `A.closeListener` closes the listener. The accept loop, parked waiting for a
    connection that will not come, wakes with an error, which is how `serve`
-   ends.
+   ends. It ends once the handlers that are still running have finished: the
+   handlers belong to `serve`, so a connection that is open when the listener
+   closes is served to its end.
 3. `await server` waits for the server task to finish.
 
 Leave out the second step and the program never ends. `serve` would stay parked

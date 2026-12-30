@@ -136,6 +136,13 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`attempt`](async.md#attempt): `(Unit -> <e> a) -> Async e a`
 - [`until`](async.md#until): `Wait e -> Async e a -> Async e (Option a)`
 - [`timeout`](async.md#timeout): `Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)`
+- [`Scope`](async.md#scope): `data Scope  -- abstract: the constructors are not exported`
+- [`scope`](async.md#scope-1): `(Scope -> Async e a) -> Async e a`
+- [`spawnIn`](async.md#spawnin): `Scope -> Async e Unit -> Async e Unit`
+- [`spawnTaskIn`](async.md#spawntaskin): `Scope -> Async e a -> Async e (Task a)`
+- [`cancelScope`](async.md#cancelscope): `Scope -> Async e Unit`
+- [`joinScope`](async.md#joinscope): `Scope -> Async e Unit`
+- [`race`](async.md#race): `List (Async e a) -> Async e (Option a)`
 - [`bracket`](async.md#bracket): `Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a`
 - [`finally`](async.md#finally): `Async e a -> Async e Unit -> Async e a`
 - [`onCancel`](async.md#oncancel): `Async e a -> Async e Unit -> Async e a`
@@ -183,6 +190,17 @@ Time limits for tasks: a `Deadline` is a moment after which an operation gives u
 - [`expired`](async.deadline.md#expired): `Deadline -> Async <Clock | e> Bool`
 - [`expiredNow`](async.deadline.md#expirednow): `Deadline -> <Clock> Bool`
 - [`remaining`](async.deadline.md#remaining): `Deadline -> <Clock> Option Duration`
+
+## [`async.scope`](async.scope.md)
+
+Tasks that belong to the code that started them.
+
+- [`Scope`](async.scope.md#scope): `data Scope  -- abstract: the constructors are not exported`
+- [`scope`](async.scope.md#scope-1): `(Scope -> Async e a) -> Async e a`
+- [`spawn`](async.scope.md#spawn): `Scope -> Async e Unit -> Async e Unit`
+- [`spawnTask`](async.scope.md#spawntask): `Scope -> Async e a -> Async e (Task a)`
+- [`cancel`](async.scope.md#cancel): `Scope -> Async e Unit`
+- [`join`](async.scope.md#join): `Scope -> Async e Unit`
 
 ## [`async.task`](async.task.md)
 

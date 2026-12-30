@@ -21,10 +21,15 @@
    for tasks that wait for each other: each takes a permit with
    `withPermit` only around its own work.
 
+   `scope` owns the tasks started through its handle, with the operations
+   of `async.scope`: it ends only when they have, and cancelling it cancels
+   them. `race` runs several tasks for the value of the first to finish.
+
    `timeout` runs a task for at most a duration, and `until` runs one
-   until a wait is satisfied. A task they end early is cancelled, and the
-   tasks it spawned with it: each stops where it next waits or yields, and
-   the code after that point does not run. `bracket` and `finally` hold
+   until a wait is satisfied. A task they end early is cancelled, and with
+   it the tasks of the scopes it opened and those it started with `spawn`:
+   each stops where it next waits or yields, and the code after that point
+   does not run. `bracket` and `finally` hold
    what has to happen either way, such as closing a connection, and
    `onCancel` what has to be undone only then. A task cannot tell that it
    is being cancelled, and cannot go on afterwards: one that should be
@@ -238,17 +243,18 @@ unlessCancelled t = Then (ctx next => Next (u =>
 forked : Ctx e -> Async e Unit -> <e> Step e
 forked ctx task = match ctx.region
   None => steps task (freeCtx ()) (_ => Stop)
-  Some region =>
-    let (Region stop live _ _) = region
-    live := !live + 1
-    steps
-      task
-      Ctx {
-        stop = stop,
-        region = Some region,
-        abort = _ => cutShort region,
-      }
-      (_ => left region)
+  Some region => forkedIn region (Some region) task
+
+-- The first steps of a task of `region`: it is counted, and is cancelled by
+-- the region's event.  The tasks it starts with `spawn` belong to `inner`.
+forkedIn : Region -> Option Region -> Async e Unit -> <e> Step e
+forkedIn region inner task =
+  let (Region stop live _ _) = region
+  live := !live + 1
+  steps
+    task
+    Ctx { stop = stop, region = inner, abort = _ => cutShort region }
+    (_ => left region)
 
 -- A task of a region is over: its owner, if it waits for the last, wakes.
 left : Region -> Step e
@@ -347,10 +353,16 @@ spawnTask : Async e a -> Async e (Task a)
 spawnTask act = Suspend (u => spawnWith (newEvent ()) (Ref None) act)
 
 spawnWith : Event -> Ref (Option a) -> Async e a -> Async e (Task a)
-spawnWith done cell act = Spawn (undoing
-  (_ => setEventInPlace done)
-  (deferThen act (a => Suspend (u => finish done cell a)))) (u =>
-  Done (Task done cell))
+spawnWith done cell act =
+  Spawn (tracked done cell act) (u => Done (Task done cell))
+
+-- `act` as the task behind a `Task`: its value goes to `cell`, and `done` is
+-- set when it has finished or been cancelled.
+tracked : Event -> Ref (Option a) -> Async e a -> Async e Unit
+tracked done cell act =
+  undoing
+    (_ => setEventInPlace done)
+    (deferThen act (a => Suspend (u => finish done cell a)))
 
 finish : Event -> Ref (Option a) -> a -> Async e Unit
 finish done cell a =
@@ -637,8 +649,8 @@ awaitedCancelled = Then (_ _ =>
 
 {- | Whether the task was cancelled before it finished.
 
-   A task is cancelled when the `timeout` or `until` it was spawned inside
-   is. `finished` answers `None` for such a task, as it does for one still
+   A task is cancelled when the scope it belongs to is, or the `timeout`
+   or `until` it was spawned inside. `finished` answers `None` for such a task, as it does for one still
    running. -}
 export
 wasCancelled : Task a -> Bool
@@ -651,15 +663,17 @@ wasCancelled (Task done cell) = isEventSet done && isNone !cell
 export
 concurrent : List (Async e a) -> Async e (List a)
 concurrent asyncs =
-  checkpoint (deferThen (spawnAll [] asyncs) (ts => awaitAll [] ts))
+  scope (owner => deferThen (spawnAll owner asyncs) (ts => awaitAll [] ts))
 
 -- Both loops carry an accumulator and recurse in tail position, so a list of
 -- N tasks costs N steps — a `deferMap` around each recursive call would nest N
 -- deep and cost N steps per step.
-spawnAll : List (Task a) -> List (Async e a) -> Async e (List (Task a))
-spawnAll acc [] = Done (reverse acc)
-spawnAll acc (a :: rest) =
-  deferThen (spawnTask a) (t => spawnAll (t :: acc) rest)
+spawnAll : Scope -> List (Async e a) -> Async e (List (Task a))
+spawnAll owner asyncs = go [] asyncs
+  where
+    go acc [] = Done (reverse acc)
+    go acc (a :: rest) =
+      deferThen (spawnTaskIn owner a) (t => go (t :: acc) rest)
 
 awaitAll : List a -> List (Task a) -> Async e (List a)
 awaitAll acc [] = Done (reverse acc)
@@ -900,10 +914,12 @@ undoThen undo abort =
 
 {- | Runs `task` until `trigger` is satisfied.
 
-   Once the trigger is satisfied, the task and those it spawned are
-   cancelled. The answer is `None` when one of them was cut short by that,
-   and comes after the last of them has ended. It is `Some` with the task's
-   value when the task and every task it spawned ran to their end.
+   Once the trigger is satisfied, the task is cancelled, and with it the
+   tasks of the scopes opened inside and those started inside with `spawn`.
+   The answer is `None` when one of them was cut short by that, and comes
+   after the last of them has ended. It is `Some` with the task's value
+   when all of them ran to their end. A task started inside through a
+   `Scope` from outside belongs to that scope, and not to the `until`.
 
    A cancelled task ends at the next operation that can wait: a `sleep`, an
    `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
@@ -1044,19 +1060,217 @@ closeRegion region =
   if isCancelled region.around then region.around.abort () else region.next None
 
 -- The event set when the last task of the region ends, made on first use.
+-- One that is set already was for the last task of an earlier time, and a new
+-- one takes its place.
 drained : Region -> Event
 drained (Region _ _ idle _) = match !idle
-  Some event => event
-  None =>
+  Some event if not (isEventSet event) => event
+  _ =>
     let event = newEvent ()
     idle := Some event
     event
 
+-- # Scopes
+
+{- | The owner of the tasks spawned through it. `scope` makes one and hands
+   it to its body.
+
+   The operations on it are in `async.scope`: `Scope.spawn`,
+   `Scope.spawnTask`, `Scope.cancel` and `Scope.join`. -}
+export data Scope = Scope Region (Option Region) (Ref Bool) (Ref Bool)
+
+{- | Runs `body` with a scope, and answers its value once every task spawned
+   through the scope has ended.
+
+   A task started with `Scope.spawn` or `Scope.spawnTask` of `async.scope`
+   belongs to the scope. It is cancelled when the task that opened the scope
+   is, or by `Scope.cancel`, and the scope does not end before it has. The
+   body is not cancelled by `Scope.cancel`, and a body that has finished
+   waits for the tasks that are still running. A scope is an operation that
+   can wait, so a cancelled task ends where one begins.
+
+   When the task that opened the scope is cancelled after the body has its
+   value, while the scope waits for its tasks, the scope still answers the
+   value if every task ran to its end or was cancelled by the scope itself.
+   It does not answer if that cancellation cut one of them short.
+
+   A task that a task of the scope starts with the bare `spawn` is not the
+   scope's. It belongs where one started by the opener of the scope would,
+   and may still be running when the scope has answered.
+
+   Spawning through a scope that has ended is a mistake in the program and
+   panics.
+
+   > run (scope (owner => deferThen (spawnTaskIn owner (deferPure 7)) await))
+   7 -}
+export
+scope : (Scope -> Async e a) -> Async e a
+scope body = Then (ctx next =>
+  if isCancelled ctx then ctx.abort () else openScope body ctx next)
+
+-- The body runs as the task that opened the scope, under the context it
+-- found: nothing a scope does cancels its body.  The tasks of the scope run
+-- under an event of their own, a child of the one that cancels the body.
+openScope : (Scope -> Async e a) -> Ctx e -> (a -> <e> Step e) -> <e> Step e
+openScope body ctx next =
+  let tasks = Region (Some (eventUnder ctx)) (Ref 0) (Ref None) (Ref False)
+  let owner = Scope tasks ctx.region (Ref True) (Ref False)
+  steps
+    (body owner)
+    { ctx | abort = _ => leaveScope owner ctx }
+    (a => whenEmpty owner (_ => endScope owner ctx next a))
+
+-- The body has its value and the tasks have ended.  Tasks that the scope
+-- cancelled itself are its own affair, whatever becomes of the opener while
+-- they unwind: the scope did what its body asked.  Tasks cut short by the
+-- cancellation of the opener mean it did not, and the opener, which is
+-- cancelled, ends here.
+endScope : Scope -> Ctx e -> (a -> <e> Step e) -> a -> <e> Step e
+endScope (Scope tasks _ _ dismissed) ctx next a =
+  if isCancelled ctx && wasCut tasks && not !dismissed then
+    ctx.abort ()
+  else
+    next a
+
+-- The body was cancelled, and its tasks with it: their event is a child of
+-- the one that cancels the body.  The task goes on unwinding when they have
+-- ended.
+leaveScope : Scope -> Ctx e -> <e> Step e
+leaveScope owner ctx = whenEmpty owner ctx.abort
+
+-- Goes on with `k` once no task of the scope is running, and closes the scope
+-- then.  The wait is not a place where the task is cancelled: the tasks of a
+-- scope whose opener is cancelled are cancelled with it, which ends the wait.
+whenEmpty : Scope -> (Unit -> <e> Step e) -> <e> Step e
+whenEmpty (Scope tasks _ open _) k = go ()
+  where
+    go _ =
+      if running tasks == 0 then
+        open := False
+        k ()
+      else
+        Park [WaitEvent (drained tasks)] go
+
+-- Cancels the tasks of the scope.  When nothing had cancelled them yet, the
+-- scope has dismissed them itself, which `endScope` asks about: tasks that the
+-- cancellation of the opener reached first were cut short by that.
+stopTasks : Scope -> Unit
+stopTasks (Scope (Region stop _ _ _) _ _ dismissed) = match stop
+  Some event =>
+    if not (isEventSet event) then dismissed := True
+    setEventInPlace event
+  None => ()
+
+-- The first steps of a task of the scope.  Only what is spawned through the
+-- scope is its own: a task that one of its tasks starts with `spawn` belongs
+-- where one started by the scope's opener would.
+enrolled : Scope -> Async e Unit -> <e> Step e
+enrolled (Scope tasks around open _) task =
+  if !open then
+    forkedIn tasks around task
+  else
+    panic "async: a task was spawned through a scope that has ended"
+
+{- | Starts `child` as a task of the scope and continues at once.
+
+   It is `Scope.spawn` of `async.scope`, which says what belonging to a
+   scope means. -}
+export
+spawnIn : Scope -> Async e Unit -> Async e Unit
+spawnIn owner child =
+  Then (_ next => Fork (enrolled owner child) (u => next ()))
+
+{- | Starts `act` as a task of the scope and returns a handle to its value.
+
+   It is `Scope.spawnTask` of `async.scope`. -}
+export
+spawnTaskIn : Scope -> Async e a -> Async e (Task a)
+spawnTaskIn owner act = Then (_ next => Next (u => startTask owner act next))
+
+startTask : Scope -> Async e a -> (Task a -> <e> Step e) -> <e> Step e
+startTask owner act next =
+  let done = newEvent ()
+  let cell = Ref None
+  Fork (enrolled owner (tracked done cell act)) (u => next (Task done cell))
+
+{- | Cancels the tasks of the scope, and not its body.
+
+   It is `Scope.cancel` of `async.scope`. -}
+export
+cancelScope : Scope -> Async e Unit
+cancelScope owner = Suspend (u => Done (stopTasks owner))
+
+{- | Waits until no task of the scope is running.
+
+   It is `Scope.join` of `async.scope`. -}
+export
+joinScope : Scope -> Async e Unit
+joinScope owner = deferThen (attempt (_ =>
+  stillRunning owner)) (waiting => match waiting
+  None => Done ()
+  Some idle => deferThen (awaitAny [waitEvent idle]) (_ => joinScope owner))
+
+-- What to wait on while a task of the scope is running.
+stillRunning : Scope -> Option Event
+stillRunning (Scope tasks _ _ _) =
+  if running tasks == 0 then None else Some (drained tasks)
+
+{- | Runs every task in the list and answers the value of the first to
+   finish. The rest are cancelled.
+
+   The answer comes after the cancelled tasks have ended. A task that
+   finishes in the turns before its cancellation arrives has run to its
+   end, and its value is dropped. A race that has its first value answers
+   it though the task that began the race is cancelled while the others
+   end. What a task of the list starts with the bare `spawn` is not the
+   race's and is not cancelled with the others: such a task starts its
+   helpers through a scope it opens. The empty list gives `None` without
+   starting anything.
+
+   > run (race [deferPure 7])
+   Some 7
+   > run (race ([] : List (Async <> Int)))
+   None -}
+export
+race : List (Async e a) -> Async e (Option a)
+race [] = checkpoint (Done None)
+race tasks =
+  scope (owner => Suspend (u => startRace owner (Ref None) (newEvent ()) tasks))
+
+-- The winner's cell and the event it sets are made when the race runs, so one
+-- value run twice is two races.
+startRace : Scope ->
+  Ref (Option a) ->
+  Event ->
+  List (Async e a) ->
+  Async e (Option a)
+startRace owner won first tasks = deferThen (enter
+  tasks) (_ => deferThen (awaitAny [
+  waitEvent first,
+]) (_ => deferThen (cancelScope owner) (_ => Suspend (u => Done !won))))
+  where
+    enter [] = Done ()
+    enter (task :: rest) =
+      deferThen (spawnIn owner (racer won first task)) (_ => enter rest)
+
+racer : Ref (Option a) -> Event -> Async e a -> Async e Unit
+racer won first task =
+  deferThen task (a => Suspend (u => Done (claim won first a)))
+
+-- The first to finish has the race; a later one finds it taken.
+claim : Ref (Option a) -> Event -> a -> Unit
+claim won first a =
+  if isNone !won then
+    won := Some a
+    setEventInPlace first
+
 {- | Runs `use` on what `acquire` answers, and `release` on it afterwards.
 
    `release` runs once: after `use` has finished, or when the task is
-   cancelled inside `use`. It is not cancelled itself, nor are the tasks it
-   spawns, and it may wait. When the task is cancelled, the first step of
+   cancelled inside `use`. It is not cancelled itself, nor are the tasks of
+   a scope it opens or those it starts with `spawn`, and it may wait. A task
+   it starts through a `Scope` from outside is that scope's, and is
+   cancelled when that scope is. When the task is cancelled, the first step of
    `release` runs in that same turn, with no other task in between, so a
    release that only has to undo a registration does it in one `liftIO`
    step; a release around this one starts in the turn this one ends. A
@@ -1124,7 +1338,9 @@ onCancel task cleanup =
    after `task` has finished, and not at the end of `task` itself, so what
    follows a shielded step can use its value. A loop that does nothing but
    shielded work reaches no such operation and is never cancelled: give it
-   a `checkpoint`. Tasks spawned inside are shielded with it. A shielded
+   a `checkpoint`. The tasks of a scope opened inside are shielded with it,
+   and so are tasks started inside with `spawn`; a task started inside
+   through a `Scope` from outside is that scope's, and is not. A shielded
    task that waits for long holds up the `timeout` or `until` that is
    trying to end, so shield only what must not be cut in two.
 

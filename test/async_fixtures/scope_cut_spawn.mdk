@@ -1,0 +1,33 @@
+-- A scope's handle outlives the scope, which ended because the task that
+-- opened it was cancelled, and a task is spawned through it.  The scope is
+-- over as one that answered is, so the spawn is the same coded panic.
+-- Compute-only, and graded under `medaka run` for its exit status and the
+-- stderr line.
+import async.{
+  Async, awaitAny, liftIO, newEvent, run, setEventInPlace, until, waitEvent
+}
+import async.scope.{Scope, scope}
+
+-- Keeps the handle and waits for good.
+kept : Ref (Option Scope) -> Scope -> Async <Stdout> Unit
+kept handle owner = defer
+  liftIO (_ => handle := Some owner)
+  never <- liftIO (_ => newEvent ())
+  awaitAny [waitEvent never]
+
+leaked : Async <Stdout> Unit
+leaked = defer
+  handle <- liftIO (_ => Ref None)
+  stop <- liftIO (_ => newEvent ())
+  _ <- scope (around => defer
+    Scope.spawn around (liftIO (_ => setEventInPlace stop))
+    until (waitEvent stop) (scope (kept handle)))
+  match !handle
+    Some owner => Scope.spawn owner (deferPure ())
+    None => deferPure ()
+
+main : <Stdout> Unit
+main =
+  putStrLn "start"
+  run leaked
+  putStrLn "the spawn was taken"

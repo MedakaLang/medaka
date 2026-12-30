@@ -205,3 +205,10 @@ and tries again, while the running handlers close theirs. Any other failure
 in `accept`, including the listener being closed, ends the loop with the
 error.
 
+The handlers belong to `serve`. It answers the error that ended the loop
+once the handlers still running have finished, so closing the listener
+stops new connections and lets the open ones end. That holds for every
+error that ends the loop: after a failure of `accept` the server takes
+no new connection, and says so only when the last open one has ended.
+Cancelling the task that called `serve` cancels the handlers with it.
+

@@ -23,10 +23,15 @@ run at once. A `Semaphore` made with `newSemaphore` limits the same way
 for tasks that wait for each other: each takes a permit with
 `withPermit` only around its own work.
 
+`scope` owns the tasks started through its handle, with the operations
+of `async.scope`: it ends only when they have, and cancelling it cancels
+them. `race` runs several tasks for the value of the first to finish.
+
 `timeout` runs a task for at most a duration, and `until` runs one
-until a wait is satisfied. A task they end early is cancelled, and the
-tasks it spawned with it: each stops where it next waits or yields, and
-the code after that point does not run. `bracket` and `finally` hold
+until a wait is satisfied. A task they end early is cancelled, and with
+it the tasks of the scopes it opened and those it started with `spawn`:
+each stops where it next waits or yields, and the code after that point
+does not run. `bracket` and `finally` hold
 what has to happen either way, such as closing a connection, and
 `onCancel` what has to be undone only then. A task cannot tell that it
 is being cancelled, and cannot go on afterwards: one that should be
@@ -381,8 +386,8 @@ wasCancelled : Task a -> Bool
 
 Whether the task was cancelled before it finished.
 
-A task is cancelled when the `timeout` or `until` it was spawned inside
-is. `finished` answers `None` for such a task, as it does for one still
+A task is cancelled when the scope it belongs to is, or the `timeout`
+or `until` it was spawned inside. `finished` answers `None` for such a task, as it does for one still
 running.
 
 ### `concurrent`
@@ -542,10 +547,12 @@ until trigger task
 
 Runs `task` until `trigger` is satisfied.
 
-Once the trigger is satisfied, the task and those it spawned are
-cancelled. The answer is `None` when one of them was cut short by that,
-and comes after the last of them has ended. It is `Some` with the task's
-value when the task and every task it spawned ran to their end.
+Once the trigger is satisfied, the task is cancelled, and with it the
+tasks of the scopes opened inside and those started inside with `spawn`.
+The answer is `None` when one of them was cut short by that, and comes
+after the last of them has ended. It is `Some` with the task's value
+when all of them ran to their end. A task started inside through a
+`Scope` from outside belongs to that scope, and not to the `until`.
 
 A cancelled task ends at the next operation that can wait: a `sleep`, an
 `await`, a `withPermit`, a `concurrent`, a `timeout` or an `until`, a
@@ -599,6 +606,125 @@ Some 7
 None
 ```
 
+## Scopes
+
+### `Scope`
+
+```
+data Scope  -- abstract: the constructors are not exported
+```
+
+The owner of the tasks spawned through it. `scope` makes one and hands
+it to its body.
+
+The operations on it are in `async.scope`: `Scope.spawn`,
+`Scope.spawnTask`, `Scope.cancel` and `Scope.join`.
+
+### `scope`
+
+```
+scope : (Scope -> Async e a) -> Async e a
+scope body
+```
+
+Runs `body` with a scope, and answers its value once every task spawned
+through the scope has ended.
+
+A task started with `Scope.spawn` or `Scope.spawnTask` of `async.scope`
+belongs to the scope. It is cancelled when the task that opened the scope
+is, or by `Scope.cancel`, and the scope does not end before it has. The
+body is not cancelled by `Scope.cancel`, and a body that has finished
+waits for the tasks that are still running. A scope is an operation that
+can wait, so a cancelled task ends where one begins.
+
+When the task that opened the scope is cancelled after the body has its
+value, while the scope waits for its tasks, the scope still answers the
+value if every task ran to its end or was cancelled by the scope itself.
+It does not answer if that cancellation cut one of them short.
+
+A task that a task of the scope starts with the bare `spawn` is not the
+scope's. It belongs where one started by the opener of the scope would,
+and may still be running when the scope has answered.
+
+Spawning through a scope that has ended is a mistake in the program and
+panics.
+
+```medaka
+> run (scope (owner => deferThen (spawnTaskIn owner (deferPure 7)) await))
+7
+```
+
+### `spawnIn`
+
+```
+spawnIn : Scope -> Async e Unit -> Async e Unit
+spawnIn owner child
+```
+
+Starts `child` as a task of the scope and continues at once.
+
+It is `Scope.spawn` of `async.scope`, which says what belonging to a
+scope means.
+
+### `spawnTaskIn`
+
+```
+spawnTaskIn : Scope -> Async e a -> Async e (Task a)
+spawnTaskIn owner act
+```
+
+Starts `act` as a task of the scope and returns a handle to its value.
+
+It is `Scope.spawnTask` of `async.scope`.
+
+### `cancelScope`
+
+```
+cancelScope : Scope -> Async e Unit
+cancelScope owner
+```
+
+Cancels the tasks of the scope, and not its body.
+
+It is `Scope.cancel` of `async.scope`.
+
+### `joinScope`
+
+```
+joinScope : Scope -> Async e Unit
+joinScope owner
+```
+
+Waits until no task of the scope is running.
+
+It is `Scope.join` of `async.scope`.
+
+### `race`
+
+```
+race : List (Async e a) -> Async e (Option a)
+race tasks
+```
+
+Runs every task in the list and answers the value of the first to
+finish. The rest are cancelled.
+
+The answer comes after the cancelled tasks have ended. A task that
+finishes in the turns before its cancellation arrives has run to its
+end, and its value is dropped. A race that has its first value answers
+it though the task that began the race is cancelled while the others
+end. What a task of the list starts with the bare `spawn` is not the
+race's and is not cancelled with the others: such a task starts its
+helpers through a scope it opens. The empty list gives `None` without
+starting anything.
+
+```medaka
+> run (race [deferPure 7])
+Some 7
+> run (race ([] : List (Async <> Int)))
+None
+```
+
 ### `bracket`
 
 ```
@@ -609,8 +735,10 @@ bracket acquire release use
 Runs `use` on what `acquire` answers, and `release` on it afterwards.
 
 `release` runs once: after `use` has finished, or when the task is
-cancelled inside `use`. It is not cancelled itself, nor are the tasks it
-spawns, and it may wait. When the task is cancelled, the first step of
+cancelled inside `use`. It is not cancelled itself, nor are the tasks of
+a scope it opens or those it starts with `spawn`, and it may wait. A task
+it starts through a `Scope` from outside is that scope's, and is
+cancelled when that scope is. When the task is cancelled, the first step of
 `release` runs in that same turn, with no other task in between, so a
 release that only has to undo a registration does it in one `liftIO`
 step; a release around this one starts in the turn this one ends. A
@@ -673,7 +801,9 @@ The cancellation takes effect at the first operation that can wait
 after `task` has finished, and not at the end of `task` itself, so what
 follows a shielded step can use its value. A loop that does nothing but
 shielded work reaches no such operation and is never cancelled: give it
-a `checkpoint`. Tasks spawned inside are shielded with it. A shielded
+a `checkpoint`. The tasks of a scope opened inside are shielded with it,
+and so are tasks started inside with `spawn`; a task started inside
+through a `Scope` from outside is that scope's, and is not. A shielded
 task that waits for long holds up the `timeout` or `until` that is
 trying to end, so shield only what must not be cut in two.
 

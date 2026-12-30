@@ -198,6 +198,7 @@ What's in the standard library, what's planned, module-by-module status.
 | [`async.channel.md`](stdlib/async.channel.md) | async.channel | — |
 | [`async.deadline.md`](stdlib/async.deadline.md) | async.deadline | — |
 | [`async.md`](stdlib/async.md) | async | — |
+| [`async.scope.md`](stdlib/async.scope.md) | async.scope | — |
 | [`async.task.md`](stdlib/async.task.md) | async.task | — |
 | [`base32.md`](stdlib/base32.md) | base32 | — |
 | [`base64.md`](stdlib/base64.md) | base64 | — |
