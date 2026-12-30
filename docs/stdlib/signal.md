@@ -103,10 +103,10 @@ withWatch signals body
 
 Runs `body` while watching for `signals`, which `next` reports.
 
-When `body` has finished, the signals have their earlier effect again, and
-`next` answers `None` to a task that is still asking. A signal that was not
-taken by then is dropped. The result is that of `body`, or the error that
-kept the signals from being watched.
+When `body` has finished or been cancelled, the signals have their earlier
+effect again, and `next` answers `None` to a task that is still asking. A
+signal that was not taken by then is dropped. The result is that of `body`,
+or the error that kept the signals from being watched.
 
 ## `next`
 

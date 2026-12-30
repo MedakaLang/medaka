@@ -15,7 +15,9 @@ server, a child for each connection. `never` is the token that is not
 cancelled, for an operation that needs no way to stop it.
 
 To park on a token directly, put `wait` in the list given to
-`async.awaitAny`.
+`async.awaitAny`. A task that takes no token can be stopped by one all
+the same: run it in `async.until` with the token's `wait`, and it is
+cancelled where it next waits once the token is cancelled.
 
 ## `CancelToken`
 

@@ -5,11 +5,32 @@
    cancelled. It stops the wait and not the task: a task that was not
    awaited to its end keeps running, and the program still ends only after
    it has finished. A task that should stop early needs a token of its own
-   that it checks. -}
+   that it checks, or an `async.timeout` or `async.until` around it.
 
-import async.{Async, Task, awaitAny, finished, liftIO, waitTask}
+   `join` waits for a task without a limit, and answers `None` for one that
+   was cancelled, where `async.await` panics. -}
+
+import async.{Async, Task, awaitAny, finished, liftIO, waitTask, wasCancelled}
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
+
+{- | The value of a spawned task once it has finished, or `None` when the
+   task was cancelled before it did.
+
+   It parks until one or the other has happened. `async.await` is for a
+   task that cannot have been cancelled: it answers the bare value, and
+   panics on a cancelled task.
+
+   > Async.run (deferThen (Async.spawnTask (deferPure 7)) join)
+   Some 7 -}
+export
+join : Task a -> Async e (Option a)
+join task = deferThen (awaitAny [waitTask task]) (_ => joined task)
+
+joined : Task a -> Async e (Option a)
+joined task = match finished task
+  Some value => deferPure (Some value)
+  None => if wasCancelled task then deferPure None else join task
 
 {- | How `awaitUntil` ended: `Finished` with the task's value, or the reason
    the wait stopped early. -}
@@ -24,7 +45,9 @@ public export data AwaitResult a =
 
    A task that has already finished answers `Finished` even when the
    deadline has passed or the token is cancelled. Otherwise cancellation is
-   reported first, then the deadline.
+   reported first, then the deadline. A task that was itself cancelled, with
+   the `async.timeout` or `async.until` it was spawned inside, answers
+   `AwaitCancelled`.
 
    > Async.run (deferThen (Async.spawnTask (deferPure 7)) (task => awaitUntil task Deadline.never CancelToken.never))
    Finished 7 -}
@@ -52,7 +75,7 @@ look : Task a -> Deadline -> CancelToken -> <Clock | e> Option (AwaitResult a)
 look task deadline token = match finished task
   Some value => Some (Finished value)
   None =>
-    if CancelToken.isCancelledNow token then
+    if wasCancelled task || CancelToken.isCancelledNow token then
       Some AwaitCancelled
     else if Deadline.expiredNow deadline then
       Some AwaitTimedOut

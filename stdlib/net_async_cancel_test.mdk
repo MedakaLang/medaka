@@ -1,0 +1,75 @@
+-- Tests for what `stdlib/net_async.mdk` releases when a task is cancelled.
+--
+-- The sockets are real ones on the loopback address, at a port the kernel
+-- picks, so the file runs natively only.
+
+import async.{
+  Async,
+  Event,
+  awaitAny,
+  liftIO,
+  newEvent,
+  run,
+  setEventInPlace,
+  spawn,
+  until,
+  waitEvent,
+}
+import bytes.{Bytes, isEmpty as bytesEmpty}
+import io_error.{IoError, toHostText}
+import net.{Connection, Listener, connect, listen, listenPort}
+import net_async as A
+import test.{expectEqual}
+import time.duration.{millis}
+
+-- What the client saw when it asked for bytes from a server that sends none.
+describe : Result IoError Bytes -> String
+describe (Ok bs) = if bytesEmpty bs then "closed by the server" else "bytes"
+describe (Err e) = "error: " ++ toHostText e
+
+-- A handler that says it has its connection, and then waits for good.
+holdOpen : Event -> Connection * -> Async <Clock, Net | e> (Result IoError Unit)
+holdOpen held _ = defer
+  liftIO (_ => setEventInPlace held)
+  never <- liftIO (_ => newEvent ())
+  awaitAny [waitEvent never]
+  deferPure (Ok ())
+
+-- Connects, and waits up to five seconds to see the server's end close.
+client : Int -> Ref String -> Async <Clock, Net | e> Unit
+client port seen = defer
+  dialled <- liftIO (_ => connect "127.0.0.1" port)
+  match dialled
+    Err e => liftIO (_ => seen := "connect failed: " ++ toHostText e)
+    Ok conn => defer
+      got <- A.recvWithin (millis 5000) conn 8
+      _ <- A.close conn
+      liftIO (_ => seen := describe got)
+
+-- Cancels the server once its handler holds the connection.
+stopOnceHeld : Event -> Event -> Async <Clock, Net | e> Unit
+stopOnceHeld held stop = defer
+  awaitAny [waitEvent held]
+  liftIO (_ => setEventInPlace stop)
+
+serveThenCancel : Listener * -> Int -> Ref String -> Async <Clock, Net> String
+serveThenCancel lis port seen = defer
+  held <- liftIO (_ => newEvent ())
+  stop <- liftIO (_ => newEvent ())
+  spawn (client port seen)
+  spawn (stopOnceHeld held stop)
+  served <- until (waitEvent stop) (A.serve lis (holdOpen held))
+  _ <- A.closeListener lis
+  deferPure (if isNone served then
+    "the server was cancelled"
+  else
+    "the server ended")
+
+test "a serve loop cancelled while a handler waits closes that handler's connection" =
+  let seen = Ref "the client did not finish"
+  let lis = resultOrPanic "listen" (mapErr toHostText (listen "127.0.0.1" 0))
+  let port = resultOrPanic "listenPort" (mapErr toHostText (listenPort lis))
+  let served = run (serveThenCancel lis port seen)
+  expectEqual
+    ("the server was cancelled", "closed by the server")
+    (served, !seen)

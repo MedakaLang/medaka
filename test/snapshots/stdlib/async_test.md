@@ -1,5 +1,5 @@
 # META
-source_lines=500
+source_lines=503
 stages=DESUGAR,MARK
 # SOURCE
 import async.{
@@ -16,6 +16,7 @@ import async.{
   concurrentAtMost,
   drive,
   endWatching,
+  freeCtx,
   liftIO,
   newScheduler,
   newSemaphore,
@@ -57,7 +58,9 @@ glances past n = deferThen (awaitAny [WaitRead 0 silent, waitAt past]) (_ =>
   glances past (n - 1))
 
 test "waits on a descriptor that all end by a deadline do not pile up for the poller" =
-  let sched = newScheduler (steps (glances (Instant.now ()) 1000) (_ => Stop))
+  let sched =
+    newScheduler
+      (steps (glances (Instant.now ()) 1000) (freeCtx ()) (_ => Stop))
   drive sched 1
   endWatching sched
   expectAtMost 70 (length !sched.changes)
@@ -504,7 +507,7 @@ test "a line before the first step of a defer block runs when the task is built"
   expectEqual 1 (run task)
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
 (DUse false (UseAlias ("async" "deadline") "Deadline"))
@@ -521,7 +524,7 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTypeSig false "glances" (TyFun (TyCon "Instant") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "glances" (PWild (PLit (LInt 0))) (EApp (EVar "deferPure") (ELit LUnit)))
 (DFunDef false "glances" ((PVar "past") (PVar "n")) (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EApp (EVar "WaitRead") (ELit (LInt 0))) (EVar "silent")) (EApp (EVar "waitAt") (EVar "past"))))) (ELam (PWild) (EApp (EApp (EVar "glances") (EVar "past")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
-(DTest false "waits on a descriptor that all end by a deadline do not pile up for the poller" (EBlock (DoLet false false (PVar "sched") (EApp (EVar "newScheduler") (EApp (EApp (EVar "steps") (EApp (EApp (EVar "glances") (EApp (EVar "Instant.now") (ELit LUnit))) (ELit (LInt 1000)))) (ELam (PWild) (EVar "Stop"))))) (DoExpr (EApp (EApp (EVar "drive") (EVar "sched")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "endWatching") (EVar "sched"))) (DoExpr (EApp (EApp (EVar "expectAtMost") (ELit (LInt 70))) (EApp (EVar "length") (EUnOp "!" (EFieldAccess (EVar "sched") "changes")))))))
+(DTest false "waits on a descriptor that all end by a deadline do not pile up for the poller" (EBlock (DoLet false false (PVar "sched") (EApp (EVar "newScheduler") (EApp (EApp (EApp (EVar "steps") (EApp (EApp (EVar "glances") (EApp (EVar "Instant.now") (ELit LUnit))) (ELit (LInt 1000)))) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop"))))) (DoExpr (EApp (EApp (EVar "drive") (EVar "sched")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "endWatching") (EVar "sched"))) (DoExpr (EApp (EApp (EVar "expectAtMost") (ELit (LInt 70))) (EApp (EVar "length") (EUnOp "!" (EFieldAccess (EVar "sched") "changes")))))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Phase")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Begin") (PCon "Begin")) () (EVar "True")) (arm (PTuple (PCon "End") (PCon "End")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Phase")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Begin") () (ELit (LString "Begin"))) (arm (PCon "End") () (ELit (LString "End")))))))
@@ -637,7 +640,7 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTest false "a line before the first step of a defer block runs when the task is built" (EBlock (DoLet false false (PVar "cell") (EApp (EVar "Ref") (ELit (LInt 1)))) (DoLet false false (PVar "read") (ELam ((PVar "c")) (ELet false (PVar "before") (EUnOp "!" (EVar "c")) (EApp (EVar "deferPure") (EVar "before"))))) (DoLet false false (PVar "task") (EApp (EVar "read") (EVar "cell"))) (DoExpr (EApp (EApp (EVar "$setRef") (EVar "cell")) (ELit (LInt 2)))) (DoExpr (EApp (EApp (EVar "expectEqual") (ELit (LInt 1))) (EApp (EVar "run") (EVar "task"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
+(DUse false (UseGroup ("async") ((mem "Async" true) (mem "Poller" true) (mem "Scheduler" true) (mem "Semaphore" false) (mem "Step" true) (mem "Task" false) (mem "Wait" true) (mem "await" false) (mem "awaitAny" false) (mem "concurrent" false) (mem "concurrentAtMost" false) (mem "drive" false) (mem "endWatching" false) (mem "freeCtx" false) (mem "liftIO" false) (mem "newScheduler" false) (mem "newSemaphore" false) (mem "run" false) (mem "sleep" false) (mem "spawnTask" false) (mem "steps" false) (mem "waitAt" false) (mem "withPermit" false) (mem "yield" false))))
 (DUse false (UseGroup ("array") ((mem "fromList" false))))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
 (DUse false (UseAlias ("async" "deadline") "Deadline"))
@@ -654,7 +657,7 @@ test "a line before the first step of a defer block runs when the task is built"
 (DTypeSig false "glances" (TyFun (TyCon "Instant") (TyFun (TyCon "Int") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyCon "Unit")))))
 (DFunDef false "glances" (PWild (PLit (LInt 0))) (EApp (EMethodRef "deferPure") (ELit LUnit)))
 (DFunDef false "glances" ((PVar "past") (PVar "n")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EApp (EVar "WaitRead") (ELit (LInt 0))) (EVar "silent")) (EApp (EVar "waitAt") (EVar "past"))))) (ELam (PWild) (EApp (EApp (EVar "glances") (EVar "past")) (EBinOp "-" (EVar "n") (ELit (LInt 1)))))))
-(DTest false "waits on a descriptor that all end by a deadline do not pile up for the poller" (EBlock (DoLet false false (PVar "sched") (EApp (EVar "newScheduler") (EApp (EApp (EVar "steps") (EApp (EApp (EVar "glances") (EApp (EVar "Instant.now") (ELit LUnit))) (ELit (LInt 1000)))) (ELam (PWild) (EVar "Stop"))))) (DoExpr (EApp (EApp (EVar "drive") (EVar "sched")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "endWatching") (EVar "sched"))) (DoExpr (EApp (EApp (EVar "expectAtMost") (ELit (LInt 70))) (EApp (EMethodRef "length") (EUnOp "!" (EFieldAccess (EVar "sched") "changes")))))))
+(DTest false "waits on a descriptor that all end by a deadline do not pile up for the poller" (EBlock (DoLet false false (PVar "sched") (EApp (EVar "newScheduler") (EApp (EApp (EApp (EVar "steps") (EApp (EApp (EVar "glances") (EApp (EVar "Instant.now") (ELit LUnit))) (ELit (LInt 1000)))) (EApp (EVar "freeCtx") (ELit LUnit))) (ELam (PWild) (EVar "Stop"))))) (DoExpr (EApp (EApp (EVar "drive") (EVar "sched")) (ELit (LInt 1)))) (DoExpr (EApp (EVar "endWatching") (EVar "sched"))) (DoExpr (EApp (EApp (EVar "expectAtMost") (ELit (LInt 70))) (EApp (EMethodRef "length") (EUnOp "!" (EFieldAccess (EVar "sched") "changes")))))))
 (DData Private "Phase" () ((variant "Begin" (ConPos)) (variant "End" (ConPos))) ())
 (DImpl true "Eq" ((TyCon "Phase")) () ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Begin") (PCon "Begin")) () (EVar "True")) (arm (PTuple (PCon "End") (PCon "End")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyCon "Phase")) () ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Begin") () (ELit (LString "Begin"))) (arm (PCon "End") () (ELit (LString "End")))))))

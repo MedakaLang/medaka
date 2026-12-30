@@ -74,6 +74,52 @@ O(payload²) and the deadline was checked after each copy; the loop now keeps an
 `netTrySendFrom` copies at most 64 KiB per call, with the deadline checked first. (5) The run
 queue is a two-list queue (was a list append per push); parked tasks wake oldest-first.
 
+## 0b. Amendment M5: cancellation (ruled 2026-12-29)
+
+M3 left general cancellation to a design of its own, because dropping a parked
+task needs a cleanup story and the language has no catchable exit. This is that
+design. R1–R6 and G1–G9 stand.
+
+**The contract.** A cancelled task ends at its next wait. Its finalizers run,
+the code after the wait does not, and the task that asked sees a value: `timeout`
+and `until` answer `None`. Nothing inside the cancelled task can observe the
+cancellation, catch it or go on after it, so there is still no catchable exit in
+the language and no rejection channel in `Async`. The rejected alternative was a
+cancellation the task receives as a value and may ignore, which every operation
+would then have to thread, as the `…Until` variants and `CancelToken` do today.
+Tokens stay, for a task that is asked to stop and decides for itself.
+
+| Rule | Text |
+|---|---|
+| **C1** | A task is cancelled only where it parks (`Await`) or yields. A step is never cut in two, and a task that is running when it is cancelled goes on to its next wait. |
+| **C2** | A wait for an event that is already set is passed through, cancelled or not. A value handed to a parked task (a channel slot, a permit, a finished task's value) is therefore never dropped: the task takes it and is cancelled at the wait after. |
+| **C3** | A finalizer (`bracket`'s release, `finally`, `onCancel`) runs once, is not itself cancelled, and may wait. Its first step runs in the scheduler turn the task is cancelled in, before any other task, so undoing a registration (leaving a channel's line) cannot be overtaken by a task that would serve the waiter. |
+| **C4** | `timeout` and `until` answer only after every task spawned inside them has finished or has been cancelled and has unwound. Tasks spawned by a finalizer or under `shield` are counted and waited for, and are not cancelled. |
+| **C5** | `await` on a cancelled task ends the awaiting task when that task is cancelled too, and otherwise panics, as a deadlock does. `async.task.join` is the total form and answers `None`. |
+| **C6** | A program that uses none of this runs the same steps in the same order as before: the context a task is handed adds an argument to each bind and no step. The interleaving goldens of G1 did not move. |
+
+**The mechanism.** `steps` hands every task a context: the event that cancels it,
+the region its spawned tasks are counted in, and `abort`, the step it takes in
+place of parking once it is cancelled. `Then` receives the context with its
+continuation. A park inside a cancellable context adds the cancelling event to
+its waits and decides on waking (C1, C2). A `bracket` puts its release in front
+of the `abort` it found, so calling `abort` unwinds the frames innermost first
+and ends at the region, which waits for its tasks and then continues its own
+continuation with `None`, or goes on unwinding when the task around it is
+cancelled as well. A region is a body and a watcher task parked on the trigger;
+its event is a child of the event around it, so cancelling an outer region
+cancels the inner ones. No C and no extern was added.
+
+**Cost.** A loop of 8 million binds runs 4.2% more instructions (4.85 to 5.05
+billion, `perf stat`, native), from the one more argument.
+
+**Still to come**, in this order: scopes that own their tasks and can be
+cancelled by hand, `race`, and `concurrent` and `net_async.serve` built on them,
+with the bare `spawn` retired; a `select` over waits that says which fired; and
+the `…Within` and `…Until` variants retired in favour of `timeout`. What a
+blocking call on another thread does when its task is cancelled belongs to the
+design of that thread pool.
+
 ## 1. The gap this closes
 
 v1 (`stdlib/async.mdk`) delivered the type, the laws, the `do` DX, `concurrent`, and

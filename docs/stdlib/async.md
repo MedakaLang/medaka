@@ -23,13 +23,24 @@ run at once. A `Semaphore` made with `newSemaphore` limits the same way
 for tasks that wait for each other: each takes a permit with
 `withPermit` only around its own work.
 
+`timeout` runs a task for at most a duration, and `until` runs one
+until a wait is satisfied. A task they end early is cancelled, and the
+tasks it spawned with it: each stops where it next waits or yields, and
+the code after that point does not run. `bracket` and `finally` hold
+what has to happen either way, such as closing a connection, and
+`onCancel` what has to be undone only then. A task cannot tell that it
+is being cancelled, and cannot go on afterwards: one that should be
+asked to stop and decide for itself takes a token of
+`async.cancel_token` instead.
+
 `run` returns once the program and every task it spawned have
 finished, and performs the program's own row `e` and nothing wider. A
 program with a `main : Async e Unit` is run through `runMain`
 automatically. The `net_async`, `process_async` and `stdio_async`
 modules do input and output on top of this one, and `async.deadline`,
-`async.cancel_token` and `async.channel` hold time limits, cancellation
-and channels between tasks.
+`async.cancel_token`, `async.channel` and `async.task` hold deadlines,
+tokens that ask a task to stop, channels between tasks, and waits for a
+spawned task.
 
 ## `Wait`
 
@@ -102,7 +113,8 @@ yield : Async e Unit
 
 Lets the other runnable tasks take a turn, then continues.
 
-With no other task to run, it does nothing.
+With no other task to run, it does nothing. A task that has been
+cancelled ends here, as it does where it waits.
 
 ## `sleep`
 
@@ -124,7 +136,10 @@ spawn child
 
 Starts `child` as a task of its own and continues at once.
 
-`run` returns only after every spawned task has finished.
+`run` returns only after every spawned task has finished. A task
+spawned inside a `timeout` or an `until` belongs to it: it is cancelled
+with it, and the `timeout` or `until` answers only after the task has
+ended.
 
 ## `spawnTask`
 
@@ -135,7 +150,9 @@ spawnTask act
 
 Starts `act` as a task of its own and returns a handle to its value.
 
-Pass the handle to `await` to read the value once the task finishes.
+Pass the handle to `await` to read the value once the task finishes. The
+task belongs to the `timeout` or `until` it is spawned inside, as one
+started with `spawn` does.
 
 ## `awaitAny`
 
@@ -290,7 +307,11 @@ await t
 
 The value of a spawned task, parking until the task has finished.
 
-Awaiting a task that has already finished continues at once.
+Awaiting a task that has already finished continues at once. A task that
+was cancelled has no value: awaiting one is a mistake in the program and
+panics, unless the awaiting task was cancelled with it, which then ends
+here as at any other wait. `Task.join` of `async.task` answers `None` for
+a cancelled task instead.
 
 ### `waitTask`
 
@@ -312,6 +333,18 @@ finished : Task a -> Option a
 
 The value of a spawned task that has finished, or `None` while it is
 still running. It does not park.
+
+### `wasCancelled`
+
+```
+wasCancelled : Task a -> Bool
+```
+
+Whether the task was cancelled before it finished.
+
+A task is cancelled when the `timeout` or `until` it was spawned inside
+is. `finished` answers `None` for such a task, as it does for one still
+running.
 
 ### `concurrent`
 
@@ -406,6 +439,126 @@ share two permits and never more than two are inside at once:
 > let inside = Ref 0 in let peak = Ref 0 in let enter = liftIO (u => let _ = (inside := !inside + 1) in peak := max !peak !inside) in let leave = liftIO (u => inside := !inside - 1) in let job = (k => deferThen enter (_ => deferThen yield (_ => leave))) in run (deferThen (newSemaphore 2) (sem => deferThen (concurrent (map (k => withPermit sem (job k)) [1..=5])) (_ => liftIO (u => !peak))))
 2
 ```
+
+## Cancelling
+
+### `until`
+
+```
+until : Wait e -> Async e a -> Async e (Option a)
+until trigger task
+```
+
+Runs `task` until `trigger` is satisfied.
+
+The answer is `Some` with the task's value when the task finished first,
+together with every task it spawned. Once the trigger is satisfied first,
+the task and those it spawned are cancelled, and the answer is `None`
+after the last of them has ended.
+
+A cancelled task ends where it next waits or yields: in a `sleep`, an
+`await`, a channel or socket operation, or a `yield`. The code after that
+point does not run. A task that is running when it is cancelled goes on
+to its next wait, and a wait for something that has already happened is
+passed through. What has to happen either way belongs in `bracket` or
+`finally`. Nothing in the task can observe the cancellation or go on
+after it.
+
+```medaka
+> let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
+Some 7
+> let stop = newEvent () in let never = newEvent () in run (deferThen (liftIO (_ => setEventInPlace stop)) (_ => until (waitEvent stop) (deferThen (awaitAny [waitEvent never]) (_ => deferPure 7))))
+None
+```
+
+### `timeout`
+
+```
+timeout : Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)
+timeout d task
+```
+
+Runs `task` for at most `d`.
+
+The answer is `None` when the time ran out first; the task and those it
+spawned have then been cancelled, as `until` describes.
+
+```medaka
+> run (timeout (millis 50) (deferPure 7))
+Some 7
+> run (timeout (millis 5) (deferThen (sleep (hours 1)) (_ => deferPure 7)))
+None
+```
+
+### `bracket`
+
+```
+bracket : Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a
+bracket acquire release use
+```
+
+Runs `use` on what `acquire` answers, and `release` on it afterwards.
+
+`release` runs once: after `use` has finished, or when the task is
+cancelled inside `use`. It is not cancelled itself, nor are the tasks it
+spawns, and it may wait. Its first step runs in the same turn as the
+cancellation, with no other task in between, so a release that only has
+to undo a registration does it in one `liftIO` step. A release that
+should not wait for long takes a `timeout` of its own.
+
+`acquire` can be cancelled like any other task, and `release` then does
+not run: an `acquire` that holds something across a wait releases it
+itself. No task runs between the end of `acquire` and the start of `use`.
+
+```medaka
+> let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (bracket (note "open") (_ => note "close") (_ => note "use")) in !log
+["close", "use", "open"]
+```
+
+### `finally`
+
+```
+finally : Async e a -> Async e Unit -> Async e a
+finally task cleanup
+```
+
+Runs `task`, and `cleanup` after it whether the task finished or was
+cancelled.
+
+`cleanup` runs as the release of a `bracket` does.
+
+```medaka
+> let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (finally (note "work") (note "cleanup")) in !log
+["cleanup", "work"]
+```
+
+### `onCancel`
+
+```
+onCancel : Async e a -> Async e Unit -> Async e a
+onCancel task cleanup
+```
+
+Runs `task`, and `cleanup` only if the task is cancelled before it
+finishes.
+
+`cleanup` runs as the release of a `bracket` does. Use it for what a
+task has set up and would have undone itself further on.
+
+### `shield`
+
+```
+shield : Async e a -> Async e a
+shield task
+```
+
+Runs `task` to its end even if the task around it is cancelled
+meanwhile.
+
+The cancellation takes effect at the first wait after `task` has
+finished. Tasks spawned inside are shielded with it. A shielded task
+that waits for long holds up the `timeout` or `until` that is trying to
+end, so shield only what must not be cut in two.
 
 ### `run`
 

@@ -35,8 +35,8 @@
    `async.cancel_token` module. -}
 
 import async.{
-  Async, Event, Wait, awaitAny, isEventSet, liftIO, newEvent, setEventInPlace,
-  waitEvent
+  Async, Event, Wait, awaitAny, isEventSet, liftIO, newEvent, onCancel,
+  setEventInPlace, waitEvent
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -237,8 +237,14 @@ sendNow stop extra (Channel cap queue closed senders receivers) x =
       let turn = newEvent ()
       let slot = Ref (Some x)
       join senders (Parked turn slot)
-      parkUntil turn extra (_ =>
-        sendSettled stop (Channel cap queue closed senders receivers) turn slot)
+      onCancel
+        (parkUntil turn extra (_ =>
+          sendSettled
+            stop
+            (Channel cap queue closed senders receivers)
+            turn
+            slot))
+        (liftIO (_ => leave senders turn))
 
 -- What a parked sender answers once it wakes, or `None` to park again.
 sendSettled : (Unit -> <e> Option SendResult) ->
@@ -281,12 +287,14 @@ recvNow stop extra (Channel cap queue closed senders receivers) =
           let turn = newEvent ()
           let slot = Ref None
           join receivers (Parked turn slot)
-          parkUntil turn extra (_ =>
-            recvSettled
-              stop
-              (Channel cap queue closed senders receivers)
-              turn
-              slot)
+          onCancel
+            (parkUntil turn extra (_ =>
+              recvSettled
+                stop
+                (Channel cap queue closed senders receivers)
+                turn
+                slot))
+            (liftIO (_ => leave receivers turn))
 
 -- What a parked receiver answers once it wakes, or `None` to park again.
 recvSettled : (Unit -> <e> Option (RecvResult a)) ->
@@ -305,7 +313,9 @@ recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
       pure given
 
 -- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
--- its place in its line while it parks again.
+-- its place in its line while it parks again.  A task cancelled here leaves
+-- its line in the turn it is cancelled in, before any other task can serve it;
+-- one that has been served is not cancelled here, since its event is set.
 parkUntil : Event -> List (Wait e) -> (Unit -> <e> Option r) -> Async e r
 parkUntil turn extra settle = go ()
   where

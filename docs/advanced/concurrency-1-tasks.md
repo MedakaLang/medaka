@@ -8,7 +8,8 @@ script that makes a dozen slow requests and does not want to make them one after
 another.
 
 This chapter covers the core of it, the `async` module: what a task is, how tasks
-are started and joined, when they change over, and how to wait with a time limit.
+are started and joined, when they change over, and how to stop one that takes too
+long.
 The next two chapters use it for sockets and for child processes.
 
 Two earlier chapters are background. A task's type records its effects in an
@@ -285,10 +286,18 @@ forever.
 
 ## When tasks change over
 
-A task gives up the thread in exactly two situations: when it parks, in a
-`sleep`, an `await`, or one of the waiting operations of the next two chapters,
-and when it calls `yield`, which lets every other runnable task take a turn and
-then continues. Between two such points a task runs without interruption.
+A task is made of steps, and tasks change over between steps. Each line of a
+`defer` block is a step, or several when the line runs a task that has steps of
+its own. The scheduler runs one step of a task, then one step of the next task
+that is ready, and so on around the tasks that have something to do. A task that
+parks, in a `sleep`, an `await`, or one of the waiting operations of the next two
+chapters, is left out until what it waits for has happened.
+
+Inside one step nothing else runs. The function given to `liftIO` is called and
+returns before any other task continues.
+
+`yield` is a step that does nothing, for a task that wants the others to have a
+turn at a point of its own choosing:
 
 ```medaka
 import async.{Async, liftIO, spawn, yield}
@@ -319,23 +328,239 @@ b 3
 
 Two things follow from this.
 
-**There are no data races.** Tasks share memory, and a `Ref` written by one task
-is seen by the others. But a task cannot be interrupted between a read and a
-write, because it only stops where it chooses to. Code between two waits can be
-reasoned about as if nothing else were running.
+**A read and a write that belong together go in one step.** Tasks share memory,
+and a `Ref` written by one task is seen by the others. Another task can run
+between any two steps, so a value read in one step may be out of date by the time
+a later step writes it back:
 
-**A task that never waits holds up everything.** A long computation with no
-`yield` in it, or a call that blocks the thread, keeps every other task from
-running until it is done. `time.sleep`, `readLine`, and the blocking socket
-calls in `net` all stop the whole program, not one task. Each has a form that
-parks instead: `async.sleep` here, and the operations in `net_async`,
-`process_async` and `stdio_async`.
+```medaka
+import async.{Async, concurrent, liftIO}
 
-The order tasks run in is fixed. Runnable tasks take turns in the order they
-became runnable, so a program with no timing in it, like the one above,
+say : String -> Async <Stdout | e> Unit
+say s = liftIO (_ => putStrLn s)
+
+-- Reads the counter in one step and writes it back in a later one.
+addInSteps : String -> Ref Int -> Async <Stdout | e> Unit
+addInSteps name cell = defer
+  seen <- liftIO (_ => !cell)
+  say "\{name} read \{seen}"
+  liftIO (_ => cell := seen + 1)
+
+-- Reads and writes in one step.
+addAtOnce : Ref Int -> Async <Stdout | e> Unit
+addAtOnce cell = liftIO (_ => cell := !cell + 1)
+
+main : Async <Stdout> Unit
+main = defer
+  let stepped = Ref 0
+  let atOnce = Ref 0
+  concurrent [addInSteps "a" stepped, addInSteps "b" stepped]
+  concurrent [addAtOnce atOnce, addAtOnce atOnce]
+  liftIO (_ => println (!stepped, !atOnce))
+```
+
+```medaka-expect
+a read 0
+b read 0
+(1, 2)
+```
+
+Both tasks read 0 before either wrote, so one of the two additions was lost.
+`addAtOnce` reads and writes inside one `liftIO` function, where no other task
+can come between them. There is one thread, so a single step never sees another
+task's write half done, but a run of steps is not one indivisible action.
+
+**A step that takes long holds up everything.** A long computation inside one
+step, or a call that blocks the thread, keeps every other task from running
+until it is done. `time.sleep`, `readLine`, and the blocking socket calls in
+`net` all stop the whole program, not one task. Each has a form that parks
+instead: `async.sleep` here, and the operations in `net_async`, `process_async`
+and `stdio_async`.
+
+The order tasks run in is fixed. Tasks that are ready take turns in the order
+they became ready, so a program with no timing in it, like the two above,
 interleaves the same way on every run.
 
-## Waiting with a time limit
+## Giving up after a time limit
+
+`timeout` runs a task for at most a duration. Its answer is `Some` of the task's
+value, or `None` when the time ran out first:
+
+```medaka
+import async.{Async, liftIO, sleep, timeout}
+import time.duration.{millis}
+
+answerAfter : Int -> Async <Clock | e> Int
+answerAfter ms = defer
+  sleep (millis ms)
+  deferPure 42
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  quick <- timeout (millis 500) (answerAfter 10)
+  slow <- timeout (millis 20) (answerAfter 5000)
+  liftIO (_ => println (quick, slow))
+```
+
+```medaka-expect
+(Some 42, None)
+```
+
+The program did not take five seconds. When the second task's 20 milliseconds
+were up it was *cancelled*: it stopped in its `sleep`, and the `deferPure 42`
+after the sleep never ran.
+
+A task is cancelled only where it waits, in a `sleep`, an `await` or one of the
+waiting operations of the next two chapters, or where it calls `yield`. A step
+is never cut in half. The task cannot tell that it is being cancelled and cannot
+carry on afterwards: the code that called `timeout` gets an ordinary value,
+`None`, and decides what happens next.
+
+## Cleaning up
+
+Code after a wait may never run, so what has to happen whether or not the task
+is cancelled cannot go there. It goes in `bracket`, which takes three things: a
+task that acquires something, a function that releases it, and a function that
+uses it.
+
+```medaka
+import async.{Async, bracket, liftIO, sleep, timeout}
+import time.duration.{millis}
+
+say : String -> Async <Stdout | e> Unit
+say s = liftIO (_ => putStrLn s)
+
+use : String -> Int -> Async <Clock, Stdout | e> Unit
+use name ms = defer
+  sleep (millis ms)
+  say "\{name} finished its work"
+
+job : String -> Int -> Async <Clock, Stdout | e> Unit
+job name ms =
+  bracket (say "open \{name}") (_ => say "close \{name}") (_ => use name ms)
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  a <- timeout (millis 500) (job "a" 10)
+  b <- timeout (millis 20) (job "b" 5000)
+  liftIO (_ => println (a, b))
+```
+
+```medaka-expect
+open a
+a finished its work
+close a
+open b
+close b
+(Some (), None)
+```
+
+`b` was cancelled in its `sleep` and never finished its work, and it was closed
+all the same. The release runs once, after the use has finished or when the task
+is cancelled inside it, and it is not cancelled itself. `finally task cleanup`
+is the same for a cleanup with nothing to acquire, and `onCancel task cleanup`
+runs its cleanup only when the task is cancelled.
+
+`timeout` cancels every task that was started inside it, and answers only when
+all of them have stopped and cleaned up:
+
+```medaka
+import async.{Async, concurrent, finally, liftIO, sleep, timeout}
+import time.duration.{millis}
+
+say : String -> Async <Stdout | e> Unit
+say s = liftIO (_ => putStrLn s)
+
+fetch : String -> Int -> Async <Clock, Stdout | e> String
+fetch name ms =
+  finally
+    (deferThen (sleep (millis ms)) (_ => deferPure "\{name} took \{ms} ms"))
+    (say "\{name} is over")
+
+main : Async <Clock, Stdout> Unit
+main = defer
+  results <- timeout
+    (millis 100)
+    (concurrent [fetch "a" 5000, fetch "b" 10, fetch "c" 6000])
+  liftIO (_ => println results)
+```
+
+```medaka-expect
+b is over
+a is over
+c is over
+None
+```
+
+`b` finished in time, and `a` and `c` were cancelled together with the
+`concurrent` that started them. Nothing that was started inside a `timeout` is
+still running when it answers.
+
+## Stopping on something other than the clock
+
+`timeout` is a special case of `until`, which runs a task until a *wait* is
+satisfied. A wait is a value that says what a task can park on: a moment passing,
+a descriptor becoming readable, or an *event*, a flag that another task sets
+once. Here one task stops another by setting an event:
+
+```medaka
+import async.{
+  Async, Event, liftIO, newEvent, setEventInPlace, spawn, until, waitEvent,
+  yield
+}
+
+say : String -> Async <Stdout | e> Unit
+say s = liftIO (_ => putStrLn s)
+
+-- Takes one job after another, and never comes to an end by itself.
+work : Int -> Async <Stdout | e> Unit
+work n = defer
+  say "job \{n}"
+  yield
+  work (n + 1)
+
+announce : Event -> <Stdout> Unit
+announce stop =
+  putStrLn "stopping"
+  setEventInPlace stop
+
+-- Lets the other tasks take `turns` turns, then sets the event.
+stopAfter : Int -> Event -> Async <Stdout | e> Unit
+stopAfter turns stop =
+  if turns > 0 then
+    deferThen yield (_ => stopAfter (turns - 1) stop)
+  else
+    liftIO (_ => announce stop)
+
+main : Async <Stdout> Unit
+main = defer
+  stop <- liftIO (_ => newEvent ())
+  spawn (stopAfter 5 stop)
+  ended <- until (waitEvent stop) (work 1)
+  liftIO (_ => println ended)
+```
+
+```medaka-expect
+job 1
+job 2
+stopping
+job 3
+None
+```
+
+The worker did not stop at the moment the event was set. It was not waiting
+then, so it carried on, and was cancelled at a `yield` soon after: `job 3` got
+through first. Setting an event asks for a task to end. The task ends where it
+is next able to.
+
+Cancellation is for work that can be dropped where it stands. A task that should
+be asked to stop and then finish in its own way, a server that completes the
+requests it has before it closes, takes a `CancelToken` of the
+[`async.cancel_token`](../stdlib/async.cancel_token.md) module instead and looks
+at it where it chooses. `shield task` runs a task that must not be cut in two to
+its end even when the task around it is cancelled.
+
+## Waiting for one of several things
 
 Underneath `sleep` and `await` is one operation, `awaitAny`. It parks the task
 until any one of a list of *waits* is satisfied. A wait is a value: a deadline
@@ -374,8 +599,9 @@ wake with none of them satisfied, so the pattern is always to check after waking
 as `Deadline.expired deadline` does here, and to wait again when the work still
 cannot go ahead.
 
-Most programs do not call `awaitAny` directly. The operations in the next two
-chapters are built from it and take a duration or a deadline as an argument.
+Most programs do not call `awaitAny` directly. `timeout` covers the common case,
+and the operations in the next two chapters are built from `awaitAny` and come in
+forms that take a duration or a deadline as an argument.
 
 ## A program that can never finish
 

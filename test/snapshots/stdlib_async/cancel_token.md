@@ -1,5 +1,5 @@
 # META
-source_lines=103
+source_lines=105
 stages=DESUGAR,MARK
 # SOURCE
 {- | Cancellation for tasks: a `CancelToken` is a flag that asks operations
@@ -17,7 +17,9 @@ stages=DESUGAR,MARK
    cancelled, for an operation that needs no way to stop it.
 
    To park on a token directly, put `wait` in the list given to
-   `async.awaitAny`. -}
+   `async.awaitAny`. A task that takes no token can be stopped by one all
+   the same: run it in `async.until` with the token's `wait`, and it is
+   cancelled where it next waits once the token is cancelled. -}
 
 import async.{
   Async, Event, Wait, childEvent, isEventSet, liftIO, newEvent, setEventInPlace,

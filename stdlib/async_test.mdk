@@ -12,6 +12,7 @@ import async.{
   concurrentAtMost,
   drive,
   endWatching,
+  freeCtx,
   liftIO,
   newScheduler,
   newSemaphore,
@@ -53,7 +54,9 @@ glances past n = deferThen (awaitAny [WaitRead 0 silent, waitAt past]) (_ =>
   glances past (n - 1))
 
 test "waits on a descriptor that all end by a deadline do not pile up for the poller" =
-  let sched = newScheduler (steps (glances (Instant.now ()) 1000) (_ => Stop))
+  let sched =
+    newScheduler
+      (steps (glances (Instant.now ()) 1000) (freeCtx ()) (_ => Stop))
   drive sched 1
   endWatching sched
   expectAtMost 70 (length !sched.changes)

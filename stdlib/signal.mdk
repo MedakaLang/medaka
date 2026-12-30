@@ -44,7 +44,7 @@
    This works in a program built with `medaka build` and under `medaka run`.
    It does not work in the browser or in `medaka repl`. -}
 
-import async.{Async, awaitAny, liftIO, spawn, waitFlag, waitRead}
+import async.{Async, awaitAny, liftIO, onCancel, spawn, waitFlag, waitRead}
 import async.cancel_token.{CancelToken}
 import io_error.{IoError, fromHostText}
 
@@ -99,10 +99,10 @@ withCancel signals body = withWatch signals (watch => defer
 
 {- | Runs `body` while watching for `signals`, which `next` reports.
 
-   When `body` has finished, the signals have their earlier effect again, and
-   `next` answers `None` to a task that is still asking. A signal that was not
-   taken by then is dropped. The result is that of `body`, or the error that
-   kept the signals from being watched. -}
+   When `body` has finished or been cancelled, the signals have their earlier
+   effect again, and `next` answers `None` to a task that is still asking. A
+   signal that was not taken by then is dropped. The result is that of `body`,
+   or the error that kept the signals from being watched. -}
 export
 withWatch : List Signal ->
   (Watch -> Async <Clock, Signal | e> (Result IoError a)) ->
@@ -112,7 +112,7 @@ withWatch signals body = defer
   match opened
     Err e => deferPure (Err e)
     Ok watch => defer
-      outcome <- body watch
+      outcome <- onCancel (body watch) (liftIO (_ => closeWatch watch))
       _ <- liftIO (_ => closeWatch watch)
       deferPure outcome
 

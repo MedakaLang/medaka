@@ -21,13 +21,24 @@
    for tasks that wait for each other: each takes a permit with
    `withPermit` only around its own work.
 
+   `timeout` runs a task for at most a duration, and `until` runs one
+   until a wait is satisfied. A task they end early is cancelled, and the
+   tasks it spawned with it: each stops where it next waits or yields, and
+   the code after that point does not run. `bracket` and `finally` hold
+   what has to happen either way, such as closing a connection, and
+   `onCancel` what has to be undone only then. A task cannot tell that it
+   is being cancelled, and cannot go on afterwards: one that should be
+   asked to stop and decide for itself takes a token of
+   `async.cancel_token` instead.
+
    `run` returns once the program and every task it spawned have
    finished, and performs the program's own row `e` and nothing wider. A
    program with a `main : Async e Unit` is run through `runMain`
    automatically. The `net_async`, `process_async` and `stdio_async`
    modules do input and output on top of this one, and `async.deadline`,
-   `async.cancel_token` and `async.channel` hold time limits, cancellation
-   and channels between tasks. -}
+   `async.cancel_token`, `async.channel` and `async.task` hold deadlines,
+   tokens that ask a task to stop, channels between tasks, and waits for a
+   spawned task. -}
 
 -- async.mdk — Medaka's cooperative-concurrency layer: the `Async` type, its
 -- deferred instances, and the scheduler that drives them.
@@ -38,7 +49,9 @@
 -- Errors ride `Result` inside `Async`; there is no rejected-promise channel and
 -- `panic` still aborts the process.  docs/design/ASYNC-RUNTIME-DESIGN.md adds
 -- the runtime behind that contract: a single-threaded scheduler with a run
--- queue and a park table, driven by `run`.
+-- queue and a park table, driven by `run`.  Its amendment M5 is the contract
+-- of cancellation: a cancelled task ends at its next wait, its finalizers
+-- run, and nothing inside it catches the cancellation.
 --
 -- EFFECT POLYMORPHISM.  `Async` is parametric in an effect ROW `e` as well as
 -- its value `a`: every stored continuation performs `<e>`, so the type carries
@@ -124,7 +137,7 @@ export data Async (e : Effect) a =
   | Suspend (Unit -> <e> Async e a)
   | Await (List (Wait e)) (Unit -> <e> Async e a)
   | Spawn (Async e Unit) (Unit -> <e> Async e a)
-  | Then ((a -> Step e) -> Step e)
+  | Then (Ctx e -> (a -> Step e) -> Step e)
 
 -- What a task does next, together with everything after it.  A `Next` is one
 -- step, and other tasks run between two of them.
@@ -134,16 +147,110 @@ data Step (e : Effect) =
   | Park (List (Wait e)) (Unit -> <e> Step e)
   | Fork (Step e) (Unit -> <e> Step e)
 
+-- What a task is handed as it runs.
+--
+-- - `stop`: the event that cancels the task, or `None` for a task nothing can
+--   cancel: the program itself, and a finalizer.
+-- - `region`: where the tasks it spawns belong, or `None` outside every region.
+-- - `abort`: what the task does in place of waiting once it is cancelled.  Each
+--   `bracket` and each region puts its own in front of the one it found, so
+--   calling it unwinds them innermost first.
+data Ctx (e : Effect) = {
+  stop : Option Event,
+  region : Option Region,
+  abort : Unit -> <e> Step e,
+}
+
+-- The tasks spawned inside a `timeout` or an `until`: the event that cancels
+-- them, how many are still running, and the event their owner waits on for
+-- that number to reach zero, made when it starts to wait.  Those spawned under
+-- `shield` or by a finalizer are counted with the rest and have no event: the
+-- region waits for them and does not cancel them.
+data Region = Region (Option Event) (Ref Int) (Ref (Option Event))
+
 -- The steps of `task`, continued by `next` on its value.  A `Then` is given its
 -- continuation instead of being wrapped in it, so a step costs the same however
 -- many binds surround it.  `next` performs nothing: it answers the step that
 -- will.
-steps : Async e a -> (a -> Step e) -> Step e
-steps (Done a) next = next a
-steps (Then task) next = task next
-steps (Suspend t) next = Next (u => steps (t u) next)
-steps (Await ws t) next = Park ws (u => steps (t u) next)
-steps (Spawn c t) next = Fork (steps c (_ => Stop)) (u => steps (t u) next)
+--
+-- Every call is made while the program runs, from `run` or from a step, never
+-- where a task is built: `parkIn` and `forked` read and write the state of the
+-- run they are called in.
+steps : Async e a -> Ctx e -> (a -> Step e) -> Step e
+-- The context and the continuation are arguments and not closed over: a
+-- where-local loop builds a closure at every bind, which cost a loop of 8
+-- million binds 14% more instructions (5.05 to 5.74 billion).
+-- lint-disable-next-line rule-threaded-invariant
+steps (Done a) _ next = next a
+steps (Then task) ctx next = task ctx next
+steps (Suspend t) ctx next = Next (u => steps (t u) ctx next)
+steps (Await ws t) ctx next = parkIn ctx ws (u => steps (t u) ctx next)
+steps (Spawn c t) ctx next = Fork (forked ctx c) (u => steps (t u) ctx next)
+
+-- The context of a task nothing can cancel.
+freeCtx : Unit -> Ctx e
+freeCtx _ = Ctx { stop = None, region = None, abort = _ => Stop }
+
+-- `ctx` for a finalizer or a shielded task: it runs to its end whatever was
+-- cancelled, and so do the tasks it spawns, which it may be waiting for.
+calm : Ctx e -> Ctx e
+calm ctx =
+  Ctx { stop = None, region = map unstoppable ctx.region, abort = _ => Stop }
+
+unstoppable : Region -> Region
+unstoppable (Region _ live idle) = Region None live idle
+
+isCancelled : Ctx e -> Bool
+isCancelled ctx = match ctx.stop
+  None => False
+  Some stop => isEventSet stop
+
+-- A wait, which is the one place a task is cancelled.  The task parks on the
+-- cancelling event as on any other of its waits, and decides when it wakes: a
+-- task already cancelled parks all the same, and wakes with the next look.  A
+-- wait on an event that is set by then is no wait, and the task goes on through
+-- it, so a value handed to a task that was parked for it is never dropped.
+parkIn : Ctx e -> List (Wait e) -> (Unit -> <e> Step e) -> Step e
+parkIn ctx ws k = match ctx.stop
+  None => Park ws k
+  Some stop => Park (WaitEvent stop :: ws) (u =>
+    if cancelledAt stop ws then ctx.abort () else k u)
+
+cancelledAt : Event -> List (Wait e) -> Bool
+cancelledAt stop ws = isEventSet stop && not (any eventIsSet ws)
+
+-- The first steps of a spawned task.  Inside a region the task is counted, and
+-- is cancelled with the region; outside every region nothing cancels it.
+forked : Ctx e -> Async e Unit -> Step e
+forked ctx task = match ctx.region
+  None => steps task (freeCtx ()) (_ => Stop)
+  Some region =>
+    let (Region stop live _) = region
+    live := !live + 1
+    steps
+      task
+      Ctx {
+        stop = stop,
+        region = Some region,
+        abort = _ => left region,
+      }
+      (_ => left region)
+
+-- A task of a region is over: its owner, if it waits for the last, wakes.
+left : Region -> Step e
+left (Region _ live idle) =
+  live := !live - 1
+  if !live == 0 then wakeIdle idle
+  Stop
+
+wakeIdle : Ref (Option Event) -> Unit
+wakeIdle idle = match !idle
+  None => ()
+  Some drained => setEventInPlace drained
+
+-- How many tasks of the region are still running.
+running : Region -> Int
+running (Region _ live _) = !live
 
 -- | A handle to a task started with `spawnTask`. `await` reads its value.
 export data Task a = Task Event (Ref (Option a))
@@ -156,7 +263,8 @@ export data Task a = Task Event (Ref (Option a))
 -- (`T-EFFECT-INDEX-EAGER`).  So a map or a bind is a step of its own, even on a
 -- value that is `Done`, and the order in which tasks interleave rests on that.
 export impl DeferredMappable Async where
-  deferMap f task = Then (next => steps task (a => Next (u => next (f a))))
+  deferMap f task =
+    Then (ctx next => steps task ctx (a => Next (u => next (f a))))
 
 export impl DeferredApplicative Async where
   deferPure a = Done a
@@ -164,7 +272,7 @@ export impl DeferredApplicative Async where
 
 export impl DeferredThenable Async where
   deferThen task k =
-    Then (next => steps task (a => Next (u => steps (k a) next)))
+    Then (ctx next => steps task ctx (a => Next (u => steps (k a) ctx next)))
 
 {- | A task that calls `act` and finishes with its result.
 
@@ -177,10 +285,12 @@ liftIO act = Suspend (u => Done (act u))
 
 {- | Lets the other runnable tasks take a turn, then continues.
 
-   With no other task to run, it does nothing. -}
+   With no other task to run, it does nothing. A task that has been
+   cancelled ends here, as it does where it waits. -}
 export
 yield : Async e Unit
-yield = Suspend (_ => Done ())
+yield = Then (ctx next => Next (u =>
+  if isCancelled ctx then ctx.abort () else next ()))
 
 {- | Parks the task for `d`, letting other tasks run meanwhile.
 
@@ -194,21 +304,27 @@ sleepFrom now d = Await [waitAt (Instant.shift d now)] (u => Done ())
 
 {- | Starts `child` as a task of its own and continues at once.
 
-   `run` returns only after every spawned task has finished. -}
+   `run` returns only after every spawned task has finished. A task
+   spawned inside a `timeout` or an `until` belongs to it: it is cancelled
+   with it, and the `timeout` or `until` answers only after the task has
+   ended. -}
 export
 spawn : Async e Unit -> Async e Unit
 spawn child = Spawn child (u => Done ())
 
 {- | Starts `act` as a task of its own and returns a handle to its value.
 
-   Pass the handle to `await` to read the value once the task finishes. -}
+   Pass the handle to `await` to read the value once the task finishes. The
+   task belongs to the `timeout` or `until` it is spawned inside, as one
+   started with `spawn` does. -}
 export
 spawnTask : Async e a -> Async e (Task a)
 spawnTask act = Suspend (u => spawnWith (newEvent ()) (Ref None) act)
 
 spawnWith : Event -> Ref (Option a) -> Async e a -> Async e (Task a)
-spawnWith done cell act = Spawn (deferThen act (a => Suspend (u =>
-  finish done cell a))) (u =>
+spawnWith done cell act = Spawn (undoing
+  (_ => setEventInPlace done)
+  (deferThen act (a => Suspend (u => finish done cell a)))) (u =>
   Done (Task done cell))
 
 finish : Event -> Ref (Option a) -> a -> Async e Unit
@@ -408,7 +524,11 @@ waitAt instant =
 
 {- | The value of a spawned task, parking until the task has finished.
 
-   Awaiting a task that has already finished continues at once. -}
+   Awaiting a task that has already finished continues at once. A task that
+   was cancelled has no value: awaiting one is a mistake in the program and
+   panics, unless the awaiting task was cancelled with it, which then ends
+   here as at any other wait. `Task.join` of `async.task` answers `None` for
+   a cancelled task instead. -}
 export
 await : Task a -> Async e a
 await t = Await [waitTask t] (u => awaitResume t)
@@ -433,7 +553,26 @@ finished (Task _ cell) = !cell
 awaitResume : Task a -> Async e a
 awaitResume (Task done cell) = match !cell
   Some a => Done a
-  None => await (Task done cell)
+  None => if isEventSet done then awaitedCancelled else await (Task done cell)
+
+-- The awaited task was cancelled.  A task cancelled with it ends here: it woke
+-- for the event of the task it awaits, which `parkIn` lets through.
+awaitedCancelled : Async e a
+awaitedCancelled = Then (ctx _ =>
+  if isCancelled ctx then
+    Next ctx.abort
+  else
+    panic
+      "async: `await` on a task that was cancelled; `Task.join` answers `None` for such a task")
+
+{- | Whether the task was cancelled before it finished.
+
+   A task is cancelled when the `timeout` or `until` it was spawned inside
+   is. `finished` answers `None` for such a task, as it does for one still
+   running. -}
+export
+wasCancelled : Task a -> Bool
+wasCancelled (Task done cell) = isEventSet done && isNone !cell
 
 {- | Runs every task in the list and collects their values in input order.
 
@@ -564,16 +703,22 @@ freshSemaphore n = Semaphore (Ref n) (Ref (D.fromList []))
    2 -}
 export
 withPermit : Semaphore -> Async e a -> Async e a
-withPermit sem task = deferThen (acquirePermit
-  sem) (_ => deferThen task (a => Suspend (u => releasePermit sem a)))
+withPermit sem task = deferThen (acquirePermit sem) (_ => deferThen (undoing
+  (_ => givePermit sem)
+  task) (a => Suspend (u => releasePermit sem a)))
 
 acquirePermit : Semaphore -> Async e Unit
 acquirePermit sem = Suspend (u => takePermit sem)
 
 -- With a permit free the task takes it and goes on.  Otherwise it queues an
--- event of its own and parks on it; `releasePermit` sets the event of the first
+-- event of its own and parks on it; `givePermit` sets the event of the first
 -- queued task and does not bump the count, so the permit passes to that task
 -- and a newcomer finds the count still at zero.
+--
+-- A task cancelled while it is queued sets its own event, which is how
+-- `givePermit` knows to pass it over.  One whose event a giver has set is not
+-- cancelled at this wait (`parkIn`): it holds the permit, and `withPermit`
+-- gives it back.
 takePermit : Semaphore -> Async e Unit
 takePermit (Semaphore free waiting) =
   if !free > 0 then
@@ -582,17 +727,231 @@ takePermit (Semaphore free waiting) =
   else
     let turn = newEvent ()
     waiting := D.pushBack turn !waiting
-    Await [waitEvent turn] (u => Done ())
+    undoing (_ => setEventInPlace turn) (Await [waitEvent turn] (u => Done ()))
 
 releasePermit : Semaphore -> a -> Async e a
-releasePermit (Semaphore free waiting) a = match D.popFront !waiting
-  None =>
-    free := !free + 1
-    Done a
+releasePermit sem a =
+  givePermit sem
+  Done a
+
+-- Passes a permit to the first queued task that still waits, or back to the
+-- count.
+givePermit : Semaphore -> Unit
+givePermit (Semaphore free waiting) = match D.popFront !waiting
+  None => free := !free + 1
   Some (turn, rest) =>
     waiting := rest
-    setEventInPlace turn
-    Done a
+    if isEventSet turn then
+      givePermit (Semaphore free waiting)
+    else
+      setEventInPlace turn
+
+-- # Cancelling
+
+-- `task` with `undo` run at once if the task is cancelled inside it.  It adds
+-- no step, so wrapping a task in it leaves the order of the program's steps as
+-- it was.
+undoing : (Unit -> <e> Unit) -> Async e a -> Async e a
+undoing undo task = Then (ctx next =>
+  steps task { ctx | abort = _ => undoThen undo ctx.abort } next)
+
+undoThen : (Unit -> <e> Unit) -> (Unit -> <e> Step e) -> <e> Step e
+undoThen undo abort =
+  undo ()
+  abort ()
+
+{- | Runs `task` until `trigger` is satisfied.
+
+   The answer is `Some` with the task's value when the task finished first,
+   together with every task it spawned. Once the trigger is satisfied first,
+   the task and those it spawned are cancelled, and the answer is `None`
+   after the last of them has ended.
+
+   A cancelled task ends where it next waits or yields: in a `sleep`, an
+   `await`, a channel or socket operation, or a `yield`. The code after that
+   point does not run. A task that is running when it is cancelled goes on
+   to its next wait, and a wait for something that has already happened is
+   passed through. What has to happen either way belongs in `bracket` or
+   `finally`. Nothing in the task can observe the cancellation or go on
+   after it.
+
+   > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))
+   Some 7
+   > let stop = newEvent () in let never = newEvent () in run (deferThen (liftIO (_ => setEventInPlace stop)) (_ => until (waitEvent stop) (deferThen (awaitAny [waitEvent never]) (_ => deferPure 7))))
+   None -}
+export
+until : Wait e -> Async e a -> Async e (Option a)
+until trigger task = Then (ctx next => enterRegion trigger task ctx next)
+
+{- | Runs `task` for at most `d`.
+
+   The answer is `None` when the time ran out first; the task and those it
+   spawned have then been cancelled, as `until` describes.
+
+   > run (timeout (millis 50) (deferPure 7))
+   Some 7
+   > run (timeout (millis 5) (deferThen (sleep (hours 1)) (_ => deferPure 7)))
+   None -}
+export
+timeout : Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)
+timeout d task =
+  Suspend (u => until (waitAt (Instant.shift d (Instant.now ()))) task)
+
+-- A region as the task that opened it holds it: the context around it, the
+-- event that cancels it, the event that tells its watcher it has ended, the
+-- tasks spawned inside, and what follows its answer.
+data Open (e : Effect) a = {
+  around : Ctx e,
+  stop : Event,
+  over : Event,
+  tasks : Region,
+  next : Option a -> Step e,
+}
+
+-- A region is a watcher and a body.  The watcher parks on the trigger and on
+-- `over`, and cancels the region when it wakes with the region still open: the
+-- scheduler wakes a task only for a wait of its own that is satisfied.  The
+-- body runs under the region's event, which is a child of the event that
+-- cancels the task around it, so cancelling that one cancels this one too.
+enterRegion : Wait e -> Async e a -> Ctx e -> (Option a -> Step e) -> Step e
+enterRegion trigger task ctx next =
+  let stop = eventUnder ctx.stop
+  let tasks = Region (Some stop) (Ref 0) (Ref None)
+  let region = Open {
+    around = ctx,
+    stop = stop,
+    over = newEvent (),
+    tasks = tasks,
+    next = next,
+  }
+  let inner = Ctx {
+    stop = Some stop,
+    region = Some tasks,
+    abort = _ => leaveRegion region,
+  }
+  Fork (Park
+    [trigger, WaitEvent region.over]
+    (u => cancelUnlessOver region)) (u => steps task inner (a => Next (u2 =>
+    endRegion region a)))
+
+eventUnder : Option Event -> Event
+eventUnder None = newEvent ()
+eventUnder (Some parent) = childEvent parent
+
+cancelUnlessOver : Open e a -> Step e
+cancelUnlessOver region =
+  if isEventSet region.over then () else setEventInPlace region.stop
+  Stop
+
+-- The body has its value.  The region answers it once the tasks spawned inside
+-- have finished too; cancelled before that, it answers as a cancelled one.
+endRegion : Open e a -> a -> <e> Step e
+endRegion region a =
+  if running region.tasks == 0 then
+    answerRegion region a
+  else
+    Park
+      [WaitEvent (drained region.tasks), WaitEvent region.stop]
+      (u =>
+        if running region.tasks == 0 then
+          answerRegion region a
+        else
+          leaveRegion region)
+
+answerRegion : Open e a -> a -> <e> Step e
+answerRegion region a =
+  setEventInPlace region.over
+  region.next (Some a)
+
+-- Leaves a cancelled region: once the tasks spawned inside have ended, the
+-- region answers `None`, or the task goes on unwinding when the task around
+-- the region is cancelled too.  The wait for those tasks is not itself
+-- cancelled.  It ends when they do: each is cancelled, or is shielded and runs
+-- to its end.
+leaveRegion : Open e a -> <e> Step e
+leaveRegion region =
+  if running region.tasks == 0 then
+    closeRegion region
+  else
+    Park [WaitEvent (drained region.tasks)] (u => closeRegion region)
+
+closeRegion : Open e a -> <e> Step e
+closeRegion region =
+  setEventInPlace region.over
+  if isCancelled region.around then region.around.abort () else region.next None
+
+-- The event set when the last task of the region ends, made on first use.
+drained : Region -> Event
+drained (Region _ _ idle) = match !idle
+  Some event => event
+  None =>
+    let event = newEvent ()
+    idle := Some event
+    event
+
+{- | Runs `use` on what `acquire` answers, and `release` on it afterwards.
+
+   `release` runs once: after `use` has finished, or when the task is
+   cancelled inside `use`. It is not cancelled itself, nor are the tasks it
+   spawns, and it may wait. Its first step runs in the same turn as the
+   cancellation, with no other task in between, so a release that only has
+   to undo a registration does it in one `liftIO` step. A release that
+   should not wait for long takes a `timeout` of its own.
+
+   `acquire` can be cancelled like any other task, and `release` then does
+   not run: an `acquire` that holds something across a wait releases it
+   itself. No task runs between the end of `acquire` and the start of `use`.
+
+   > let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (bracket (note "open") (_ => note "close") (_ => note "use")) in !log
+   ["close", "use", "open"] -}
+export
+bracket : Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a
+bracket acquire release use =
+  Then (ctx next => steps acquire ctx (r => held ctx next (release r) (use r)))
+
+held : Ctx e -> (a -> Step e) -> Async e Unit -> Async e a -> Step e
+held ctx next release use =
+  steps
+    use
+    { ctx | abort = _ => unwind ctx release }
+    (a => steps release (calm ctx) (_ => next a))
+
+-- Runs a finalizer and goes on unwinding.  Its first step is taken here, not
+-- handed back to the scheduler, so it runs before any other task does.
+unwind : Ctx e -> Async e Unit -> <e> Step e
+unwind ctx cleanup = stepTask (steps cleanup (calm ctx) (_ => Next ctx.abort))
+
+{- | Runs `task`, and `cleanup` after it whether the task finished or was
+   cancelled.
+
+   `cleanup` runs as the release of a `bracket` does.
+
+   > let log = Ref [] in let note = (s => liftIO (_ => log := s :: !log)) in let _ = run (finally (note "work") (note "cleanup")) in !log
+   ["cleanup", "work"] -}
+export
+finally : Async e a -> Async e Unit -> Async e a
+finally task cleanup = bracket (Done ()) (_ => cleanup) (_ => task)
+
+{- | Runs `task`, and `cleanup` only if the task is cancelled before it
+   finishes.
+
+   `cleanup` runs as the release of a `bracket` does. Use it for what a
+   task has set up and would have undone itself further on. -}
+export
+onCancel : Async e a -> Async e Unit -> Async e a
+onCancel task cleanup =
+  Then (ctx next => steps task { ctx | abort = _ => unwind ctx cleanup } next)
+
+{- | Runs `task` to its end even if the task around it is cancelled
+   meanwhile.
+
+   The cancellation takes effect at the first wait after `task` has
+   finished. Tasks spawned inside are shielded with it. A shielded task
+   that waits for long holds up the `timeout` or `until` that is trying to
+   end, so shield only what must not be cut in two. -}
+export
+shield : Async e a -> Async e a
+shield task = Then (ctx next => steps task (calm ctx) next)
 
 {- | Runs a task and every task it spawns, and returns its value. It
    performs exactly the row `e`.
@@ -609,8 +968,9 @@ export
 run : Async e a -> <e> a
 run prog =
   let cell = Ref None
-  let main =
-    steps (deferThen prog (a => Suspend (u => storeResult cell a))) (_ => Stop)
+  let main = steps (deferThen prog (a => Suspend (u =>
+    storeResult cell a))) (freeCtx ()) (_ =>
+    Stop)
   let sched = newScheduler main
   drive sched 1
   endWatching sched

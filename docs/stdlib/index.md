@@ -125,11 +125,18 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`await`](async.md#await): `Task a -> Async e a`
 - [`waitTask`](async.md#waittask): `Task a -> Wait e`
 - [`finished`](async.md#finished): `Task a -> Option a`
+- [`wasCancelled`](async.md#wascancelled): `Task a -> Bool`
 - [`concurrent`](async.md#concurrent): `List (Async e a) -> Async e (List a)`
 - [`concurrentAtMost`](async.md#concurrentatmost): `Int -> List (Async e a) -> Async e (List a)`
 - [`Semaphore`](async.md#semaphore): `data Semaphore  -- abstract: the constructors are not exported`
 - [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
+- [`until`](async.md#until): `Wait e -> Async e a -> Async e (Option a)`
+- [`timeout`](async.md#timeout): `Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)`
+- [`bracket`](async.md#bracket): `Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a`
+- [`finally`](async.md#finally): `Async e a -> Async e Unit -> Async e a`
+- [`onCancel`](async.md#oncancel): `Async e a -> Async e Unit -> Async e a`
+- [`shield`](async.md#shield): `Async e a -> Async e a`
 - [`run`](async.md#run): `Async e a -> <e> a`
 - [`runMain`](async.md#runmain): `Async e Unit -> <e> Unit`
 
@@ -178,6 +185,7 @@ Time limits for tasks: a `Deadline` is a moment after which an operation gives u
 
 Waiting for a spawned task with a limit.
 
+- [`join`](async.task.md#join): `Task a -> Async e (Option a)`
 - [`AwaitResult`](async.task.md#awaitresult): `data AwaitResult a = Finished a | AwaitTimedOut | AwaitCancelled`
 - [`awaitUntil`](async.task.md#awaituntil): `Task a -> Deadline -> CancelToken -> Async <Clock | e> (AwaitResult a)`
 

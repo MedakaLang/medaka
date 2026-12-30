@@ -43,6 +43,7 @@ import async.{
   Async,
   Wait,
   liftIO,
+  onCancel,
   spawn,
   sleep,
   awaitAny,
@@ -122,7 +123,12 @@ startConnect host port = liftIO (u => netConnectStart host port)
 connectStarted : Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
 connectStarted (Err e) = deferPure (Err (fromHostText e))
-connectStarted (Ok conn) = connectPending conn
+connectStarted (Ok conn) = onCancel (connectPending conn) (closeQuietly conn)
+
+-- Closes a socket nobody will hear the outcome for: the task that held it was
+-- cancelled.
+closeQuietly : Connection h -> Async <Net h | e> Unit
+closeQuietly conn = deferMap (_ => ()) (close conn)
 
 connectPending : Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
@@ -181,7 +187,8 @@ connectLimitedStarted : Limit ->
   Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
 connectLimitedStarted _ (Err e) = deferPure (Err (fromHostText e))
-connectLimitedStarted limit (Ok conn) = connectLimited limit conn
+connectLimitedStarted limit (Ok conn) =
+  onCancel (connectLimited limit conn) (closeQuietly conn)
 
 connectLimited : Limit ->
   Connection h ->
@@ -205,7 +212,8 @@ connectLimitedStep _ conn (Err e) = abandonConnect conn (fromHostText e)
 -- The socket belongs to the wrapper until a `Connection` reaches the caller,
 -- so a give-up path that left it open would leak one descriptor per failed
 -- dial — a server that proxies would run out of them while every dial still
--- looked like an ordinary error.
+-- looked like an ordinary error.  A dial that is cancelled gives up the same
+-- way, in `connectStarted`.
 abandonConnect : Connection h ->
   IoError ->
   Async <Net h | e> (Result IoError (Connection h))
@@ -501,7 +509,8 @@ closeListener lis = liftIO (u => N.closeListener lis)
 {- | Accepts connections until `accept` fails, running `handle` on each in
    a task of its own and closing the connection when the handler finishes.
 
-   A failure in `handle` closes that connection and the loop continues. With
+   A failure in `handle` closes that connection and the loop continues, and
+   so does a handler that is cancelled. With
    too many files open to accept another connection, the loop waits a moment
    and tries again, while the running handlers close theirs. Any other failure
    in `accept`, including the listener being closed, ends the loop with the
@@ -527,5 +536,7 @@ serveStep lis handle (Err e) =
 handleThenClose : (Connection a -> Async <Clock, Net a | e> (Result IoError Unit)) ->
   Connection a ->
   Async <Clock, Net a | e> Unit
-handleThenClose handle conn =
-  deferThen (handle conn) (_ => deferMap (_ => ()) (close conn))
+handleThenClose handle conn = deferThen (onCancel
+  (handle conn)
+  (closeQuietly conn)) (_ =>
+  closeQuietly conn)
