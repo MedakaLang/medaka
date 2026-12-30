@@ -118,8 +118,8 @@ import types.tc_unify.{
   noteNumlitCtx, openRow, operandSlot, optionOrFresh, performEffect,
   poisonMismatchVars, unknownAtSlot, recordFileValueFlow, refStored,
   settleFieldReads, settlePatLitsSince, settlePendingJoins, unify, unifyIn,
-  unifyIntoOrd, unifySourceDomains, valueJoinOps, wantSlotAuthority, closeScope,
-  lowerToCurrent, monoUnboundVarLevels
+  OperandOrder(..), unifyIntoOrd, unifySourceDomains, valueJoinOps,
+  wantSlotAuthority, closeScope, lowerToCurrent, monoUnboundVarLevels
 }
 import types.tc_decls.{
   astTypeFreshTbl,
@@ -128,6 +128,8 @@ import types.tc_decls.{
   instantiateSigTracked,
   sigToSchemeTvs,
   headAnnotTy,
+  SigScheme(..),
+  ConvertedTy(..),
 }
 import types.tc_solve.{
   determineKeeping,
@@ -369,7 +371,7 @@ import frontend.exhaust.{
 }
 import frontend.desugar.{exprSpanLoc, joinLocs}
 import types.module_interface.{forgetLocalRows}
-import list.{findMap, last, partition, somes}
+import list.{findMap, last, partition, somes, zipWith}
 import types.effect_values.{joinProducedEnvelope}
 import types.scopes as Scopes
 import map as IdMap
@@ -979,7 +981,7 @@ flowFieldAssign env rname ri subst fn val known =
       let vt = match known
         Some t => t
         None => inferExpected at val slot
-      argumentIntoOrd True at (Some val) slot vt
+      argumentIntoOrd ValueFirst at (Some val) slot vt
 
 -- Receiver-directed field resolution.  Infer the
 -- receiver FIRST, then pick the owning record by its head tycon when known; if
@@ -1536,36 +1538,36 @@ checkWideLiterals mctx ((m, lx, hi, lo, negated, loc) :: rest) =
 -- own location (no message dedup: two `300`s are two errors).
 export
 checkFixedWidthLiterals : ModuleCtx -> List (Mono, Int, Option Loc) -> Unit
-checkFixedWidthLiterals _mctx [] = ()
-checkFixedWidthLiterals mctx ((m, n, loc) :: rest) =
-  match normalize m
-    TCon tag _ => match taggedFixedRange tag
-      Some (lo, hi) =>
-        if n < lo || n > hi then
-          recordTypeError
-            mctx
-            (TcDiag
-              LIntOverflow
-              1
-              (orElseLoc loc mctx.mcLoc)
-              "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
-              None
-              None
-              TcAlone)
-      None =>
-        if isU64Head tag && n < 0 then
-          recordTypeError
-            mctx
-            (TcDiag
-              LIntOverflow
-              1
-              (orElseLoc loc mctx.mcLoc)
-              "integer literal \{n} does not fit U64 (\{u64RangeText})"
-              None
-              None
-              TcAlone)
-    _ => ()
-  checkFixedWidthLiterals mctx rest
+checkFixedWidthLiterals mctx literals =
+  each
+    ((m, n, loc) => match normalize m
+      TCon tag _ => match taggedFixedRange tag
+        Some (lo, hi) =>
+          if n < lo || n > hi then
+            recordTypeError
+              mctx
+              (TcDiag
+                LIntOverflow
+                1
+                (orElseLoc loc mctx.mcLoc)
+                "integer literal \{n} does not fit \{tag} (\{lo}..\{hi})"
+                None
+                None
+                TcAlone)
+        None =>
+          if isU64Head tag && n < 0 then
+            recordTypeError
+              mctx
+              (TcDiag
+                LIntOverflow
+                1
+                (orElseLoc loc mctx.mcLoc)
+                "integer literal \{n} does not fit U64 (\{u64RangeText})"
+                None
+                None
+                TcAlone)
+      _ => ())
+    literals
 
 -- Stage-1 Eq dispatch (EQ-DISPATCH-DESIGN.md §2.1): `==`/`/=` carry an `Eq`
 -- obligation on their (unified) operand type — a verbatim mirror of
@@ -1986,9 +1988,8 @@ inferTupleAt env es slots =
   tupleMono (map snd members)
 
 checkedEach : TcEnv -> List Expr -> List Mono -> List (Option Loc, Mono)
-checkedEach env (e :: es) (slot :: slots) =
-  (exprLoc e, inferPart env e slot) :: checkedEach env es slots
-checkedEach _env _ _ = []
+checkedEach env es slots =
+  zipWith (e slot => (exprLoc e, inferPart env e slot)) es slots
 
 -- A part of a new value at its slot.  Only a part that builds a value itself is
 -- read against the slot, which gives its own parts theirs; any other part is
@@ -2312,7 +2313,7 @@ inferAppResultFirst : TcEnv -> Expr -> List Expr -> Mono -> Mono
 inferAppResultFirst env hd args expected =
   let ft = infer env hd
   match resultAfterArrows (listLen args) ft
-    Some res => unifyIntoOrd env.teDyn False True expected res
+    Some res => unifyIntoOrd env.teDyn SlotFirst True expected res
     None => ()
   let res = inferAppArgsAgainst env hd ft args
   settleFieldReads env.teDyn.dcModule False
@@ -2654,13 +2655,13 @@ doUnitAlready dyn = match dyn.dcDo
 -- is the one route by which an argument determines an effect's parameter,
 -- whatever the callee's name, position or implementation.
 argumentInto : TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentInto env arg dom xt = argumentIntoOrd False env arg dom xt
+argumentInto env arg dom xt = argumentIntoOrd SlotFirst env arg dom xt
 
--- [valueFirst] is only the operand order a plain type mismatch names the two
+-- [order] is only the operand order a plain type mismatch names the two
 -- sides in: a call argument names the slot first, a supplied record field the
 -- value first, as their `unify`s did.
-argumentIntoOrd : Bool -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
-argumentIntoOrd valueFirst env arg dom xt =
+argumentIntoOrd : OperandOrder -> TcEnv -> Option Expr -> Mono -> Mono -> Unit
+argumentIntoOrd order env arg dom xt =
   match arg
     Some e => recordValueFileBound env.teDyn.dcModule e dom xt
     None => ()
@@ -2670,7 +2671,7 @@ argumentIntoOrd valueFirst env arg dom xt =
       -- A value of another type is reported as that, and has no authority to
       -- hold to the slot's.
       let (mistyped, _) = erredDuring env.teDyn.dcModule (_ =>
-        unifyIntoOrd env.teDyn valueFirst True d xt)
+        unifyIntoOrd env.teDyn order True d xt)
       if not mistyped then
         wantSlotAuthority
           env.teDyn.dcModule
@@ -2682,7 +2683,7 @@ argumentIntoOrd valueFirst env arg dom xt =
             arg
             xt)
           q
-    _ => unifyIntoOrd env.teDyn valueFirst True dom xt
+    _ => unifyIntoOrd env.teDyn order True dom xt
 
 -- The same judgment for an expression that flows into a declared type rather
 -- than a parameter: a signed body into its result, a lambda or method body into
@@ -3113,7 +3114,7 @@ inferAnnot : TcEnv -> Expr -> Ty -> Mono
 inferAnnot env e ty
   | isEmptyL (tyVarNames ty) =
     checkAnnotationRow env.teDyn.dcModule ty
-    let (annot, _, _) = astTypeFreshTbl env.teDyn.dcModule ty
+    let annot = (astTypeFreshTbl env.teDyn.dcModule ty).ctMono
     inferAscribed env e annot
     annot
   | otherwise = inferAnnotOverVars env e ty
@@ -3129,7 +3130,7 @@ inferAscribed env e annot =
   -- into its parameter: a qualified annotation bounds its abstraction.  A value that is
   -- not of the written type is no fault of the monad of a do-chain around it.
   let apart = { env | teDyn = { env.teDyn | dcDo = None } }
-  argumentIntoOrd True apart (Some e) annot t
+  argumentIntoOrd ValueFirst apart (Some e) annot t
 
 -- An annotation with type variables.  It is inferred one level in, so a variable that met
 -- one of the enclosing binder's stands below the annotation's own.  Such a variable is the
@@ -3142,7 +3143,8 @@ inferAnnotOverVars env e ty =
   let lits0 = listLen mctx.mcCells.patLitDeferred.value
   enterLevel mctx ()
   checkAnnotationRow mctx ty
-  let (annot, written, sigVars) = astTypeFreshTbl mctx ty
+  let ConvertedTy { ctMono = annot, ctVars = written, ctSigVars = sigVars } =
+    astTypeFreshTbl mctx ty
   let given = writtenPredicates mctx ty written sigVars
   let scope = openAnnotationScope mctx annot given
   inferAscribed env e annot
@@ -3397,10 +3399,10 @@ armsOf (BinderPat pat) = [Arm pat [] (ELit LUnit)]
 
 export
 checkDeferredMatches : ModuleCtx -> List (Mono, CheckedArms, Option Loc) -> Unit
-checkDeferredMatches _mctx [] = ()
-checkDeferredMatches mctx ((scrutTy, arms, loc) :: rest) =
-  checkMatchChecks (mctxAt loc mctx) scrutTy arms
-  checkDeferredMatches mctx rest
+checkDeferredMatches mctx matches =
+  each
+    ((scrutTy, arms, loc) => checkMatchChecks (mctxAt loc mctx) scrutTy arms)
+    matches
 
 -- Warn if an all-wildcard query is still useful against the matrix of the
 -- non-guarded arms — i.e. some scrutinee value escapes every arm.  Guarded arms
@@ -3885,7 +3887,8 @@ preunifySigsEx mctx xs0 = go xs0
 export
 contractBinding : ModuleCtx -> Ty -> Option EffRow -> EnvBinding
 contractBinding mctx ty inferredForce =
-  let (declared, tvs, sigVars) = sigToSchemeTvs mctx ty
+  let SigScheme { ssScheme = declared, ssVars = tvs, ssSigVars = sigVars } =
+    sigToSchemeTvs mctx ty
   let slots = writtenPredicates mctx ty tvs sigVars
   let (Forall ids eids aids sources declaredForce declaredValue) = declared
   EnvBinding {

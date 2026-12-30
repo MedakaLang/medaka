@@ -23,7 +23,7 @@ import driver.diagnostics.{
   siblingPairsOf, preludeDriveInputs, internalFrontWalk
 }
 import driver.diag_text.{reportErrorMessages}
-import types.private_mangle.{mangleUnitsEvFor}
+import types.private_mangle.{mangleUnitsEvFor, MangledUnits(..)}
 import types.capability_manifest.{ManifestRequirement(..)}
 import backend.emit_plan.{buildEmitPlanWithIdentity}
 import backend.emit_target.{Backend(..)}
@@ -80,7 +80,8 @@ packageDecls : ProgramFacts ->
   List (String, List Decl) ->
   (List Decl, ProgramFacts)
 packageDecls facts core modules =
-  let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
+  let MangledUnits { muCore = coreD, muModules = modulesD, muOrigins = origins } =
+    mangleUnitsEvFor facts.pfSibling core modules
   (coreD ++ flatMap snd modulesD, withSymbolOrigins origins facts)
 
 -- The modules of [loaded] (module id, path) read from outside [root], as

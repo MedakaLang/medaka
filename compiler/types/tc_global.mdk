@@ -53,6 +53,8 @@ import types.tc_types.{
   ModuleCtx,
   PendingDictApp,
   siteFor,
+  CeMethod(..),
+  MethodTy(..),
 }
 import types.tc_mono.{
   allArrowEffs,
@@ -145,6 +147,7 @@ import types.tc_env.{
   openedHead,
   removeAllS,
   tyTabKey,
+  ieRowIfaceMatches,
 }
 import types.tc_diag.{
   erredDuring,
@@ -172,6 +175,7 @@ import types.tc_decls.{
   signatureNames,
   sigVarsForWith,
   tyConNamesInTy,
+  SigScheme(..),
 }
 import types.tc_solve_givens.{
   givenAnswers,
@@ -219,6 +223,7 @@ import types.tc_solve_check.{
   rejectWithheldAmbiguity,
   reportUndeterminedNoImpl,
   reqWalkReported,
+  requirePredicateSlot,
 }
 import types.tc_effects.{
   DeclaredBy(..),
@@ -270,7 +275,7 @@ import frontend.ast.{
 }
 import types.repr.{
   TypeNames, typeNamesOf, effvarNameKey, IfaceRef(..), Mono(..), binderBound,
-  lookupAssocI, normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
+  normalize, ppEach, ppTy, ppTyAtom, qualifiedIfaceLabel
 }
 import map.{Map}
 import support.ordmap.{
@@ -292,7 +297,7 @@ import support.util.{
   lookupAssoc,
   reverseL,
 }
-import list.{drop, get, indexed, partition, range, reverse, zip, take}
+import list.{drop, get, indexed, partition, range, reverse, zip, take, lookup}
 import string.{join}
 import types.effect_authority.{Authority(..), boundAuthvar}
 import types.effect_rows.{EffRow(..), effrowNorm}
@@ -683,7 +688,7 @@ checkImplHeadQualifiers _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | 
 -- The `IE` row to `CohImpl` adapter: coherence's input.  Every one of the four
 -- things coherence judges on comes out of the row:
 --   * the interface half is `ieRowTriple`'s `IfaceRef`, which `implDeclFact` builds
---     from `iface`+`implOrigin`; `cohSameIface` compares that pair.
+--     from `iface`+`implOrigin`; `ieRowIfaceMatches` compares that pair.
 --   * the head is `cohFreshTys` of the row's `List Ty`.  Effectful (fresh tyvars).
 --     The head is already in alias normal form (`stampGraphDecls`), so
 --     coherence compares the head selection reads, and `fromAstTypeE` finds no
@@ -926,31 +931,6 @@ cohScanDone : CohScan -> Bool
 cohScanDone (CohScan (Some _) (Some _)) = True
 cohScanDone _ = False
 
--- Do two impl occurrences name the same interface?
---
--- `sameTyConHead`, never `ifaceIdMatches`, and the two are exact inverses:
---   * `sameTyConHead n1 o1 n2 o2 = n1 == n2 && not (tyConIdsConflict o1 o2)`
---     (`frontend/ast.mdk`) — name equality, and an ABSENT origin makes NO CLAIM, so
---     it matches anything.
---   * `ifaceIdMatches a b = a /= "" && a == b` (`frontend/ast.mdk`) — absence NEVER
---     matches, not even itself.
--- `recordCandIsType`'s header states which to use when, and the rule is about the
--- QUESTION being asked, not about the table: `sameTyConHead` belongs where a false
--- REJECT would refuse a valid program (an ACCEPTANCE question); `ifaceIdMatches`
--- belongs where a false HIT is silent wrongness (a LOOKUP).
---
--- Coherence is an ACCEPTANCE question — it decides whether to reject a program — so
--- `sameTyConHead` is correct, and it is also the FAIL-LOUD direction here: an impl
--- whose `implOrigin` is still `OriginUnresolved` compares by name,
--- so no live rejection can silently vanish.  `ifaceIdMatches` in
--- this position would turn every unstamped-origin conflict into a SILENT ACCEPT,
--- which is a severity INCREASE and one no fixture in the tree would catch.
---
--- The head half is not keyed by `ifaceIdMatches` either: coherence's head comparison
--- routes through `sameTyConHead` (`cohGoR`'s `TCon` arm).
-cohSameIface : IfaceRef -> IfaceRef -> Bool
-cohSameIface a b = sameTyConHead a.irName a.irOrigin b.irName b.irOrigin
-
 -- Also adds to [twins] the place of each of [l0] with the heads and the module of [e1].
 cohScanInner : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
@@ -966,7 +946,7 @@ cohScanInner sweep ranked (e1@(CohImpl if1 xs mid1 _)) l0 (twins0, acc0) = go l0
       let (CohImpl if2 ys mid2 _) = e2
       if cohScanDone acc then
         (twins, acc)
-      else if not (cohSameIface if1 if2 && cohOverlap xs ys) then
+      else if not (ieRowIfaceMatches if1 if2 && cohOverlap xs ys) then
         go rest twins acc
       else if cohMutuallySubsumes xs ys then
         go
@@ -992,7 +972,7 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
         else
           mid2
       let ranks row =
-        cohSameIface iface (ieRowIface row)
+        ieRowIfaceMatches iface (ieRowIface row)
           && (match cohImplOfRow mctx row
             CohImpl _ zs _ _ => cohMutuallySubsumes common zs)
       any ranks (ieRowsAll (ieScopedFor reader envs env))
@@ -1606,9 +1586,9 @@ phantomMethodMsgs r =
 
 phantomMethodMsg : String ->
   List String ->
-  (String, Ty, List (String, List Kind)) ->
+  CeMethod ->
   List (Option Loc, String)
-phantomMethodMsg ifaceName typarams (mname, mty, _) =
+phantomMethodMsg ifaceName typarams (CeMethod { cmName = mname, cmType = mty }) =
   if isEmptyL typarams then
     []
   else if anyMember (tyVarNames mty) typarams then
@@ -1713,10 +1693,7 @@ implHeadParametric _ = False
 -- the plain-check path (the givens registered are harmless; reset by `freshModuleCtx`).
 export
 inferDefaultBodies : TcEnv -> List Decl -> Unit
-inferDefaultBodies _env [] = ()
-inferDefaultBodies env (d :: rest) =
-  inferOneIfaceDefaults env d
-  inferDefaultBodies env rest
+inferDefaultBodies env decls = each (d => inferOneIfaceDefaults env d) decls
 
 inferOneIfaceDefaults : TcEnv -> Decl -> Unit
 inferOneIfaceDefaults env (DAttrib _ d) = inferOneIfaceDefaults env d
@@ -1770,13 +1747,18 @@ inferDefaultMethod : TcEnv ->
   IfaceMethod ->
   Unit
 inferDefaultMethod env iface dscope typarams (IfaceMethod mname mty (Some (MethodDefault clauses)) _) =
-  inferDefaultClauses env iface (typarams, mty, dscope) mname clauses
+  let sig = MethodTy {
+    mtTyparams = typarams,
+    mtType = mty,
+    mtScope = dscope,
+  }
+  inferDefaultClauses env iface sig mname clauses
 inferDefaultMethod _env _ _ _ _ = ()
 
 -- Each clause is checked against the method's one signature, as an impl's clauses are.
 inferDefaultClauses : TcEnv ->
   IfaceRef ->
-  (List String, Ty, List (String, List Kind)) ->
+  MethodTy ->
   String ->
   List FunClause ->
   Unit
@@ -2162,12 +2144,12 @@ inferImplMethod env ce cur iface implTvMap headSig headMonos reqs scoped =
 inferMethodBody : TcEnv ->
   IfaceRef ->
   MethodBodyKind ->
-  (List String, Ty, List (String, List Kind)) ->
+  MethodTy ->
   String ->
   List Pat ->
   Expr ->
   Unit
-inferMethodBody outer iface kind (params, mty, gscope) mname pats body =
+inferMethodBody outer iface kind (MethodTy { mtTyparams = params, mtType = mty, mtScope = gscope }) mname pats body =
   -- The body's own checks (its rigidity, its effect contract) are located at
   -- the body; its type meets the signature at the value it returns.
   let env = envAtIfSome (exprSpanLoc body) outer
@@ -2563,7 +2545,8 @@ instantiateMethodBody mctx (ImplBody site) ifaceParams mty gscope =
 -- from the same sigToSchemeTvs build of this method's type.
 -- The effect variables and authority binders are read off the same substitution.
 instantiateMethodBody mctx DefaultBody _ mty dscope =
-  let (scheme, tvs, sigVars) = sigToSchemeTvsIn mctx dscope mty
+  let SigScheme { ssScheme = scheme, ssVars = tvs, ssSigVars = sigVars } =
+    sigToSchemeTvsIn mctx dscope mty
   let descriptor = instantiateMethodTracked mctx scheme
   -- The body is judged over this instance's variables as a declaration's own,
   -- so a binder's written bound is theirs to assume.
@@ -2591,11 +2574,11 @@ instantiateSigVars sigVars subst = SigVars {
       (b =>
         map
           (cell => (fst b, cell))
-          (lookupAssocI (effvarIdOf b) subst.misEffectSubst))
+          (lookup (effvarIdOf b) subst.misEffectSubst))
       sigVars.svRows,
   svAuths =
     filterMap
-      (b => match lookupAssocI (authvarIdOf b) subst.misAuthSubst
+      (b => match lookup (authvarIdOf b) subst.misAuthSubst
         Some (AVar cell) => Some (fst b, cell)
         _ => None)
       sigVars.svAuths,
@@ -2890,11 +2873,12 @@ pinnedAt names pins loc =
 defaultSurvivorMap : List (String, Mono) ->
   List (Int, Mono) ->
   List (String, Mono)
-defaultSurvivorMap [] _ = []
-defaultSurvivorMap ((name, m) :: rest) subst =
-  match lookupAssocI (monoTyvarId m) subst
-    Some fm => (name, fm) :: defaultSurvivorMap rest subst
-    None => defaultSurvivorMap rest subst
+defaultSurvivorMap entries subst =
+  filterMap
+    ((name, m) => match lookup (monoTyvarId m) subst
+      Some fm => Some (name, fm)
+      None => None)
+    entries
 
 -- Every variable an impl head quantifies, under its written name: its type
 -- variables, and its row variables as the rows they stand for.
@@ -3173,18 +3157,6 @@ implBodyGivens mctx iface site inst mty =
         (sigConstraintsOf mty)
   knownPredicateSlot iface site.ibHeadMonos :: withKnownSupers mctx declared
 
--- A `requires` predicate is written in its impl head's scope, so a row variable
--- or an authority binder the head quantifies is that same variable here.
-requirePredicateSlot : ModuleCtx ->
-  SigVars ->
-  List (String, Mono) ->
-  Require ->
-  PredicateSlot
-requirePredicateSlot mctx headSig implTvMap (Require { requireHead = h, requireArgs = rargs, requireOrigin = o }) =
-  knownPredicateSlot
-    IfaceRef { irName = h, irOrigin = o }
-    (map (fromAstTypeE mctx headSig implTvMap) rargs)
-
 -- A method's `=>` predicate is written in its signature's scope, as a `requires`
 -- predicate is in its impl head's.
 constraintPredicateSlot : ModuleCtx ->
@@ -3285,20 +3257,22 @@ calleeNumObls mctx callN0 dictN0 =
 -- never be "Num" and is filtered out anyway.
 export
 numCallObls : GraphCtx -> List UObligation -> List UObligation
-numCallObls _gctx [] = []
-numCallObls gctx (o :: rest) = match (o.pred.iface.irName, uOblArgs gctx o)
-  ("Num", [mono]) =>
-    mkMethodOccObl
-        (builtinIfaceRef gctx BNum)
-        ["a"]
-        (TyVar "a")
-        mono
-        []
-        PNumLit
-        o.loc
-        o.uoScope
-      :: numCallObls gctx rest
-  _ => numCallObls gctx rest
+numCallObls gctx obls =
+  filterMap
+    (o => match (o.pred.iface.irName, uOblArgs gctx o)
+      ("Num", [mono]) =>
+        Some
+          (mkMethodOccObl
+            (builtinIfaceRef gctx BNum)
+            ["a"]
+            (TyVar "a")
+            mono
+            []
+            PNumLit
+            o.loc
+            o.uoScope)
+      _ => None)
+    obls
 
 numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 -- #1155: the loc comes from the ENTRY's own snapshot.  This runs at a generalized
@@ -3309,28 +3283,38 @@ numDictObls : GraphCtx -> List PendingDictApp -> List UObligation
 -- `numConstrainedIds`/`groundNumVarsWith` → `numObligIds`/`numGoalsByVar`), and every one
 -- of those readers destructures the 5th element as `_`.  Nothing renders it today;
 -- the point is that the tuple stops carrying a span it knows to be wrong.
-numDictObls _gctx [] = []
+-- #1155: the loc comes from the ENTRY's own snapshot.  This runs at a generalized
+-- group close, well after inference left the call site, where the record's `mcLoc`
+-- names no construct of the entry.
+-- Behaviour-neutral by inspection rather than by hope: these synthetic entries feed
+-- ONLY the Num-defaulting search (`NumBoundaryOwnedScc` →
+-- `numConstrainedIds`/`groundNumVarsWith` → `numObligIds`/`numGoalsByVar`), and every one
+-- of those readers destructures the 5th element as `_`.  Nothing renders it today;
+-- the point is that the tuple stops carrying a span it knows to be wrong.
+--
 -- A spelling consumer of the widened route carrier — the `"Num"` test is a
 -- name test against the prelude spelling, unchanged, so `.irName` is projected here.
-numDictObls gctx (app :: rest) =
+numDictObls gctx apps =
   flatMap
-      (p =>
-        if fst p == "Num" then
-          [
-            mkMethodOccObl
-              (builtinIfaceRef gctx BNum)
-              ["a"]
-              (TyVar "a")
-              (snd p)
-              []
-              PNumLit
-              app.pdaLoc
-              app.pdaScope,
-          ]
-        else
-          [])
-      (zip (map (i => i.irName) app.pdaIfaces) app.pdaMonos)
-    ++ numDictObls gctx rest
+    (app =>
+      flatMap
+        (p =>
+          if fst p == "Num" then
+            [
+              mkMethodOccObl
+                (builtinIfaceRef gctx BNum)
+                ["a"]
+                (TyVar "a")
+                (snd p)
+                []
+                PNumLit
+                app.pdaLoc
+                app.pdaScope,
+            ]
+          else
+            [])
+        (zip (map (i => i.irName) app.pdaIfaces) app.pdaMonos))
+    apps
 
 -- ── The orphan rule (DICT §8 I5.1) ──
 

@@ -16,7 +16,7 @@
 -- body serves which instance's slot.
 import frontend.ast.{Ty}
 import types.repr.{IfaceRef(..)}
-import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert}
+import support.ordmap.{OrdMap, omEmpty, omLookup, omInsert, omFromPairs}
 import support.util.{reverseL}
 
 -- An instance's within-compile identity: the declaring module id and a
@@ -124,13 +124,8 @@ buildDispositionTableWithShapes shaped superCounts =
     dtRows = rows,
     dtIndex = insertDispositions rows omEmpty,
     dtInheritors = insertInheritors (reverseL shaped) omEmpty,
-    dtIfaceSuperCounts = insertSuperCounts superCounts omEmpty,
+    dtIfaceSuperCounts = omFromPairs superCounts omEmpty,
   }
-
-insertSuperCounts : List (String, Int) -> OrdMap Int -> OrdMap Int
-insertSuperCounts [] acc = acc
-insertSuperCounts ((word, n) :: rest) acc =
-  insertSuperCounts rest (omInsert word n acc)
 
 -- How many superinterface dictionaries a dictionary of the interface with word
 -- [ifaceWord] stores ahead of its `requires` dictionaries.  An interface the table

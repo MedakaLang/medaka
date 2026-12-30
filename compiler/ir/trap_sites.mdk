@@ -3,7 +3,7 @@
 
 import support.symbol_encoding.{encodePair}
 import frontend.ast.{Lit(..), Loc(..), Expr(..), Addr(..), Decl(..), Route(..)}
-import types.route_key.{evMethodRoutesIn}
+import types.route_key.{evMethodRoutesIn, MethodAnswer(..)}
 import ir.core_ir.{siteSentinelName, LinkedRows(..)}
 import frontend.desugar.{mapProg}
 import types.program_facts.{ProgramFacts(..)}
@@ -108,6 +108,6 @@ indexTwinOf facts twins x0 = go x0
     go (EMethodAt "index" _ ev) =
       let evidence = facts.pfEvidence
       match evMethodRoutesIn evidence ev
-        (_, _, RKey _ key _ _, _, _) => omLookup key twins
+        MethodAnswer { maRoute = (RKey _ key _ _) } => omLookup key twins
         _ => None
     go _ = None

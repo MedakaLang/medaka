@@ -10,7 +10,7 @@ import types.effect_authority.{
   authVars, authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
   markAuthvarPattern, authOrder, authTop, authvarDomain, domainsApart,
   pathReadingUnmet, authPathBeyond, authUnknownTextVars, authUnheldTexts,
-  authvarBinder, AuthBinder(..)
+  authvarBinder, AuthBinder(..), authElements, authHasVars
 }
 import types.effect_rows.{
   Atom(..), atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -493,10 +493,10 @@ addEdges work target xs0 coverAtoms coverLeaves exact leaves0 = go xs0 leaves0
       go rest leaves2
 
 addBodyEquations : SolveWork -> List SummaryNode -> Unit
-addBodyEquations _ [] = ()
-addBodyEquations work (node :: rest) =
-  addLowers work (effvarId node.esnCell) node.esnLowers.value
-  addBodyEquations work rest
+addBodyEquations work nodes =
+  each
+    (node => addLowers work (effvarId node.esnCell) node.esnLowers.value)
+    nodes
 
 addLowers : SolveWork -> Int -> List EffRow -> Unit
 addLowers work id xs0 = go xs0
@@ -510,8 +510,8 @@ leafSet : List (Ref Effvar) -> Map Int Unit
 leafSet cells = leafSetGo cells M.empty
 
 leafSetGo : List (Ref Effvar) -> Map Int Unit -> Map Int Unit
-leafSetGo [] acc = acc
-leafSetGo (cell :: rest) acc = leafSetGo rest (M.insert (effvarId cell) () acc)
+leafSetGo cells acc =
+  fold (ids cell => M.insert (effvarId cell) () ids) acc cells
 
 addRelationEquations : SolveWork -> List (RowRelation c) -> Unit
 addRelationEquations _ [] = ()
@@ -598,9 +598,8 @@ rowOfCells _ atoms [cell] = EffRow atoms (Some cell)
 rowOfCells makeJoin atoms cells = EffRow atoms (Some (makeJoin cells))
 
 missingLeaves : List (Ref Effvar) -> Map Int Unit -> Bool
-missingLeaves [] _ = False
-missingLeaves (cell :: rest) upper =
-  not (M.has (effvarId cell) upper) || missingLeaves rest upper
+missingLeaves cells upper =
+  anyList (cell => not (M.has (effvarId cell) upper)) cells
 
 -- Whether an enclosing scope can still prove [rel]: it names a flexible leaf of that
 -- scope's (`outerLeaf`), which only the solutions of this scope's summaries brought to
@@ -722,7 +721,7 @@ authorityEscapes scope context exact upper xs0 = go xs0
       let others = go rest
       match findAtom (atomKey x) upper
         Some y =>
-          if isSymbolic (atomAuth x) || isSymbolic (atomAuth y) then
+          if authHasVars (atomAuth x) || authHasVars (atomAuth y) then
             scope.essAuthorities :=
               map
                   (pair => AuthWanted {
@@ -740,11 +739,6 @@ authorityEscapes scope context exact upper xs0 = go xs0
           else
             x :: others
         None => x :: others
-
-isSymbolic : Authority -> Bool
-isSymbolic q = match authVars q
-  [] => False
-  _ => True
 
 -- A residual proof may move outward, but a local scheme cannot freshen its
 -- flexible endpoints away from that proof. Keep exactly those leaves, and the
@@ -766,12 +760,12 @@ retainAuthAt rigid level cell = match !cell
   _ => ()
 
 retainLeavesAt : Int -> List (Ref Effvar) -> Unit
-retainLeavesAt _ [] = ()
-retainLeavesAt level (cell :: rest) =
-  match !cell
-    EUnbound id old => if old > level then cell := EUnbound id level
-    _ => ()
-  retainLeavesAt level rest
+retainLeavesAt level cells =
+  each
+    (cell => match !cell
+      EUnbound id old => if old > level then cell := EUnbound id level
+      _ => ())
+    cells
 
 -- [roles]: the closing binding group's quantified and outward authorities.
 export
@@ -1602,7 +1596,7 @@ solveClass nodes idOfName owed defaultable widen members =
         let kept =
           filter
             (q => not (isVar (authvarId rep) q))
-            (joinMembers (authJoinAll all))
+            (authElements (authJoinAll all))
         let undetermined =
           isNonEmptyL held && allList (defaultedNext defaultable) kept
         if isNonEmptyL kept && not undetermined then
@@ -1669,7 +1663,7 @@ linkCycles owned wanteds =
               AVar other if owned other => insertBound cell other m
               _ => m)
             acc
-            (joinMembers w.awLower)
+            (authElements w.awLower)
         _ => acc)
       M.empty
       wanteds
@@ -1706,11 +1700,6 @@ insertBound cell lower cells =
 idOfVertex : Map String Int -> String -> Int
 idOfVertex idOfName name =
   optionOrPanic "missing authority vertex name" (M.get name idOfName)
-
-joinMembers : Authority -> List Authority
-joinMembers q = match authNorm q
-  AJoin ms => ms
-  other => [other]
 
 isVar : Int -> Authority -> Bool
 isVar id (AVar cell) = authvarId cell == id
@@ -1857,7 +1846,7 @@ withoutLeaving : List (Ref Authvar) ->
   AuthWanted c
 withoutLeaving leaving w lo hi =
   let ids = fold (acc cell => M.insert (authvarId cell) () acc) M.empty leaving
-  let unheld = filter (m => not (proven w m hi)) (joinMembers lo)
+  let unheld = filter (m => not (proven w m hi)) (authElements lo)
   { w |
     awLower =
       readingAs (cell => authTop (authvarDomain cell)) ids (authJoinAll unheld),
@@ -2243,11 +2232,12 @@ outerLeavesInto : SummaryScope c ->
   List (Ref Effvar) ->
   Map Int Unit ->
   Map Int Unit
-outerLeavesInto _ [] acc = acc
-outerLeavesInto scope (cell :: rest) acc = outerLeavesInto
-  scope
-  rest
-  (if outerLeaf scope cell then M.insert (effvarId cell) () acc else acc)
+outerLeavesInto scope cells acc =
+  fold
+    (ids cell =>
+      if outerLeaf scope cell then M.insert (effvarId cell) () ids else ids)
+    acc
+    cells
 
 -- Moving one obligation also moves its flexible endpoints. Follow the connected
 -- constraint component before solving anything locally, so a sibling bound on

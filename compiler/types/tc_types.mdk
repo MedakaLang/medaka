@@ -604,7 +604,15 @@ public export data ImplAcc = ImplAcc { iaEnv : ImplEnv, iaSeq : Int }
 -- beside the raw Ty when checking an impl body; separating those lookups would let
 -- same-named interfaces disagree on which graded scope elaborates the method.
 public export data CeRow =
-  CeRow RegKey Int IfaceRef (List String) (List (String, Ty, List (String, List Kind))) (List Super) (List (List Kind)) (List String) (Option Loc)
+  CeRow RegKey Int IfaceRef (List String) (List CeMethod) (List Super) (List (List Kind)) (List String) (Option Loc)
+
+-- One method of a `CE` row: its name, its written type and the kinds its
+-- interface's parameters have where that type is read.
+public export data CeMethod = CeMethod {
+  cmName : String,
+  cmType : Ty,
+  cmScope : List (String, List Kind),
+}
 
 -- The registry.  `ceRows` is the population in build order (ordinal order
 -- across modules, declaration order within one); `ceByKey` is the single
@@ -631,7 +639,20 @@ public export data ClassEnv = ClassEnv {
 -- The payload every reader consumes: the declaring interface, its typarams, the
 -- method's declared `Ty`, and the interface's graded scope (#822 — stored with the
 -- `Ty` it elaborates so the two are never resolved apart).
-export type MethodEntry = (IfaceRef, List String, Ty, List (String, List Kind))
+public export data MethodEntry = MethodEntry {
+  meIface : IfaceRef,
+  meTyparams : List String,
+  meType : Ty,
+  meScope : List (String, List Kind),
+}
+
+-- A method's written type as its interface declares it: the interface's
+-- parameters, the type and the kinds those parameters have where it is read.
+public export data MethodTy = MethodTy {
+  mtTyparams : List String,
+  mtType : Ty,
+  mtScope : List (String, List Kind),
+}
 
 -- A polarity table with its name index: the rows, newest first, and the same
 -- rows bucketed by bare type name in that order.  The index of a table that

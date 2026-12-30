@@ -17,6 +17,7 @@
 --
 -- `TabKey` lives in `frontend/ast.mdk` because `frontend/exhaust.mdk` keys on it too, and
 -- `frontend` may not import `types`.
+import list.{findMap}
 import frontend.ast.{
   Ns(..), Ident(..), IdentOrigin, TyConOrigin(..), identOriginFold, TabKey(..),
   tabKeyOf, tabKeyName, tabKeyEq
@@ -122,8 +123,7 @@ regKeyHash : RegKey -> Int
 regKeyHash (RegKey keys) = tabKeysHash keys 0
 
 tabKeysHash : List TabKey -> Int -> Int
-tabKeysHash [] acc = acc
-tabKeysHash (k :: rest) acc = tabKeysHash rest (hashStep acc (tabKeyHash k))
+tabKeysHash keys acc = fold (hash k => hashStep hash (tabKeyHash k)) acc keys
 
 bucketsGet : RegKey -> Buckets a -> Option a
 bucketsGet k table = do
@@ -131,9 +131,8 @@ bucketsGet k table = do
   lookupReg k bucket
 
 lookupReg : RegKey -> List (RegKey, v) -> Option v
-lookupReg _ [] = None
-lookupReg k ((k2, v) :: rest) =
-  if regKeyEq k k2 then Some v else lookupReg k rest
+lookupReg k rows =
+  findMap ((k2, v) => if regKeyEq k k2 then Some v else None) rows
 
 -- The value at [k] becomes [f] of what was there.
 bucketsUpdate : RegKey -> (Option a -> a) -> Buckets a -> Buckets a

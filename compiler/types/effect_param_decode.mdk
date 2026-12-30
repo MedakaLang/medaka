@@ -1,8 +1,7 @@
 -- Written effect parameters decoded against declared domains, without inference state.
 import frontend.ast.{EffParamTy(..), TyConOrigin(..)}
 import types.effect_domain.{
-  Param(..), canonParam, orderKey, subTopOf, lookupAxis, productPrimaryLift,
-  productOver
+  Param(..), canonParam, orderKey, subTopOf, productPrimaryLift, productOver
 }
 import types.effect_rows.{
   EffLabel(..), Atom, labelKey, builtinLabel, atomWith, effLabelName,
@@ -54,7 +53,7 @@ writtenParam top _ = top
 -- An axis as the schema check reads it: a named argument stands for any
 -- value of its axis, and its binder is checked where it is bound.
 checkedAxis : List (String, Param) -> (String, EffParamTy) -> (String, Param)
-checkedAxis schema (name, EPName _) = match lookupAxis name schema
+checkedAxis schema (name, EPName _) = match lookupAssoc name schema
   Some top => (name, subTopOf top)
   None => (name, PUnit)
 checkedAxis _ a = writtenAxis a
@@ -290,7 +289,7 @@ repeatedNames (n :: rest) seen
   | otherwise = repeatedNames rest seen
 
 axisProblems : List (String, Param) -> String -> Param -> List String
-axisProblems schema name p = match lookupAxis name schema
+axisProblems schema name p = match lookupAssoc name schema
   None => [
     "unknown product axis `\{name}`; declared axes: \{joinWith ", " (map fst schema)}",
   ]

@@ -46,7 +46,7 @@ import ir.dispatch_reach.{reachProgram}
 import backend.extern_catalog.{runtimeDomain}
 import frontend.ast.{Decl(..), Expr(..), Lit(..), externDecls, declBinderNames}
 import types.program_facts.{ProgramFacts(..), withSymbolOrigins}
-import types.private_mangle.{mangleUnitsEvFor, mangledName}
+import types.private_mangle.{mangleUnitsEvFor, mangledName, MangledUnits(..)}
 import types.capability_manifest.{ManifestRequirement}
 import ir.core_ir_lower.{
   lowerProgramEmitChecked, lowerProgramEmitLinked, wholeProgramConfig
@@ -131,7 +131,8 @@ lowerPreparedVm : PassConfig ->
   List (String, List Decl) ->
   CProgram
 lowerPreparedVm config owner facts core modules =
-  let (coreD, modulesD, origins) = mangleUnitsEvFor facts.pfSibling core modules
+  let MangledUnits { muCore = coreD, muModules = modulesD, muOrigins = origins } =
+    mangleUnitsEvFor facts.pfSibling core modules
   let loweredFacts = withSymbolOrigins origins facts
   let declarations = coreD ++ flatMap snd modulesD
   reachedFrom
@@ -421,7 +422,7 @@ lowerUserOnly stdlibRoot pkg checked =
       checked.core
       checked.modules
   let libs = pkg.modules
-  let (coreD, modulesD, origins) =
+  let MangledUnits { muCore = coreD, muModules = modulesD, muOrigins = origins } =
     mangleUnitsEvFor
       executedFacts.pfSibling
       (bodilessIn libs "core" checked.core)
@@ -612,7 +613,7 @@ compileSessionWith root digest pkg libs lib session known input = do
     extendLinkedInstances
       (extendLinkedBindings lib session.linkedBindings)
       session.linkedInstances
-  let (coreD, renamed, origins) =
+  let MangledUnits { muCore = coreD, muModules = renamed, muOrigins = origins } =
     mangleUnitsEvFor
       input.inputFacts.pfSibling
       (map bodiless input.inputCore)

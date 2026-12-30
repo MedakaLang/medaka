@@ -348,8 +348,7 @@ prePassImplMethodScoped mctx rw owner (ImplMethod n ps e) =
 -- extend it.  A name maps to "" for an ordinary binder
 -- and to the renamed binder for a candidate let binder (`letPatRename`).
 boundInsert : List String -> OrdMap String -> OrdMap String
-boundInsert [] b = b
-boundInsert (n :: rest) b = boundInsert rest (omInsert n "" b)
+boundInsert names b = fold (acc n => omInsert n "" acc) b names
 
 -- A let binder that may generalize: every such binder must be able
 -- to take dictionary parameters, since generalizing one over a class predicate without
@@ -984,12 +983,11 @@ mapGroupClauses : ((List Pat, Expr) -> (List Pat, Expr)) ->
 -- The map keeps a name's clauses newest-first (`groupClausesGo`); `f` is applied in
 -- SOURCE order (`clausesOf`) so the evidence ids it mints follow the source, and the
 -- result is stored back in the map's own order.
-mapGroupClauses _ [] grouped = grouped
-mapGroupClauses f (m :: rest) grouped =
-  mapGroupClauses
-    f
-    rest
-    (omInsert m (reverse (map f (clausesOf m grouped))) grouped)
+mapGroupClauses f names grouped =
+  fold
+    (acc m => omInsert m (reverse (map f (clausesOf m acc))) acc)
+    grouped
+    names
 
 -- At group close: the members this group promoted join the dict-name set, and the
 -- group's own occurrences of them — the recursive calls, which were still `EVar`

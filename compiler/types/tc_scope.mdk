@@ -43,6 +43,7 @@ import types.tc_types.{
   RecordInfo,
   TcEnv,
   AliasKeyBinding(..),
+  MethodEntry(..),
 }
 import types.tc_env.{
   addIfaceRows, declEnvVisibleAt, declTopFnNames, extendMethodRow,
@@ -129,8 +130,8 @@ sortIfaceRefs : List IfaceRef -> List IfaceRef
 sortIfaceRefs xs = sortIfaceRefsGo xs []
 
 sortIfaceRefsGo : List IfaceRef -> List IfaceRef -> List IfaceRef
-sortIfaceRefsGo [] acc = acc
-sortIfaceRefsGo (x :: xs) acc = sortIfaceRefsGo xs (sortInsertIfaceRef x acc)
+sortIfaceRefsGo refs acc =
+  fold (sorted x => sortInsertIfaceRef x sorted) acc refs
 
 sortInsertIfaceRef : IfaceRef -> List IfaceRef -> List IfaceRef
 sortInsertIfaceRef x [] = [x]
@@ -683,8 +684,7 @@ methodEntryHere mctx n =
 -- The interface of `methodEntryHere`'s declaration.
 export
 methodIfaceHere : ModuleCtx -> String -> Option IfaceRef
-methodIfaceHere mctx n =
-  map ((iface, _, _, _) => iface) (methodEntryHere mctx n)
+methodIfaceHere mctx n = map (e => e.meIface) (methodEntryHere mctx n)
 
 -- The admitted SET for [n] — non-empty ONLY when two or more declarations are
 -- admitted, so `[]` means "the single-winner projection is correct here", not
@@ -830,8 +830,8 @@ export
 aliasQualifiedMethodEntries : ModuleCtx ->
   String ->
   List Decl ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
+  OrdMap MethodEntry ->
+  OrdMap MethodEntry
 aliasQualifiedMethodEntries mctx mid prog tab =
   let grouped =
     aliasMethodKeyGroup (aliasMethodKeyCands mctx.mcGraph mid prog) omEmpty
@@ -990,8 +990,8 @@ aliasMethodKeyApply : ModuleCtx ->
   String ->
   OrdMap (List (String, String, Ident)) ->
   List String ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
+  OrdMap MethodEntry ->
+  OrdMap MethodEntry
 aliasMethodKeyApply mctx mid g xs0 tab0 = go xs0 tab0
   where
     go [] tab = tab
@@ -1008,8 +1008,8 @@ aliasMethodKeyApply mctx mid g xs0 tab0 = go xs0 tab0
 aliasMethodKeyEntry : ModuleCtx ->
   String ->
   List (String, String, Ident) ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind)) ->
-  OrdMap (IfaceRef, List String, Ty, List (String, List Kind))
+  OrdMap MethodEntry ->
+  OrdMap MethodEntry
 aliasMethodKeyEntry _mctx _ [] tab = tab
 aliasMethodKeyEntry mctx k ((_, mname, ident) :: _) tab =
   match methodRowById ident (methodVisibleHere mctx mname)
@@ -1081,7 +1081,7 @@ methodCandImported : GraphCtx ->
   String ->
   List Decl ->
   String ->
-  (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
+  (Ident, MethodEntry) ->
   Bool
 methodCandImported gctx me prog n c =
   anyUsePathBinds gctx me prog MethodNameOnly n c
@@ -1093,7 +1093,7 @@ methodCandAdmitted : GraphCtx ->
   String ->
   List Decl ->
   String ->
-  (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
+  (Ident, MethodEntry) ->
   Bool
 methodCandAdmitted gctx me prog n c =
   anyUsePathBinds gctx me prog MethodOrIfaceName n c
@@ -1103,7 +1103,7 @@ anyUsePathBinds : GraphCtx ->
   List Decl ->
   NameReach ->
   String ->
-  (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
+  (Ident, MethodEntry) ->
   Bool
 anyUsePathBinds gctx me xs0 reach n c = go xs0
   where
@@ -1167,10 +1167,10 @@ usePathWitnesses : GraphCtx ->
   UsePath ->
   NameReach ->
   String ->
-  (Ident, (IfaceRef, List String, Ty, List (String, List Kind))) ->
+  (Ident, MethodEntry) ->
   Bool
-usePathWitnesses gctx me path reach n (ident, (iface, _, _, _)) =
-  usePathAdmitsDecl path reach n iface
+usePathWitnesses gctx me path reach n (ident, entry) =
+  usePathAdmitsDecl path reach n entry.meIface
     && depExportsMethodIdent gctx me (useModId path) n ident
 
 -- Does [dep]'s row, as module [me] reads it (`importerMethodRows`), carry a method
@@ -1329,7 +1329,8 @@ admittedRowFor mctx n byId =
   if listLen (methodAdmittedHere mctx n) >= 2 then
     None
   else do
-    (iface, _, _, _) <- methodEntryHere mctx n
+    entry <- methodEntryHere mctx n
+    let iface = entry.meIface
     row <- lookupMethodRowById iface (originMethodName mctx n) byId
     if methodRowCanCarry row then Some row else None
 

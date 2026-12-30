@@ -591,11 +591,12 @@ resolvePredicateOpSite sx isBinop method tagRef operandMono predicate encl scope
 -- the caller's dict.  Mirrors resolveDictApps; runs after inference.
 export
 resolveMethodDicts : SiteCtx -> List PendingMethodDict -> Unit
-resolveMethodDicts _sx [] = ()
-resolveMethodDicts sx (pending :: rest) =
-  pending.pmdRoutesRef :=
-    slotRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots
-  resolveMethodDicts sx rest
+resolveMethodDicts sx pendings =
+  each
+    (pending =>
+      pending.pmdRoutesRef :=
+        slotRoutes sx pending.pmdEncl pending.pmdScope pending.pmdSlots)
+    pendings
 
 -- fill each constrained-fn call site's routes: one route per constraint mono.  A
 -- mono pinned to a concrete head → RKey; still a constraint variable (a nested

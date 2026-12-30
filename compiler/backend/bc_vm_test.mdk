@@ -27,7 +27,7 @@ import types.capability_manifest.{ManifestRequirement(..)}
 import frontend.resolve.{openWalk, resolveGraph}
 import types.typecheck.{defaultDriveInputs, elaborateModulesWithReport, tcMsg}
 import types.program_facts.{factsOfElab, withSymbolOrigins}
-import types.private_mangle.{mangleUnitsEv, mangledName}
+import types.private_mangle.{mangleUnitsEv, mangledName, MangledUnits(..)}
 import types.publish.{TcReport}
 import types.tc_types.{ElabResult}
 import frontend.parser.{parse, parseLocated}
@@ -63,7 +63,7 @@ compileCheckedModules : List (String, String) ->
   <IO, FileRead> Result String CProgram
 compileCheckedModules sources = do
   elab <- checkedModules sources
-  let (coreDecls, modules, origins) =
+  let MangledUnits { muCore = coreDecls, muModules = modules, muOrigins = origins } =
     mangleUnitsEv (elab : ElabResult).erCore elab.erModules
   let decls = coreDecls ++ flatMap snd modules
   let facts = withSymbolOrigins origins (factsOfElab elab)
@@ -218,7 +218,8 @@ test "session declarations expose initialized cells and unapplied functions" =
         [LinkedBinding cellName "prior" 0 0, LinkedBinding addName "prior" 0 0]
         []
         []
-    let (core, units, origins) = mangleUnitsEv elab.erCore elab.erModules
+    let MangledUnits { muCore = core, muModules = units, muOrigins = origins } =
+      mangleUnitsEv elab.erCore elab.erModules
     let facts = withSymbolOrigins origins (factsOfElab elab)
     let local = flatMap snd (filter ((name, _) => name == "consumer") units)
     let body =

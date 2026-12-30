@@ -1,6 +1,7 @@
 -- Produced values join at positive positions. This is neither type equality
 -- nor a permission to widen an existing invariant container. Callers supply
 -- inference services and declaration-derived variance; rows are only collected.
+import list.{findMap}
 import types.repr.{Mono(..), Tyvar(..), normalize}
 import types.effect_rows.{EffRow}
 import types.effect_domain.{Param}
@@ -80,10 +81,12 @@ occursIn id value = match normalize value
   TCon _ _ | TRigid _ | TEff _ | TAuth _ => False
 
 concreteWitness : List (c, Mono) -> Option Mono
-concreteWitness [] = None
-concreteWitness ((_, t) :: rest) = match normalize t
-  TVar _ => concreteWitness rest
-  value => Some value
+concreteWitness rows =
+  findMap
+    ((_, t) => match normalize t
+      TVar _ => None
+      value => Some value)
+    rows
 
 sameShape : Mono -> Mono -> Bool
 sameShape (TFun _ _ _) (TFun _ _ _) = True

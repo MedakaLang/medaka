@@ -44,7 +44,7 @@ import types.interface_sexp.{
   FixedRoot(..), atomRoot, effLabelRoot, authorityRoot, vecOblRoot,
   pubSchemeRoot, ifaceRefRoot, bindingRoot, decSurface, variantRoot, tabKeyRoot,
   dataVisRoot, recordInfoRoot, predicateSlotRoot, methodPredicateSlotRoot,
-  cDeclaredPrefixRoot, decInvocationView
+  cDeclaredPrefixRoot, decInvocationView, monoSExp
 }
 import types.interface_frame.{sha256Hex, InterfaceFault}
 import types.prelude_interface.{
@@ -127,9 +127,6 @@ cDeclaredPrefixOfSExp = readFixed cDeclaredPrefixRoot
 
 invocationViewOfSExp : SExp -> Result SexpError PublishedInvocationView
 invocationViewOfSExp = decInvocationView "invocation-view"
-
-monoSExp : Mono -> SExp
-monoSExp m = monoNode (snd (zonkMono emptyZonk m))
 
 schemeSExp : Scheme -> SExp
 schemeSExp s = schemeNode (snd (zonkScheme emptyZonk s))

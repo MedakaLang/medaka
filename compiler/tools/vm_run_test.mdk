@@ -41,7 +41,7 @@ import backend.bc_native_exports.{HeldInBytecode(..), foreignNameSet}
 import backend.package_interface.{
   PackageInterface(..), interfaceDigest, linkedRowsOfPackage
 }
-import types.private_mangle.{mangleUnitsEvFor, mangledName}
+import types.private_mangle.{mangleUnitsEvFor, mangledName, MangledUnits(..)}
 import types.program_facts.{withSymbolOrigins}
 import backend.package_plan.{
   PackagePlan(..), PackageBinding(..), PackageBindingKind(..),
@@ -1807,22 +1807,23 @@ userObjects () = do
     unitOwner = owner,
   }
   let objectOf =
-    (coreD, modulesD, origins) => do
-      let units = ("core", coreD) :: modulesD
-      let pins = driverPins libs units
-      let program =
-        lowerUserVm
-          (linkedRowsOfPackage "/stdlib" pkg)
-          libs
-          linkedConfig
-          owner
-          (withSymbolOrigins origins facts)
-          pins
-          units
-      let lowered = UserLowered unit pins program (foreignNameSet program)
-      (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
-      decodePrepared prepared
-  let (coreW, modulesW, originsW) =
+    (MangledUnits { muCore = coreD, muModules = modulesD, muOrigins = origins }) =>
+      do
+        let units = ("core", coreD) :: modulesD
+        let pins = driverPins libs units
+        let program =
+          lowerUserVm
+            (linkedRowsOfPackage "/stdlib" pkg)
+            libs
+            linkedConfig
+            owner
+            (withSymbolOrigins origins facts)
+            pins
+            units
+        let lowered = UserLowered unit pins program (foreignNameSet program)
+        (prepared, _) <- linkLowered (interfaceDigest pkg) pkg "/lib" lowered
+        decodePrepared prepared
+  let MangledUnits { muCore = coreW, muModules = modulesW, muOrigins = originsW } =
     mangleUnitsEvFor facts.pfSibling checked.core modules
   let declarationsOnly =
     (mid, decls) =>
@@ -1831,16 +1832,16 @@ userObjects () = do
       else
         (mid, decls)
   traverse objectOf [
-    (coreW, modulesW, originsW),
+    MangledUnits { muCore = coreW, muModules = modulesW, muOrigins = originsW },
     mangleUnitsEvFor
       facts.pfSibling
       (bodilessIn libs "core" checked.core)
       (map ((mid, decls) => (mid, bodilessIn libs mid decls)) modules),
-    (
-      snd (declarationsOnly ("core", coreW)),
-      map declarationsOnly modulesW,
-      originsW,
-    ),
+    MangledUnits {
+      muCore = snd (declarationsOnly ("core", coreW)),
+      muModules = map declarationsOnly modulesW,
+      muOrigins = originsW,
+    },
   ]
 
 test "the user-only lowering reads no library body" =

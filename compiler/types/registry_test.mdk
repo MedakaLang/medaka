@@ -16,7 +16,7 @@ import frontend.ast.{
   Ident(..), Ns(..), TabKey(..), TyConOrigin(..), identOriginBuiltin,
   identOriginOf, lookupTab, mkIdent, tabHasName, tabKeyOf
 }
-import support.util.{filterList, listLen}
+import support.util.{filterList, listLen, lookupAssoc}
 import list.{get, head, reverse, zip}
 import support.ordmap.{omLookup}
 
@@ -377,11 +377,6 @@ modelRowsAt _ [] = []
 modelRowsAt spelling ((other, rows) :: rest) =
   if spelling == other then rows else modelRowsAt spelling rest
 
-modelFloorAt : String -> List (String, Int) -> Option Int
-modelFloorAt _ [] = None
-modelFloorAt spelling ((other, value) :: rest) =
-  if spelling == other then Some value else modelFloorAt spelling rest
-
 modelReplaceRow : Ident ->
   (Ident, String, Int) ->
   List (Ident, String, Int) ->
@@ -462,7 +457,7 @@ spellingAtMatches : SpellingPop Int ->
   Bool
 spellingAtMatches pop rows floor spelling =
   spCandsOf spelling pop == modelRowsAt spelling rows
-    && omLookup spelling (spFloor pop) == modelFloorAt spelling floor
+    && omLookup spelling (spFloor pop) == lookupAssoc spelling floor
     && collisionMatches pop rows spelling
 
 collisionMatches : SpellingPop Int ->

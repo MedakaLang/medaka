@@ -57,11 +57,11 @@ import types.tc_types.{
   ImplRow(..),
   ModuleCtx,
   ReqWalk(..),
+  MethodEntry(..),
 }
 import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
-  anyListM,
   authCellsIn,
   cohEqMono,
   cohOverlapGo,
@@ -72,7 +72,7 @@ import types.tc_mono.{
   headsUnifier,
   headTyconMono,
   headTySpineNode,
-  isBareTyvarMono,
+  isUnboundTvar,
   matchEqMono,
   matchTyMono,
   matchTyMonos,
@@ -259,7 +259,7 @@ reqWalkEnter (ReqWalk path fuel memo) iface args =
   match path
     [] => ReqOn (ReqWalk [(iface, args, size)] fuel memo)
     (parentIface, parentArgs, parentSize) :: _ =>
-      if anyListM (sameWalkGoal iface args size) path then
+      if anyList (sameWalkGoal iface args size) path then
         ReqCycle parentIface parentArgs iface args
       else if size < parentSize then
         ReqOn (ReqWalk ((iface, args, size) :: path) fuel memo)
@@ -424,10 +424,10 @@ occurrenceParamMonos : ModuleCtx ->
   List (String, Mono) ->
   Option (List Mono)
 occurrenceParamMonos mctx name fullMono omitted = do
-  (_, typarams, mty, _) <- methodEntryHere mctx name
+  entry <- methodEntryHere mctx name
   map
-    (subst => map (paramMonoOf (subst ++ omitted)) typarams)
-    (matchTyMono mty fullMono)
+    (subst => map (paramMonoOf (subst ++ omitted)) entry.meTyparams)
+    (matchTyMono entry.meType fullMono)
 
 -- The argument vector an occurrence of [name] selects its instance on: the interface's
 -- whole vector, or the dispatched type [m] alone where [name] is no one method.  A method
@@ -927,10 +927,7 @@ candsOneIface (r :: rest) =
     None
 
 findMostSpecificEntry : List ImplRow -> List ImplRow -> Option ImplRow
-findMostSpecificEntry [] _ = None
-findMostSpecificEntry (c :: cs) all
-  | entryCoversAllOthers c all = Some c
-  | otherwise = findMostSpecificEntry cs all
+findMostSpecificEntry cands all = find (c => entryCoversAllOthers c all) cands
 
 -- is [cand]'s head pattern more specific than (or structurally equal to) every
 -- entry in [all]?  Equal-head entries are covered trivially; a genuinely more-
@@ -977,7 +974,7 @@ export
 selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
 selectableHead mctx goals = match goalHeadCon goals
   Some hk => Some (Some hk)
-  None if not (allList isBareTyvarMono goals) && allVarsQuantified mctx goals =>
+  None if not (allList isUnboundTvar goals) && allVarsQuantified mctx goals =>
     Some None
   None => None
 
@@ -1350,7 +1347,7 @@ firstMeeting (GoalsMet table) depth iface args =
       && entry.gmOpen == open
       && sameIfaceDecl entry.gmIface iface
       && walkMonosSame entry.gmArgs args
-  let isNew = not (anyListM covers entries)
+  let isNew = not (anyList covers entries)
   if isNew then
     let entry = GoalMet {
       gmIface = iface,

@@ -121,9 +121,8 @@ foldNamedEvidenceSites : (EvId -> EvShape -> String -> a -> a) ->
   List Decl ->
   a ->
   a
-foldNamedEvidenceSites _ [] acc = acc
-foldNamedEvidenceSites visit (d :: rest) acc =
-  foldNamedEvidenceSites visit rest (foldDeclSites visit d acc)
+foldNamedEvidenceSites visit ds acc =
+  fold (seen d => foldDeclSites visit d seen) acc ds
 
 -- Every `Decl` that holds an expression.
 foldDeclSites : VisitSite a -> Decl -> a -> a
@@ -161,9 +160,7 @@ foldClausesSites visit ((FunClause _ e) :: rest) acc =
   foldClausesSites visit rest (foldExprSites visit e acc)
 
 foldExprsSites : VisitSite a -> List Expr -> a -> a
-foldExprsSites _ [] acc = acc
-foldExprsSites visit (e :: rest) acc =
-  foldExprsSites visit rest (foldExprSites visit e acc)
+foldExprsSites visit es acc = fold (seen e => foldExprSites visit e seen) acc es
 
 -- Every constructor is listed, leaves included, so a new `Expr` node makes this
 -- match non-exhaustive rather than silently unwalked.
@@ -254,9 +251,8 @@ foldGuardArmsSites visit ((GuardArm gs body) :: rest) acc =
     (foldExprSites visit body (foldGuardsSites visit gs acc))
 
 foldStmtsSites : VisitSite a -> List DoStmt -> a -> a
-foldStmtsSites _ [] acc = acc
-foldStmtsSites visit (s :: rest) acc =
-  foldStmtsSites visit rest (foldStmtSites visit s acc)
+foldStmtsSites visit stmts acc =
+  fold (seen s => foldStmtSites visit s seen) acc stmts
 
 foldStmtSites : VisitSite a -> DoStmt -> a -> a
 foldStmtSites visit (DoExpr e) acc = foldExprSites visit e acc
@@ -277,6 +273,8 @@ foldFieldsSites visit ((FieldAssign _ e) :: rest) acc =
   foldFieldsSites visit rest (foldExprSites visit e acc)
 
 foldKvsSites : VisitSite a -> List (Expr, Expr) -> a -> a
-foldKvsSites _ [] acc = acc
-foldKvsSites visit ((k, v) :: rest) acc =
-  foldKvsSites visit rest (foldExprSites visit v (foldExprSites visit k acc))
+foldKvsSites visit kvs acc =
+  fold
+    (seen (k, v) => foldExprSites visit v (foldExprSites visit k seen))
+    acc
+    kvs

@@ -99,7 +99,7 @@ import support.util.{
   orElseOpt,
   sortUniqS,
 }
-import list.{elemIndex, head}
+import list.{elemIndex, head, findMap}
 import types.private_mangle.{isReservedCtor, mangledName}
 import types.route_key.{typeTagOf}
 import frontend.exhaust.{oGetCtors}
@@ -403,10 +403,8 @@ firstSlotDisagreement ((a, i, _) :: rest) =
   map ((b, j) => CtorSlotsDiffer a i b j) (slotOtherThan i rest)
 
 slotOtherThan : Int -> List (String, Int, RecordInfo) -> Option (String, Int)
-slotOtherThan _ [] = None
-slotOtherThan i ((b, j, _) :: rest)
-  | j /= i = Some (b, j)
-  | otherwise = slotOtherThan i rest
+slotOtherThan i slots =
+  findMap ((b, j, _) => if j /= i then Some (b, j) else None) slots
 
 -- The first constructor whose declared type for `fname` is not the first
 -- constructor's.  Each constructor's record is registered over its OWN
@@ -650,10 +648,8 @@ fieldOwnerReachable mctx key =
     Some mids => fieldOwnerAnyReachable mctx mids
 
 fieldOwnerAnyReachable : ModuleCtx -> List String -> Bool
-fieldOwnerAnyReachable _mctx [] = False
-fieldOwnerAnyReachable mctx (m :: rest) =
-  omHasKey m mctx.mcCells.fieldOwnerReachRef.value
-    || fieldOwnerAnyReachable mctx rest
+fieldOwnerAnyReachable mctx owners =
+  anyList (m => omHasKey m mctx.mcCells.fieldOwnerReachRef.value) owners
 
 -- Resolve the record (name + info) that owns `fname` for a receiver of type `te`
 -- (normalized).
@@ -758,10 +754,11 @@ receiverTypeIdent te = do
 recordCandForType : Ident ->
   List (Ident, String, RecordInfo) ->
   Option RecordInfo
-recordCandForType _ [] = None
-recordCandForType want ((ci, tyName, ri) :: rest)
-  | recordCandIsType want ci tyName = Some ri
-  | otherwise = recordCandForType want rest
+recordCandForType want cands =
+  findMap
+    ((ci, tyName, ri) =>
+      if recordCandIsType want ci tyName then Some ri else None)
+    cands
 
 -- Is candidate `ci` (stored under its CONSTRUCTOR identity, beside the name of
 -- the TYPE it builds) the declaration the receiver identity `want` names?
