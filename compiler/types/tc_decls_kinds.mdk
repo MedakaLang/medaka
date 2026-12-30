@@ -163,17 +163,8 @@ kindErrorIn kj None ty = spineKindError kj None ty
 spineKindError : KindJudge -> Option Kind -> Ty -> Option KindError
 spineKindError kj want ty = match tyAppSpine ty
   (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
-    match kj.kjScope.ksHeads o n
-      Some params =>
-        headKindError
-          kj
-          True
-          want
-          n
-          (aliasMisapplied kj o n params args)
-          loc
-          params
-          args
+    match headAppAt kj o n loc args
+      Some app => headKindError kj True want app
       None => argKindErrors kj [] args
   (TyVar v, args) =>
     varKindError kj want v (optionOr KType (lookupAssoc v kj.kjVars)) args
@@ -181,69 +172,77 @@ spineKindError kj want ty = match tyAppSpine ty
   (hd, args) =>
     orElseWith (formKindError kj None hd) (_ => argKindErrors kj [] args)
 
--- Whether the head [o]/[n] is an alias applied at other than its arity, the
--- one case where being an alias changes the judgement.
-aliasMisapplied : KindJudge ->
+-- A type constructor written with arguments, and the kinds of its parameters.
+data HeadApp = HeadApp {
+  haOrigin : TyConOrigin,
+  haName : String,
+  haLoc : Option Loc,
+  haParams : List Kind,
+  haArgs : List Ty,
+}
+
+-- The head [o]/[n], written at [loc] with [args]; nothing for one whose kinds are not
+-- known here.
+headAppAt : KindJudge ->
   TyConOrigin ->
   String ->
-  List Kind ->
-  List Ty ->
-  Bool
-aliasMisapplied kj o n params args =
-  listLen args /= listLen params && kj.kjScope.ksAlias o n
-
--- A head applied to [args]: too many arguments, an argument of the wrong
--- kind, or what is left unapplied disagreeing with [want].  An alias at the
--- wrong arity ([misapplied]) is `T-ALIAS-ARITY`'s, so only its arguments are
--- judged.  [counts] says whether a head left wanting arguments may be told to
--- supply them, which only a head's own parameter kinds justify.
-headKindError : KindJudge ->
-  Bool ->
-  Option Kind ->
-  String ->
-  Bool ->
   Option Loc ->
-  List Kind ->
   List Ty ->
-  Option KindError
-headKindError kj counts want n misapplied loc params args
-  | not misapplied && listLen args > listLen params =
-    appKindError kj counts want n misapplied loc params args
-  | otherwise = orElseWith (argKindErrors kj params args) (_ =>
-    appKindError kj counts want n misapplied loc params args)
+  Option HeadApp
+headAppAt kj o n loc args =
+  map
+    (params => HeadApp {
+      haOrigin = o,
+      haName = n,
+      haLoc = loc,
+      haParams = params,
+      haArgs = args,
+    })
+    (kj.kjScope.ksHeads o n)
+
+-- Whether [app] is an alias applied at other than its arity, the one case where being
+-- an alias changes the judgement.
+aliasMisapplied : KindJudge -> HeadApp -> Bool
+aliasMisapplied kj app =
+  listLen app.haArgs /= listLen app.haParams
+    && kj.kjScope.ksAlias app.haOrigin app.haName
+
+-- The first error of [app]: too many arguments, an argument of the wrong kind, or what
+-- is left unapplied disagreeing with [want].  An alias at the wrong arity is
+-- `T-ALIAS-ARITY`'s, so its arguments are judged before it.  [counts] says whether a
+-- head left wanting arguments may be told to supply them, which only a head's own
+-- parameter kinds justify.
+headKindError : KindJudge -> Bool -> Option Kind -> HeadApp -> Option KindError
+headKindError kj counts want app
+  | listLen app.haArgs > listLen app.haParams && not (aliasMisapplied kj app) =
+    appKindError kj counts want app
+  | otherwise = orElseWith (argKindErrors kj app.haParams app.haArgs) (_ =>
+    appKindError kj counts want app)
 
 -- The error of a head's own application, its arguments aside (`headKindError`).
-appKindError : KindJudge ->
-  Bool ->
-  Option Kind ->
-  String ->
-  Bool ->
-  Option Loc ->
-  List Kind ->
-  List Ty ->
-  Option KindError
-appKindError kj counts want n misapplied loc params args
-  | misapplied =
+appKindError : KindJudge -> Bool -> Option Kind -> HeadApp -> Option KindError
+appKindError kj counts want app
+  | aliasMisapplied kj app =
     Some
-      (KindError
-        TAliasArity
-        loc
-        (aliasArityMsg n (listLen params) (listLen args)))
-  | listLen args > listLen params =
+      (KindError TAliasArity app.haLoc (aliasArityMsg app.haName wanted given))
+  | given > wanted =
     Some
       (KindError
         TWrittenKindMismatch
-        loc
-        (writtenKindArityMsg n (listLen params) (listLen args) kj.kjNames))
+        app.haLoc
+        (writtenKindArityMsg app.haName wanted given kj.kjNames))
   | otherwise =
     kindAgainst
       kj
       counts
-      loc
-      (_ => ppConName n)
-      (listLen args)
-      (kindOfParams (drop (listLen args) params))
+      app.haLoc
+      (_ => ppConName app.haName)
+      given
+      (kindOfParams (drop given app.haParams))
       want
+  where
+    wanted = listLen app.haParams
+    given = listLen app.haArgs
 
 -- A variable applied to [args], judged as a head of kind [k] is.  Its
 -- arguments' kinds come from its own inferred kind, so a head among them is
@@ -285,17 +284,8 @@ varArgKindErrors _ (KRow :: _) (a :: _)
 varArgKindErrors kj (k :: ks) (a :: as2) =
   let here = match tyAppSpine a
     (TyCon { tyConName = n, tyConOrigin = o, tyConLoc = loc }, args) =>
-      match kj.kjScope.ksHeads o n
-        Some params =>
-          headKindError
-            kj
-            False
-            (Some k)
-            n
-            (aliasMisapplied kj o n params args)
-            loc
-            params
-            args
+      match headAppAt kj o n loc args
+        Some app => headKindError kj False (Some k) app
         None => kindErrorIn kj (Some k) a
     _ => kindErrorIn kj (Some k) a
   orElseWith here (_ => varArgKindErrors kj ks as2)
@@ -568,15 +558,13 @@ recoverIn mctx kj want n ty
   | not (judgedAt want) = (ty, n)
   | otherwise = match tyAppSpine ty
     (hd@(TyCon { tyConName = c, tyConOrigin = o, tyConLoc = loc }), args) =>
-      match kj.kjScope.ksHeads o c
-        Some params =>
-          let misapplied = aliasMisapplied kj o c params args
-          if isSome (appKindError kj True want c misapplied loc params args)
-            || kj.kjScope.ksAlias o c
-              && rejectedAlias mctx kj o c params args then
+      match headAppAt kj o c loc args
+        Some app =>
+          if isSome (appKindError kj True want app)
+            || rejectedAlias mctx kj app then
             (TyVar (recoveredName n), n + 1)
           else
-            recoverArgs mctx kj hd (map Some params) n args
+            recoverArgs mctx kj hd (map Some app.haParams) n args
         None => recoverArgs mctx kj hd [] n args
     (hd@(TyVar v), args) =>
       let k = optionOr KType (lookupAssoc v kj.kjVars)
@@ -634,25 +622,19 @@ recoverAll mctx kj n0 xs0 = go n0 xs0
       let (rest2, n3) = go n2 rest
       (t2 :: rest2, n3)
 
--- Whether the alias [o]/[n], applied at its arity, has a right-hand side the
--- check of its declaration rejects.
-rejectedAlias : ModuleCtx ->
-  KindJudge ->
-  TyConOrigin ->
-  String ->
-  List Kind ->
-  List Ty ->
-  Bool
-rejectedAlias mctx kj o n params args =
-  listLen params == listLen args
-    && (match aliasRow mctx.mcCells.aliasTableRef.value (tyTabKey o n)
+-- Whether [app] is an alias applied at its arity whose right-hand side the check of its
+-- declaration rejects.
+rejectedAlias : ModuleCtx -> KindJudge -> HeadApp -> Bool
+rejectedAlias mctx kj app =
+  kj.kjScope.ksAlias app.haOrigin app.haName
+    && listLen app.haParams == listLen app.haArgs
+    && (match (aliasRow
+      mctx.mcCells.aliasTableRef.value
+      (tyTabKey app.haOrigin app.haName))
       Some (ps, rhs) =>
         let items = [(Some KType, rhs)]
-        isSome
-          (kindErrorIn
-            (kindJudgeOf kj.kjScope (zipL ps params) items)
-            (Some KType)
-            rhs)
+        let judge = kindJudgeOf kj.kjScope (zipL ps app.haParams) items
+        isSome (kindErrorIn judge (Some KType) rhs)
       None => False)
 
 -- The kinds a head of [o]/[n] gives its parameters [ps], as registered.
