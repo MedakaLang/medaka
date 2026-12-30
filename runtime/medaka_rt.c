@@ -5599,8 +5599,55 @@ int mdk_performed_on(void) {
 /* Every host operation a program performs, counted before it acts. */
 static long long mdk_host_operations;
 
+/* The stall report.  MEDAKA_ASYNC_STALL_MS=N, N a positive integer, has
+ * `mdk_io_watch` report a gap of more than N ms between two of its calls while
+ * tasks wait on descriptors; anything else leaves it off.  A program none of
+ * whose tasks waits on a descriptor never calls `ioWatch`, so nothing is
+ * reported for it.  -1: the variable is unread; 0: off. */
+static long long mdk_stall_limit_ms = -1;
+
+/* Of this thread, since `mdk_io_watch` last returned: the extern performed last
+ * and when, and the extern that began the longest stretch and how long it was.
+ * The names are the string literals `mdk_performed_extern` is given. */
+static _Thread_local const char *mdk_stall_last_name, *mdk_stall_longest_name;
+static _Thread_local long long mdk_stall_last_ns, mdk_stall_longest_ns;
+
+static long long mdk_stall_now_ns(void) {
+  struct timespec t = {0, 0};
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (long long)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+static long long mdk_stall_limit(void) {
+  long long limit = __atomic_load_n(&mdk_stall_limit_ms, __ATOMIC_RELAXED);
+  if (limit >= 0) return limit;
+  const char *text = getenv("MEDAKA_ASYNC_STALL_MS");
+  limit = 0;
+  for (const char *c = text ? text : ""; *c; c++) {
+    if (*c < '0' || *c > '9') { limit = 0; break; }
+    /* Capped where the limit in nanoseconds still fits. */
+    if (limit < 100000000000) limit = 10 * limit + (*c - '0');
+  }
+  __atomic_store_n(&mdk_stall_limit_ms, limit, __ATOMIC_RELAXED);
+  return limit;
+}
+
+/* Ends the stretch of the extern performed last and begins one for `name`. */
+static void mdk_stall_note(const char *name) {
+  if (!mdk_stall_limit()) return;
+  long long now = mdk_stall_now_ns();
+  if (mdk_stall_last_name && now - mdk_stall_last_ns >= mdk_stall_longest_ns) {
+    mdk_stall_longest_name = mdk_stall_last_name;
+    mdk_stall_longest_ns = now - mdk_stall_last_ns;
+  }
+  mdk_stall_last_name = name;
+  mdk_stall_last_ns = now;
+}
+
 void mdk_performed_extern(const char *name, int count, ...) {
   __atomic_add_fetch(&mdk_host_operations, 1, __ATOMIC_RELAXED);
+  if (__builtin_expect(__atomic_load_n(&mdk_stall_limit_ms, __ATOMIC_RELAXED) != 0, 0))
+    mdk_stall_note(name);
   if (!mdk_performed_on()) return;
   static const char hex[] = "0123456789abcdef";
   size_t name_length = strlen(name);
@@ -12291,6 +12338,7 @@ enum { MDK_WAIT_GONE = -2 };
 typedef struct mdk_wait {
   long long slot;
   short events;
+  unsigned char held;        /* kept by the last `ioWatch`, for the stall report */
   int fd;                    /* of a wait on no socket; -1 is never ready, and
                                 MDK_WAIT_GONE is ready both ways */
   struct mdk_watched *on;    /* the socket, or NULL */
@@ -12322,6 +12370,8 @@ typedef struct mdk_watch_set {
   long long slot_count;
   long long *ready;
   long long ready_count, ready_room;
+  long long held_since_ns;   /* when `ioWatch` last returned with waits left,
+                                for the stall report; else 0 */
 } mdk_watch_set;
 
 static mdk_watch_set **mdk_watch_sets;
@@ -12459,6 +12509,7 @@ static int mdk_watch_add(mdk_watch_set *set, long long slot, long long fd, long 
   if (wait) set->spare = wait->next;
   else if (!(wait = (mdk_wait *)malloc(sizeof *wait))) return 0;
   wait->slot = slot;
+  wait->held = 0;
   wait->events = (short)(((interest & 1) ? POLLIN : 0) | ((interest & 2) ? POLLOUT : 0));
   wait->fd = s || fd < 0 ? -1 : fd > INT_MAX ? MDK_WAIT_GONE : (int)fd;
   wait->on = s ? mdk_watch_socket(set, s) : NULL;
@@ -12625,6 +12676,44 @@ static mdk_watch_set *mdk_watch_set_of(long long number) {
   return number > 0 && number <= mdk_watch_set_room ? mdk_watch_sets[number - 1] : NULL;
 }
 
+/* At the entry of `ioWatch`, after its changes: reports the gap since it last
+ * returned, when a wait it kept then is still here.  A wait the changes ended
+ * does not count: the scheduler stops calling once no task waits, and keeps the
+ * end of the last wait for its next call, however late that is. */
+static void mdk_stall_report(mdk_watch_set *set, long long entered) {
+  long long since = set->held_since_ns, gap = entered - since;
+  set->held_since_ns = 0;
+  if (!since || gap <= mdk_stall_limit() * 1000000) return;
+  int kept = 0;
+  for (long long slot = 0; !kept && slot < set->slot_count; slot++)
+    for (const mdk_wait *wait = set->slots[slot]; !kept && wait; wait = wait->next_of_slot)
+      kept = wait->held;
+  if (!kept) return;
+  char line[256];
+  int n = mdk_stall_longest_name
+    ? snprintf(line, sizeof line,
+               "medaka: async stall: %lld ms between two waits of the scheduler; "
+               "the longest stretch, %lld ms, began at the extern `%s`\n",
+               gap / 1000000, mdk_stall_longest_ns / 1000000, mdk_stall_longest_name)
+    : snprintf(line, sizeof line,
+               "medaka: async stall: %lld ms between two waits of the scheduler; "
+               "no extern was performed in between\n",
+               gap / 1000000);
+  if (n > 0 && write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1) < 0)
+    return;
+}
+
+/* Before `ioWatch` returns: marks the waits it keeps and begins a new gap. */
+static void mdk_stall_returning(mdk_watch_set *set) {
+  int kept = 0;
+  for (long long slot = 0; slot < set->slot_count; slot++)
+    for (mdk_wait *wait = set->slots[slot]; wait; wait = wait->next_of_slot)
+      kept = wait->held = 1;
+  mdk_stall_last_name = mdk_stall_longest_name = NULL;
+  mdk_stall_longest_ns = 0;
+  set->held_since_ns = kept ? mdk_stall_now_ns() : 0;
+}
+
 /* ioWatch : Int -> Array Int -> Int -> Result String (Array Int)
  * One wait on the descriptors of a set, 0 for a new one.  `changes` holds three
  * words for each change, in order: a slot, a descriptor and an interest (bit 1 =
@@ -12635,6 +12724,9 @@ static mdk_watch_set *mdk_watch_set_of(long long number) {
  */
 long long mdk_io_watch(long long set_tagged, long long changes_arr, long long timeout_tagged) {
   mdk_performed_extern("ioWatch", 0);
+  /* The note just made read the variable, so this is 0 when the report is off. */
+  int stall = __atomic_load_n(&mdk_stall_limit_ms, __ATOMIC_RELAXED) != 0;
+  long long entered = stall ? mdk_stall_now_ns() : 0;
   mdk_stdout_sync();
   const long long *changes = (const long long *)changes_arr;
   long long number = set_tagged >> 1, words = changes[0], limit = timeout_tagged >> 1;
@@ -12654,6 +12746,7 @@ long long mdk_io_watch(long long set_tagged, long long changes_arr, long long ti
   ok = ok && mdk_watch_settle_changed(set);
   pthread_mutex_unlock(&mdk_sockets.lock);
   if (!ok) return mdk_err_errno(ENOMEM);
+  if (stall) mdk_stall_report(set, entered);
   if (set->ready_count) timeout = 0;
   int err = mdk_watch_ask(set, timeout);
   if (err) return mdk_err_errno(err);
@@ -12661,6 +12754,7 @@ long long mdk_io_watch(long long set_tagged, long long changes_arr, long long ti
   cell[0] = set->ready_count + 1;
   cell[1] = number << 1 | 1;
   for (long long i = 0; i < set->ready_count; i++) cell[i + 2] = set->ready[i] << 1 | 1;
+  if (stall) mdk_stall_returning(set);
   return mdk_ok((long long)cell);
 }
 

@@ -312,6 +312,28 @@ end
 A child process inherits the variable and appends to the same file. The gate
 that reads the log is `compiler/tools/containment_gate_test.mdk`.
 
+## The async stall report
+
+The async scheduler runs on one thread, so a task that makes a blocking call (a
+file read, `runCommand`, a blocking sleep) holds up every other task.
+`MEDAKA_ASYNC_STALL_MS=N`, with `N` a positive integer, makes the runtime write
+a line to standard error when more than `N` milliseconds pass between two waits
+of the scheduler while a task is kept waiting on a descriptor (a socket, a
+pipe):
+
+```
+medaka: async stall: <T> ms between two waits of the scheduler; the longest stretch, <S> ms, began at the extern `<name>`
+```
+
+`<S>` runs from one extern call to the next, so it includes any computation
+after `<name>` returns. A gap in which no extern was called ends `of the
+scheduler; no extern was performed in between`. Unset, empty, `0` or anything
+else leaves the report off, which is the default.
+
+The limit: a program none of whose tasks waits on a descriptor never calls
+`ioWatch`, so nothing is reported for it. A wait that ends during the gap for a
+reason of its own (its deadline passed, say) does not count as kept waiting.
+
 ## Projects and `medaka.toml`
 
 `medaka new myproj` creates `myproj/` containing `medaka.toml`, `main.mdk`,

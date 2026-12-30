@@ -1,0 +1,27 @@
+-- One task is parked in an accept while another makes a blocking call of 100 ms,
+-- which holds up the scheduler.  MEDAKA_ASYNC_STALL_MS reports it; without the
+-- variable the program only prints its line.  The 5 ms sleep parks the second
+-- task until the scheduler has waited on the accept once.
+import async.{Async, liftIO, spawnTask, await, sleep, yield}
+import net_async as A
+import net.{connect, listen, listenPort}
+import time.duration.{millis}
+
+main : Async <Clock, Net, Stdout> Unit
+main = defer
+  lr <- liftIO (u => listen "127.0.0.1" 0)
+  match lr
+    Err _ => liftIO (u => putStrLn "listen failed")
+    Ok lis => defer
+      pr <- liftIO (u => listenPort lis)
+      match pr
+        Err _ => liftIO (u => putStrLn "port failed")
+        Ok port => defer
+          server <- spawnTask (A.accept lis)
+          _ <- sleep (millis 5)
+          _ <- liftIO (u => sleepMs 100)
+          _ <- yield
+          _ <- liftIO (u => connect "127.0.0.1" port)
+          accepted <- await server
+          _ <- A.closeListener lis
+          liftIO (u => putStrLn "accepted: \{debug (isOk accepted)}")
