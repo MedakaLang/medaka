@@ -2896,24 +2896,29 @@ data Walked = Walked {
   wkLoaded : List (String, String, List Decl),
 }
 
+-- What every step of one walk reads: how a module's text is parsed, what stands for a file
+-- on disk, how ids are minted, the package graph, and the load's roots.
+data ModuleWalk = ModuleWalk {
+  parseFn : ModuleParser,
+  read : String -> <FileRead> Option String,
+  scope : MintScope,
+  graph : PackageGraph,
+  roots : List String,
+}
+
 -- Visit one import edge of [importer].  The import was resolved, and is judged
 -- here, before the walk asks whether its target is already loaded: an import
 -- that does not resolve fails even when another module of the same id is.
-visitModF : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModF : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   ImportEdge ->
   <IO> Result LoadError Walked
-visitModF parseFn read scope graph roots stack walked importer edge =
-  match testImportViolation scope.real importer edge
+visitModF walk stack walked importer edge =
+  match testImportViolation walk.scope.real importer edge
     Some e => Err e
-    None =>
-      visitModChecked parseFn read scope graph roots stack walked importer edge
+    None => visitModChecked walk stack walked importer edge
 
 -- What the wording of an import fault reads from the disk: the modules of the
 -- package it names, or the packages involved when the importer does not declare
@@ -2938,16 +2943,12 @@ importNotes stdlib graph importer root (OtherPackage _ boundary) =
   let cBoundary = canonicalOrSelf boundary
   let name = packageNameIn boundary
   let isStdlib = map canonicalOrSelf stdlib == Some cBoundary
+  let reach = ForeignReach { stdlib, graph, root, dir, boundary, name }
   { importerNotes dir |
     inPath = Some (relativeBetween (canonicalOrSelf dir) cBoundary),
     inOwner = if isStdlib then None else Some name,
-    inRename =
-      if isStdlib then None else renameStep stdlib graph root dir boundary name,
-    inRemedy =
-      if isStdlib then
-        NoRemedy
-      else
-        otherRemedy stdlib graph root dir boundary name,
+    inRename = if isStdlib then None else renameStep reach,
+    inRemedy = if isStdlib then NoRemedy else otherRemedy reach,
   }
 importNotes _ _ _ root NotFound = { noImportNotes |
   inImporter = Some (packageNameIn root),
@@ -2981,25 +2982,30 @@ importingPackageDir graph importer root =
     else
       found
 
--- What the reader does about a file of the package [name], rooted at
--- [boundary], that the module of the package at [dir] (found under [root])
--- imports.  The first of: the file is [dir]'s own; [dir] declares the package;
+-- An import that reaches a file of another package: the load's stdlib root and graph, the
+-- package at [dir] whose module imports, found under [root], and the package [name] at
+-- [boundary] whose file it is.
+export data ForeignReach = ForeignReach {
+  stdlib : Option String,
+  graph : PackageGraph,
+  root : String,
+  dir : String,
+  boundary : String,
+  name : String,
+}
+
+-- What the reader does about an import that reaches another package's file.  The first of: the file is [dir]'s own; [dir] declares the package;
 -- [dir] is a fetched copy; the package lies in a fetched copy; [dir]'s line is
 -- replaced by the root manifest's; the name is [dir]'s own; the name is no key.
-otherRemedy : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> OtherRemedy
-otherRemedy stdlib graph root dir boundary name =
+otherRemedy : ForeignReach -> <IO> OtherRemedy
+otherRemedy reach =
+  let ForeignReach { graph, root, dir, boundary, name, ... } = reach
   let cBoundary = canonicalOrSelf boundary
   let cDir = canonicalOrSelf dir
   let declared = declaredNamesOf (contextOf graph root)
   let declaredAs = find (kd => canonicalOrSelf (snd kd) == cBoundary) declared
   let cache = map canonicalOrSelf (packageCacheRoot ())
-  let notKey = notKeyReason stdlib graph root dir boundary name
+  let notKey = notKeyReason reach
   if cDir == cBoundary then
     OwnPackage
   else match declaredAs
@@ -3018,17 +3024,10 @@ otherRemedy stdlib graph root dir boundary name =
             None => AddLine
             Some _ => RenamePackage
 
--- Why [name] is no key for the package at [boundary] in the manifest of the
--- package at [dir], whose imports the load of the root [root] reads: the
--- manifest declares it already, or does not accept it (`keyAccepted`).
-notKeyReason : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> Option String
-notKeyReason stdlib graph root dir boundary name =
+-- Why the name of the package reached is no key for it in the importing package's manifest:
+-- the manifest declares it already, or does not accept it (`keyAccepted`).
+notKeyReason : ForeignReach -> <IO> Option String
+notKeyReason (ForeignReach { stdlib, graph, root, dir, boundary, name }) =
   let taken = map fst (declaredNamesOf (contextOf graph root))
   whyNotKey
     stdlib
@@ -3038,20 +3037,15 @@ notKeyReason stdlib graph root dir boundary name =
     name
     taken
 
--- The step that renames the package [name] at [boundary], when [name] is no
--- key the manifest at [dir] takes.  The package is renamed in its own manifest.
-renameStep : Option String ->
-  PackageGraph ->
-  String ->
-  String ->
-  String ->
-  String ->
-  <IO> Option String
-renameStep stdlib graph root dir boundary name =
+-- The step that renames the package reached, in its own manifest, when its name is no key
+-- the importing package's manifest takes.
+renameStep : ForeignReach -> <IO> Option String
+renameStep reach =
+  let ForeignReach { boundary, name, ... } = reach
   map
     (why =>
       "`\{name}` cannot be the key of that line: \{why}. Rename the package `\{name}` in \{boundary}/medaka.toml, then declare it under its new name.")
-    (notKeyReason stdlib graph root dir boundary name)
+    (notKeyReason reach)
 
 -- Whether the canonical directory [c] lies in the package cache [cache].
 inFetchedCache : Option String -> String -> Bool
@@ -3385,20 +3379,17 @@ overrideNote (replaced, chosen) = OverrideNote {
 -- `visitModF` after the test-import check, which runs on every import edge,
 -- including edges to an already-visited module.  The module's own imports
 -- resolve from the context of the package that owns the edge's context root.
-visitModChecked : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModChecked : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   ImportEdge ->
   <IO> Result LoadError Walked
-visitModChecked _ _ _ graph roots _ _ importer (EdgeMissing written root target) =
-  Err (missingImport graph roots importer written root target)
-visitModChecked _ _ _ _ _ _ walked _ EdgeToPrelude = Ok walked
-visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+visitModChecked walk _ _ importer (EdgeMissing written root target) =
+  Err (missingImport walk.graph walk.roots importer written root target)
+visitModChecked _ _ walked _ EdgeToPrelude = Ok walked
+visitModChecked walk stack walked importer (EdgeTo { written, id, file, contextRoot, homeRoot }) =
+  let ModuleWalk { scope, graph, roots, ... } = walk
   let key = moduleKey id
   if omHasKey key walked.wkSeen then
     Ok walked
@@ -3412,7 +3403,7 @@ visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { w
         importer
         (importSiteOf importer written))
   else do
-    prog <- readModuleAt parseFn read file
+    prog <- readModuleAt walk.parseFn walk.read file
     let _ = noteLoadedHome key file homeRoot
     let _ = noteLoadedName key (projectName scope id)
     let ctx = contextOf graph contextRoot
@@ -3423,16 +3414,7 @@ visitModChecked parseFn read scope graph roots stack walked importer (EdgeTo { w
         wkSeen = omInsert key () under.wkSeen,
         wkLoaded = (key, file, prog2) :: under.wkLoaded,
       })
-      (visitModsF
-        parseFn
-        read
-        scope
-        graph
-        roots
-        (id :: stack)
-        walked
-        file
-        edges)
+      (visitModsF walk (id :: stack) walked file edges)
 
 -- The fault of the import [written] of [importer] that resolved to [target]
 -- from the context of [root] rather than to a file.  An import from a module
@@ -3508,23 +3490,18 @@ notImportableMessage m file =
   let name = find (Str.contains ".") (splitOnChar "/" (stripMdk file))
   "unknown module `\{m}`: `\{file}` cannot be imported because `\{optionOr m name}` is not an identifier; move it to `\{joinSlash (splitDot m)}.mdk`"
 
-visitModsF : ModuleParser ->
-  (String -> <FileRead> Option String) ->
-  MintScope ->
-  PackageGraph ->
-  List String ->
+visitModsF : ModuleWalk ->
   List ModuleId ->
   Walked ->
   String ->
   List ImportEdge ->
   <IO> Result LoadError Walked
-visitModsF parseFn read scope graph roots stack walked0 importer xs0 = go walked0 xs0
+visitModsF walk stack walked0 importer xs0 = go walked0 xs0
   where
     go walked [] = Ok walked
-    go walked (e :: es) =
-      match visitModF parseFn read scope graph roots stack walked importer e
-        Err err => Err err
-        Ok walked2 => go walked2 es
+    go walked (e :: es) = match visitModF walk stack walked importer e
+      Err err => Err err
+      Ok walked2 => go walked2 es
 
 -- The walk from the entry file over [roots]: the load's package graph first,
 -- whose faults fail the load, then the entry's own edge.  The entry is the
@@ -3607,11 +3584,7 @@ walkGraph parseFn read roots entry graph =
   map
     (walked => (reverseL walked.wkLoaded, overrideNotesOf graph))
     (visitModF
-      parseFn
-      read
-      scope
-      graph
-      roots
+      ModuleWalk { parseFn, read, scope, graph, roots }
       []
       Walked { wkSeen = omEmpty, wkLoaded = [] }
       ""
@@ -3821,17 +3794,6 @@ finishCachedLoad parseCacheRef (Ok (acc, notes)) =
 finishCachedLoad _ (Err e) = Err e
 
 export
-loadProgramFilesLocatedCached : Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> Result String (List (String, String, List Decl))
-loadProgramFilesLocatedCached parseCacheRef read entry roots =
-  mapErr
-    loadErrorMessage
-    (loadProgramFilesLocatedCachedE parseCacheRef read entry roots)
-
-export
 loadProgramFilesLocatedCachedE : Ref (OrdMap (List Decl)) ->
   (String -> <FileRead> Option String) ->
   String ->
@@ -3865,43 +3827,8 @@ loadProgramFilesLocatedCachedNotesE parser parseCacheRef read entry roots =
       entry
       roots)
 
-export
-loadProgramFilesLocatedCachedSourcesE : Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
-loadProgramFilesLocatedCachedSourcesE parseCacheRef read entry roots =
-  let (result, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
-      (_ src => parseLocatedResult src)
-      parseCacheRef
-      read
-      entry
-      roots
-  (withoutNotes result, sources)
-
--- `loadProgramFilesLocatedCachedSourcesE` also handing back the requirements
--- the root manifest replaced.
-export
-loadProgramFilesLocatedCachedSourcesNotesE : ModuleParser ->
-  Ref (OrdMap (List Decl)) ->
-  (String -> <FileRead> Option String) ->
-  String ->
-  List String ->
-  <IO> (Result LoadError (List (String, String, List Decl), List OverrideNote), OrdMap String)
-loadProgramFilesLocatedCachedSourcesNotesE parser parseCacheRef read entry roots =
-  let load =
-    loadProgramFilesLocatedCachedSourcesJudgedE
-      parser
-      parseCacheRef
-      read
-      entry
-      roots
-  (load.jlResult, load.jlSources)
-
--- `loadProgramFilesLocatedCachedSourcesNotesE` also handing back the judgement
--- of the load's package graph, whatever the module walk then did.
+-- `loadProgramFilesLocatedCachedNotesE` also handing back the sources it read and the
+-- judgement of the load's package graph, whatever the module walk then did.
 export
 loadProgramFilesLocatedCachedSourcesJudgedE : ModuleParser ->
   Ref (OrdMap (List Decl)) ->

@@ -112,7 +112,7 @@ import frontend.parser.{
 }
 import driver.loader.{
   siblingPairsOf,
-  loadProgramFilesLocatedCached,
+  loadProgramFilesLocatedCachedE,
   canonicalPathId,
 }
 import frontend.import_qualifier.{qualifierAliases}
@@ -2765,7 +2765,7 @@ buildRefIndex : (String -> Option String) ->
   <IO> RefIndex
 buildRefIndex read entry roots runtimeSrc coreSrc =
   let parseCache = Ref omEmpty
-  match loadProgramFilesLocatedCached parseCache read entry roots
+  match loadProgramFilesLocatedCachedE parseCache read entry roots
     Err _ => emptyIndex ()
     Ok mods =>
       let ctx = newCtx (siblingPairsOf roots mods)
@@ -2790,7 +2790,7 @@ noOverride _ = None
 
 -- ── WHOLE-PROJECT index build (#254 Stage 1.1) ───────────────────────────────
 --
--- `buildRefIndex` above is ENTRY-ROOTED: `loadProgramFilesLocatedCached` walks
+-- `buildRefIndex` above is ENTRY-ROOTED: `loadProgramFilesLocatedCachedE` walks
 -- only the clicked file's OWN imports (downward), so a references query on a
 -- leaf module's definition misses every use in a file that IMPORTS it (a
 -- reverse-dependent is never on the entry's own import closure). This section

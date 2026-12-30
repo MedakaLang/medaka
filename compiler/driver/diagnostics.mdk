@@ -8,50 +8,36 @@ import driver.diag_text.{ppSeverity, ppDiag, ppDiagBuckets, ppDiagsOrBare}
 import driver.pass_cache.{
   resolveSlot, foldSlot, retainPassEntries, servedPass, foldGraphPart
 }
-import array.{sliceClamped}
 import support.diag_codes.{DiagCode(..)}
 import driver.parse_diag_adapter.{parseDiagnosticToDiag}
 import driver.errors_beside.{errorsBeside}
 import driver.parse_failures.{parseFailureDiags}
 import driver.main_autoprint.{executedMainInputs, valueMainCandidate}
-import support.source_index.{
-  SourceIndex, indexSource, sourcePositionToOffset, offsetToUtf16Position
-}
 import types.capability_manifest.{EntryKey(..)}
 import types.serve_policy.{ServedLibraries(..), noServedLibraries}
 import frontend.ast.{
-  Decl(..), Expr(..), Lit(..), Loc(..), Pat, useMemberLocal, SiblingPair(..),
-  bareDecl
+  Decl(..), Expr(..), Lit(..), Loc(..), Pat, SiblingPair(..), bareDecl
 }
 import frontend.parser.{
-  parse, parseLocated, parseLocatedResult, parseResult, ParseError,
-  parseErrorDiagnostic
+  parse, parseLocated, parseLocatedResult, ParseError, parseErrorDiagnostic
 }
 import frontend.desugar_cache.{desugaredPrelude, preludeGeneration}
 import frontend.desugar.{desugarStamped, checkDerives}
-import frontend.resolve_repeats.{foldRepeats}
 import frontend.resolve.{
   ResError(..), ResolvedModule, ResolvedProgram, TrustClass(..), TrustClasses,
   assembleResolved, moduleClass, moduleTrusted, noClasses, ownClasses,
-  ppResError, resErrorLoc, resErrorCode, resErrorDidYouMean, resErrorAroundName,
-  otherPlaces, repeatsOf, resErrorHelp, resErrorText, resErrorIsPrivateName,
   resolvedModuleErrors, resolveFile, resolveGraph,
   resolveGraphWithCheckedLibraries, resolveGraphModule, resolvedCore,
   resolvedErrorsByFile, resolvedErrors, resolvedErrorsByModule, resolvedExports,
   resolvedExportTable, resolvedModules, resolvedPreludeKey, resolvedRuntime,
   restrictResolved, ResolveWalk(..), keyedWalk, fileDriveName,
-  importedCtorDeclsStep, importerSubject, spellImports, withStdlibExports,
-  hintableUnboundNames, exportedValueNames, exportedTypeNames
+  importedCtorDeclsStep, importerSubject
 }
-import frontend.import_qualifier.{moduleQualifier}
 import frontend.visibility.{useModId, ModuleExports, coreExports, useModuleIds}
-import list.{last, partition}
-import support.char.{isIdentChar, containsAnyWord, containsWord, wordSetOf}
-import support.display_text.{displaySource, displayText}
-import string.{split}
+import list.{last}
 import support.ordmap.{
   omFromNames, OrdMap, omEmpty, omInsert, omHasKey, omLookup, omFromPairs,
-  omKeys, omSize, omRestrict, restrictedPairs
+  omKeys, omSize, restrictedPairs
 }
 import frontend.exhaust.{
   checkGuardExhaustivenessWith, exhaustToLinesWith, topFunDefClauses
@@ -73,35 +59,25 @@ import types.typecheck.{
   dropModSchemes, entrySplit, ModDiags, tcMsg
 }
 import types.tc_types.{
-  DriveInputs(..), DriveOutputs(..), StepKeys(..), TraceSink, emptyDriveOutputs
+  DriveInputs(..), DriveOutputs(..), StepKeys(..), emptyDriveOutputs
 }
 import types.target_profile.{TargetProfile, selectedProfile}
 import types.chain_key.{interfaceRows, moduleRows}
 import types.module_interface.{retainModuleInterfaces, moduleSourceKey}
 import driver.loader.{
   sourceNotUtf8Message, GraphJudged, JudgedLoad(..), LoadError(..), LoadedDecls,
-  ModuleParser, OverrideNote(..), loadErrorSite, moduleNameOf, readsStdlib,
-  loadErrorMessage, loadProgramFilesLocatedCachedNotesE,
-  loadProgramFilesLocatedCachedSourcesJudgedE, loadedSourceOf, stdinEntry,
-  textEntry, parseCachedLocated, loadProgramFilesUsing, dropPathTriple,
-  projectTrust, stdlibOwnership, targetSearchRoots, nestedImportNote,
-  availableModulesText, availableModulesHint, entryDirectory, importWritten,
-  missingModuleHelp, availableModuleIds, moduleFileOf, modIdToPath,
-  findProjectRootOrSelf, siblingPairFor
+  ModuleParser, OverrideNote(..), loadErrorSite, loadErrorMessage,
+  loadProgramFilesLocatedCachedNotesE,
+  loadProgramFilesLocatedCachedSourcesJudgedE, loadedSourceOf,
+  parseCachedLocated, dropPathTriple, projectTrust, stdlibOwnership,
+  nestedImportNote, availableModulesHint, entryDirectory, importWritten,
+  missingModuleHelp, modIdToPath, findProjectRootOrSelf
 }
-import support.path.{dirOf, canonicalOrSelf}
 export import driver.loader.{siblingPairsOf}
 import support.util.{
-  joinNl, splitNl, listLen, lookupAssoc, startsWith, anyList, allList,
-  filterList, contains, joinDot, lenKey, reverseL
-}
-import support.timer.{takePerfSink, peekPerfSink}
-import backend.wasm_symbols.{
-  SymbolDefect, defectCode, defectMessage, defectOrigin
+  joinNl, listLen, lookupAssoc, anyList, allList, filterList, reverseL
 }
 import backend.llvm_symbols as LlvmSymbols
-import support.symbol_origin.{SymbolOrigin, originPosition}
-import json.{jObject, render}
 export import driver.diagnostic_value.{
   Severity(..), Fix(..), Diag(..), Places(..), DiagId(..), mkDiag, diagIdText,
   anyErrorIn, diagIdKind, diagIdIsSyntax, diagIsError, diagIsWarn, diagKind,
@@ -1199,7 +1175,7 @@ loadErrorText judge stdlibDir tsrc target le =
 --
 -- LSP latency (parse-cache): the LSP runs this on EVERY didChange.  `parseCacheRef`
 -- is a session-lived source→decls memo threaded by the caller; the import graph is
--- loaded via loadProgramFilesLocatedCached so an UNCHANGED dependency module skips
+-- loaded via loadProgramFilesLocatedCachedSourcesJudgedE so an UNCHANGED dependency module skips
 -- re-parsing (only the edited entry buffer's new source misses).  The runtime/core
 -- prelude desugar goes through the process-wide content-keyed `desugaredPrelude`
 -- memo (frontend/desugar_cache.mdk) — the SAME memo a single file's front end

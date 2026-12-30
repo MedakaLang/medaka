@@ -52,12 +52,15 @@ import frontend.decl_heads.{declHeads}
 import frontend.visibility.{ModuleExports(..)}
 import ir.sexp.{programToSexp}
 import frontend.ast.{Loc(..), Decl, injectIntoLast, SiblingPair(..)}
-import driver.loader.{loadProgramFilesLocatedCachedSourcesE, heldSourceOverride}
+import driver.loader.{
+  JudgedLoad(..), LoadError, heldSourceOverride,
+  loadProgramFilesLocatedCachedSourcesJudgedE
+}
 import support.source_index.{indexSource, offsetToUtf16Position}
 import types.typecheck.{defaultDriveInputs}
 import types.module_interface.{currentModuleInterfaces}
 import types.tc_types.{DriveInputs(..), DriveOutputs(..), emptyDriveOutputs}
-import frontend.parser.{parse, parseLocated}
+import frontend.parser.{parseLocatedResult, parse, parseLocated}
 import fs.{fixtureFiles}
 import list.{drop, head, last, sort}
 import path.{dirname, stem}
@@ -641,7 +644,7 @@ servedValueCheck rsrc csrc dir = match writeFoldFixture dir
     let ids = ["fcshapes", "fcm", "fcmain"]
     let walk = internalFrontWalk [] rsrc csrc
     let loaded =
-      loadProgramFilesLocatedCachedSourcesE
+      loadWithSources
         (Ref omEmpty)
         (_ => None)
         "\{dir}/fcmain.mdk"
@@ -958,6 +961,22 @@ test "a rejected graph whose rejected module declares an impl is served what the
     (Ok rsrc, Ok csrc) => withScratchDir (servedWithinCheck rsrc csrc)
     _ => fail "could not read the prelude pair"
 
+-- The modules a cached load of [entry] returned, and the sources it read.
+loadWithSources : Ref (OrdMap (List Decl)) ->
+  (String -> <FileRead> Option String) ->
+  String ->
+  List String ->
+  <IO> (Result LoadError (List (String, String, List Decl)), OrdMap String)
+loadWithSources cache read entry roots =
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
+      (_ src => parseLocatedResult src)
+      cache
+      read
+      entry
+      roots
+  (map fst load.jlResult, load.jlSources)
+
 sourceSnapshotChecks : String -> <IO, FileWrite> Expectation
 sourceSnapshotChecks dir =
   let entry = dir ++ "/main.mdk"
@@ -969,16 +988,14 @@ main = 1
   match (writeFile entry good, writeFile dep astral)
     (Ok _, Ok _) =>
       let cache = Ref omEmpty
-      let (first, sources) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
-      let (again, same) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
+      let (first, sources) = loadWithSources cache (_ => None) entry [dir]
+      let (again, same) = loadWithSources cache (_ => None) entry [dir]
       let removed = removeFile dep
       let (missing, missingSources) =
-        loadProgramFilesLocatedCachedSourcesE cache (_ => None) entry [dir]
+        loadWithSources cache (_ => None) entry [dir]
       let broken = "main = (\n"
       let (bad, badSources) =
-        loadProgramFilesLocatedCachedSourcesE
+        loadWithSources
           cache
           (p => if p == entry then Some broken else None)
           entry
@@ -1760,11 +1777,7 @@ siblingFoldId : String -> String -> List SiblingPair -> <IO> Option Int
 siblingFoldId rsrc csrc pairs =
   let target = "test/sibling_view_fixtures/bit_test.mdk"
   let roots = ["test/sibling_view_fixtures", "stdlib"]
-  match (loadProgramFilesLocatedCachedSourcesE
-    (Ref omEmpty)
-    (_ => None)
-    target
-    roots)
+  match loadWithSources (Ref omEmpty) (_ => None) target roots
     (Ok mods, _) =>
       let front = frontEnd (stdlibExportsReader ["stdlib"]) (checkFrontDrive
         "k"
@@ -2058,12 +2071,7 @@ bucketTexts buckets = map (b => (stem (fst b), map diagText (snd b))) buckets
 -- cache; `None` when it did not load.
 loadedGraph : String -> String -> <IO> Option (List (String, String, List Decl))
 loadedGraph dir entry =
-  let loaded =
-    loadProgramFilesLocatedCachedSourcesE
-      (Ref omEmpty)
-      (_ => None)
-      entry
-      [dir, "stdlib"]
+  let loaded = loadWithSources (Ref omEmpty) (_ => None) entry [dir, "stdlib"]
   match loaded
     (Ok mods, _) => Some mods
     _ => None

@@ -1869,7 +1869,7 @@ projectCache = Ref []
 -- ~80% cost of an import-bearing keystroke — see driver.loader.parseCachedLocated).
 -- Shared by the diagnostics path AND the project-aware hover/completion path so
 -- both reuse the same parsed deps.  Source-keyed (pure parse ⇒ equal source ⇒ equal
--- decls), bounded inside loadProgramFilesLocatedCached.
+-- decls), bounded inside loadProgramFilesLocatedCachedE.
 projectParseCache : Ref (OrdMap (List Decl))
 projectParseCache = Ref omEmpty
 

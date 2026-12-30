@@ -25,8 +25,8 @@ import frontend.resolve.{
   resolvedErrorsByModule, resolvedModules
 }
 import driver.loader.{
-  entryFileOf, loadProgramFilesLocatedCachedSourcesNotesE, stdlibOwnership,
-  fileOwnership, dropPathTriple, modIdToPath
+  JudgedLoad(..), entryFileOf, loadProgramFilesLocatedCachedSourcesJudgedE,
+  stdlibOwnership, fileOwnership, dropPathTriple, modIdToPath
 }
 import driver.interface_files.{
   loadPreludeInterface, loadPreludeElab, treesLoaded, seedStdlibTreeFiles,
@@ -391,8 +391,8 @@ prepareMulti request =
   let TestTarget { path, roots, ... } = request.target
   let PreludeInputs { pnStdlibDir = stdlibDir, pnRuntimeSrc, pnCoreSrc, ... } =
     request.prelude.inputs
-  let (loaded, sources) = perfRow "test-load" path (_ =>
-    loadProgramFilesLocatedCachedSourcesNotesE
+  let load = perfRow "test-load" path (_ =>
+    loadProgramFilesLocatedCachedSourcesJudgedE
       (shippedModuleParser
         (msg => reportTestLine (Some msg))
         (shippedTrees request))
@@ -400,8 +400,8 @@ prepareMulti request =
       (_ => None)
       path
       roots)
-  noteTestSources sources
-  match loaded
+  noteTestSources load.jlSources
+  match load.jlResult
     Err le => Err (loadFailure stdlibDir path le)
     Ok (mods, _) =>
       modulePathMap := map modIdToPath mods
@@ -420,7 +420,7 @@ prepareMulti request =
         if request.held && request.treeUse == TreesUnread then
           unlessRefused
             (preparedPair unreadTrees)
-            (resolveGate roots sources mods written)
+            (resolveGate roots load.jlSources mods written)
         else if request.treeUse == TreesUnread && checkedClean path then
           Ok (preparedPair unreadTrees)
         else
@@ -442,7 +442,7 @@ prepareMulti request =
                       stdlibDir
                       (map dropPathTriple mods),
                 }
-                sources
+                load.jlSources
                 mods
                 written
                 (buildSynthDecls batch.bindings)

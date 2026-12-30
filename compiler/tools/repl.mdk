@@ -47,8 +47,8 @@ import driver.stage_diags.{resDiagText}
 import driver.diag_text.{tcDiagText}
 import driver.loader.{
   EntryTrust(..), LoadedDecls, dropPathTriple, entryTrust, loadErrorMessage,
-  loadProgramFilesLocatedCachedSourcesNotesE, packageFaultsOf, projectTrust,
-  stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
+  JudgedLoad(..), loadProgramFilesLocatedCachedSourcesJudgedE, packageFaultsOf,
+  projectTrust, stdinEntry, stdlibOwnership, targetEntryRoots, targetSearchRoots
 }
 import driver.profile_select.{carryManifestProfile}
 import types.target_profile.{selectedProfile}
@@ -256,18 +256,18 @@ importedModules : List String ->
   String ->
   <IO> Result String (List LoadedDecls, OrdMap String, List Decl)
 importedModules roots parsed source =
-  let (loaded, sources) =
-    loadProgramFilesLocatedCachedSourcesNotesE
+  let load =
+    loadProgramFilesLocatedCachedSourcesJudgedE
       (_ text => parseLocatedResult text)
       parsed
       (path => if path == stdinEntry then Some source else None)
       stdinEntry
       roots
-  match loaded
+  match load.jlResult
     Err fault => Err (loadErrorMessage fault)
     Ok (modules, _) => Ok (
       filter ((mid, path, _) => path /= stdinEntry && mid /= "core") modules,
-      sources,
+      load.jlSources,
       flatMap thirdOf (filter ((_, path, _) => path == stdinEntry) modules),
     )
 
