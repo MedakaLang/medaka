@@ -26,9 +26,9 @@ import backend.wasm_repr.{
   valueLines, valueRepr
 }
 import backend.wasm_demand.{
-  Env, JsImport(..), WasmDemandPlan, appHead, ctorFloatFieldIndex,
-  envBindUnstamped, envEmpty, envHas, envRestrict, exprHasFallthrough,
-  hasWasmHelper, isCmpOp, isValBind, paramEnvOver, selectWasmBin
+  Env, JsImport(..), appHead, ctorFloatFieldIndex, envBindUnstamped, envEmpty,
+  envHas, envRestrict, exprHasFallthrough, hasWasmHelper, isCmpOp, isValBind,
+  paramEnvOver, selectWasmBin
 }
 import backend.wasm_demand as WD
 import backend.wasm_closures as WC
@@ -90,9 +90,8 @@ import backend.emit_support.{
   moduleInitBinds, rngBound, siteLiteralLoc
 }
 import backend.wasm_symbols.{
-  SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
-  checkTypeUse, declareSymbol, defineSymbol, elemNames, unresolved,
-  unresolvedFunctions
+  SymbolDefect, WasmShape(..), WasmSymbol(..), checkRef, checkTypeUse,
+  declareSymbol, defineSymbol, elemNames
 }
 import support.symbol_origin.{SymbolOrigin(..)}
 import backend.wasm_text_coverage.{
@@ -100,9 +99,9 @@ import backend.wasm_text_coverage.{
   isCheckedCall
 }
 import backend.wasm_preamble.{
-  checkPlannedHelperUses, closTypeLines, declarePlannedHelpers, jsCrossableHead,
-  jsffiWrapperId, jsffiWrapperLines, plannedHelperLines, plannedImportLines,
-  preambleHeadLines, rngStateGlobalLines, strTypeLines, textWords
+  closTypeLines, jsCrossableHead, jsffiWrapperId, jsffiWrapperLines,
+  plannedHelperLines, plannedImportLines, preambleHeadLines,
+  rngStateGlobalLines, strTypeLines, textWords
 }
 import types.capability_manifest.{ManifestRequirement}
 import backend.wasm_emit_lines.{
@@ -137,6 +136,10 @@ import backend.wasm_emit_prog.{
 }
 import backend.wasm_emit_gaps.{
   ctag, gapLP, gapOr, missLP, missOr, noteGapAtW, ptag, unprovidedExternW
+}
+import backend.wasm_emit_registry.{
+  declareClosuresW, defineFnW, globalW, noteClosureMadeW, noteFuncRef, refFuncW,
+  registerW, seedSymbolsW, symbolDefectsW, typeNameW
 }
 
 -- ── static value kind (scalar-mode only; for the auto-print routing) ─────────
@@ -430,12 +433,6 @@ closNewW prog lamName arity captures =
 lowIntBitsW : List String
 lowIntBitsW = ["i64.const 1", "i64.shl", "i64.const 1", "i64.shr_s"]
 
-noteClosureMadeW : WasmEmit -> Int -> Unit
-noteClosureMadeW emit arity =
-  let use = !emit.closureUse
-  if not (elem arity use.made) then
-    emit.closureUse := { use | made = arity :: use.made }
-
 -- Applies the closure [x] names, under [n] operands on the stack, to them: a local
 -- function given all its parameters is called itself.
 applyLocalW : Prog -> Env -> String -> CallEndW -> Int -> List String
@@ -471,37 +468,6 @@ applyPackedW prog end n =
   if not (elem n use.packed) then
     emit.closureUse := { use | packed = n :: use.packed }
   callFnW prog end "__mdk_apply" 2
-
--- ── the physical-identity registry (backend/wasm_symbols.mdk) ─────────────────
-
--- Apply one registry step for [emit]: keep the registry it returns, or keep the
--- defect it found.
-registerW : WasmEmit ->
-  (SymbolRegistry -> Result SymbolDefect SymbolRegistry) ->
-  Unit
-registerW emit step = match step !emit.symbols
-  Ok reg => emit.symbols := reg
-  Err d => emit.symbolDefects := d :: !emit.symbolDefects
-
--- [prog] defines function [name] with [shape]; a function declared through a
--- type uses that type, which the type section must declare.
-defineFnW : Prog -> String -> WasmShape -> Unit
-defineFnW prog name shape =
-  let emit = progEmit prog
-  let origin = (progFnCtx prog).origin
-  let _ = match shape
-    FuncOfType t operands => noteCodeTypeW emit t operands
-    _ => ()
-  registerW emit (defineSymbol (WasmFunc (symNameW name)) shape origin)
-
--- A type the plan does not declare is a closure's code type, which the module
--- declares for each closure it is noted to make (`declareClosuresW`).
-noteCodeTypeW : WasmEmit -> String -> Int -> Unit
-noteCodeTypeW emit t operands =
-  if t == WC.codeTypeName 0 then
-    noteClosureMadeW emit (WC.directArityMax + 1)
-  else if not (contains t (emitDemandW emit).representationTypes) then
-    noteClosureMadeW emit (operands - 1)
 
 -- the instruction that calls `$<target>` with [operands] operands
 callFnW : Prog -> CallEndW -> String -> Int -> String
@@ -561,28 +527,6 @@ boxIntW prog = rtCallW prog "mdk_box_int" 1
 trapOriginW : SymbolOrigin
 trapOriginW = SymbolOrigin "coded trap" "" 0 0
 
--- `<op> <name>` for the access [op] (`global.get`, `global.set`) of the global
--- [name].  The gap census declares no globals, so it checks no access.
-globalW : Prog -> String -> String -> String
-globalW prog op name =
-  let emit = progEmit prog
-  let _ =
-    if emit.closureChecked then
-      registerW
-        emit
-        (checkRef (WasmGlobal (symNameW name)) (progFnCtx prog).origin)
-  "\{op} \{name}"
-
--- Computed type identities pass the same closed-type registry as signatures.
--- Census fragments have no complete type section to judge them against.
-typeNameW : Prog -> String -> String
-typeNameW prog name =
-  let emit = progEmit prog
-  let _ =
-    if emit.closureChecked then
-      registerW emit (checkTypeUse name name (progFnCtx prog).origin)
-  name
-
 -- the SplitMix64 state global `rngStateGlobalLines` declares
 rngStateW : String
 rngStateW = "$mdk_rng_state"
@@ -590,65 +534,6 @@ rngStateW = "$mdk_rng_state"
 -- 1 once `setSeed` / `restoreRandomState` or the first draw has set the state
 rngSeededW : String
 rngSeededW = "$mdk_rng_seeded"
-
--- `ref.func` of [name] in a body: the function must exist and an element
--- declaration must list it.
-refFuncW : Prog -> String -> String
-refFuncW prog name =
-  let origin = (progFnCtx prog).origin
-  registerW (progEmit prog) (checkRef (WasmFunc (symNameW name)) origin)
-  registerW (progEmit prog) (checkRef (WasmElem (symNameW name)) origin)
-  "ref.func " ++ name
-
--- the module-level identities, declared before any body is emitted: the type
--- section, the host imports, the planned runtime helpers, the globals and the
--- closure-apply element entry, whose function the closure helpers define
-seedSymbolsW : Prog -> WasmDemandPlan -> List String -> Unit
-seedSymbolsW prog physical globals =
-  let emit = progEmit prog
-  let origin = SymbolOrigin "module" "" 0 0
-  let declare = sym shape => registerW emit (declareSymbol sym shape origin)
-  forEachU (t => declare (WasmType t) TypeDecl) physical.representationTypes
-  forEachU
-    (imp => declare (WasmFunc imp.watSymbol) (FuncImported imp.parameterCount))
-    physical.imports
-  forEachU (registerW emit) (declarePlannedHelpers physical)
-  forEachU (g => declare (WasmGlobal g) GlobalDecl) globals
-  let _ =
-    if emit.closureChecked then
-      forEachU (registerW emit) (checkPlannedHelperUses physical)
-
--- The identities of the closure types and runtime, once every body is written and
--- [physical] says what closures they make and apply.
-declareClosuresW : WasmEmit -> WasmDemandPlan -> WC.ClosureReach -> Unit
-declareClosuresW emit physical reach =
-  let origin = SymbolOrigin "module" "" 0 0
-  let runtime = { physical | helpers = ["closApplyLines"] }
-  forEachU
-    (t =>
-      if not (contains t physical.representationTypes) then
-        registerW emit (declareSymbol (WasmType t) TypeDecl origin))
-    (WC.closureTypes reach)
-  forEachU (registerW emit) (declarePlannedHelpers runtime)
-  forEachU (registerW emit) (checkPlannedHelperUses runtime)
-  forEachU
-    (name =>
-      registerW emit (declareSymbol (WasmElem name) ElemDecl origin)
-      registerW emit (checkRef (WasmFunc name) origin))
-    (WC.partialCodes reach)
-
--- every defect this emission found: those found as it went, then (unless it is
--- the census or the input-isolation harness) one for each identity a use still
--- waits for
-symbolDefectsW : WasmEmit -> List SymbolDefect
-symbolDefectsW emit =
-  reverseL !emit.symbolDefects
-    ++ (if emit.closureChecked && emit.completionChecked then
-      unresolved !emit.symbols
-    else if not emit.closureChecked && emit.completionChecked then
-      unresolvedFunctions WD.helperFunctionNames !emit.symbols
-    else
-      [])
 
 -- ── S-4: capture-free closure hoisting (the WasmGC peer of S-1/S-2's LLVM cells) ──
 -- A `$clos` struct whose capture set is EMPTY has fields that are ALL constant: the
@@ -790,15 +675,6 @@ wConstClosGlobalLines emit =
 oneConstClosGlobal : ConstCell -> String
 oneConstClosGlobal cell =
   "  (global \{cell.global} (ref \{cell.ty}) \{cell.init})"
-
--- [nm] is taken by `ref.func`, so the element declaration lists it.  That
--- declaration is written only for a module with closures.
-noteFuncRef : Prog -> String -> Unit
-noteFuncRef prog nm =
-  if progUseClos prog then
-    registerW
-      (progEmit prog)
-      (declareSymbol (WasmElem (symNameW nm)) ElemDecl (progFnCtx prog).origin)
 
 -- The module text, or the physical defects that keep it from being written.
 export
