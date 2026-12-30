@@ -1,5 +1,5 @@
 # META
-source_lines=423
+source_lines=424
 stages=DESUGAR,MARK
 # SOURCE
 {- | Channels between tasks: a `Channel` is a bounded first-in first-out
@@ -39,7 +39,7 @@ stages=DESUGAR,MARK
    `async.cancel_token` module. -}
 
 import async.{
-  Async, Event, Wait, awaitHandOff, checkpoint, isEventSet, liftIO, newEvent,
+  Async, Event, Wait, attempt, awaitHandOff, isEventSet, liftIO, newEvent,
   onCancel, setEventInPlace, waitEvent
 }
 import async.cancel_token.{CancelToken}
@@ -223,7 +223,7 @@ sendWith : (Unit -> <e> Option SendResult) ->
   a ->
   Async e SendResult
 sendWith stop extra ch x =
-  checkpoint (deferThen (liftIO (_ => sendNow stop extra ch x)) identity)
+  deferThen (attempt (_ => sendNow stop extra ch x)) identity
 
 sendNow : (Unit -> <e> Option SendResult) ->
   List (Wait e) ->
@@ -277,7 +277,7 @@ recvWith : (Unit -> <e> Option (RecvResult a)) ->
   Channel a ->
   Async e (RecvResult a)
 recvWith stop extra ch =
-  checkpoint (deferThen (liftIO (_ => recvNow stop extra ch)) identity)
+  deferThen (attempt (_ => recvNow stop extra ch)) identity
 
 recvNow : (Unit -> <e> Option (RecvResult a)) ->
   List (Wait e) ->
@@ -327,9 +327,10 @@ recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
 -- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
 -- its place in its line while it parks again.  `served` says whether the
 -- other side has moved the task's value: a task cancelled here ends unless it
--- has, and its caller's hook takes it out of the line.  A channel that closed
--- under a cancelled task has not served it, so the task does not go on to
--- read the close as the end of the stream.
+-- has, at the wake or before `settle` looks, and its caller's hook takes it
+-- out of the line.  A channel that closed under a cancelled task has not
+-- served it, so the task does not go on to read the close as the end of the
+-- stream.
 parkUntil : (Unit -> Bool) ->
   Event ->
   List (Wait e) ->
@@ -339,10 +340,10 @@ parkUntil served turn extra settle = go ()
   where
     go _ = deferThen (awaitHandOff
       served
-      (waitEvent turn :: extra)) (_ => deferThen (liftIO (_ =>
-      settle ())) (seen => match seen
+      (waitEvent turn :: extra)
+      settle) (seen => match seen
       Some r => deferPure r
-      None => go ()))
+      None => go ())
 
 -- Gives `x` to the first waiting receiver, or queues it when there is room.
 -- `False` when the channel is full.
@@ -427,7 +428,7 @@ wakeEach ((Parked turn _) :: rest) =
   wakeEach rest
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "awaitHandOff" false) (mem "checkpoint" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "onCancel" false) (mem "setEventInPlace" false) (mem "waitEvent" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "attempt" false) (mem "awaitHandOff" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "onCancel" false) (mem "setEventInPlace" false) (mem "waitEvent" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -472,19 +473,19 @@ wakeEach ((Parked turn _) :: rest) =
 (DTypeSig false "giveUp" (TyFun (TyVar "r") (TyFun (TyVar "r") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyVar "r"))))))))
 (DFunDef false "giveUp" ((PVar "cancelled") (PVar "timedOut") (PVar "deadline") (PVar "token")) (EIf (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (EApp (EVar "Some") (EVar "cancelled")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "timedOut")) (EVar "None"))))
 (DTypeSig false "sendWith" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "SendResult")))))))
-(DFunDef false "sendWith" ((PVar "stop") (PVar "extra") (PVar "ch") (PVar "x")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendNow") (EVar "stop")) (EVar "extra")) (EVar "ch")) (EVar "x"))))) (EVar "identity"))))
+(DFunDef false "sendWith" ((PVar "stop") (PVar "extra") (PVar "ch") (PVar "x")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendNow") (EVar "stop")) (EVar "extra")) (EVar "ch")) (EVar "x"))))) (EVar "identity")))
 (DTypeSig false "sendNow" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "SendResult"))))))))
 (DFunDef false "sendNow" ((PVar "stop") (PVar "extra") (PCon "Channel" (PVar "cap") (PVar "queue") (PVar "closed") (PVar "senders") (PVar "receivers")) (PVar "x")) (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "deferPure") (EVar "SendClosed")) (EIf (EApp (EApp (EApp (EApp (EVar "offer") (EVar "cap")) (EVar "queue")) (EVar "receivers")) (EVar "x")) (EApp (EVar "deferPure") (EVar "Sent")) (EMatch (EApp (EVar "stop") (ELit LUnit)) (arm (PCon "Some" (PVar "given")) () (EApp (EVar "deferPure") (EVar "given"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "slot") (EApp (EVar "Ref") (EApp (EVar "Some") (EVar "x")))) (DoExpr (EApp (EApp (EVar "join") (EVar "senders")) (EApp (EApp (EVar "Parked") (EVar "turn")) (EVar "slot")))) (DoExpr (EApp (EApp (EVar "onCancel") (EApp (EApp (EApp (EApp (EVar "parkUntil") (ELam (PWild) (EApp (EVar "isNone") (EUnOp "!" (EVar "slot"))))) (EVar "turn")) (EVar "extra")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendSettled") (EVar "stop")) (EApp (EApp (EApp (EApp (EApp (EVar "Channel") (EVar "cap")) (EVar "queue")) (EVar "closed")) (EVar "senders")) (EVar "receivers"))) (EVar "turn")) (EVar "slot"))))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "leaveUnlessWoken") (EVar "senders")) (EVar "turn"))))))))))))
 (DTypeSig false "sendSettled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult"))))))))
 (DFunDef false "sendSettled" ((PVar "stop") (PCon "Channel" PWild PWild (PVar "closed") (PVar "senders") PWild) (PVar "turn") (PVar "slot")) (EMatch (EUnOp "!" (EVar "slot")) (arm (PCon "None") () (EApp (EVar "Some") (EVar "Sent"))) (arm (PCon "Some" PWild) () (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "Some") (EVar "SendClosed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stop") (ELit LUnit))) (ELam ((PVar "given")) (ELet false PWild (EApp (EApp (EVar "leave") (EVar "senders")) (EVar "turn")) (EApp (EVar "pure") (EVar "given")))))))))
 (DTypeSig false "recvWith" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "RecvResult") (TyVar "a")))))))
-(DFunDef false "recvWith" ((PVar "stop") (PVar "extra") (PVar "ch")) (EApp (EVar "checkpoint") (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EVar "recvNow") (EVar "stop")) (EVar "extra")) (EVar "ch"))))) (EVar "identity"))))
+(DFunDef false "recvWith" ((PVar "stop") (PVar "extra") (PVar "ch")) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EVar "recvNow") (EVar "stop")) (EVar "extra")) (EVar "ch"))))) (EVar "identity")))
 (DTypeSig false "recvNow" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "RecvResult") (TyVar "a"))))))))
 (DFunDef false "recvNow" ((PVar "stop") (PVar "extra") (PCon "Channel" (PVar "cap") (PVar "queue") (PVar "closed") (PVar "senders") (PVar "receivers"))) (EMatch (EApp (EApp (EVar "takeOldest") (EVar "queue")) (EVar "senders")) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "deferPure") (EApp (EVar "Received") (EVar "x")))) (arm (PCon "None") () (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "deferPure") (EVar "RecvClosed")) (EMatch (EApp (EVar "stop") (ELit LUnit)) (arm (PCon "Some" (PVar "given")) () (EApp (EVar "deferPure") (EVar "given"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "slot") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (EApp (EApp (EVar "join") (EVar "receivers")) (EApp (EApp (EVar "Parked") (EVar "turn")) (EVar "slot")))) (DoExpr (EApp (EApp (EVar "onCancel") (EApp (EApp (EApp (EApp (EVar "parkUntil") (ELam (PWild) (EApp (EVar "isSome") (EUnOp "!" (EVar "slot"))))) (EVar "turn")) (EVar "extra")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "recvSettled") (EVar "stop")) (EApp (EApp (EApp (EApp (EApp (EVar "Channel") (EVar "cap")) (EVar "queue")) (EVar "closed")) (EVar "senders")) (EVar "receivers"))) (EVar "turn")) (EVar "slot"))))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "leaveUnlessWoken") (EVar "receivers")) (EVar "turn")))))))))))))
 (DTypeSig false "recvSettled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a")))))))))
 (DFunDef false "recvSettled" ((PVar "stop") (PCon "Channel" PWild PWild (PVar "closed") PWild (PVar "receivers")) (PVar "turn") (PVar "slot")) (EMatch (EUnOp "!" (EVar "slot")) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "Some") (EApp (EVar "Received") (EVar "x")))) (arm (PCon "None") () (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "Some") (EVar "RecvClosed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stop") (ELit LUnit))) (ELam ((PVar "given")) (ELet false PWild (EApp (EApp (EVar "leave") (EVar "receivers")) (EVar "turn")) (EApp (EVar "pure") (EVar "given")))))))))
 (DTypeSig false "parkUntil" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "r")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")))))))
-(DFunDef false "parkUntil" ((PVar "served") (PVar "turn") (PVar "extra") (PVar "settle")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EVar "deferThen") (EApp (EApp (EVar "awaitHandOff") (EVar "served")) (EBinOp "::" (EApp (EVar "waitEvent") (EVar "turn")) (EVar "extra")))) (ELam (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "settle") (ELit LUnit))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "r")) () (EApp (EVar "deferPure") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "parkUntil" ((PVar "served") (PVar "turn") (PVar "extra") (PVar "settle")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EVar "deferThen") (EApp (EApp (EApp (EVar "awaitHandOff") (EVar "served")) (EBinOp "::" (EApp (EVar "waitEvent") (EVar "turn")) (EVar "extra"))) (EVar "settle"))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "r")) () (EApp (EVar "deferPure") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "go") (ELit LUnit))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "offer" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyVar "a"))) (TyFun (TyApp (TyCon "Line") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Bool"))))))
 (DFunDef false "offer" ((PVar "cap") (PVar "queue") (PVar "receivers") (PVar "x")) (EMatch (EApp (EVar "nextWaiting") (EVar "receivers")) (arm (PCon "Some" (PCon "Parked" (PVar "turn") (PVar "slot"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "slot")) (EApp (EVar "Some") (EVar "x")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "D.size") (EUnOp "!" (EVar "queue"))) (EVar "cap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "queue")) (EApp (EApp (EVar "D.pushBack") (EVar "x")) (EUnOp "!" (EVar "queue"))))) (DoExpr (EVar "True"))) (EVar "False")))))
 (DTypeSig false "takeOldest" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyVar "a"))) (TyFun (TyApp (TyCon "Line") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))
@@ -511,7 +512,7 @@ wakeEach ((Parked turn _) :: rest) =
 (DFunDef false "wakeEach" ((PCons (PCon "Parked" (PVar "turn") PWild) (PVar "rest"))) (EBlock (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EApp (EVar "wakeEach") (EVar "rest")))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "awaitHandOff" false) (mem "checkpoint" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "onCancel" false) (mem "setEventInPlace" false) (mem "waitEvent" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Event" false) (mem "Wait" false) (mem "attempt" false) (mem "awaitHandOff" false) (mem "isEventSet" false) (mem "liftIO" false) (mem "newEvent" false) (mem "onCancel" false) (mem "setEventInPlace" false) (mem "waitEvent" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -556,19 +557,19 @@ wakeEach ((Parked turn _) :: rest) =
 (DTypeSig false "giveUp" (TyFun (TyVar "r") (TyFun (TyVar "r") (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyEffect ("Clock") None (TyApp (TyCon "Option") (TyVar "r"))))))))
 (DFunDef false "giveUp" ((PVar "cancelled") (PVar "timedOut") (PVar "deadline") (PVar "token")) (EIf (EApp (EVar "CancelToken.isCancelledNow") (EVar "token")) (EApp (EVar "Some") (EVar "cancelled")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "timedOut")) (EVar "None"))))
 (DTypeSig false "sendWith" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyVar "a") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "SendResult")))))))
-(DFunDef false "sendWith" ((PVar "stop") (PVar "extra") (PVar "ch") (PVar "x")) (EApp (EVar "checkpoint") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendNow") (EVar "stop")) (EVar "extra")) (EVar "ch")) (EVar "x"))))) (EVar "identity"))))
+(DFunDef false "sendWith" ((PVar "stop") (PVar "extra") (PVar "ch") (PVar "x")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendNow") (EVar "stop")) (EVar "extra")) (EVar "ch")) (EVar "x"))))) (EVar "identity")))
 (DTypeSig false "sendNow" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyVar "a") (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyCon "SendResult"))))))))
 (DFunDef false "sendNow" ((PVar "stop") (PVar "extra") (PCon "Channel" (PVar "cap") (PVar "queue") (PVar "closed") (PVar "senders") (PVar "receivers")) (PVar "x")) (EIf (EUnOp "!" (EVar "closed")) (EApp (EMethodRef "deferPure") (EVar "SendClosed")) (EIf (EApp (EApp (EApp (EApp (EVar "offer") (EVar "cap")) (EVar "queue")) (EVar "receivers")) (EVar "x")) (EApp (EMethodRef "deferPure") (EVar "Sent")) (EMatch (EApp (EVar "stop") (ELit LUnit)) (arm (PCon "Some" (PVar "given")) () (EApp (EMethodRef "deferPure") (EVar "given"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "slot") (EApp (EVar "Ref") (EApp (EVar "Some") (EVar "x")))) (DoExpr (EApp (EApp (EVar "join") (EVar "senders")) (EApp (EApp (EVar "Parked") (EVar "turn")) (EVar "slot")))) (DoExpr (EApp (EApp (EVar "onCancel") (EApp (EApp (EApp (EApp (EVar "parkUntil") (ELam (PWild) (EApp (EVar "isNone") (EUnOp "!" (EVar "slot"))))) (EVar "turn")) (EVar "extra")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "sendSettled") (EVar "stop")) (EApp (EApp (EApp (EApp (EApp (EVar "Channel") (EVar "cap")) (EVar "queue")) (EVar "closed")) (EVar "senders")) (EVar "receivers"))) (EVar "turn")) (EVar "slot"))))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "leaveUnlessWoken") (EVar "senders")) (EVar "turn"))))))))))))
 (DTypeSig false "sendSettled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult")))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyCon "SendResult"))))))))
 (DFunDef false "sendSettled" ((PVar "stop") (PCon "Channel" PWild PWild (PVar "closed") (PVar "senders") PWild) (PVar "turn") (PVar "slot")) (EMatch (EUnOp "!" (EVar "slot")) (arm (PCon "None") () (EApp (EVar "Some") (EVar "Sent"))) (arm (PCon "Some" PWild) () (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "Some") (EVar "SendClosed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stop") (ELit LUnit))) (ELam ((PVar "given")) (ELet false PWild (EApp (EApp (EVar "leave") (EVar "senders")) (EVar "turn")) (EApp (EMethodRef "pure") (EVar "given")))))))))
 (DTypeSig false "recvWith" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "RecvResult") (TyVar "a")))))))
-(DFunDef false "recvWith" ((PVar "stop") (PVar "extra") (PVar "ch")) (EApp (EVar "checkpoint") (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EVar "recvNow") (EVar "stop")) (EVar "extra")) (EVar "ch"))))) (EVar "identity"))))
+(DFunDef false "recvWith" ((PVar "stop") (PVar "extra") (PVar "ch")) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EVar "recvNow") (EVar "stop")) (EVar "extra")) (EVar "ch"))))) (EVar "identity")))
 (DTypeSig false "recvNow" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyEffect () (Some "e") (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyApp (TyCon "RecvResult") (TyVar "a"))))))))
 (DFunDef false "recvNow" ((PVar "stop") (PVar "extra") (PCon "Channel" (PVar "cap") (PVar "queue") (PVar "closed") (PVar "senders") (PVar "receivers"))) (EMatch (EApp (EApp (EVar "takeOldest") (EVar "queue")) (EVar "senders")) (arm (PCon "Some" (PVar "x")) () (EApp (EMethodRef "deferPure") (EApp (EVar "Received") (EVar "x")))) (arm (PCon "None") () (EIf (EUnOp "!" (EVar "closed")) (EApp (EMethodRef "deferPure") (EVar "RecvClosed")) (EMatch (EApp (EVar "stop") (ELit LUnit)) (arm (PCon "Some" (PVar "given")) () (EApp (EMethodRef "deferPure") (EVar "given"))) (arm (PCon "None") () (EBlock (DoLet false false (PVar "turn") (EApp (EVar "newEvent") (ELit LUnit))) (DoLet false false (PVar "slot") (EApp (EVar "Ref") (EVar "None"))) (DoExpr (EApp (EApp (EVar "join") (EVar "receivers")) (EApp (EApp (EVar "Parked") (EVar "turn")) (EVar "slot")))) (DoExpr (EApp (EApp (EVar "onCancel") (EApp (EApp (EApp (EApp (EVar "parkUntil") (ELam (PWild) (EApp (EVar "isSome") (EUnOp "!" (EVar "slot"))))) (EVar "turn")) (EVar "extra")) (ELam (PWild) (EApp (EApp (EApp (EApp (EVar "recvSettled") (EVar "stop")) (EApp (EApp (EApp (EApp (EApp (EVar "Channel") (EVar "cap")) (EVar "queue")) (EVar "closed")) (EVar "senders")) (EVar "receivers"))) (EVar "turn")) (EVar "slot"))))) (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EVar "leaveUnlessWoken") (EVar "receivers")) (EVar "turn")))))))))))))
 (DTypeSig false "recvSettled" (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a"))))) (TyFun (TyApp (TyCon "Channel") (TyVar "a")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "Option") (TyVar "a"))) (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "RecvResult") (TyVar "a")))))))))
 (DFunDef false "recvSettled" ((PVar "stop") (PCon "Channel" PWild PWild (PVar "closed") PWild (PVar "receivers")) (PVar "turn") (PVar "slot")) (EMatch (EUnOp "!" (EVar "slot")) (arm (PCon "Some" (PVar "x")) () (EApp (EVar "Some") (EApp (EVar "Received") (EVar "x")))) (arm (PCon "None") () (EIf (EUnOp "!" (EVar "closed")) (EApp (EVar "Some") (EVar "RecvClosed")) (EApp (EApp (EVar "$core.andThen") (EApp (EVar "stop") (ELit LUnit))) (ELam ((PVar "given")) (ELet false PWild (EApp (EApp (EVar "leave") (EVar "receivers")) (EVar "turn")) (EApp (EMethodRef "pure") (EVar "given")))))))))
 (DTypeSig false "parkUntil" (TyFun (TyFun (TyCon "Unit") (TyCon "Bool")) (TyFun (TyCon "Event") (TyFun (TyApp (TyCon "List") (TyApp (TyCon "Wait") (TyVar "e"))) (TyFun (TyFun (TyCon "Unit") (TyEffect () (Some "e") (TyApp (TyCon "Option") (TyVar "r")))) (TyApp (TyApp (TyCon "Async") (TyVar "e")) (TyVar "r")))))))
-(DFunDef false "parkUntil" ((PVar "served") (PVar "turn") (PVar "extra") (PVar "settle")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EVar "awaitHandOff") (EVar "served")) (EBinOp "::" (EApp (EVar "waitEvent") (EVar "turn")) (EVar "extra")))) (ELam (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EVar "settle") (ELit LUnit))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "r")) () (EApp (EMethodRef "deferPure") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "go") (ELit LUnit))))
+(DFunDef false "parkUntil" ((PVar "served") (PVar "turn") (PVar "extra") (PVar "settle")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EApp (EApp (EVar "awaitHandOff") (EVar "served")) (EBinOp "::" (EApp (EVar "waitEvent") (EVar "turn")) (EVar "extra"))) (EVar "settle"))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "r")) () (EApp (EMethodRef "deferPure") (EVar "r"))) (arm (PCon "None") () (EApp (EVar "go") (ELit LUnit))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "offer" (TyFun (TyCon "Int") (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyVar "a"))) (TyFun (TyApp (TyCon "Line") (TyVar "a")) (TyFun (TyVar "a") (TyCon "Bool"))))))
 (DFunDef false "offer" ((PVar "cap") (PVar "queue") (PVar "receivers") (PVar "x")) (EMatch (EApp (EVar "nextWaiting") (EVar "receivers")) (arm (PCon "Some" (PCon "Parked" (PVar "turn") (PVar "slot"))) () (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "slot")) (EApp (EVar "Some") (EVar "x")))) (DoExpr (EApp (EVar "setEventInPlace") (EVar "turn"))) (DoExpr (EVar "True")))) (arm (PCon "None") () (EIf (EBinOp "<" (EApp (EVar "D.size") (EUnOp "!" (EVar "queue"))) (EVar "cap")) (EBlock (DoExpr (EApp (EApp (EVar "$setRef") (EVar "queue")) (EApp (EApp (EVar "D.pushBack") (EVar "x")) (EUnOp "!" (EVar "queue"))))) (DoExpr (EVar "True"))) (EVar "False")))))
 (DTypeSig false "takeOldest" (TyFun (TyApp (TyCon "Ref") (TyApp (TyCon "D.Deque") (TyVar "a"))) (TyFun (TyApp (TyCon "Line") (TyVar "a")) (TyApp (TyCon "Option") (TyVar "a")))))

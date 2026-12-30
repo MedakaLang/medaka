@@ -169,31 +169,36 @@ still cannot proceed. Waiting on a descriptor together with a deadline
 is how an operation gives up after a time limit.
 
 A cancelled task ends here, whether or not one of `waits` is satisfied
-by then. An operation that another task completes by handing it
-something waits with `awaitHandOff` instead.
+by then. Look at what the task waited for with `attempt` after the wake,
+not with `liftIO`: the other tasks take a turn between the wake and the
+look. An operation that another task completes by handing it something
+waits with `awaitHandOff` instead.
 
 ## `awaitHandOff`
 
 ```
-awaitHandOff : (Unit -> Bool) -> List (Wait e) -> Async e Unit
-awaitHandOff served waits
+awaitHandOff : (Unit -> Bool) -> List (Wait e) -> (Unit -> <e> a) -> Async e a
+awaitHandOff served waits settle
 ```
 
-`awaitAny waits`, for an operation that another task completes by
-handing it something: a value put in its slot, a permit passed to it.
+Parks the task until any one of `waits` is satisfied and then calls
+`settle`, for an operation that another task completes by handing it
+something: a value put in its slot, a permit passed to it.
 
-`served` says whether that has happened. A cancelled task that wakes
-here ends unless it has: an operation that was served has taken place,
-whoever served it has gone on as if it had, and so the task goes on too,
-to end where its next operation begins. A wait that ended for any other
-reason, such as a deadline or a closed channel, does not let a cancelled
-task go on.
+`served` says whether that has happened, and `settle` gives what the
+operation knows once it has woken. A cancelled task that has not been
+served ends at the wake, or before `settle` is called if it is cancelled
+between the two. One that has been served goes on: its operation has
+taken place, whoever served it has gone on as if it had, and so the task
+answers, to end where its next operation begins. A wait that ended for
+any other reason, such as a deadline or a closed channel, does not let a
+cancelled task go on.
 
-Begin the operation with `checkpoint`, so that a cancelled task does not
-join the line at all, and leave the line with `onCancel`.
+Make the first look of the operation with `attempt`, so that a cancelled
+task does not join the line at all, and leave the line with `onCancel`.
 
 ```medaka
-> let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (deferThen (awaitHandOff (_ => isSome !slot) [waitEvent turn]) (_ => deferPure !slot))
+> let slot = Ref (Some 7) in let turn = newEvent () in let _ = setEventInPlace turn in run (awaitHandOff (_ => isSome !slot) [waitEvent turn] (_ => !slot))
 Some 7
 ```
 
@@ -482,17 +487,42 @@ checkpoint task
 Ends the task here if it has been cancelled, and otherwise is `task`.
 
 Every operation of this module and of the modules built on it that can
-wait begins this way, so a cancelled task ends at the next of them
-whether or not the operation has to wait this time. Begin an operation
-of your own with it when the operation can finish without parking, as
-one that takes a value from a queue does while the queue has one, or
-when it waits with `awaitHandOff`. Put one in a loop that would
-otherwise reach no such operation, as a loop whose every wait is under
-`shield` or in a finalizer does not. It adds no step, and inside
-`shield` or a finalizer it does nothing.
+wait ends a cancelled task where it begins, whether or not it has to
+wait this time: with this, or with `attempt` when it begins by looking
+at what it waits for. Put a `checkpoint` in a loop that would otherwise
+reach no such operation, as a loop whose every wait is under `shield` or
+in a finalizer does not. It adds no step, and inside `shield` or a
+finalizer it does nothing.
 
 ```medaka
 > run (checkpoint (deferPure 7))
+7
+```
+
+### `attempt`
+
+```
+attempt : (Unit -> <e> a) -> Async e a
+attempt act
+```
+
+A task that calls `act` and finishes with its result, unless the task
+has been cancelled: then it ends here, and `act` is not called.
+
+It is `liftIO` for the call with which an operation looks at what it
+waits for: a queue, a socket, a flag that another task sets. The test of
+cancellation and the call are one step, so no other task runs between
+them. After `checkpoint`, a `liftIO` is called a turn of the scheduler
+later, and in that turn a finalizer of the same cancellation may close a
+channel or cancel a token. The task would take what its own cancellation
+did for the answer to its operation, and go on with it.
+
+Make each look of an operation that can wait with it: the first, and
+the one after every wake. It takes the steps of `liftIO`, and inside
+`shield` or a finalizer it is `liftIO`.
+
+```medaka
+> run (attempt (_ => 7))
 7
 ```
 
@@ -530,6 +560,11 @@ cancellation or go on after it.
 
 An `until` that has its value answers it, though the task around it was
 cancelled meanwhile; that task then ends at its next operation.
+
+The cancellation arrives a turn of the scheduler after the trigger is
+satisfied. A task that is running then may begin one more operation
+first, and so may the task of an `until` whose trigger was satisfied
+before it began.
 
 ```medaka
 > let stop = newEvent () in run (until (waitEvent stop) (deferPure 7))

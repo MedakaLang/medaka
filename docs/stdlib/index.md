@@ -112,7 +112,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`spawn`](async.md#spawn): `Async e Unit -> Async e Unit`
 - [`spawnTask`](async.md#spawntask): `Async e a -> Async e (Task a)`
 - [`awaitAny`](async.md#awaitany): `List (Wait e) -> Async e Unit`
-- [`awaitHandOff`](async.md#awaithandoff): `(Unit -> Bool) -> List (Wait e) -> Async e Unit`
+- [`awaitHandOff`](async.md#awaithandoff): `(Unit -> Bool) -> List (Wait e) -> (Unit -> <e> a) -> Async e a`
 - [`waitRead`](async.md#waitread): `Int -> Wait <Clock | e>`
 - [`waitWrite`](async.md#waitwrite): `Int -> Wait <Clock | e>`
 - [`waitFlag`](async.md#waitflag): `Ref Bool -> Wait e`
@@ -133,6 +133,7 @@ Cooperative concurrency: tasks that take turns on one thread.
 - [`newSemaphore`](async.md#newsemaphore): `Int -> Async e Semaphore`
 - [`withPermit`](async.md#withpermit): `Semaphore -> Async e a -> Async e a`
 - [`checkpoint`](async.md#checkpoint): `Async e a -> Async e a`
+- [`attempt`](async.md#attempt): `(Unit -> <e> a) -> Async e a`
 - [`until`](async.md#until): `Wait e -> Async e a -> Async e (Option a)`
 - [`timeout`](async.md#timeout): `Duration -> Async <Clock | e> a -> Async <Clock | e> (Option a)`
 - [`bracket`](async.md#bracket): `Async e r -> (r -> Async e Unit) -> (r -> Async e a) -> Async e a`

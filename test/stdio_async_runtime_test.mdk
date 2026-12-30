@@ -595,6 +595,25 @@ test "a write begun by a cancelled task puts nothing on standard output" = withS
     ],
   ])
 
+test "a write cut at any turn has reached standard output exactly when it answered that it finished" = withScratchDir
+  (dir => expectAll [
+    buildChild dir "cancelled",
+    match withChild "\{dir}/cancelled" ["cut"] (feedAndClose "")
+      Err e => fail e
+      Ok ((out, err), status) => expectAll [
+        expectEqual 1 (countLines "some-write-finished=ok" err),
+        expectEqual 1 (countLines "some-write-cut=ok" err),
+        expectFalse (contains "=FAIL" err),
+        expectEqual
+          (Some (decodeUtf8Lossy out))
+          (flatMap
+            (stripPrefix "answered=")
+            (find (startsWith "answered=") (lines err))),
+        expectEqual 0 (exitCode status),
+        expectDone err,
+      ],
+  ])
+
 -- Runs `script` under sh with the compiled child as $0.
 viaShell : String ->
   String ->

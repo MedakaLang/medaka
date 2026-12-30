@@ -64,8 +64,8 @@
    running; stop it with `terminateUntil` before `process.dispose`. -}
 
 import async.{
-  Async, Wait, liftIO, awaitAny, checkpoint, waitRead, waitWrite, onCancel,
-  shield, sleep
+  Async, Wait, liftIO, attempt, awaitAny, checkpoint, waitRead, waitWrite,
+  onCancel, shield, sleep
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -169,18 +169,17 @@ readUntil : Process p ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError ReadResult)
 readUntil p stream limit deadline token =
-  checkpoint
-    (deferThen
-      (liftIO (_ => match stop deadline token
-        Some True => deferPure (Ok ReadCancelled)
-        Some False => deferPure (Ok ReadTimedOut)
-        None => match tryRead p stream limit
-          Ok (Some bytes) =>
-            deferPure
-              (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-          Ok None | Err ProcessBusy => parkRead p stream limit deadline token
-          Err err => deferPure (Err err)))
-      identity)
+  deferThen
+    (attempt (_ => match stop deadline token
+      Some True => deferPure (Ok ReadCancelled)
+      Some False => deferPure (Ok ReadTimedOut)
+      None => match tryRead p stream limit
+        Ok (Some bytes) =>
+          deferPure
+            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
+        Ok None | Err ProcessBusy => parkRead p stream limit deadline token
+        Err err => deferPure (Err err)))
+    identity
 
 -- Parks until `stream` is readable or the read must stop, then reads again.
 parkRead : Process p ->
@@ -225,26 +224,25 @@ writeFrom : Int ->
 -- lint-disable-next-line rule-threaded-invariant
 writeFrom offset p bytes deadline token =
   deferThen
-    (liftIO (_ => match stop deadline token
+    (lookWhen (offset < B.length bytes) (_ => match stop deadline token
       Some True => deferPure (Ok (WriteCancelled offset))
       Some False => deferPure (Ok (WriteTimedOut offset))
       None =>
         if offset == B.length bytes then
           deferPure (Ok (Written offset))
         else match tryWrite p bytes offset (B.length bytes - offset)
-          Ok (Some n) =>
-            checkpointWhen
-              (offset + n < B.length bytes)
-              (writeFrom (offset + n) p bytes deadline token)
+          Ok (Some n) => writeFrom (offset + n) p bytes deadline token
           Ok None | Err ProcessBusy => parkWrite offset p bytes deadline token
           Err err => deferPure (Err (err, offset))))
     identity
 
--- `rest`, the rest of a write, behind a `checkpoint` while there is more to
--- write: a pipe that takes every chunk at once never parks the task, and a
--- cancelled one would write everything.  A write that is complete answers.
-checkpointWhen : Bool -> Async e a -> Async e a
-checkpointWhen more rest = if more then checkpoint rest else rest
+-- A look of a write.  While there is more to write it is an `attempt`: a
+-- pipe that takes every chunk at once never parks the task, and a cancelled
+-- one would write everything.  With nothing left the look only answers, and
+-- is made whatever became of the task: the whole message has gone out, and a
+-- task ended there would have its caller told that the write did not happen.
+lookWhen : Bool -> (Unit -> <e> a) -> Async e a
+lookWhen more act = if more then attempt act else liftIO act
 
 -- Parks until the child's standard input is writable or the write must stop,
 -- then writes again.
@@ -319,7 +317,7 @@ waitUntil : Process p ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec p | e> (Result ProcessError WaitResult)
-waitUntil p deadline token = checkpoint (waitBounded p deadline [] token)
+waitUntil p deadline token = waitBounded p deadline [] token
 
 waitBounded : Process p ->
   Deadline ->
@@ -332,7 +330,7 @@ waitBounded : Process p ->
 -- lint-disable-next-line rule-threaded-invariant
 waitBounded p deadline limits token =
   deferThen
-    (liftIO (_ => match stop deadline token
+    (attempt (_ => match stop deadline token
       Some True => deferPure (Ok WaitCancelled)
       Some False => deferPure (Ok WaitTimedOut)
       None =>
@@ -398,11 +396,11 @@ startUntil : (program : String) ->
   Deadline ->
   CancelToken ->
   Async <Clock, Exec program | e> (Result (StartError (LaunchTicket program)) (StartResult (Process program) (LaunchTicket program)))
-startUntil program opts deadline token = checkpoint (deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0))
+startUntil program opts deadline token = deferMap (mapErr (startErrorWith (launchPaths program opts))) (go 0)
   where
     go looks =
       deferThen
-        (liftIO (_ => match stop deadline token
+        (attempt (_ => match stop deadline token
           Some True => deferPure (Ok (StartCancelled LaunchStopped))
           Some False => deferPure (Ok (StartTimedOut LaunchStopped))
           None => match submit program opts
@@ -455,7 +453,7 @@ startPollFrom : Int ->
 -- lint-disable-next-line rule-threaded-invariant
 startPollFrom looks ticket deadline token =
   deferThen
-    (liftIO (_ => match stop deadline token
+    (attempt (_ => match stop deadline token
       Some True => deferPure (Ok (StartCancelled (stopLaunch ticket)))
       Some False => deferPure (Ok (StartTimedOut (stopLaunch ticket)))
       None => match checkStart ticket

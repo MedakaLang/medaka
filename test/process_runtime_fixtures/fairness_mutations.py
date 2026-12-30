@@ -55,8 +55,8 @@ run([compiler, "check", tests], "yieldSteps", True, mutant_env)
 run([compiler, "test", tests], "continuous writable progress yields to cancellation", False, mutant_env)
 async_source.write_text(original_async)
 replace(process_source,
-        "(writeFrom (offset + n) p bytes deadline token)",
-        "(writeFrom offset p bytes deadline token)")
+        "Ok (Some n) => writeFrom (offset + n) p bytes deadline token",
+        "Ok (Some n) => writeFrom offset p bytes deadline token")
 run([compiler, "check", tests], "yieldSteps", True, mutant_env)
 run([compiler, "test", tests], "backpressured write returns its committed prefix", False, mutant_env)
 

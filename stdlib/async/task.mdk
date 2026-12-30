@@ -11,7 +11,7 @@
    was cancelled, where `async.await` panics. -}
 
 import async.{
-  Async, Task, awaitAny, checkpoint, finished, liftIO, waitTask, wasCancelled
+  Async, Task, attempt, awaitAny, checkpoint, finished, waitTask, wasCancelled
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -58,9 +58,9 @@ awaitUntil : Task a ->
   Deadline ->
   CancelToken ->
   Async <Clock | e> (AwaitResult a)
-awaitUntil task deadline token = checkpoint (go ())
+awaitUntil task deadline token = go ()
   where
-    go _ = deferThen (liftIO (_ =>
+    go _ = deferThen (attempt (_ =>
       look task deadline token)) (seen => match seen
       Some result => deferPure result
       None => deferThen (awaitAny [

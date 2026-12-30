@@ -4,8 +4,8 @@
 -- one only yields, so a loaded machine does not swap their order.
 
 import async.{
-  Async, Task, await, awaitAny, liftIO, newEvent, run, setEventInPlace, sleep,
-  spawn, spawnTask, until, waitEvent, yield
+  Async, Task, await, awaitAny, finally, liftIO, newEvent, run, setEventInPlace,
+  sleep, spawn, spawnTask, until, waitEvent, yield
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -115,6 +115,24 @@ test "awaitUntil by a task cancelled with the task it waits for ends there, and 
   expectEqual
     [(None, []), (None, [])]
     [cancelledTogether True, cancelledTogether False]
+
+-- Asks about `task` from a finalizer, which the cancellation that ended
+-- `task` does not end, against a deadline 200 milliseconds away.
+tellsAfterwards : Ref (List String) -> Task Int -> Async <Clock | e> Unit
+tellsAfterwards log task = defer
+  soon <- Deadline.after (millis 200)
+  seen <- awaitUntil task soon CancelToken.never
+  liftIO (_ => log := debug seen :: !log)
+
+test "awaitUntil answers AwaitCancelled for a task cancelled with its region, and does not wait its deadline out" =
+  let log = Ref []
+  let prog : Async <Clock> (Option Int) = defer
+    stop <- liftIO (_ => newEvent ())
+    until (waitEvent stop) (defer
+      task <- spawnTask (parked ())
+      liftIO (_ => setEventInPlace stop)
+      finally (parked ()) (tellsAfterwards log task))
+  expectEqual (None, ["AwaitCancelled"]) (run prog, !log)
 
 test "awaitUntil begun by a cancelled task does not answer, though its task has finished" =
   let log = Ref []

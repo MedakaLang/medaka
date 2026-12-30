@@ -35,7 +35,7 @@
    `async.cancel_token` module. -}
 
 import async.{
-  Async, Event, Wait, awaitHandOff, checkpoint, isEventSet, liftIO, newEvent,
+  Async, Event, Wait, attempt, awaitHandOff, isEventSet, liftIO, newEvent,
   onCancel, setEventInPlace, waitEvent
 }
 import async.cancel_token.{CancelToken}
@@ -219,7 +219,7 @@ sendWith : (Unit -> <e> Option SendResult) ->
   a ->
   Async e SendResult
 sendWith stop extra ch x =
-  checkpoint (deferThen (liftIO (_ => sendNow stop extra ch x)) identity)
+  deferThen (attempt (_ => sendNow stop extra ch x)) identity
 
 sendNow : (Unit -> <e> Option SendResult) ->
   List (Wait e) ->
@@ -273,7 +273,7 @@ recvWith : (Unit -> <e> Option (RecvResult a)) ->
   Channel a ->
   Async e (RecvResult a)
 recvWith stop extra ch =
-  checkpoint (deferThen (liftIO (_ => recvNow stop extra ch)) identity)
+  deferThen (attempt (_ => recvNow stop extra ch)) identity
 
 recvNow : (Unit -> <e> Option (RecvResult a)) ->
   List (Wait e) ->
@@ -323,9 +323,10 @@ recvSettled stop (Channel _ _ closed _ receivers) turn slot = match !slot
 -- Parks on `turn` and `extra` until `settle` has an answer.  The task keeps
 -- its place in its line while it parks again.  `served` says whether the
 -- other side has moved the task's value: a task cancelled here ends unless it
--- has, and its caller's hook takes it out of the line.  A channel that closed
--- under a cancelled task has not served it, so the task does not go on to
--- read the close as the end of the stream.
+-- has, at the wake or before `settle` looks, and its caller's hook takes it
+-- out of the line.  A channel that closed under a cancelled task has not
+-- served it, so the task does not go on to read the close as the end of the
+-- stream.
 parkUntil : (Unit -> Bool) ->
   Event ->
   List (Wait e) ->
@@ -335,10 +336,10 @@ parkUntil served turn extra settle = go ()
   where
     go _ = deferThen (awaitHandOff
       served
-      (waitEvent turn :: extra)) (_ => deferThen (liftIO (_ =>
-      settle ())) (seen => match seen
+      (waitEvent turn :: extra)
+      settle) (seen => match seen
       Some r => deferPure r
-      None => go ()))
+      None => go ())
 
 -- Gives `x` to the first waiting receiver, or queues it when there is room.
 -- `False` when the channel is full.

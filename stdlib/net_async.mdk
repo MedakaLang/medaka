@@ -47,6 +47,7 @@ import async.{
   spawn,
   sleep,
   awaitAny,
+  attempt,
   checkpoint,
   waitRead,
   waitWrite,
@@ -78,9 +79,10 @@ within d =
   deferMap (deadline => Limit deadline CancelToken.never) (Deadline.after d)
 
 -- The error a limited operation must stop with now, cancellation first, or
--- `None` while it may go on.
+-- `None` while it may go on.  A cancelled task does not ask: its token may
+-- have been cancelled by a finalizer of the cancellation that ends it.
 stopped : Limit -> Async <Clock | e> (Option IoError)
-stopped limit = liftIO (_ => stoppedNow limit)
+stopped limit = attempt (_ => stoppedNow limit)
 
 stoppedNow : Limit -> <Clock> Option IoError
 stoppedNow (Limit deadline token) =
@@ -112,15 +114,14 @@ connect : (host : String) ->
   Int ->
   Async <Clock, Net host | e> (Result IoError (Connection host))
 connect host port =
-  checkpoint
-    (deferMap
-      (about (joinHostPort host port))
-      (deferThen (startConnect host port) (started => connectStarted started)))
+  deferMap
+    (about (joinHostPort host port))
+    (deferThen (startConnect host port) (started => connectStarted started))
 
 startConnect : (host : String) ->
   Int ->
   Async <Net host | e> (Result String (Connection host))
-startConnect host port = liftIO (u => netConnectStart host port)
+startConnect host port = attempt (u => netConnectStart host port)
 
 connectStarted : Result String (Connection h) ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
@@ -134,8 +135,8 @@ closeQuietly conn = deferMap (_ => ()) (close conn)
 
 connectPending : Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectPending conn =
-  deferThen (liftIO (u => netConnectCheck conn)) (step => connectStep conn step)
+connectPending conn = deferThen (attempt (u => netConnectCheck conn)) (step =>
+  connectStep conn step)
 
 -- `Ok None` is a lookup or a handshake still in flight, which is why the check is asked
 -- again after every wake rather than trusted to mean readiness: a woken task
@@ -180,11 +181,10 @@ connectFrom : Limit ->
   Int ->
   Async <Clock, Net host | e> (Result IoError (Connection host))
 connectFrom limit host port =
-  checkpoint
-    (deferMap
-      (about (joinHostPort host port))
-      (deferThen (startConnect host port) (started =>
-        connectLimitedStarted limit started)))
+  deferMap
+    (about (joinHostPort host port))
+    (deferThen (startConnect host port) (started =>
+      connectLimitedStarted limit started))
 
 connectLimitedStarted : Limit ->
   Result String (Connection h) ->
@@ -196,7 +196,7 @@ connectLimitedStarted limit (Ok conn) =
 connectLimited : Limit ->
   Connection h ->
   Async <Clock, Net h | e> (Result IoError (Connection h))
-connectLimited limit conn = deferThen (liftIO (u =>
+connectLimited limit conn = deferThen (attempt (u =>
   netConnectCheck conn)) (step =>
   connectLimitedStep limit conn step)
 
@@ -229,8 +229,7 @@ abandonConnect conn why = deferThen (close conn) (_ => deferPure (Err why))
 export
 accept : Listener a -> Async <Clock, Net a | e> (Result IoError (Connection a))
 accept lis =
-  checkpoint
-    (deferThen (liftIO (u => tryAccept lis)) (step => acceptStep lis step))
+  deferThen (attempt (u => tryAccept lis)) (step => acceptStep lis step)
 
 tryAccept : Listener a -> <Net a> Result String (Option (Connection a))
 tryAccept lis = do
@@ -256,15 +255,14 @@ acceptStep _ (Err e) = deferPure (Err (fromHostText e))
    an error. -}
 export
 recv : Connection h -> Int -> Async <Clock, Net h | e> (Result IoError Bytes)
-recv conn n =
-  checkpoint (deferThen (pendingRecv conn n) (step => recvStep conn n step))
+recv conn n = deferThen (pendingRecv conn n) (step => recvStep conn n step)
 
 -- One non-blocking attempt as an `Async` step, shared by `recv` and the
--- deadline-bearing loop below.
+-- deadline-bearing loop below.  A cancelled task does not make it.
 pendingRecv : Connection h ->
   Int ->
   Async <Net h | e> (Result String (Option Bytes))
-pendingRecv conn n = liftIO (u => tryRecv conn n)
+pendingRecv conn n = attempt (u => tryRecv conn n)
 
 tryRecv : Connection h -> Int -> <Net h> Result String (Option Bytes)
 tryRecv conn n = do
@@ -316,8 +314,7 @@ recvLimited : Limit ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Bytes)
 recvLimited limit conn n =
-  checkpoint
-    (deferThen (pendingRecv conn n) (step => recvLimitedStep limit conn n step))
+  deferThen (pendingRecv conn n) (step => recvLimitedStep limit conn n step)
 
 recvLimitedStep : Limit ->
   Connection h ->
@@ -348,7 +345,7 @@ recvWake limit conn n None = deferThen (parkLimited
 export
 send : Connection h -> Bytes -> Async <Clock, Net h | e> (Result IoError Int)
 send conn bytes =
-  checkpoint (sendWindow conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes))
+  sendWindow conn (B.lendByteBlockUnsafe bytes) 0 (B.length bytes)
 
 -- Every sending operation reads the payload's own block through a window
 -- `[off, end)`, so no retry or offset copies the bytes.
@@ -357,7 +354,7 @@ sendWindow : Connection h ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Int)
-sendWindow conn bb off end = deferThen (liftIO (u =>
+sendWindow conn bb off end = deferThen (attempt (u =>
   trySend conn bb off end)) (step =>
   sendStep conn bb off end step)
 
@@ -393,9 +390,9 @@ sendAll conn bytes =
 
 -- The loop keeps an offset into the one block rather than slicing it, and the
 -- extern sends at most 64 KiB per call, so a large payload costs its own
--- length, not its length squared.  Each chunk begins with a `checkpoint`: a
--- socket that takes every chunk at once never parks the task, and a cancelled
--- one would send the whole payload.
+-- length, not its length squared.  Each chunk is an `attempt`: a socket that
+-- takes every chunk at once never parks the task, and a cancelled one would
+-- send the whole payload.
 sendFrom : Connection h ->
   ByteBlock ->
   Int ->
@@ -405,9 +402,8 @@ sendFrom conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    checkpoint
-      (deferThen (liftIO (u => trySend conn bb off end)) (step =>
-        sendFromStep conn bb off end step))
+    deferThen (attempt (u => trySend conn bb off end)) (step =>
+      sendFromStep conn bb off end step)
 
 sendFromStep : Connection h ->
   ByteBlock ->
@@ -468,10 +464,9 @@ sendLimited limit conn bb off end =
   if off >= end then
     deferPure (Ok ())
   else
-    checkpoint
-      (deferThen (stopped limit) (reason => match reason
-        Some err => deferPure (Err err)
-        None => sendLimitedTry limit conn bb off end))
+    deferThen (stopped limit) (reason => match reason
+      Some err => deferPure (Err err)
+      None => sendLimitedTry limit conn bb off end)
 
 sendLimitedTry : Limit ->
   Connection h ->
@@ -479,7 +474,7 @@ sendLimitedTry : Limit ->
   Int ->
   Int ->
   Async <Clock, Net h | e> (Result IoError Unit)
-sendLimitedTry limit conn bb off end = deferThen (liftIO (u =>
+sendLimitedTry limit conn bb off end = deferThen (attempt (u =>
   trySend conn bb off end)) (step =>
   sendLimitedStep limit conn bb off end step)
 

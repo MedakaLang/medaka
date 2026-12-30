@@ -58,6 +58,55 @@ cancelledWrite channel far = defer
     Ok (Written 4) => True
     _ => False)
 
+-- A write of its own tag, begun `wait` steps into a region that is cut after
+-- `cut` steps: the tag when the region answered that the write finished.
+cutWrite : Stdio ->
+  Deadline ->
+  (Int, Int) ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> (Option String)
+cutWrite channel far (cut, wait) = defer
+  let tag = "[\{debug cut}.\{debug wait}]"
+  stop <- liftIO (_ => newEvent ())
+  Async.spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+  answer <- until
+    (waitEvent stop)
+    (deferThen (idle wait) (_ =>
+      writeUntil channel (encodeUtf8 tag) far CancelToken.never))
+  deferPure (match answer
+    Some (Ok (Written _)) => Some tag
+    _ => None)
+
+cutWritesFrom : Stdio ->
+  Deadline ->
+  List (Int, Int) ->
+  List (Option String) ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> (List (Option String))
+cutWritesFrom _ _ [] seen = deferPure seen
+cutWritesFrom channel far (at :: rest) seen = deferThen (cutWrite
+  channel
+  far
+  at) (tag =>
+  cutWritesFrom channel far rest (tag :: seen))
+
+-- Every cut and start up to 12 steps.  Each tag fits one chunk, so a write
+-- has either put its whole tag on standard output or nothing.  The tags of
+-- the writes that answered go to standard error, for the parent to compare
+-- with what it read: a write that was cut and still wrote, or one that wrote
+-- and was then cut, shows as a difference.
+cutWrites : Stdio ->
+  Deadline ->
+  Async <Clock, Signal, Stdin, Stdout, Stderr> Unit
+cutWrites channel far = defer
+  let turns = flatMap (cut => map (wait => (cut, wait)) [0..=12]) [0..=12]
+  seen <- cutWritesFrom channel far turns []
+  verdict "some-write-finished" (any isSome seen)
+  verdict "some-write-cut" (any isNone seen)
+  liftIO (_ => ePutStrLn ("answered=" ++ joinTags seen))
+
+-- The tags in the order their writes were made; `seen` holds the last first.
+joinTags : List (Option String) -> String
+joinTags seen = fold (acc tag => optionOr "" tag ++ acc) "" seen
+
 main : <Clock, Signal, Stdin, Stdout, Stderr> Unit
 main = match open ()
   Err _ => ePutStrLn "open-failed"
@@ -66,6 +115,7 @@ main = match open ()
     Async.run (match args ()
       ["read"] => cancelledRead channel far
       ["write"] => cancelledWrite channel far
+      ["cut"] => cutWrites channel far
       _ => verdict "known-mode" False)
     bestEffort "the verdict is the earlier output" (release channel)
     ePutStrLn "done"

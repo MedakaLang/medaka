@@ -10,6 +10,7 @@ import async.{
   Event,
   Task,
   await,
+  attempt,
   awaitAny,
   awaitHandOff,
   bracket,
@@ -35,8 +36,10 @@ import async.{
   withPermit,
   yield,
 }
-import async.channel.{Channel}
-import async.task.{join}
+import async.cancel_token.{CancelToken}
+import async.channel.{Channel, RecvResult}
+import async.deadline.{Deadline}
+import async.task.{awaitUntil, join}
 import list.{reverse, sort, take}
 import test.{expectAll, expectEqual, expectTrue}
 import time.duration.{hours, millis}
@@ -189,9 +192,7 @@ test "a cancelled task does not get past a wait for an event that is already set
 takeTicket : Ref (Option Int) -> Event -> Async e Int
 takeTicket slot turn =
   checkpoint
-    (deferThen (awaitHandOff
-      (_ => isSome !slot)
-      [waitEvent turn]) (_ => liftIO (_ => optionOr 0 !slot)))
+    (awaitHandOff (_ => isSome !slot) [waitEvent turn] (_ => optionOr 0 !slot))
 
 ticketThenWait : Ref (List String) -> Ref (Option Int) -> Event -> Async e Int
 ticketThenWait log slot turn = defer
@@ -374,13 +375,15 @@ test "an operation begun by a cancelled task does not start: nothing is taken, s
 
 -- Waits to be handed a ticket through `gate`, then puts it back.
 visitor : Event -> Ref (Option Int) -> Ref Int -> Async e Unit
-visitor gate slot back = defer
-  awaitHandOff (_ => isSome !slot) [waitEvent gate]
-  liftIO (_ => match !slot
-    Some n =>
-      slot := None
-      back := !back + n
-    None => ())
+visitor gate slot back =
+  awaitHandOff
+    (_ => isSome !slot)
+    [waitEvent gate]
+    (_ => match !slot
+      Some n =>
+        slot := None
+        back := !back + n
+      None => ())
 
 -- Hands every slot a ticket, opens the gate and cancels the region, all in one
 -- step.
@@ -729,6 +732,26 @@ test "a region whose task has finished waits for the tasks spawned inside, and t
     (Some 6, ["the child finished", "the region answered"])
     (answer, reverse !log)
 
+-- Two tasks of different lengths, left running by a task that ends at once.
+leavesTwo : Ref (List String) -> Async e Unit
+leavesTwo log = defer
+  spawn (deferThen (idle 10) (_ => note log "the short task ended"))
+  spawn (deferThen (idle 50) (_ => note log "the long task ended"))
+
+test "a region answers after the last of the tasks spawned inside has ended, not the first" =
+  let never = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    answer <- until (waitEvent never) (leavesTwo log)
+    note log "the region answered"
+    deferPure answer)
+  expectEqual
+    (
+      Some (),
+      ["the short task ended", "the long task ended", "the region answered"],
+    )
+    (answer, reverse !log)
+
 keepsHandle : Ref (Option (Task Int)) -> Async e Int
 keepsHandle cell = defer
   task <- spawnTask (deferThen (forever ()) (_ => deferPure 1))
@@ -812,6 +835,37 @@ test "tasks spawned under a shield are shielded with it, and the region waits fo
   let answer = run (until (waitEvent stop) (shieldsChildren log stop))
   expectEqual
     (None, ["the shielded tasks answered [1, 2]"])
+    (answer, reverse !log)
+
+-- Starts a task of 50 steps and does not wait for it.
+leavesOne : Ref (List String) -> String -> Async e Unit
+leavesOne log name = spawn (deferThen (idle 50) (_ => note log name))
+
+test "a region waits for a task that a finalizer started and left running" =
+  let stop = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    setAfter 5 stop
+    answer <- until
+      (waitEvent stop)
+      (finally (forever ()) (leavesOne log "the finalizer's task ended"))
+    note log "the region answered"
+    deferPure answer)
+  expectEqual
+    (None, ["the finalizer's task ended", "the region answered"])
+    (answer, reverse !log)
+
+test "a region waits for a task started under a shield and left running" =
+  let never = newEvent ()
+  let log = Ref []
+  let answer = run (defer
+    answer <- until
+      (waitEvent never)
+      (shield (leavesOne log "the shielded task ended"))
+    note log "the region answered"
+    deferPure answer)
+  expectEqual
+    (Some (), ["the shielded task ended", "the region answered"])
     (answer, reverse !log)
 
 slowClose : Ref (List String) -> Async e Unit
@@ -1234,3 +1288,179 @@ test "a receiver that a sender has served is not cancelled at that wait: it has 
     got <- until (waitEvent stop) (Channel.recv ch)
     deferPure got)
   expectEqual (Some (Some 5)) seen
+
+-- # A look made after the cancellation
+
+-- Yields in turn for good: a task that is running, and ends at the yield its
+-- cancellation finds it in.
+spinning : Unit -> Async e Unit
+spinning _ = deferThen yield (_ => spinning ())
+
+-- A region cut after `cut` steps.  One task in it asks `op` after `n` steps
+-- and logs the answer.  Another, started `m` steps in, spins and runs `fin`
+-- when it is cancelled.  Nothing but `fin` can answer `op`, and `fin` runs
+-- only for the cancellation that ends the asker too, so the asker is never
+-- answered.  The closer is running and may stand ahead of the asker in the
+-- queue: over the cuts and starts, `fin` falls in every turn there is between
+-- the asker's test of the cancellation and its look.
+askedAsClosed : (Unit -> Async e (Async e String, Async e Unit)) ->
+  (Int, Int, Int) ->
+  <e> List String
+askedAsClosed build (cut, n, m) =
+  let log = Ref []
+  let stop = newEvent ()
+  let _ = run (defer
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    until (waitEvent stop) (defer
+      pair <- build ()
+      let (op, fin) = pair
+      spawn (deferThen (idle m) (_ => finally (spinning ()) fin))
+      idle n
+      answer <- op
+      note log answer))
+  !log
+
+turns : List (Int, Int, Int)
+turns =
+  flatMap
+    (cut => flatMap (n => map (m => (cut, n, m)) [0..=5]) [0..=14])
+    [0..=24]
+
+-- The turns in which the asker logged an answer.
+answered : (Unit -> Async e (Async e String, Async e Unit)) ->
+  <e> List (Int, Int, Int)
+answered build = filter (at => not (isEmpty (askedAsClosed build at))) turns
+
+fullThenClosed : Unit -> Async e (Async e String, Async e Unit)
+fullThenClosed _ = defer
+  ch <- Channel.new 1
+  Channel.send ch 0
+  deferPure (deferMap debug (Channel.send ch 1), Channel.close ch)
+
+emptyThenClosed : Unit -> Async e (Async e String, Async e Unit)
+emptyThenClosed _ = defer
+  ch <- Channel.new 1
+  let asked : Async e (Option Int) = Channel.recv ch
+  deferPure (deferMap debug asked, Channel.close ch)
+
+emptyThenTokenCancelled : Unit ->
+  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
+emptyThenTokenCancelled _ = defer
+  ch <- Channel.new 1
+  token <- CancelToken.new ()
+  let asked : Async <Clock | e> (RecvResult Int) =
+    Channel.recvUntil ch Deadline.never token
+  deferPure (deferMap debug asked, CancelToken.cancel token)
+
+awaitedThenCancelled : Unit ->
+  Async <Clock | e> (Async <Clock | e> String, Async <Clock | e> Unit)
+awaitedThenCancelled _ = defer
+  task <- spawnTask (spinning ())
+  deferPure (
+    deferMap debug (awaitUntil task Deadline.never CancelToken.never),
+    deferPure (),
+  )
+
+test "a send cancelled with the task that closes its channel does not answer that the channel closed" =
+  expectEqual [] (answered fullThenClosed)
+
+test "a receive cancelled with the task that closes its channel does not answer the end of the stream" =
+  expectEqual [] (answered emptyThenClosed)
+
+test "a receive cancelled with the task that cancels its token does not answer that it was cancelled" =
+  expectEqual [] (answered emptyThenTokenCancelled)
+
+test "awaitUntil cancelled with the task it waits for does not answer that the task was cancelled" =
+  expectEqual [] (answered awaitedThenCancelled)
+
+-- A consumer that commits when its channel closes, which is how a stream
+-- ends, and a producer that closes the channel on every way out.
+commitsAtEnd : Ref (List String) -> Channel Int -> Async e Unit
+commitsAtEnd log ch = go ()
+  where
+    go _ = deferThen (Channel.recv ch) (got => match got
+      Some _ => go ()
+      None => note log "committed")
+
+produces : Channel Int -> Int -> Async e Unit
+produces ch k = deferThen yield (_ => deferThen (Channel.send ch k) (_ =>
+  produces ch (k + 1)))
+
+-- What the consumer logged when the two were cancelled together after `cut`
+-- steps, the consumer having started `n` steps in.
+stream : (Int, Int) -> List String
+stream (cut, n) =
+  let log = Ref []
+  let stop = newEvent ()
+  let _ = run (defer
+    ch <- Channel.new 1
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    until (waitEvent stop) (defer
+      spawn (deferThen (idle n) (_ => commitsAtEnd log ch))
+      finally (produces ch 0) (Channel.close ch)))
+  !log
+
+streams : List (Int, Int)
+streams = flatMap (cut => map (n => (cut, n)) [0..=14]) [0..=40]
+
+test "a consumer cancelled with its producer does not commit: the close of a cancelled producer is not the end of the stream" =
+  expectEqual [] (filter (at => not (isEmpty (stream at))) streams)
+
+-- A task in a region cut after `cut` steps that waits for an event set from
+-- outside after `k` steps, and then reads, with `attempt`, a flag that only a
+-- finalizer of the region's cancellation sets.  What it logs is what it read.
+flagAfterWake : (Int, Int, Int) -> List String
+flagAfterWake (cut, k, m) =
+  let log = Ref []
+  let stop = newEvent ()
+  let woken = newEvent ()
+  let closed = Ref False
+  let _ = run (defer
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    spawn (deferThen (idle k) (_ => liftIO (_ => setEventInPlace woken)))
+    until (waitEvent stop) (defer
+      spawn
+        (deferThen (idle m) (_ =>
+          finally (spinning ()) (liftIO (_ => closed := True))))
+      awaitAny [waitEvent woken]
+      seen <- attempt (_ => !closed)
+      note log (debug seen)))
+  !log
+
+-- The same with a receive under a token cancelled from outside after `k`
+-- steps, on a channel that only a finalizer of the cancellation closes.
+closedAfterWake : (Int, Int, Int) -> <Clock> List String
+closedAfterWake (cut, k, m) =
+  let log = Ref []
+  let stop = newEvent ()
+  let prog : Async <Clock> (Option Unit) = defer
+    ch <- Channel.new 1
+    token <- CancelToken.new ()
+    spawn (deferThen (idle cut) (_ => liftIO (_ => setEventInPlace stop)))
+    spawn (deferThen (idle k) (_ => CancelToken.cancel token))
+    until (waitEvent stop) (defer
+      spawn (deferThen (idle m) (_ => finally (spinning ()) (Channel.close ch)))
+      let asked : Async <Clock> (RecvResult Int) =
+        Channel.recvUntil ch Deadline.never token
+      answer <- asked
+      note log (debug answer))
+  let _ = run prog
+  !log
+
+wakes : List (Int, Int, Int)
+wakes =
+  flatMap
+    (cut => flatMap (k => map (m => (cut, k, m)) [0..=3]) [0..=16])
+    [0..=16]
+
+test "an attempt after a wake does not read what a finalizer of the task's own cancellation wrote" = expectAll
+  [
+    expectEqual [] (filter (at => flagAfterWake at == ["True"]) wakes),
+    expectTrue (any (at => flagAfterWake at == ["False"]) wakes),
+  ]
+
+test "a receive woken by its token as its task is cancelled does not answer that the channel closed" = expectAll
+  [
+    expectEqual [] (filter (at => closedAfterWake at == ["RecvClosed"]) wakes),
+    expectTrue (any (at => closedAfterWake at == ["RecvCancelled"]) wakes),
+  ]

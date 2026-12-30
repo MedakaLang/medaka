@@ -15,7 +15,7 @@ stages=DESUGAR,MARK
    was cancelled, where `async.await` panics. -}
 
 import async.{
-  Async, Task, awaitAny, checkpoint, finished, liftIO, waitTask, wasCancelled
+  Async, Task, attempt, awaitAny, checkpoint, finished, waitTask, wasCancelled
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -62,9 +62,9 @@ awaitUntil : Task a ->
   Deadline ->
   CancelToken ->
   Async <Clock | e> (AwaitResult a)
-awaitUntil task deadline token = checkpoint (go ())
+awaitUntil task deadline token = go ()
   where
-    go _ = deferThen (liftIO (_ =>
+    go _ = deferThen (attempt (_ =>
       look task deadline token)) (seen => match seen
       Some result => deferPure result
       None => deferThen (awaitAny [
@@ -89,7 +89,7 @@ look task deadline token = match finished task
       None
 # DESUGAR
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "finished" false) (mem "liftIO" false) (mem "waitTask" false) (mem "wasCancelled" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "attempt" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "finished" false) (mem "waitTask" false) (mem "wasCancelled" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -102,12 +102,12 @@ look task deadline token = match finished task
 (DImpl true "Eq" ((TyApp (TyCon "AwaitResult") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Finished" (PVar "$der$a0")) (PCon "Finished" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AwaitTimedOut") (PCon "AwaitTimedOut")) () (EVar "True")) (arm (PTuple (PCon "AwaitCancelled") (PCon "AwaitCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyApp (TyCon "AwaitResult") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Finished" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Finished ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "AwaitTimedOut") () (ELit (LString "AwaitTimedOut"))) (arm (PCon "AwaitCancelled") () (ELit (LString "AwaitCancelled")))))))
 (DTypeSig true "awaitUntil" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "AwaitResult") (TyVar "a")))))))
-(DFunDef false "awaitUntil" ((PVar "task") (PVar "deadline") (PVar "token")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EVar "look") (EVar "task")) (EVar "deadline")) (EVar "token"))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "deferPure") (EVar "result"))) (arm (PCon "None") () (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitTask") (EVar "task")) (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token"))))) (ELam (PWild) (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "checkpoint") (EApp (EVar "go") (ELit LUnit)))))
+(DFunDef false "awaitUntil" ((PVar "task") (PVar "deadline") (PVar "token")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EVar "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EVar "look") (EVar "task")) (EVar "deadline")) (EVar "token"))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "result")) () (EApp (EVar "deferPure") (EVar "result"))) (arm (PCon "None") () (EApp (EApp (EVar "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitTask") (EVar "task")) (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token"))))) (ELam (PWild) (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "look" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyEffect ("Clock") (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "AwaitResult") (TyVar "a"))))))))
 (DFunDef false "look" ((PVar "task") (PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "finished") (EVar "task")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Some") (EApp (EVar "Finished") (EVar "value")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EVar "wasCancelled") (EVar "task")) (EApp (EVar "CancelToken.isCancelledNow") (EVar "token"))) (EApp (EVar "Some") (EVar "AwaitCancelled")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "AwaitTimedOut")) (EVar "None"))))))
 # MARK
 (DUse false (UseAlias ("core") "$core"))
-(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "finished" false) (mem "liftIO" false) (mem "waitTask" false) (mem "wasCancelled" false))))
+(DUse false (UseGroup ("async") ((mem "Async" false) (mem "Task" false) (mem "attempt" false) (mem "awaitAny" false) (mem "checkpoint" false) (mem "finished" false) (mem "waitTask" false) (mem "wasCancelled" false))))
 (DUse false (UseGroup ("async" "cancel_token") ((mem "CancelToken" false))))
 (DUse false (UseAlias ("async" "cancel_token") "CancelToken"))
 (DUse false (UseGroup ("async" "deadline") ((mem "Deadline" false))))
@@ -120,6 +120,6 @@ look task deadline token = match finished task
 (DImpl true "Eq" ((TyApp (TyCon "AwaitResult") (TyVar "a"))) ((req "Eq" ((TyVar "a")))) ((im "eq" ((PVar "$der$x") (PVar "$der$y")) (EMatch (ETuple (EVar "$der$x") (EVar "$der$y")) (arm (PTuple (PCon "Finished" (PVar "$der$a0")) (PCon "Finished" (PVar "$der$b0"))) () (EApp (EApp (EVar "$core.eq") (EVar "$der$a0")) (EVar "$der$b0"))) (arm (PTuple (PCon "AwaitTimedOut") (PCon "AwaitTimedOut")) () (EVar "True")) (arm (PTuple (PCon "AwaitCancelled") (PCon "AwaitCancelled")) () (EVar "True")) (arm (PTuple PWild PWild) () (EVar "False"))))))
 (DImpl true "Debug" ((TyApp (TyCon "AwaitResult") (TyVar "a"))) ((req "Debug" ((TyVar "a")))) ((im "debug" ((PVar "$der$x")) (EMatch (EVar "$der$x") (arm (PCon "Finished" (PVar "$der$a0")) () (EBinOp "++" (ELit (LString "Finished ")) (EApp (EVar "$core.derivedDebugWrap") (EApp (EVar "$core.debug") (EVar "$der$a0"))))) (arm (PCon "AwaitTimedOut") () (ELit (LString "AwaitTimedOut"))) (arm (PCon "AwaitCancelled") () (ELit (LString "AwaitCancelled")))))))
 (DTypeSig true "awaitUntil" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyApp (TyApp (TyCon "Async") (TyRow ("Clock") (Some "e"))) (TyApp (TyCon "AwaitResult") (TyVar "a")))))))
-(DFunDef false "awaitUntil" ((PVar "task") (PVar "deadline") (PVar "token")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "liftIO") (ELam (PWild) (EApp (EApp (EApp (EVar "look") (EVar "task")) (EVar "deadline")) (EVar "token"))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "result")) () (EApp (EMethodRef "deferPure") (EVar "result"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitTask") (EVar "task")) (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token"))))) (ELam (PWild) (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "checkpoint") (EApp (EVar "go") (ELit LUnit)))))
+(DFunDef false "awaitUntil" ((PVar "task") (PVar "deadline") (PVar "token")) (ELetGroup ((lgb "go" (clause (PWild) (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "attempt") (ELam (PWild) (EApp (EApp (EApp (EVar "look") (EVar "task")) (EVar "deadline")) (EVar "token"))))) (ELam ((PVar "seen")) (EMatch (EVar "seen") (arm (PCon "Some" (PVar "result")) () (EApp (EMethodRef "deferPure") (EVar "result"))) (arm (PCon "None") () (EApp (EApp (EMethodRef "deferThen") (EApp (EVar "awaitAny") (EListLit (EApp (EVar "waitTask") (EVar "task")) (EApp (EVar "Deadline.wait") (EVar "deadline")) (EApp (EVar "CancelToken.wait") (EVar "token"))))) (ELam (PWild) (EApp (EVar "go") (ELit LUnit))))))))))) (EApp (EVar "go") (ELit LUnit))))
 (DTypeSig false "look" (TyFun (TyApp (TyCon "Task") (TyVar "a")) (TyFun (TyCon "Deadline") (TyFun (TyCon "CancelToken") (TyEffect ("Clock") (Some "e") (TyApp (TyCon "Option") (TyApp (TyCon "AwaitResult") (TyVar "a"))))))))
 (DFunDef false "look" ((PVar "task") (PVar "deadline") (PVar "token")) (EMatch (EApp (EVar "finished") (EVar "task")) (arm (PCon "Some" (PVar "value")) () (EApp (EVar "Some") (EApp (EVar "Finished") (EVar "value")))) (arm (PCon "None") () (EIf (EBinOp "||" (EApp (EVar "wasCancelled") (EVar "task")) (EApp (EVar "CancelToken.isCancelledNow") (EVar "token"))) (EApp (EVar "Some") (EVar "AwaitCancelled")) (EIf (EApp (EVar "Deadline.expiredNow") (EVar "deadline")) (EApp (EVar "Some") (EVar "AwaitTimedOut")) (EVar "None"))))))

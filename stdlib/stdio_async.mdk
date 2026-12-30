@@ -27,7 +27,7 @@
    This works only in a program built with `medaka build`. -}
 
 import async.{
-  Async, Wait, liftIO, awaitAny, checkpoint, waitRead, waitWrite, yield
+  Async, Wait, liftIO, attempt, awaitAny, checkpoint, waitRead, waitWrite, yield
 }
 import async.cancel_token.{CancelToken}
 import async.deadline.{Deadline}
@@ -131,20 +131,19 @@ readUntil : Stdio ->
 -- with the open row declared here.
 -- lint-disable-next-line rule-threaded-invariant
 readUntil (stdio@(Stdio token inFd _)) limit deadline cancelToken =
-  checkpoint
-    (deferThen
-      (liftIO (_ => match stop deadline cancelToken
-        Some True => deferPure (Ok ReadCancelled)
-        Some False => deferPure (Ok ReadTimedOut)
-        None => match stdioTryReadRaw token limit
-          Ok (Some block) =>
-            let bytes = adoptByteBlockUnsafe block
-            deferPure
-              (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
-          Ok None => deferThen (park deadline cancelToken [waitRead inFd]) (_ =>
-            readUntil stdio limit deadline cancelToken)
-          Err err => deferPure (Err (decodeError err))))
-      identity)
+  deferThen
+    (attempt (_ => match stop deadline cancelToken
+      Some True => deferPure (Ok ReadCancelled)
+      Some False => deferPure (Ok ReadTimedOut)
+      None => match stdioTryReadRaw token limit
+        Ok (Some block) =>
+          let bytes = adoptByteBlockUnsafe block
+          deferPure
+            (Ok (if B.length bytes == 0 then EndOfStream else Read bytes))
+        Ok None => deferThen (park deadline cancelToken [waitRead inFd]) (_ =>
+          readUntil stdio limit deadline cancelToken)
+        Err err => deferPure (Err (decodeError err))))
+    identity
 
 {- | Writes all of `bytes`, parking whenever standard output is full.
 
@@ -162,6 +161,21 @@ writeUntil : Stdio ->
 writeUntil stdio bytes deadline cancelToken =
   checkpoint (writeFrom 0 stdio bytes deadline cancelToken)
 
+-- `rest`, the rest of a write, after a turn for the other tasks.  While
+-- there is more to write the turn is a `yield`, where a cancelled task ends.
+-- After the last chunk the turn tests nothing: the whole message has gone
+-- out, and a task ended there would have its caller told that the write did
+-- not happen.
+turnWhen : Bool -> Async e a -> Async e a
+turnWhen True rest = deferThen yield (_ => rest)
+turnWhen False rest = deferThen (liftIO (_ => ())) (_ => rest)
+
+-- A look of a write: an `attempt` while there is more to write, so that a
+-- cancelled task writes no further chunk, and a plain call once the whole
+-- message has gone out, which only answers.
+lookWhen : Bool -> (Unit -> <e> a) -> Async e a
+lookWhen more act = if more then attempt act else liftIO act
+
 -- `writeUntil` with the first `offset` bytes already written.
 writeFrom : Int ->
   Stdio ->
@@ -175,7 +189,7 @@ writeFrom : Int ->
 -- lint-disable-next-line rule-threaded-invariant
 writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
   deferThen
-    (liftIO (_ => match stop deadline cancelToken
+    (lookWhen (offset < B.length bytes) (_ => match stop deadline cancelToken
       Some True => deferPure (Ok (WriteCancelled offset))
       Some False => deferPure (Ok (WriteTimedOut offset))
       None =>
@@ -186,8 +200,10 @@ writeFrom offset (stdio@(Stdio token _ outFd)) bytes deadline cancelToken =
           (lendByteBlockUnsafe bytes)
           offset
           (min 4096 (B.length bytes - offset)))
-          Ok (Some n) => deferThen yield (_ =>
-            writeFrom (offset + n) stdio bytes deadline cancelToken)
+          Ok (Some n) =>
+            turnWhen
+              (offset + n < B.length bytes)
+              (writeFrom (offset + n) stdio bytes deadline cancelToken)
           Ok None => deferThen (park deadline cancelToken [
             waitWrite outFd,
           ]) (_ =>
