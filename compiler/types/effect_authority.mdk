@@ -12,7 +12,7 @@ import types.effect_domain.{
   Param(..), dsub, drender, isSubTop, subTopOf, extendParam, appendParam,
   extendClosedParam, unspelledParam, dantichain, dresidue, dsubAny, djoinN,
   setCardCap, productNorm, renderAxisVal, domainKey, orderKey, orderLabel,
-  retagParam, joinsInAnyGrouping, patternKeepsSuffix
+  retagParam, joinsInAnyGrouping, patternKeepsSuffix, patternCloseParam
 }
 import support.util.{
   joinWith, reverseL, listLen, anyList, allList, dedupBy, filterList,
@@ -308,13 +308,14 @@ authOrder a =
   if hasOrder top then Some (orderKey top) else None
 
 -- The least term of the pattern range above [a] (the closure π of
--- EFFECTS-SEMANTICS §4.1): each constant extended to the pattern it begins,
+-- EFFECTS-SEMANTICS §4.1): each constant closed to the least pattern that
+-- holds it (`patternCloseParam`),
 -- a Product on its primary axis, a pattern-ranging variable kept, and any
 -- other variable the domain's top, since what it stands for may be an exact
 -- element.
 export
 authPatternClose : Authority -> Authority
-authPatternClose a = mapConstants extendParam (_ => True) a
+authPatternClose a = mapConstants patternCloseParam (_ => True) a
 
 -- Whether [a] lies in the pattern range: every constant a pattern (a fixed
 -- point of `extendParam`, on a Product's primary axis) and every variable

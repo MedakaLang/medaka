@@ -4,10 +4,13 @@ import list.{drop as listDrop}
 import types.effect_domain.{
   Param(..), djoin, drender, dsub, extendParam, extendClosedParam, appendParam,
   dantichain, setCardCap, writtenSetProblem, dsubAny, productPrimaryLift,
-  PathRefusal(..), pathRefusal, retagParam, isSubTop, unspelledParam
+  PathRefusal(..), pathRefusal, retagParam, isSubTop, unspelledParam,
+  patternCloseParam
 }
 import types.effect_rows.{atomBuiltin, atomsDiff, atomsUnion, renderAtoms}
-import types.effect_authority.{Authority(..), authSub, authJoinAll}
+import types.effect_authority.{
+  Authority(..), authSub, authJoinAll, isPatternParam
+}
 
 test "prefix coverage is directed and respects the host boundary" = expectAll [
   expectTrue
@@ -401,6 +404,140 @@ test "an extension keeps a pattern, extends an exact element, tops a Set member"
     expectEqual
       (drender (PPrefix (Some "cfg/*")))
       (drender (appendParam ".toml" (PPrefix (Some "cfg/*")))),
+  ]
+
+path : String -> Param
+path s = PPath (Some s)
+
+closedPath : String -> String
+closedPath s = drender (patternCloseParam (path s))
+
+test "an exact path closes to the pattern of everything under it" = expectAll
+  [
+    expectEqual (drender (path "src/*")) (closedPath "src"),
+    expectEqual (drender (path "src/*")) (closedPath "src/"),
+    expectEqual (drender (path "src/*")) (closedPath "./src"),
+    expectEqual (drender (path "src/*")) (closedPath "src/."),
+    expectEqual (drender (path "a/b/*")) (closedPath "a//b"),
+    expectEqual (drender (path "data/app.db/*")) (closedPath "data/app.db"),
+    expectEqual (drender (path "./*")) (closedPath "."),
+    expectEqual (drender (path "../*")) (closedPath ".."),
+    expectEqual (drender (path "../x/*")) (closedPath "../x"),
+    expectEqual (drender (path "/*")) (closedPath "/"),
+    expectEqual (drender (path "/*")) (closedPath "/.."),
+    expectEqual (drender (path "/etc/*")) (closedPath "/etc"),
+    expectEqual (drender (path "src/x/../*")) (closedPath "src/x/.."),
+    -- A pattern and the whole domain are their own closure.
+    expectEqual (drender (path "src*")) (closedPath "src*"),
+    expectEqual (drender (path "src/*")) (closedPath "src/*"),
+    expectEqual
+      (drender (PPath None))
+      (drender (patternCloseParam (PPath None))),
+    -- The directory, and what is under it, and no sibling that the pattern the
+    -- path begins would hold.
+    expectTrue (dsub (path "src") (patternCloseParam (path "src"))),
+    expectTrue (dsub (path "src/a/b") (patternCloseParam (path "src"))),
+    expectFalse (dsub (path "src2/x") (patternCloseParam (path "src"))),
+    expectTrue (dsub (path "src2/x") (extendParam (path "src"))),
+    expectFalse
+      (dsub
+        (path "data/app.db-journal")
+        (patternCloseParam (path "data/app.db"))),
+    expectFalse (dsub (path "src/../x") (patternCloseParam (path "src"))),
+  ]
+
+test "only the path order closes to a directory" = expectAll [
+  expectEqual
+    (drender (PPrefix (Some "cfg/k*")))
+    (drender (patternCloseParam (PPrefix (Some "cfg/k")))),
+  expectEqual
+    (drender (extendParam (PProgram (Some "bin/tool"))))
+    (drender (patternCloseParam (PProgram (Some "bin/tool")))),
+  expectEqual
+    (drender (extendParam (PProgram (Some "git"))))
+    (drender (patternCloseParam (PProgram (Some "git")))),
+  expectEqual
+    (drender (PSet None))
+    (drender (patternCloseParam (PSet (Some ["GET"])))),
+  expectEqual
+    (drender
+      (PProduct [
+        ("Host", PPrefix (Some "a.com/*")),
+        ("Method", PSet (Some ["GET"])),
+      ]))
+    (drender
+      (patternCloseParam
+        (PProduct [
+          ("Host", PPrefix (Some "a.com/")),
+          ("Method", PSet (Some ["GET"])),
+        ]))),
+]
+
+closurePaths : List Param
+closurePaths = map path [
+  "a",
+  "./a",
+  "a/",
+  "a//x",
+  "a/x",
+  "a/./x",
+  "a/.",
+  "a/*",
+  "a*",
+  "a/x*",
+  "/a",
+  "/../a",
+  "/a/",
+  ".",
+  "./",
+  "..",
+  "../a",
+  "../*",
+  "a/../b",
+  "a/..",
+  "a/../*",
+  "b",
+  "ab",
+  "a/x/y",
+  "*",
+  "/",
+  "/*",
+  "./*",
+  "a.db",
+  "a.db-wal",
+]
+
+-- The laws of the closure π at a path label (EFFECTS-SEMANTICS §2.3), over every
+-- pair of the spellings above: it holds what it closes, it is a pattern, it
+-- closes a pattern to itself, and it lies within every pattern that holds the
+-- path, so it is the least of them.
+test "the closure of a path is the least pattern that holds it" =
+  let closed = map (e => (e, patternCloseParam e)) closurePaths
+  let patterns = filter isPatternParam closurePaths
+  let notLeast =
+    flatMap
+      ((e, c) =>
+        map
+          (q => "\{drender e} within\{drender q}")
+          (filter (q => dsub e q && not (dsub c q)) patterns))
+      closed
+  expectAll [
+    expectEqual
+      []
+      (map
+        (pair => drender (fst pair))
+        (filter ((e, c) => not (dsub e c)) closed)),
+    expectEqual
+      []
+      (map
+        (pair => drender (fst pair))
+        (filter ((_, c) => not (isPatternParam c)) closed)),
+    expectEqual
+      []
+      (map
+        drender
+        (filter (q => drender (patternCloseParam q) /= drender q) patterns)),
+    expectEqual [] notLeast,
   ]
 
 pat : String -> Param

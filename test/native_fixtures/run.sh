@@ -1412,6 +1412,13 @@ confine_case method_body_once . "[\"14\", \"24\"]
 # granted the call site's pattern, and a name climbing out of it is refused.
 confine_case pattern_binder . "in: Ok
 out: Err ENOTCAPABLE: data/../pwned.txt $outside [\"data/*\"]"
+# An exact path at a pattern-ranging binder is granted the pattern of what is
+# under it, which the refusals name: the directory and the paths below it, and
+# a regular file named as the root.
+confine_case closed_root . "in: Ok
+out: Err ENOTCAPABLE: cfg/../secret.txt $outside [\"cfg/*\"]
+link: Err ENOTCAPABLE: cfg/out $outside [\"cfg/*\"]
+file: Ok" interp
 # A `..` in a path's constant part is refused before any grant exists: a `..`
 # after a named component is never within a narrower bound, so a `data/*` bound
 # does not cover a write under `data/../`, and the program does not check.

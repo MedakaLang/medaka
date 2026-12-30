@@ -196,7 +196,7 @@ import types.effect_domain.{
   canonParam,
   domainKey,
   orderKey,
-  extendParam,
+  patternCloseParam,
   subTopOf,
   writtenSetProblem,
 }
@@ -2672,7 +2672,7 @@ authArgOf mctx etbl tvs l pat (TyAuth ps loc) =
               (ppAuthArg
                 (Ref noTypeNames)
                 (Ref 0)
-                (AConst (extendParam written)))))
+                (AConst (patternCloseParam written)))))
       ()
       lits
   authJoinAll (map (authTermOf mctx etbl tvs l pat) ps)

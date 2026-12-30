@@ -1292,7 +1292,7 @@ ordinaryInPatternSlotMsg n l =
 export
 exactInPatternSlotMsg : String -> String -> String -> String
 exactInPatternSlotMsg l written closed =
-  "`\{written}` is an exact element of `\{l}`, but it fills an `Authority \{l}*` slot, which takes only patterns; write the pattern it begins, `\{closed}`, or `*`"
+  "`\{written}` is an exact element of `\{l}`, but it fills an `Authority \{l}*` slot, which takes only patterns; write the least pattern that holds it, `\{closed}`, or `*`"
 
 export
 authorityAsTypeMsg : String -> String

@@ -1,0 +1,78 @@
+-- An exact path that reaches a pattern-ranging binder closes to the pattern of
+-- everything under it, the least pattern that holds it: the directory itself and
+-- the paths below it.  A text label still closes to the pattern the text begins.
+effect Store Prefix
+
+rf : (p : String) -> <FileRead p, Stdout> Unit
+rf p = println p
+
+put : (k : String) -> <Store k> Unit
+put _ = ()
+
+data DataDir (d : Authority FileWrite*) = DataDir (String @d)
+
+under : (dir : String @FileRead*) -> String -> <FileRead dir, Stdout> Unit
+under dir name = rf (dir ++ "/" ++ name)
+
+itself : (dir : String @FileRead*) -> <FileRead dir, Stdout> Unit
+itself dir = rf dir
+
+below : (dir : String @FileRead*) -> String -> String @dir
+below dir name = dir ++ "/" ++ name
+
+putUnder : (k : String @Store*) -> <Store k> Unit
+putUnder k = put k
+
+plain : String -> <FileRead "src/*", Stdout> Unit
+plain name = under "src" name
+
+root : Unit -> <FileRead "src/*", Stdout> Unit
+root _ = itself "src"
+
+slashed : String -> <FileRead "src/*", Stdout> Unit
+slashed name = under "src/" name
+
+dotted : String -> <FileRead "src/*", Stdout> Unit
+dotted name = under "./src/." name
+
+doubled : String -> <FileRead "a/b/*", Stdout> Unit
+doubled name = under "a//b" name
+
+working : String -> <FileRead "./*", Stdout> Unit
+working name = under "." name
+
+absolute : String -> <FileRead "/etc/*", Stdout> Unit
+absolute name = under "/etc" name
+
+file : Unit -> <FileRead "data/app.db/*", Stdout> Unit
+file _ = itself "data/app.db"
+
+wider : String -> <FileRead "src*", Stdout> Unit
+wider name = under "src" name
+
+result : String -> <FileRead "src/*", Stdout> Unit
+result name = rf (below "src" name)
+
+either : Bool -> String -> <FileRead "lib/*", FileRead "src/*", Stdout> Unit
+either c name = under (if c then "src" else "lib") name
+
+held : Unit -> DataDir "data/*"
+held _ = DataDir "data"
+
+text : Unit -> <Store "cfg*"> Unit
+text _ = putUnder "cfg"
+
+main : <FileRead "./*", FileRead "/etc/*", Store "cfg*", Stdout> Unit
+main =
+  plain "x"
+  root ()
+  slashed "x"
+  dotted "x"
+  doubled "x"
+  working "x"
+  absolute "x"
+  file ()
+  wider "x"
+  result "x"
+  either True "x"
+  text ()
