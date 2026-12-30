@@ -1559,13 +1559,24 @@ emitProgramWith : WasmEmit ->
   EmitPlan ->
   CProgram ->
   Result (List SymbolDefect) String
-emitProgramWith emit input plan cp = do
-  text <- emitProgramCore emit input plan cp
+emitProgramWith emit0 input plan cp = do
+  let emit = withPlan plan emit0
+  text <- emitCheckedProgram emit input plan cp
   finishCheckedText
     (RecordedGaps !emit.gapSymbols)
     !emit.symbols
     !emit.callCoverage
     text
+
+emitCheckedProgram : WasmEmit ->
+  WasmEmitInput ->
+  EmitPlan ->
+  CProgram ->
+  Result (List SymbolDefect) String
+emitCheckedProgram emit input plan (cp@(CProgram groups _ _ _ _ _)) =
+  refuseUnprovidedExternsW emit input plan cp
+  seedPhysicalW emit (physicalPlanW plan)
+  emitRefProgram (makeProg emit plan cp) plan groups
 
 -- Strict and record modes share one semantic gateway; only target gaps may
 -- become record events instead of a refusal.
@@ -1593,33 +1604,13 @@ refuseUnprovidedExternsW emit input plan cp =
             (f => noteGapAtW emit (findingBinding f) (renderExternFinding f))
             findings
 
-emitProgramCore : WasmEmit ->
-  WasmEmitInput ->
-  EmitPlan ->
-  CProgram ->
-  Result (List SymbolDefect) String
-emitProgramCore emit input plan cp =
-  emitUniqueProgram
-    { emit |
-      externFacts = requirementFacts plan.externRequirements,
-      physical = plan.wasmPhysical,
-      identity = match plan.identity
-        Ok identity => Some identity
-        Err _ => None,
-    }
-    input
-    plan
-    cp
-
-emitUniqueProgram : WasmEmit ->
-  WasmEmitInput ->
-  EmitPlan ->
-  CProgram ->
-  Result (List SymbolDefect) String
-emitUniqueProgram emit input plan (cp@(CProgram groups _ _ _ _ _)) =
-  refuseUnprovidedExternsW emit input plan cp
-  seedPhysicalW emit (physicalPlanW plan)
-  emitRefProgram (makeProg emit plan cp) plan groups
+-- [emit] with the facts of [plan] that every emission of it reads.
+withPlan : EmitPlan -> WasmEmit -> WasmEmit
+withPlan plan emit = { emit |
+  externFacts = requirementFacts plan.externRequirements,
+  physical = plan.wasmPhysical,
+  identity = toOption plan.identity,
+}
 
 -- ── gap census driver ────────────────────────────────────────────────────────
 -- The WasmGC peer of llvm_emit's emitProgramGaps: emit EVERY binding (fns +
@@ -1636,14 +1627,7 @@ emitProgramGaps : WasmEmitInput ->
   Result (List SymbolDefect) (List String)
 emitProgramGaps input plan (cp@(CProgram groups _ _ _ _ _)) =
   let emit = freshWasmEmit WGapRecord
-  let emit = { emit |
-    externFacts = requirementFacts plan.externRequirements,
-    physical = plan.wasmPhysical,
-    closureChecked = False,
-    identity = match plan.identity
-      Ok identity => Some identity
-      Err _ => None,
-  }
+  let emit = { withPlan plan emit | closureChecked = False }
   refuseUnprovidedExternsW emit input plan cp
   seedPhysicalW emit (physicalPlanW plan)
   let emit =
