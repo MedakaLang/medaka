@@ -236,7 +236,7 @@ Read once, at the first `regionEnter`:
 |---|---|
 | `MEDAKA_REGIONS=1` | regions are opened; without it both calls only count |
 | `MEDAKA_REGIONS_VERIFY=1` | an arena's addresses are never used again and its pages are made unreadable at the exit, so the use of a cell that was not copied out is a fault, and a write of one into a cell ends the program at the write (a copy of many words into a cell is not looked at; a cell among them faults when it is read). For tests: a nesting depth has 64 GiB of addresses. With under 1 GiB of them left a call at that depth opens no region; a region opened with more left that then outgrows it ends the program |
-| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12), written without the `*` the build's variable takes. A listed site that no call named has a `regions-listed` line among the counters |
+| `MEDAKA_REGIONS_SITES=1,4` | only the regions of those sites are opened. A site is a number, or the name of a function the build made a site (§12), written without the `*` the build's variable takes. A listed site that no call named has a `regions-listed` line among the counters; a call on another thread than the regions', or after the mode has ended, is not seen |
 | `MEDAKA_REGIONS_EVERY=N` | of the calls that would open a region, every Nth does: for running a program that enters a site very many times under the check |
 | `MEDAKA_REGIONS_CENSUS=1` | without `MEDAKA_REGIONS=1`: no region is opened, and each site's calls and the bytes allocated inside them are counted and printed as the program ends (§12) |
 | `MEDAKA_REGIONS_STATS=1` | counters on stderr as the program ends, a line for each site |
@@ -278,9 +278,11 @@ forwarder the inliner took; that the forwarder chosen by name opens its region a
 each call, and after `*` makes no site; that a site listed by name is the only one
 opened, and a listed name no call gave is reported; that `MEDAKA_REGIONS_EVERY`
 opens its share; the census's counts, and a listed site's bytes outside the other
-listed sites; that `allocBytes` counts a cell once, where it is built, and not the
-copy an exit makes; the counters in a file, for a program that performs `<Stdout>`
+listed sites; the counters in a file, for a program that performs `<Stdout>`
 alone; and that a depth out of addresses under the check opens no more regions.
+`alloc_bytes.mdk` there bounds `allocBytes` from both sides, with regions off, on
+and checked, for a list that three exits copy and for copies that alternate with
+cells built outside any region.
 `compiler/ir/core_region_sites_test.mdk` tests the pass on Core IR.
 
 The nightly job `regions-soak` runs gates of the merge tier that put the compiler's
@@ -368,9 +370,11 @@ output under the check with regions at 761 of its functions, 3.1 million regions
 No run used a cell its region had freed. The sweep found one fault in the runtime:
 `allocBytes` read the collector's count alone, so a region's cells were not counted.
 It now counts a cell where it is built, in an arena or in the heap, and not again
-where an exit copies it. An arena counts a cell's header where the collector counts
-its rounding, so the figure with regions on is near the plain one and not equal to
-it.
+where an exit copies it: each copy takes away what the place it went to counts for
+it. The collector counts a block of small cells when the block is taken, not as each
+is handed out, so the copies cannot be read off its total. An arena counts a cell's
+header where the collector counts its rounding, so the figure with regions on is
+near the plain one and not always equal to it.
 
 CPU seconds, the mean of interleaved rounds:
 

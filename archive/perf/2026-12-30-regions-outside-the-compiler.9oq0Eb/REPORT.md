@@ -206,18 +206,27 @@ counts and outermost bytes, `allocBytes` inside a region and the counters in a
 file. `compiler/ir/core_region_sites_test.mdk` tests the pass on
 Core IR.
 
-**After the rounds.** A non-author review of the change, by probes, found no wrong
-output and no freed cell used. It found that the first fix of `allocBytes` counted
-8 bytes again for each cell an exit copied (a list returned through 15 nested sites
-read as 15.2 MB against 3.2 MB plain; 3.2 MB after the second fix), that a
-misspelt site name was accepted without a word, and several sentences of the design
-that a probe contradicted. The runtime changed after the rounds above: an exit now
-reads the allocators' counts twice, and a call's site is named before the depth
-limit skips it. The PDS driver was built again and run beside the binaries of the
-rounds, ten interleaved rounds ([pds-after-review.tsv](pds-after-review.tsv),
+**After the rounds.** Two non-author reviews of the change, by probes, found no
+wrong output and no freed cell used. `allocBytes` took three tries. The first fix
+counted 8 bytes again for each cell an exit copied (a list returned through 15
+nested sites read as 15.2 MB against 3.2 MB plain). The second read the copies off
+the collector's total before and after an exit, and the collector counts a block
+of 128 small cells when its first is taken: where that first was always a copy,
+2,000 turns of one cell copied out and 127 built outside read as 97 KB against
+8.2 MB. The third counts each copy as the place it went to counts it, and both
+probes now read the plain figure. The reviews also found a misspelt site name
+accepted without a word, and sentences of the design that a probe contradicted.
+
+The runtime's exit path therefore changed after the rounds above: each copy adds
+to one more counter, and a call's site is named before the nesting and depth limits
+skip it. The PDS driver was built again and run beside the binaries of the rounds,
+ten interleaved rounds each time. After the second fix
+([pds-after-review.tsv](pds-after-review.tsv),
 [measure-pds3.sh.txt](measure-pds3.sh.txt)): plain 2.86 CPU-s before and 2.91
-after, the census placement with regions on 2.28 before and 2.22 after. The ranges
-overlap in both pairs. The compiler's and the JSON program's rounds were not run
+after, the census placement with regions on 2.28 before and 2.22 after. After the
+third ([pds-after-review-2.tsv](pds-after-review-2.tsv)): plain 2.80 before and 2.82
+after, the placement with regions on 2.04 before and 2.11 after. The ranges
+overlap in every pair. The compiler's and the JSON program's rounds were not run
 again.
 
 ## Limits and follow-up

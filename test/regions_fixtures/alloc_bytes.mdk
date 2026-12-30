@@ -1,0 +1,45 @@
+-- `allocBytes` with regions on counts a cell once, where it is built: in an
+-- arena or in the heap, and not again where an exit copies it.  A cell of
+-- these lists is 24 bytes, counted as 32 by the collector and by an arena
+-- (test/regions_test.mdk).
+
+withRegionAt : Int -> (Unit -> <e> a) -> <e> a
+withRegionAt site f =
+  let token = regionEnter site
+  regionLeave token (f ())
+
+grow : Int -> List Int -> List Int
+grow n acc = if n == 0 then acc else grow (n - 1) (n :: acc)
+
+-- A list built three regions deep, which three exits copy: counted at each
+-- copy as well, a cell would read as 56 bytes.
+nested : Int -> List Int
+nested n =
+  withRegionAt 1 (_ => withRegionAt 2 (_ => withRegionAt 3 (_ => grow n [])))
+
+-- One cell copied out of a region, then 127 built outside any, time after
+-- time.  The collector counts a block of 128 such cells when its first is
+-- taken, and here that first is always the copy: a count of the copies read
+-- off the collector's total would take away the whole block each time.
+mixed : Int -> Int -> Int
+mixed turns cells =
+  if turns == 0 then
+    cells
+  else
+    let one = withRegionAt 4 (_ => [turns])
+    mixed (turns - 1) (cells + length (grow 127 one))
+
+bounded : Float -> Int -> Bool
+bounded bytes cells =
+  bytes >= intToFloat (24 * cells) && bytes <= intToFloat (44 * cells)
+
+main =
+  let start = allocBytes ()
+  let deep = length (nested 4000)
+  let middle = allocBytes ()
+  let wide = mixed 2000 0
+  let finish = allocBytes ()
+  println deep
+  println (bounded (middle - start) deep)
+  println wide
+  println (bounded (finish - middle) wide)

@@ -607,19 +607,51 @@ test "regions: MEDAKA_REGIONS_STATS_FILE takes the counters off stderr" = withSc
     ])
 
 -- The regions of the fixture pass the 64 GiB of addresses their depth has,
--- which the check does not use again.
+-- which the check does not use again.  The fixture's header has the number it
+-- prints; a run of it with the collector alone takes twice the checked run's
+-- time, so the row has none.
+manyChecked : String -> <Exec, IO, FileRead> Expectation
+manyChecked bin = match boundedVerbSeconds 300 "env" (modeEnv ++ [bin])
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok (code, out, err) => expectAll [
+    labelFail "exit code" (expectEqual 0 code),
+    labelFail "stdout" (expectEqual "389091\n" out),
+    labelFail "regions opened" (expectAtLeast 2000 (opened err)),
+    labelFail
+      "calls that opened nothing"
+      (expectAtLeast 1 (counter "(skipped " err)),
+  ]
+
 test "regions: under the check a depth out of addresses opens no more regions" = withScratchDir
   (w =>
     let bin = "\{w}/many"
     expectAll [
       build (fixture "many_regions") bin,
+      whereOffered [bin, "1"] (_ => manyChecked bin),
+    ])
+
+-- What `alloc_bytes.mdk` prints when both of its figures are in bounds.
+inBounds : String
+inBounds = "4000\nTrue\n256000\nTrue\n"
+
+allocBytesAlike : String -> List String -> <Exec, IO, FileRead> Expectation
+allocBytesAlike bin env = match boundedVerbSeconds 300 "env" (env ++ [bin])
+  Err e => fail "could not spawn \{bin}: \{e}"
+  Ok (code, out, err) => expectAll [
+    labelFail "exit code" (expectEqual 0 code),
+    labelFail "stdout: \{err}" (expectEqual inBounds out),
+  ]
+
+test "regions: allocBytes counts a cell once, where it is built" = withScratchDir
+  (w =>
+    let bin = "\{w}/bytes"
+    expectAll [
+      build (fixture "alloc_bytes") bin,
       whereOffered
         [bin]
-        (_ => expectAll [
-          sameUnder 2000 bin [] modeEnv,
-          withCounters bin modeEnv (err =>
-            labelFail
-              "calls that opened nothing"
-              (expectAtLeast 1 (counter "(skipped " err))),
+        (_ => expectEach [
+          ("regions off", allocBytesAlike bin []),
+          ("regions on", allocBytesAlike bin ["MEDAKA_REGIONS=1"]),
+          ("checked", allocBytesAlike bin modeEnv),
         ]),
     ])

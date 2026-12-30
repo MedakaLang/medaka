@@ -690,7 +690,9 @@ static int mdk_wb_on = 1;
  *   MEDAKA_REGIONS_STATS=1   counters on stderr at exit, a line for each site,
  *                            which the census prints whether or not it is set,
  *                            and a `regions-listed` line for each listed site
- *                            that no call named;
+ *                            that no call named (a call on another thread
+ *                            than the regions', or after the mode has ended,
+ *                            is not seen);
  *   MEDAKA_REGIONS_STATS_FILE=<path>  the counters are added to the end of that
  *                            file instead, for a program whose stderr is read
  *                            by another.  The file is opened as the program
@@ -1569,8 +1571,8 @@ static struct {
   unsigned long long regions, skipped, arena_bytes, max_arena, copied_cells, copied_bytes,
       copied_to_heap, rem_cells, noted_cells, heap_cells, heap_bytes, fixed_words, wb_note,
       wb_store, close_ns;
-  /* What the exits' copies added to the allocators' own counts
-   * (mdk_rgn_counted). */
+  /* What the exits' copies added to the counts `allocBytes` reads
+   * (mdk_rgn_fwd). */
   unsigned long long copies_counted;
 } mdk_rgn_stat;
 
@@ -1697,6 +1699,17 @@ static __attribute__((noinline)) void *mdk_rgn_overflow(long long n) {
 static unsigned long long *mdk_rgn_work;
 static size_t mdk_rgn_work_n, mdk_rgn_work_cap;
 
+/* What the collector's count of bytes rises by for the heap cell of `n` bytes
+ * at `cell`.  A small cell is counted as its granules, when its list is filled
+ * and not when it is handed out, so the rise is not read off the count. */
+static inline size_t mdk_rgn_heap_counted(const void *cell, size_t n) {
+#if GC_VERSION_MAJOR == 8 && GC_VERSION_MINOR == 2
+  if (n < MDK_ALLOC_INLINE_LIMIT && mdk_inline_alloc_ok)
+    return mdk_refill_granules(n) * GC_GRANULE_BYTES;
+#endif
+  return GC_size(cell);
+}
+
 /* The value to hold in place of `w` once region `g` is gone: `w` itself unless it
  * is one of g's cells, which is copied to the allocator in force (once). */
 static inline long long mdk_rgn_fwd(struct mdk_rgn *g, long long w) {
@@ -1709,6 +1722,8 @@ static inline long long mdk_rgn_fwd(struct mdk_rgn *g, long long w) {
   if ((h & 0xFFFFull) != MDK_RGN_LIVE)
     mdk_rgn_die("a value points into a region at no cell of it");
   size_t n = (size_t)(h >> 16);
+  const struct mdk_rgn *to = mdk_rgn_cur;
+  const char *bump0 = to != NULL ? to->bump : NULL;
   void *copy = mdk_alloc_fields((long long)n);
   memcpy(copy, cell, n);
   cell[-1] = MDK_RGN_MOVED;
@@ -1716,6 +1731,11 @@ static inline long long mdk_rgn_fwd(struct mdk_rgn *g, long long w) {
   mdk_rgn_push_pair(&mdk_rgn_work, &mdk_rgn_work_n, &mdk_rgn_work_cap, copy, n);
   mdk_rgn_stat.copied_cells++;
   mdk_rgn_stat.copied_bytes += n;
+  /* The copy is a cell of the parent's arena, header and all, or a heap cell:
+   * no region stays open, or the parent's arena had no room. */
+  mdk_rgn_stat.copies_counted += to != NULL && to->bump != bump0
+                                     ? (unsigned long long)(to->bump - bump0)
+                                     : mdk_rgn_heap_counted(copy, n);
   return (long long)(uintptr_t)copy;
 }
 
@@ -1787,15 +1807,6 @@ static unsigned long long mdk_rgn_now(void) {
 
 static void mdk_rgn_fwd_statics(struct mdk_rgn *g);
 
-/* What the allocators in force at an exit have counted: the collector's bytes
- * and the place of the parent arena's next cell.  The difference of two
- * readings is what was allocated between them, a cell's header and the
- * collector's rounding included. */
-static inline unsigned long long mdk_rgn_counted(const struct mdk_rgn *parent) {
-  return (unsigned long long)GC_get_total_bytes() +
-         (parent != NULL ? (unsigned long long)(uintptr_t)parent->bump : 0);
-}
-
 /* Close the innermost region, forwarding `*result`. */
 static void mdk_rgn_close(long long *result) {
   unsigned long long t0 = mdk_rgn_now();
@@ -1810,8 +1821,6 @@ static void mdk_rgn_close(long long *result) {
   size_t used = (size_t)(g->bump - g->mark);
   int site = mdk_rgn_site[d];
   unsigned long long copied0 = mdk_rgn_stat.copied_bytes;
-  /* Nothing is allocated from here to the end of the copying but the copies. */
-  unsigned long long counted0 = mdk_rgn_counted(parent);
   if (mdk_rgn_break != 2) *result = mdk_rgn_fwd(g, *result);
   mdk_rgn_fwd_statics(g);
   mdk_rgn_stat.rem_cells += g->rem_n;
@@ -1838,7 +1847,6 @@ static void mdk_rgn_close(long long *result) {
     if (mdk_gc_generational && (parent == NULL || mdk_rgn_depth_of(copy) == 0))
       mdk_gc_wb_gen(copy);
   }
-  mdk_rgn_stat.copies_counted += mdk_rgn_counted(parent) - counted0;
   mdk_rgn_depth = d - 1;
   if (used != 0) {
     char *end = (char *)(((uintptr_t)g->bump + mdk_rgn_page - 1) & ~(uintptr_t)(mdk_rgn_page - 1));
@@ -1968,11 +1976,12 @@ static void mdk_rgn_stats_open(void) {
 }
 
 /* What `allocBytes` reports: the collector's count and the bytes the arenas
- * have handed out, less what the exits' copies added to either, so a cell is
- * counted where it was built and not again where it was copied to.  An arena
- * counts a cell's header where the collector counts its rounding, so the figure
- * with regions open is near the plain one, not equal to it.  It never falls.
- * The open arenas are read by the thread that owns them alone. */
+ * have handed out, less what each copy an exit made added to either
+ * (mdk_rgn_fwd), so a cell is counted where it was built and not again where
+ * it was copied to.  An arena counts a cell's header where the collector counts
+ * its rounding, so the figure with regions open is near the plain one, not
+ * equal to it.  It never falls.  The open arenas are read by the thread that
+ * owns them alone. */
 static double mdk_rgn_alloc_bytes(void) {
   static double most;
   unsigned long long arenas = mdk_rgn_stat.arena_bytes;
@@ -2116,14 +2125,15 @@ static void mdk_rgn_push_roots(void) {
 /* A counted call of the census: what `regionEnter` does in place of opening a
  * region. */
 static __attribute__((noinline)) void mdk_rgn_census_enter(int nest, long long site_word) {
-  if (nest >= MDK_RGN_NEST_MAX) return;
   if (!mdk_rgn_owned) {
     mdk_rgn_owner = pthread_self();
     mdk_rgn_owned = 1;
   } else if (!pthread_equal(pthread_self(), mdk_rgn_owner)) {
     return;
   }
+  /* Before the nesting limit: a call past it has still named its site. */
   int row = mdk_rgn_site_of(site_word);
+  if (nest >= MDK_RGN_NEST_MAX) return;
   mdk_rgn_opened[nest / 64] |= 1ull << (nest % 64);
   mdk_rgn_census_row[nest] = row;
   mdk_rgn_census_at[nest] = (unsigned long long)GC_get_total_bytes();
@@ -2160,8 +2170,7 @@ long long mdk_region_enter(long long site_word) {
     if (mdk_rgn_state != 1) return token;
   }
   /* The tables of sites are the owning thread's, as the regions are. */
-  if (nest >= MDK_RGN_NEST_MAX ||
-      (mdk_rgn_owned && !pthread_equal(pthread_self(), mdk_rgn_owner))) {
+  if (mdk_rgn_owned && !pthread_equal(pthread_self(), mdk_rgn_owner)) {
     mdk_rgn_stat.skipped++;
     return token;
   }
@@ -2169,8 +2178,9 @@ long long mdk_region_enter(long long site_word) {
     mdk_rgn_owner = pthread_self();
     mdk_rgn_owned = 1;
   }
+  /* Before the limits: a call they skip has still named its site. */
   int site = mdk_rgn_site_of(site_word);
-  if (mdk_rgn_depth == MDK_RGN_MAX_DEPTH || !mdk_rgn_rows[site].on ||
+  if (nest >= MDK_RGN_NEST_MAX || mdk_rgn_depth == MDK_RGN_MAX_DEPTH || !mdk_rgn_rows[site].on ||
       (mdk_rgn_every != 1 && ++mdk_rgn_every_n % mdk_rgn_every != 0) ||
       /* Under the check a depth's addresses are not used again: with under
        * MDK_RGN_BIG of them left, the call opens nothing.  A region opened

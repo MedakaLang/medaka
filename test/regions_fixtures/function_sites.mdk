@@ -35,15 +35,13 @@ tableOf n = table n
 note : Ref (List Int) -> Int -> Unit
 note seen n = seen := n :: !seen
 
--- `allocBytes` counts the cells built between its two readings once, in a
--- region as outside one: a cell of the list is 24 bytes, counted as 32, and
--- the copy an exit makes of it is not counted again.
+-- `allocBytes` counts the cells built between its two readings, in a region
+-- as outside one.
 counted : Int -> <IO> Bool
 counted n =
   let before = allocBytes ()
   let xs = build n
-  let bytes = allocBytes () - before
-  bytes >= intToFloat (16 * length xs) && bytes <= intToFloat (36 * length xs)
+  allocBytes () - before >= intToFloat (16 * length xs)
 
 main =
   let seen = Ref []

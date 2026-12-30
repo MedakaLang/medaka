@@ -1,7 +1,9 @@
 -- 2,600 regions of 32 MB at one nesting depth.  Under the check a depth's
 -- addresses are not used again, so the regions pass its 64 GiB: the last of
--- them are not opened, and the program prints the same number
--- (test/regions_test.mdk).
+-- them are not opened, and the program prints the same number, 389091
+-- (test/regions_test.mdk).  An argument gives another count of regions.
+
+import int as Int
 
 upTo : Int -> List Int
 upTo n = [1..=n]
@@ -15,4 +17,9 @@ loop : Int -> Int -> Int
 loop acc k =
   if k == 0 then acc else loop ((acc + sumTo k 1000000) % 1000003) (k - 1)
 
-main = println (loop 0 2600)
+turns : List String -> Int
+turns given = match filterMap Int.parse given
+  n :: _ => n
+  [] => 2600
+
+main = println (loop 0 (turns (args ())))
