@@ -171,7 +171,7 @@ inductive HasTy (S : List FunDef) (B : List Auth) : List Ty → Tm → Ty → Ro
       HasTy S B Γ (.letE a b) tb (ra.join rb)
   | ite {Γ c a b qc rc ta ra tb rb t} :
       HasTy S B Γ c (.str qc) rc → HasTy S B Γ a ta ra → HasTy S B Γ b tb rb →
-      Ty.lub ta tb = some t →
+      Ty.lub B ta tb = some t →
       HasTy S B Γ (.ite c a b) t ((rc.join ra).join rb)
   | fn {Γ f fd as rs} :
       S[f]? = some fd → boundsOk B as fd.bounds = true →
@@ -225,7 +225,7 @@ def infer (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × R
       | some (ta, ra) =>
         match infer S B Γ b with
         | some (tb, rb) =>
-          match Ty.lub ta tb with
+          match Ty.lub B ta tb with
           | some t => some (t, (rc.join ra).join rb)
           | none => none
         | none => none

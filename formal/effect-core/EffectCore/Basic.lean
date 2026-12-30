@@ -199,18 +199,40 @@ theorem ATm.lits_den {a : ATm} (h : a.vars = []) {δ : Nat → Auth} {x : Str}
   · exact h'
   · rw [h] at hk; cases hk
 
-/-- The authority of `e₁ ++ e₂` from those of its parts.  With no variable on either
-    side, each pattern of the left is extended by each of the right.  Otherwise the
-    left side's patterns, and the bounds of its variables, are opened: a variable is
-    not kept, since nothing says what it stands for is a pattern. -/
+/-- Whether every text within the term is the empty text. -/
+def ATm.onlyEmpty (a : ATm) : Bool :=
+  a.vars.isEmpty && a.lits.all (fun p => p == .exact [])
+
+theorem ATm.onlyEmpty_den {a : ATm} (h : a.onlyEmpty = true) {δ : Nat → Auth} {x : Str}
+    (hx : (a.eval δ).den x) : x = [] := by
+  simp only [ATm.onlyEmpty, Bool.and_eq_true, List.isEmpty_iff, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨p, hp, hd⟩ := ATm.lits_den h.1 hx
+  rw [h.2 p hp] at hd
+  exact hd
+
+/-- The authority of `e₁ ++ e₂` from those of its parts.  A side that is only the
+    empty text leaves the other side as it is.  With no variable on either side,
+    each pattern of the left is extended by each of the right.  Otherwise the left
+    side's patterns, and the bounds of its variables, are opened: a variable is not
+    kept, since nothing says what it stands for is a pattern. -/
 def ATm.cat (B : List Auth) (a b : ATm) : ATm :=
-  if a.vars.isEmpty && b.vars.isEmpty then .lit (Auth.cat a.lits b.lits)
+  if a.onlyEmpty then b
+  else if b.onlyEmpty then a
+  else if a.vars.isEmpty && b.vars.isEmpty then .lit (Auth.cat a.lits b.lits)
   else .lit (ATm.hull B a).open
 
 theorem ATm.cat_sound {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ) {a b : ATm} {x y : Str}
     (hx : (a.eval δ).den x) (hy : (b.eval δ).den y) :
     ((ATm.cat B a b).eval δ).den (x ++ y) := by
   unfold ATm.cat
+  split
+  · rename_i h
+    rw [ATm.onlyEmpty_den h hx]
+    simpa using hy
+  split
+  · rename_i h
+    rw [ATm.onlyEmpty_den h hy, List.append_nil]
+    exact hx
   split
   · rename_i h
     simp only [Bool.and_eq_true, List.isEmpty_iff] at h

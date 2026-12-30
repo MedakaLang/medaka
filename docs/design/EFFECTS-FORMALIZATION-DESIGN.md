@@ -234,11 +234,13 @@ Links. The `Net` and `Exec` bounds. Policies and manifests as objects.
 
 ### 4.2 Measuring the compiler and the runtime against it
 
-- **Generated programs.** The model's generator builds honest programs in the fragment it
-  covers, and for one program in two narrows one signature: a label, a pattern, the binder
-  or the row variable dropped, a result qualified, the rows of two arrows exchanged. Each
-  function gets two drivers that apply it to arguments which keep what its signature says.
-  The program is printed as Medaka source and given to the compiler.
+- **Generated programs.** The model's generator builds programs in the fragment it covers.
+  A function declares what the model infers for its body with every comparison taken as
+  passed, so a signature already lies where a body passes a value its callee does not
+  take. For one program in two, one signature is also narrowed: a label, a pattern, the
+  binder or the row variable dropped, a result qualified, the rows of two arrows exchanged.
+  Each function gets two drivers that apply it to arguments which keep what its signature
+  says. The program is printed as Medaka source and given to the compiler.
   - Soundness: a driver whose run asks for something outside its declared row is evidence
     that a signature in the program lies. The compiler accepting such a program is a hole.
     There are no false alarms, because the run is the evidence.
@@ -316,28 +318,42 @@ Policy verdicts need no such work. `check-policy` and `manifest` already read on
    features, and the ones left are heavier.
 3. **Stage 3 (first slice done).** `test/formal_agreement.sh` is the first check of 4.2, run
    nightly on 20,000 programs from seeds no earlier night used.
-   - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,112,
-     both refuse 12,518. 5,726 of the programs have a run that leaves its declared row,
-     and the compiler accepts none of them. It accepts none that the model refuses.
+   - On 21,000 programs (seeds 1000 to 21999) at `main` of 2026-12-30: both accept 8,107,
+     both refuse 12,514. 5,722 of the programs have a run that leaves its declared row,
+     and the compiler accepts none of them. It accepts none that the model refuses. The
+     same holds of 60,000 more (seeds 300000000 to 300059999): both accept 23,162, both
+     refuse 35,703, 16,170 with such a run.
+   - Of the 21,000, 9,428 have a narrowed signature. The model refuses 9,040 of those,
+     and 5,531 have a run that leaves its row. Of the 11,572 left alone it refuses
+     3,474, and 191 have such a run: a signature inferred with every comparison taken
+     as passed is not always one the model accepts.
    - The same generator against the compiler of 2026-09-28 (`911695cf65`, the commit before
-     the fix of #3501): of 3,000 programs written without the December syntax, 874 have a run
-     that leaves its row, and that compiler accepts 3 of them. All three read `x0 ++ ...`
-     under a row that names `x0`, which is #3501. Today's compiler refuses all 874.
-   - The first runs changed the model, not the compiler. The compiler accepted 15 programs
-     the model refused, and none was a hole. In most the model was coarser: its rule for
-     `++` gave the whole domain for a bounded variable on the left, where the bound's
-     patterns opened are enough, and for a join of patterns. `ATm.cat` now takes the
-     bounds, and `ATm.cat_sound` is proved for it. The rest were the generator's: the
-     surface writes no annotation on a lambda's parameter, and the search for one the model
-     accepts did not try the binder's own authority or work out an instantiation again.
-   - The compiler refuses 370 of the programs the model accepts (4.4% of them). The
+     the fix of #3501), on 3,000 programs written without the December syntax
+     (`effectgen 50000 3000 <dir> plain`): 874 have a run that leaves its row, and that
+     compiler accepts 3 of them. Each reads `x0 ++ ...` under a row that names `x0`,
+     which is #3501. Today's compiler refuses all 874.
+   - Every disagreement so far changed the model or the search, not the compiler. The
+     first runs gave 15 programs the compiler accepted and the model refused. In most the
+     model was coarser: its rule for `++` gave the whole domain for a bounded variable on
+     the left, where the bound's patterns opened are enough, and for a join of patterns.
+     `ATm.cat` now takes the bounds, and `ATm.cat_sound` is proved for it. The rest were
+     the generator's: the surface writes no annotation on a lambda's parameter, and the
+     search for one the model accepts did not try the binder's own authority or work out
+     an instantiation again. The first run on a CI runner gave one more: the spec leaves
+     the other operand's authority when one operand of `++` is exactly `""`, and the model
+     had no such rule (`ATm.onlyEmpty`). The 60,000 gave the last: the two branches of an
+     `if` were functions whose parameter types differ, one within the other, and the
+     model had no type for the `if`. `Ty.lub` now takes the narrower parameter
+     (`Ty.meet`), under the same theorem.
+   - The compiler refuses 379 of the 8,486 programs the model accepts (4.5%). The
      causes read so far are in the spec or beside it: a qualifier is not carried through the
-     result of a lambda or of an application; `"a" ++ x` is `"a*"` whatever is known of `x`;
-     and a literal with a `..` is refused at a qualifier of a label that compares text, while
-     a row of the same label admits it.
-   - One program of the 21,000 is refused for a reason outside the effect rules: a lambda
-     that is never applied uses `++` on its parameter, which Medaka reads at any
-     `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
+     result of a lambda or of an application; an append to a bounded variable is the whole
+     domain, where the model takes the bound's patterns opened; `"a" ++ x` is `"a*"`
+     whatever is known of `x`; and a literal with a `..` is refused at a qualifier of a
+     label that compares text, while a row of the same label admits it.
+   - One of the 21,000 and 8 of the 60,000 are refused for a reason outside the
+     effect rules: a lambda that is never applied uses `++` on its parameter, which Medaka
+     reads at any `Semigroup`. The gate counts such cases apart and fails above 1 in 200.
    - Not yet built: the check of what a run asked for, and the same comparison on each engine.
 4. **Stage 4, a decision point.** Measure re-checking on one module and bring the number.
 

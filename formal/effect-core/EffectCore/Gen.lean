@@ -3,11 +3,16 @@
 
   A case is built from a seed: two to five functions, each with a body generated
   to fit simple types (unit, text, function).  The row and the result type a
-  function declares are the ones the model infers for its body, so a case is
-  honest unless one signature is then narrowed (a mutation).  Each function gets
-  two drivers: it applied to arguments that keep what its signature says, under
-  the row that signature gives the call.  A driver whose run asks for something
-  outside its row shows that a signature in the case lies.
+  function declares are the ones the model infers for its body when every
+  comparison in it is taken as passed (`lax`).  So a signature can already lie
+  where a body passes a value its callee's signature does not take: about three
+  cases in ten whose signatures were left alone are refused by the model.  In
+  one case in two, one signature is also narrowed (a mutation).
+
+  Each function gets two drivers: it applied to arguments that keep what its
+  signature says, under the row that signature gives the call.  A driver whose
+  run asks for something outside its row shows that a signature in the case
+  lies.
 
   The model's verdict on a function is `accepts`: whether `checkFun` passes
   under some annotation of its lambdas, since the surface writes none.  The
@@ -90,7 +95,7 @@ def lax (S : List FunDef) (B : List Auth) : List Ty → Tm → Option (Ty × Row
   | Γ, .ite c a b =>
     match lax S B Γ c, lax S B Γ a, lax S B Γ b with
     | some (_, rc), some (ta, ra), some (tb, rb) =>
-      some ((Ty.lub ta tb).getD ta, (rc.join ra).join rb)
+      some ((Ty.lub B ta tb).getD ta, (rc.join ra).join rb)
     | _, _, _ => none
   | _, .fn f as rs => (S[f]?).map fun fd => ((Ty.arr fd.param fd.row fd.res).subst as rs, Row.empty)
   | Γ, .read a =>

@@ -64,13 +64,16 @@ needs `lake` and a built `./medaka`, and is run each night by the `formal-agreem
 
 A case is a program of two to five functions in the fragment the model covers, built from a
 seed (`EffectCore/Gen.lean`). Each body is generated to fit simple types, and its signature
-is the one the model infers for it, so the program is honest. In one case in two, one
-signature is then narrowed: a label, a pattern, the binder or the row variable is dropped, a
-result is given a qualifier, or the rows of two arrows change places. Each function also
-gets two drivers, which apply it to arguments that keep what its signature says, and the
-model runs them. `EffectCore/Surface.lean` writes the program as Medaka source, with the
-model's file label as a user label of the `Prefix` domain, where a pattern compares text
-as it does in the model.
+is the one the model infers for it when every comparison in the body is taken as passed.
+So a signature can lie with nothing done to it, where a body passes a value its callee's
+signature does not take: the model refuses about three in ten of the cases whose
+signatures were left alone. In one case in two, one signature is also narrowed: a label, a
+pattern, the binder or the row variable is dropped, a result is given a qualifier, or the
+rows of two arrows change places. Each function also gets two drivers, which apply it to
+arguments that keep what its signature says, and the model runs them.
+`EffectCore/Surface.lean` writes the program as Medaka source, with the model's file label
+as a user label of the `Prefix` domain, where a pattern compares text as it does in the
+model.
 
 The script fails when the compiler accepts a case whose run asks for something outside the
 row its signature declares, and when it accepts a case the model refuses. The first is a
@@ -79,12 +82,24 @@ or a place where the model is coarser than the compiler, which is then a change 
 model. It reports the cases the model accepts and the compiler refuses without failing:
 the compiler's rules are coarser than the model's in places its spec names.
 
+It also fails when the run could not have found a hole: when the compiler exits with
+neither 0 nor 1, or exits 1 and names no diagnostic; when a generated file has a lexical or
+a syntax error; and, from 200 cases up, when fewer than 1 case in 10 has a run that leaves
+its row, fewer than 1 in 4 has a narrowed signature, more than 1 in 200 is refused for a
+reason outside the effect rules, or the compiler accepts fewer than half of what the model
+accepts.
+
 Neither `Surface.lean` nor `Gen.lean` is proved, and no theorem depends on them. The
 surface writes no annotation on a lambda's parameter, so the model's verdict on a function
 is whether it checks under some annotation (`accepts`).
 
 To judge one case again: `FORMAL_AGREEMENT_FIRST=<seed> FORMAL_AGREEMENT_COUNT=1
 FORMAL_AGREEMENT_KEEP=<dir> sh test/formal_agreement.sh`, then read `<dir>/s0/p<seed>.mdk`.
+A seed gives the same case only on the same generator: a change to the model's rules or to
+`Gen.lean` changes what a seed builds.
+
+`effectgen <first seed> <count> <dir> plain` writes cases with no pattern after `@` in a
+signature, for a compiler older than that syntax; the script does not drive those.
 
 ## History
 

@@ -11,6 +11,8 @@
 #      axiom other than the three of Lean's standard library;
 #    * EffectCore/Corpus.lean fails the build when the checker accepts the hole
 #      of one of its entries or refuses the control.
+#    The build checks only what the library's root imports, so the script first
+#    reads the root for the imports of those two files.
 # 2. The index: the rows of test/effect_hole_fixtures/INDEX.tsv that claim a
 #    core side are exactly the entries Lean lists, each once, and there are at
 #    least CORE_FLOOR of them.
@@ -43,6 +45,15 @@ if [ -z "$LAKE" ]; then
   echo "  Install elan, then: (cd formal/effect-core && elan toolchain install \"\$(cat lean-toolchain)\")"
   exit 1
 fi
+
+# On a tree built before, a module the root no longer imports still has its
+# compiled file, and nothing would say that its checks had stopped running.
+for mod in EffectCore.Audit EffectCore.Corpus; do
+  if ! grep -qx "import $mod" "$DIR/EffectCore.lean"; then
+    echo "formal_effect_core: FAIL: formal/effect-core/EffectCore.lean does not import $mod, so the build would not run its checks."
+    exit 1
+  fi
+done
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/formal_effect_core.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

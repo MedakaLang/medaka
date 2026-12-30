@@ -160,8 +160,28 @@ theorem Ty.sub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ 
     (hv : V P δ η t1 v) : V P δ η t2 v :=
   (Ty.subP_sound P hδ η t1 t2).1 h v hv
 
-theorem Ty.lub_sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) :
-    ∀ (t1 t2 t : Ty), Ty.lub t1 t2 = some t →
+theorem Ty.meet_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+    (η : Nat → CRow) {a1 a2 a : Ty} (h : Ty.meet B a1 a2 = some a) :
+    (∀ v, V P δ η a v → V P δ η a1 v) ∧ (∀ v, V P δ η a v → V P δ η a2 v) := by
+  unfold Ty.meet at h
+  split at h
+  · rename_i heq
+    cases h
+    subst heq
+    exact ⟨fun v hv => hv, fun v hv => hv⟩
+  · split at h
+    · rename_i hs
+      cases h
+      exact ⟨fun v hv => hv, fun v hv => Ty.sub_sound P hδ η hs v hv⟩
+    · split at h
+      · rename_i hs
+        cases h
+        exact ⟨fun v hv => Ty.sub_sound P hδ η hs v hv, fun v hv => hv⟩
+      · cases h
+
+theorem Ty.lub_sound (P : List FunDef) {B : List Auth} {δ : Nat → Auth} (hδ : Bounded B δ)
+    (η : Nat → CRow) :
+    ∀ (t1 t2 t : Ty), Ty.lub B t1 t2 = some t →
       (∀ v, V P δ η t1 v → V P δ η t v) ∧ (∀ v, V P δ η t2 v → V P δ η t v) := by
   intro t1
   induction t1 with
@@ -188,22 +208,19 @@ theorem Ty.lub_sound (P : List FunDef) (δ : Nat → Auth) (η : Nat → CRow) :
     | arr a2 r2 b2 =>
       simp only [Ty.lub] at h
       split at h
-      · rename_i heq
-        subst heq
-        split at h
-        · rename_i b hb
-          cases h
-          obtain ⟨h1, h2⟩ := ihb b2 b hb
-          constructor
-          · intro v hv arg harg n
-            obtain ⟨htr, hres⟩ := hv arg harg n
-            exact ⟨fun ev hev => (Row.join_admits δ η r1 r2 ev).mpr (Or.inl (htr ev hev)),
-                   fun w hw => h1 w (hres w hw)⟩
-          · intro v hv arg harg n
-            obtain ⟨htr, hres⟩ := hv arg harg n
-            exact ⟨fun ev hev => (Row.join_admits δ η r1 r2 ev).mpr (Or.inr (htr ev hev)),
-                   fun w hw => h2 w (hres w hw)⟩
-        · cases h
+      · rename_i a b hm hb
+        cases h
+        obtain ⟨m1, m2⟩ := Ty.meet_sound P hδ η hm
+        obtain ⟨h1, h2⟩ := ihb b2 b hb
+        constructor
+        · intro v hv arg harg n
+          obtain ⟨htr, hres⟩ := hv arg (m1 arg harg) n
+          exact ⟨fun ev hev => (Row.join_admits δ η r1 r2 ev).mpr (Or.inl (htr ev hev)),
+                 fun w hw => h1 w (hres w hw)⟩
+        · intro v hv arg harg n
+          obtain ⟨htr, hres⟩ := hv arg (m2 arg harg) n
+          exact ⟨fun ev hev => (Row.join_admits δ η r1 r2 ev).mpr (Or.inr (htr ev hev)),
+                 fun w hw => h2 w (hres w hw)⟩
       · cases h
 
 -- Substitution: a use of a function reads its type with the use's authorities and rows.
