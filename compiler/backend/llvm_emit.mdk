@@ -101,21 +101,17 @@ import backend.extern_requirements.{
 import backend.global_plan.{ModuleInit, initialisedModules}
 import backend.impl_groups.{ImplClauseGroup}
 import backend.llvm_emit_boxes.{
-  untagInt, boxFloat, boxU64, unboxFloat, rawOfWord, wordOfRaw, tagU32, tagI32,
-  openBoxSlot
+  untagInt, boxFloat, boxU64, unboxFloat, tagU32, tagI32
 }
-import backend.llvm_emit_calls.{
-  directCallWith, directCall, rtLine, i64Ops, symRef
-}
+import backend.llvm_emit_calls.{directCall, rtLine, i64Ops, symRef}
 import backend.llvm_emit_cells.{emitDiscNoneCell}
 import backend.llvm_emit_closures.{
   wordNames, emitEtaClosure, liftedAdapterType, exportClosure
 }
 import backend.llvm_emit_ctors.{requireOptionNames}
-import backend.llvm_emit_expr.{
-  emitExpr, emitClauseResult, emitFnBody, emitTailClauseTree
-}
+import backend.llvm_emit_expr.{emitExpr, emitClauseResult}
 import backend.llvm_emit_ffi.{emitFfiDeclares}
+import backend.llvm_emit_fns.{emitFns, emitFn}
 import backend.llvm_emit_globals.{
   markGlobalInit, emitGlobal, initGlobalsReg, initGlobalsRegReady,
   emitGlobalDecls, registerGlobal
@@ -132,46 +128,37 @@ export import backend.llvm_emit_input.{
 import backend.llvm_emit_input.{foreignFacts}
 import backend.llvm_emit_literals.{strBytes, escBytes, emitCString}
 import backend.llvm_emit_params.{
-  selfFnParamNames, implParamDecls, argParam, closParam, clauseParamName,
-  clauseParamPrefix, patPosTys, implParamEnvTyped, paramDecls, paramEnv
+  selfFnParamNames, closParam, clauseParamPrefix, patPosTys, implParamEnvTyped
 }
 import backend.llvm_emit_raw_plan.{
   collectFloatClosureFns, collectRawWorkers, collectFloatWorkers
 }
 import backend.llvm_emit_shapes.{
-  clauseArity, allClausesPVar, clausePairs, allPVar, isFnBind, collectFns,
-  fnBinds, valBinds
+  clausePairs, isFnBind, collectFns, fnBinds, valBinds
 }
 import backend.llvm_emit_sigs.{installKnownFnMap, installSigMap, sigLookup}
-import backend.llvm_emit_sites.{
-  siteFtBody, siteTableLines, siteTrapDeclares, siteFileTable
-}
+import backend.llvm_emit_sites.{siteTableLines, siteTrapDeclares, siteFileTable}
 import backend.llvm_emit_slots.{
   slotWords, slotReqCount, slotParamNames, slotGroupArguments, defaultReceiverOf
 }
 import backend.llvm_emit_state.{
   GapMode(..), TrmcCtx(..), GDispCtx(..), setGapBind, noteGapAt,
   selfFnParamPositions, setCurImplSelfFns, clearCurImplSelfFns, gapU,
-  TailDefine(..), ClauseReturn(..), PackageCallbacks(..), Emit(..),
-  emitHalfWhole, emitHalfPrelude, emitHalfProgram, packageMode, libraryHalf,
-  toldBinding, unitMode, withForeignRaw, hiddenBind, ImplGroup(..),
-  VmRegistration(..)
+  ClauseReturn(..), PackageCallbacks(..), Emit(..), emitHalfWhole,
+  emitHalfPrelude, emitHalfProgram, packageMode, libraryHalf, toldBinding,
+  unitMode, withForeignRaw, ImplGroup(..), VmRegistration(..)
 }
 import backend.llvm_emit_static_types.{
   binderRowsOf, programSigs, globalStampTys
 }
 import backend.llvm_emit_text.{
-  fnAttrs, generatedName, scopeProgram, scopeImage, setScope, withScope,
-  setScopeOfBind, unitLinkage, freshReg, beginDefine, endDefine, emit,
-  registerL, DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin,
-  setSymOrigin, symbolDefectsL, closeDefine, declareForeign, packageLinkage,
-  emitAsDeclares, emitLines
+  generatedName, scopeProgram, scopeImage, setScope, withScope, setScopeOfBind,
+  unitLinkage, freshReg, beginDefine, endDefine, emit, registerL,
+  DefineSite(..), defineHeader, defineHeaderAs, moduleOrigin, setSymOrigin,
+  symbolDefectsL, closeDefine, declareForeign, packageLinkage, emitAsDeclares,
+  emitLines
 }
-import backend.llvm_emit_trmc.{emitTrmcFn, emitGDispFor}
-import backend.llvm_emit_types.{
-  LTy(..), FnSig(..), RawKind(..), RawWorker(..), rawKindTy, isRawF64,
-  sameRawKind, runtimeLTy
-}
+import backend.llvm_emit_types.{LTy(..), FnSig(..), runtimeLTy}
 import backend.llvm_emit_unit_facts.{
   ForeignFn(..), UnitFacts, noUnitFacts, pickedRows
 }
@@ -186,8 +173,7 @@ import backend.llvm_symbol_names as LN
 import backend.llvm_symbols.{
   CallConvention(..), LlvmParam(..), LlvmSymbol(..), ModuleScope(..),
   Prototype(..), SymbolDefect, SymbolRegistry, declareSymbol, emptyRegistry,
-  excuseSymbol, prototypeText, registeredPrototype, retuneRegistry,
-  unwrapRegistry
+  prototypeText, registeredPrototype, retuneRegistry, unwrapRegistry
 }
 import backend.llvm_text_coverage.{
   CallModifier(..), CoveragePolicy(..), emptyCoverage, anchorCalls, fastDefines,
@@ -202,26 +188,23 @@ import backend.package_plan.{
   planPackage, exportRowsFor, instanceRowsFor
 }
 import backend.runtime_layout.{abiVersion}
-import backend.trmc_analysis.{TrmcVerdicts, isTrmcFn}
-import backend.trmc_analysis.{lengthS, bindName, DispGroup, dispGroupOf}
-import frontend.ast.{Lit(..), Pat(..), Addr(..), Loc, noDeclLoc}
+import backend.trmc_analysis.{TrmcVerdicts}
+import backend.trmc_analysis.{lengthS, bindName, DispGroup}
+import frontend.ast.{Lit(..), noDeclLoc}
 import ir.constructor_facts.{ConstructorFacts}
 import ir.core_ir.{
-  CExpr(..), CBind(..), CClause(..), CStmt(..), CProgram(..), DeclFacts,
-  MethodResultFact, noDeclFacts, CImplEntry(..), CImplBody(..), entryKey,
-  entryMethod
+  CExpr(..), CBind(..), CClause(..), CProgram(..), DeclFacts, MethodResultFact,
+  noDeclFacts, CImplEntry(..), CImplBody(..), entryKey, entryMethod
 }
 import ir.core_ir_lower.{ArityEnv(..), programArities}
 import ir.core_locs.{mapEntryLocs}
-import ir.core_walk.{patBinders}
 import ir.unit_rows.{binderlessEntry}
-import list.{head, mapWithIndex, sortOn, zip}
+import list.{head, sortOn, zip}
 import map as BM
 import support.ordmap.{
   OrdMap, omDelete, omInsert, omLookup, omHasKey, omFromNames, omFromPairs,
   omMapValues, omSize, omEmpty, omKeys
 }
-import support.region.{RegionSite(..), withRegion}
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
 import support.util.{
@@ -423,292 +406,6 @@ preludeIdSpaceGuardGo e (k :: rest) =
       "prelude-object emit exhausted its gensym id space (scope '\{k}': \{intToString n} >= \{intToString programHalfIdBase}) — raise programHalfIdBase in llvm_emit.mdk"
   else
     preludeIdSpaceGuardGo e rest
-
--- ── top-level function definitions ────────────────────────────────
--- Each non-`main` top-level binding with parameters becomes an LLVM function
--- `@mdk_<name>(i64 %arg0, …) -> i64`.  Parameters bind to %argN at their
--- INFERRED static type (every param is still an i64 word at the ABI;
--- the type only selects int-vs-float instructions in the body).  The
--- body is emitted in TAIL position so a self-recursive tail call lowers to
--- `musttail call` immediately followed by `ret` (the calling-convention proof:
--- self-recursion guarantees the caller/callee prototypes match, which musttail
--- requires).  Cross-function tail calls lower to an ordinary `call` (still
--- correct; guaranteed-TCO across distinct prototypes is a later increment).
-emitFns : Emit -> List CBind -> Unit
-emitFns _ [] = ()
-emitFns e ((b@(CBind name _ site _)) :: rest) =
-  setScopeOfBind e name
-  setSymOrigin e name site
-  -- PROGRAM half (issue #118): a prelude bind's define already lives in prelude.o,
-  -- so emit it, keep the side effects, and ship only its `declare`.
-  let emitOne _ =
-    if hiddenBind e name then emitAsDeclares e (_ => emitFn e b) else emitFn e b
-  let _ = withRegion EmitFunction emitOne
-  emitFns e rest
-
--- (b′) routing first (mirrors wasm's emitRefFnBind precedence: a multi-member
--- group claims its members ahead of Stage-1 TRMC; the shared detection's v5 keeps
--- Stage-1-claimable SINGLETONS out of groups).  A group MEMBER's body lives as
--- basic blocks inside the root's group define; the ROOT emits the whole group
--- define at its own bind position (deterministic emission order), and an ENTRY
--- member (one referenced outside the group) emits a copy of it entered at itself.
--- Any other member emits nothing standalone (v3 proves nothing references it).
-emitFn : Emit -> CBind -> Unit
-emitFn e (CBind name [CClause pats body] site _) =
-  match dispGroupOf !e.gDispGroups name
-    Some grp => emitGDispFor e grp name
-    None => match omLookup name !e.rawWorkers
-      Some w => emitRawWorkerFn e name [(pats, body)] site w
-      None => emitFnSingle e name pats (siteFtBody e site body) site
-
-emitFn e (CBind name (c :: rest) site _) = match dispGroupOf !e.gDispGroups name
-  Some grp => emitGDispFor e grp name
-  None =>
-    let clauses = clausePairs (c :: rest)
-    match omLookup name !e.rawWorkers
-      Some w => emitRawWorkerFn e name clauses site w
-      None =>
-        if not (trmcTryFn e name clauses False site) then
-          emitMultiClauseFn e name clauses site
-emitFn e (CBind name [] _ _) =
-  -- in record mode the gap stands in for this function's define
-  let sym = Generated (LN.llvmName (LN.LUserFunction name))
-  e.symbols := excuseSymbol sym !e.symbols
-  e.excusedCalls := sym :: !e.excusedCalls
-  gapU e "top-level function with no clauses"
-
--- a single-clause function with no raw worker.
-emitFnSingle : Emit -> String -> List Pat -> CExpr -> Loc -> Unit
-emitFnSingle e name pats body site =
-  if trmcTryFn e name [(pats, body)] True site then
-    ()
-  else if allPVar pats then
-    emitFnClause e name pats body
-  else
-    emitMultiClauseFn e name [(pats, body)] site
-
--- TRMC branch point (TRMC-DESIGN.md §"Emitter touchpoints" #2): if the plan's
--- verdict (`EmitPlan.trmc`) holds `name` — its clauses are TRMC-eligible AND its
--- leading-dict count is uniform across clauses (a dict-carrying define, i.e. every unannotated
--- polymorphic builder, is admitted; the dict is just another loop slot, and
--- the signature is read off the LOWERED clauses so `ptys` is already
--- dict-inclusive),
--- emit it as a destination-passing loop and return True; else
--- return False so the caller falls back to the current (stack-growing) codegen.
--- `forceSingle` marks the all-PVar single-clause path so emitTrmcFn descends the
--- CIf-guarded body directly instead of the decision-tree chain.
-trmcTryFn : Emit -> String -> List (List Pat, CExpr) -> Bool -> Loc -> Bool
-trmcTryFn e name clauses forceSingle site =
-  let arity = clauseArity clauses
-  let single = forceSingle && allClausesPVar clauses
-  if isTrmcFn e.trmc name then
-    let ptys = match sigLookup e name
-      Some (FnSig ts _) => ts
-      None => []
-    let (spats, sbody) = match clauses
-      (ps, b) :: _ => (ps, b)
-      [] => ([], CLit LUnit)
-    emitTrmcFn e name arity ptys clauses single spats sbody site
-    True
-  else
-    False
-
--- E1a — multi-clause / patterned top-level fns.  Route ordinary fn-binds whose
--- clauses don't all reduce to plain-variable params through the SAME
--- clause-coalescing + decision-tree lowering the impl methods use
--- (`emitClauseTree`).  This closes EMITTER-GAPS #1 (multi-clause top-level fn)
--- and the fn half of #4 (non-variable parameter pattern), since the decision
--- tree binds patterned params via `bindPattern` in each leaf.  The synthetic
--- `aK` scrutinee params are typed from the fn's stamped signature (FnSig) so
--- body arithmetic/printing selects the right instruction.
-emitMultiClauseFn : Emit -> String -> List (List Pat, CExpr) -> Loc -> Unit
-emitMultiClauseFn e name clauses site =
-  let arity = clauseArity clauses
-  let ptys = match sigLookup e name
-    Some (FnSig ts _) => ts
-    None => []
-  let env = implParamEnvTyped arity ptys 0
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    (LN.llvmName (LN.LUserFunction name))
-    (FuncProto TailCC "i64" (implParamDecls arity 0) (fnAttrs e name))
-  emit e "entry:"
-  emitTailClauseTree
-    e
-    env
-    (TailDefine (LN.llvmName (LN.LUserFunction name)) arity False RawWord)
-    arity
-    clauses
-    site
-  closeDefine e
-  emit e ""
-
--- The worker `@mdk.worker.raw.<name>` and the uniform-ABI wrapper
--- `@mdk.user.<name>`.
-emitRawWorkerFn : Emit ->
-  String ->
-  List (List Pat, CExpr) ->
-  Loc ->
-  RawWorker ->
-  Unit
-emitRawWorkerFn e name clauses site (RawWorker arity ks rk) =
-  let ptys = match sigLookup e name
-    Some (FnSig ts _) => ts
-    None => []
-  let worker = LN.llvmName (LN.LRawWorker name)
-  let rty = rawKindTy rk
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    worker
-    (FuncProto
-      TailCC
-      rty
-      (rawParamDecls ks 0)
-      (fnAttrs e name ++ workerAttrs (rk :: ks)))
-  emit e "entry:"
-  let self = TailDefine worker arity False rk
-  let _ = match clauses
-    [(pats, body)] if allPVar pats =>
-      emitFnBody
-        e
-        (rawParamEnv e (flatMap patBinders pats) ptys ks 0)
-        self
-        (siteFtBody e site body)
-    _ =>
-      emitTailClauseTree
-        e
-        (rawParamEnv e (map clauseParamName [0..arity]) ptys ks 0)
-        self
-        arity
-        (map (rawClause ks) clauses)
-        site
-  closeDefine e
-  emit e ""
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    (LN.llvmName (LN.LUserFunction name))
-    (FuncProto TailCC "i64" (map argParam [0..arity]) (fnAttrs e name))
-  emit e "entry:"
-  let ops = rawWrapperArgs e ks 0
-  let r = freshReg e
-  let modifier = if sameRawKind rk RawWord then TailCall else NoTailCall
-  let call = directCallWith e modifier (Generated worker) rty ops
-  emit e "  \{r} = \{call}"
-  emit e "  ret i64 \{wordOfRaw e rk r}"
-  closeDefine e
-  emit e ""
-
--- Inlining a worker that takes or returns a `double` also saves moving it between
--- register files, which LLVM's cost of a call leaves out: twice its default bound.
-workerAttrs : List RawKind -> String
-workerAttrs ks =
-  if any isRawF64 ks then " \"function-inline-threshold\"=\"450\"" else ""
-
--- A clause whose Float positions of a worker are `double`s: its patterns there,
--- each a variable or `_`, leave the matrix, whose columns are words, and a `let`
--- gives the variable the parameter's name.
-rawClause : List RawKind -> (List Pat, CExpr) -> (List Pat, CExpr)
-rawClause ks (pats, body) =
-  let named =
-    filterMap
-      identity
-      (mapWithIndex
-        (i (p, k) => match p
-          PVar _ _ _ if isRawF64 k =>
-            Some (CSLet False p (CVar (clauseParamName i) AGlobal))
-          _ => None)
-        (zip pats ks))
-  let kept = map ((p, k) => if isRawF64 k then PWild else p) (zip pats ks)
-  match named
-    [] => (kept, body)
-    _ => (kept, CBlock (named ++ [CSExpr body]))
-
--- the worker's parameter list.
-rawParamDecls : List RawKind -> Int -> List LlvmParam
-rawParamDecls [] _ = []
-rawParamDecls (k :: rest) i =
-  let arg = "%arg" ++ intToString i
-  match k
-    RawF64B =>
-      LlvmParam "double" arg
-        :: LlvmParam "i64" (arg ++ "w")
-        :: rawParamDecls rest (i + 1)
-    _ => LlvmParam (rawKindTy k) arg :: rawParamDecls rest (i + 1)
-
--- the wrapper's worker arguments: each parameter's word unboxed or untagged to
--- its position's kind.
-rawWrapperArgs : Emit -> List RawKind -> Int -> List (String, String)
-rawWrapperArgs _ [] _ = []
-rawWrapperArgs e (k :: rest) i =
-  let a = "%arg" ++ intToString i
-  match k
-    RawF64B =>
-      let d = unboxFloat e a
-      ("double", d) :: ("i64", a) :: rawWrapperArgs e rest (i + 1)
-    _ =>
-      let op = rawOfWord e k a
-      (rawKindTy k, op) :: rawWrapperArgs e rest (i + 1)
-
--- The worker's env, each parameter under its name: a raw one holds its payload
--- (LTU64U), its `i32` (LTU32U, LTI32U) or its `double` (LTFloatU, LTFloatS with
--- the box it came with in its slot), the others their words at the signature's
--- types.
-rawParamEnv : Emit ->
-  List String ->
-  List LTy ->
-  List RawKind ->
-  Int ->
-  OrdMap (String, LTy)
-rawParamEnv e (x :: rest) tys (k :: ks) i =
-  let arg = "%arg" ++ intToString i
-  let (ty, tys2) = match tys
-    t :: ts => (t, ts)
-    [] => (LTInt, [])
-  let lty = match k
-    RawU64 => LTU64U
-    RawU32 => LTU32U
-    RawI32 => LTI32U
-    RawF64 => LTFloatU
-    RawF64B => openBoxSlot e arg (arg ++ "w")
-    RawWord => ty
-  omInsert x (arg, lty) (rawParamEnv e rest tys2 ks (i + 1))
-rawParamEnv _ _ _ _ _ = omEmpty
-
-emitFnClause : Emit -> String -> List Pat -> CExpr -> Unit
-emitFnClause e name pats body =
-  let ptys = match sigLookup e name
-    Some (FnSig ts _) => ts
-    None => allInt pats
-  let env = paramEnv pats ptys 0
-  let _ = beginDefine e
-  defineHeader
-    e
-    TopLevelDefine
-    (LN.llvmName (LN.LUserFunction name))
-    (FuncProto TailCC "i64" (paramDecls pats 0) (fnAttrs e name))
-  emit e "entry:"
-  emitFnBody
-    e
-    env
-    (TailDefine
-      (LN.llvmName (LN.LUserFunction name))
-      (listLen pats)
-      False
-      RawWord)
-    body
-  closeDefine e
-  emit e ""
-
--- default param types when no signature was inferred (every param Int).
-allInt : List Pat -> List LTy
-allInt [] = []
-allInt (_ :: rest) = LTInt :: allInt rest
 
 -- Seed the accumulator with Nil.
 
