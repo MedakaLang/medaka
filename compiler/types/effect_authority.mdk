@@ -688,6 +688,13 @@ varsInto a acc =
     (M.union vars acc)
     tuples
 
+-- The members of a joined authority; any other is its own one member.
+export
+authElements : Authority -> List Authority
+authElements q = match authNorm q
+  AJoin members => members
+  other => [other]
+
 export
 authHasVars : Authority -> Bool
 authHasVars a = match authVars a

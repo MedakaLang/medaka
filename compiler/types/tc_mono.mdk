@@ -469,12 +469,6 @@ domainIsTupleOfArity ft n = match normalize ft
     None => False
   _ => False
 
-export
-isUnshaped : Mono -> Bool
-isUnshaped t = match normalize t
-  TVar _ => True
-  _ => False
-
 -- The record's authority cells, by id: the head's in the result, a
 -- constructor binder's in the fields.
 export
@@ -2329,13 +2323,6 @@ peelArrows n t
   | otherwise = match normalize t
     TFun a _ b => a :: peelArrows (n - 1) b
     _ => []
-
--- True iff [m] normalizes to an unbound tyvar (also the spine head of `m a`).
-export
-isBareTyvarMono : Mono -> Bool
-isBareTyvarMono m = match normalize m
-  TVar _ => True
-  _ => False
 
 -- does this goal vector contain NO type variable at all?  Deliberately stricter than
 -- `isEmptyL (flatMap monoUnboundIds args)`, whose `TRigid _ => []` arm reports a

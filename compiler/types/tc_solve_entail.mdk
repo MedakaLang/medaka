@@ -62,7 +62,7 @@ import support.diag_codes.{DiagCode(..)}
 import types.effect_rows.{EffRow(..), Effvar(..), effvarId, rowFlat}
 import types.tc_mono.{
   authCellsIn, cohEqMono, cohOverlapGo, containsI, dedupI, effectCells,
-  effvarIdOf, headsUnifier, headTyconMono, headTySpineNode, isBareTyvarMono,
+  effvarIdOf, headsUnifier, headTyconMono, headTySpineNode, isUnboundTvar,
   matchEqMono, matchTyMono, matchTyMonos, mergeSubstPreferConcrete,
   monoHasAuthority, mintMarks, monoHasQualifier, monoSizes, monoUnboundIds,
   monoVecSameGiven, monoVectorClosed, peelQual, qualifierDebtHolds,
@@ -947,7 +947,7 @@ export
 selectableHead : ModuleCtx -> List Mono -> Option (Option HeadKey)
 selectableHead mctx goals = match goalHeadCon goals
   Some hk => Some (Some hk)
-  None if not (allList isBareTyvarMono goals) && allVarsQuantified mctx goals =>
+  None if not (allList isUnboundTvar goals) && allVarsQuantified mctx goals =>
     Some None
   None => None
 

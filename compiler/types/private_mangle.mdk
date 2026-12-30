@@ -1105,7 +1105,10 @@ externPathEntries names (UseWild _) =
   flatMap (name => externMemberEntry names name name) (omKeys names)
 externPathEntries names (UseName parts) =
   if lenGt1 parts then
-    externMemberEntry names (lastOfPM parts) (lastOfPM parts)
+    externMemberEntry
+      names
+      (optionOr "" (last parts))
+      (optionOr "" (last parts))
   else
     []
 externPathEntries names (UseAlias _ alias) =
@@ -1188,7 +1191,7 @@ usePathEntries exportsPerUnit path =
     Some exports => match path
       UseGroup _ members => flatMap (memberEntry exports) members
       UseWild _ => flatMap originEntryPair exports
-      UseName ns => originEntry exports (lastOfPM ns)
+      UseName ns => originEntry exports (optionOr "" (last ns))
       UseAlias _ a => flatMap (aliasEntryPair a) exports
 
 -- The implicit prelude's BARE spellings are already entered for every unit by
@@ -1208,7 +1211,7 @@ corePathEntries exportsPerUnit path = match lookupAssoc "core" exportsPerUnit
   Some exports => match path
     UseAlias _ a => flatMap (aliasEntryPair a) exports
     UseGroup _ members => flatMap (memberEntry exports) members
-    UseName ns => originEntry exports (lastOfPM ns)
+    UseName ns => originEntry exports (optionOr "" (last ns))
     UseWild _ => []
 
 -- a UseGroup member → entry if its ORIGIN names an exported fn of the origin module;
@@ -1244,11 +1247,6 @@ aliasEntryPair a (n, definer) = [(qualifiedLocal a n, mangledName definer n)]
 lenGt1 : List a -> Bool
 lenGt1 (_ :: _ :: _) = True
 lenGt1 _ = False
-
-lastOfPM : List String -> String
-lastOfPM [] = ""
-lastOfPM [x] = x
-lastOfPM (_ :: rest) = lastOfPM rest
 
 -- ── collision-name detection (RETAINED — kept available, no longer the trigger) ──
 -- all top-level FUNCTION names defined in a unit (DFunDef + DLetGroup binders),

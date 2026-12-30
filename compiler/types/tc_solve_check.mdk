@@ -84,7 +84,7 @@ import types.tc_types.{
 import types.tc_mono.{
   headTyconNameMono, locSpanKey, headsUnifier, isUnboundTvar, allConcreteHeads,
   anyConcreteHead, boundTyvarIds, cohApply, concreteHeadVarIds, containsI,
-  declaredOblArgId, dedupI, headTyconMono, isBareTyvarMono, matchTyMono,
+  declaredOblArgId, dedupI, headTyconMono, isUnboundTvar, matchTyMono,
   groupArgUnboundIds, monoArgUnboundIds, monoArrowUnboundIds, monoClosed,
   monoTyvarIds, monoUnboundIds, monoVarCells, monoVectorClosed, oncePerVars,
   schemeIds, schemeMono, sigCellsOf, sigRigidBindings, spineHeadMono, substMono,
@@ -2324,7 +2324,7 @@ undeterminedNoImplMsg gctx iface args =
   let fixed = filterList (p => monoClosed (snd p)) positions
   let open = filterList (p => not (monoClosed (snd p))) positions
   let head = "no impl of \{iface} for \{ppPredArgsShared shown}"
-  if isNonEmptyL fixed && allList (p => isBareTyvarMono (snd p)) open then
+  if isNonEmptyL fixed && allList (p => isUnboundTvar (snd p)) open then
     let has =
       join
         " and "
@@ -2562,7 +2562,7 @@ standingAnnotation ctx =
   let declared = flatMap ((_, _, vars) => map snd vars) ctx.wcVarMaps
   let ids =
     omFromNames (map intToString (flatMap monoUnboundIds declared)) omEmpty
-  if allList isBareTyvarMono (map normalize declared)
+  if allList isUnboundTvar (map normalize declared)
     && omSize ids == omSize ctx.wcVars then
     Some ({ ctx | wcVars = ids, wcRigid = ids })
   else
@@ -2931,7 +2931,7 @@ holdOpenGoal below sx univ walk iface args loc scope =
       -- be quantified by the scheme of another member of a recursive group,
       -- whose use here no binder's caller answers.
       None => holdDeterminedGoal alone below sx univ walk iface args loc scope
-    None if allList isBareTyvarMono args && goalsClosed sx.sxModule args => ()
+    None if allList isUnboundTvar args && goalsClosed sx.sxModule args => ()
     None => holdDeterminedGoal alone below sx univ walk iface args loc scope
 
 -- A goal with a variable no binder has quantified selects nothing
@@ -3122,7 +3122,7 @@ checkUngivenReq sx univ walk iface args loc scope
 -- a constructed head that a declared `impl Num (Int -> Int)` matches.
 numUnimplementableHead : Mono -> Bool
 numUnimplementableHead m = match normalize m
-  TApp a b => isBareTyvarMono (spineHeadMono (TApp a b))
+  TApp a b => isUnboundTvar (spineHeadMono (TApp a b))
   _ => False
 
 -- Chunk D (Num mis-framing reframe): at the final no-impl branch, a `Num`
@@ -3334,14 +3334,17 @@ registerReqSlots mctx scope headSig implTvMap base reqs =
     mctx.mcGraph
     scope
     base
-    (map (requireSlot mctx headSig implTvMap) reqs)
+    (map (requirePredicateSlot mctx headSig implTvMap) reqs)
 
-requireSlot : ModuleCtx ->
+-- A `requires` predicate is written in its impl head's scope, so a row variable
+-- or an authority binder the head quantifies is that same variable here.
+export
+requirePredicateSlot : ModuleCtx ->
   SigVars ->
   List (String, Mono) ->
   Require ->
   PredicateSlot
-requireSlot mctx headSig implTvMap (Require { requireHead = name, requireArgs = rargs, requireOrigin = origin }) =
+requirePredicateSlot mctx headSig implTvMap (Require { requireHead = name, requireArgs = rargs, requireOrigin = origin }) =
   knownPredicateSlot
     IfaceRef { irName = name, irOrigin = origin }
     (map (fromAstTypeE mctx headSig implTvMap) rargs)

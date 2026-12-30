@@ -111,40 +111,14 @@ import types.tc_state.{
   wWindow,
 }
 import types.tc_env.{
-  aliasRow,
-  moduleReaches,
-  appliedKinds,
-  tabNameLookup,
-  builtinIfaceRef,
-  ceLookupAt,
-  ceMethodTyAt,
-  ceRequiredAt,
-  ceRowIfaceName,
-  ceRowLoc,
-  ceRowMethods,
-  ceRowsOwnedBy,
-  ceRowSupers,
-  ceRowTyparams,
-  ceSlotKindsAt,
-  kindOfParams,
-  declGradedScope,
-  kindIsIndex,
-  extendVars,
-  ieRowIface,
-  sameIfaceDecl,
-  ieRowInst,
-  ieRowLoc,
-  ieRowOrd,
-  ieRowsAll,
-  ieRowsOwnedBy,
-  ieRowTriple,
-  ieScopedFor,
-  ifaceTabKey,
-  instRefMid,
-  methodLevelConstraintVarNames,
-  openedHead,
-  removeAllS,
-  tyTabKey,
+  aliasRow, moduleReaches, appliedKinds, tabNameLookup, builtinIfaceRef,
+  ceLookupAt, ceMethodTyAt, ceRequiredAt, ceRowIfaceName, ceRowLoc,
+  ceRowMethods, ceRowsOwnedBy, ceRowSupers, ceRowTyparams, ceSlotKindsAt,
+  kindOfParams, declGradedScope, kindIsIndex, extendVars, ieRowIface,
+  sameIfaceDecl, ieRowInst, ieRowLoc, ieRowOrd, ieRowsAll, ieRowsOwnedBy,
+  ieRowTriple, ieScopedFor, ifaceTabKey, instRefMid,
+  methodLevelConstraintVarNames, openedHead, removeAllS, tyTabKey,
+  ieRowIfaceMatches
 }
 import types.tc_diag.{
   erredDuring,
@@ -204,21 +178,11 @@ import types.tc_solve.{
   uOblArgs,
 }
 import types.tc_solve_check.{
-  callOblsWindow,
-  callPredOf,
-  checkWrittenContext,
-  finalizeNumBoundary,
-  gateRefutes,
-  goalResiduals,
-  holdDeferredGoals,
-  withKnownSupers,
-  numConstrainedIds,
-  oblPredOf,
-  registerImplRequires,
-  rejectUndeterminedVectors,
-  rejectWithheldAmbiguity,
-  reportUndeterminedNoImpl,
-  reqWalkReported,
+  callOblsWindow, callPredOf, checkWrittenContext, finalizeNumBoundary,
+  gateRefutes, goalResiduals, holdDeferredGoals, withKnownSupers,
+  numConstrainedIds, oblPredOf, registerImplRequires, rejectUndeterminedVectors,
+  rejectWithheldAmbiguity, reportUndeterminedNoImpl, reqWalkReported,
+  requirePredicateSlot
 }
 import types.tc_effects.{
   DeclaredBy(..),
@@ -683,7 +647,7 @@ checkImplHeadQualifiers _mctx (TyVar _ | TyCon { tyConName = _ } | TyAuth _ _ | 
 -- The `IE` row to `CohImpl` adapter: coherence's input.  Every one of the four
 -- things coherence judges on comes out of the row:
 --   * the interface half is `ieRowTriple`'s `IfaceRef`, which `implDeclFact` builds
---     from `iface`+`implOrigin`; `cohSameIface` compares that pair.
+--     from `iface`+`implOrigin`; `ieRowIfaceMatches` compares that pair.
 --   * the head is `cohFreshTys` of the row's `List Ty`.  Effectful (fresh tyvars).
 --     The head is already in alias normal form (`stampGraphDecls`), so
 --     coherence compares the head selection reads, and `fromAstTypeE` finds no
@@ -926,31 +890,6 @@ cohScanDone : CohScan -> Bool
 cohScanDone (CohScan (Some _) (Some _)) = True
 cohScanDone _ = False
 
--- Do two impl occurrences name the same interface?
---
--- `sameTyConHead`, never `ifaceIdMatches`, and the two are exact inverses:
---   * `sameTyConHead n1 o1 n2 o2 = n1 == n2 && not (tyConIdsConflict o1 o2)`
---     (`frontend/ast.mdk`) — name equality, and an ABSENT origin makes NO CLAIM, so
---     it matches anything.
---   * `ifaceIdMatches a b = a /= "" && a == b` (`frontend/ast.mdk`) — absence NEVER
---     matches, not even itself.
--- `recordCandIsType`'s header states which to use when, and the rule is about the
--- QUESTION being asked, not about the table: `sameTyConHead` belongs where a false
--- REJECT would refuse a valid program (an ACCEPTANCE question); `ifaceIdMatches`
--- belongs where a false HIT is silent wrongness (a LOOKUP).
---
--- Coherence is an ACCEPTANCE question — it decides whether to reject a program — so
--- `sameTyConHead` is correct, and it is also the FAIL-LOUD direction here: an impl
--- whose `implOrigin` is still `OriginUnresolved` compares by name,
--- so no live rejection can silently vanish.  `ifaceIdMatches` in
--- this position would turn every unstamped-origin conflict into a SILENT ACCEPT,
--- which is a severity INCREASE and one no fixture in the tree would catch.
---
--- The head half is not keyed by `ifaceIdMatches` either: coherence's head comparison
--- routes through `sameTyConHead` (`cohGoR`'s `TCon` arm).
-cohSameIface : IfaceRef -> IfaceRef -> Bool
-cohSameIface a b = sameTyConHead a.irName a.irOrigin b.irName b.irOrigin
-
 -- Also adds to [twins] the place of each of [l0] with the heads and the module of [e1].
 cohScanInner : CohSweep ->
   (CohImpl -> CohImpl -> Bool) ->
@@ -966,7 +905,7 @@ cohScanInner sweep ranked (e1@(CohImpl if1 xs mid1 _)) l0 (twins0, acc0) = go l0
       let (CohImpl if2 ys mid2 _) = e2
       if cohScanDone acc then
         (twins, acc)
-      else if not (cohSameIface if1 if2 && cohOverlap xs ys) then
+      else if not (ieRowIfaceMatches if1 if2 && cohOverlap xs ys) then
         go rest twins acc
       else if cohMutuallySubsumes xs ys then
         go
@@ -992,7 +931,7 @@ cohRanked mctx env (CohImpl iface xs mid1 _) (CohImpl _ ys mid2 _) =
         else
           mid2
       let ranks row =
-        cohSameIface iface (ieRowIface row)
+        ieRowIfaceMatches iface (ieRowIface row)
           && (match cohImplOfRow mctx row
             CohImpl _ zs _ _ => cohMutuallySubsumes common zs)
       any ranks (ieRowsAll (ieScopedFor reader envs env))
@@ -3170,18 +3109,6 @@ implBodyGivens mctx iface site inst mty =
         (constraintPredicateSlot mctx inst.mbiSigVars inst.mbiNamedVars)
         (sigConstraintsOf mty)
   knownPredicateSlot iface site.ibHeadMonos :: withKnownSupers mctx declared
-
--- A `requires` predicate is written in its impl head's scope, so a row variable
--- or an authority binder the head quantifies is that same variable here.
-requirePredicateSlot : ModuleCtx ->
-  SigVars ->
-  List (String, Mono) ->
-  Require ->
-  PredicateSlot
-requirePredicateSlot mctx headSig implTvMap (Require { requireHead = h, requireArgs = rargs, requireOrigin = o }) =
-  knownPredicateSlot
-    IfaceRef { irName = h, irOrigin = o }
-    (map (fromAstTypeE mctx headSig implTvMap) rargs)
 
 -- A method's `=>` predicate is written in its signature's scope, as a `requires`
 -- predicate is in its impl head's.

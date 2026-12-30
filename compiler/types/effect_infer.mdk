@@ -315,7 +315,7 @@ forgetNested env lets =
   else
     nested := keysBelow (2 * listLen lets) !nested
 
-keysBelow : Int -> Map Int (Option Shown) -> Map Int (Option Shown)
+keysBelow : Int -> Map Int v -> Map Int v
 keysBelow key memo = match IdMap.split key memo
   (below, _, _) => below
 
@@ -794,7 +794,7 @@ seenTable env lets0 e0 =
     walk _ _ _ _ = unseenTable
     -- [e] in [grown], the scope [lets] with entries added.
     under fuel memo lets grown e =
-      memo := entriesBelow (listLen lets) memo.value
+      memo := keysBelow (listLen lets) memo.value
       go fuel memo grown e
     definition fuel memo lets x = match letInScope x lets
       Some (ALet rhs, older) =>
@@ -803,9 +803,9 @@ seenTable env lets0 e0 =
           Some known => known
           None =>
             let aside = memo.value
-            memo := entriesBelow position aside
+            memo := keysBelow position aside
             let table = go fuel memo older rhs
-            let found = IdMap.union (entriesBelow position memo.value) aside
+            let found = IdMap.union (keysBelow position memo.value) aside
             memo :=
               if fuel.value > 0 then
                 IdMap.insert position table found
@@ -831,10 +831,6 @@ seenTable env lets0 e0 =
     block fuel memo lets grown (s :: rest@(_ :: _)) =
       block fuel memo lets (stmtScope s grown) rest
     block _ _ _ _ _ = unseenTable
-
-entriesBelow : Int -> Map Int (List Reading) -> Map Int (List Reading)
-entriesBelow position memo = match IdMap.split position memo
-  (below, _, _) => below
 
 -- The leftmost operand of a run of appends, and the operands appended to it
 -- in order: `(x ++ "/.") ++ "./b"` is `x` with `"/."` and `"./b"`, which are

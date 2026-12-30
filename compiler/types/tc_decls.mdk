@@ -138,7 +138,7 @@ import types.tc_decls_types.{
   qualifiedKindScope, recFieldMono, checkBinderDomains, reportBinderDomains,
   reportUnboundAuthorityNames, reportUnboundAuthorityNamesIn, rowArgNames,
   sigConstraintsOf, rowArgNamesIn, sigVarsWithAuths, typeHeadsOf,
-  writtenBindingForce, reportMixedVariables
+  writtenBindingForce, reportMixedVariables, dedupByName
 }
 import types.effect_authority.{
   Authority(..), Authvar(..), authvarId, authvarBound, boundAuthvar,
@@ -1160,7 +1160,7 @@ implHeadScope : ModuleCtx ->
   List Ty ->
   (List (String, Mono), SigVars, List Mono)
 implHeadScope mctx tys =
-  let auths = dedupBinders (flatMap (authArgBindersIn mctx []) tys) []
+  let auths = dedupByName (flatMap (authArgBindersIn mctx []) tys) []
   let pats = flatMap (patternSlotNamesIn mctx []) tys
   let rows = dedup (flatMap (ty => effTailNames ty ++ rowArgNames mctx ty) tys)
   let tvMap =
@@ -1246,7 +1246,7 @@ sigVarsForWith mctx kinds ty rowNames auths =
               (freshAuthBinderRanged mctx (ranged (fst b)) b)))
         (filterList
           (b => authorityBinderBound named authNames (fst b))
-          (dedupBinders uses [])),
+          (dedupByName uses [])),
     svKinds = kinds,
     svAlias = None,
   }
@@ -1284,18 +1284,6 @@ binderIsPattern gctx domains pats n = match lookupAssoc n domains
     rangedOver gctx (EffLabel d.eatLabel d.eatOrigin) d.eatPattern
   Some None => False
   None => contains n pats
-
-dedupBinders : List (String, Param) ->
-  List (String, Param) ->
-  List (String, Param)
-dedupBinders [] acc = reverseL acc
-dedupBinders ((n, top) :: rest) acc =
-  -- Bound: the input is the authority binders one signature or impl head writes.
-  -- lint-disable-next-line rule-list-as-set
-  if isSome (lookupAssoc n acc) then
-    dedupBinders rest acc
-  else
-    dedupBinders rest ((n, top) :: acc)
 
 -- ── #2110: `rowArgNamesIn` with the head'S declared atom guarantee ────────
 -- Structurally identical to `rowArgNamesIn` (`tc_decls_types`) — same arms, same spine

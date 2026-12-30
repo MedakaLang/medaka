@@ -51,36 +51,12 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
-  monoClosed,
-  matchEqRow,
-  locSpanKey,
-  authCellsIn,
-  effectCells,
-  cellIdSet,
-  containsI,
-  effvarLevel,
-  hasHeadTycon,
-  headTyconMono,
-  isBareTyvarMono,
-  isUnshaped,
-  joinCellOf,
-  litLocList,
-  minLevelOf,
-  monoHasPackedArrow,
-  monoHasQualifier,
-  monoIsApp,
-  monoSpineDepth,
-  monoUnboundIds,
-  newEffvarId,
-  rowOfMembers,
-  rootIdOf,
-  sameRootId,
-  spineHead,
-  spineHeadsClash,
-  substAuth,
-  tconBuiltin,
-  tyAppSpine,
-  tyvarId,
+  monoClosed, matchEqRow, locSpanKey, authCellsIn, effectCells, cellIdSet,
+  containsI, effvarLevel, hasHeadTycon, headTyconMono, isUnboundTvar,
+  isUnboundTvar, joinCellOf, litLocList, minLevelOf, monoHasPackedArrow,
+  monoHasQualifier, monoIsApp, monoSpineDepth, monoUnboundIds, newEffvarId,
+  rowOfMembers, rootIdOf, sameRootId, spineHead, spineHeadsClash, substAuth,
+  tconBuiltin, tyAppSpine, tyvarId
 }
 import types.tc_state.{
   dynAtIfSome,
@@ -110,41 +86,13 @@ import types.tc_diag_text.{
 }
 import types.effect_domain.{PathRefusal(..), orderKey}
 import types.effect_authority.{
-  AuthBinder(..),
-  Authority(..),
-  Authvar(..),
-  authConsts,
-  authDomainTop,
-  authHasVars,
-  authIsPattern,
-  authIsTop,
-  closedLevel,
-  isClosedLevel,
-  scopeLevel,
-  authJoinAll,
-  authNorm,
-  authOrder,
-  authRetag,
-  authSplit,
-  authSub,
-  authHolds,
-  authTop,
-  authOpenTextVars,
-  authUnknownTextVars,
-  authUnheldTexts,
-  authvarDomain,
-  authvarId,
-  authvarIsPattern,
-  authvarLevel,
-  authvarBinder,
-  authvarBound,
-  renderQualifierWith,
-  withoutBound,
-  authvarName,
-  plainBinder,
-  authVars,
-  linkAuthvar,
-  markAuthvarPattern,
+  AuthBinder(..), Authority(..), Authvar(..), authConsts, authDomainTop,
+  authHasVars, authIsPattern, authIsTop, closedLevel, isClosedLevel, scopeLevel,
+  authJoinAll, authNorm, authOrder, authRetag, authSplit, authSub, authHolds,
+  authTop, authOpenTextVars, authUnknownTextVars, authUnheldTexts,
+  authvarDomain, authvarId, authvarIsPattern, authvarLevel, authvarBinder,
+  authvarBound, renderQualifierWith, withoutBound, authvarName, plainBinder,
+  authVars, linkAuthvar, markAuthvarPattern, authElements
 }
 import types.effect_rows.{
   atomsAsWritten,
@@ -1038,12 +986,6 @@ reachedAuthority mctx start = authJoinAll (go IdMap.empty [AVar start])
 atomHolding : EffLabel -> List Authority -> Option Atom
 atomHolding _ [] = None
 atomHolding label elements = Some (Atom label (authJoinAll elements))
-
--- The members of a joined authority; any other is its own one member.
-authElements : Authority -> List Authority
-authElements q = match authNorm q
-  AJoin members => members
-  other => [other]
 
 unifyIndexRowSolved : DynCtx -> EffRow -> EffRow -> Unit
 unifyIndexRowSolved dyn r1 r2 =
@@ -2868,7 +2810,7 @@ openPatLits : ModuleCtx -> List Mono
 openPatLits mctx = match mctx.mcCells.patLitOpen.value
   [] => []
   lits =>
-    let open = filterList isBareTyvarMono lits
+    let open = filterList isUnboundTvar lits
     mctx.mcCells.patLitOpen := open
     open
 
@@ -3448,7 +3390,7 @@ resolveShapedJoins dyn =
     partition
       (pj =>
         pj.pjLevel >= level
-          && anyList (value => not (isUnshaped (snd value))) pj.pjValues)
+          && anyList (value => not (isUnboundTvar (snd value))) pj.pjValues)
       mctx.mcCells.pendingJoinsRef.value
   mctx.mcCells.pendingJoinsRef := kept
   each (resolvePendingJoin dyn) shaped
@@ -3509,7 +3451,7 @@ settlePending dyn level postponed0 = go postponed0
 
 joinOfOuterVariables : Int -> PendingJoin -> Bool
 joinOfOuterVariables level pj =
-  isUnshaped pj.pjResult
+  isUnboundTvar pj.pjResult
     && allList (value => isOuterVariable level (snd value)) pj.pjValues
 
 isOuterVariable : Int -> Mono -> Bool

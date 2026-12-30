@@ -3017,6 +3017,10 @@ ieRowHeadMatches [] _ = False
 -- A row whose interface carried `OriginBuiltin` would conflict with every
 -- origin-bearing query.  None does: `fillIfaceOccOrigin` asks the scope in the
 -- interface namespace, whose answers are declarations stamped `OriginModule`.
+--
+-- Coherence compares the interfaces of two impls by it too: it decides whether to
+-- reject a program, so an impl whose `implOrigin` is still `OriginUnresolved`
+-- must conflict by name.
 export
 ieRowIfaceMatches : IfaceRef -> IfaceRef -> Bool
 ieRowIfaceMatches ir iface =

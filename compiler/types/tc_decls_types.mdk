@@ -39,13 +39,8 @@ import types.tc_types.{
   ModuleCtx,
 }
 import types.tc_mono.{
-  joinCellOf,
-  newEffvarId,
-  tconBuiltin,
-  tconFrom,
-  tupleMono,
-  tyAppSpine,
-  tyVarNames,
+  joinCellOf, newEffvarId, tconBuiltin, tconFrom, tupleMono, tyAppSpine,
+  tyVarNames, isUnboundTvar
 }
 import types.type_spelling.{writtenHeads}
 import types.tc_diag_text.{
@@ -1469,7 +1464,7 @@ reportUnboundAuthorityNamesAs unboundArgument mctx ty domainOf written =
         else
           nameNotAuthorityMsg n))
     ()
-    (dedupLocated written [])
+    (dedupByName written [])
   let qualifiers =
     map (q => (authTermNames (fst q), snd q)) (writtenQualifiers ty)
   fold
@@ -1507,18 +1502,18 @@ joinDomainProblems domainOf t =
         _ => None)
     (writtenQualifiers t)
 
--- First occurrence of each name, keeping its span.
-dedupLocated : List (String, Option Loc) ->
-  List (String, Option Loc) ->
-  List (String, Option Loc)
-dedupLocated [] acc = reverseL acc
-dedupLocated ((n, l) :: rest) acc =
-  -- Bound: the input is the authority names one written type contains.
+-- First occurrence of each name, keeping what it is paired with.
+export
+dedupByName : List (String, a) -> List (String, a) -> List (String, a)
+dedupByName [] acc = reverseL acc
+dedupByName ((n, l) :: rest) acc =
+  -- Bound: the input is the authority names one written type or signature
+  -- contains.
   -- lint-disable-next-line rule-list-as-set
   if isSome (lookupAssoc n acc) then
-    dedupLocated rest acc
+    dedupByName rest acc
   else
-    dedupLocated rest ((n, l) :: acc)
+    dedupByName rest ((n, l) :: acc)
 
 -- Every qualifier the type writes, its terms with its span.
 writtenQualifiers : Ty -> List (List EffParamTy, Option Loc)
@@ -2089,7 +2084,7 @@ refuseBoundOffText : ModuleCtx ->
   Mono ->
   Unit
 refuseBoundOffText mctx written ps loc inner =
-  if isTextType inner || isTypeVariable inner then
+  if isTextType inner || isUnboundTvar inner then
     ()
   else
     pushTypeErrorHelpOncePerSite
@@ -2098,11 +2093,6 @@ refuseBoundOffText mctx written ps loc inner =
       loc
       (boundOffTextMsg written ps)
       (boundOffTextHelp (boundOnLastText written ps))
-
-isTypeVariable : Mono -> Bool
-isTypeVariable ty = match normalize ty
-  TVar _ => True
-  _ => False
 
 -- [ty] with the qualifier [ps] on the `String` that is its last argument.
 boundOnLastText : Ty -> List EffParamTy -> Option Ty

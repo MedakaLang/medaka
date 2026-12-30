@@ -10,7 +10,7 @@ import types.effect_authority.{
   authVars, authJoinAll, linkAuthvar, authIsTop, authSplit, authvarIsPattern,
   markAuthvarPattern, authOrder, authTop, authvarDomain, domainsApart,
   pathReadingUnmet, authPathBeyond, authUnknownTextVars, authUnheldTexts,
-  authvarBinder, AuthBinder(..)
+  authvarBinder, AuthBinder(..), authElements, authHasVars
 }
 import types.effect_rows.{
   Atom(..), atomsUnion, atomsDiff, atomKey, atomAuth, findAtom, EffRow(..),
@@ -721,7 +721,7 @@ authorityEscapes scope context exact upper xs0 = go xs0
       let others = go rest
       match findAtom (atomKey x) upper
         Some y =>
-          if isSymbolic (atomAuth x) || isSymbolic (atomAuth y) then
+          if authHasVars (atomAuth x) || authHasVars (atomAuth y) then
             scope.essAuthorities :=
               map
                   (pair => AuthWanted {
@@ -739,11 +739,6 @@ authorityEscapes scope context exact upper xs0 = go xs0
           else
             x :: others
         None => x :: others
-
-isSymbolic : Authority -> Bool
-isSymbolic q = match authVars q
-  [] => False
-  _ => True
 
 -- A residual proof may move outward, but a local scheme cannot freshen its
 -- flexible endpoints away from that proof. Keep exactly those leaves, and the
@@ -1601,7 +1596,7 @@ solveClass nodes idOfName owed defaultable widen members =
         let kept =
           filter
             (q => not (isVar (authvarId rep) q))
-            (joinMembers (authJoinAll all))
+            (authElements (authJoinAll all))
         let undetermined =
           isNonEmptyL held && allList (defaultedNext defaultable) kept
         if isNonEmptyL kept && not undetermined then
@@ -1668,7 +1663,7 @@ linkCycles owned wanteds =
               AVar other if owned other => insertBound cell other m
               _ => m)
             acc
-            (joinMembers w.awLower)
+            (authElements w.awLower)
         _ => acc)
       M.empty
       wanteds
@@ -1705,11 +1700,6 @@ insertBound cell lower cells =
 idOfVertex : Map String Int -> String -> Int
 idOfVertex idOfName name =
   optionOrPanic "missing authority vertex name" (M.get name idOfName)
-
-joinMembers : Authority -> List Authority
-joinMembers q = match authNorm q
-  AJoin ms => ms
-  other => [other]
 
 isVar : Int -> Authority -> Bool
 isVar id (AVar cell) = authvarId cell == id
@@ -1856,7 +1846,7 @@ withoutLeaving : List (Ref Authvar) ->
   AuthWanted c
 withoutLeaving leaving w lo hi =
   let ids = fold (acc cell => M.insert (authvarId cell) () acc) M.empty leaving
-  let unheld = filter (m => not (proven w m hi)) (joinMembers lo)
+  let unheld = filter (m => not (proven w m hi)) (authElements lo)
   { w |
     awLower =
       readingAs (cell => authTop (authvarDomain cell)) ids (authJoinAll unheld),

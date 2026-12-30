@@ -50,7 +50,7 @@ import types.tc_types.{
 import types.tc_mono.{
   authCellsIn, boundedCells, boundsOf, oncePerVars, boundTyvarIds, cohApply,
   containsI, declaredOblArgId, declaredOblArgOk, dedupI, hasDupI, headsUnifier,
-  isBareTyvarMono, monoUnboundIds, monoVarCells, monoVectorClosed, oblArgKey,
+  isUnboundTvar, monoUnboundIds, monoVarCells, monoVectorClosed, oblArgKey,
   patVarsListTc, patVarsTc, propParamNamesTc, schemeIds, schemeMono, sigCellsOf,
   sigTvarIds, tyvarId, tyVarNames, unrigidSig, idSetInsertAll
 }
@@ -426,7 +426,7 @@ goalIsOpen : ModuleCtx -> IfaceRef -> List Mono -> Bool
 goalIsOpen mctx iface args =
   isNonEmptyL args
     && allList
-      (arg => isBareTyvarMono arg && not (quantifiesNothing mctx arg))
+      (arg => isUnboundTvar arg && not (quantifiesNothing mctx arg))
       args
     && isNone (determinedGoalInstance mctx iface args)
 
@@ -2601,7 +2601,7 @@ keepBoundResidual (iface, ids, args) =
 -- scheme does not quantify contributes no id, and the ids-only arm would drop it).
 residualOblArgs : List Int -> List Mono -> List Mono
 residualOblArgs ids args
-  | allList isBareTyvarMono args && listLen ids == listLen args = []
+  | allList isUnboundTvar args && listLen ids == listLen args = []
   | otherwise = args
 
 -- The names a declaration's bodies read that no binder inside the declaration
