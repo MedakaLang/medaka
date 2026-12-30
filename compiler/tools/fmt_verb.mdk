@@ -16,31 +16,11 @@ import driver.loader.{readSourceE, readTargetE}
 import driver.front_gate.{ppParseError}
 import support.cli_targets.{expandLintTarget}
 
--- #1348: writing REQUIRES `--write`. The bare form would otherwise default to
--- FmtWrite (silent in-place rewrite, no output, exit 0 whether or not
--- anything changed) — a destructive operation indistinguishable from a
--- no-op, and it once silently reformatted ~500 tracked files. The bare
--- default is now `FmtCheck`: read-only (never touches the file), reports
--- which files are NOT formatted (one line each, exit 1 if any), and is
--- SILENT + exit 0 when everything is already formatted — exactly `--check`
--- with no flag needed. This is chosen over defaulting to `--stdout`
--- (dumping the formatted source to stdout) because it is the one behaviour
--- that already generalizes uniformly across a single file, multiple files,
--- and a directory target (`--stdout` inherently requires exactly one file,
--- so a bare `medaka fmt somedir/` would need a second, different default);
--- it also matches the read-only convention of `gofmt -l`/`rustfmt --check`.
--- `--write` is the only mode that mutates, and it now prints a one-line
--- summary of what it did (`formatted N file(s)` / `already formatted`) —
--- see `fmtWriteSummaryLine` — so a write can never again produce zero
--- observable output.
---
--- A single literal-file target keeps the ORIGINAL single-file path
--- byte-for-byte (goldens depend on this).  A directory target (or multiple
--- targets) recursively expands via the SAME `expandLintTarget`/
--- `collectMdkFiles` walk `medaka lint` uses (dir/file discriminated by
--- `listDir`; skips dotfiles/dot-dirs; no test/-exclusion, matching lint's
--- own behavior) and formats every `.mdk` found, aggregating exit codes the
--- way `medaka lint`'s multi-file path does (any error → exit 1).
+-- Only `--write` changes a file.  A bare `medaka fmt` is `--check`: it names the files
+-- that are not formatted and exits 1 if there are any, like `gofmt -l`.  That default
+-- holds for one file, several and a directory, where `--stdout` takes exactly one file.
+-- `--write` always says what it did (`fmtWriteSummaryLine`), so a write is never
+-- silent.
 export
 fmtHelpText : String
 fmtHelpText = stringConcat [
@@ -62,16 +42,13 @@ fmtHelpText = stringConcat [
 export
 runFmtCmd : List String -> <IO> Unit
 runFmtCmd argv =
-  -- ORDER IS LOAD-BEARING and preserved: the mode-conflict check runs on RAW
-  -- argv, BEFORE the parse, so `medaka fmt --write --stdout --zzz` still
-  -- reports the conflict rather than the unknown flag.  Moving it after
-  -- `requireArgs` would swap those two messages.
+  -- The conflict is read off raw argv, before the parse, so that
+  -- `medaka fmt --write --stdout --zzz` reports it and not the unknown flag.
   assertFmtOneMode argv
   runFmtArgs (requireArgs fmtArgSpec argv)
 
--- §5f, mirroring `snapshotMode`: two modes at once is a person who does not
--- know which one they meant, and guessing for them is how an intended
--- `--write` becomes a no-op that still exits 0.
+-- Two modes at once are refused, as `medaka snapshot` refuses them: a precedence rule
+-- would turn an intended `--write` into a run that writes nothing and exits 0.
 assertFmtOneMode : List String -> <IO> Unit
 assertFmtOneMode argv = match fmtModeConflict argv
   [] => ()
@@ -83,25 +60,18 @@ assertFmtOneMode argv = match fmtModeConflict argv
 
 runFmtArgs : Args -> <IO> Unit
 runFmtArgs a =
-  -- C2: `fmt`'s classification is `-`-prefix, not `--`-prefix — PRE-EXISTING
-  -- and deliberate, because `-w` is a real fmt flag, so a bare `-x` is a flag
-  -- typo here and not a path.  `args.mdk` deliberately leaves an UNDECLARED
-  -- single-dash token as a positional (a filename may start with `-`), so the
-  -- extra half of fmt's rule is applied here rather than lost.
+  -- `-w` is a flag here, so a bare `-x` is a mistyped flag and not a path, where
+  -- `args.mdk` leaves an undeclared single-dash token as a positional.
   assertFmtNoDashTargets a.positionals
   match (fmtModeOf a, a.positionals)
     (_, []) =>
       ePutStrLn "Usage: medaka fmt [--check | --stdout | --write] <path>..."
       stageExit 1
-    -- `listDir` Err = literal file (EXACT original single-file behavior); Ok =
-    -- a directory, recursively expanded.
     (mode, [target]) => match listDir target
       Err _ => fmtOne mode target
       Ok _ => fmtManyTargets mode [target]
     (mode, targets) => fmtManyTargets mode targets
 
--- C2/C3: an unrecognized flag exits 1, like every other verb's -- as do the
--- bare-usage and `no .mdk files found` arms above (C3: 2 is RESERVED).
 assertFmtNoDashTargets : List String -> <IO> Unit
 assertFmtNoDashTargets [] = ()
 assertFmtNoDashTargets (x :: rest) =
@@ -143,9 +113,8 @@ fmtManyTargets mode targets =
 -- Fold over an expanded file list, formatting each and aggregating whether
 -- how many files had an error (read failure, parse error, a byte-pinned
 -- refusal, or a --check finding unformatted output — mirrors
--- `lintFilesGo`'s aggregation) AND, for
--- `--write`, how many files were actually rewritten (so the caller can print
--- the "#1348" summary line once for the whole batch rather than per file).
+-- `lintFilesGo`'s aggregation) and, for `--write`, how many files were rewritten,
+-- so that the caller prints one summary line for the batch.
 fmtFilesGo : FmtMode -> List String -> (Int, Int) -> <IO> (Int, Int)
 fmtFilesGo _ [] acc = acc
 fmtFilesGo mode (f :: rest) (failedAcc, changedAcc) =
@@ -223,14 +192,7 @@ fmtArgSpec = spec "fmt" [
   switch ["--write", "-w"] "rewrite the file in place",
 ]
 
--- §5f: `--write` and `--stdout` are mutually exclusive MODES, but both would
--- be accepted with `--stdout` silently winning — so `medaka fmt --write
--- --stdout f.mdk` writes nothing and exits 0, which reads as a successful
--- rewrite.  `snapshot` already refuses its own mode conflict rather than
--- guessing (`snapshotMode`); this mirrors that message.
--- Reads RAW argv (not the parsed `Args`) on purpose — see `runFmtCmd`'s
--- ORDER note.  `contains` is the "appears anywhere in argv" test, spelled
--- with the helper the file already imports.
+-- The modes [argv] names, when more than one is a conflict.
 fmtModeConflict : List String -> List String
 fmtModeConflict argv =
   let writeOn = contains "--write" argv || contains "-w" argv
@@ -257,8 +219,6 @@ readForFmt _ file = readSourceE file
 fmtOne : FmtMode -> String -> <IO> Unit
 fmtOne mode file = match readForFmt mode file
   Err e => dieMsg (sourceReadLine file e)
-  -- PARSE-ERROR-LOCATION Stage 1: surface a located parse error before
-  -- formatSource's panicking `parse` fires a bare `parse error`.
   -- One lexing pass shared by the parse check and the formatter.
   Ok src => match tokenizeWithOffsetPairs src
     (toks, pairs) => match formatSourceChecked src toks pairs

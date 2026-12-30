@@ -4,49 +4,16 @@
 import support.stage_count.{stageExit}
 import args.{ArgSpec, Args(..), parse, usageExitCode}
 
--- ── C1/C2: the one flag floor every verb shares ────────────────────────────
--- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
--- unrecognized `--`-shaped token in flag position; the rejection goes to
--- stderr, names the offending token AND the verb's known flag set, and exits
--- 1.  No verb may treat an unrecognized `--` token as a filename (the
--- AS-FILENAME cell `check`/`doc`/`check-policy`/`manifest` would otherwise occupy,
--- which turns a typo'd flag into `No such file or directory`), and no verb may
--- ignore one (`lint`'s SILENT-ACCEPT cell — exit 0, nothing printed,
--- indistinguishable from a clean run).
+-- The conventions C1, C2 and C3 of `docs/ops/CLI-CONFORMANCE.md`: a value flag takes
+-- both spellings, `--flag v` and `--flag=v`; a token that looks like a flag and is none
+-- of the verb's is rejected, never read as a file name and never ignored; and the
+-- rejection goes to stderr, names the token and the flags the verb has, and exits
+-- `usageExitCode`, whatever the verb's other exit codes are.  The scan and the
+-- sentences are `stdlib/args.mdk`'s, rendered from the verb's one `ArgSpec`.
 --
--- The wording is `medaka test`'s (#2316), which is the reference
--- implementation and the only one that told the reader what to type next.
--- The per-verb original of this now calls it, so ONE
--- writer owns the sentence, the exit code and the known-set rendering instead
--- of ten near-copies drifting apart (the tree carried FIVE wordings for this
--- one event).
---
--- C1 (§1) rides along, because the two conventions are the same scan: a
--- value-taking flag is recognised in BOTH spellings, so `--flag v` consumes
--- its value (never mistaking the value for a positional or for an unknown
--- flag) and `--flag=v` is the same flag.  Neither spelling is ever silently
--- dropped or reinterpreted.
---
--- The scan, the sentences and the `(known: …)`
--- rendering all live in `stdlib/args.mdk`, and every `<verb>ArgSpec` below is
--- the ONE declaration they are rendered from.  No verb rewrites argv before
--- parsing: `args.mdk` accepts both C1 spellings uniformly, so no verb has to
--- normalise argv into the one spelling its own parser happened to read.
-
--- The IO shape every migrated verb calls.  `requireArgs <verb>ArgSpec argv`
--- replaces the old `assertCliFlags "<verb>" bools values argv` at every site:
--- one call, one declaration, and the parsed `Args` handed back instead of
--- discarded (the old helper VALIDATED and then let each verb re-scan raw argv
--- with its own reader, which is how the two could disagree).
---
--- Rejections go to stderr and exit `usageExitCode` (C3 — ratified for every
--- rejection this helper owns, whatever the verb's other exit codes do).
---
--- ⚠️ `test/diff_compiler_cli_reject_floor.sh` derives its COVERED-VERB set from
--- the `requireArgs <name>ArgSpec` call sites here plus each spec's own
--- `spec "<verb>"` head.  Renaming this function, or the `…ArgSpec` suffix,
--- leaves both properties K and S uncovered-but-green — update that derivation
--- in the same commit.
+-- `test/diff_compiler_cli_reject_floor_test.mdk` finds the verbs it covers by the text
+-- `requireArgs <name>ArgSpec` and the `spec "<verb>"` head of that value, so a rename of
+-- this function or of that suffix changes the test with it.
 export
 requireArgs : ArgSpec -> List String -> <IO> Args
 requireArgs sp argv = match parse sp argv
