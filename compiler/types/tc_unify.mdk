@@ -52,11 +52,10 @@ import types.tc_types.{
 }
 import types.tc_mono.{
   monoClosed, matchEqRow, locSpanKey, authCellsIn, effectCells, cellIdSet,
-  containsI, effvarLevel, hasHeadTycon, headTyconMono, isUnboundTvar,
-  isUnboundTvar, joinCellOf, litLocList, minLevelOf, monoHasPackedArrow,
-  monoHasQualifier, monoIsApp, monoSpineDepth, monoUnboundIds, newEffvarId,
-  rowOfMembers, rootIdOf, sameRootId, spineHead, spineHeadsClash, substAuth,
-  tconBuiltin, tyAppSpine, tyvarId
+  containsI, effvarLevel, hasHeadTycon, headTyconMono, joinCellOf, litLocList,
+  minLevelOf, monoHasPackedArrow, monoHasQualifier, monoIsApp, monoSpineDepth,
+  monoUnboundIds, newEffvarId, rowOfMembers, rootIdOf, sameRootId, spineHead,
+  spineHeadsClash, substAuth, tconBuiltin, tyAppSpine, tyvarId, isUnboundTvar
 }
 import types.tc_state.{
   dynAtIfSome,

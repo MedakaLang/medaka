@@ -82,14 +82,14 @@ import types.tc_types.{
   siteFor,
 }
 import types.tc_mono.{
-  headTyconNameMono, locSpanKey, headsUnifier, isUnboundTvar, allConcreteHeads,
+  headTyconNameMono, locSpanKey, headsUnifier, allConcreteHeads,
   anyConcreteHead, boundTyvarIds, cohApply, concreteHeadVarIds, containsI,
-  declaredOblArgId, dedupI, headTyconMono, isUnboundTvar, matchTyMono,
-  groupArgUnboundIds, monoArgUnboundIds, monoArrowUnboundIds, monoClosed,
-  monoTyvarIds, monoUnboundIds, monoVarCells, monoVectorClosed, oncePerVars,
-  schemeIds, schemeMono, sigCellsOf, sigRigidBindings, spineHeadMono, substMono,
+  declaredOblArgId, dedupI, headTyconMono, matchTyMono, groupArgUnboundIds,
+  monoArgUnboundIds, monoArrowUnboundIds, monoClosed, monoTyvarIds,
+  monoUnboundIds, monoVarCells, monoVectorClosed, oncePerVars, schemeIds,
+  schemeMono, sigCellsOf, sigRigidBindings, spineHeadMono, substMono,
   tconBuiltin, tyvarId, sigTvarIds, declaredOblArgOk, oblArgKey, unrigidSig,
-  idSetInsertAll
+  idSetInsertAll, isUnboundTvar
 }
 import types.tc_diag_text.{
   helpText,
