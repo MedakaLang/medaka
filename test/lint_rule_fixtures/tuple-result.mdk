@@ -1,0 +1,53 @@
+-- Fixture for rule-tuple-result: two or more signatures of the module return the
+-- same tuple of three or more fields.  One finding per tuple type, on the first.
+
+-- POSITIVE: the tuple stands alone, inside `Option` and inside `List`.
+-- expect-next-line rule-tuple-result
+firstTable : String -> (String, String, Int)
+firstTable q = (q, q, 0)
+
+findTable : String -> Option (String, String, Int)
+findTable q = Some (firstTable q)
+
+allTables : String -> List (String, String, Int)
+allTables q = [firstTable q]
+
+-- POSITIVE: a function that has an effect returns it too.
+-- expect-next-line rule-tuple-result
+readSpan : Unit -> <Stdout> (Int, Int, Int, Int)
+readSpan () = (0, 0, 0, 0)
+
+noSpan : (Int, Int, Int, Int)
+noSpan = (0, 0, 0, 0)
+
+-- NEGATIVE: one signature returns it; the other takes it.
+stats : List Int -> (Int, Int, Bool)
+stats xs = (length xs, sum xs, isEmpty xs)
+
+shown : (Int, Int, Bool) -> String
+shown (n, _, _) = intToString n
+
+-- NEGATIVE: two fields.
+halves : Int -> (Int, Int)
+halves n = (n / 2, n - n / 2)
+
+swapped : (Int, Int) -> (Int, Int)
+swapped (a, b) = (b, a)
+
+-- NEGATIVE: a field of any type is nothing the module could name.
+front : List a -> Option (a, List a, Int)
+front [] = None
+front (x :: xs) = Some (x, xs, length xs)
+
+back : List a -> Option (a, List a, Int)
+back xs = front xs
+
+-- NEGATIVE: a parameter that is a function returns it, not the signature.
+eachRow : (Int -> (Bool, Bool, Bool)) -> Int -> Bool
+eachRow f n = match f n
+  (a, _, _) => a
+
+lastRow : (Int -> (Bool, Bool, Bool)) -> Bool
+lastRow f = eachRow f 0
+
+main = println (shown (stats [1]))

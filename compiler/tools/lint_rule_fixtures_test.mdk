@@ -162,6 +162,7 @@ fixtureNames = [
   "test-bool-literal-equal",
   "test-equal-in-true",
   "threaded-invariant",
+  "tuple-result",
   "unused-import",
   "unused-local",
   "unused-param",
@@ -1012,3 +1013,5 @@ test "rule-eager-default: resultOrElse runs its default on an Err only" =
     labelFail "Err: value" (expectEqual 42 bad),
     labelFail "Err: default ran once" (expectEqual 1 !onErr),
   ]
+
+test "rule-tuple-result fixture" = fixtureHolds "tuple-result"

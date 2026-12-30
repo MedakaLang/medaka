@@ -41,6 +41,7 @@ Every rule `medaka lint` knows. `universal` rules are meaningful in any Medaka p
 | [`rule-clone-type`](#rule-clone-type) | universal | style | baselined | not-fixable | file |
 | [`rule-param-clump`](#rule-param-clump) | universal | complexity | baselined | not-fixable | file |
 | [`rule-clause-map`](#rule-clause-map) | universal | style | baselined | not-fixable | file |
+| [`rule-tuple-result`](#rule-tuple-result) | internal | complexity | gated | not-fixable | file |
 | [`rule-duplicate-body`](#rule-duplicate-body) | universal | complexity | gated | not-fixable | file, cross |
 | [`rule-directive-reason`](#rule-directive-reason) | internal | style | gated | not-fixable | file |
 | [`rule-regex-literal`](#rule-regex-literal) | universal | correctness | gated | not-fixable | file |
@@ -582,6 +583,24 @@ Before:
   go (x :: xs) = f x :: go xs
 After:
   map f
+```
+
+## rule-tuple-result
+
+two or more signatures of the module return the same tuple of three or more fields. Return a record
+
+A tuple of three fields or more names none of them, so each reader has to look up which place holds what, and a field added later changes every pattern that takes it apart. When two or more top-level signatures of a module return the same one, it is a concept of the module: declare a record for it and return that.
+
+The tuple may stand inside another type of the result, such as `Option` or `List`. A tuple of a function's parameters does not count, nor does one with a type variable among its fields, whose fields mean nothing the module could name. One finding is reported per tuple type, on the first signature that returns it. A `*_test.mdk` file is not looked at.
+
+```
+Before:
+  tableRefs : Query -> List (String, String, Int)
+  infoLookup : String -> Option (String, String, Int)
+After:
+  data TableRef = TableRef { table : String, alias : String, column : Int }
+  tableRefs : Query -> List TableRef
+  infoLookup : String -> Option TableRef
 ```
 
 ## rule-duplicate-body
