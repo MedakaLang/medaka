@@ -6,7 +6,7 @@
 -- A symbolic link is followed: the file it names is replaced and the link stays.
 
 import fs.{copyFile, errCode}
-import support.path.{baseName, canonicalOrSelf, dirOf, hostTextAt, joinPath}
+import support.path.{baseName, canonicalOrSelf, hostTextAt, joinPath, parentDir}
 import temp.{createFileIn}
 
 -- Replace the source file [path], whose text [seen] was read, with [text], as
@@ -38,15 +38,9 @@ replaceWith : String ->
 replaceWith file text ready = do
   mode <- fileMode file
   staged <- mapErr
-    (display >> hostTextAt (parentOf file))
-    (createFileIn (parentOf file))
+    (display >> hostTextAt (parentDir file))
+    (createFileIn (parentDir file))
   tidy staged (mapErr (hostTextAt staged) (staging file text ready mode staged))
-
--- The directory [file] is in.
-parentOf : String -> String
-parentOf file = match dirOf file
-  "" => "/"
-  dir => dir
 
 -- [result] of staging in [staged], and when it failed that file removed.
 tidy : String -> Result String Unit -> <IO> Result String Unit
@@ -66,7 +60,7 @@ staging file text ready mode staged = do
   () <- fsync staged
   () <- ready ()
   () <- rename staged file
-  Ok (syncDir (parentOf file))
+  Ok (syncDir (parentDir file))
 
 -- Cleanup is best effort: the write's own result stands.
 dropFile : String -> <IO> Unit

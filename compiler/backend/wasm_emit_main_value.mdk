@@ -6,7 +6,9 @@ import backend.wasm_demand.{appHead, envEmpty}
 import ir.core_walk.{patBinders}
 import ir.core_ir.{CArm(..), CBind(..), CClause(..), CExpr(..), CStmt(..)}
 import types.runtime_types.{RuntimeType(..)}
-import support.ordmap.{OrdMap, omDelete, omEmpty, omFromPairs, omLookup}
+import support.ordmap.{
+  OrdMap, omDelete, omEmpty, omFromPairs, omLookup, omDeleteAll
+}
 import support.util.{contains}
 import backend.wasm_emit_prog.{Prog(..), cexprStamp, returnStamp, varStamp}
 import backend.wasm_emit_gaps.{gapLP, missLP}
@@ -63,7 +65,7 @@ mainBodyIsUnit prog cafs (CVar fn _) =
     None => False
 mainBodyIsUnit prog _ (CDict fn _) = returnStamp prog envEmpty fn == RTUnit
 mainBodyIsUnit prog cafs (CLet _ pat _ b) =
-  mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) b
+  mainBodyIsUnit prog (omDeleteAll (patBinders pat) cafs) b
 -- a `main` with no stamp: Unit where every leaf of the match is
 mainBodyIsUnit prog cafs (CDecision _ arms _) = allArmsUnit prog cafs arms
 mainBodyIsUnit prog cafs (CMatch _ arms) = allArmsUnit prog cafs arms
@@ -82,7 +84,7 @@ allArmsUnitGo prog cafs xs0 = go xs0
   where
     go [] = True
     go ((CArm pat _ body) :: rest) =
-      if mainBodyIsUnit prog (shadowCafs (patBinders pat) cafs) body then
+      if mainBodyIsUnit prog (omDeleteAll (patBinders pat) cafs) body then
         go rest
       else
         False
@@ -92,7 +94,7 @@ blockTailIsUnit : Prog -> OrdMap CExpr -> List CStmt -> Bool
 blockTailIsUnit _ _ [] = False
 blockTailIsUnit prog cafs [CSExpr e] = mainBodyIsUnit prog cafs e
 blockTailIsUnit prog cafs ((CSLet _ pat _) :: rest) =
-  blockTailIsUnit prog (shadowCafs (patBinders pat) cafs) rest
+  blockTailIsUnit prog (omDeleteAll (patBinders pat) cafs) rest
 blockTailIsUnit prog cafs (_ :: rest) = blockTailIsUnit prog cafs rest
 
 -- The top-level nullary value bindings, name -> body (`isValBind`: never `main`).
@@ -105,11 +107,6 @@ cafBodyRows [] = []
 cafBodyRows ((CBind name [CClause [] body] _ _) :: rest) =
   if name == "main" then cafBodyRows rest else (name, body) :: cafBodyRows rest
 cafBodyRows (_ :: rest) = cafBodyRows rest
-
--- A local binder of the same name hides a top-level CAF below it.
-shadowCafs : List String -> OrdMap CExpr -> OrdMap CExpr
-shadowCafs [] cafs = cafs
-shadowCafs (x :: xs) cafs = shadowCafs xs (omDelete x cafs)
 
 -- The stamp of `main` itself: the type of the value it holds.
 export

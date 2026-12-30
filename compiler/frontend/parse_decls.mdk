@@ -21,8 +21,8 @@ import frontend.ast.{
 }
 import frontend.lexer.{Token(..)}
 import frontend.parse_exprs.{
-  clauseGuardIf, guardArmsWhereOpt, parseGuardArms, parseGuardArm, parseBody,
-  coalesceClauses
+  BindClause(..), clauseGuardIf, guardArmsWhereOpt, parseGuardArms,
+  parseGuardArm, parseBody, coalesceClauses
 }
 import frontend.parse_imports.{parseImport}
 import frontend.parse_names.{
@@ -353,7 +353,7 @@ parseLetGroupDecl pub = defer
   skipNewlines
   deferPure (DLetGroup pub (coalesceClauses [c]))
 
-letRecDeclClause : Parser (String, List Pat, Expr, Loc)
+letRecDeclClause : Parser BindClause
 letRecDeclClause = defer
   ctx <- contextP
   s <- getPos
@@ -361,7 +361,7 @@ letRecDeclClause = defer
   pats <- many parseParamPat
   expectTok TEqual
   body <- parseBody
-  deferPure (name, pats, body, locOfSpan ctx s (s + 1))
+  deferPure (BindClause name pats body (locOfSpan ctx s (s + 1)))
 
 -- declaration attribute `@deprecated "msg"` / `@inline` / `@must_use` / `@noinline` wrapping
 -- the following decl.  `atPos` is the `@`, where an unknown or ill-formed

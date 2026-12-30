@@ -19,6 +19,7 @@ import support.symbol_encoding.{hashName}
 import support.util.{
   listLen, contains, filterList, allList, anyList, isNonEmptyL
 }
+import list.{findMap}
 
 -- The declared field type-head names of a constructor (`Rect Float Float` gives
 -- ["Float", "Float"]), or [] if unknown.  A field access is not a binder, so no
@@ -172,7 +173,7 @@ reservedRosterOf name = do
 -- CTSwitch's own branches test) already accounts for every constructor of
 -- the type owning them, so that switch's own default arm — a CTFail lowering
 -- to the `@mdk_nonexhaustive_match` abort — is provably unreachable.
--- The roster MUST come from `resolveRoster`: a lookup that answers
+-- The roster MUST come from `unambiguousRoster`: a lookup that answers
 -- `reservedRosterOf` first would test a user type reusing a reserved spelling
 -- (`data Doc = Nil | Cons Int Int | Text Int`) against the LIST roster and read
 -- `["Cons","Nil"]` as fully covered.  Trying every covered name also makes the
@@ -183,7 +184,7 @@ reservedRosterOf name = do
 export
 switchIsExhaustive : Emit -> List String -> Bool
 switchIsExhaustive _ [] = False
-switchIsExhaustive e covered = match resolveRoster e covered
+switchIsExhaustive e covered = match findMap (unambiguousRoster e) covered
   Some roster =>
     isNonEmptyL roster.roNames
       && coveredBy (omFromNames covered omEmpty) roster.roNames
@@ -315,16 +316,6 @@ unambiguousRoster e name =
   else
     map (rosterOf e) (reservedRosterOf name)
 
--- The roster of the type a constructor test is testing, taken from the first
--- covered ctor name that determines one.  Trying every covered name (not just
--- the head) is what keeps a `Nil`-first list switch on the fast path: `Nil` is
--- ambiguous, `Cons` is not, and either one identifies the same type.
-resolveRoster : Emit -> List String -> Option Roster
-resolveRoster _ [] = None
-resolveRoster e (c :: rest) = match unambiguousRoster e c
-  Some r => Some r
-  None => resolveRoster e rest
-
 -- classify the scrutinee of a constructor test from one head constructor `name`
 -- (arity `a`) plus the full set of ctor names the test's own branches cover.
 -- The covered set is a SOUNDNESS guard, not an optimisation: the roster is looked
@@ -335,7 +326,7 @@ discRepOfHead : Emit -> String -> Int -> List String -> DiscRep
 discRepOfHead e name _ covered
   | any isOptionCtor (name :: covered) =
     if all isOptionCtor (name :: covered) then RepOption else mixedOptionTest e
-discRepOfHead e name a covered = match resolveRoster e covered
+discRepOfHead e name a covered = match findMap (unambiguousRoster e) covered
   Some roster =>
     if coveredBy roster.roSet covered then roster.roRep else RepMixed
   -- No roster: two constructor sets live entirely outside the ctor table, and

@@ -18,10 +18,11 @@ import ir.core_ir.{
   entryParts,
   siteSentinelName,
 }
-import frontend.ast.{Lit(..), Loc(..), noDeclLoc, Pat, Route(..)}
+import frontend.ast.{Lit(..), Loc(..), noDeclLoc, Route(..)}
 import backend.trmc_analysis.{bindNames, bindName, flattenApp}
 import ir.core_walk.{patBinders}
 import support.util.{
+  anyList,
   startsWith,
   fallthroughName,
   dedup,
@@ -71,8 +72,8 @@ eagerVars b (CBinPrim _ l r _ _) = eagerVars b l ++ eagerVars b r
 eagerVars b (CUnOp _ x _ _) = eagerVars b x
 eagerVars b (CMatch scrut arms) = eagerVars b scrut ++ eagerVarsArms b arms
 eagerVars b (CDecision scrut arms _) = eagerVars b scrut ++ eagerVarsArms b arms
-eagerVars b (CTuple es) = eagerVarsList b es
-eagerVars b (CList es) = eagerVarsList b es
+eagerVars b (CTuple es) = flatMap (eagerVars b) es
+eagerVars b (CList es) = flatMap (eagerVars b) es
 eagerVars b (CRangeList lo hi _) = eagerVars b lo ++ eagerVars b hi
 eagerVars b (CRecord _ fields) = eagerVarsFields b fields
 eagerVars b (CFieldAccess ex _ _ _) = eagerVars b ex
@@ -80,17 +81,13 @@ eagerVars b (CRecordUpdate _ base updates) =
   eagerVars b base ++ eagerVarsFields b updates
 eagerVars b (CVariantUpdate _ base updates) =
   eagerVars b base ++ eagerVarsFields b updates
-eagerVars b (CArray es) = eagerVarsList b es
+eagerVars b (CArray es) = flatMap (eagerVars b) es
 eagerVars b (CRangeArray lo hi _) = eagerVars b lo ++ eagerVars b hi
 -- a `CDict` head is a saturated call to the named top-level function — an eager
 -- callee edge (the routes it carries hold no CExpr, so nothing to descend).
 eagerVars b (CDict name _) = if omHasKey name b then [] else [name]
 eagerVars _ (CMethod _ _) = []
 eagerVars b (CStatic e) = eagerVars b e
-
-eagerVarsList : OrdMap Unit -> List CExpr -> List String
-eagerVarsList _ [] = []
-eagerVarsList b (e :: rest) = eagerVars b e ++ eagerVarsList b rest
 
 eagerVarsArms : OrdMap Unit -> List CArm -> List String
 eagerVarsArms _ [] = []
@@ -164,7 +161,7 @@ export
 implMentions : CImplEntry -> List Mention
 implMentions e =
   let (pats, body) = entryParts e
-  mayMentions (omFromNames (paramBound pats) omEmpty) body
+  mayMentions (omFromNames (flatMap patBinders pats) omEmpty) body
 
 -- The mentions of a closed expression.
 export
@@ -173,14 +170,14 @@ exprMentions e = mayMentions omEmpty e
 
 clauseMentions : OrdMap Unit -> CClause -> List Mention
 clauseMentions b (CClause params body) =
-  mayMentions (omFromNames (paramBound params) b) body
+  mayMentions (omFromNames (flatMap patBinders params) b) body
 
 mayMentions : OrdMap Unit -> CExpr -> List Mention
 mayMentions _ (CLit _) = []
 mayMentions b (CVar x _) = nameMention b x
 mayMentions b (CApp f args _) = mayMentions b f ++ flatMap (mayMentions b) args
 mayMentions b (CLam pats body) =
-  mayMentions (omFromNames (paramBound pats) b) body
+  mayMentions (omFromNames (flatMap patBinders pats) b) body
 mayMentions b (CLet recF pat e1 e2) =
   let b2 = omFromNames (patBinders pat) b
   mayMentions (if recF then b2 else b) e1 ++ mayMentions b2 e2
@@ -279,12 +276,8 @@ bindEagerCallees (CBind _ clauses _ _) = dedup (clauseEagerVars clauses)
 clauseEagerVars : List CClause -> List String
 clauseEagerVars [] = []
 clauseEagerVars ((CClause params body) :: rest) =
-  eagerVars (omFromNames (paramBound params) omEmpty) body
+  eagerVars (omFromNames (flatMap patBinders params) omEmpty) body
     ++ clauseEagerVars rest
-
-paramBound : List Pat -> List String
-paramBound [] = []
-paramBound (p :: rest) = patBinders p ++ paramBound rest
 
 -- names of the nullary single-clause bindings — the value globals; reach sets are
 -- restricted to these.
@@ -339,14 +332,14 @@ foldReachSCCs valSet adj xs0 acc0 = go xs0 acc0
   where
     go [] acc = acc
     go (scc :: rest) acc =
-      let direct = dedup (unionLookup scc adj)
+      let direct = dedup (flatMap (n => optionOr [] (omLookup n adj)) scc)
       -- This SCC's own callees, then each callee's reach.  The last callee's list is
       -- held back as the tail that may be shared.
       let earlier =
         dedup
           (filterList (n => omHasKey n valSet) direct ++ initReach direct acc)
       let reached = mergeReach earlier (lastReach direct acc)
-      go rest (insertReach scc reached acc)
+      go rest (fold (found n => omInsert n reached found) acc scc)
 
 -- `dedup (earlier ++ tailList)` where `earlier` is already deduped, i.e.
 -- `earlier ++ (tailList \ earlier)`, paired with its own membership set.
@@ -356,17 +349,13 @@ mergeReach : List String ->
   (List String, OrdMap Unit)
 mergeReach earlier (tailList, tailSet) =
   let earlierSet = omFromNames earlier omEmpty
-  let overlap = anyMember earlier tailSet
+  let overlap = anyList (n => omHasKey n tailSet) earlier
   let kept =
     if overlap then
       filterList (n => not (omHasKey n earlierSet)) tailList
     else
       tailList
   (earlier ++ kept, omFromNames earlier tailSet)
-
-anyMember : List String -> OrdMap Unit -> Bool
-anyMember [] _ = False
-anyMember (n :: rest) s = if omHasKey n s then True else anyMember rest s
 
 -- the reach lists of every key but the last, concatenated in key order.
 initReach : List String -> OrdMap (List String, OrdMap Unit) -> List String
@@ -384,19 +373,6 @@ lastReach (_ :: rest) m = lastReach rest m
 
 reachListOf : String -> OrdMap (List String, OrdMap Unit) -> List String
 reachListOf n m = fst (optionOr ([], omEmpty) (omLookup n m))
-
--- concat (default []) of the OrdMap lookups over a list of keys.
-unionLookup : List String -> OrdMap (List String) -> List String
-unionLookup [] _ = []
-unionLookup (n :: rest) m = optionOr [] (omLookup n m) ++ unionLookup rest m
-
-insertReach : List String ->
-  (List String, OrdMap Unit) ->
-  OrdMap (List String, OrdMap Unit) ->
-  OrdMap (List String, OrdMap Unit)
-insertReach [] _ acc = acc
-insertReach (n :: rest) reached acc =
-  insertReach rest reached (omInsert n reached acc)
 
 -- the value globals a value binding depends on EAGERLY, transitively through
 -- calls — the COMPLETE init-order edge set the topo sort consumes on both
@@ -425,19 +401,13 @@ moduleInitBinds bindMap names =
       None => panic ("internal error: global init: membership: " ++ n))
     names
 
--- Effectful left-to-right fold over a list, for its side effects only.
-export
-forEachU : (a -> Unit) -> List a -> Unit
-forEachU _ [] = ()
-forEachU f (x :: xs) = let _ = f x in forEachU f xs
-
 export
 nthArm : List CArm -> Int -> Option CArm
 -- Intentional cross-file duplicate of core_ir_eval.mdk's copy. The Core IR
 -- interpreter is the oracle this backend is differenced against, so the two must
 -- not share code: a defect in a shared helper would move both arms of the
 -- differential together and the gate would report agreement.
--- lint-disable-next-line rule-duplicate-body
+-- lint-disable-next-line rule-duplicate-body, rule-renamed-twin
 nthArm (a :: _) 0 = Some a
 nthArm (_ :: rest) n = nthArm rest (n - 1)
 nthArm [] _ = None

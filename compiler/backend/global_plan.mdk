@@ -26,8 +26,8 @@ import backend.emit_support.{
 import support.scc.{tarjanSCCs}
 import support.symbol_encoding.{encodePair}
 import support.ordmap.{
-  OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames, omKeys,
-  omMapValues
+  omDistinct, OrdMap, omEmpty, omInsert, omLookup, omHasKey, omFromNames,
+  omKeys, omMapValues
 }
 import support.util.{reverseL, filterList, isNonEmptyL, dedup, preludeModuleId}
 import list.{mapWithIndex, zip}
@@ -163,10 +163,6 @@ sourceModules facts names =
     (m => ModuleInit { module = m, values = lookup [] m grouped })
     (dedup modules)
 
-unique : List String -> OrdMap Unit -> Bool
-unique [] _ = True
-unique (n :: ns) seen = not (omHasKey n seen) && unique ns (omInsert n () seen)
-
 malformedValue : CBind -> Bool
 malformedValue (CBind _ clauses _ _) = match clauses
   [] => True
@@ -186,7 +182,7 @@ export
 validateGlobalInit : CProgram -> GlobalInitPlan -> List String
 validateGlobalInit prog candidate =
   let (CProgram binds _ _ _ _ _) = prog
-  if not (unique (map nameOf binds) omEmpty) then
+  if not (omDistinct (map nameOf binds) omEmpty) then
     ["global init: duplicate binding"]
   else if any malformedValue binds then
     ["global init: membership"]

@@ -5,7 +5,6 @@ import backend.wasm_demand.{WasmDemandPlan}
 import backend.wasm_demand as WD
 import backend.wasm_closures as WC
 import support.util.{contains, reverseL}
-import backend.emit_support.{forEachU}
 import backend.wasm_symbols.{
   SymbolDefect, SymbolRegistry, WasmShape(..), WasmSymbol(..), checkRef,
   checkTypeUse, declareSymbol, defineSymbol, unresolved, unresolvedFunctions
@@ -99,15 +98,15 @@ seedSymbolsW prog physical globals =
   let emit = progEmit prog
   let origin = SymbolOrigin "module" "" 0 0
   let declare = sym shape => registerW emit (declareSymbol sym shape origin)
-  forEachU (t => declare (WasmType t) TypeDecl) physical.representationTypes
-  forEachU
+  each (t => declare (WasmType t) TypeDecl) physical.representationTypes
+  each
     (imp => declare (WasmFunc imp.watSymbol) (FuncImported imp.parameterCount))
     physical.imports
-  forEachU (registerW emit) (declarePlannedHelpers physical)
-  forEachU (g => declare (WasmGlobal g) GlobalDecl) globals
+  each (registerW emit) (declarePlannedHelpers physical)
+  each (g => declare (WasmGlobal g) GlobalDecl) globals
   let _ =
     if emit.closureChecked then
-      forEachU (registerW emit) (checkPlannedHelperUses physical)
+      each (registerW emit) (checkPlannedHelperUses physical)
 
 -- The identities of the closure types and runtime, once every body is written and
 -- [physical] says what closures they make and apply.
@@ -116,14 +115,14 @@ declareClosuresW : WasmEmit -> WasmDemandPlan -> WC.ClosureReach -> Unit
 declareClosuresW emit physical reach =
   let origin = SymbolOrigin "module" "" 0 0
   let runtime = { physical | helpers = ["closApplyLines"] }
-  forEachU
+  each
     (t =>
       if not (contains t physical.representationTypes) then
         registerW emit (declareSymbol (WasmType t) TypeDecl origin))
     (WC.closureTypes reach)
-  forEachU (registerW emit) (declarePlannedHelpers runtime)
-  forEachU (registerW emit) (checkPlannedHelperUses runtime)
-  forEachU
+  each (registerW emit) (declarePlannedHelpers runtime)
+  each (registerW emit) (checkPlannedHelperUses runtime)
+  each
     (name =>
       registerW emit (declareSymbol (WasmElem name) ElemDecl origin)
       registerW emit (checkRef (WasmFunc name) origin))

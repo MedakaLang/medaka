@@ -22,7 +22,16 @@ import support.util.{noneHeadTag}
 -- `cevalProgram` cannot do itself because it is handed a CProgram with no decls.
 
 -- ── the declared impls, read off the impl DECLS ────────────────────────────────
--- One row per DECLARED impl: (iface identity, iface, head tag, canonical impl key).
+-- a declared impl: its interface's identity and name, its head tag and its
+-- canonical key
+public export data ImplHead = ImplHead {
+  headIfaceId : String,
+  headIface : String,
+  headTag : String,
+  headKey : String,
+}
+
+-- One row per DECLARED impl.
 -- `lowerDeclImpl` projects a `DImpl` to one `CImplEntry` per method it defines, so an
 -- impl that inherits every method has no entry of its own; this table still lists it.
 -- The head tag and key are computed exactly as `lowerImplMethod` computes an entry's
@@ -31,19 +40,19 @@ import support.util.{noneHeadTag}
 -- (#1037).  Its reader is `llvm_emit.preludeImplSymbols`, which needs the prelude's
 -- own instances by key.
 export
-ifaceImplHeadTable : List Decl -> List (String, String, String, String)
+ifaceImplHeadTable : List Decl -> List ImplHead
 ifaceImplHeadTable prog = flatMap ifaceImplHeadEntries prog
 
-ifaceImplHeadEntries : Decl -> List (String, String, String, String)
+ifaceImplHeadEntries : Decl -> List ImplHead
 -- #1037: matched arm-for-arm with `lowerDeclImpl`, which now unwraps `DAttrib` too.
 ifaceImplHeadEntries (DAttrib _ d) = ifaceImplHeadEntries d
 ifaceImplHeadEntries (DImpl { iface = ifaceName, implOrigin = o, tys = typeArgs, ... }) = [
-  (
-    ifaceIdentity o ifaceName,
-    ifaceName,
-    optionOr noneHeadTag (headTyconHead typeArgs),
-    implRouteKeyWord o ifaceName typeArgs None,
-  ),
+  ImplHead {
+    headIfaceId = ifaceIdentity o ifaceName,
+    headIface = ifaceName,
+    headTag = optionOr noneHeadTag (headTyconHead typeArgs),
+    headKey = implRouteKeyWord o ifaceName typeArgs None,
+  },
 ]
 ifaceImplHeadEntries _ = []
 
@@ -99,9 +108,8 @@ implEntryRow (CImplEntry m _ _ (CImplTagged tag key _ _ _ _ _)) = (m, tag, key)
 implEntryRow (CImplEntry m _ _ (CImplDefault _ tag key _ _ _ _)) = (m, tag, key)
 
 pinTable : List (String, String, String) -> OrdMap String -> OrdMap String
-pinTable [] acc = acc
-pinTable ((m, key, tag) :: rest) acc =
-  pinTable rest (omInsert (implHeadKey m key) tag acc)
+pinTable rows table =
+  fold (acc (m, key, tag) => omInsert (implHeadKey m key) tag acc) table rows
 
 stampEntry : OrdMap Unit -> OrdMap String -> CImplEntry -> CImplEntry
 stampEntry collide pinned (CImplEntry m s d (CImplTagged tag key iface _ pos pats body)) =

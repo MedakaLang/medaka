@@ -31,12 +31,11 @@ import backend.llvm_symbols.{
   declareSymbol, prototypeText
 }
 import backend.runtime_layout.{abiVersion}
-import backend.trmc_analysis.{lengthS}
 import ir.core_ir.{CExpr, CBind(..), CClause(..)}
 import support.ordmap.{OrdMap, omLookup, omEmpty}
 import support.symbol_encoding.{encodeComponent}
 import support.symbol_origin.{SymbolOrigin(..)}
-import support.util.{preludeModuleId}
+import support.util.{preludeModuleId, listLen}
 
 export
 packageInitialisers : List String -> EmitPlan -> List (String, Option String)
@@ -151,7 +150,7 @@ emitProgramProfile e = match e.input.programProfile
   None => ()
   Some profile =>
     let bytes = strBytes profile
-    let ty = "[\{intToString (lengthS bytes + 1)} x i8]"
+    let ty = "[\{intToString (listLen bytes + 1)} x i8]"
     let sym = LN.llvmName LN.LProgramProfile
     let confine = LN.llvmName LN.LProgramConfine
     let hook = LN.llvmName LN.LProgramConfineHook

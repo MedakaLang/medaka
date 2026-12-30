@@ -8,15 +8,9 @@ import ir.core_ir.{
   MethodEvidence(..), entryTag, leadingDictParams, receiverEvidence
 }
 import support.ordmap.{OrdMap, omEmpty, omInsert, omLookup, omMapValues}
-import support.util.{filterList, lenKey, listLen, maxI, reverseL}
+import support.util.{lenKey, listLen, maxI, reverseL}
 import backend.impl_groups.{ImplClauseGroup(..)}
-import backend.emit_plan.{MethodSlot(..), SlotCallee(..)}
-
--- the word of the interface an entry implements, as a `CMethod` occurrence carries it
-implEntryIfaceWordW : CImplEntry -> String
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplTagged _ _ iface _ _ _ _)) = iface
-implEntryIfaceWordW (CImplEntry _ _ _ (CImplDefault ifaceWord _ _ _ _ _ _)) =
-  ifaceWord
+import backend.emit_plan.{MethodSlot(..), SlotCallee(..), indexImplEntries}
 
 implEntryKeyW : CImplEntry -> String
 implEntryKeyW (CImplEntry _ _ _ (CImplTagged _ k _ _ _ _ _)) = k
@@ -30,15 +24,6 @@ implEntryPatsW (CImplEntry _ _ _ (CImplDefault _ _ _ _ _ pats _)) = pats
 export
 implEntryAnswersW : String -> CImplEntry -> Bool
 implEntryAnswersW word entry = implEntryKeyW entry == word
-
--- the entries of the interface an occurrence resolved to (`""`: none recorded, and
--- nothing is narrowed), so two interfaces' same-spelled methods are never candidates
--- for one another
-export
-narrowByIfaceW : String -> List CImplEntry -> List CImplEntry
-narrowByIfaceW "" entries = entries
-narrowByIfaceW iface entries =
-  filterList (ent => implEntryIfaceWordW ent == iface) entries
 
 -- A dispatch site reads its bucket of this index, which preserves input order.
 -- The separate plan partition supplies the emitted physical groups.
@@ -136,18 +121,10 @@ implFnSymOfTag symTag method = WN.wasmName (WN.WImplMethod symTag method)
 -- type, the instance's key, the arity, the clauses, and the function's name.
 public export data ImplG = ImplG String String String Int (List CClause) String
 
-indexImplGroupEntriesW : List CImplEntry ->
-  Int ->
-  OrdMap CImplEntry ->
-  OrdMap CImplEntry
-indexImplGroupEntriesW [] _ acc = acc
-indexImplGroupEntriesW (entry :: rest) i acc =
-  indexImplGroupEntriesW rest (i + 1) (omInsert (intToString i) entry acc)
-
 export
 resolveImplGroupsW : List CImplEntry -> List ImplClauseGroup -> List ImplG
 resolveImplGroupsW entries groups =
-  let index = indexImplGroupEntriesW entries 0 omEmpty
+  let index = indexImplEntries entries 0 omEmpty
   map (resolveImplGroupW index) groups
 
 resolveImplGroupW : OrdMap CImplEntry -> ImplClauseGroup -> ImplG

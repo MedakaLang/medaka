@@ -17,7 +17,7 @@
 -- caller shipped before the walk was shared; changing it would change bytes.
 
 import support.path.{pathFailure}
-import support.util.{endsWith, sortUniqS, startsWith}
+import support.util.{endsWith, sortUniqS, startsWith, filterList}
 
 -- Refuses targets that are neither a directory nor a file that can be read.
 -- `expandLintTarget` keeps such a target as a path and `readFileSafe` reads it as
@@ -131,7 +131,4 @@ walkEntry reach above dir name =
 
 -- Drop dot-entries (dotfiles and dot-directories) from a listDir result.
 filterNonDot : List String -> List String
-filterNonDot [] = []
-filterNonDot (n :: rest)
-  | startsWith "." n = filterNonDot rest
-  | otherwise = n :: filterNonDot rest
+filterNonDot names = filterList (n => not (startsWith "." n)) names

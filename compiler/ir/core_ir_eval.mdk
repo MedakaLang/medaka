@@ -224,19 +224,21 @@ cevalMatchFrom env sv arms rest0 = go rest0
   where
     go [] = panic "no matching clause in match"
     go (arm :: rest) = match cArmParts arms arm
-      Some (pat, guards, body) => match matchPat pat sv
+      Some (ArmParts pat guards body) => match matchPat pat sv
         None => go rest
         Some binds => match cevalGuards (extendEnv env binds) guards
           Some env2 => ceval env2 body
           None => go rest
       None => panic "core_ir match: or-pattern candidate names no arm"
 
+data ArmParts = ArmParts Pat (List CGuard) CExpr
+
 -- An arm's pattern, guards and body; a `CArmAlt` candidate's body is the one its
 -- index names in [arms].
-cArmParts : List CArm -> CArm -> Option (Pat, List CGuard, CExpr)
-cArmParts _ (CArm pat guards body) = Some (pat, guards, body)
+cArmParts : List CArm -> CArm -> Option ArmParts
+cArmParts _ (CArm pat guards body) = Some (ArmParts pat guards body)
 cArmParts arms (CArmAlt pat guards owner) = match nthArm arms owner
-  Some (CArm _ _ body) => Some (pat, guards, body)
+  Some (CArm _ _ body) => Some (ArmParts pat guards body)
   _ => None
 
 cevalGuards : EvalEnv (Value e) -> List CGuard -> <e> Option (EvalEnv (Value e))
@@ -291,10 +293,10 @@ cOccsTail (_ :: xs) = xs
 -- its variable bindings, then evaluate its body.
 cevalArm : EvalEnv (Value e) -> Value e -> List CArm -> Int -> <e> Value e
 cevalArm env root arms i = match nthArmParts arms i
-  Some (pat, _, body) => cevalArmBody env root pat body
+  Some (ArmParts pat _ body) => cevalArmBody env root pat body
   None => panic "core_ir decision tree: arm index out of range"
 
-nthArmParts : List CArm -> Int -> Option (Pat, List CGuard, CExpr)
+nthArmParts : List CArm -> Int -> Option ArmParts
 nthArmParts arms i = do
   arm <- nthArm arms i
   cArmParts arms arm
@@ -315,7 +317,7 @@ cevalGuardedArm : EvalEnv (Value e) ->
   CTree ->
   <e> Value e
 cevalGuardedArm env root arms occs i fail = match nthArmParts arms i
-  Some (pat, guards, body) =>
+  Some (ArmParts pat guards body) =>
     cevalGuardedBody env root arms occs pat guards body fail
   None => panic "core_ir decision tree: guarded arm index out of range"
 
@@ -406,7 +408,7 @@ nthArm : List CArm -> Int -> Option CArm
 -- the oracle the native backend is differenced against; sharing a helper with it
 -- would let one defect move both arms of the differential in step, which is the
 -- one failure mode the engine-agreement gates cannot see.
--- lint-disable-next-line rule-duplicate-body
+-- lint-disable-next-line rule-duplicate-body, rule-renamed-twin
 nthArm (a :: _) 0 = Some a
 nthArm (_ :: rest) n = nthArm rest (n - 1)
 nthArm [] _ = None

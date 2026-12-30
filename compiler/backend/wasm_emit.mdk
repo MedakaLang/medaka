@@ -30,9 +30,7 @@ import support.util.{dedup, filterList, isEmptyL, joinNl, joinWith, reverseL}
 import backend.emit_plan.{
   EmitPlan(..), planEntryMainIsFloat, planEntryMainIsUnit
 }
-import backend.emit_support.{
-  bindNameMap, bindingOrigin, forEachU, moduleInitBinds
-}
+import backend.emit_support.{bindNameMap, bindingOrigin, moduleInitBinds}
 import backend.wasm_symbols.{SymbolDefect, WasmShape(..), elemNames}
 import backend.wasm_text_coverage.{
   CoveragePolicy(..), checkCheckedFragment, finishCheckedText
@@ -182,7 +180,7 @@ refuseUnprovidedExternsW emit input plan cp =
       findings => match emit.gapMode
         WGapStrict => panic (renderExternRefusal findings)
         WGapRecord =>
-          forEachU
+          each
             (f => noteGapAtW emit (findingBinding f) (renderExternFinding f))
             findings
 
@@ -383,7 +381,7 @@ emitRefInit prog plan groups =
   let rows = initialisedModules plan.globalInit
   let bindMap = bindNameMap groups
   let mainProg = progWithOrigin "main" (progInFn prog)
-  forEachU
+  each
     (f => defineFnW (progWithOrigin "module" prog) f (FuncParams 0))
     ("__main"
       :: "__entry_split"

@@ -18,7 +18,7 @@ import ir.core_walk.{
 }
 import list.{drop, indexed, take, zip}
 import support.ordmap.{
-  OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
+  omDistinct, OrdMap, omEmpty, omFromNames, omHasKey, omInsert, omLookup, omSize
 }
 import support.util.{startsWith}
 import string.{stripPrefix}
@@ -169,7 +169,7 @@ qualifies splitter name params con inner body =
     && all isVariable params
     && all isVariableOrWild inner
     && length params + length inner <= workerArityCap
-    && distinctNames names omEmpty
+    && omDistinct names omEmpty
     && not (any (startsWith "$dict") names)
     && declaredCtorArity splitter.spCtors con == Some 1
     && not (readsFallthrough body)
@@ -182,11 +182,6 @@ isVariable _ = False
 isVariableOrWild : Pat -> Bool
 isVariableOrWild PWild = True
 isVariableOrWild p = isVariable p
-
-distinctNames : List String -> OrdMap Unit -> Bool
-distinctNames [] _ = True
-distinctNames (x :: xs) seen =
-  not (omHasKey x seen) && distinctNames xs (omInsert x () seen)
 
 -- The wrapper's lambda names every parameter, since it passes each one on.
 forwardParam : (Int, Pat) -> Pat
@@ -292,7 +287,7 @@ standsFor row scope con inner args =
     && length inner == row.wrInner
     && length args == row.wrOuter + row.wrInner
     && all isVariable inner
-    && distinctNames bound omEmpty
+    && omDistinct bound omEmpty
     && readsOf inner (drop row.wrOuter args)
     && all (isFreeAtom bound) (take row.wrOuter args)
 

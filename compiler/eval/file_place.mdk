@@ -684,15 +684,19 @@ unpointed (Authority elements fixed own) = Authority elements (map exact fixed) 
       HeldExact written followed named None
     exact held = held
 
+-- whether a path's last name is judged as the entry it names, or as what it
+-- leads to
+public export data Leaf = AsEntry | Followed deriving (Eq)
+
 export
-judge : String -> Bool -> Bool -> List Authority -> <FileRead | e> Judged
-judge path entry0 write authorities0 =
+judge : String -> Leaf -> Bool -> List Authority -> <FileRead | e> Judged
+judge path leaf write authorities0 =
   let authorities = if write then map unpointed authorities0 else authorities0
   let cwd = toOption (canonicalizePath ".")
   let first = match authorities
     (Authority elements _ _) :: _ => elements
     [] => []
-  let entry = entry0 && not (namesDirectory path)
+  let entry = if namesDirectory path then Followed else leaf
   match if path == "" then None else writtenText cwd path
     None => Refused first Unresolved
     Some text =>
@@ -704,11 +708,11 @@ judge path entry0 write authorities0 =
 askAll : Option String ->
   String ->
   String ->
-  Bool ->
+  Leaf ->
   Bool ->
   List Authority ->
   <FileRead | e> Judged
-askAll cwd path text entry reads authorities = go None None authorities
+askAll cwd path text leaf reads authorities = go None None authorities
   where
     go None None [] = Plain
     go (Some _) None [] = Admitted
@@ -717,7 +721,7 @@ askAll cwd path text entry reads authorities = go None None authorities
       if anyList isAll fixed
         || own && anyList (ownText cwd path text) elements then
         go held fault rest
-      else match authoritySaid fixed text entry
+      else match authoritySaid fixed text (leaf == AsEntry)
         Canonical => ByCanonical
         Failed token said => match fault
           None => go held (Some (token, said)) rest

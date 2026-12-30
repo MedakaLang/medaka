@@ -7,6 +7,7 @@
 -- pat, ty, and decl variants are added per slice.
 
 import string.{join}
+import list.{findMap, lookup}
 
 public export data Lit =
   | LInt Int
@@ -288,16 +289,14 @@ tabKeyEq _ _ = False
 -- The value of the first row [k] matches, so a row put in front shadows.
 export
 lookupTab : TabKey -> List (TabKey, v) -> Option v
-lookupTab _ [] = None
-lookupTab k ((k2, v) :: rest) =
-  if tabKeyEq k k2 then Some v else lookupTab k rest
+lookupTab k rows =
+  findMap ((k2, v) => if tabKeyEq k k2 then Some v else None) rows
 
 -- Whether some row carries the name [n], under any identity.  It returns no row, so it
 -- cannot stand in for a lookup.
 export
 tabHasName : String -> List (TabKey, v) -> Bool
-tabHasName _ [] = False
-tabHasName n ((k, _) :: rest) = tabKeyName k == n || tabHasName n rest
+tabHasName n rows = any ((k, _) => tabKeyName k == n) rows
 
 -- ── comparing two type heads ──────────────────────────────────────────────
 -- Whether two type heads are the same type: the one rule for unification, coherence and
@@ -1912,10 +1911,7 @@ externBindings d = match d.edBinds
 -- a declaration's call goes to.
 export
 hostSymbol : String -> List (String, String) -> Option String
-hostSymbol _ [] = None
-hostSymbol host ((h, sym) :: rest)
-  | h == host = Some sym
-  | otherwise = hostSymbol host rest
+hostSymbol host binds = lookup host binds
 
 -- The rows with a binding for `host`, each carrying that binding's symbol.  A
 -- declaration with no binding for `host` has no row, so it reaches no import
@@ -1924,10 +1920,10 @@ export
 hostRows : String ->
   List (String, (List (String, String), a)) ->
   List (String, (String, a))
-hostRows _ [] = []
-hostRows host ((n, (binds, sig)) :: rest) = match hostSymbol host binds
-  Some sym => (n, (sym, sig)) :: hostRows host rest
-  None => hostRows host rest
+hostRows host rows =
+  filterMap
+    ((n, (binds, sig)) => map (sym => (n, (sym, sig))) (hostSymbol host binds))
+    rows
 
 public export data Decl =
   -- pub? name type site.  The site is the name token, where a signature with

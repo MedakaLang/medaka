@@ -134,7 +134,7 @@ constrainedTy cs t = TyConstrained cs t
 
 extractConstraints : Ty -> List Constraint
 extractConstraints (TyApp f a) = match tyAppSpine (TyApp f a)
-  Some (iface, args, loc) => [constraintUnresolved iface args loc]
+  Some (TySpine iface args loc) => [constraintUnresolved iface args loc]
   None => []
 extractConstraints (TyCon { tyConName = iface, tyConLoc = loc }) =
   [constraintUnresolved iface [] loc]
@@ -148,21 +148,23 @@ extractConstraints _ = []
 -- whose constraints do not exist, which typecheck then never enforced and the
 -- printer rendered as `() => ty`, source that does not parse (#604).  Recurse the
 -- whole spine rather than adding a 2-arg arm: that is the same trap one width over.
-tyAppSpine : Ty -> Option (String, List Ty, Option Loc)
+-- a type application flattened: its head name, arguments and location
+data TySpine = TySpine String (List Ty) (Option Loc)
+
+tyAppSpine : Ty -> Option TySpine
 tyAppSpine t = tyAppSpineAcc t []
 
 -- descends the spine outermost-first, prepending each argument, so the accumulator
 -- arrives in source order at the TyCon head (`Ix a i` -> ("Ix", [a, i])).
-tyAppSpineAcc : Ty -> List Ty -> Option (String, List Ty, Option Loc)
+tyAppSpineAcc : Ty -> List Ty -> Option TySpine
 tyAppSpineAcc (TyCon { tyConName = iface, tyConLoc = loc }) acc =
-  Some (iface, acc, loc)
+  Some (TySpine iface acc loc)
 tyAppSpineAcc (TyApp f a) acc = tyAppSpineAcc f (a :: acc)
 tyAppSpineAcc (TyVar _ | TyFun _ _ | TyTuple _ | TyEffect _ _ _ | TyConstrained _ _ | TyNamed _ _ _ | TyQual _ _ _ | TyRow _ _ _ | TyAuth _ _) _ =
   None
 
 concatMapC : List Ty -> List Constraint
-concatMapC [] = []
-concatMapC (t :: rest) = extractConstraints t ++ concatMapC rest
+concatMapC tys = flatMap extractConstraints tys
 
 parseTyFun : Parser Ty
 parseTyFun = defer
@@ -582,8 +584,7 @@ authJoinTailFor TPipe = defer
 authJoinTailFor _ = deferPure []
 
 tyApplyAll : Ty -> List Ty -> Ty
-tyApplyAll head [] = head
-tyApplyAll head (a :: rest) = tyApplyAll (TyApp head a) rest
+tyApplyAll head args = fold TyApp head args
 
 -- Shares the invocation depth/`maxNestDepth` with `parseAtom` above — see
 -- the comment on `parsePatAtom`'s own wrapper for why a shared counter, and

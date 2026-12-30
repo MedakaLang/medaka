@@ -89,10 +89,11 @@ buildFieldOwnerIndex pairs =
 indexOwners : List (String, (String, String)) ->
   HM.HashMap String (List (String, String)) ->
   Unit
-indexOwners [] _ = ()
-indexOwners ((f, owner) :: rest) table =
-  HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table
-  indexOwners rest table
+indexOwners fields table =
+  each
+    ((f, owner) =>
+      HM.insertInPlace f (owner :: optionOr [] (HM.get f table)) table)
+    fields
 
 -- the owners registered for a field name in the field-owner multimap.
 -- One index probe (see `buildFieldOwnerIndex`), NOT the per-mention

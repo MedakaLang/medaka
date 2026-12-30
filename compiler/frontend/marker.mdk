@@ -50,7 +50,7 @@ import frontend.ast.{
 }
 import frontend.desugar.{mapExpr, mapDecl}
 import frontend.visibility.{directIn, nsValues}
-import support.util.{anyList, contains}
+import support.util.{anyList, contains, filterList}
 import support.ordmap.{OrdMap, omHasKey, omFromNames, omEmpty}
 
 -- ── Name-set collection ───────────────────────────────────────────────────
@@ -127,18 +127,10 @@ shadowRename preludeMethods prog =
 
 shadowRenames : List String -> List Decl -> List String
 shadowRenames preludeMethods prog =
-  keepNotIn (localBoundNames prog) (keepIn preludeMethods (userValueNames prog))
-
-userValueNames : List Decl -> List String
-userValueNames [] = []
-userValueNames ((DFunDef _ n _ _ _ _) :: rest) = n :: userValueNames rest
-userValueNames (_ :: rest) = userValueNames rest
+  keepNotIn (localBoundNames prog) (keepIn preludeMethods (allFunDefNames prog))
 
 keepIn : List String -> List String -> List String
-keepIn _ [] = []
-keepIn pool (x :: xs)
-  | contains x pool = x :: keepIn pool xs
-  | otherwise = keepIn pool xs
+keepIn pool xs = filterList (x => contains x pool) xs
 
 applyRenames : List String -> List Decl -> List Decl
 applyRenames [] prog = prog
@@ -182,10 +174,7 @@ allFunDefNames (_ :: rest) = allFunDefNames rest
 
 -- keep the names in the second list that are NOT in the first
 keepNotIn : List String -> List String -> List String
-keepNotIn _ [] = []
-keepNotIn pool (x :: xs)
-  | contains x pool = keepNotIn pool xs
-  | otherwise = x :: keepNotIn pool xs
+keepNotIn pool xs = filterList (x => not (contains x pool)) xs
 
 -- ── #1375 clause (b): interface method shadows a prelude standalone ───────
 -- The INVERSE direction of Phase 78b's `shadowRename` rule above.  78b is about
@@ -206,13 +195,16 @@ keepNotIn pool (x :: xs)
 -- a `contains` over a `List` — every quadratic found in this tree so far was a
 -- `List` used as a set.
 --
--- Yields (interfaceName, methodName, methodNameLoc) per collision, in
+-- Yields one `ShadowedMethod` per collision, in
 -- declaration order.  A module with no collision yields `[]`, so its output is
 -- byte-identical to before.
+
+-- an interface method named like a prelude function: its interface, its name and
+-- the name's location
+public export data ShadowedMethod = ShadowedMethod String String (Option Loc)
+
 export
-preludeStandaloneShadows : List Decl ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadows : List Decl -> List Decl -> List ShadowedMethod
 preludeStandaloneShadows prelude prog =
   preludeStandaloneShadowsWith (preludeStandaloneSet prelude) prog
 
@@ -228,9 +220,7 @@ preludeStandaloneSet prelude =
     omEmpty
 
 export
-preludeStandaloneShadowsWith : OrdMap Unit ->
-  List Decl ->
-  List (String, String, Option Loc)
+preludeStandaloneShadowsWith : OrdMap Unit -> List Decl -> List ShadowedMethod
 preludeStandaloneShadowsWith _ [] = []
 preludeStandaloneShadowsWith pool ((DInterface { name, methods, ... }) :: rest) =
   shadowedMethodsOf pool name methods ++ preludeStandaloneShadowsWith pool rest
@@ -243,12 +233,12 @@ preludeStandaloneShadowsWith pool (_ :: rest) =
 shadowedMethodsOf : OrdMap Unit ->
   String ->
   List IfaceMethod ->
-  List (String, String, Option Loc)
+  List ShadowedMethod
 shadowedMethodsOf pool iface methods = go methods
   where
     go [] = []
     go ((IfaceMethod n _ _ mloc) :: rest)
-      | omHasKey n pool = (iface, n, mloc) :: go rest
+      | omHasKey n pool = ShadowedMethod iface n mloc :: go rest
       | otherwise = go rest
 
 -- A prelude plain fn is *droppable* only if no OTHER prelude decl references it
@@ -641,7 +631,7 @@ markWith preludeMethods preludeDroppable preludeConstrained prog =
   let prog2 = shadowRename preludeMethods prog
   let methods = preludeMethods ++ interfaceMethodNames prog2
   let methodSet = omFromNames methods omEmpty
-  let shadowed = keepIn preludeDroppable (userValueNames prog2)
+  let shadowed = keepIn preludeDroppable (allFunDefNames prog2)
   let userConstrained = constrainedFnNames prog2
   let toRemove = keepNotIn userConstrained shadowed
   let constrained = keepNotIn toRemove (preludeConstrained ++ userConstrained)

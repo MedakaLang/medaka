@@ -1,10 +1,11 @@
 -- Questions about Core shapes that need no emission state.
 
 import backend.llvm_emit_types.{dedupS}
-import backend.trmc_analysis.{lengthS, freeVarsClauses, bindName}
+import backend.trmc_analysis.{freeVarsClauses}
 import frontend.ast.{Pat(..)}
 import ir.core_ir.{CExpr(..), CBind(..), CClause(..)}
 import support.ordmap.{omInsert, omEmpty}
+import support.util.{listLen, allList, filterList}
 
 -- the operands of a LEFT-nested `++` spine, left to right, given the already
 -- collected `rest` (the right-hand operands of the enclosing nodes).  Descends only
@@ -56,15 +57,8 @@ maxInt : Int -> Int -> Int
 maxInt a b = if a >= b then a else b
 
 export
-listContains : List Int -> Int -> Bool
-listContains [] _ = False
-listContains (x :: rest) v
-  | x == v = True
-  | otherwise = listContains rest v
-
-export
 clauseArity : List (List Pat, CExpr) -> Int
-clauseArity ((pats, _) :: _) = lengthS pats
+clauseArity ((pats, _) :: _) = listLen pats
 clauseArity [] = 0
 
 -- the first clause's patterns (for counting leading dict params); [] when no clause.
@@ -87,8 +81,7 @@ ptag _ = "?"
 -- every clause's params are all plain PVars (the single-clause TRMC ABI shape).
 export
 allClausesPVar : List (List Pat, CExpr) -> Bool
-allClausesPVar [] = True
-allClausesPVar ((pats, _) :: rest) = allPVar pats && allClausesPVar rest
+allClausesPVar clauses = allList ((pats, _) => allPVar pats) clauses
 
 -- the (List Pat, CExpr) clause pairs of a fn-bind, in source order.
 export
@@ -111,15 +104,8 @@ isFnBind (CBind _ ((CClause (_ :: _) _) :: _) _ _) = True
 isFnBind _ = False
 
 export
-collectFns : List CBind -> List String
-collectFns [] = []
-collectFns (b :: rest) =
-  if isFnBind b then bindName b :: collectFns rest else collectFns rest
-
-export
 fnBinds : List CBind -> List CBind
-fnBinds [] = []
-fnBinds (b :: rest) = if isFnBind b then b :: fnBinds rest else fnBinds rest
+fnBinds bs = filterList isFnBind bs
 
 -- the nullary value bindings (non-`main`, no parameters), in source order.
 export

@@ -5,11 +5,11 @@ import backend.llvm_emit_cells.{allocCellOf}
 import backend.llvm_emit_sigs.{definedArity, isKnownFn, canonFnName}
 import backend.llvm_emit_state.{Emit}
 import backend.llvm_emit_text.{freshReg, emit}
-import backend.trmc_analysis.{dispSpineParts, lengthS}
+import backend.trmc_analysis.{dispSpineParts}
 import frontend.ast.{Addr(..), Route}
 import ir.core_ir.{CExpr(..)}
 import support.symbol_encoding.{encodeComponent}
-import support.util.{contains}
+import support.util.{contains, listLen}
 
 export
 gDispIsFn : Emit -> String -> Bool
@@ -33,7 +33,7 @@ gDispFnArity e n =
 export
 emitDestCell : Emit -> String -> Int -> List String -> Int -> Unit
 emitDestCell e destSlot tag leadVals selfIdx =
-  let (cell, word) = allocCellOf e tag (lengthS leadVals + 1) leadVals
+  let (cell, word) = allocCellOf e tag (listLen leadVals + 1) leadVals
   let d = freshReg e
   emit e "  \{d} = load ptr, ptr \{destSlot}"
   emit e "  store i64 \{word}, ptr \{d}"

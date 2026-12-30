@@ -420,7 +420,5 @@ validatedExterns input plan cp =
 -- fallthrough for such a name then records nothing (`unprovidedExtern`).
 export
 noteUnprovidedExterns : Emit -> List ExternFinding -> Unit
-noteUnprovidedExterns _ [] = ()
-noteUnprovidedExterns e (f :: rest) =
-  noteGapAt e (findingBinding f) (renderExternFinding f)
-  noteUnprovidedExterns e rest
+noteUnprovidedExterns e found =
+  each (f => noteGapAt e (findingBinding f) (renderExternFinding f)) found

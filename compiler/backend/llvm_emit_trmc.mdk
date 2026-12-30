@@ -278,12 +278,12 @@ gDispMaxArity e (m :: rest) acc =
   gDispMaxArity e rest (maxInt a acc)
 
 emitGDispMembers : Emit -> List String -> Unit
-emitGDispMembers _ [] = ()
-emitGDispMembers e (m :: rest) =
-  match omLookup m !e.gDispBindMap
-    Some b => emitGDispMember e b
-    None => gapU e ("(b') group member without a bind: " ++ m)
-  emitGDispMembers e rest
+emitGDispMembers e members =
+  each
+    (m => match omLookup m !e.gDispBindMap
+      Some b => emitGDispMember e b
+      None => gapU e ("(b') group member without a bind: " ++ m))
+    members
 
 -- a member's entry block: reload its arity-many slots (typed from its inferred
 -- sig, LTInt-padded — the same trmcReloadParams the Stage-1 loop head uses,

@@ -165,9 +165,8 @@ droppedTrap name pats =
 -- A selection of arity 0 is a global value the native half initialises: bytecode
 -- reads its cell through a `GlobalImport` and never builds a copy of it.
 export
-reserveNativeReferences : EmitState -> List NativeSelection -> Unit
-reserveNativeReferences _ [] = ()
-reserveNativeReferences state (native :: rest) =
+reserveNativeReference : EmitState -> NativeSelection -> Unit
+reserveNativeReference state native =
   if native.arity == 0 then
     let index = reference state (GlobalImport native.owner native.name)
     state.globalValues := M.insert native.name index !state.globalValues
@@ -175,7 +174,6 @@ reserveNativeReferences state (native :: rest) =
     let index =
       reference state (NativeFunction native.owner native.name native.arity)
     state.globals := M.insert native.name (index, native.arity) !state.globals
-  reserveNativeReferences state rest
 
 -- The core names a module of [libs] owns that `partitionNativeBindings` accepts:
 -- closed functions with arguments and closed values other than a `main`.

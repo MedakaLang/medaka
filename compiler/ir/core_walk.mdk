@@ -320,8 +320,7 @@ fieldExpr (CField _ _ e) = e
 -- The scope extended with every name the patterns bind.
 export
 bindPats : List Pat -> OrdMap Unit -> OrdMap Unit
-bindPats [] scope = scope
-bindPats (p :: rest) scope = bindPats rest (bindPat p scope)
+bindPats pats scope = fold (acc p => bindPat p acc) scope pats
 
 -- The scope extended with every name [p] binds.  A variable and a wildcard,
 -- which most patterns of a Core program are, build no list of names.
