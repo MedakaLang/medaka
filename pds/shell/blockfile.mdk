@@ -206,10 +206,12 @@ export
 fileLeaves : (shardPath : String @FileRead*) ->
   List String ->
   <FileRead shardPath> List String
-fileLeaves _ [] = []
-fileLeaves shardPath (leaf :: rest) = match isDir "\{shardPath}/\{leaf}"
-  Ok True => fileLeaves shardPath rest
-  _ => leaf :: fileLeaves shardPath rest
+fileLeaves shardPath leaves =
+  filter
+    (leaf => match isDir "\{shardPath}/\{leaf}"
+      Ok True => False
+      _ => True)
+    leaves
 
 readLeaves : (shardPath : String @FileRead*) ->
   List String ->

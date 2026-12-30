@@ -179,9 +179,7 @@ endpointInput (Endpoint _ (ProcedureEndpoint policy) _) = Some policy
 endpointInput (Endpoint _ SubscriptionEndpoint _) = None
 
 nameMember : String -> List String -> Bool
-nameMember _ [] = False
-nameMember wanted (name :: rest) =
-  sameNsidIdentity wanted name || nameMember wanted rest
+nameMember wanted names = any (sameNsidIdentity wanted) names
 
 validateEntries : List Endpoint -> List String -> Int -> Result String Unit
 validateEntries [] _ _ = Ok ()
@@ -219,12 +217,8 @@ serviceAuthRouteNsids (Registry endpoints) =
     |> map endpointNsid
 
 findEndpoint : String -> List Endpoint -> Option Endpoint
-findEndpoint _ [] = None
-findEndpoint wanted (endpoint :: rest) =
-  if sameNsidIdentity (endpointNsid endpoint) wanted then
-    Some endpoint
-  else
-    findEndpoint wanted rest
+findEndpoint wanted endpoints =
+  find (endpoint => sameNsidIdentity (endpointNsid endpoint) wanted) endpoints
 
 export
 xrpcFailureStatus : XrpcFailure -> Int
@@ -410,9 +404,8 @@ requestNsid request = match parseTargetQuery request
    well-formed chunked framing, and the caller's own decoded-length test is
    what catches one that carried bytes. -}
 declaresBody : List Header -> Bool
-declaresBody [] = False
-declaresBody (header :: rest) =
-  headerName header == "transfer-encoding" || declaresBody rest
+declaresBody headers =
+  any (header => headerName header == "transfer-encoding") headers
 
 data MediaSelection =
   | MissingMedia

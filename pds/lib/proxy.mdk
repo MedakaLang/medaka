@@ -190,12 +190,8 @@ defaultAppviewRoute (AppviewTable first _) = first
    somewhere. -}
 export
 appviewRouteFor : AppviewTable -> String -> Option AppviewRoute
-appviewRouteFor (AppviewTable first rest) did = routeWithDid (first :: rest) did
-
-routeWithDid : List AppviewRoute -> String -> Option AppviewRoute
-routeWithDid [] _ = None
-routeWithDid (route :: rest) did =
-  if appviewRouteDid route == did then Some route else routeWithDid rest did
+appviewRouteFor (AppviewTable first rest) did =
+  find (route => appviewRouteDid route == did) (first :: rest)
 
 {- | What the request's `atproto-proxy` header carried.
 
@@ -542,10 +538,8 @@ relayedContentType (Some value) =
 -- whole answer over it would hand an upstream a way to fail this server's
 -- reads by sending one odd byte.
 relayedFields : List (String, Bytes) -> List Header
-relayedFields [] = []
-relayedFields ((name, value) :: rest) = match makeHeader name value
-  Ok header => header :: relayedFields rest
-  Err _ => relayedFields rest
+relayedFields fields =
+  filterMap ((name, value) => toOption (makeHeader name value)) fields
 
 {- | Turn the appview's answer into this server's own response.
 

@@ -8,6 +8,7 @@ import list.{filter, reverse, take}
 
 import test.{Expectation, expectEach, expectEqual, expectTrue, fail, pass}
 import lib.cid.{Cid, cidEqual, cidForDagCbor}
+import test.vector_support.{sameBlocks}
 import lib.mst.{
   Mst,
   MstRangeQuery(..),
@@ -180,17 +181,11 @@ insertOrder i = (i * 37 + 11) % probeCount
 deleteOrder : Int -> Int
 deleteOrder i = (i * 45 + 7) % probeCount
 
-blocksEqual : List (Cid, Bytes) -> List (Cid, Bytes) -> Bool
-blocksEqual [] [] = True
-blocksEqual ((leftCid, leftBytes) :: left) ((rightCid, rightBytes) :: right) =
-  cidEqual leftCid rightCid && leftBytes == rightBytes && blocksEqual left right
-blocksEqual _ _ = False
-
 agrees : Mst -> Bool
 agrees tree =
   let fresh = mustTree (mstFromEntries (mstEntries tree))
   cidEqual (mstRootCid tree) (mstRootCid fresh)
-    && blocksEqual (mstNodeBlocks tree) (mstNodeBlocks fresh)
+    && sameBlocks (mstNodeBlocks tree) (mstNodeBlocks fresh)
 
 data Walk = Walk Mst Bool
 

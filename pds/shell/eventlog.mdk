@@ -69,6 +69,7 @@ import lib.event_log_record.{
   eventLogFirstSeq,
   eventLogNextSeq,
   eventLogParseEntryName,
+  EntryName(..),
   eventLogPartitionExpired,
   eventLogSweepsAt,
 }
@@ -327,15 +328,15 @@ eventLogSweepStaging (DataDir root) =
 
 entryRows : String ->
   List String ->
-  List (Int, Int, String) ->
-  Result String (List (Int, Int, String))
+  List EntryName ->
+  Result String (List EntryName)
 entryRows _ [] acc = Ok (reverse acc)
 entryRows entries (name :: rest) acc = match eventLogParseEntryName name
   Err message =>
     Err
       "\{message}, found in \{entries}. That directory holds promoted log entries and nothing else, and this log reports a name it could not have written rather than reading around it. Move \{entries}/\{name} elsewhere before starting this repository again."
   Ok (seq, timeSeconds) =>
-    entryRows entries rest ((seq, timeSeconds, name) :: acc)
+    entryRows entries rest (EntryName { seq, timeSeconds, name } :: acc)
 
 {- Every promoted entry's name, parsed, in listing order.
 
@@ -361,8 +362,7 @@ entryRows entries (name :: rest) acc = match eventLogParseEntryName name
    is content-addressed and independently verified downstream, so a skipped
    one cannot become a wrong answer, while a missing event silently becomes
    one. -}
-listEntryRows : DataDir d ->
-  <FileRead d> Result String (List (Int, Int, String))
+listEntryRows : DataDir d -> <FileRead d> Result String (List EntryName)
 listEntryRows dir =
   if not (fileExists (entriesDir dir)) then
     Ok []
@@ -389,12 +389,9 @@ eventLogHasEntries dir = match listEntryRows dir
   Ok [] => Ok False
   Ok _ => Ok True
 
-dropRows : DataDir d ->
-  List (Int, Int, String) ->
-  Int ->
-  <FileWrite d> Result String Int
+dropRows : DataDir d -> List EntryName -> Int -> <FileWrite d> Result String Int
 dropRows _ [] dropped = Ok dropped
-dropRows (datadir@(DataDir root)) ((_, _, name) :: rest) dropped =
+dropRows (datadir@(DataDir root)) ((EntryName { name, ... }) :: rest) dropped =
   let path = "\{root}/events/entries/\{name}"
   match removeFile path
     Err message =>
@@ -415,11 +412,11 @@ eventLogSweep dir retentionSeconds nowSeconds = do
   dropRows dir expired 0
 
 readRows : DataDir d ->
-  List (Int, Int, String) ->
+  List EntryName ->
   List EventLogEntry ->
   <FileRead d> Result String (List EventLogEntry)
 readRows _ [] acc = Ok (reverse acc)
-readRows (datadir@(DataDir root)) ((seq, timeSeconds, name) :: rest) acc =
+readRows (datadir@(DataDir root)) ((EntryName { seq, timeSeconds, name }) :: rest) acc =
   match readFile "\{root}/events/entries/\{name}"
     -- Where an entry whose NAME this log could have written, but which is not
     -- an entry file at all — a directory spelling a seq-time pair — is
@@ -461,7 +458,4 @@ eventLogRead dir cursor = do
   rows <- listEntryRows dir
   map
     (eventLogAfterCursor cursor)
-    (readRows dir (filter (row => rowSeq row > cursor) rows) [])
-
-rowSeq : (Int, Int, String) -> Int
-rowSeq (seq, _, _) = seq
+    (readRows dir (filter (row => row.seq > cursor) rows) [])

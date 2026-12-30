@@ -86,9 +86,8 @@ recvBodyChunks conn parts0 have0 need = go parts0 have0
 -- ── the answer ───────────────────────────────────────────────────────────
 
 findHeaderName : String -> List Header -> Bool
-findHeaderName _ [] = False
-findHeaderName wanted (header :: rest) =
-  headerName header == wanted || findHeaderName wanted rest
+findHeaderName wanted headers =
+  any (header => headerName header == wanted) headers
 
 hostnameField : Bytes -> String
 hostnameField body = match map parse (decodeUtf8 body)

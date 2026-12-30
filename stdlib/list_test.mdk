@@ -105,11 +105,7 @@ modelInsert cmp x ys0 = go ys0
       _ => y :: go ys
 
 modelSort : (a -> a -> Ordering) -> List a -> List a
-modelSort cmp xs = modelFrom cmp [] xs
-
-modelFrom : (a -> a -> Ordering) -> List a -> List a -> List a
-modelFrom _ acc [] = acc
-modelFrom cmp acc (x :: rest) = modelFrom cmp (modelInsert cmp x acc) rest
+modelSort cmp xs = fold (acc x => modelInsert cmp x acc) [] xs
 
 -- `n` pseudo-random Ints in `[0, range)` from a linear congruential generator.
 randomInts : Int -> Int -> Int -> List Int

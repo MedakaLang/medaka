@@ -201,10 +201,10 @@ relayedRequestFieldsOf fields =
 -- else, so an empty value would be this server asserting something the appview
 -- did not say.
 relayedAnswerFields : List Header -> List String -> List (String, Bytes)
-relayedAnswerFields _ [] = []
-relayedAnswerFields headers (name :: rest) = match findHeader name headers
-  Some value => (name, value) :: relayedAnswerFields headers rest
-  None => relayedAnswerFields headers rest
+relayedAnswerFields headers names =
+  filterMap
+    (name => map (value => (name, value)) (findHeader name headers))
+    names
 
 {- | Decode one complete upstream buffer.
 

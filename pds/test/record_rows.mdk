@@ -1,0 +1,20 @@
+{- | A synthetic repository record as the corpus builders make it: its path,
+   content CID and encoded bytes, and the two views of a list of them that an
+   MST and a block store take. -}
+
+import bytes.{Bytes}
+import lib.cid.{Cid}
+
+public export data RecordRow = RecordRow {
+  path : Bytes,
+  cid : Cid,
+  bytes : Bytes,
+}
+
+export
+entriesOf : List RecordRow -> List (Bytes, Cid)
+entriesOf rows = map (row => (row.path, row.cid)) rows
+
+export
+recordBlocksOf : List RecordRow -> List (Cid, Bytes)
+recordBlocksOf rows = map (row => (row.cid, row.bytes)) rows

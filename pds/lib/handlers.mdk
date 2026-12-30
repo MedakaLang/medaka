@@ -132,7 +132,7 @@ import bytes as B
 import bytes.{Bytes, encodeUtf8}
 import hex as Hex
 import json.{Json(..), jArray, jObject, get, render}
-import list.{last, take}
+import list.{last, reverse, take}
 import regex.{Regex, isMatch, compileOrPanic}
 import string.{
   endsWith,
@@ -1354,18 +1354,14 @@ pageRkeys ((path, cid) :: rest) = match splitRecordPath path
    report. -}
 repoCollections : Repo -> Option Bytes -> List String -> List String
 repoCollections repo from seen = match repoEntriesRange (seekFrom from) repo
-  [] => reverseOnto seen []
+  [] => reverse seen
   (path, _) :: _ => match splitRecordPath path
     Some (collection, _) =>
       let named = collection :: seen
       match afterPrefix (collectionPrefix collection)
         Some next => repoCollections repo (Some next) named
-        None => reverseOnto named []
+        None => reverse named
     None => repoCollections repo (Some (afterKey path)) seen
-
-reverseOnto : List a -> List a -> List a
-reverseOnto [] acc = acc
-reverseOnto (x :: rest) acc = reverseOnto rest (x :: acc)
 
 -- ── com.atproto.repo.getRecord ──────────────────────────────────────────────
 
@@ -1864,7 +1860,7 @@ requireCidParams params = match paramAll "cids" params
    bounds at about 125: a CID and its `&cids=` cost some 65 bytes of query
    string apiece, and the whole request line has to fit. -}
 admitCids : List String -> List Cid -> Result Response (List Cid)
-admitCids [] seen = Ok (reverseOnto seen [])
+admitCids [] seen = Ok (reverse seen)
 admitCids (text :: rest) seen = match cidFromString text
   Err message =>
     Err
@@ -1892,7 +1888,7 @@ partitionGo (cid :: rest) repo (blocks, missing) =
 partitionBlocks : List Cid -> Repo -> (List (Cid, Bytes), List Cid)
 partitionBlocks cids repo =
   let (blocks, missing) = partitionGo cids repo ([], [])
-  (reverseOnto blocks [], reverseOnto missing [])
+  (reverse blocks, reverse missing)
 
 {- | Exactly the blocks the caller named, in a CAR whose "roots" list is
    EMPTY: the requested CIDs are unrelated to each other, so no one of them

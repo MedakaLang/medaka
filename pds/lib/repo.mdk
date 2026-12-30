@@ -11,6 +11,7 @@ import map.{Map, delete, fromList, get, size}
 import regex.{Regex, isFullMatchBytes, compileOrPanic}
 import set.{Set, has, insert}
 import string.{startsWith}
+import lib.ascii.{alphaNumericByte, digitByte, lowerByte}
 import lib.blockstore.{
   BlockStore,
   blockStoreAddMany,
@@ -110,21 +111,6 @@ rkeyRe = compileOrPanic "[a-zA-Z0-9._:~-]*"
 -- A normalized collection authority holds no uppercase ASCII.
 notUpperRe : Regex
 notUpperRe = compileOrPanic "[^A-Z]*"
-
-lowerByte : Int -> Bool
-lowerByte byte = byte >= 97 && byte <= 122
-
-upperByte : Int -> Bool
-upperByte byte = byte >= 65 && byte <= 90
-
-digitByte : Int -> Bool
-digitByte byte = byte >= 48 && byte <= 57
-
-alphaByte : Int -> Bool
-alphaByte byte = lowerByte byte || upperByte byte
-
-alphaNumericByte : Int -> Bool
-alphaNumericByte byte = alphaByte byte || digitByte byte
 
 byteAt : Bytes -> Int -> Int
 byteAt bytes i = U8.toInt bytes[i]
@@ -680,19 +666,26 @@ export
 repoDecodeEntry : Cid -> Repo -> Result String DagCbor
 repoDecodeEntry cid (Repo _ _ _ _ store _ _) = decodeAt cid store
 
+-- | One current record: its path, its CID and its decoded value.
+public export data RepoRecord = RepoRecord {
+  path : Bytes,
+  cid : Cid,
+  value : DagCbor,
+}
+
 -- | List canonical path order with decoded current records.
 export
-repoList : Repo -> Result String (List (Bytes, Cid, DagCbor))
+repoList : Repo -> Result String (List RepoRecord)
 repoList (Repo _ _ _ tree store _ _) = listRecords (mstEntries tree) store []
 
 listRecords : List (Bytes, Cid) ->
   BlockStore ->
-  List (Bytes, Cid, DagCbor) ->
-  Result String (List (Bytes, Cid, DagCbor))
+  List RepoRecord ->
+  Result String (List RepoRecord)
 listRecords [] _ acc = Ok (reverse acc)
 listRecords ((path, cid) :: rest) store acc = match decodeAt cid store
   Err message => Err message
-  Ok value => listRecords rest store ((path, cid, value) :: acc)
+  Ok value => listRecords rest store (RepoRecord { path, cid, value } :: acc)
 
 -- ── exporting the block graph ───────────────────────────────────────────────
 
@@ -1032,8 +1025,7 @@ footprintStep prior before after store = do
 -- ── verifying a signed commit ───────────────────────────────────────────────
 
 hasField : String -> List (String, DagCbor) -> Bool
-hasField _ [] = False
-hasField name ((key, _) :: rest) = name == key || hasField name rest
+hasField name fields = any ((key, _) => name == key) fields
 
 decodeSignedCommit : Bytes -> Result String (String, Cid, Tid, Signature)
 decodeSignedCommit bytes = match dagCborDecode bytes

@@ -1,7 +1,7 @@
 import bytes as B
 import io_error
 import fs.{createSymlink, makeDirAll, rename, withTempDir}
-import list.{reverse}
+import list.{lookup, reverse}
 import process.{
   OutputStream(..),
   PipeChoice(..),
@@ -979,11 +979,6 @@ test "run releases the child's descriptors on every path" =
 
 -- # inheritOptions
 
-envValue : String -> List (String, String) -> Option String
-envValue _ [] = None
-envValue name ((n, v) :: rest) =
-  if n == name then Some v else envValue name rest
-
 test "inheritOptions starts the child in the directory the program is in" =
   match currentDir ()
     Err e => fail "currentDir failed: \{e}"
@@ -1009,7 +1004,7 @@ test "inheritOptions keeps the other fields of runOptions" = expectAll [
 ]
 
 test "environment lists PATH with the value getEnv gives" =
-  expectEqual (getEnv "PATH") (envValue "PATH" (environment ()))
+  expectEqual (getEnv "PATH") (lookup "PATH" (environment ()))
 
 test "environment has no entry with an empty name" =
   expectTrue (all (entry => fst entry /= "") (environment ()))

@@ -1,0 +1,22 @@
+{- | The ASCII character classes the atproto syntaxes are defined over, each
+   a test on one byte or code. -}
+
+export
+lowerByte : Int -> Bool
+lowerByte byte = byte >= 97 && byte <= 122
+
+export
+upperByte : Int -> Bool
+upperByte byte = byte >= 65 && byte <= 90
+
+export
+digitByte : Int -> Bool
+digitByte byte = byte >= 48 && byte <= 57
+
+export
+alphaByte : Int -> Bool
+alphaByte byte = lowerByte byte || upperByte byte
+
+export
+alphaNumericByte : Int -> Bool
+alphaNumericByte byte = alphaByte byte || digitByte byte

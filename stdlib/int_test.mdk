@@ -77,32 +77,36 @@ refToInt s =
   let a = stringToChars s
   refParseInt a (arrayLength a)
 
+data Sign = Plus | Minus
+
 refParseInt : Array Char -> Int -> Option Int
 refParseInt a n = if n == 0 then None else refParseSign a n (arrayGetUnsafe 0 a)
 
 refParseSign : Array Char -> Int -> Char -> Option Int
 refParseSign a n c
-  | c == '-' = refParseDigits a n 1 0 False True
-  | c == '+' = refParseDigits a n 1 0 False False
-  | otherwise = refParseDigits a n 0 0 False False
+  | c == '-' = refParseDigits a n 1 0 False Minus
+  | c == '+' = refParseDigits a n 1 0 False Plus
+  | otherwise = refParseDigits a n 0 0 False Plus
 
-refParseDigits : Array Char -> Int -> Int -> Int -> Bool -> Bool -> Option Int
-refParseDigits a n i acc seen negative
-  | i >= n = refFinishInt seen acc negative
-  | otherwise = refParseDigitStep a n i acc seen negative (arrayGetUnsafe i a)
+refParseDigits : Array Char -> Int -> Int -> Int -> Bool -> Sign -> Option Int
+refParseDigits a n i acc seen sign
+  | i >= n = refFinishInt seen acc sign
+  | otherwise = refParseDigitStep a n i acc seen sign (arrayGetUnsafe i a)
 
 refParseDigitStep : Array Char ->
   Int ->
   Int ->
   Int ->
   Bool ->
-  Bool ->
+  Sign ->
   Char ->
   Option Int
-refParseDigitStep a n i acc _seen negative c =
+refParseDigitStep a n i acc _seen sign c =
   if refIsDigit c then
     let d = charCode c - 48
-    let limit = if negative then intMinBound else 0 - intMaxBound
+    let limit = match sign
+      Minus => intMinBound
+      Plus => 0 - intMaxBound
     let multMin = limit / 10
     if acc < multMin then
       None
@@ -111,13 +115,17 @@ refParseDigitStep a n i acc _seen negative c =
       if acc2 < limit + d then
         None
       else
-        refParseDigits a n (i + 1) (acc2 - d) True negative
+        refParseDigits a n (i + 1) (acc2 - d) True sign
   else
     None
 
-refFinishInt : Bool -> Int -> Bool -> Option Int
-refFinishInt seen acc negative =
-  if not seen then None else if negative then Some acc else Some (0 - acc)
+refFinishInt : Bool -> Int -> Sign -> Option Int
+refFinishInt seen acc sign =
+  if not seen then
+    None
+  else match sign
+    Minus => Some acc
+    Plus => Some (0 - acc)
 
 intTextEdges : List String
 intTextEdges = [

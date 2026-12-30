@@ -32,6 +32,7 @@
 import array.{get, make}
 import bytes.{Bytes, fromArrayAssumeByteDomain, fromU8Array}
 import bytes as B
+import list.{replicate}
 import string.{fromChars, toChars}
 import u8 as U8
 
@@ -180,7 +181,7 @@ base58btcEncode bytes =
   let zeroes = countLeadingZeroBytes bytes 0
   if zeroes == n then
     -- all-zero (or empty) input: purely `zeroes` '1' characters, no digits.
-    fromChars (replicateChar '1' zeroes)
+    fromChars (replicate zeroes '1')
   else
     -- upper bound on base58 digit count for `n` bytes: n * log(256)/log(58) + 1,
     -- approximated as the classic integer bound n*138/100 + 1.
@@ -188,12 +189,7 @@ base58btcEncode bytes =
     let buf = make size 0
     let length = foldBytesIntoDigits bytes zeroes n buf size 0
     let start = skipZeroDigits buf (size - length) size
-    fromChars (replicateChar '1' zeroes ++ digitsToChars buf start size)
-
-replicateChar : Char -> Int -> List Char
-replicateChar c n
-  | n <= 0 = []
-  | otherwise = c :: replicateChar c (n - 1)
+    fromChars (replicate zeroes '1' ++ digitsToChars buf start size)
 
 -- ── Decode ───────────────────────────────────────────────────────────────
 
@@ -259,11 +255,6 @@ collectBytesFrom buf i0 limit = go i0
       | i >= limit = []
       | otherwise = byteAt i buf :: go (i + 1)
 
-replicateInt : Int -> Int -> List Int
-replicateInt x n
-  | n <= 0 = []
-  | otherwise = x :: replicateInt x (n - 1)
-
 {- | base58btc string -> bytes, the exact inverse of `base58btcEncode`. `Err`
    naming the offending character on any character outside `base58btcAlphabet`
    (`'0'`, `'O'`, `'I'`, `'l'` are absent from the alphabet — see the alphabet
@@ -298,9 +289,9 @@ base58btcDecode s =
       let length = foldDigitsIntoBytes digits buf size 0
       let start = size - length
       -- masked: every element of this array is `cur % 256` from
-      -- `carryDigitIntoBytes`, or a literal `0` from `replicateInt`, so it
+      -- `carryDigitIntoBytes`, or a literal `0` from `replicate`, so it
       -- is in the byte domain by construction — no scan is owed.
       Ok
         (fromArrayAssumeByteDomain
           (arrayFromList
-            (replicateInt 0 zeroes ++ collectBytesFrom buf start size)))
+            (replicate zeroes 0 ++ collectBytesFrom buf start size)))

@@ -19,6 +19,7 @@ import regex.{
   findBytesFrom,
   findFrom,
   isMatch,
+  Anchoring(..),
   matchOnce,
   mkMatch,
   mkMatchWith,
@@ -229,7 +230,7 @@ subjectsOf n =
 -- The match the VM alone finds, with no look for the required literal first.
 unfiltered : Regex -> String -> Option Match
 unfiltered re s =
-  map (mkMatch re s) (searchFrom re (codesOf s) 0 False False (Ref 0))
+  map (mkMatch re s) (searchFrom re (codesOf s) 0 Anywhere (Ref 0))
 
 disagreements : String -> List (String, String)
 disagreements pattern =
@@ -302,8 +303,7 @@ prop "a search from a position finds what a search of the whole subject finds" (
     (p =>
       let re = compileOrPanic p
       all
-        (at =>
-          findFrom at re s == matchOnce re s (max 0 (min n at)) False False)
+        (at => findFrom at re s == matchOnce re s (max 0 (min n at)) Anywhere)
         starts)
     fromPatterns
 
@@ -319,7 +319,7 @@ wholeWindowFind re bytes start end =
         (from to => fromUtf8 (bytesIn bytes from to))
         re
         (atOffsets offsets slots))
-    (searchWindow re codes (0, arrayLength codes) 0 False False (Ref 0))
+    (searchWindow re codes (0, arrayLength codes) 0 Anywhere (Ref 0))
 
 prop "a byte search finds what a search of the whole window finds" (xs : List Int) =
   let bytes = B.encodeUtf8 (fromSubject xs)

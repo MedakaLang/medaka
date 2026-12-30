@@ -763,7 +763,7 @@ createCarMatches line repo = match split "\t" line
 
 singleRecord : Repo -> Bool
 singleRecord repo = match repoList repo
-  Ok [(_, _, _)] => True
+  Ok [_] => True
   _ => False
 
 recordFromOp : String -> DagCbor

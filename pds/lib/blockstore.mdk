@@ -81,14 +81,10 @@ export
 blockStoreFromBlocks : List (Cid, Bytes) -> Result String BlockStore
 blockStoreFromBlocks rows = addRows rows blockStoreEmpty
 
-entryValues : List (String, (Cid, Bytes)) -> List (Cid, Bytes)
-entryValues [] = []
-entryValues ((_, entry) :: rest) = entry :: entryValues rest
-
 -- | Canonical CID-sorted entry view.
 export
 blockStoreEntries : BlockStore -> List (Cid, Bytes)
-blockStoreEntries (BlockStore m) = entryValues (entries m)
+blockStoreEntries (BlockStore m) = map snd (entries m)
 
 {- | Canonical CID-sorted view of which CIDs are present, carrying no bytes.
 

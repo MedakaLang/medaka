@@ -94,10 +94,7 @@ fromListWith f pairs =
   m
 
 insertAll : (Eq k, Hashable k) => List (k, v) -> HashMap k v -> Unit
-insertAll [] _ = ()
-insertAll ((k, v) :: rest) m =
-  insertInPlace k v m
-  insertAll rest m
+insertAll pairs m = each ((k, v) => insertInPlace k v m) pairs
 
 {- | A table holding the one entry `key => val`.
 
@@ -618,10 +615,7 @@ export impl Foldable (HashMap k) where
   length m = size m
 
 allEntriesIn : (Eq k, Eq v, Hashable k) => List (k, v) -> HashMap k v -> Bool
-allEntriesIn [] _ = True
-allEntriesIn ((k, v) :: rest) m
-  | get k m == Some v = allEntriesIn rest m
-  | otherwise = False
+allEntriesIn pairs m = all ((k, v) => get k m == Some v) pairs
 
 {- | Two tables are equal when they hold the same entries, whatever their
    internal layout.

@@ -87,12 +87,8 @@ allTokenBytes bytes = B.all (byte => isTokenByte (U8.toInt byte)) bytes
 -- | The value of the first field named `name` (already lowercase), if any.
 export
 findHeader : String -> List Header -> Option Bytes
-findHeader _ [] = None
-findHeader wanted (header :: rest) =
-  if headerName header == wanted then
-    Some (headerValue header)
-  else
-    findHeader wanted rest
+findHeader wanted headers =
+  map headerValue (find (header => headerName header == wanted) headers)
 
 -- # Structural classification
 
@@ -112,12 +108,11 @@ httpClientParseFailureMessage (HttpClientResourceExcess message) = message
 -- # Requests
 
 hasReservedRequestField : List Header -> Bool
-hasReservedRequestField [] = False
-hasReservedRequestField (header :: rest) =
-  headerName header == "host"
-    || headerName header == "content-length"
-    || headerName header == "transfer-encoding"
-    || hasReservedRequestField rest
+hasReservedRequestField headers =
+  any
+    (header =>
+      elem (headerName header) ["host", "content-length", "transfer-encoding"])
+    headers
 
 -- | Construct a safe request field. The name is canonicalized to lowercase;
 -- the value must be printable ASCII and therefore cannot smuggle a CR, LF, or

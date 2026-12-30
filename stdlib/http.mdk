@@ -1813,7 +1813,7 @@ responseParseChunked : Bytes ->
   Builder ->
   Int ->
   Int ->
-  Result FrameError (Bytes, List Header, Int)
+  Result FrameError ParsedBody
 responseParseChunked input avail pos0 out total0 count0 = go pos0 total0 count0
   where
     go pos total count = do
@@ -1828,7 +1828,7 @@ responseParseChunked input avail pos0 out total0 count0 = go pos0 total0 count0
             0
             0
             []
-          Ok (buildBytes out, trailers, finalPos)
+          Ok (ParsedBody (buildBytes out) trailers finalPos)
         ResponseChunkBody dataPos size => do
           if total + size > maxBodyBytes then
             Err
@@ -1845,15 +1845,15 @@ responseParseBody : BodyMode ->
   Bytes ->
   Int ->
   Int ->
-  Result FrameError (Bytes, List Header, Int)
-responseParseBody NoBody _ _ pos = Ok (empty, [], pos)
+  Result FrameError ParsedBody
+responseParseBody NoBody _ _ pos = Ok (ParsedBody empty [] pos)
 responseParseBody (FixedBody size) input avail pos = do
   (body, finalPos) <- responseReadSliceAt input avail pos size
-  Ok (body, [], finalPos)
+  Ok (ParsedBody body [] finalPos)
 responseParseBody ChunkedBody input avail pos =
   responseParseChunked input avail pos (new ()) 0 0
 responseParseBody UntilCloseBody input avail pos =
-  Ok (slice input pos avail, [], avail)
+  Ok (ParsedBody (slice input pos avail) [] avail)
 
 {- | The response framed by a buffer that holds exactly one complete
    response, or the failure with its class.
@@ -1881,7 +1881,11 @@ parseResponseChecked input = do
     0
     []
   mode <- responseSelectBodyMode status headers
-  (body, trailers, finalPos) <- responseParseBody mode input avail headerEnd
+  (ParsedBody body trailers finalPos) <- responseParseBody
+    mode
+    input
+    avail
+    headerEnd
   if finalPos /= avail then
     responseMalformed "http: bytes after framed response"
   else
