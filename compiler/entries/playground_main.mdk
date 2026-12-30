@@ -156,7 +156,7 @@ import types.typecheck.{
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitChecked, wholeProgramConfig}
 import ir.method_facts.{validateFfiExternTypeNames, ctorFieldTypeNames}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   factsOfElabSources, factsWithEvidence, withCheckedExternSources
 }
@@ -716,7 +716,8 @@ runEmit emit requirement outputs paths warnTriples runtimeDecls elab executed =
       coreE
       modulesE
       (factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable)
-  let (coreD, modulesM, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modulesM, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let facts =
     factsForExecutedTrees
       (withSymbolOrigins origins (factsWithEvidence evTable externFacts))

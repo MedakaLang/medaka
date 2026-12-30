@@ -134,7 +134,7 @@ import types.typecheck.{
   hadMatchWarnings,
 }
 import types.target_profile.{selectedProfile}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{
   emptyFacts, factsOfElab, factsOfElabSources, factsWithEvidence
 }
@@ -593,7 +593,8 @@ emitElaborated root sel runtimeDecls userDecls =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let allDecls = coreD ++ flatMap snd modules2
   let cp =
     lowerProgramEmitWith

@@ -42,7 +42,7 @@ import backend.llvm_emit.{emitProgramRecord, makeEmitInput}
 import backend.emit_plan.{buildEmitPlan}
 import driver.emit_diagnostics.{refuseLlvmSymbolDefects}
 
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import entries.entry_support.{
   driveModules,
@@ -65,7 +65,8 @@ runEmit inputs resolved =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let allDecls = coreD ++ flatMap snd modules2
   let _ =
     preludeReturnPosDictNames coreD allDecls

@@ -20,7 +20,7 @@ import types.typecheck.{
   driveInputsFor,
   elaborateModulesWithReport,
 }
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import ir.core_ir_lower.{lowerProgramEmitWith}
 import ir.core_ir.{CProgram(..), CBind(..), CClause(..), DeclFacts}
 import support.ordmap.{omInsert}
@@ -352,7 +352,8 @@ typedProgram modules = do
       outputs
       elab
       elab.erEvidence
-  let (coreD, mangled, origins) = mangleUnitsEv elab.erCore elab.erModules
+  let MangledUnits { muCore = coreD, muModules = mangled, muOrigins = origins } =
+    mangleUnitsEv elab.erCore elab.erModules
   Ok
     (lowerProgramEmitWith
       (withSymbolOrigins origins (factsWithEvidence elab.erEvidence facts))

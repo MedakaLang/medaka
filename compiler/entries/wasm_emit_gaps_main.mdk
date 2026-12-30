@@ -47,7 +47,7 @@ import types.typecheck.{
 import types.tc_types.{DriveInputs(..)}
 import ir.core_pass.{asJitted}
 import ir.core_ir_lower.{lowerProgramEmitConfigured}
-import types.private_mangle.{mangleUnitsEv}
+import types.private_mangle.{mangleUnitsEv, MangledUnits(..)}
 import types.program_facts.{factsOfElabSources, factsWithEvidence}
 import backend.wasm_emit.{emitProgramGaps, makeWasmEmitInput}
 -- emit_plan_test.mdk pins that every emit-route entry mentions buildEmitPlan.
@@ -73,7 +73,8 @@ runEmit inputs resolved =
   let evTable = elab.erEvidence
   let externFacts =
     factsOfElabSources checkedFfiExternTypeNamesModules outputs elab evTable
-  let (coreD, modules2, origins) = mangleUnitsEv coreE modulesE
+  let MangledUnits { muCore = coreD, muModules = modules2, muOrigins = origins } =
+    mangleUnitsEv coreE modulesE
   let allDecls0 = coreD ++ flatMap snd modules2
   -- GAP CENSUS: do NOT run dceFilter.  DCE roots reachability from `main`, and the
   -- census input (all_modules_entry) has NO main — DCE would prune EVERY plain
