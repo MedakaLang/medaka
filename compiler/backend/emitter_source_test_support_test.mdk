@@ -1,0 +1,31 @@
+-- The source an emitter is written in, for the tests that read it as text
+-- ([P-TEST-SIBLING]); it holds no tests of its own.  An emitter is the module
+-- `<target>_emit` and every module named `<target>_emit_*`, so a function moved
+-- from one to another is still read.
+
+import list.{sort}
+import string.{endsWith, join, startsWith}
+import test_process.{underRoot}
+
+-- The files of compiler/backend the emitter of [target] is written in, by name.
+export
+emitterFiles : String -> <IO, FileRead> Result String (List String)
+emitterFiles target =
+  map
+    (names =>
+      sort
+        (filter
+          (n =>
+            startsWith "\{target}_emit" n
+              && endsWith ".mdk" n
+              && not (endsWith "_test.mdk" n))
+          names))
+    (listDir (underRoot "compiler/backend"))
+
+-- Their text, end to end.
+export
+emitterSource : String -> <IO, FileRead> Result String String
+emitterSource target = do
+  files <- emitterFiles target
+  texts <- traverse (f => readFile (underRoot "compiler/backend/\{f}")) files
+  Ok (join "\n" texts)

@@ -47,7 +47,8 @@ import test.{
 }
 import frontend.parser.{parse}
 import frontend.desugar.{desugar, desugarPrelude}
-import list.{drop, take}
+import backend.emitter_source_test_support_test.{emitterSource}
+import list.{drop, sort, take}
 import string.{endsWith}
 import ir.core_walk.{clauseBody, foldExpr}
 import support.util.{dedup, listLen, joinNl, reverseL}
@@ -2697,7 +2698,7 @@ rendererRoute _ = "wasm/emitProgramUnchecked"
 
 publicRendererRoutes : String -> <IO, FileRead> Result String (List String)
 publicRendererRoutes emitter = do
-  src <- readFile (underRoot "compiler/backend/\{emitter}_emit.mdk")
+  src <- emitterSource emitter
   Ok (map (name => "\{emitter}/\{name}") (publicRendererNames (parse src)))
 
 test "renderer discovery reads through named binders, arrows and qualifiers" =
@@ -2710,7 +2711,9 @@ test "renderer discovery reads through named binders, arrows and qualifiers" =
 test "the emission gateway matrix covers every public renderer derived from both emitters" =
   match (publicRendererRoutes "llvm", publicRendererRoutes "wasm")
     (Ok llvm, Ok wasm) =>
-      expectEqual (llvm ++ wasm) (map rendererRoute emissionRoutes)
+      expectEqual
+        (sort (llvm ++ wasm))
+        (sort (map rendererRoute emissionRoutes))
     (Err e, _) => fail e
     (_, Err e) => fail e
 

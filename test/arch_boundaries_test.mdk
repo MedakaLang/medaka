@@ -1046,17 +1046,25 @@ identChar c = wordChar c || c == '\''
 wordChar : Char -> Bool
 wordChar c = isAlphaNumAscii c || c == '_'
 
-namesOf : List (String, List String) -> String -> S.Set String
-namesOf mods m = match filter (p => fst p == m) mods
-  [] => S.fromList []
-  (_, ls) :: _ => S.fromList (filterMap definedName ls)
+-- The names the emitter [m] defines, over the module [m] and every `[m]_*`.
+emitterNames : List (String, List String) -> String -> S.Set String
+emitterNames mods m =
+  S.fromList
+    (flatMap
+      ((name, ls) =>
+        if name == m
+          || startsWith "\{m}_" name && not (endsWith "_test" name) then
+          filterMap definedName ls
+        else
+          [])
+      mods)
 
--- The `llvm_emit` names with a `wasm_emit` twin under any of four conventions:
+-- The LLVM emitter's names with a Wasm twin under any of four conventions:
 -- same name, `n+"W"` when `n` is not in wasm, `n+"Ref"`, `"wasm"+Capitalized(n)`.
 twinNames : List (String, List String) -> List String
 twinNames mods =
-  let ll = namesOf mods "backend.llvm_emit"
-  let ww = namesOf mods "backend.wasm_emit"
+  let ll = emitterNames mods "backend.llvm_emit"
+  let ww = emitterNames mods "backend.wasm_emit"
   sort
     (filter
       (n =>
@@ -1476,8 +1484,8 @@ test "arch_boundaries: global order has one shared authority" =
     "topoValVisitDeps"
   ]
   let names =
-    toList (namesOf (loadModules ()) "backend.llvm_emit")
-      ++ toList (namesOf (loadModules ()) "backend.wasm_emit")
+    toList (emitterNames (loadModules ()) "backend.llvm_emit")
+      ++ toList (emitterNames (loadModules ()) "backend.wasm_emit")
   expectEqual [] (filter (n => S.has n (S.fromList names)) forbidden)
 
 test "arch_boundaries: identical-body names match dupbodies.golden" =
