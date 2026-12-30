@@ -16,7 +16,7 @@ import tools.target_parse.{
 import driver.loader.{
   namelessFault, packageFaultsOf, targetSearchRoots, readKeptTarget
 }
-import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.build_cmd.{readPreludeSources, installedRoot}
 import driver.interface_files.{PreludeInputs}
 import driver.profile_select.{carryManifestProfile}
 import eval.eval.{currentEvalFile}
@@ -654,7 +654,7 @@ reportedPropLines target _ = targetPropLines target.source
 export
 runTestOne : TestOptions -> Report -> String -> <IO> Unit
 runTestOne options report target =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let rtPath = root ++ "/stdlib/runtime.mdk"
   let corePath = root ++ "/stdlib/core.mdk"
   let stdlibDir = root ++ "/stdlib"

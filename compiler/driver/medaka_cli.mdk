@@ -59,7 +59,8 @@ import driver.build_cmd.{
   runBuild,
   emitRtObj,
   emitPreludeObj,
-  defaultMedakaRoot,
+  buildCc,
+  installedRoot,
   readPreludeSources,
 }
 import types.serve_policy.{ServedLibraries(..)}
@@ -103,7 +104,7 @@ import support.replace_file.{placePages, rewriteSource}
 import support.timer.{
   perfEnabled, now, emitPhase, emitTotal, perfArm, emitAbortTotal
 }
-import list.{sortOn, last, uniqueOn}
+import list.{head, last, sortOn, uniqueOn}
 import driver.profile_select.{carryVerbProfile, selectProjectProfile}
 import driver.source_stamp.{BuildSources(..), sourceFingerprint}
 import types.target_profile.{
@@ -386,7 +387,7 @@ liveSourceFingerprint root =
 buildSources : Unit -> <IO> BuildSources
 buildSources _ =
   let baked = buildFingerprint ()
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let compilerDir = joinPath root "compiler"
   if baked == "" || not (fileExists compilerDir) then
     UnknownSources
@@ -698,7 +699,7 @@ checkArgSpec =
 -- `medaka check --changed`: the answer the MCP server's check tool gives with no file.
 runCheckChangedCmd : String -> <IO> Unit
 runCheckChangedCmd since =
-  let stdlibDir = joinPath (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())) "stdlib"
+  let stdlibDir = joinPath (installedRoot ()) "stdlib"
   let answer = do
     prelude <- readPreludeSources stdlibDir
     let _ = loadCheckPrelude prelude
@@ -754,7 +755,7 @@ runCheckCmd argv =
     [typed] =>
       let target = typedFile typed
       perfArm perfT0
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+      let root = installedRoot ()
       let stdlibDir = root ++ "/stdlib"
       carryVerbProfile dieMsg (lastValue "--target" a) stdlibDir target
       let roots = targetSearchRoots stdlibDir target
@@ -1141,12 +1142,6 @@ checkTargetGate rsrc csrc tsrc target drive =
       ePutStrLn (joinNl (map (ppTargetDiag target tsrc) ds))
       stageExit 1
 
--- Resolve `--target` (over the manifest) and carry the profile; a name the
--- table does not know aborts.
-carryTargetProfile : Option String -> String -> String -> <IO> Unit
-carryTargetProfile flagValue stdlibDir entry =
-  carryVerbProfile dieMsg flagValue stdlibDir entry
-
 -- ── C1/C2: the one flag floor every verb shares ────────────────────────────
 -- docs/ops/CLI-CONFORMANCE.md §2 (RATIFIED).  Every verb rejects an
 -- unrecognized `--`-shaped token in flag position; the rejection goes to
@@ -1301,7 +1296,7 @@ runBuildJsonCmd a allowInternal root stdlibDir input outOpt target =
       Ok prelude =>
         let notices = jsonPreludeNotices target prelude
         let medaka = envOr "MEDAKA" "medaka"
-        let cc = envOr "CC" "clang"
+        let cc = buildCc ()
         let keepIrCli = flag "--keep-ir" a
         let stampBuild = flag "--stamp-build" a
         let outPath = asArgument (match outOpt
@@ -1894,7 +1889,7 @@ emitWarnLines file (w :: ws) =
 runFetchCmd : List String -> <IO> Unit
 runFetchCmd argv =
   let a = requireArgs fetchArgSpec argv
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let code = runFetch (root ++ "/stdlib") a.positionals
   if code == 0 then () else stageExit code
 
@@ -1902,7 +1897,7 @@ runFetchCmd argv =
 runAddCmd : List String -> <IO> Unit
 runAddCmd argv =
   let a = requireArgs addArgSpec argv
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let code = runAdd (root ++ "/stdlib") a.positionals
   if code == 0 then () else stageExit code
 
@@ -1975,8 +1970,8 @@ runBuildModes a = match flagValue "--emit-rt-obj" a
   -- runtime.  A CI gate points MEDAKA_RT_OBJ at the result to skip the redundant
   -- per-build recompile of the identical runtime.
   Some objPath =>
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-    let cc = envOr "CC" "clang"
+    let root = installedRoot ()
+    let cc = buildCc ()
     match emitRtObj cc root objPath
       Ok rep => println (ppBuildReport rep)
       Err rep => dieMsg (ppBuildReport rep)
@@ -1988,8 +1983,8 @@ runBuildModes a = match flagValue "--emit-rt-obj" a
     -- mode.  A CI gate points MEDAKA_PRELUDE_OBJ at the result to skip
     -- re-optimising the identical prelude on every subsequent build.
     Some objPath =>
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
-      let cc = envOr "CC" "clang"
+      let root = installedRoot ()
+      let cc = buildCc ()
       let medaka = envOr "MEDAKA" "./medaka"
       match emitPreludeObj cc root medaka objPath
         Ok rep => println (ppBuildReport rep)
@@ -2029,9 +2024,9 @@ runBuildPlainCmd a =
           None => ()
         let target = buildTargetOrDie a input
         perfArm perfT0
-        let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+        let root = installedRoot ()
         let medaka = envOr "MEDAKA" "medaka"
-        let cc = envOr "CC" "clang"
+        let cc = buildCc ()
         let inputAbs = input
         let allowInternal = flag "--allow-internal" a
         let keepIrCli = flag "--keep-ir" a
@@ -2089,7 +2084,7 @@ runBuildJsonEntry a = match parseBuildArgs a
       println (cjBuildFailedJson "" msg)
       stageExit 1
     Ok target =>
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+      let root = installedRoot ()
       let stdlibDir = root ++ "/stdlib"
       let allowInternal = flag "--allow-internal" a
       runBuildJsonCmd a allowInternal root stdlibDir input outOpt target
@@ -2222,7 +2217,7 @@ selectBuildProfile a input = do
   Ok target
 
 buildStdlibDir : Unit -> <IO> String
-buildStdlibDir () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
+buildStdlibDir () = installedRoot () ++ "/stdlib"
 
 buildTargetOrDie : Args -> String -> <IO> BuildTarget
 buildTargetOrDie a input = match selectBuildProfile a input
@@ -2442,7 +2437,7 @@ runTestJsonCmd options path =
   pendingEnvelopeExtras := match !testSeedRef
     Some n => [("seed", JInt n)]
     None => []
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
   let record = openTestRecord stdlibDir path buildSources
   let outcome = do
@@ -2533,7 +2528,7 @@ runTestManyTargets options report seedOpt targets =
   match files
     [] => dieMsg "medaka test: no .mdk files found"
     _ =>
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+      let root = installedRoot ()
       let rtPath = root ++ "/stdlib/runtime.mdk"
       let corePath = root ++ "/stdlib/core.mdk"
       let stdlibDir = root ++ "/stdlib"
@@ -2585,9 +2580,9 @@ runDocTargets [] = dieMsg "usage: medaka doc <file.mdk>"
 runDocTargets (_ :: _ :: _) =
   dieMsg "usage: medaka doc <file.mdk> (doc takes exactly one file)"
 runDocTargets (target :: _) =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
-  carryTargetProfile None stdlibDir target
+  carryVerbProfile dieMsg None stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   let r = do
     prelude <- readPreludeSources stdlibDir
@@ -2611,7 +2606,7 @@ runDocLibraryTargets : String -> List String -> <IO> Unit
 runDocLibraryTargets _ [] =
   dieMsg "usage: medaka doc --out DIR <file.mdk> [<file.mdk> ...]"
 runDocLibraryTargets outDir targets =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
   let r = do
     prelude <- readPreludeSources stdlibDir
@@ -2662,7 +2657,7 @@ collectModuleDocs rsrc csrc stdlibDir xs0 = go xs0
       match docParseError target tsrc
         Some msg => Err msg
         None =>
-          carryTargetProfile None stdlibDir target
+          carryVerbProfile dieMsg None stdlibDir target
           let roots = targetSearchRoots stdlibDir target
           let md = computeModuleDoc rsrc csrc tsrc target roots
           map (md :: _) (go rest)
@@ -2681,16 +2676,12 @@ checkDistinctGo (md :: rest) seen =
   let n = mdName md
   -- Bound: `seen` gets one name per `medaka doc` target path on the command line; it is as long as the number of targets typed.
   -- lint-disable-next-line rule-list-as-set
-  if elemStrCli n seen then
+  if contains n seen then
     ePutStrLn
       "medaka doc --out: two targets share the module name `\{n}` and would write the same page `\{n}.md`; rename one"
     stageExit 1
   else
     checkDistinctGo rest (n :: seen)
-
-elemStrCli : String -> List String -> Bool
-elemStrCli _ [] = False
-elemStrCli x (y :: ys) = x == y || elemStrCli x ys
 
 writeLibraryOutputs : String -> List ModuleDoc -> <IO> Unit
 writeLibraryOutputs outDir mds =
@@ -2739,7 +2730,7 @@ runCheckPolicyCmd argv0 =
   let refuse msg =
     ePutStrLn "medaka check-policy: \{msg}"
     stageExit 1
-  match (firstPositional a, flagValues "--allow" a, flagValues "--policy" a)
+  match (head a.positionals, flagValues "--allow" a, flagValues "--policy" a)
     (None, _, _) =>
       ePutStrLn
         "usage: medaka check-policy <file.mdk> [--allow L1,L2,... | --policy FILE] [--fn name] [--target <profile>]"
@@ -2775,17 +2766,6 @@ runCheckPolicyCmd argv0 =
         (AllowLabels labels)
         entry
 
--- The first positional, or `None` — keeps the first bare token and ignores
--- every later one.
-firstPositional : Args -> Option String
-firstPositional a = match a.positionals
-  [] => None
-  f :: _ => Some f
-
-optDefault : Option String -> String -> String
-optDefault (Some v) _ = v
-optDefault None d = d
-
 -- The function whose row `manifest` or `check-policy` reads, and the profile
 -- `--target` names.
 data EntryAsked = EntryAsked { enFn : String, enProfile : Option String }
@@ -2793,7 +2773,7 @@ data EntryAsked = EntryAsked { enFn : String, enProfile : Option String }
 -- What the flags [a] ask of a verb whose `--fn` defaults to [fallback].
 entryAsked : Args -> String -> EntryAsked
 entryAsked a fallback = EntryAsked {
-  enFn = optDefault (lastValue "--fn" a) fallback,
+  enFn = optionOr fallback (lastValue "--fn" a),
   enProfile = lastValue "--target" a,
 }
 
@@ -2909,9 +2889,9 @@ analyzeEntries : String ->
   (String -> String) ->
   <IO> Result String EntryAnalysis
 analyzeEntries verb target profile fns rewritten =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
-  carryTargetProfile profile stdlibDir target
+  carryVerbProfile dieMsg profile stdlibDir target
   let roots = targetSearchRoots stdlibDir target
   -- An unreadable prelude or target is not an analysis result: exit here.
   let prelude = orExit (readPreludeSources stdlibDir)
@@ -3038,7 +3018,7 @@ manifestArgSpec =
 runManifestCmd : List String -> <IO> Unit
 runManifestCmd argv0 =
   let a = requireArgs manifestArgSpec argv0
-  match (firstPositional a, flag "--tests" a, lastValue "--fn" a)
+  match (head a.positionals, flag "--tests" a, lastValue "--fn" a)
     (None, _, _) =>
       dieMsg
         "usage: medaka manifest <file.mdk> [--fn name | --tests] [--target <profile>]"
@@ -3298,7 +3278,7 @@ runLintListRules a =
           putStr (renderRuleRowsText rows)
 
 runLintExplain : Args -> <IO> Unit
-runLintExplain a = match optDefault (flagValue "--explain" a) ""
+runLintExplain a = match optionOr "" (flagValue "--explain" a)
   "" => dieMsg "medaka lint: --explain needs a rule name"
   name => match explainRule name
     Err msg => dieMsg "medaka lint: \{msg}"
@@ -3419,7 +3399,7 @@ runLintWithIndex stdlibIdx a disableNames onlyNames denyNames fixMode jsonMode b
       onlyNames
       denyNames
       cwd
-      (optDefault writeBaselineArg "")
+      (optionOr "" writeBaselineArg)
       files
   else if jsonMode then
     runLintJsonCmd
@@ -3768,7 +3748,7 @@ runSnapshotCmd argv0 =
   let a = requireArgs snapshotArgSpec argv0
   let root = match flagValue "--root" a
     Some r => r
-    None => envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+    None => installedRoot ()
   let sel = snapshotStages a
   let targets = a.positionals
   assertBlessIsScoped (flag "--bless" a) targets
@@ -3884,7 +3864,7 @@ runReplCmd argv =
 -- each input.
 startRepl : Bool -> <IO> Unit
 startRepl session =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let trusted = judgeReplCwd (root ++ "/stdlib")
   let r = do
     prelude <- readPreludeSources (root ++ "/stdlib")
@@ -3949,7 +3929,7 @@ runLspCmd (bad :: _) =
 
 runLspServerFromEnv : Unit -> <IO> Unit
 runLspServerFromEnv _ =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
   let r = do
     prelude <- readPreludeSources stdlibDir
@@ -4004,7 +3984,7 @@ runMcpCmd (bad :: _) =
 
 runMcpServerFromEnv : Unit -> <IO> Unit
 runMcpServerFromEnv _ =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = root ++ "/stdlib"
   let r = do
     prelude <- readPreludeSources stdlibDir

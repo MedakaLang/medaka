@@ -38,7 +38,7 @@ import json.{
   get as jsonGet,
   asInt as jsonAsInt,
 }
-import driver.build_cmd.{defaultMedakaRoot}
+import driver.build_cmd.{installedRoot}
 import support.replace_file.{rewriteSource, writeWhole}
 import driver.loader.{
   entrySearchRoots,
@@ -309,12 +309,12 @@ reverseSels [] acc = acc
 reverseSels (s :: ss) acc = reverseSels ss (s :: acc)
 
 -- `<MEDAKA_ROOT>/test/gates.toml` unless --registry overrides it.  MEDAKA_ROOT
--- resolves exe-relative like every other asset (build_cmd.defaultMedakaRoot),
+-- resolves exe-relative like every other asset (build_cmd.installedRoot),
 -- so a relocated binary finds its own tree, not the cwd.
 registryPath : Option String -> <IO> String
 registryPath (Some p) = p
 registryPath None =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   joinPath (joinPath root "test") "gates.toml"
 
 -- The message for a registry that could not be read, shared by every verb.
@@ -1131,7 +1131,7 @@ selectFor path tokens sels src = match parseRegistry src
 
 runEnvFor : RunArgs -> <IO> RunEnv
 runEnvFor a =
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   RunEnv {
     root = root,
     medaka = envOr "MEDAKA" "\{root}/medaka",
@@ -2832,7 +2832,7 @@ verifyCmdBody argv = match parseVerifyArgs argv
         Ok gates => match parseShards src
           Err m => emit (Err "medaka gate verify: \{m}")
           Ok shs =>
-            let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+            let root = installedRoot ()
             emit (verifyOutput root gates shs)
 
 -- ── `gate explain <path>` ────────────────────────────────────────────────────
@@ -3244,10 +3244,7 @@ explainTargetIn root tok =
   if startsWith "/" tok then explainRelative root (realAbsolute tok) else Ok tok
 
 explainTarget : String -> <IO> Result String String
-explainTarget tok =
-  explainTargetIn
-    (canonicalOrSelf (envOr "MEDAKA_ROOT" (defaultMedakaRoot ())))
-    tok
+explainTarget tok = explainTargetIn (canonicalOrSelf (installedRoot ())) tok
 
 explainCmdBody : List String -> <IO> Unit
 explainCmdBody argv = match parseExplainArgs argv
@@ -3657,7 +3654,7 @@ reachPaths a = match a.pathsFrom
 
 reachRoot : Option String -> <IO> String
 reachRoot (Some p) = p
-reachRoot None = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+reachRoot None = installedRoot ()
 
 reachCmdBody : List String -> <IO> Unit
 reachCmdBody argv = match parseReachArgs argv
@@ -4028,7 +4025,7 @@ ciCmdBody argv = match parseCiArgs argv CiArgs {
 }
   Err m => emit (Err m)
   Ok a =>
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+    let root = installedRoot ()
     let regPath = registryPath a.registry
     let wfPath = ciWorkflowPath a.workflow root
     match readFile regPath
@@ -4122,7 +4119,7 @@ balCmdBody argv = match parseBalArgs argv BalArgs {
 }
   Err m => emit (Err m)
   Ok a =>
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+    let root = installedRoot ()
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath
@@ -4190,7 +4187,7 @@ budgetCmdBody : List String -> <IO> Unit
 budgetCmdBody argv = match parseBudgetArgs argv
   Err m => emit (Err m)
   Ok a =>
-    let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+    let root = installedRoot ()
     let regPath = registryPath a.registry
     let basePath = balBaselinePath a.baseline root
     match readFile regPath

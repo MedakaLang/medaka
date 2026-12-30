@@ -17,7 +17,7 @@ import tools.run_drive.{
 }
 import support.diag_codes.{DiagCode(..)}
 import types.capability_manifest.{EntryKey(..)}
-import driver.build_cmd.{defaultMedakaRoot, readPreludeSources}
+import driver.build_cmd.{installedRoot, readPreludeSources}
 import types.prelude_decls.{SyntaxPart(..)}
 import types.serve_policy.{ServedLibraries(..)}
 import driver.interface_files.{
@@ -268,7 +268,7 @@ runVmProbeCmd _ ("run" :: path :: token :: arguments) =
     Ok () => ()
     Err reason => runAbort ("VM test probe: " ++ reason)
 runVmProbeCmd sources ("build-held" :: file :: text :: entry :: output :: target :: roots) =
-  let stdlibDir = envOr "MEDAKA_ROOT" (defaultMedakaRoot ()) ++ "/stdlib"
+  let stdlibDir = installedRoot () ++ "/stdlib"
   let trust = heldEntryTrust target stdlibDir
   let allowed = if trust.etTrusted then ["--allow-internal"] else []
   runInvocation
@@ -571,7 +571,7 @@ prepareInvocation invocation sourcesMatch argv =
       let target = if isStdin then stdinEntry else typedFile rawTarget
       let stdinText = if isStdin then orExit (readStdinProgram ()) else ""
       perfArm perfT0
-      let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+      let root = installedRoot ()
       let stdlibDir = root ++ "/stdlib"
       carryVerbProfile dieMsg (runTargetFlag argv) stdlibDir target
       let extra = match invocation

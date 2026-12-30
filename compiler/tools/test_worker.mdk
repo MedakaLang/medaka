@@ -11,7 +11,7 @@ import tools.target_parse.{
   TestTarget, parsedTarget, parseTargetResult, targetExamples
 }
 import driver.loader.{readSource}
-import driver.build_cmd.{readPreludeSources, defaultMedakaRoot}
+import driver.build_cmd.{readPreludeSources, installedRoot}
 import driver.interface_files.{PreludeInputs}
 import eval.eval.{
   Value, EvalEnv, evalModulesRootEvalEnvFacts, currentEvalFile, readOutput,
@@ -38,7 +38,7 @@ import tools.eval_props.{
 import tools.probe_transcript.{abortLine, testSeedRef, runUnderSeed}
 import tools.test_pins.{TargetPins}
 import tools.test_runner.{runOneTestEnv, uncapableExternsEnv}
-import support.util.{envOr, isNonEmptyL, joinNl, splitNl}
+import support.util.{isNonEmptyL, joinNl, splitNl}
 import support.path.{dirOf, joinPath}
 import support.stage_count.{forwardStageLines, stageExit}
 import json.{Json(..), render}
@@ -339,7 +339,7 @@ export
 runEvalWorker : String -> Option String -> List EvalWorkerRequest -> <IO> Unit
 runEvalWorker target filterOpt requests =
   let nonce = startEvalPropWorker ()
-  let root = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+  let root = installedRoot ()
   let stdlibDir = joinPath root "stdlib"
   match readPreludeSources stdlibDir
     Err message => evalWorkerDie "could not read the prelude: \{message}"

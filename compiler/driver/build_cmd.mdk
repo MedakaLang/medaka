@@ -243,17 +243,6 @@ exeDir : Unit -> <IO> String
 exeDir () = dirOf (executablePath ())
 
 export
-defaultMedakaRoot : Unit -> <IO> String
--- Shares a signature with `test_process.medakaRoot` and nothing else: that one
--- reads the MEDAKA_ROOT env var, this one derives the root from the running
--- binary's own location, which is the fallback used when no env var is set.
--- `rule-stdlib-reimpl` matches on the declared signature alone, so it cannot
--- tell the two apart; taking its suggestion would both change behavior and
--- point the compiler driver at a test-support module.
--- lint-disable-next-line rule-stdlib-reimpl
-defaultMedakaRoot () = exeDir ()
-
-export
 defaultMedakaEmitter : Unit -> <IO> String
 defaultMedakaEmitter () = joinPath (exeDir ()) "medaka_emitter"
 
@@ -565,13 +554,15 @@ noteOne note =
     ePutStrLn note
 
 -- The C compiler a native build and its library probes run: `CC`, or clang.
+export
 buildCc : Unit -> <IO> String
 buildCc () = envOr "CC" "clang"
 
 -- The medaka install's root: `MEDAKA_ROOT`, or when that is unset or empty the
 -- running binary's own directory.
+export
 installedRoot : Unit -> <IO> String
-installedRoot () = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())
+installedRoot () = envOr "MEDAKA_ROOT" (exeDir ())
 
 -- The canonical stdlib directory of the medaka install.  `lintStdlibDir` and
 -- the language server's stdlib directory spell it as given, and the lint and

@@ -15,7 +15,7 @@ import driver.build_cmd.{
   BuildReport,
   buildErr,
   buildOk,
-  defaultMedakaRoot,
+  installedRoot,
   ppBuildReport,
   runBuildNativeRoots,
   runBuildWasmRoots,
@@ -318,7 +318,7 @@ probeBackendReady NativeProbe = Ok ()
 probeBackendReady VmProbe = Ok ()
 probeBackendReady WasmProbe =
   let emitter = envOr "MEDAKA_WASM_EMITTER" ""
-  let script = wasmHostScript (probeRoot ())
+  let script = wasmHostScript (installedRoot ())
   wasmReadiness WasmPieces {
     wpEmitter = if emitter == "" then None else Some emitter,
     wpEmitterFound = fileExists emitter,
@@ -363,6 +363,3 @@ wasmToolsReadiness pieces
 
 wasmHostScript : String -> String
 wasmHostScript root = joinPath root "test/wasm/run.js"
-
-probeRoot : Unit -> <IO> String
-probeRoot _ = envOr "MEDAKA_ROOT" (defaultMedakaRoot ())

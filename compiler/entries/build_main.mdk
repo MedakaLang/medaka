@@ -16,6 +16,7 @@
 import driver.build_cmd.{
   BuildTarget(..),
   BuildPaths(..),
+  buildCc,
   defaultBuildOptions,
   runBuild,
   ppBuildReport,
@@ -35,7 +36,7 @@ main = match parseArgs (args ())
     else
       let root = envOr "MEDAKA_ROOT" "."
       let medaka = envOr "MEDAKA" "medaka"
-      let cc = envOr "CC" "clang"
+      let cc = buildCc ()
       let inputAbs = absPath root input
       let outPath = match outOpt
         Some o => o
